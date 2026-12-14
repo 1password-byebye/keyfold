@@ -12,11 +12,30 @@ options:
     iOS: "18.0"
     macOS: "15.0"
   xcodeVersion: "16.0"
+  defaultConfig: Debug
+
+# Run and Profile need development signing. Only Archive uses distribution profiles.
+configs:
+  Debug: debug
+  Release: release
+  AppStore: release
+
+settingGroups:
+  KeyfoldSigning:
+    base:
+      DEVELOPMENT_TEAM: K92KF5CD2Z
+      CODE_SIGN_STYLE: Automatic
+    configs:
+      AppStore:
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: Apple Distribution
 
 settings:
   base:
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
+    # The bundled Rust XCFramework ships only an arm64 slice for macOS.
+    "EXCLUDED_ARCHS[sdk=macosx*]": x86_64
 
 packages:
   KeyfoldApple:
@@ -31,12 +50,14 @@ targets:
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:
+      groups: [KeyfoldSigning]
+      configs:
+        AppStore:
+          "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": Keyfold iOS App Store
       base:
-        DEVELOPMENT_TEAM: K92KF5CD2Z
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
         INFOPLIST_FILE: KeyfoldiOS/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldiOS/App/KeyfoldiOS.entitlements
-        CODE_SIGN_STYLE: Automatic
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -58,12 +79,14 @@ targets:
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:
+      groups: [KeyfoldSigning]
+      configs:
+        AppStore:
+          "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": Keyfold AutoFill iOS App Store
       base:
-        DEVELOPMENT_TEAM: K92KF5CD2Z
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.autofill
         INFOPLIST_FILE: KeyfoldiOS/AutoFillExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldiOS/AutoFillExtension/KeyfoldiOSAutoFill.entitlements
-        CODE_SIGN_STYLE: Automatic
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -86,12 +109,14 @@ targets:
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:
+      groups: [KeyfoldSigning]
+      configs:
+        AppStore:
+          PROVISIONING_PROFILE_SPECIFIER: Keyfold macOS App Store
       base:
-        DEVELOPMENT_TEAM: K92KF5CD2Z
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
         INFOPLIST_FILE: KeyfoldMac/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldMac/App/KeyfoldMac.entitlements
-        CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: NO
         COMBINE_HIDPI_IMAGES: YES
@@ -112,12 +137,14 @@ targets:
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:
+      groups: [KeyfoldSigning]
+      configs:
+        AppStore:
+          PROVISIONING_PROFILE_SPECIFIER: Keyfold AutoFill macOS App Store
       base:
-        DEVELOPMENT_TEAM: K92KF5CD2Z
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.autofill
         INFOPLIST_FILE: KeyfoldMac/AutoFillExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements
-        CODE_SIGN_STYLE: Automatic
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: NO
         APPLICATION_EXTENSION_API_ONLY: YES
@@ -165,7 +192,7 @@ schemes:
     analyze:
       config: Debug
     archive:
-      config: Release
+      config: AppStore
 
   KeyfoldMac:
     build:
@@ -179,4 +206,4 @@ schemes:
     analyze:
       config: Debug
     archive:
-      config: Release
+      config: AppStore

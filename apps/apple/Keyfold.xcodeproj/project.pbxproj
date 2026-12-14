@@ -89,13 +89,13 @@
 /* Begin PBXFileReference section */
 		049EDCEBD2E5CC810A16E521 /* KeyfoldMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeyfoldMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1BA598E87BF5DB9FFD1F7FCC /* KeyfoldiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldiOSApp.swift; sourceTree = "<group>"; };
-		27C998BDDFB6C40808A35B1D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		27C998BDDFB6C40808A35B1D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3BEB20D843069471A9F29B52 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		40BC098761A2745652C79583 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
-		4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeyfoldiOSAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		4FBC0669881AFE242C8085D2 /* KeyfoldiOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KeyfoldiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KeyfoldiOSAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FBC0669881AFE242C8085D2 /* KeyfoldiOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KeyfoldiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4FE6DCDF640F31BD2F12FC2E /* KeyfoldMacAutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeyfoldMacAutoFill.entitlements; sourceTree = "<group>"; };
-		52104884F67652D772711324 /* KeyfoldiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeyfoldiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		52104884F67652D772711324 /* KeyfoldiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KeyfoldiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		58172E33546E4389E302795F /* apple */ = {isa = PBXFileReference; lastKnownFileType = folder; name = apple; path = .; sourceTree = SOURCE_ROOT; };
 		5936F081E12169E9F33FEF2C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		5D46A06B40D2F87DC3880F6E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -387,6 +387,23 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					079A71F396ED5E002DC5104B = {
+						DevelopmentTeam = K92KF5CD2Z;
+					};
+					6F1518A69E86828A99481844 = {
+						DevelopmentTeam = K92KF5CD2Z;
+					};
+					BBE6E8D3864B7FD2DDDD6216 = {
+						DevelopmentTeam = K92KF5CD2Z;
+					};
+					D3ADEA5F7A064EAB2432B1FE = {
+						DevelopmentTeam = K92KF5CD2Z;
+					};
+					DA418824793E19569D86FBE0 = {
+						DevelopmentTeam = K92KF5CD2Z;
+					};
+				};
 			};
 			buildConfigurationList = CA72C63962E85BB6AE30FCD6 /* Build configuration list for PBXProject "Keyfold" */;
 			developmentRegion = "zh-Hans";
@@ -551,11 +568,9 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldiOS/AutoFillExtension/KeyfoldiOSAutoFill.entitlements;
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Distribution";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
-				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = K92KF5CD2Z;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldiOS/AutoFillExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -564,8 +579,6 @@
 					"@executable_path/../../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
-				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Keyfold AutoFill iOS App Store";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 6.0;
@@ -573,17 +586,15 @@
 			};
 			name = Release;
 		};
-		23188C2CA131CDE5C4960A7C /* Release */ = {
+		1D68DA974A9356468CAB52A9 /* AppStore */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldiOS/App/KeyfoldiOS.entitlements;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Distribution";
+				CODE_SIGN_IDENTITY = "Apple Distribution";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = K92KF5CD2Z;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldiOS/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -591,24 +602,22 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
-				PROVISIONING_PROFILE_SPECIFIER = "";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Keyfold iOS App Store";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
-			name = Release;
+			name = AppStore;
 		};
-		56E1C88A209D8B6D2EDAF37F /* Release */ = {
+		1EC49F3F62FFD92F808C5EE0 /* AppStore */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/App/KeyfoldMac.entitlements;
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "3rd Party Mac Developer Application";
+				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = K92KF5CD2Z;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldMac/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -616,8 +625,73 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
-				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "Keyfold macOS App Store";
+				PROVISIONING_PROFILE_SPECIFIER = "Keyfold macOS App Store";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 6.0;
+			};
+			name = AppStore;
+		};
+		23188C2CA131CDE5C4960A7C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldiOS/App/KeyfoldiOS.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldiOS/App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		4BBEDB460B493E0C32D254C5 /* AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Distribution";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldMac/AutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				PROVISIONING_PROFILE_SPECIFIER = "Keyfold AutoFill macOS App Store";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = AppStore;
+		};
+		56E1C88A209D8B6D2EDAF37F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/App/KeyfoldMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldMac/App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};
@@ -661,6 +735,7 @@
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
+				"EXCLUDED_ARCHS[sdk=macosx*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -693,11 +768,9 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements;
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "3rd Party Mac Developer Application";
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = K92KF5CD2Z;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldMac/AutoFillExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -706,47 +779,18 @@
 					"@executable_path/../../../../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
-				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "Keyfold AutoFill macOS App Store";
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
 		};
-		880C0EE7D07DE22E274CDD55 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements;
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "3rd Party Mac Developer Application";
-				CODE_SIGN_STYLE = Manual;
-				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = K92KF5CD2Z;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = KeyfoldMac/AutoFillExtension/Info.plist;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../../../Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
-				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "Keyfold AutoFill macOS App Store";
-				SDKROOT = macosx;
-				SKIP_INSTALL = YES;
-				SWIFT_VERSION = 6.0;
-			};
-			name = Debug;
-		};
-		B58B175326118326336E8271 /* Debug */ = {
+		873D595D06BB7DC3F0BF7A7A /* AppStore */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
-				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -754,7 +798,107 @@
 					"@loader_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.tests;
-				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KeyfoldiOS.app/KeyfoldiOS";
+			};
+			name = AppStore;
+		};
+		880C0EE7D07DE22E274CDD55 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldMac/AutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		889AC9CA4D1C45CF76D1B537 /* AppStore */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				"EXCLUDED_ARCHS[sdk=macosx*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = AppStore;
+		};
+		B58B175326118326336E8271 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.tests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -768,11 +912,9 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldiOS/App/KeyfoldiOS.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Distribution";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
-				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = K92KF5CD2Z;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldiOS/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -780,24 +922,21 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
-				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Keyfold iOS App Store";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
-		D611F09258888AA0E04AE13E /* Debug */ = {
+		C931114E1FDB1B9168FBD3C2 /* AppStore */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldiOS/AutoFillExtension/KeyfoldiOSAutoFill.entitlements;
-				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Distribution";
+				CODE_SIGN_IDENTITY = "Apple Distribution";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = K92KF5CD2Z;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldiOS/AutoFillExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -806,8 +945,30 @@
 					"@executable_path/../../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
-				PROVISIONING_PROFILE_SPECIFIER = "";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Keyfold AutoFill iOS App Store";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = AppStore;
+		};
+		D611F09258888AA0E04AE13E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldiOS/AutoFillExtension/KeyfoldiOSAutoFill.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldiOS/AutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 6.0;
@@ -820,11 +981,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/App/KeyfoldMac.entitlements;
-				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "3rd Party Mac Developer Application";
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				DEVELOPMENT_TEAM = "";
-				"DEVELOPMENT_TEAM[sdk=macosx*]" = K92KF5CD2Z;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldMac/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -832,8 +991,6 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
-				PROVISIONING_PROFILE_SPECIFIER = "";
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]" = "Keyfold macOS App Store";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};
@@ -877,6 +1034,7 @@
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				"EXCLUDED_ARCHS[sdk=macosx*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -902,8 +1060,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
-				CODE_SIGN_STYLE = Manual;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -911,7 +1068,6 @@
 					"@loader_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.tests;
-				PROVISIONING_PROFILE_SPECIFIER = "";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -925,6 +1081,7 @@
 		02EBFC01CB7770E5EC3678D1 /* Build configuration list for PBXNativeTarget "KeyfoldiOSTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
+				873D595D06BB7DC3F0BF7A7A /* AppStore */,
 				B58B175326118326336E8271 /* Debug */,
 				F03383E12EC736D4F731B260 /* Release */,
 			);
@@ -934,6 +1091,7 @@
 		4DA6C4FBBA885BB39D62969A /* Build configuration list for PBXNativeTarget "KeyfoldiOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
+				1D68DA974A9356468CAB52A9 /* AppStore */,
 				C171BBA44A73DDB90C5E30DC /* Debug */,
 				23188C2CA131CDE5C4960A7C /* Release */,
 			);
@@ -943,6 +1101,7 @@
 		97C39432DE49A271F5183A48 /* Build configuration list for PBXNativeTarget "KeyfoldMacAutoFill" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
+				4BBEDB460B493E0C32D254C5 /* AppStore */,
 				880C0EE7D07DE22E274CDD55 /* Debug */,
 				677D6799E3B72F61989E259D /* Release */,
 			);
@@ -952,6 +1111,7 @@
 		A52678B580DBDC6618A4FCDD /* Build configuration list for PBXNativeTarget "KeyfoldiOSAutoFill" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
+				C931114E1FDB1B9168FBD3C2 /* AppStore */,
 				D611F09258888AA0E04AE13E /* Debug */,
 				1CA201367B6E863555FD7AE5 /* Release */,
 			);
@@ -961,6 +1121,7 @@
 		CA72C63962E85BB6AE30FCD6 /* Build configuration list for PBXProject "Keyfold" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
+				889AC9CA4D1C45CF76D1B537 /* AppStore */,
 				64022692FC5FE748A027B0CA /* Debug */,
 				ED57F74001BC584DB77ECA8B /* Release */,
 			);
@@ -970,6 +1131,7 @@
 		D9028868B8ADEB2861DBDAA3 /* Build configuration list for PBXNativeTarget "KeyfoldMac" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
+				1EC49F3F62FFD92F808C5EE0 /* AppStore */,
 				EA0E251D069A22F4600213F6 /* Debug */,
 				56E1C88A209D8B6D2EDAF37F /* Release */,
 			);

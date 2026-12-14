@@ -14,6 +14,8 @@
 
 ## 构建与测试
 
+在 Apple 芯片 Mac 上选择 `KeyfoldMac` 和 `My Mac`，按 `⌘R` 启动。iOS 和 macOS 的主应用与 AutoFill 扩展在 Run（`Debug`）和 Profile（`Release`）时使用自动开发签名。只有 Archive 使用 `AppStore` 配置和对应的发布描述文件。请在 `project.yml` 中按配置修改签名，避免在 Xcode 的 All 选项下将发布描述文件应用到调试构建。
+
 ```sh
 # 1. 从 Rust 源码重新编译 Apple 全架构 XCFramework（修改 core/ 后执行）
 ../../scripts/build-apple-core.sh
