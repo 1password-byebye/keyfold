@@ -1,0 +1,12 @@
+[package]
+name = "keyfold-migration"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+description = "Extensible zero-dependency vault migration engine (1Password .1pux / .csv / live op CLI JSON, with reserved Apple Passwords / Chrome / Bitwarden / KeePass providers)"
+
+[lints]
+workspace = true
+
+[dependencies]
+zeroize = { version = "1.9", features = ["derive"] }

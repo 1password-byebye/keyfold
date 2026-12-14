@@ -24,6 +24,14 @@ struct KeyfoldMacApp: App {
                     NotificationCenter.default.post(name: .keyfoldMacCreateIdentity, object: nil)
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button(kfTr("migrate.navTitle")) {
+                    NotificationCenter.default.post(name: .keyfoldMacOpenMigration, object: nil)
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(!vault.isUnlocked)
             }
 
             CommandMenu("保险库") {

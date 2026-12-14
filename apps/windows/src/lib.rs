@@ -3,6 +3,7 @@
 pub mod chrome_bridge;
 pub mod desktop_server;
 pub mod lan_peer;
+pub mod migration_bridge;
 pub mod models;
 pub mod pairing;
 pub mod platform_win;

@@ -230,6 +230,22 @@ int32_t keyfold_sync_compute_scope(
     uint8_t out_scope[32]
 );
 
+/* ---- Extensible Vault Migration Engine (1Password .1pux/.csv/op CLI + Reserved Providers) ---- */
+int32_t keyfold_migration_providers_json(KeyfoldBuffer *out_json_utf8);
+int32_t keyfold_migration_parse(
+    const uint8_t *provider_id_utf8,
+    size_t provider_id_len,
+    const uint8_t *filename_utf8,
+    size_t filename_len,
+    const uint8_t *input_ptr,
+    size_t input_len,
+    KeyfoldBuffer *out_preview_json_utf8
+);
+int32_t keyfold_migration_shred_file(
+    const uint8_t *path_utf8,
+    size_t path_len
+);
+
 #ifdef __cplusplus
 }
 #endif

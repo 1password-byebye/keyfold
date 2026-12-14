@@ -705,3 +705,56 @@ pub extern "C" fn keyfold_sync_compute_scope(
         Ok(KF_OK)
     })
 }
+
+/* ---- Extensible Vault Migration Engine (keyfold_migration) ---- */
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_migration_providers_json(out_json_utf8: *mut KeyfoldBuffer) -> i32 {
+    ffi_guard(|| {
+        let reg = keyfold_migration::MigrationRegistry::default();
+        let json = reg.providers_json_string();
+        unsafe { write_buffer(out_json_utf8, json.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_migration_parse(
+    provider_id_utf8: *const u8,
+    provider_id_len: usize,
+    filename_utf8: *const u8,
+    filename_len: usize,
+    input_ptr: *const u8,
+    input_len: usize,
+    out_preview_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let provider_id = unsafe { read_utf8(provider_id_utf8, provider_id_len)? };
+        let filename = unsafe { read_utf8(filename_utf8, filename_len)? };
+        let input = unsafe { read_slice(input_ptr, input_len)? };
+        let reg = keyfold_migration::MigrationRegistry::default();
+        let preview = reg
+            .parse_for_provider(provider_id, filename, input)
+            .map_err(|err| match err {
+                keyfold_migration::MigrationError::EmptyInput
+                | keyfold_migration::MigrationError::InputTooLarge
+                | keyfold_migration::MigrationError::TooManyItems => KF_ERR_INVALID_LENGTH,
+                keyfold_migration::MigrationError::ProviderNotYetImplemented(_)
+                | keyfold_migration::MigrationError::UnknownProvider(_) => KF_ERR_PRIMITIVE,
+                _ => KF_ERR_MALFORMED_ENCODING,
+            })?;
+        let json = preview.to_json_string();
+        unsafe { write_buffer(out_preview_json_utf8, json.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_migration_shred_file(path_utf8: *const u8, path_len: usize) -> i32 {
+    ffi_guard(|| {
+        let path_str = unsafe { read_utf8(path_utf8, path_len)? };
+        let path = std::path::Path::new(path_str);
+        keyfold_migration::secure_shred_export_file(path).map_err(|_| KF_ERR_PRIMITIVE)?;
+        Ok(KF_OK)
+    })
+}

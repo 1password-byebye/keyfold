@@ -59,6 +59,17 @@ let collapsedSectionIds = new Set();
 let totpTimer = null;
 let liveTotp = null;
 let toastTimer = null;
+let migrationState = {
+  providersData: null,
+  selectedProvider: 'onepassword',
+  tab: 'file', // 'file' | 'cli'
+  preview: null,
+  dedupPolicy: 'skip',
+  localPath: '',
+  shredAfterImport: false,
+  busy: false,
+  lastReport: null
+};
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -307,12 +318,12 @@ function renderMiddleColumn() {
     return;
   }
 
-  if (nav === 'syncCenter' || nav === 'chromeBridge' || nav === 'identitySecurity') {
+  if (nav === 'syncCenter' || nav === 'chromeBridge' || nav === 'identitySecurity' || nav === 'migration') {
     const p = state.activeProfile;
     const cb = state.chromeBridge || {};
     mid.innerHTML = `
       <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <strong style="font-size:16px">${nav === 'syncCenter' ? '同步概要' : nav === 'chromeBridge' ? 'Windows Chrome 桥接' : '本机身份与保护'}</strong>
+        <strong style="font-size:16px">${nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'chromeBridge' ? t('win.navChromeBridge') : nav === 'migration' ? t('migrate.title') : t('win.navSecurity')}</strong>
         <div class="card">
           <div class="row-label">当前隔离身份</div>
           <div class="row-value">${esc(p?.displayName || '—')}</div>
@@ -406,6 +417,7 @@ function renderDetailColumn() {
   if (nav === 'conflicts') { renderConflictWorkbench(det); return; }
   if (nav === 'syncCenter') { renderSyncCenter(det); return; }
   if (nav === 'chromeBridge') { renderChromeBridgePanel(det); return; }
+  if (nav === 'migration') { renderMigrationCenter(det); return; }
   if (nav === 'identitySecurity') { renderIdentitySecurity(det); return; }
 
   const groups = filteredGroups();
@@ -1549,6 +1561,332 @@ async function openEmergencyKitModal() {
       <div class="callout warn" style="margin-top:10px">请纸质抄录并与主密码分开保管，切勿截图存入云相册。</div>
     `);
   } catch (e) { showToast(e.message); }
+}
+
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function providerDescKey(id) {
+  return {
+    onepassword: 'migrate.provider.onepasswordDesc',
+    apple_passwords: 'migrate.provider.appleDesc',
+    chrome_edge: 'migrate.provider.chromeDesc',
+    bitwarden: 'migrate.provider.bitwardenDesc',
+    keepass: 'migrate.provider.keepassDesc'
+  }[id] || 'migrate.comingSoonNotice';
+}
+
+function providerTitleKey(id, fallback) {
+  const k = {
+    onepassword: 'migrate.provider.onepassword',
+    apple_passwords: 'migrate.provider.apple',
+    chrome_edge: 'migrate.provider.chrome',
+    bitwarden: 'migrate.provider.bitwarden',
+    keepass: 'migrate.provider.keepass'
+  }[id];
+  return k ? t(k) : fallback;
+}
+
+async function renderMigrationCenter(det) {
+  if (!migrationState.providersData) {
+    try {
+      migrationState.providersData = await api('/api/migration/providers');
+    } catch {
+      migrationState.providersData = { providers: [], opCli: { installed: false } };
+    }
+  }
+  const providers = migrationState.providersData.providers || [];
+  const opCli = migrationState.providersData.opCli || { installed: false };
+  const selected = migrationState.selectedProvider || 'onepassword';
+  const isAvailable = (providers.find((p) => p.id === selected)?.status || 'available') === 'available';
+  const prev = migrationState.preview;
+
+  det.innerHTML = `
+    <div style="max-width:860px;display:flex;flex-direction:column;gap:16px">
+      <div>
+        <h2 style="margin:0;font-size:24px">${esc(t('migrate.title'))}</h2>
+        <p style="margin:6px 0 0;color:var(--sub);font-size:13.5px">${esc(t('migrate.subtitle'))}</p>
+      </div>
+
+      <div class="card">
+        <div class="row-label" style="margin-bottom:10px">${esc(t('migrate.sourcesTitle'))}</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px">
+          ${providers.map((p) => {
+            const active = p.id === selected;
+            const ready = p.status === 'available';
+            return `
+              <button class="card" data-mig-provider="${esc(p.id)}" style="text-align:left;cursor:pointer;padding:12px;border:1.5px solid ${active ? 'var(--action)' : 'var(--line)'};background:${active ? 'var(--tint)' : 'var(--card)'};opacity:${ready ? '1' : '0.78'}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <strong style="font-size:14px">${esc(providerTitleKey(p.id, p.displayName))}</strong>
+                  <span class="pill ${ready ? 'ok' : ''}">${esc(ready ? t('migrate.statusAvailable') : t('migrate.statusComingSoon'))}</span>
+                </div>
+                <div style="font-size:12px;color:var(--sub);margin-top:6px;line-height:1.45">${esc(t(providerDescKey(p.id)))}</div>
+              </button>`;
+          }).join('')}
+        </div>
+      </div>
+
+      ${!isAvailable ? `
+        <div class="callout neutral">
+          <strong>${esc(t('migrate.statusComingSoon'))}</strong><br/>
+          ${esc(t('migrate.comingSoonNotice'))}
+        </div>
+      ` : `
+        <div class="card" style="display:flex;flex-direction:column;gap:14px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="btnMigTabFile" class="btn ${migrationState.tab === 'file' ? 'primary' : 'secondary'} sm">${esc(t('migrate.tabFile'))}</button>
+            <button id="btnMigTabCli" class="btn ${migrationState.tab === 'cli' ? 'primary' : 'secondary'} sm">${esc(t('migrate.tabCli'))}</button>
+          </div>
+
+          ${migrationState.tab === 'file' ? `
+            <div class="callout neutral" style="font-size:12.5px;line-height:1.6">
+              <strong>${esc(t('migrate.guideTitle'))}</strong><br/>
+              ${esc(t('migrate.guideStep1'))}<br/>
+              ${esc(t('migrate.guideStep2'))}<br/>
+              ${esc(t('migrate.guideStep3'))}
+            </div>
+
+            <div id="migDropZone" style="border:2px dashed var(--brand);border-radius:16px;padding:24px;text-align:center;background:var(--wash);cursor:pointer">
+              <div style="font-size:26px;margin-bottom:6px">📦</div>
+              <div style="font-weight:700;font-size:14.5px">${esc(t('migrate.dropTitle'))}</div>
+              <div style="font-size:12.5px;color:var(--sub);margin-top:4px">${esc(t('migrate.dropSub'))}</div>
+              <input id="migFileInput" type="file" accept=".1pux,.csv,.json" class="hidden" />
+              <button id="btnMigChooseFile" class="btn primary sm" style="margin-top:12px">${esc(t('migrate.chooseFile'))}</button>
+            </div>
+
+            <div style="display:flex;gap:8px;align-items:center">
+              <input id="migLocalPath" class="input mono" placeholder="可选：粘贴本地 .1pux/.csv 绝对路径以支持导入后安全粉碎…" value="${esc(migrationState.localPath)}" />
+              <button id="btnMigReadLocalPath" class="btn secondary sm" style="flex:none">从路径读取</button>
+            </div>
+          ` : `
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <strong style="font-size:15px">${esc(t('migrate.cliTitle'))}</strong>
+              <p style="margin:0;color:var(--sub);font-size:13px;line-height:1.55">${esc(t('migrate.cliDesc'))}</p>
+              <div class="callout ${opCli.installed ? 'ok' : 'neutral'}" style="font-size:12.5px">
+                ${opCli.installed
+                  ? esc(t('migrate.cliDetected', { path: `${opCli.binaryPath} (v${opCli.version || ''})` }))
+                  : esc(t('migrate.cliNotFound'))}
+              </div>
+              <div>
+                <button id="btnMigRunOpCli" class="btn primary" ${migrationState.busy ? 'disabled' : ''}>
+                  ${esc(migrationState.busy ? t('migrate.cliRunning') : t('migrate.cliRunBtn'))}
+                </button>
+              </div>
+            </div>
+          `}
+        </div>
+      `}
+
+      ${prev ? `
+        <div class="card" style="display:flex;flex-direction:column;gap:12px;border:1.5px solid var(--action)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <div>
+              <strong style="font-size:16px">${esc(t('migrate.previewTitle'))}</strong>
+              <div style="font-size:12.5px;color:var(--sub);margin-top:3px">
+                ${esc(t('migrate.previewFormat', { format: prev.detectedFormat, count: prev.summary.totalItems }))}
+              </div>
+            </div>
+            <button id="btnMigClear" class="btn secondary sm">${esc(t('migrate.clearPreview'))}</button>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <span class="pill">🌐 ${esc(t('kind.loginShort'))}: ${prev.summary.loginCount}</span>
+            <span class="pill">🔑 ${esc(t('kind.apiCredentialShort'))}: ${prev.summary.apiCredentialCount}</span>
+            <span class="pill">🖥️ ${esc(t('kind.serverShort'))}: ${prev.summary.serverCount}</span>
+            <span class="pill">🗄️ ${esc(t('kind.databaseShort'))}: ${prev.summary.databaseCount}</span>
+            <span class="pill">📄 ${esc(t('kind.secureNoteShort'))}: ${prev.summary.secureNoteCount}</span>
+            <span class="pill ok">⏱️ ${esc(t('migrate.previewTotp', { count: prev.summary.totpCount }))}</span>
+            ${prev.summary.skippedCount > 0 ? `<span class="pill">${esc(t('migrate.previewSkipped', { count: prev.summary.skippedCount }))}</span>` : ''}
+          </div>
+
+          <div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px">
+            ${(prev.items || []).slice(0, 60).map((it) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);gap:10px;font-size:12.5px">
+                <div style="min-width:0;flex:1">
+                  <strong>${esc(it.title)}</strong>
+                  <span style="color:var(--sub);margin-left:8px">${esc(it.domain || it.devMeta?.host || it.username || '')}</span>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;flex:none">
+                  ${it.totpSecret ? '<span class="pill ok">TOTP</span>' : ''}
+                  ${it.isDuplicate ? '<span class="pill">DUP</span>' : ''}
+                  <span class="pill">${esc(kindMeta(it.itemKind).short)}</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <label style="font-size:13px;font-weight:600">${esc(t('migrate.dedupLabel'))}:</label>
+            <select id="migDedupSelect" class="input" style="max-width:260px">
+              <option value="skip" ${migrationState.dedupPolicy === 'skip' ? 'selected' : ''}>${esc(t('migrate.dedupSkip'))}</option>
+              <option value="overwrite" ${migrationState.dedupPolicy === 'overwrite' ? 'selected' : ''}>${esc(t('migrate.dedupOverwrite'))}</option>
+              <option value="keep_both" ${migrationState.dedupPolicy === 'keep_both' ? 'selected' : ''}>${esc(t('migrate.dedupKeepBoth'))}</option>
+            </select>
+          </div>
+
+          ${migrationState.localPath ? `
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--danger);cursor:pointer">
+              <input id="migShredCheck" type="checkbox" ${migrationState.shredAfterImport ? 'checked' : ''} />
+              <span>${esc(t('migrate.shredToggle'))}</span>
+            </label>
+          ` : ''}
+
+          <div>
+            <button id="btnMigCommit" class="btn primary" ${migrationState.busy || (prev.items || []).length === 0 ? 'disabled' : ''}>
+              ${esc(migrationState.busy ? t('migrate.committing') : t('migrate.commitBtn', { count: (prev.items || []).length }))}
+            </button>
+          </div>
+        </div>
+      ` : ''}
+
+      ${migrationState.lastReport ? `
+        <div class="callout ok">
+          <strong>${esc(t('migrate.commitSuccess', {
+            imported: migrationState.lastReport.importedCount,
+            updated: migrationState.lastReport.updatedCount,
+            skipped: migrationState.lastReport.skippedCount
+          }))}</strong>
+          ${migrationState.lastReport.shreddedSourceFile ? `<br/>${esc(t('migrate.shredSuccess'))}` : ''}
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  det.querySelectorAll('[data-mig-provider]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      migrationState.selectedProvider = btn.getAttribute('data-mig-provider');
+      migrationState.preview = null;
+      renderMigrationCenter(det);
+    });
+  });
+
+  $('btnMigTabFile')?.addEventListener('click', () => {
+    migrationState.tab = 'file';
+    renderMigrationCenter(det);
+  });
+  $('btnMigTabCli')?.addEventListener('click', () => {
+    migrationState.tab = 'cli';
+    renderMigrationCenter(det);
+  });
+
+  const handleFileUpload = async (file) => {
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const b64 = arrayBufferToBase64(buf);
+      migrationState.lastReport = null;
+      migrationState.localPath = '';
+      migrationState.preview = await api('/api/migration/preview-file', {
+        providerId: migrationState.selectedProvider,
+        filename: file.name,
+        contentBase64: b64
+      });
+      renderMigrationCenter(det);
+    } catch (e) {
+      showToast(e.message);
+    }
+  };
+
+  $('btnMigChooseFile')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('migFileInput')?.click();
+  });
+  $('migDropZone')?.addEventListener('click', () => $('migFileInput')?.click());
+  $('migDropZone')?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    $('migDropZone').style.background = 'var(--tint)';
+  });
+  $('migDropZone')?.addEventListener('dragleave', () => {
+    $('migDropZone').style.background = 'var(--wash)';
+  });
+  $('migDropZone')?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    $('migDropZone').style.background = 'var(--wash)';
+    const file = e.dataTransfer?.files?.[0];
+    if (file) handleFileUpload(file);
+  });
+  $('migFileInput')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleFileUpload(file);
+    e.target.value = '';
+  });
+
+  $('btnMigReadLocalPath')?.addEventListener('click', async () => {
+    const lp = ($('migLocalPath')?.value || '').trim();
+    if (!lp) return;
+    try {
+      migrationState.localPath = lp;
+      migrationState.lastReport = null;
+      migrationState.preview = await api('/api/migration/preview-file', {
+        providerId: migrationState.selectedProvider,
+        localPath: lp
+      });
+      renderMigrationCenter(det);
+    } catch (e) {
+      showToast(e.message);
+    }
+  });
+
+  $('btnMigRunOpCli')?.addEventListener('click', async () => {
+    migrationState.busy = true;
+    migrationState.lastReport = null;
+    renderMigrationCenter(det);
+    try {
+      migrationState.preview = await api('/api/migration/preview-op-cli', {});
+    } catch (e) {
+      showToast(e.message);
+    } finally {
+      migrationState.busy = false;
+      renderMigrationCenter(det);
+    }
+  });
+
+  $('migDedupSelect')?.addEventListener('change', (e) => {
+    migrationState.dedupPolicy = e.target.value;
+  });
+  $('migShredCheck')?.addEventListener('change', (e) => {
+    migrationState.shredAfterImport = e.target.checked;
+  });
+  $('btnMigClear')?.addEventListener('click', () => {
+    migrationState.preview = null;
+    renderMigrationCenter(det);
+  });
+  $('btnMigCommit')?.addEventListener('click', async () => {
+    if (!migrationState.preview) return;
+    migrationState.busy = true;
+    renderMigrationCenter(det);
+    try {
+      const report = await api('/api/migration/commit', {
+        items: migrationState.preview.items,
+        dedupPolicy: migrationState.dedupPolicy,
+        shredLocalPath: migrationState.shredAfterImport ? migrationState.localPath : null
+      });
+      migrationState.lastReport = report;
+      migrationState.preview = null;
+      if (report.shreddedSourceFile) {
+        migrationState.localPath = '';
+        migrationState.shredAfterImport = false;
+      }
+      showToast(t('migrate.commitSuccess', {
+        imported: report.importedCount,
+        updated: report.updatedCount,
+        skipped: report.skippedCount
+      }));
+      await refreshAll();
+    } catch (e) {
+      showToast(e.message);
+    } finally {
+      migrationState.busy = false;
+      renderMigrationCenter(det);
+    }
+  });
 }
 
 async function doLock() {

@@ -10,5 +10,6 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 keyfold-crypto = { path = "../crypto" }
+keyfold-migration = { path = "../migration" }
 keyfold-sync = { path = "../sync" }
 zeroize = "1.9"

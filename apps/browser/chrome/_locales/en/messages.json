@@ -560,6 +560,144 @@
   "lang_zhHant": {
     "message": "繁體中文"
   },
+  "migrate_chooseFile": {
+    "message": "Choose 1Password Export (.1pux / .csv)"
+  },
+  "migrate_clearPreview": {
+    "message": "Choose Another File"
+  },
+  "migrate_cliDesc": {
+    "message": "If 1Password 8 Desktop has \"Integrate with 1Password CLI\" enabled, click below to authenticate via Touch ID / Windows Hello and stream items directly into RAM with zero plaintext files written to disk."
+  },
+  "migrate_cliDetected": {
+    "message": "✓ Detected 1Password CLI: {path}"
+  },
+  "migrate_cliNotFound": {
+    "message": "1Password CLI (op) not detected. Use the .1pux / .csv file tab on the left, or install 1Password CLI to enable live import."
+  },
+  "migrate_cliRunBtn": {
+    "message": "Connect 1Password & Preview Items"
+  },
+  "migrate_cliRunning": {
+    "message": "Reading items securely via 1Password CLI…"
+  },
+  "migrate_cliTitle": {
+    "message": "Zero-Disk Direct Import via 1Password CLI (op)"
+  },
+  "migrate_comingSoonNotice": {
+    "message": "This provider slot is reserved in the shared Rust migration registry; 1Password is active in this release."
+  },
+  "migrate_commitBtn": {
+    "message": "Encrypt & Import ({count} items) with AES-256-GCM"
+  },
+  "migrate_commitSuccess": {
+    "message": "✓ Migration complete! Added {imported}, updated {updated}, skipped {skipped} duplicates."
+  },
+  "migrate_committing": {
+    "message": "Encrypting items into Rust vault…"
+  },
+  "migrate_dedupKeepBoth": {
+    "message": "Keep all as new items"
+  },
+  "migrate_dedupLabel": {
+    "message": "Duplicate Handling Policy"
+  },
+  "migrate_dedupOverwrite": {
+    "message": "Overwrite matching existing items"
+  },
+  "migrate_dedupSkip": {
+    "message": "Skip existing duplicates (Recommended)"
+  },
+  "migrate_dropSub": {
+    "message": "100% offline in-memory parser supporting 1Password 8 (.1pux) and 1Password 7/8 (.csv)"
+  },
+  "migrate_dropTitle": {
+    "message": "Drop .1pux or .csv here, or click to select"
+  },
+  "migrate_guideStep1": {
+    "message": "1. Open 1Password 8 Desktop and click File → Export → Choose Vault."
+  },
+  "migrate_guideStep2": {
+    "message": "2. Choose \"1Password Unencrypted Export (.1pux)\" (recommended — preserves TOTP, AK/SK, SSH keys, DBs & custom sections) or .csv."
+  },
+  "migrate_guideStep3": {
+    "message": "3. Drop or choose the exported file below; optionally zero-overwrite and shred the temporary plaintext file once encrypted."
+  },
+  "migrate_guideTitle": {
+    "message": "Export from 1Password in 3 Quick Steps"
+  },
+  "migrate_navTitle": {
+    "message": "Migrate from 1Password"
+  },
+  "migrate_previewFormat": {
+    "message": "Format: {format} · {count} items ready"
+  },
+  "migrate_previewSkipped": {
+    "message": "Skipped {count} trashed/empty items"
+  },
+  "migrate_previewTitle": {
+    "message": "Migration Preview & Category Breakdown"
+  },
+  "migrate_previewTotp": {
+    "message": "Includes {count} TOTP / 2FA secrets"
+  },
+  "migrate_provider_apple": {
+    "message": "Apple Passwords"
+  },
+  "migrate_provider_appleDesc": {
+    "message": "Reserved provider slot: upcoming support for macOS/iOS Passwords CSV & Apple Credential Exchange (CXF)"
+  },
+  "migrate_provider_bitwarden": {
+    "message": "Bitwarden / Vaultwarden"
+  },
+  "migrate_provider_bitwardenDesc": {
+    "message": "Reserved provider slot: upcoming JSON / CSV & collection import"
+  },
+  "migrate_provider_chrome": {
+    "message": "Chrome / Edge Passwords"
+  },
+  "migrate_provider_chromeDesc": {
+    "message": "Reserved provider slot: upcoming one-click browser CSV import"
+  },
+  "migrate_provider_keepass": {
+    "message": "KeePass / KeePassXC"
+  },
+  "migrate_provider_keepassDesc": {
+    "message": "Reserved provider slot: upcoming KDBX / XML import"
+  },
+  "migrate_provider_onepassword": {
+    "message": "1Password"
+  },
+  "migrate_provider_onepasswordDesc": {
+    "message": "Full support for .1pux (preserves AK/SK, SSH, Databases, TOTP & custom sections), .csv, and zero-disk live 1Password CLI (op)"
+  },
+  "migrate_shredSuccess": {
+    "message": "✓ Temporary export file zero-overwritten and securely deleted."
+  },
+  "migrate_shredToggle": {
+    "message": "Zero-overwrite and securely shred the temporary export file after import"
+  },
+  "migrate_sourcesTitle": {
+    "message": "Choose Source (Extensible Multi-Platform Registry)"
+  },
+  "migrate_statusAvailable": {
+    "message": "Ready Now"
+  },
+  "migrate_statusComingSoon": {
+    "message": "Reserved · Coming Soon"
+  },
+  "migrate_subtitle": {
+    "message": "Frictionless onboarding for new users: parsed 100% offline in the shared Rust engine, never touches the network, encrypted directly into AES-256-GCM records."
+  },
+  "migrate_tabCli": {
+    "message": "Zero-Disk Live 1Password CLI (op)"
+  },
+  "migrate_tabFile": {
+    "message": "Import .1pux / .csv File (Recommended)"
+  },
+  "migrate_title": {
+    "message": "One-Click Migration Center"
+  },
   "otp_androidCapturing": {
     "message": "Scanning screen window for QR code…"
   },

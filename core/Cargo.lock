@@ -397,7 +397,15 @@ name = "keyfold-ffi"
 version = "0.1.0"
 dependencies = [
  "keyfold-crypto",
+ "keyfold-migration",
  "keyfold-sync",
+ "zeroize",
+]
+
+[[package]]
+name = "keyfold-migration"
+version = "0.1.0"
+dependencies = [
  "zeroize",
 ]
 

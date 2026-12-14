@@ -875,3 +875,79 @@ import Testing
     #expect(KeyfoldLocale.detectSystemLprojCode(preferredLanguages: ["ru-RU"]) == "ru")
     #expect(KeyfoldLocale.detectSystemLprojCode(preferredLanguages: ["fr-FR"]) == "en")
 }
+
+@Test @MainActor func rustMigrationFFIAndOnePasswordZeroPlaintextImportRoundTrip() async throws {
+    // 1. Discover active (1Password) & reserved (Apple Passwords / Chrome / Bitwarden / KeePass) providers from Rust FFI
+    let providers = try RustMigrationCore.providers()
+    #expect(providers.count == 5)
+    #expect(providers[0].id == "onepassword")
+    #expect(providers[0].isAvailable)
+    #expect(providers[1].id == "apple_passwords")
+    #expect(!providers[1].isAvailable)
+
+    // 2. Parse a 1Password CSV containing Login + TOTP + API Credential + Secure Note via Rust FFI
+    let csv = """
+    Title,Url,Username,Password,OTPAuth,Favorite,Tags,Notes,Type
+    GitHub,https://github.com/login,alice@mac.dev,Mac1P_Secret!99,otpauth://totp/GH:alice@mac.dev?secret=JBSWY3DPEHPK3PXP,true,dev,Main git,Login
+    Aliyun OSS,https://oss.console.aliyun.com,LTAI5tMac1PAK,Mac1P_SecretSK!88,,false,cloud,Prod OSS,API Credential
+    Prod Env,,,"",,false,ops,TOKEN=mac_1p_secret_777,Secure Note
+    """
+
+    let tmpDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("keyfold-apple-mig-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    let exportFile = tmpDir.appendingPathComponent("1password_export.csv")
+    try Data(csv.utf8).write(to: exportFile)
+
+    let preview = try RustMigrationCore.parse(
+        providerId: "onepassword",
+        filename: "1password_export.csv",
+        data: Data(csv.utf8)
+    )
+    #expect(preview.detectedFormat == "1password_csv")
+    #expect(preview.summary.totalItems == 3)
+    #expect(preview.summary.loginCount == 1)
+    #expect(preview.summary.apiCredentialCount == 1)
+    #expect(preview.summary.secureNoteCount == 1)
+    #expect(preview.summary.totpCount == 1)
+
+    // 3. Commit into an isolated VaultController + shred temporary export CSV
+    let storage = try EncryptedVaultStorage(rootDirectory: tmpDir.appendingPathComponent("vault", isDirectory: true))
+    let keychain = InMemoryKeychainStore()
+    let vault = VaultController(keychain: keychain, storage: storage)
+    _ = try await vault.createIdentity(displayName: "Migration", glyph: .user, masterPassword: "mac-mig-master-2026!")
+
+    let report = vault.commitMigration(preview: preview, dedupPolicy: .skip, shredSourceURL: exportFile)
+    #expect(report.importedCount == 3)
+    #expect(report.skippedCount == 0)
+    #expect(report.failedCount == 0)
+    #expect(report.shreddedSourceFile)
+    #expect(!FileManager.default.fileExists(atPath: exportFile.path))
+
+    // 4. Verify ZERO plaintext on disk across the entire vault directory
+    let vaultDir = tmpDir.appendingPathComponent("vault", isDirectory: true)
+    let enumerator = FileManager.default.enumerator(at: vaultDir, includingPropertiesForKeys: nil)
+    while let f = enumerator?.nextObject() as? URL {
+        guard let bytes = try? Data(contentsOf: f) else { continue }
+        let latin1 = String(data: bytes, encoding: .isoLatin1) ?? ""
+        #expect(!latin1.contains("Mac1P_Secret!99"))
+        #expect(!latin1.contains("JBSWY3DPEHPK3PXP"))
+        #expect(!latin1.contains("Mac1P_SecretSK!88"))
+        #expect(!latin1.contains("mac_1p_secret_777"))
+    }
+
+    // 5. Re-import with `.skip` skips all 3 duplicates; lock & unlock restores encrypted items cleanly
+    let skipReport = vault.commitMigration(preview: preview, dedupPolicy: .skip)
+    #expect(skipReport.importedCount == 0)
+    #expect(skipReport.skippedCount == 3)
+
+    vault.lockCurrentSession()
+    let unlocked = await vault.unlockSelectedIdentity(masterPassword: "mac-mig-master-2026!")
+    #expect(unlocked)
+    #expect(vault.items.count == 3)
+    let gh = try #require(vault.items.first(where: { $0.domain == "github.com" }))
+    #expect(gh.password == "Mac1P_Secret!99")
+    #expect(gh.primaryOTPField?.value == "JBSWY3DPEHPK3PXP")
+}

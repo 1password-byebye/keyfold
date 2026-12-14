@@ -25,6 +25,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::migration_bridge::{self, CommitMigratedItemInput};
 use crate::models::{
     DevCredentialMeta, FieldSection, IdentityGlyph, PairingOfferDTO, VaultItemKind, bytes_to_hex,
 };
@@ -44,7 +45,7 @@ const LOCALE_JA: &str = include_str!("../ui/locales/ja.json");
 const LOCALE_RU: &str = include_str!("../ui/locales/ru.json");
 
 const MAX_HEADER_BYTES: usize = 32 * 1024;
-const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BODY_BYTES: usize = 48 * 1024 * 1024;
 
 const CSP_HEADER: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
@@ -724,6 +725,23 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/chrome/unregister") => api_result(state.vault.unregister_chrome_host()),
+        ("GET", "/api/migration/providers") => api_result::<Value>(Ok(migration_bridge::providers_payload())),
+        ("POST", "/api/migration/preview-file") => match parse_json::<MigrationPreviewFileReq>(req) {
+            Ok(body) => handle_migration_preview_file(body, state),
+            Err(r) => r,
+        },
+        ("POST", "/api/migration/preview-op-cli") => {
+            api_result(migration_bridge::preview_from_1password_cli_live(&state.vault))
+        }
+        ("POST", "/api/migration/commit") => match parse_json::<MigrationCommitReq>(req) {
+            Ok(body) => api_result(migration_bridge::commit_migrated_items(
+                &state.vault,
+                body.items,
+                &body.dedup_policy,
+                body.shred_local_path.as_deref(),
+            )),
+            Err(r) => r,
+        },
         _ => HttpResponse::json_val(
             404,
             "Not Found",
@@ -977,6 +995,70 @@ struct SynologyBindReq {
 #[serde(rename_all = "camelCase")]
 struct ShareSessionReq {
     enabled: bool,
+}
+
+fn handle_migration_preview_file(
+    body: MigrationPreviewFileReq,
+    state: &UiServerState,
+) -> HttpResponse {
+    if let Some(local_path) = body.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let path = PathBuf::from(local_path);
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => return api_result::<Value>(Err(format!("无法读取本地文件：{e}"))),
+        };
+        let fname = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("export.1pux");
+        return api_result(migration_bridge::preview_from_bytes(
+            &state.vault,
+            &body.provider_id,
+            fname,
+            &bytes,
+        ));
+    }
+
+    let Some(b64) = body.content_base64.filter(|s| !s.trim().is_empty()) else {
+        return api_result::<Value>(Err("请上传或选择 1Password 导出文件 (.1pux / .csv)".to_string()));
+    };
+    let Ok(bytes) = Base64::decode_vec(b64.trim()) else {
+        return api_result::<Value>(Err("文件内容 Base64 解码失败".to_string()));
+    };
+    api_result(migration_bridge::preview_from_bytes(
+        &state.vault,
+        &body.provider_id,
+        &body.filename,
+        &bytes,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationPreviewFileReq {
+    #[serde(default = "default_onepassword_id")]
+    provider_id: String,
+    #[serde(default)]
+    filename: String,
+    content_base64: Option<String>,
+    local_path: Option<String>,
+}
+
+fn default_onepassword_id() -> String {
+    "onepassword".to_string()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationCommitReq {
+    items: Vec<CommitMigratedItemInput>,
+    #[serde(default = "default_dedup_skip")]
+    dedup_policy: String,
+    shred_local_path: Option<String>,
+}
+
+fn default_dedup_skip() -> String {
+    "skip".to_string()
 }
 
 #[derive(Deserialize)]

@@ -560,6 +560,144 @@
   "lang_zhHant": {
     "message": "繁體中文"
   },
+  "migrate_chooseFile": {
+    "message": "Выбрать экспорт 1Password (.1pux / .csv)"
+  },
+  "migrate_clearPreview": {
+    "message": "Выбрать другой файл"
+  },
+  "migrate_cliDesc": {
+    "message": "Если в 1Password 8 включена интеграция с CLI, нажмите ниже — после Touch ID / Windows Hello записи загрузятся напрямую в память без открытых файлов на диске."
+  },
+  "migrate_cliDetected": {
+    "message": "✓ Найден 1Password CLI: {path}"
+  },
+  "migrate_cliNotFound": {
+    "message": "1Password CLI (op) не найден. Используйте вкладку импорта .1pux / .csv слева или установите 1Password CLI."
+  },
+  "migrate_cliRunBtn": {
+    "message": "Подключить 1Password и предпросмотреть"
+  },
+  "migrate_cliRunning": {
+    "message": "Безопасное чтение записей через 1Password CLI…"
+  },
+  "migrate_cliTitle": {
+    "message": "Прямой импорт через 1Password CLI (op) без файлов на диске"
+  },
+  "migrate_comingSoonNotice": {
+    "message": "Слот провайдера зарезервирован в общем Rust-реестре миграции; сейчас доступен перенос из 1Password."
+  },
+  "migrate_commitBtn": {
+    "message": "Зашифровать и импортировать ({count} записей) AES-256-GCM"
+  },
+  "migrate_commitSuccess": {
+    "message": "✓ Миграция завершена! Добавлено: {imported}, обновлено: {updated}, пропущено дублей: {skipped}."
+  },
+  "migrate_committing": {
+    "message": "Шифрование записей в Rust-хранилище…"
+  },
+  "migrate_dedupKeepBoth": {
+    "message": "Сохранять все как новые"
+  },
+  "migrate_dedupLabel": {
+    "message": "Политика дубликатов"
+  },
+  "migrate_dedupOverwrite": {
+    "message": "Перезаписывать совпадающие записи"
+  },
+  "migrate_dedupSkip": {
+    "message": "Пропускать существующие (Рекомендуется)"
+  },
+  "migrate_dropSub": {
+    "message": "100% офлайн-разбор в ОЗУ: поддержка 1Password 8 (.1pux) и 1Password 7/8 (.csv)"
+  },
+  "migrate_dropTitle": {
+    "message": "Перетащите .1pux / .csv сюда или нажмите для выбора"
+  },
+  "migrate_guideStep1": {
+    "message": "1. Откройте 1Password 8 Desktop и выберите Файл → Экспорт → Хранилище."
+  },
+  "migrate_guideStep2": {
+    "message": "2. Выберите формат «1Password Unencrypted Export (.1pux)» (сохраняет TOTP, AK/SK, SSH-ключи, БД и разделы) или .csv."
+  },
+  "migrate_guideStep3": {
+    "message": "3. Перетащите файл ниже или выберите его; после импорта можно безопасно затереть и удалить временный файл."
+  },
+  "migrate_guideTitle": {
+    "message": "Экспорт из 1Password за 3 шага"
+  },
+  "migrate_navTitle": {
+    "message": "Миграция из 1Password"
+  },
+  "migrate_previewFormat": {
+    "message": "Формат: {format} · готово записей: {count}"
+  },
+  "migrate_previewSkipped": {
+    "message": "Пропущено {count} удалённых/пустых записей"
+  },
+  "migrate_previewTitle": {
+    "message": "Предпросмотр миграции и категории"
+  },
+  "migrate_previewTotp": {
+    "message": "Включает {count} ключей TOTP / 2FA"
+  },
+  "migrate_provider_apple": {
+    "message": "Apple Passwords"
+  },
+  "migrate_provider_appleDesc": {
+    "message": "Зарезервировано: предстоящая поддержка CSV и Apple Credential Exchange (CXF) из macOS / iOS"
+  },
+  "migrate_provider_bitwarden": {
+    "message": "Bitwarden / Vaultwarden"
+  },
+  "migrate_provider_bitwardenDesc": {
+    "message": "Зарезервировано: предстоящий импорт JSON / CSV"
+  },
+  "migrate_provider_chrome": {
+    "message": "Пароли Chrome / Edge"
+  },
+  "migrate_provider_chromeDesc": {
+    "message": "Зарезервировано: предстоящий импорт CSV из браузера"
+  },
+  "migrate_provider_keepass": {
+    "message": "KeePass / KeePassXC"
+  },
+  "migrate_provider_keepassDesc": {
+    "message": "Зарезервировано: предстоящий импорт KDBX / XML"
+  },
+  "migrate_provider_onepassword": {
+    "message": "1Password"
+  },
+  "migrate_provider_onepasswordDesc": {
+    "message": "Полная поддержка .1pux (AK/SK, SSH, БД, TOTP и разделы), .csv и прямой импорт через 1Password CLI (op) без записи на диск"
+  },
+  "migrate_shredSuccess": {
+    "message": "✓ Временный файл экспорта перезаписан нулями и удалён."
+  },
+  "migrate_shredToggle": {
+    "message": "Перезаписать нулями и надёжно уничтожить временный файл после импорта"
+  },
+  "migrate_sourcesTitle": {
+    "message": "Выберите источник (реестр платформ расширяем)"
+  },
+  "migrate_statusAvailable": {
+    "message": "Доступно сейчас"
+  },
+  "migrate_statusComingSoon": {
+    "message": "Зарезервировано · Скоро"
+  },
+  "migrate_subtitle": {
+    "message": "Быстрый перенос для новых пользователей: 100% офлайн-разбор в общем Rust-ядре без выхода в сеть с немедленным шифрованием AES-256-GCM."
+  },
+  "migrate_tabCli": {
+    "message": "Прямой импорт 1Password CLI (op) без диска"
+  },
+  "migrate_tabFile": {
+    "message": "Импорт файла .1pux / .csv (Рекомендуется)"
+  },
+  "migrate_title": {
+    "message": "Центр миграции в один клик"
+  },
   "otp_androidCapturing": {
     "message": "Распознавание QR-кода с экрана…"
   },

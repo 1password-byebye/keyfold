@@ -15,6 +15,7 @@ public enum MacSidebarItem: Hashable, Sendable {
     case secureNotes
     case conflicts
     case syncCenter
+    case migration
     case identitySecurity
 }
 
@@ -132,6 +133,9 @@ public struct KeyfoldMacRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacCreateIdentity)) { _ in
             showCreateWizard = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacOpenMigration)) { _ in
+            if vault.isUnlocked { sidebarSelection = .migration }
         }
         .onAppear {
             bonjour.startBrowsing()
@@ -479,9 +483,11 @@ public struct KeyfoldMacRootView: View {
                 }
 
                 Section("同步与安全") {
-                    Label("同步中心", systemImage: "arrow.triangle.2.circlepath")
+                    Label(kfTr("win.navSyncCenter"), systemImage: "arrow.triangle.2.circlepath")
                         .tag(MacSidebarItem.syncCenter)
-                    Label("身份与安全", systemImage: "checkmark.shield")
+                    Label(kfTr("migrate.navTitle"), systemImage: "square.and.arrow.down.on.square")
+                        .tag(MacSidebarItem.migration)
+                    Label(kfTr("win.navSecurity"), systemImage: "checkmark.shield")
                         .tag(MacSidebarItem.identitySecurity)
                 }
             }
@@ -534,6 +540,8 @@ public struct KeyfoldMacRootView: View {
             macConflictListColumn
         case .syncCenter:
             macSyncSummaryColumn
+        case .migration:
+            macSecuritySummaryColumn
         case .identitySecurity:
             macSecuritySummaryColumn
         default:
@@ -579,9 +587,13 @@ public struct KeyfoldMacRootView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Indigo21.ink)
                     if searchText.isEmpty {
-                        Button("添加新凭据") { showAddLoginSheet = true }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Indigo21.action)
+                        HStack(spacing: 8) {
+                            Button(kfTr("app.add")) { showAddLoginSheet = true }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Indigo21.action)
+                            Button(kfTr("migrate.navTitle")) { sidebarSelection = .migration }
+                                .buttonStyle(.bordered)
+                        }
                     }
                     Spacer()
                 }
@@ -808,6 +820,8 @@ public struct KeyfoldMacRootView: View {
                 onOpenBindHub: { showSynologyBindSheet = true },
                 onToast: showToast
             )
+        case .migration:
+            MacMigrationCenterDetailView(vault: vault, onToast: showToast)
         case .identitySecurity:
             MacIdentitySecurityDetailView(
                 vault: vault,
@@ -1622,5 +1636,6 @@ public extension Notification.Name {
     static let keyfoldMacNewLogin = Notification.Name("app.keyfold.mac.newLogin")
     static let keyfoldMacSyncNow = Notification.Name("app.keyfold.mac.syncNow")
     static let keyfoldMacCreateIdentity = Notification.Name("app.keyfold.mac.createIdentity")
+    static let keyfoldMacOpenMigration = Notification.Name("app.keyfold.mac.openMigration")
 }
 #endif

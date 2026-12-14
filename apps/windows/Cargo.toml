@@ -20,6 +20,7 @@ indexing_slicing = "warn"
 base64ct = { version = "1.8", features = ["alloc"] }
 getrandom = "0.4"
 keyfold-crypto = { path = "../../core/crypto" }
+keyfold-migration = { path = "../../core/migration" }
 keyfold-native-host = { path = "../../core/native-host" }
 keyfold-sync = { path = "../../core/sync" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

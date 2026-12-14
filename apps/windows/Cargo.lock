@@ -565,6 +565,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyfold-migration"
+version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "keyfold-native-host"
 version = "0.1.0"
 dependencies = [
@@ -591,6 +598,7 @@ dependencies = [
  "base64ct",
  "getrandom 0.4.4",
  "keyfold-crypto",
+ "keyfold-migration",
  "keyfold-native-host",
  "keyfold-sync",
  "rustls",

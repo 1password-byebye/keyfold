@@ -940,3 +940,99 @@ fn test_chrome_manifest_validation_and_extension_id_guard() {
         "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"
     );
 }
+
+#[test]
+fn test_onepassword_migration_e2e_zero_plaintext_dedup_and_secure_shred() {
+    let tmp = TempVaultDir::new("migration-1p");
+    let vault = VaultController::open(tmp.path().to_path_buf(), Some("WinMigrate".into()), None).unwrap();
+    vault
+        .create_identity("迁移测试", IdentityGlyph::User, "migrate-master-2026!")
+        .unwrap();
+
+    // 1. Provider registry lists 1Password active + Apple Passwords / Chrome / Bitwarden / KeePass reserved
+    let providers_val = keyfold_windows::migration_bridge::providers_payload();
+    let providers = providers_val["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), 5);
+    assert_eq!(providers[0]["id"], "onepassword");
+    assert_eq!(providers[0]["status"], "available");
+    assert_eq!(providers[1]["id"], "apple_passwords");
+    assert_eq!(providers[1]["status"], "coming_soon");
+
+    // 2. Preview 1Password CSV with Login + TOTP + API Credential + Secure Note
+    let csv = "Title,Url,Username,Password,OTPAuth,Favorite,Tags,Notes,Type\n\
+GitHub,https://github.com/login,alice@corp.dev,1P_GitHub_Secret!99,otpauth://totp/GH:alice@corp.dev?secret=JBSWY3DPEHPK3PXP,true,dev,Primary git,Login\n\
+Aliyun OSS,https://oss.console.aliyun.com,LTAI5tMigrateAK,1P_Aliyun_SecretSK!88,,false,cloud,Prod OSS,API Credential\n\
+Prod Env,,,\"\",,false,ops,STRIPE_KEY=sk_1p_secret_777,Secure Note\n";
+
+    let tmp_export = tmp.path().join("1password_export.csv");
+    std::fs::write(&tmp_export, csv).unwrap();
+
+    let preview = keyfold_windows::migration_bridge::preview_from_bytes(
+        &vault,
+        "onepassword",
+        "1password_export.csv",
+        csv.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(preview["summary"]["totalItems"], 3);
+    assert_eq!(preview["summary"]["loginCount"], 1);
+    assert_eq!(preview["summary"]["apiCredentialCount"], 1);
+    assert_eq!(preview["summary"]["secureNoteCount"], 1);
+    assert_eq!(preview["summary"]["totpCount"], 1);
+    assert_eq!(preview["summary"]["duplicateCount"], 0);
+
+    // 3. Commit with AES-256-GCM encryption + secure shred of temp CSV
+    let items: Vec<keyfold_windows::migration_bridge::CommitMigratedItemInput> =
+        serde_json::from_value(preview["items"].clone()).unwrap();
+    let report = keyfold_windows::migration_bridge::commit_migrated_items(
+        &vault,
+        items.clone(),
+        "skip",
+        Some(tmp_export.to_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(report.imported_count, 3);
+    assert_eq!(report.updated_count, 0);
+    assert_eq!(report.skipped_count, 0);
+    assert!(report.shredded_source_file);
+    assert!(!tmp_export.exists(), "Temporary export CSV MUST be shredded after commit");
+
+    // 4. Verify ZERO plaintext secrets leaked anywhere in the vault directory!
+    let mut disk_files = Vec::new();
+    walk_files(tmp.path(), &mut disk_files);
+    for file in &disk_files {
+        let raw = fs::read(file).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        for secret in ["1P_GitHub_Secret!99", "JBSWY3DPEHPK3PXP", "1P_Aliyun_SecretSK!88", "sk_1p_secret_777"] {
+            assert!(
+                !text.contains(secret),
+                "Migrated secret '{secret}' leaked in plaintext inside {}!",
+                file.display()
+            );
+        }
+    }
+
+    // 5. Re-importing same items with `skip` skips all 3 duplicates; `overwrite` updates all 3
+    let skip_rep = keyfold_windows::migration_bridge::commit_migrated_items(&vault, items.clone(), "skip", None).unwrap();
+    assert_eq!(skip_rep.imported_count, 0);
+    assert_eq!(skip_rep.skipped_count, 3);
+
+    let overwrite_rep = keyfold_windows::migration_bridge::commit_migrated_items(&vault, items, "overwrite", None).unwrap();
+    assert_eq!(overwrite_rep.imported_count, 0);
+    assert_eq!(overwrite_rep.updated_count, 3);
+
+    // 6. Lock & re-unlock verifies migrated records decrypt cleanly from Rust KFR1 .kfobj!
+    vault.lock_current_session();
+    vault.unlock_selected_identity(None, "migrate-master-2026!").unwrap();
+    let snap = vault.snapshot().unwrap();
+    assert_eq!(snap.items.len(), 3);
+    let gh = snap.items.iter().find(|i| i.domain == "github.com").unwrap();
+    assert_eq!(gh.password, "1P_GitHub_Secret!99");
+    let otp = gh
+        .sections
+        .iter()
+        .flat_map(|s| s.fields.iter())
+        .find(|f| f.field_type == ExtraFieldType::Otp)
+        .unwrap();
+    assert_eq!(otp.value, "JBSWY3DPEHPK3PXP");
+}

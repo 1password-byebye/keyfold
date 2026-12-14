@@ -560,6 +560,144 @@
   "lang_zhHant": {
     "message": "繁體中文"
   },
+  "migrate_chooseFile": {
+    "message": "选择 1Password 导出文件 (.1pux / .csv)"
+  },
+  "migrate_clearPreview": {
+    "message": "重新选择文件"
+  },
+  "migrate_cliDesc": {
+    "message": "若本机已安装 1Password 8 并开启「与 1Password CLI 集成」，点击下方按钮将触发 Touch ID / Windows Hello 认证，直接从内存管道读取全部条目，硬盘零明文残留。"
+  },
+  "migrate_cliDetected": {
+    "message": "✓ 已检测到 1Password CLI：{path}"
+  },
+  "migrate_cliNotFound": {
+    "message": "未检测到 1Password CLI (op)。可直接使用左侧「导入 .1pux / .csv 文件」，或安装 1Password CLI 后重试。"
+  },
+  "migrate_cliRunBtn": {
+    "message": "一键连接 1Password 读取并预览"
+  },
+  "migrate_cliRunning": {
+    "message": "正在通过 1Password CLI 安全读取条目…"
+  },
+  "migrate_cliTitle": {
+    "message": "通过 1Password CLI (op) 零明文落盘直导"
+  },
+  "migrate_comingSoonNotice": {
+    "message": "该迁移来源已预留标准 Rust 解析接口，当前版本优先开放 1Password 一键迁移。"
+  },
+  "migrate_commitBtn": {
+    "message": "一键 AES-256-GCM 加密导入（{count} 条）"
+  },
+  "migrate_commitSuccess": {
+    "message": "✓ 迁移完成！新增 {imported} 条、更新 {updated} 条、跳过重复 {skipped} 条。"
+  },
+  "migrate_committing": {
+    "message": "正在逐条加密写入 Rust 保险库…"
+  },
+  "migrate_dedupKeepBoth": {
+    "message": "全部保留为新条目"
+  },
+  "migrate_dedupLabel": {
+    "message": "重复条目处理策略"
+  },
+  "migrate_dedupOverwrite": {
+    "message": "用新数据覆盖同名同账号"
+  },
+  "migrate_dedupSkip": {
+    "message": "跳过已存在条目（推荐）"
+  },
+  "migrate_dropSub": {
+    "message": "全程离线内存解析，支持自动识别 1Password 8 (.1pux) 与 1Password 7/8 (.csv)"
+  },
+  "migrate_dropTitle": {
+    "message": "拖放 .1pux / .csv 文件到此处，或点击选择"
+  },
+  "migrate_guideStep1": {
+    "message": "1. 打开 1Password 8 桌面端，点击菜单「文件 → 导出 → 选择保险库」。"
+  },
+  "migrate_guideStep2": {
+    "message": "2. 格式优先选择「1Password 未加密导出 (.1pux)」（完整保留 TOTP、AK/SK、SSH 私钥、数据库与自定义分组），或通用 .csv。"
+  },
+  "migrate_guideStep3": {
+    "message": "3. 将导出文件拖入下方区域或点击选择；导入完成后可一键安全粉碎该临时明文文件。"
+  },
+  "migrate_guideTitle": {
+    "message": "3 步从 1Password 导出完整数据"
+  },
+  "migrate_navTitle": {
+    "message": "从 1Password 迁移"
+  },
+  "migrate_previewFormat": {
+    "message": "识别格式：{format} · 共 {count} 条可导入"
+  },
+  "migrate_previewSkipped": {
+    "message": "已自动跳过 {count} 条回收站/空条目"
+  },
+  "migrate_previewTitle": {
+    "message": "迁移预览与分类核对"
+  },
+  "migrate_previewTotp": {
+    "message": "含 {count} 条动态验证码 (TOTP)"
+  },
+  "migrate_provider_apple": {
+    "message": "Apple 密码 (Passwords)"
+  },
+  "migrate_provider_appleDesc": {
+    "message": "已预留接口：后续支持 macOS / iOS 密码导出 CSV 与 Apple Credential Exchange (CXF)"
+  },
+  "migrate_provider_bitwarden": {
+    "message": "Bitwarden / Vaultwarden"
+  },
+  "migrate_provider_bitwardenDesc": {
+    "message": "已预留接口：后续支持 JSON / CSV 与组织集合迁移"
+  },
+  "migrate_provider_chrome": {
+    "message": "Chrome / Edge 密码"
+  },
+  "migrate_provider_chromeDesc": {
+    "message": "已预留接口：后续支持浏览器导出 CSV 一键迁移"
+  },
+  "migrate_provider_keepass": {
+    "message": "KeePass / KeePassXC"
+  },
+  "migrate_provider_keepassDesc": {
+    "message": "已预留接口：后续支持 KDBX / XML 迁移"
+  },
+  "migrate_provider_onepassword": {
+    "message": "1Password"
+  },
+  "migrate_provider_onepasswordDesc": {
+    "message": "完整支持 .1pux（保留 AK/SK、SSH、数据库、TOTP 与自定义分组）、.csv 与 1Password CLI (op) 零落盘直连"
+  },
+  "migrate_shredSuccess": {
+    "message": "✓ 已将临时导出文件覆写清零并彻底删除。"
+  },
+  "migrate_shredToggle": {
+    "message": "导入完成后，立即覆写清零并安全粉碎该临时导出文件"
+  },
+  "migrate_sourcesTitle": {
+    "message": "选择迁移来源（已预留多平台扩展）"
+  },
+  "migrate_statusAvailable": {
+    "message": "立即可用"
+  },
+  "migrate_statusComingSoon": {
+    "message": "预留 · 即将支持"
+  },
+  "migrate_subtitle": {
+    "message": "新用户零门槛迁入：全程本机 Rust 引擎解析，明文绝不触网，一键 AES-256-GCM 加密写入当前保险库。"
+  },
+  "migrate_tabCli": {
+    "message": "1Password 桌面端 CLI 零落盘直导"
+  },
+  "migrate_tabFile": {
+    "message": "导入 .1pux / .csv 文件（推荐）"
+  },
+  "migrate_title": {
+    "message": "一键迁移中心"
+  },
   "otp_androidCapturing": {
     "message": "正在识别屏幕窗口二维码…"
   },

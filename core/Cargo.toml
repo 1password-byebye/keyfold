@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "sync",
     "crypto",
+    "migration",
     "ffi",
     "native-host",
 ]
