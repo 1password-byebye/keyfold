@@ -66,10 +66,12 @@ public final class VaultController: ObservableObject {
     @Published public private(set) var activePairingOffer: PairingOfferDTO?
     @Published public private(set) var activePairingFingerprint: String?
     @Published public private(set) var lastPairedNotice: String?
+    @Published public private(set) var biometricQuickUnlockEnabled: Bool = false
 
     private var activeRootKey: MutableSecretBox?
     private let keychain: any SecretKeyStore
     private let storage: EncryptedVaultStorage
+    private let syncSystemAutoFill: Bool
     private let deviceSigner: DeviceP256Signer?
     private var lanServer: LANPeerSyncServer?
     private let pairingLock = NSLock()
@@ -82,6 +84,7 @@ public final class VaultController: ObservableObject {
         storage: EncryptedVaultStorage? = nil
     ) {
         self.keychain = keychain
+        self.syncSystemAutoFill = keychain is AppleKeychainStore
         if let storage {
             self.storage = storage
         } else {
@@ -103,11 +106,110 @@ public final class VaultController: ObservableObject {
         do {
             let loaded = try storage.loadProfiles()
             self.profiles = loaded
-            if selectedProfileID == nil {
+            if selectedProfileID == nil || !loaded.contains(where: { $0.id == selectedProfileID }) {
                 selectedProfileID = loaded.first?.id
             }
+            refreshBiometricQuickUnlockFlag()
         } catch {
             self.lastErrorMessage = "无法读取本机身份目录：\(error.localizedDescription)"
+        }
+    }
+
+    public func selectProfile(bySpaceID spaceID: String) {
+        if let match = profiles.first(where: { $0.spaceIDString == spaceID }) {
+            switchIdentity(to: match.id)
+        }
+    }
+
+    public func refreshBiometricQuickUnlockFlag() {
+        guard let profile = activeProfile else {
+            biometricQuickUnlockEnabled = false
+            return
+        }
+        biometricQuickUnlockEnabled = keychain.hasQuickUnlockRootKey(forVaultID: profile.vaultID)
+    }
+
+    /// Enables or disables Face ID / Touch ID quick unlock for the active identity.
+    /// When enabled, the 256-bit `VaultRootKey` is sealed in the shared Apple Keychain
+    /// under hardware biometry access control so AutoFill extensions unlock with 0 MiB KDF RAM.
+    public func setBiometricQuickUnlockEnabled(_ enabled: Bool) throws {
+        guard let profile = activeProfile else { throw VaultActionError.locked }
+        if enabled {
+            guard isUnlocked, let rootKeyBox = activeRootKey else {
+                throw VaultActionError.locked
+            }
+            try rootKeyBox.withBytes { rk in
+                try keychain.saveQuickUnlockRootKey(rk, forVaultID: profile.vaultID)
+            }
+            biometricQuickUnlockEnabled = true
+        } else {
+            try keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
+            biometricQuickUnlockEnabled = false
+        }
+    }
+
+    /// Unlocks the selected identity using the biometry-gated `VaultRootKey` stored in the
+    /// shared Keychain Access Group — zero Argon2id RAM usage, safe inside iOS AutoFill Extensions.
+    public func unlockSelectedIdentityWithBiometry(reason: String = kfTr("autofill.biometryReason")) async -> Bool {
+        guard let profile = activeProfile else {
+            lastErrorMessage = "未选择要解锁的身份"
+            return false
+        }
+        guard keychain.hasQuickUnlockRootKey(forVaultID: profile.vaultID) else {
+            lastErrorMessage = kfTr("autofill.biometryNotEnabled")
+            return false
+        }
+
+        isBusy = true
+        lastErrorMessage = nil
+        defer { isBusy = false }
+
+        do {
+            let ks = self.keychain
+            let vaultStorage = self.storage
+            let unlocked = try await Task.detached(priority: .userInitiated) { () throws -> (rootKey: Data, state: ReconstructedVaultState) in
+                let rootKey = try ks.loadQuickUnlockRootKey(forVaultID: profile.vaultID, localizedReason: reason)
+                let state = try SyncEngine.reconstructVaultState(
+                    rootKey: rootKey,
+                    vaultID: profile.vaultID,
+                    generation: profile.keyGeneration,
+                    spaceID: profile.spaceIDString,
+                    storage: vaultStorage
+                )
+                return (rootKey, state)
+            }.value
+
+            activeRootKey?.wipe()
+            activeRootKey = MutableSecretBox(unlocked.rootKey)
+            items = unlocked.state.items
+            conflicts = unlocked.state.conflicts
+            updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
+            var updated = profile
+            updated.hasConflict = !unlocked.state.conflicts.isEmpty
+            updated.conflictItemTitle = unlocked.state.conflicts.first?.itemTitle
+            updated.missingParentHex = unlocked.state.missingParentHex
+            updateProfile(updated)
+            isUnlocked = true
+            refreshBiometricQuickUnlockFlag()
+            scheduleAutoFillIndexSync()
+            return true
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func scheduleAutoFillIndexSync() {
+        guard syncSystemAutoFill, isUnlocked, let profile = activeProfile else { return }
+        let snapshotItems = self.items
+        let spaceID = profile.spaceIDString
+        let defaults = profile.defaultAccountIDs
+        Task {
+            await AutoFillIdentitySync.syncToSystemStore(
+                items: snapshotItems,
+                spaceID: spaceID,
+                defaultAccountIDs: defaults
+            )
         }
     }
 
@@ -396,6 +498,8 @@ public final class VaultController: ObservableObject {
             updated.missingParentHex = unlocked.state.missingParentHex
             updateProfile(updated)
             isUnlocked = true
+            refreshBiometricQuickUnlockFlag()
+            scheduleAutoFillIndexSync()
             return true
         } catch KeyfoldCryptoError.authenticationFailed {
             lastErrorMessage = "主密码或本机 Secret Key 验证失败，无法解包根密钥"
@@ -417,6 +521,7 @@ public final class VaultController: ObservableObject {
         lockCurrentSession()
         selectedProfileID = profileID
         lastErrorMessage = nil
+        refreshBiometricQuickUnlockFlag()
     }
 
     public func lockCurrentSession() {
@@ -429,7 +534,7 @@ public final class VaultController: ObservableObject {
 
     // MARK: - Save / Edit Encrypted Login Item (with Multi-Account & Custom Sections)
 
-    public static func isValidExactDomain(_ domain: String) -> Bool {
+    public nonisolated static func isValidExactDomain(_ domain: String) -> Bool {
         let pattern = #"^[a-z0-9-]+(\.[a-z0-9-]+)+$"#
         return domain.range(of: pattern, options: .regularExpression) != nil
     }
@@ -599,6 +704,7 @@ public final class VaultController: ObservableObject {
             updated.missingParentHex = state.missingParentHex
         }
         updateProfile(updated)
+        scheduleAutoFillIndexSync()
     }
 
     private func updateCachedHeads(_ heads: [String], for spaceID: String) {

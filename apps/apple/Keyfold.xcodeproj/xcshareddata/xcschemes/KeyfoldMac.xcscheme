@@ -21,6 +21,20 @@
                ReferencedContainer = "container:Keyfold.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "D3ADEA5F7A064EAB2432B1FE"
+               BuildableName = "KeyfoldMacAutoFill.appex"
+               BlueprintName = "KeyfoldMacAutoFill"
+               ReferencedContainer = "container:Keyfold.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

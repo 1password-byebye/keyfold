@@ -191,6 +191,66 @@
   "auth_welcomeWinMeta": {
     "message": "Windows ローカル優先 · クラウド不要 · 共有 Rust 耐量子コア · DPAPI + Chrome 暗号化ブリッジ"
   },
+  "autofill_allLoginsSection": {
+    "message": "その他の Web ログイン"
+  },
+  "autofill_biometryNotEnabled": {
+    "message": "先に Keyfold 本体の「ID とセキュリティ」で生体認証クイック解除を有効にするか、マスターパスワードで解除してください"
+  },
+  "autofill_biometryReason": {
+    "message": "生体認証で Keyfold 自動入力の認証情報をロック解除します"
+  },
+  "autofill_biometrySub": {
+    "message": "共有キーチェーンにハードウェア生体認証保護のルート鍵を保持し、自動入力拡張を KDF メモリ 0 で高速解除します"
+  },
+  "autofill_biometryTitle": {
+    "message": "Face ID / Touch ID クイック解除"
+  },
+  "autofill_disabled": {
+    "message": "未設定"
+  },
+  "autofill_enableOneTap": {
+    "message": "システム自動入力を有効にする"
+  },
+  "autofill_enabled": {
+    "message": "有効"
+  },
+  "autofill_extTitle": {
+    "message": "Keyfold 自動入力"
+  },
+  "autofill_fillOtp": {
+    "message": "コードを入力"
+  },
+  "autofill_fillPassword": {
+    "message": "自動入力"
+  },
+  "autofill_matchedSection": {
+    "message": "完全一致サイト（{domain}）"
+  },
+  "autofill_noMatchingLogins": {
+    "message": "このドメインに一致するログインがありません。検索するか ID を切り替えてください。"
+  },
+  "autofill_noProfiles": {
+    "message": "ローカル ID がありません。先に Keyfold 本体で保管庫を作成してください。"
+  },
+  "autofill_openSettings": {
+    "message": "自動入力設定を開く"
+  },
+  "autofill_pickTextSection": {
+    "message": "挿入する項目を選択"
+  },
+  "autofill_sectionTitle": {
+    "message": "システム自動入力とクイック解除"
+  },
+  "autofill_syncIndexNow": {
+    "message": "自動入力インデックスを更新"
+  },
+  "autofill_systemStatus": {
+    "message": "システムパスワード自動入力"
+  },
+  "autofill_unlockWithBiometry": {
+    "message": "Face ID / Touch ID で解除"
+  },
   "chrome_autoLock": {
     "message": "アイドル自動ロック"
   },

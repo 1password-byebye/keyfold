@@ -191,6 +191,66 @@
   "auth_welcomeWinMeta": {
     "message": "Windows Local-First · Zero Cloud Account · Shared Rust Post-Quantum Core · DPAPI + Chrome Encrypted Bridge"
   },
+  "autofill_allLoginsSection": {
+    "message": "Other Website Logins"
+  },
+  "autofill_biometryNotEnabled": {
+    "message": "Enable Face ID / Touch ID Quick Unlock in the Keyfold app first, or unlock with your Master Password"
+  },
+  "autofill_biometryReason": {
+    "message": "Authenticate with biometrics to unlock Keyfold AutoFill credentials"
+  },
+  "autofill_biometrySub": {
+    "message": "Protects a root-key copy with hardware biometrics in the shared Keychain so AutoFill unlocks instantly with zero KDF RAM overhead"
+  },
+  "autofill_biometryTitle": {
+    "message": "Face ID / Touch ID Quick Unlock"
+  },
+  "autofill_disabled": {
+    "message": "Not Enabled"
+  },
+  "autofill_enableOneTap": {
+    "message": "Enable System AutoFill"
+  },
+  "autofill_enabled": {
+    "message": "Enabled"
+  },
+  "autofill_extTitle": {
+    "message": "Keyfold AutoFill"
+  },
+  "autofill_fillOtp": {
+    "message": "Fill Code"
+  },
+  "autofill_fillPassword": {
+    "message": "AutoFill"
+  },
+  "autofill_matchedSection": {
+    "message": "Exact Match ({domain})"
+  },
+  "autofill_noMatchingLogins": {
+    "message": "No login saved for this domain. Search below or switch identity."
+  },
+  "autofill_noProfiles": {
+    "message": "No local identity found. Open the Keyfold app first to create or restore a vault."
+  },
+  "autofill_openSettings": {
+    "message": "Open AutoFill Settings"
+  },
+  "autofill_pickTextSection": {
+    "message": "Choose Field to Insert"
+  },
+  "autofill_sectionTitle": {
+    "message": "System AutoFill & Quick Unlock"
+  },
+  "autofill_syncIndexNow": {
+    "message": "Refresh AutoFill Index"
+  },
+  "autofill_systemStatus": {
+    "message": "System Password AutoFill"
+  },
+  "autofill_unlockWithBiometry": {
+    "message": "Unlock with Face ID / Touch ID"
+  },
   "chrome_autoLock": {
     "message": "Idle Auto-Lock"
   },

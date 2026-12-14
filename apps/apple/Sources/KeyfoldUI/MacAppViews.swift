@@ -302,6 +302,22 @@ public struct KeyfoldMacRootView: View {
                             DesignCallout(icon: "checkmark.shield", title: notice, tone: .ok)
                         }
 
+                        if vault.biometricQuickUnlockEnabled {
+                            IndigoPrimaryButton(
+                                kfTr("autofill.unlockWithBiometry"),
+                                systemImage: "touchid",
+                                isLoading: vault.isBusy
+                            ) {
+                                Task {
+                                    let ok = await vault.unlockSelectedIdentityWithBiometry()
+                                    if ok {
+                                        unlockPassword = ""
+                                        selectedDomain = vault.platformGroups(sortOrder: sortOrder).first?.domain
+                                    }
+                                }
+                            }
+                        }
+
                         IndigoPrimaryButton("解锁保险库", systemImage: "lock.open", isLoading: vault.isBusy) {
                             Task { await performMacUnlock() }
                         }
@@ -1526,6 +1542,12 @@ private struct MacIdentitySecurityDetailView: View {
                     .foregroundStyle(Indigo21.ink)
 
                 if let profile = vault.activeProfile {
+                    Text(kfTr("autofill.sectionTitle"))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Indigo21.ink)
+
+                    AutoFillSettingsCard(vault: vault)
+
                     GroupedCard {
                         KeyfoldLanguageSettingsRow()
                         InsetDivider()

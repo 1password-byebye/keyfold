@@ -107,15 +107,29 @@ public struct UnlockView: View {
                             .padding(.top, 10)
                     }
 
+                    if vault.biometricQuickUnlockEnabled {
+                        IndigoPrimaryButton(
+                            kfTr("autofill.unlockWithBiometry"),
+                            systemImage: "faceid",
+                            isLoading: vault.isBusy
+                        ) {
+                            Task {
+                                let ok = await vault.unlockSelectedIdentityWithBiometry()
+                                if ok { masterPassword = "" }
+                            }
+                        }
+                        .padding(.top, 16)
+                    }
+
                     IndigoPrimaryButton(
                         kfTr("auth.unlockBtn"),
-                        systemImage: "faceid",
+                        systemImage: "lock.open",
                         isLoading: vault.isBusy,
                         disabled: !vault.hasLocalSecretKey(for: active)
                     ) {
                         Task { await performUnlock() }
                     }
-                    .padding(.top, 16)
+                    .padding(.top, vault.biometricQuickUnlockEnabled ? 10 : 16)
                 }
 
                 Button(kfTr("auth.createNew"), action: onAddIdentity)

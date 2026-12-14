@@ -191,6 +191,66 @@
   "auth_welcomeWinMeta": {
     "message": "Windows локально · Без облака · Общее постквантовое Rust-ядро · DPAPI + шифрованный мост Chrome"
   },
+  "autofill_allLoginsSection": {
+    "message": "Другие веб-логины"
+  },
+  "autofill_biometryNotEnabled": {
+    "message": "Сначала включите быструю разблокировку в приложении Keyfold или введите мастер-пароль"
+  },
+  "autofill_biometryReason": {
+    "message": "Пройдите биометрию, чтобы разблокировать автозаполнение Keyfold"
+  },
+  "autofill_biometrySub": {
+    "message": "Хранит копию корневого ключа в общей связке ключей под защитой биометрии — расширение открывается мгновенно без расхода памяти KDF"
+  },
+  "autofill_biometryTitle": {
+    "message": "Быстрая разблокировка Face ID / Touch ID"
+  },
+  "autofill_disabled": {
+    "message": "Отключено"
+  },
+  "autofill_enableOneTap": {
+    "message": "Включить системное автозаполнение"
+  },
+  "autofill_enabled": {
+    "message": "Включено"
+  },
+  "autofill_extTitle": {
+    "message": "Автозаполнение Keyfold"
+  },
+  "autofill_fillOtp": {
+    "message": "Вставить код"
+  },
+  "autofill_fillPassword": {
+    "message": "Заполнить"
+  },
+  "autofill_matchedSection": {
+    "message": "Точное совпадение ({domain})"
+  },
+  "autofill_noMatchingLogins": {
+    "message": "Для этого домена логинов нет. Воспользуйтесь поиском или смените профиль."
+  },
+  "autofill_noProfiles": {
+    "message": "Локальный профиль не найден. Сначала откройте приложение Keyfold."
+  },
+  "autofill_openSettings": {
+    "message": "Открыть настройки автозаполнения"
+  },
+  "autofill_pickTextSection": {
+    "message": "Выберите поле для вставки"
+  },
+  "autofill_sectionTitle": {
+    "message": "Системное автозаполнение и быстрая разблокировка"
+  },
+  "autofill_syncIndexNow": {
+    "message": "Обновить индекс автозаполнения"
+  },
+  "autofill_systemStatus": {
+    "message": "Системное автозаполнение паролей"
+  },
+  "autofill_unlockWithBiometry": {
+    "message": "Разблокировать по Face ID / Touch ID"
+  },
   "chrome_autoLock": {
     "message": "Автоблокировка"
   },

@@ -78,6 +78,14 @@ public struct IdentitySettingsView: View {
                                 .buttonStyle(.plain)
                             }
 
+                            Text(kfTr("autofill.sectionTitle"))
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(Indigo21.ink)
+                                .padding(.top, 22)
+                                .padding(.bottom, 12)
+
+                            AutoFillSettingsCard(vault: vault)
+
                             Text("保护与恢复")
                                 .font(.system(size: 19, weight: .semibold))
                                 .foregroundStyle(Indigo21.ink)

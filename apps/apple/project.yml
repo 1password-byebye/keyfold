@@ -25,6 +25,7 @@ targets:
       - path: KeyfoldiOS/App
     settings:
       base:
+        DEVELOPMENT_TEAM: K92KF5CD2Z
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
         INFOPLIST_FILE: KeyfoldiOS/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldiOS/App/KeyfoldiOS.entitlements
@@ -33,6 +34,33 @@ targets:
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - target: KeyfoldiOSAutoFill
+      - package: KeyfoldApple
+        product: KeyfoldCore
+      - package: KeyfoldApple
+        product: KeyfoldUI
+      - package: KeyfoldApple
+        product: KeyfoldTransport
+
+  KeyfoldiOSAutoFill:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: KeyfoldiOS/AutoFillExtension
+    settings:
+      base:
+        DEVELOPMENT_TEAM: K92KF5CD2Z
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.autofill
+        INFOPLIST_FILE: KeyfoldiOS/AutoFillExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: KeyfoldiOS/AutoFillExtension/KeyfoldiOSAutoFill.entitlements
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
     dependencies:
       - package: KeyfoldApple
         product: KeyfoldCore
@@ -48,14 +76,39 @@ targets:
       - path: KeyfoldMac/App
     settings:
       base:
+        DEVELOPMENT_TEAM: K92KF5CD2Z
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
         INFOPLIST_FILE: KeyfoldMac/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldMac/App/KeyfoldMac.entitlements
         CODE_SIGN_STYLE: Automatic
-        CODE_SIGN_IDENTITY: "-"
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: NO
         COMBINE_HIDPI_IMAGES: YES
+    dependencies:
+      - target: KeyfoldMacAutoFill
+      - package: KeyfoldApple
+        product: KeyfoldCore
+      - package: KeyfoldApple
+        product: KeyfoldUI
+      - package: KeyfoldApple
+        product: KeyfoldTransport
+
+  KeyfoldMacAutoFill:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: KeyfoldMac/AutoFillExtension
+    settings:
+      base:
+        DEVELOPMENT_TEAM: K92KF5CD2Z
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.autofill
+        INFOPLIST_FILE: KeyfoldMac/AutoFillExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
     dependencies:
       - package: KeyfoldApple
         product: KeyfoldCore
@@ -71,6 +124,7 @@ targets:
       - path: KeyfoldiOS/Tests
     settings:
       base:
+        DEVELOPMENT_TEAM: K92KF5CD2Z
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.tests
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
@@ -85,6 +139,7 @@ schemes:
     build:
       targets:
         KeyfoldiOS: all
+        KeyfoldiOSAutoFill: all
         KeyfoldiOSTests: [test]
     run:
       config: Debug
@@ -103,6 +158,7 @@ schemes:
     build:
       targets:
         KeyfoldMac: all
+        KeyfoldMacAutoFill: all
     run:
       config: Debug
     profile:

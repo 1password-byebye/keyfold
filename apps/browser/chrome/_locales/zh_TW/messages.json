@@ -191,6 +191,66 @@
   "auth_welcomeWinMeta": {
     "message": "Windows 本機優先 · 零雲端帳號 · 共用 Rust 抗量子加密核心 · DPAPI + Chrome 加密橋接"
   },
+  "autofill_allLoginsSection": {
+    "message": "其他網站登入"
+  },
+  "autofill_biometryNotEnabled": {
+    "message": "請先在 Keyfold 主應用的「身分與安全」開啟生物辨識快速解鎖，或輸入主密碼解鎖"
+  },
+  "autofill_biometryReason": {
+    "message": "驗證本機生物辨識以解鎖 Keyfold 自動填寫憑證"
+  },
+  "autofill_biometrySub": {
+    "message": "在共用鑰匙圈中以硬體生物辨識保護根金鑰副本，自動填寫擴充零 KDF 記憶體秒開"
+  },
+  "autofill_biometryTitle": {
+    "message": "Face ID / Touch ID 快速解鎖"
+  },
+  "autofill_disabled": {
+    "message": "未開啟"
+  },
+  "autofill_enableOneTap": {
+    "message": "一鍵開啟系統自動填寫"
+  },
+  "autofill_enabled": {
+    "message": "已開啟"
+  },
+  "autofill_extTitle": {
+    "message": "Keyfold 自動填寫"
+  },
+  "autofill_fillOtp": {
+    "message": "填寫驗證碼"
+  },
+  "autofill_fillPassword": {
+    "message": "自動填寫"
+  },
+  "autofill_matchedSection": {
+    "message": "精確匹配網站（{domain}）"
+  },
+  "autofill_noMatchingLogins": {
+    "message": "找不到目前網站的登入帳號，可在下方搜尋或切換至其他身分。"
+  },
+  "autofill_noProfiles": {
+    "message": "尚未建立本機保險庫身分，請先開啟 Keyfold 主應用完成初始化。"
+  },
+  "autofill_openSettings": {
+    "message": "前往系統自動填寫設定"
+  },
+  "autofill_pickTextSection": {
+    "message": "選擇要插入的欄位內容"
+  },
+  "autofill_sectionTitle": {
+    "message": "系統自動填寫與擴充解鎖"
+  },
+  "autofill_syncIndexNow": {
+    "message": "重新整理系統自動填寫索引"
+  },
+  "autofill_systemStatus": {
+    "message": "系統密碼自動填寫"
+  },
+  "autofill_unlockWithBiometry": {
+    "message": "使用 Face ID / Touch ID 快速解鎖"
+  },
   "chrome_autoLock": {
     "message": "閒置自動鎖定"
   },

@@ -7,7 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		087ABEE456349EA0DFC83D56 /* KeyfoldiOSAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		0C5BBED5A6F6E6A7C0E41495 /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = 247F9E3C80A7C0455885A7FE /* KeyfoldUI */; };
+		1E860C257C76BA41EB38DDA5 /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = 5DA67261055F7B0028AE4E05 /* KeyfoldTransport */; };
 		2865CB07C0B43C27E5423069 /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = DA1E001E6791EE5FC6CB85AF /* KeyfoldTransport */; };
+		2F00A86804532E91C7B9C394 /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = C8098851C74F57611FFF3DCA /* KeyfoldUI */; };
 		330C89D88BED1C7BF2F66B6E /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = EBA0995BD73FC3383F465BC6 /* KeyfoldUI */; };
 		35F27434F913C50D10E8F8EE /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = 827868D13D53364B65986363 /* KeyfoldCore */; };
 		495486C4D643A639E2209F11 /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = DCA7A06CCF2319CCB8DF2864 /* KeyfoldUI */; };
@@ -15,13 +19,33 @@
 		4F87237D556BBCE329DBF467 /* KeyfoldiOSKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B05ABB189225C143FDEEE2 /* KeyfoldiOSKeychainTests.swift */; };
 		5645C16553A8DE8445F13B57 /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0ADEA741D8BC9AFBEE1EE4F2 /* KeyfoldCore */; };
 		5BA9BCB7F1EADDEABF55BDBE /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = 45256BC0A5EC3FDB2D0527D4 /* KeyfoldTransport */; };
+		6FB79A098BFB9AE756B22B33 /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3DC12A3DD0FAEB0732B67C7A /* KeyfoldCore */; };
+		72CEBEF806796C90CA0CBF9A /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = 98927FFF45E72DC2B1EC3AEF /* KeyfoldTransport */; };
+		968AE4B7432CB1083DA6549D /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = C531AC9B1CD17D7EE2D23090 /* KeyfoldCore */; };
+		A1CCA7AEEC9B56799680E26B /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1BDAB7845A3EDCFB5D75472 /* CredentialProviderViewController.swift */; };
+		A63A51BA813ED9012075451D /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 948EB505D569373CC7AF8413 /* CredentialProviderViewController.swift */; };
 		B96CFD4C22788B8C64BECDA8 /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = E890D91513DF0272913B77C4 /* KeyfoldCore */; };
 		EA17713981D53C16B7610CD6 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 2CBAB94A5707D969B27800E6 /* InfoPlist.strings */; };
 		F34966270BE40619D23261D1 /* KeyfoldMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ADE57F792F601277323BCB1 /* KeyfoldMacApp.swift */; };
+		F60D309D9F868737BDF94F2E /* KeyfoldMacAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = EBC2C372493A089E12111C60 /* KeyfoldMacAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		FC9DCA7F5EB0FBFEECEE4C73 /* KeyfoldiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BA598E87BF5DB9FFD1F7FCC /* KeyfoldiOSApp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		7B085F0806DD4B2C8AF26782 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 037E198B8C9E4D8C8093E0F9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BBE6E8D3864B7FD2DDDD6216;
+			remoteInfo = KeyfoldiOSAutoFill;
+		};
+		AC26C847014F39F50F32DB79 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 037E198B8C9E4D8C8093E0F9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D3ADEA5F7A064EAB2432B1FE;
+			remoteInfo = KeyfoldMacAutoFill;
+		};
 		E0D9E4657AA7B4D77AE951A4 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 037E198B8C9E4D8C8093E0F9 /* Project object */;
@@ -31,16 +55,47 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		312BF62D5ABC6C45C909042B /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				087ABEE456349EA0DFC83D56 /* KeyfoldiOSAutoFill.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C6F66CD569FA5B893C903E4B /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F60D309D9F868737BDF94F2E /* KeyfoldMacAutoFill.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		049EDCEBD2E5CC810A16E521 /* KeyfoldMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeyfoldMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1BA598E87BF5DB9FFD1F7FCC /* KeyfoldiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldiOSApp.swift; sourceTree = "<group>"; };
+		3BEB20D843069471A9F29B52 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		40BC098761A2745652C79583 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KeyfoldiOSAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4FBC0669881AFE242C8085D2 /* KeyfoldiOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KeyfoldiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FE6DCDF640F31BD2F12FC2E /* KeyfoldMacAutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeyfoldMacAutoFill.entitlements; sourceTree = "<group>"; };
 		52104884F67652D772711324 /* KeyfoldiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KeyfoldiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		58172E33546E4389E302795F /* apple */ = {isa = PBXFileReference; lastKnownFileType = folder; name = apple; path = .; sourceTree = SOURCE_ROOT; };
 		5936F081E12169E9F33FEF2C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		689954FF7DA51D6612B29BFE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6ADE57F792F601277323BCB1 /* KeyfoldMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldMacApp.swift; sourceTree = "<group>"; };
+		6F254C03803F5E5205BE1862 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		8420A44A516B006641FAC64D /* KeyfoldiOSAutoFill.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeyfoldiOSAutoFill.entitlements; sourceTree = "<group>"; };
+		948EB505D569373CC7AF8413 /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
 		A15909479980AE0DDE263AFB /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		A6B05ABB189225C143FDEEE2 /* KeyfoldiOSKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldiOSKeychainTests.swift; sourceTree = "<group>"; };
 		AA06FCB13A7721E2ADC7E79F /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -50,6 +105,8 @@
 		C233A50134F269A403ABC993 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		CBE45372880FCA044E8CCEE6 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		E073C68C74BA824BB4FBAF4C /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		E1BDAB7845A3EDCFB5D75472 /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
+		EBC2C372493A089E12111C60 /* KeyfoldMacAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeyfoldMacAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		EC4606D0B51E752A5E6F5B89 /* KeyfoldMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeyfoldMac.entitlements; sourceTree = "<group>"; };
 		F7BDD4920F5A19632BD64B7E /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		FEA3C47970C2248F73D4CC4B /* KeyfoldiOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeyfoldiOS.entitlements; sourceTree = "<group>"; };
@@ -63,6 +120,26 @@
 				B96CFD4C22788B8C64BECDA8 /* KeyfoldCore in Frameworks */,
 				330C89D88BED1C7BF2F66B6E /* KeyfoldUI in Frameworks */,
 				2865CB07C0B43C27E5423069 /* KeyfoldTransport in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ADAFBFF6C161737FE4F2BB7D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				968AE4B7432CB1083DA6549D /* KeyfoldCore in Frameworks */,
+				2F00A86804532E91C7B9C394 /* KeyfoldUI in Frameworks */,
+				1E860C257C76BA41EB38DDA5 /* KeyfoldTransport in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B8F47208D6A6C97AB3F2294B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6FB79A098BFB9AE756B22B33 /* KeyfoldCore in Frameworks */,
+				0C5BBED5A6F6E6A7C0E41495 /* KeyfoldUI in Frameworks */,
+				72CEBEF806796C90CA0CBF9A /* KeyfoldTransport in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -121,20 +198,46 @@
 			children = (
 				4F212A78347E05E576D40C8B /* App */,
 				C08530ABD40D69C87D53157A /* App */,
+				716E655FEC210008844316C8 /* AutoFillExtension */,
+				AD0C555B6EE4309F279476C3 /* AutoFillExtension */,
 				42FA9E2B09B28F5DC77AC051 /* Packages */,
 				068EE923BCB88AF92BF9FA92 /* Tests */,
 				7CB2BF180C6288889AC9C3AA /* Products */,
 			);
 			sourceTree = "<group>";
 		};
+		716E655FEC210008844316C8 /* AutoFillExtension */ = {
+			isa = PBXGroup;
+			children = (
+				948EB505D569373CC7AF8413 /* CredentialProviderViewController.swift */,
+				6F254C03803F5E5205BE1862 /* Info.plist */,
+				8420A44A516B006641FAC64D /* KeyfoldiOSAutoFill.entitlements */,
+			);
+			name = AutoFillExtension;
+			path = KeyfoldiOS/AutoFillExtension;
+			sourceTree = "<group>";
+		};
 		7CB2BF180C6288889AC9C3AA /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				52104884F67652D772711324 /* KeyfoldiOS.app */,
+				4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */,
 				4FBC0669881AFE242C8085D2 /* KeyfoldiOSTests.xctest */,
 				049EDCEBD2E5CC810A16E521 /* KeyfoldMac.app */,
+				EBC2C372493A089E12111C60 /* KeyfoldMacAutoFill.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		AD0C555B6EE4309F279476C3 /* AutoFillExtension */ = {
+			isa = PBXGroup;
+			children = (
+				E1BDAB7845A3EDCFB5D75472 /* CredentialProviderViewController.swift */,
+				3BEB20D843069471A9F29B52 /* Info.plist */,
+				4FE6DCDF640F31BD2F12FC2E /* KeyfoldMacAutoFill.entitlements */,
+			);
+			name = AutoFillExtension;
+			path = KeyfoldMac/AutoFillExtension;
 			sourceTree = "<group>";
 		};
 		C08530ABD40D69C87D53157A /* App */ = {
@@ -159,10 +262,12 @@
 				668196E9C4DA744F5327C72C /* Sources */,
 				315B1D0242E1DFBE44196F98 /* Resources */,
 				E4D431EC7CBDFC14BE5BF93A /* Frameworks */,
+				312BF62D5ABC6C45C909042B /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				682F33C2325D17659805505A /* PBXTargetDependency */,
 			);
 			name = KeyfoldiOS;
 			packageProductDependencies = (
@@ -181,10 +286,12 @@
 				0FED84A04F2B290BD818DC60 /* Sources */,
 				D10F122CEE4958DEB1241750 /* Resources */,
 				6A4882CBD6616B1DD6E99200 /* Frameworks */,
+				C6F66CD569FA5B893C903E4B /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				DC6E8EEA5E36B259546AB722 /* PBXTargetDependency */,
 			);
 			name = KeyfoldMac;
 			packageProductDependencies = (
@@ -195,6 +302,48 @@
 			productName = KeyfoldMac;
 			productReference = 049EDCEBD2E5CC810A16E521 /* KeyfoldMac.app */;
 			productType = "com.apple.product-type.application";
+		};
+		BBE6E8D3864B7FD2DDDD6216 /* KeyfoldiOSAutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A52678B580DBDC6618A4FCDD /* Build configuration list for PBXNativeTarget "KeyfoldiOSAutoFill" */;
+			buildPhases = (
+				821B5260CBA66B3B1E51CB5C /* Sources */,
+				B8F47208D6A6C97AB3F2294B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KeyfoldiOSAutoFill;
+			packageProductDependencies = (
+				3DC12A3DD0FAEB0732B67C7A /* KeyfoldCore */,
+				247F9E3C80A7C0455885A7FE /* KeyfoldUI */,
+				98927FFF45E72DC2B1EC3AEF /* KeyfoldTransport */,
+			);
+			productName = KeyfoldiOSAutoFill;
+			productReference = 4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		D3ADEA5F7A064EAB2432B1FE /* KeyfoldMacAutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 97C39432DE49A271F5183A48 /* Build configuration list for PBXNativeTarget "KeyfoldMacAutoFill" */;
+			buildPhases = (
+				229C6F37DDDE1D2A86ABFA92 /* Sources */,
+				ADAFBFF6C161737FE4F2BB7D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KeyfoldMacAutoFill;
+			packageProductDependencies = (
+				C531AC9B1CD17D7EE2D23090 /* KeyfoldCore */,
+				C8098851C74F57611FFF3DCA /* KeyfoldUI */,
+				5DA67261055F7B0028AE4E05 /* KeyfoldTransport */,
+			);
+			productName = KeyfoldMacAutoFill;
+			productReference = EBC2C372493A089E12111C60 /* KeyfoldMacAutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		DA418824793E19569D86FBE0 /* KeyfoldiOSTests */ = {
 			isa = PBXNativeTarget;
@@ -226,10 +375,23 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					079A71F396ED5E002DC5104B = {
+						DevelopmentTeam = K92KF5CD2Z;
 						ProvisioningStyle = Automatic;
 					};
 					6F1518A69E86828A99481844 = {
+						DevelopmentTeam = K92KF5CD2Z;
 						ProvisioningStyle = Automatic;
+					};
+					BBE6E8D3864B7FD2DDDD6216 = {
+						DevelopmentTeam = K92KF5CD2Z;
+						ProvisioningStyle = Automatic;
+					};
+					D3ADEA5F7A064EAB2432B1FE = {
+						DevelopmentTeam = K92KF5CD2Z;
+						ProvisioningStyle = Automatic;
+					};
+					DA418824793E19569D86FBE0 = {
+						DevelopmentTeam = K92KF5CD2Z;
 					};
 				};
 			};
@@ -255,7 +417,9 @@
 			projectRoot = "";
 			targets = (
 				079A71F396ED5E002DC5104B /* KeyfoldiOS */,
+				BBE6E8D3864B7FD2DDDD6216 /* KeyfoldiOSAutoFill */,
 				6F1518A69E86828A99481844 /* KeyfoldMac */,
+				D3ADEA5F7A064EAB2432B1FE /* KeyfoldMacAutoFill */,
 				DA418824793E19569D86FBE0 /* KeyfoldiOSTests */,
 			);
 		};
@@ -289,6 +453,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		229C6F37DDDE1D2A86ABFA92 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1CCA7AEEC9B56799680E26B /* CredentialProviderViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		668196E9C4DA744F5327C72C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -305,6 +477,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		821B5260CBA66B3B1E51CB5C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A63A51BA813ED9012075451D /* CredentialProviderViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -312,6 +492,16 @@
 			isa = PBXTargetDependency;
 			target = 079A71F396ED5E002DC5104B /* KeyfoldiOS */;
 			targetProxy = E0D9E4657AA7B4D77AE951A4 /* PBXContainerItemProxy */;
+		};
+		682F33C2325D17659805505A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BBE6E8D3864B7FD2DDDD6216 /* KeyfoldiOSAutoFill */;
+			targetProxy = 7B085F0806DD4B2C8AF26782 /* PBXContainerItemProxy */;
+		};
+		DC6E8EEA5E36B259546AB722 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D3ADEA5F7A064EAB2432B1FE /* KeyfoldMacAutoFill */;
+			targetProxy = AC26C847014F39F50F32DB79 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -343,6 +533,29 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		1CA201367B6E863555FD7AE5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldiOS/AutoFillExtension/KeyfoldiOSAutoFill.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldiOS/AutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		23188C2CA131CDE5C4960A7C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -351,6 +564,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldiOS/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -369,9 +583,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/App/KeyfoldMac.entitlements;
-				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldMac/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -447,11 +661,56 @@
 			};
 			name = Debug;
 		};
+		677D6799E3B72F61989E259D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldMac/AutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		880C0EE7D07DE22E274CDD55 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldMac/AutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
 		B58B175326118326336E8271 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -474,6 +733,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldiOS/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -487,14 +747,37 @@
 			};
 			name = Debug;
 		};
+		D611F09258888AA0E04AE13E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KeyfoldiOS/AutoFillExtension/KeyfoldiOSAutoFill.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = KeyfoldiOS/AutoFillExtension/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		EA0E251D069A22F4600213F6 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = KeyfoldMac/App/KeyfoldMac.entitlements;
-				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = KeyfoldMac/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -568,6 +851,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				DEVELOPMENT_TEAM = K92KF5CD2Z;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -599,6 +883,24 @@
 			buildConfigurations = (
 				C171BBA44A73DDB90C5E30DC /* Debug */,
 				23188C2CA131CDE5C4960A7C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		97C39432DE49A271F5183A48 /* Build configuration list for PBXNativeTarget "KeyfoldMacAutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				880C0EE7D07DE22E274CDD55 /* Debug */,
+				677D6799E3B72F61989E259D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A52678B580DBDC6618A4FCDD /* Build configuration list for PBXNativeTarget "KeyfoldiOSAutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D611F09258888AA0E04AE13E /* Debug */,
+				1CA201367B6E863555FD7AE5 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -635,13 +937,37 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = KeyfoldCore;
 		};
+		247F9E3C80A7C0455885A7FE /* KeyfoldUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KeyfoldUI;
+		};
+		3DC12A3DD0FAEB0732B67C7A /* KeyfoldCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KeyfoldCore;
+		};
 		45256BC0A5EC3FDB2D0527D4 /* KeyfoldTransport */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KeyfoldTransport;
+		};
+		5DA67261055F7B0028AE4E05 /* KeyfoldTransport */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = KeyfoldTransport;
 		};
 		827868D13D53364B65986363 /* KeyfoldCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = KeyfoldCore;
+		};
+		98927FFF45E72DC2B1EC3AEF /* KeyfoldTransport */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KeyfoldTransport;
+		};
+		C531AC9B1CD17D7EE2D23090 /* KeyfoldCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KeyfoldCore;
+		};
+		C8098851C74F57611FFF3DCA /* KeyfoldUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KeyfoldUI;
 		};
 		DA1E001E6791EE5FC6CB85AF /* KeyfoldTransport */ = {
 			isa = XCSwiftPackageProductDependency;

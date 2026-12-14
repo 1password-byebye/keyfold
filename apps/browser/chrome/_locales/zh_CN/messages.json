@@ -191,6 +191,66 @@
   "auth_welcomeWinMeta": {
     "message": "Windows 本地优先 · 零云账号 · 共享 Rust 抗量子加密核心 · DPAPI + Chrome 加密桥接"
   },
+  "autofill_allLoginsSection": {
+    "message": "其他网站登录"
+  },
+  "autofill_biometryNotEnabled": {
+    "message": "请先在 Keyfold 主应用的「身份与安全」中开启生物识别快速解锁，或输入主密码解锁"
+  },
+  "autofill_biometryReason": {
+    "message": "验证本机生物识别以解锁 Keyfold 自动填充凭据"
+  },
+  "autofill_biometrySub": {
+    "message": "在共享钥匙串中以硬件生物识别保护根密钥副本，自动填充扩展零 KDF 内存秒开"
+  },
+  "autofill_biometryTitle": {
+    "message": "Face ID / Touch ID 快速解锁"
+  },
+  "autofill_disabled": {
+    "message": "未开启"
+  },
+  "autofill_enableOneTap": {
+    "message": "一键开启系统自动填充"
+  },
+  "autofill_enabled": {
+    "message": "已开启"
+  },
+  "autofill_extTitle": {
+    "message": "Keyfold 自动填充"
+  },
+  "autofill_fillOtp": {
+    "message": "填充验证码"
+  },
+  "autofill_fillPassword": {
+    "message": "自动填充"
+  },
+  "autofill_matchedSection": {
+    "message": "精确匹配站点（{domain}）"
+  },
+  "autofill_noMatchingLogins": {
+    "message": "未找到当前站点的登录账号，可在下方搜索或切换到其他身份。"
+  },
+  "autofill_noProfiles": {
+    "message": "尚未创建本机保险库身份，请先打开 Keyfold 主应用完成初始化。"
+  },
+  "autofill_openSettings": {
+    "message": "前往系统自动填充设置"
+  },
+  "autofill_pickTextSection": {
+    "message": "选择要插入的字段内容"
+  },
+  "autofill_sectionTitle": {
+    "message": "系统自动填充与扩展解锁"
+  },
+  "autofill_syncIndexNow": {
+    "message": "刷新系统自动填充索引"
+  },
+  "autofill_systemStatus": {
+    "message": "系统密码自动填充"
+  },
+  "autofill_unlockWithBiometry": {
+    "message": "使用 Face ID / Touch ID 快速解锁"
+  },
   "chrome_autoLock": {
     "message": "空闲自动锁定"
   },

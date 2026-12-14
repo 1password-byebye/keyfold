@@ -1006,3 +1006,115 @@ import Testing
     #expect(portInferred.meta.port == "3306")
     #expect(portInferred.meta.databaseName == "shop")
 }
+
+@MainActor
+@Test func autoFillIdentitySyncStrictLoginIsolationAndBiometricQuickUnlockRoundTrip() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("KeyfoldAutoFill-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let keychain = InMemoryKeychainStore()
+    let storage = try EncryptedVaultStorage(rootDirectory: tempDir)
+    let controller = VaultController(keychain: keychain, storage: storage)
+
+    let receipt = try await controller.createIdentity(
+        displayName: "AutoFillUser",
+        glyph: .shield,
+        masterPassword: "autofill-strong-master-2026!",
+        requireBiometry: false
+    )
+
+    // Save 1 login with OTP, 1 login without OTP, and 4 non-login items (must NEVER be indexed!)
+    let gh = try controller.saveLoginItem(
+        itemKind: .login,
+        title: "GitHub",
+        domain: "github.com",
+        username: "dev@example.com",
+        password: "GhSecretPassword!1",
+        sections: [FieldSection(name: "", fields: [ExtraField(type: .otp, label: "2FA", value: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")])]
+    )
+    let cf = try controller.saveLoginItem(
+        itemKind: .login,
+        title: "Cloudflare",
+        domain: "dash.cloudflare.com",
+        username: "ops@example.com",
+        password: "CfSecretPassword!2"
+    )
+    _ = try controller.saveLoginItem(
+        itemKind: .apiCredential,
+        title: "Aliyun OSS",
+        domain: "aliyun.com",
+        username: "LTAI5tSecretAK",
+        password: "SecretSKValue!3"
+    )
+    _ = try controller.saveLoginItem(
+        itemKind: .server,
+        title: "Prod SSH",
+        domain: "",
+        username: "deploy",
+        password: "SshPassword!4",
+        devMeta: DevCredentialMeta(host: "10.24.0.15", port: "2222")
+    )
+    _ = try controller.saveLoginItem(
+        itemKind: .database,
+        title: "Orders PG",
+        domain: "",
+        username: "orders_rw",
+        password: "DbPassword!5",
+        devMeta: DevCredentialMeta(host: "pg.internal", port: "5432", dbEngine: "PostgreSQL", databaseName: "orders")
+    )
+    _ = try controller.saveLoginItem(
+        itemKind: .secureNote,
+        title: "Prod .env",
+        domain: "",
+        username: "",
+        password: "",
+        notes: "API_SECRET=very_secret"
+    )
+
+    // 1. Strict AutoFill index isolation: ONLY .login items appear, ZERO passwords, exact rank & OTP flags
+    let entries = AutoFillIdentitySync.buildIndexEntries(
+        items: controller.items,
+        spaceID: receipt.profile.spaceIDString,
+        defaultAccountIDs: ["github.com": gh.id]
+    )
+    #expect(entries.count == 2)
+    let ghEntry = try #require(entries.first(where: { $0.domain == "github.com" }))
+    #expect(ghEntry.username == "dev@example.com")
+    #expect(ghEntry.hasOTP == true)
+    #expect(ghEntry.rank >= 100)
+    let parsedRef = try #require(AutoFillRecordRef.parse(ghEntry.recordRef.encoded))
+    #expect(parsedRef.spaceID == receipt.profile.spaceIDString)
+    #expect(parsedRef.itemID == gh.id)
+
+    let cfEntry = try #require(entries.first(where: { $0.domain == "dash.cloudflare.com" }))
+    #expect(cfEntry.hasOTP == false)
+    #expect(cfEntry.recordRef.itemID == cf.id)
+
+    // 2. Domain normalizer blocks Punycode homographs & extracts URL hosts cleanly
+    #expect(AutoFillIdentitySync.normalizeDomain(from: "https://GitHub.com/login", isURL: true) == "github.com")
+    #expect(AutoFillIdentitySync.normalizeDomain(from: "xn--githb-9ua.com", isURL: false) == nil)
+    #expect(AutoFillIdentitySync.normalizeDomain(from: "not a domain", isURL: false) == nil)
+
+    // 3. Biometry-gated Quick Unlock root-key lifecycle (zero Argon2id RAM unlock for AutoFill extension)
+    #expect(!controller.biometricQuickUnlockEnabled)
+    try controller.setBiometricQuickUnlockEnabled(true)
+    #expect(controller.biometricQuickUnlockEnabled)
+
+    controller.lockCurrentSession()
+    #expect(!controller.isUnlocked)
+    #expect(controller.items.isEmpty)
+
+    let quickUnlocked = await controller.unlockSelectedIdentityWithBiometry(reason: "UnitTest")
+    #expect(quickUnlocked)
+    #expect(controller.isUnlocked)
+    #expect(controller.items.count == 6)
+    #expect(controller.items.first(where: { $0.id == gh.id })?.password == "GhSecretPassword!1")
+
+    // Disabling quick unlock wipes the stored root-key copy immediately
+    try controller.setBiometricQuickUnlockEnabled(false)
+    #expect(!controller.biometricQuickUnlockEnabled)
+    controller.lockCurrentSession()
+    let shouldFail = await controller.unlockSelectedIdentityWithBiometry(reason: "UnitTest")
+    #expect(!shouldFail)
+}

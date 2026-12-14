@@ -1,5 +1,40 @@
 import Foundation
 
+/// Shared Apple platform identifiers for App Group storage and Keychain Access Group
+/// between the main Keyfold app (`app.keyfold`) and AutoFill Credential Provider
+/// extensions (`app.keyfold.autofill`).
+public enum KeyfoldAppGroup {
+    public static let teamID = "K92KF5CD2Z"
+    public static let keychainAccessGroup = "\(teamID).app.keyfold"
+
+    #if os(macOS)
+    public static let identifier = "\(teamID).group.app.keyfold"
+    #else
+    public static let identifier = "group.app.keyfold"
+    #endif
+
+    /// Resolves the shared App Group container directory (`.../Keyfold`) when the
+    /// process is signed with the App Group entitlement, or `nil` in CLI/test contexts.
+    public static func sharedVaultDirectoryURL() -> URL? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: identifier
+        ) else {
+            return nil
+        }
+        return container.appendingPathComponent("Keyfold", isDirectory: true)
+    }
+
+    public static func legacyApplicationSupportDirectoryURL() throws -> URL {
+        let appSupport = try FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        return appSupport.appendingPathComponent("Keyfold", isDirectory: true)
+    }
+}
+
 /// Zero-plaintext on-disk persistence for encrypted Keyfold vaults.
 ///
 /// Security invariants:
@@ -7,24 +42,45 @@ import Foundation
 /// - On iOS, files are written with `.completeFileProtection`.
 /// - Filenames use opaque random/content-addressed IDs; zero titles, domains, or passwords on disk.
 public final class EncryptedVaultStorage: Sendable {
-    private let rootDirectory: URL
+    public let rootDirectory: URL
 
     public init(rootDirectory: URL? = nil) throws {
         let base: URL
         if let rootDirectory {
             base = rootDirectory
+        } else if let shared = KeyfoldAppGroup.sharedVaultDirectoryURL() {
+            base = shared
+            try Self.migrateLegacyVaultIfNeeded(to: shared)
         } else {
-            let appSupport = try FileManager.default.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-            base = appSupport.appendingPathComponent("Keyfold", isDirectory: true)
+            base = try KeyfoldAppGroup.legacyApplicationSupportDirectoryURL()
         }
         self.rootDirectory = base
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         try excludeFromBackup(base)
+    }
+
+    /// One-time non-destructive migration of encrypted `.kfobj` / `.kfwrap` files from legacy
+    /// Application Support into the shared App Group container so AutoFill extensions can read them.
+    private static func migrateLegacyVaultIfNeeded(to sharedDir: URL) throws {
+        let fm = FileManager.default
+        let sharedProfiles = sharedDir.appendingPathComponent("profiles.json")
+        if fm.fileExists(atPath: sharedProfiles.path) {
+            return
+        }
+        guard let legacyDir = try? KeyfoldAppGroup.legacyApplicationSupportDirectoryURL() else {
+            return
+        }
+        let legacyProfiles = legacyDir.appendingPathComponent("profiles.json")
+        guard fm.fileExists(atPath: legacyProfiles.path) else {
+            return
+        }
+        try fm.createDirectory(at: sharedDir, withIntermediateDirectories: true)
+        try? fm.copyItem(at: legacyProfiles, to: sharedProfiles)
+        let legacySpaces = legacyDir.appendingPathComponent("spaces", isDirectory: true)
+        let sharedSpaces = sharedDir.appendingPathComponent("spaces", isDirectory: true)
+        if fm.fileExists(atPath: legacySpaces.path) && !fm.fileExists(atPath: sharedSpaces.path) {
+            try? fm.copyItem(at: legacySpaces, to: sharedSpaces)
+        }
     }
 
     private func excludeFromBackup(_ url: URL) throws {
