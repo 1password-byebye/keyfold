@@ -229,11 +229,11 @@ cargo build --release --offline
 cd ../..
 node apps/browser/chrome/tests/e2e_security_test.mjs
 
-# 6. Apple（iOS + macOS）：重建 XCFramework、SwiftPM 测试与双端构建
+# 6. Apple（iOS + macOS）：重建 XCFramework、SwiftPM 测试与统一工程双端构建
 ./scripts/build-apple-core.sh
 cd apps/apple && swift test
-xcodebuild -project KeyfoldMac/KeyfoldMac.xcodeproj -scheme KeyfoldMac -sdk macosx ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project KeyfoldiOS/KeyfoldiOS.xcodeproj -scheme KeyfoldiOS -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Keyfold.xcodeproj -scheme KeyfoldMac -sdk macosx ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Keyfold.xcodeproj -scheme KeyfoldiOS -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
 
 # 7. Android：单元测试与 Debug APK 构建
 cd ../android && ./gradlew testDebugUnitTest assembleDebug --offline

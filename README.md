@@ -228,11 +228,11 @@ cargo build --release --offline
 cd ../..
 node apps/browser/chrome/tests/e2e_security_test.mjs
 
-# 6. Apple (iOS + macOS): SwiftPM tests + native Xcode builds
+# 6. Apple (iOS + macOS): SwiftPM tests + unified Xcode project builds
 ./scripts/build-apple-core.sh
 cd apps/apple && swift test
-xcodebuild -project KeyfoldMac/KeyfoldMac.xcodeproj -scheme KeyfoldMac -sdk macosx ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project KeyfoldiOS/KeyfoldiOS.xcodeproj -scheme KeyfoldiOS -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Keyfold.xcodeproj -scheme KeyfoldMac -sdk macosx ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Keyfold.xcodeproj -scheme KeyfoldiOS -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
 
 # 7. Android: Unit tests + Debug APK
 cd ../android && ./gradlew testDebugUnitTest assembleDebug --offline

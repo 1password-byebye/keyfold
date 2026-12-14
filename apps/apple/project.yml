@@ -1,0 +1,113 @@
+name: Keyfold
+options:
+  bundleIdPrefix: app.keyfold
+  developmentLanguage: zh-Hans
+  knownRegions:
+    - zh-Hans
+    - zh-Hant
+    - en
+    - ja
+    - ru
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+  xcodeVersion: "16.0"
+
+packages:
+  KeyfoldApple:
+    path: .
+
+targets:
+  KeyfoldiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: KeyfoldiOS/App
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.ios
+        INFOPLIST_FILE: KeyfoldiOS/App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: KeyfoldiOS/App/KeyfoldiOS.entitlements
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - package: KeyfoldApple
+        product: KeyfoldCore
+      - package: KeyfoldApple
+        product: KeyfoldUI
+      - package: KeyfoldApple
+        product: KeyfoldTransport
+
+  KeyfoldMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: KeyfoldMac/App
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.mac
+        INFOPLIST_FILE: KeyfoldMac/App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: KeyfoldMac/App/KeyfoldMac.entitlements
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: NO
+        COMBINE_HIDPI_IMAGES: YES
+    dependencies:
+      - package: KeyfoldApple
+        product: KeyfoldCore
+      - package: KeyfoldApple
+        product: KeyfoldUI
+      - package: KeyfoldApple
+        product: KeyfoldTransport
+
+  KeyfoldiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: KeyfoldiOS/Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.ios.tests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+    dependencies:
+      - target: KeyfoldiOS
+      - package: KeyfoldApple
+        product: KeyfoldCore
+
+schemes:
+  KeyfoldiOS:
+    build:
+      targets:
+        KeyfoldiOS: all
+        KeyfoldiOSTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - KeyfoldiOSTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
+
+  KeyfoldMac:
+    build:
+      targets:
+        KeyfoldMac: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
