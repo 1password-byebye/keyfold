@@ -9,10 +9,10 @@ public enum KeyfoldTab: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .vault: return "保险库"
-        case .sync: return "同步"
-        case .autofill: return "自动填充"
-        case .security: return "身份安全"
+        case .vault: return kfTr("app.allItems")
+        case .sync: return kfTr("sync.lanTitle").components(separatedBy: " ").first ?? kfTr("win.navSync")
+        case .autofill: return kfTr("chrome.tabSite")
+        case .security: return kfTr("win.navSecurity")
         }
     }
 
@@ -30,6 +30,7 @@ public enum KeyfoldTab: Int, CaseIterable {
 /// glass pill tabbar (`vault-light.png` / `vault-dark.png`) and automatic Privacy Shield.
 public struct KeyfoldRootView: View {
     @StateObject private var vault: VaultController
+    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: KeyfoldTab = .vault
@@ -87,6 +88,7 @@ public struct KeyfoldRootView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .environment(\.locale, i18n.effectiveFoundationLocale)
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .inactive:
@@ -164,6 +166,7 @@ public struct KeyfoldRootView: View {
 
 private struct FloatingGlassTabBar: View {
     @Binding var selectedTab: KeyfoldTab
+    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
 
     var body: some View {
         HStack(spacing: 4) {

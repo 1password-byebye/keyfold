@@ -336,8 +336,31 @@ async function testOtpParsingAndQrDecoderPrimitives() {
   console.log('✓ [4/4] Chrome OTP URI parser (otpauth / embedded / raw Base32 / HOTP guard) & offline QR decoder ready');
 }
 
+async function testChromeFiveLocaleParity() {
+  const chromeRoot = path.resolve(__dirname, '..');
+  const manifest = JSON.parse(fs.readFileSync(path.join(chromeRoot, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.default_locale, 'zh_CN');
+  assert.equal(manifest.name, '__MSG_extName__');
+  assert.equal(manifest.description, '__MSG_extDescription__');
+
+  const dirs = ['zh_CN', 'zh_TW', 'en', 'ja', 'ru'];
+  let baseKeys = null;
+  for (const dir of dirs) {
+    const raw = JSON.parse(fs.readFileSync(path.join(chromeRoot, '_locales', dir, 'messages.json'), 'utf8'));
+    const keys = Object.keys(raw).sort();
+    assert.ok(keys.length >= 300, `${dir} must contain full Keyfold localization catalog`);
+    assert.ok(raw.extName?.message, `${dir} missing extName`);
+    assert.ok(raw.otp_readClipboard?.message, `${dir} missing otp_readClipboard`);
+    assert.ok(raw.chrome_content_saveBtn?.message, `${dir} missing chrome_content_saveBtn`);
+    if (!baseKeys) baseKeys = keys;
+    else assert.deepEqual(keys, baseKeys, `Key mismatch in Chrome _locales/${dir}/messages.json`);
+  }
+  console.log(`✓ [5/5] Chrome MV3 5-locale _locales parity passed (${dirs.join(', ')} · ${baseKeys.length} keys each)`);
+}
+
 await testOriginSecurityAndPrimitives();
 await testLocalEncryptedVaultZeroPlaintext();
 await testLiveJsToRustNativeHostKfnm1Interop();
 await testOtpParsingAndQrDecoderPrimitives();
+await testChromeFiveLocaleParity();
 console.log('ALL_CHROME_EXTENSION_SECURITY_TESTS_PASSED');

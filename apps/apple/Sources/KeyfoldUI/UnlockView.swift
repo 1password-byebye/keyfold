@@ -4,6 +4,7 @@ import SwiftUI
 /// Matches `01 解锁保险库` in `docs/design/ios/previews/vault-light.png` & `vault-dark.png`.
 public struct UnlockView: View {
     @ObservedObject var vault: VaultController
+    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
     let onAddIdentity: () -> Void
 
     @State private var masterPassword: String = ""
@@ -20,7 +21,13 @@ public struct UnlockView: View {
             AmbientLockBackground()
 
             VStack(spacing: 0) {
-                Spacer(minLength: 28)
+                HStack {
+                    Spacer()
+                    KeyfoldLanguageMenuButton()
+                }
+                .padding(.top, 8)
+
+                Spacer(minLength: 16)
 
                 // Brand fold art with subtle etched sky waves
                 ZStack {
@@ -36,7 +43,7 @@ public struct UnlockView: View {
                     .foregroundStyle(Indigo21.ink)
                     .padding(.top, 10)
 
-                Text("所有钥匙，一处收纳。")
+                Text(kfTr("app.tagline"))
                     .font(.system(size: 16))
                     .foregroundStyle(Indigo21.sub)
                     .padding(.top, 6)
@@ -56,14 +63,14 @@ public struct UnlockView: View {
 
                         Group {
                             if revealPassword {
-                                TextField("输入主密码", text: $masterPassword)
+                                TextField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
                                     .font(.system(size: 16, design: .monospaced))
                                     #if os(iOS)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     #endif
                             } else {
-                                SecureField("输入主密码", text: $masterPassword)
+                                SecureField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
                                     .font(.system(size: 18))
                             }
                         }
@@ -101,7 +108,7 @@ public struct UnlockView: View {
                     }
 
                     IndigoPrimaryButton(
-                        "解锁保险库",
+                        kfTr("auth.unlockBtn"),
                         systemImage: "faceid",
                         isLoading: vault.isBusy,
                         disabled: !vault.hasLocalSecretKey(for: active)
@@ -111,7 +118,7 @@ public struct UnlockView: View {
                     .padding(.top, 16)
                 }
 
-                Button("添加其他身份", action: onAddIdentity)
+                Button(kfTr("auth.createNew"), action: onAddIdentity)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Indigo21.brand)
                     .padding(.top, 18)

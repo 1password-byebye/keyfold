@@ -91,9 +91,9 @@ public struct AddLoginItemView: View {
 
     private var navTitle: String {
         switch mode {
-        case .newLogin: return "添加\(itemKind.title)"
-        case .addToPlatform: return "添加同平台账号"
-        case .editAccount: return "编辑\(itemKind.shortTitle)"
+        case .newLogin: return "\(kfTr("app.add")) · \(itemKind.title)"
+        case .addToPlatform: return "\(kfTr("app.add")) · \(itemKind.shortTitle)"
+        case .editAccount: return "\(kfTr("app.edit")) · \(itemKind.shortTitle)"
         }
     }
 
@@ -126,7 +126,7 @@ public struct AddLoginItemView: View {
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(Indigo21.ink)
                             Spacer()
-                            Button("保存") {
+                            Button(kfTr("app.save")) {
                                 commitSave()
                             }
                             .font(.system(size: 16, weight: .semibold))
@@ -248,7 +248,7 @@ public struct AddLoginItemView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.top, 9)
                         } else {
-                            Text("开发者与基础设施凭据无需域名，严格与浏览器网页自动填充隔离。")
+                            Text(kfTr("kind.isolationNotice"))
                                 .font(.system(size: 13.5))
                                 .foregroundStyle(Indigo21.sub)
                                 .padding(.horizontal, 6)
@@ -321,7 +321,7 @@ public struct AddLoginItemView: View {
                                 } label: {
                                     HStack(spacing: 7) {
                                         Image(systemName: "sparkles")
-                                        Text("生成高强度密码")
+                                        Text(kfTr("gen.title"))
                                         Spacer()
                                         Image(systemName: "chevron.right")
                                             .font(.system(size: 12, weight: .bold))
@@ -562,9 +562,9 @@ public struct AddLoginItemView: View {
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     if let data = try? Data(contentsOf: url),
                        let parsed = AppleQRImageDecoder.decodeOTP(fromImageData: data) {
-                        applyQuickImportedOTP(OTPImportOutcome(config: parsed, sourceDescription: "二维码图片"))
+                        applyQuickImportedOTP(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcImageFile")))
                     } else {
-                        showToast("图片中未识别出有效的 TOTP 二维码")
+                        showToast(kfTr("otp.errNoQrInImage"))
                     }
                 }
             }
@@ -579,32 +579,32 @@ public struct AddLoginItemView: View {
                     Image(systemName: "timer")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Indigo21.brand)
-                    Text("一次性验证码 (TOTP) 快捷导入")
+                    Text(kfTr("otp.sectionTitle"))
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(Indigo21.ink)
                     Spacer()
                 }
                 #if os(iOS)
                 HStack(spacing: 8) {
-                    quickOtpBtn(icon: "qrcode.viewfinder", title: "相机扫码") {
+                    quickOtpBtn(icon: "qrcode.viewfinder", title: kfTr("otp.scanCamera")) {
                         showQuickCameraQR = true
                     }
-                    quickOtpBtn(icon: "doc.on.clipboard", title: "读剪贴板") {
+                    quickOtpBtn(icon: "doc.on.clipboard", title: kfTr("otp.readClipboardShort")) {
                         handleQuickClipboardOTP()
                     }
-                    quickOtpBtn(icon: "rectangle.inset.filled.and.person.filled", title: "屏幕窗口码") {
+                    quickOtpBtn(icon: "rectangle.inset.filled.and.person.filled", title: kfTr("otp.screenWindowQr")) {
                         showQuickScreenQR = true
                     }
                 }
                 #else
                 HStack(spacing: 8) {
-                    quickOtpBtn(icon: "doc.on.clipboard", title: "读剪贴板(文/图)") {
+                    quickOtpBtn(icon: "doc.on.clipboard", title: kfTr("otp.readClipboard")) {
                         handleQuickClipboardOTP()
                     }
-                    quickOtpBtn(icon: "photo", title: "选二维码图") {
+                    quickOtpBtn(icon: "photo", title: kfTr("otp.importImageFile")) {
                         showQuickImagePicker = true
                     }
-                    quickOtpBtn(icon: "viewfinder.rectangular", title: "截屏扫码") {
+                    quickOtpBtn(icon: "viewfinder.rectangular", title: kfTr("otp.captureScreenMac")) {
                         Task {
                             let res = await OTPClipboardImporter.captureScreenWindowQR()
                             switch res {
@@ -655,7 +655,7 @@ public struct AddLoginItemView: View {
             sections[0].fields[idx].value = outcome.config.secret
         } else {
             sections[0].fields.append(
-                ExtraField(type: .otp, label: "动态验证码", value: outcome.config.secret)
+                ExtraField(type: .otp, label: kfTr("otp.labelDefault"), value: outcome.config.secret)
             )
         }
         if !isBoundPlatform, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -671,9 +671,13 @@ public struct AddLoginItemView: View {
             period: outcome.config.period,
             useSha256: outcome.config.useSha256
         ) {
-            showToast("✓ 已从\(outcome.sourceDescription)导入 TOTP（\(live.formatted)）")
+            showToast(kfTr("otp.importedSuccess", [
+                "source": outcome.sourceDescription,
+                "code": live.formatted,
+                "seconds": "\(live.remainingSeconds)"
+            ]))
         } else {
-            showToast("✓ 已从\(outcome.sourceDescription)导入 TOTP 密钥")
+            showToast(kfTr("otp.importedNoPreview", ["source": outcome.sourceDescription]))
         }
     }
 

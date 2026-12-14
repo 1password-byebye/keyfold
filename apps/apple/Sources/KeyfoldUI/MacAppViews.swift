@@ -23,6 +23,7 @@ public enum MacSidebarItem: Hashable, Sendable {
 /// Synology/Self-hosted `keyfold-syncd` sync, and a side-by-side 2-parent conflict merge workbench.
 public struct KeyfoldMacRootView: View {
     @ObservedObject var vault: VaultController
+    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
     @StateObject private var bonjour = BonjourPeerLocator()
 
     @State private var sidebarSelection: MacSidebarItem? = .allPlatforms
@@ -65,6 +66,7 @@ public struct KeyfoldMacRootView: View {
             }
         }
         .background(Indigo21.bg)
+        .environment(\.locale, i18n.effectiveFoundationLocale)
         .sheet(isPresented: $showCreateWizard) {
             CreateIdentityWizardView(
                 vault: vault,
@@ -145,34 +147,42 @@ public struct KeyfoldMacRootView: View {
     private var macWelcomeScreen: some View {
         ZStack {
             AmbientLockBackground()
+            VStack {
+                HStack {
+                    Spacer()
+                    KeyfoldLanguageMenuButton()
+                }
+                .padding(20)
+                Spacer()
+            }
             VStack(spacing: 0) {
                 KeyfoldFoldArtwork(width: 146)
                     .padding(.bottom, 16)
 
-                Text("Keyfold")
+                Text(kfTr("app.name"))
                     .font(.system(size: 38, weight: .bold))
                     .tracking(-1.0)
                     .foregroundStyle(Indigo21.ink)
 
-                Text("所有钥匙，一处收纳。")
+                Text(kfTr("app.tagline"))
                     .font(.system(size: 16))
                     .foregroundStyle(Indigo21.sub)
                     .padding(.top, 4)
 
-                Text("macOS 本地优先 · 零云账号 · 共享 Rust 抗量子加密核心")
+                Text(kfTr("auth.welcomeMeta"))
                     .font(.system(size: 14))
                     .foregroundStyle(Indigo21.muted)
                     .padding(.top, 12)
                     .padding(.bottom, 28)
 
                 VStack(spacing: 12) {
-                    IndigoPrimaryButton("创建新身份") {
+                    IndigoPrimaryButton(kfTr("auth.createFirst")) {
                         showCreateWizard = true
                     }
-                    IndigoSecondaryButton("面对面 X-Wing 配对接收（从 iPhone / 另一台 Mac 导入）") {
+                    IndigoSecondaryButton(kfTr("auth.receivePairing")) {
                         showPairingSheet = true
                     }
-                    Button("使用离线应急卡 / 自建中心恢复") {
+                    Button(kfTr("auth.recoverOffline")) {
                         showRecoverySheet = true
                     }
                     .font(.system(size: 14, weight: .semibold))
@@ -192,16 +202,24 @@ public struct KeyfoldMacRootView: View {
     private var macUnlockScreen: some View {
         ZStack {
             AmbientLockBackground()
+            VStack {
+                HStack {
+                    Spacer()
+                    KeyfoldLanguageMenuButton()
+                }
+                .padding(20)
+                Spacer()
+            }
             VStack(spacing: 0) {
                 KeyfoldFoldArtwork(width: 136)
                     .padding(.bottom, 14)
 
-                Text("Keyfold")
+                Text(kfTr("app.name"))
                     .font(.system(size: 36, weight: .bold))
                     .tracking(-0.9)
                     .foregroundStyle(Indigo21.ink)
 
-                Text("所有钥匙，一处收纳。")
+                Text(kfTr("app.tagline"))
                     .font(.system(size: 15.5))
                     .foregroundStyle(Indigo21.sub)
                     .padding(.top, 3)
@@ -1480,6 +1498,7 @@ private struct MacSyncCenterDetailView: View {
 
 private struct MacIdentitySecurityDetailView: View {
     @ObservedObject var vault: VaultController
+    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
     let onChangePassword: () -> Void
     let onShowEmergencyKit: () -> Void
     let onCreateNewIdentity: () -> Void
@@ -1488,32 +1507,34 @@ private struct MacIdentitySecurityDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("身份与安全设置")
+                Text(kfTr("win.securityTitle"))
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(Indigo21.ink)
 
                 if let profile = vault.activeProfile {
                     GroupedCard {
-                        actionRow("修改主密码（仅重包 KFW1 根密钥，零重加密条目）", icon: "key", action: onChangePassword)
+                        KeyfoldLanguageSettingsRow()
                         InsetDivider()
-                        actionRow("查看 14 组离线应急卡（KF1-…）", icon: "creditcard", action: onShowEmergencyKit)
+                        actionRow("\(kfTr("auth.changePassword")) · \(kfTr("auth.changePasswordSub"))", icon: "key", action: onChangePassword)
                         InsetDivider()
-                        actionRow("配对新设备（X-Wing 抗量子会话）", icon: "qrcode", action: onOpenPairing)
+                        actionRow(kfTr("auth.emergencyKit"), icon: "creditcard", action: onShowEmergencyKit)
                         InsetDivider()
-                        actionRow("创建新的独立隔离身份", icon: "person.badge.plus", action: onCreateNewIdentity)
+                        actionRow(kfTr("sync.pairModalTitle"), icon: "qrcode", action: onOpenPairing)
+                        InsetDivider()
+                        actionRow(kfTr("auth.createNew"), icon: "person.badge.plus", action: onCreateNewIdentity)
                     }
 
-                    Text("已授权的可信设备（\(profile.trustedPeers.count + 1)）")
+                    Text(kfTr("win.trustedDevices", ["count": "\(profile.trustedPeers.count + 1)"]))
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(Indigo21.ink)
 
                     GroupedCard {
                         HStack {
-                            Label("此 Mac（本机）", systemImage: "laptopcomputer")
+                            Label("Mac \(kfTr("win.thisDevice"))", systemImage: "laptopcomputer")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(Indigo21.ink)
                             Spacer()
-                            Text("当前会话").font(.system(size: 13)).foregroundStyle(Indigo21.ok)
+                            Text(kfTr("win.currentSession")).font(.system(size: 13)).foregroundStyle(Indigo21.ok)
                         }
                         .padding(16)
 
@@ -1532,7 +1553,7 @@ private struct MacIdentitySecurityDetailView: View {
                         }
                     }
 
-                    IndigoSecondaryButton("立即锁定并擦除内存密钥", systemImage: "lock") {
+                    IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock") {
                         vault.lockCurrentSession()
                     }
                     .frame(maxWidth: 320)

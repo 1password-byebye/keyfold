@@ -657,4 +657,42 @@ class KeyfoldAndroidCoreTest {
         val totp = RustCryptoCore.computeTotp(parsed.secret, timestampSeconds = 59L)
         assertEquals("287082", totp.digits)
     }
+
+    @Test
+    fun testFiveLanguageAndroidStringsXmlParityAndKeyMapping() {
+        assertEquals("kf_otp_liveValid", app.keyfold.android.core.KeyfoldI18n.toAndroidResourceName("otp.liveValid"))
+        assertEquals("kf_perm_android_screenQrTitle", app.keyfold.android.core.KeyfoldI18n.toAndroidResourceName("perm.android.screenQrTitle"))
+
+        val resDirs = listOf("values", "values-zh-rCN", "values-zh-rTW", "values-en", "values-ja", "values-ru")
+        val candidates = listOf(File("src/main/res"), File("app/src/main/res"))
+        val resRoot = candidates.firstOrNull { it.isDirectory }
+            ?: error("Could not locate Android res directory from ${File(".").absolutePath}")
+
+        val tagRegex = Regex("""<string\s+name="([^"]+)"[^>]*>([^<]+)</string>""")
+        var baselineKeys: Set<String>? = null
+        val samples = mutableMapOf<String, String>()
+
+        for (dirName in resDirs) {
+            val xmlFile = File(File(resRoot, dirName), "strings.xml")
+            assertTrue("Missing ${xmlFile.path}", xmlFile.isFile)
+            val content = xmlFile.readText(Charsets.UTF_8)
+            val entries = tagRegex.findAll(content).associate { it.groupValues[1] to it.groupValues[2] }
+            assertTrue("$dirName should contain >= 310 localized keys", entries.size >= 310)
+            assertTrue("$dirName missing kf_otp_liveValid", entries.containsKey("kf_otp_liveValid"))
+            assertTrue("$dirName missing kf_perm_android_screenQrTitle", entries.containsKey("kf_perm_android_screenQrTitle"))
+            samples[dirName] = entries.getValue("kf_otp_liveValid")
+            if (baselineKeys == null) {
+                baselineKeys = entries.keys
+            } else {
+                assertEquals("Key parity mismatch in $dirName/strings.xml", baselineKeys, entries.keys)
+            }
+        }
+
+        // Verify distinct translations across all 5 languages
+        assertTrue(samples.getValue("values-zh-rCN").contains("验证码"))
+        assertTrue(samples.getValue("values-zh-rTW").contains("驗證碼"))
+        assertTrue(samples.getValue("values-en").contains("Valid"))
+        assertTrue(samples.getValue("values-ja").contains("有効"))
+        assertTrue(samples.getValue("values-ru").contains("Верно"))
+    }
 }

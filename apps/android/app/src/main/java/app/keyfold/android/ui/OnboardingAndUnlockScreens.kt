@@ -99,11 +99,17 @@ fun WelcomeScreen(
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(44.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                KeyfoldLanguagePillButton()
+            }
+            Spacer(modifier = Modifier.height(20.dp))
             KeyfoldFoldArtwork(width = 160.dp)
             Spacer(modifier = Modifier.height(28.dp))
             Text(
-                text = "Keyfold",
+                text = kfTr("app.name"),
                 color = palette.ink,
                 fontSize = 34.sp,
                 fontWeight = FontWeight.Bold,
@@ -111,14 +117,14 @@ fun WelcomeScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "所有钥匙，一处收纳。",
+                text = kfTr("app.tagline"),
                 color = palette.brand,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "无云账号、零明文落盘的本地端到端加密密码管理器。\n共享 Rust 密码学核心 · Argon2id + AES-256-GCM + X-Wing 抗量子配对。",
+                text = kfTr("auth.welcomeMeta"),
                 color = palette.sub,
                 fontSize = 13.5.sp,
                 lineHeight = 20.sp,
@@ -128,14 +134,14 @@ fun WelcomeScreen(
             Spacer(modifier = Modifier.weight(1f))
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                IndigoPrimaryButton(text = "创建第一个本地身份", onClick = onCreateIdentity)
-                IndigoSecondaryButton(text = "用新设备当面配对接收（X-Wing）", onClick = onReceivePairing)
+                IndigoPrimaryButton(text = kfTr("auth.createFirst"), onClick = onCreateIdentity)
+                IndigoSecondaryButton(text = kfTr("auth.receivePairing"), onClick = onReceivePairing)
                 TextButton(
                     onClick = onRecoverEmergencyKit,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        "已有离线应急卡？恢复保险库 ›",
+                        kfTr("auth.recoverOffline"),
                         color = palette.brand,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
@@ -204,9 +210,12 @@ fun UnlockScreen(
                 } else {
                     Spacer(modifier = Modifier.size(1.dp))
                 }
-                TextButton(onClick = onCreateIdentity) {
-                    Icon(Icons.Filled.Add, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp))
-                    Text("新身份", color = palette.brand, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    KeyfoldLanguagePillButton()
+                    TextButton(onClick = onCreateIdentity) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp))
+                        Text(kfTr("app.add"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
 
@@ -215,14 +224,14 @@ fun UnlockScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = profile?.displayName ?: "Keyfold",
+                text = profile?.displayName ?: kfTr("app.name"),
                 color = palette.ink,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "输入主密码以在本机离线解包根密钥",
+                text = kfTr("auth.unlockSubtitle"),
                 color = palette.sub,
                 fontSize = 13.5.sp
             )
@@ -245,13 +254,13 @@ fun UnlockScreen(
                         masterPassword = it
                         controller.clearError()
                     },
-                    label = { Text("主密码") },
+                    label = { Text(kfTr("auth.masterPassword")) },
                     singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
                         TextButton(onClick = { showPassword = !showPassword }) {
-                            Text(if (showPassword) "隐藏" else "显示", color = palette.brand, fontSize = 12.sp)
+                            Text(if (showPassword) kfTr("app.hide") else kfTr("app.show"), color = palette.brand, fontSize = 12.sp)
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -269,7 +278,7 @@ fun UnlockScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
                 IndigoPrimaryButton(
-                    text = if (uiState.isBusy) "Argon2id 本地解包中…" else "离线解锁保险库",
+                    text = if (uiState.isBusy) kfTr("auth.unlocking") else kfTr("auth.unlockBtn"),
                     enabled = !uiState.isBusy && masterPassword.isNotEmpty()
                 ) {
                     scope.launch {
@@ -299,10 +308,10 @@ fun UnlockScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 TextButton(onClick = onReceivePairing) {
-                    Text("接收其他设备配对", color = palette.brand, fontSize = 13.5.sp)
+                    Text(kfTr("auth.receivePairing"), color = palette.brand, fontSize = 13.sp)
                 }
                 TextButton(onClick = onRecoverEmergencyKit) {
-                    Text("离线应急卡恢复", color = palette.brand, fontSize = 13.5.sp)
+                    Text(kfTr("auth.recoverOffline"), color = palette.brand, fontSize = 13.sp)
                 }
             }
         }

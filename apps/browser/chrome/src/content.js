@@ -15,6 +15,18 @@
 
   const nativeValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
 
+  function tr(chromeKey, fallback, params) {
+    let raw = '';
+    try {
+      raw = chrome.i18n?.getMessage?.(chromeKey) || '';
+    } catch {}
+    const tpl = raw || fallback;
+    if (!params) return tpl;
+    return String(tpl).replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) =>
+      params[k] !== undefined && params[k] !== null ? String(params[k]) : `{${k}}`
+    );
+  }
+
   function setInputValueSafely(input, value) {
     if (!input) return;
     input.focus();
@@ -329,8 +341,8 @@
 
     if (data.locked) {
       popoverEl.innerHTML = `
-        <div class="kf-pop-head"><div class="kf-pop-head-left">${KEYHOLE_SVG}<span>Keyfold 已锁定</span></div><span class="kf-pop-domain">${escHtml(data.domain)}</span></div>
-        <div class="kf-empty">🔒 请点击浏览器右上角 <strong>Keyfold</strong> 图标输入主密码解锁后再填充。</div>
+        <div class="kf-pop-head"><div class="kf-pop-head-left">${KEYHOLE_SVG}<span>${escHtml(tr('app_name', 'Keyfold'))}</span></div><span class="kf-pop-domain">${escHtml(data.domain)}</span></div>
+        <div class="kf-empty">🔒 ${escHtml(tr('chrome_content_lockedHint', 'Keyfold 已锁定 · 请点击浏览器工具栏图标解锁'))}</div>
       `;
       return;
     }
@@ -356,17 +368,17 @@
         )
         .join('');
     } else {
-      listHtml = `<div class="kf-empty">当前精确域名 <strong>${escHtml(data.domain)}</strong> 尚无已保存账号。登录或注册后 Keyfold 会提示一键加密保存。</div>`;
+      listHtml = `<div class="kf-empty">${escHtml(tr('chrome_content_noAccounts', '当前站点暂无已保存登录账号'))} (<strong>${escHtml(data.domain)}</strong>)</div>`;
     }
 
     popoverEl.innerHTML = `
       <div class="kf-pop-head">
-        <div class="kf-pop-head-left">${KEYHOLE_SVG}<span>Keyfold 自动填充</span></div>
+        <div class="kf-pop-head-left">${KEYHOLE_SVG}<span>${escHtml(tr('chrome_content_autofillTitle', 'Keyfold · {domain}', { domain: data.domain }))}</span></div>
         <span class="kf-pop-domain">${escHtml(data.domain)}</span>
       </div>
       <div class="kf-pop-list">${listHtml}</div>
       <div class="kf-pop-foot">
-        <button class="kf-gen-btn" type="button" data-action="generate">⚡ ${isSignup ? '生成高强度新密码并填入' : '使用 CSPRNG 生成强密码'}</button>
+        <button class="kf-gen-btn" type="button" data-action="generate">⚡ ${escHtml(tr('gen_title', isSignup ? '生成高强度新密码并填入' : '使用 CSPRNG 生成强密码'))}</button>
       </div>
     `;
 
@@ -474,24 +486,24 @@
 
     saveBannerEl.innerHTML = `
       <div class="kf-pop-head">
-        <div class="kf-pop-head-left">${KEYHOLE_SVG}<span>${isUpdate ? '更新 Keyfold 密码' : '保存到 Keyfold 保险库'}</span></div>
+        <div class="kf-pop-head-left">${KEYHOLE_SVG}<span>${escHtml(tr('chrome_content_savePromptTitle', isUpdate ? '更新 Keyfold 密码' : '保存到 Keyfold？'))}</span></div>
         <span class="kf-pop-domain">${escHtml(domain)}</span>
       </div>
       <div class="kf-save-body">
         <div class="kf-field">
-          <label>平台名称</label>
+          <label>${escHtml(tr('kind_login', '平台名称'))}</label>
           <input id="kf-cap-title" type="text" value="${escHtml(defaultTitle)}" />
         </div>
         <div class="kf-field">
-          <label>用户名 / 邮箱</label>
+          <label>${escHtml(tr('kind_userLabel_login', '用户名 / 邮箱'))}</label>
           <input id="kf-cap-user" type="text" value="${escHtml(username)}" />
         </div>
         <div style="font-size:11.5px;color:#5B5F5F">
-          🔐 将经由加密通道以独立 AES-256-GCM 密文落盘，严格绑定精确域名 <code>${escHtml(domain)}</code>。
+          🔐 AES-256-GCM · <code>${escHtml(domain)}</code>
         </div>
         <div class="kf-actions">
-          <button class="kf-btn-ghost" type="button" id="kf-cap-dismiss">暂不</button>
-          <button class="kf-btn-primary" type="button" id="kf-cap-save">${isUpdate ? '加密更新密码' : '加密保存账号'}</button>
+          <button class="kf-btn-ghost" type="button" id="kf-cap-dismiss">${escHtml(tr('chrome_content_notNow', '暂不'))}</button>
+          <button class="kf-btn-primary" type="button" id="kf-cap-save">${escHtml(tr('chrome_content_saveBtn', isUpdate ? '加密更新密码' : '加密保存'))}</button>
         </div>
       </div>
     `;

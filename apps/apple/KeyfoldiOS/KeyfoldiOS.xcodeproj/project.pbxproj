@@ -12,6 +12,7 @@
 		405D3B723709DA870543BED4 /* KeyfoldiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A36894EEA59479DD40616FF /* KeyfoldiOSApp.swift */; };
 		B301509F1DE893B0FCC1CDEC /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = D9F28753A52D872271CDC547 /* KeyfoldTransport */; };
 		B843E007B448D09320D13821 /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = 27C68011506E8FE535353E21 /* KeyfoldCore */; };
+		C9CC9E160D456F5E6DD2F8C0 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 1513FB237B314EB272993DCB /* InfoPlist.strings */; };
 		E81E1AF16C390AA1AEAA2F53 /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = F2F94A73A94B66C6FC1DD875 /* KeyfoldCore */; };
 /* End PBXBuildFile section */
 
@@ -28,10 +29,15 @@
 /* Begin PBXFileReference section */
 		0462E02FFDC8477ABA0CDCD3 /* KeyfoldiOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KeyfoldiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		06F546E6052D92552520B13D /* KeyfoldiOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KeyfoldiOS.entitlements; sourceTree = "<group>"; };
+		1F0053437CCBC71D75727707 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		2A36894EEA59479DD40616FF /* KeyfoldiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldiOSApp.swift; sourceTree = "<group>"; };
+		3326CDE4DE3036D870EE4706 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		57C89B9BDCC4505F9D50D8B0 /* apple */ = {isa = PBXFileReference; lastKnownFileType = folder; name = apple; path = ..; sourceTree = SOURCE_ROOT; };
+		7C7441FE3D783AEBE4CEF288 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		7CA726D941E94D6D2EE55A17 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		8318C0A69D674E09E854DC5B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A3B04D316F598DCFC7C336D1 /* KeyfoldiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KeyfoldiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B37CE099192A454C9EA92A2F /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		F79CB5CF1EEF6693007FACC1 /* KeyfoldiOSKeychainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldiOSKeychainTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -89,6 +95,7 @@
 				8318C0A69D674E09E854DC5B /* Info.plist */,
 				06F546E6052D92552520B13D /* KeyfoldiOS.entitlements */,
 				2A36894EEA59479DD40616FF /* KeyfoldiOSApp.swift */,
+				1513FB237B314EB272993DCB /* InfoPlist.strings */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -130,6 +137,7 @@
 			buildConfigurationList = AB41E1AE8D8948F37EFFA887 /* Build configuration list for PBXNativeTarget "KeyfoldiOS" */;
 			buildPhases = (
 				D4EA5BBEEE2EE3BF4CC9BEA3 /* Sources */,
+				55BE49779D97D4671D1857EE /* Resources */,
 				F05E41BCD174C7AAACDE8576 /* Frameworks */,
 			);
 			buildRules = (
@@ -161,11 +169,15 @@
 				};
 			};
 			buildConfigurationList = AC538129976F0DF4C477617C /* Build configuration list for PBXProject "KeyfoldiOS" */;
-			developmentRegion = en;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
 				en,
+				ja,
+				ru,
+				"zh-Hans",
+				"zh-Hant",
 			);
 			mainGroup = 169B3586FE38B2FCD2849299;
 			minimizedProjectReferenceProxies = 1;
@@ -182,6 +194,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		55BE49779D97D4671D1857EE /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C9CC9E160D456F5E6DD2F8C0 /* InfoPlist.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		D4EA5BBEEE2EE3BF4CC9BEA3 /* Sources */ = {
@@ -209,6 +232,21 @@
 			targetProxy = EEA28EA136DD65828921BD52 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		1513FB237B314EB272993DCB /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				3326CDE4DE3036D870EE4706 /* en */,
+				B37CE099192A454C9EA92A2F /* ja */,
+				7C7441FE3D783AEBE4CEF288 /* ru */,
+				1F0053437CCBC71D75727707 /* zh-Hans */,
+				7CA726D941E94D6D2EE55A17 /* zh-Hant */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		2C17417014CA4D75C81797C1 /* Release */ = {

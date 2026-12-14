@@ -1,6 +1,13 @@
 name: KeyfoldMac
 options:
   bundleIdPrefix: app.keyfold
+  developmentLanguage: zh-Hans
+  knownRegions:
+    - zh-Hans
+    - zh-Hant
+    - en
+    - ja
+    - ru
   deploymentTarget:
     macOS: "15.0"
   xcodeVersion: "16.0"

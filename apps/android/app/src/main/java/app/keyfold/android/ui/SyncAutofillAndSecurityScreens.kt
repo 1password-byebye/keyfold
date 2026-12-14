@@ -967,7 +967,7 @@ fun IdentitySecurityScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Text("身份与安全", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            Text(kfTr("win.securityTitle"), color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         }
 
         // Active Identity Card
@@ -1030,6 +1030,11 @@ fun IdentitySecurityScreen(
             }
         }
 
+        // Language Switcher Card (5 languages + Follow System)
+        item {
+            KeyfoldLanguageSettingsCard()
+        }
+
         // Security Actions
         item {
             GroupedCard(contentPadding = 0.dp) {
@@ -1042,8 +1047,8 @@ fun IdentitySecurityScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("修改主密码", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("使用全新 Argon2id 盐值重封装 KFW1 根密钥", color = palette.muted, fontSize = 12.sp)
+                        Text(kfTr("auth.changePassword"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(kfTr("auth.changePasswordSub"), color = palette.muted, fontSize = 12.sp)
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
                 }
@@ -1055,15 +1060,15 @@ fun IdentitySecurityScreen(
                             runCatching {
                                 emergencyGroups = controller.loadEmergencyKitGroupsForActiveProfile()
                                 showEmergencyKit = true
-                            }.onFailure { onToast("读取应急卡失败：${it.message}") }
+                            }.onFailure { onToast("Error: ${it.message}") }
                         }
                         .padding(16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("查看 14 组离线应急卡（KF1-…）", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("256-bit Secret Key + 24-bit 校验码", color = palette.muted, fontSize = 12.sp)
+                        Text(kfTr("auth.emergencyKit"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("256-bit Secret Key + 24-bit SHA-256", color = palette.muted, fontSize = 12.sp)
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
                 }
@@ -1073,10 +1078,10 @@ fun IdentitySecurityScreen(
         // Trusted Peers
         item {
             GroupedCard {
-                Text("已授权可信设备（${profile.trustedPeers.size}）", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Text(kfTr("win.trustedDevices", "count" to profile.trustedPeers.size), color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 if (profile.trustedPeers.isEmpty()) {
-                    Text("尚未配对其他设备，可前往「同步」标签使用 X-Wing 抗量子通道当面配对。", color = palette.muted, fontSize = 13.sp)
+                    Text(kfTr("sync.lanDesc"), color = palette.muted, fontSize = 13.sp)
                 } else {
                     profile.trustedPeers.forEachIndexed { idx, peer ->
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
@@ -1095,7 +1100,7 @@ fun IdentitySecurityScreen(
         }
 
         item {
-            IndigoPrimaryButton(text = "立即锁定并清零内存根密钥", isDanger = true, onClick = onLockNow)
+            IndigoPrimaryButton(text = kfTr("app.lockNow"), isDanger = true, onClick = onLockNow)
         }
     }
 

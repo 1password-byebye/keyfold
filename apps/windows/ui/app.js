@@ -3,6 +3,7 @@
 
 const CSRF = document.querySelector('meta[name="kf-csrf"]')?.getAttribute('content') || '';
 const $ = (id) => document.getElementById(id);
+const t = (key, params) => (window.KeyfoldI18n ? window.KeyfoldI18n.t(key, params) : key);
 
 const FOLD_SVG = `<svg width="118" height="112" viewBox="0 0 300 286" fill="none" xmlns="http://www.w3.org/2000/svg">
   <ellipse cx="150" cy="243" rx="81" ry="13" fill="#2F425F" fill-opacity="0.18"/>
@@ -20,23 +21,29 @@ const COMPACT_MARK = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none
 </svg>`;
 
 const GLYPH_EMOJI = { user: '👤', work: '💼', house: '🏠', shield: '🛡️', star: '⭐' };
-const KIND_INFO = {
-  login: { title: '网站登录', short: '登录', userLabel: '用户名', pwLabel: '密码', titleHint: '如 GitHub、Google' },
-  apiCredential: { title: 'API 密钥 / AK-SK', short: 'API·AK', userLabel: 'Access Key ID (AK)', pwLabel: 'Secret Key (SK) / Token', titleHint: '如 阿里云生产 OSS' },
-  server: { title: '服务器 / SSH', short: '服务器', userLabel: 'SSH 用户名', pwLabel: '登录密码 / 私钥口令', titleHint: '如 生产核心节点-01' },
-  database: { title: '数据库', short: '数据库', userLabel: '数据库用户名', pwLabel: '数据库密码', titleHint: '如 订单主库 PG' },
-  secureNote: { title: '安全笔记 / 密钥', short: '笔记', userLabel: '标识 / 标签', pwLabel: '关联口令（可选）', titleHint: '如 支付网关 .env' }
-};
-const FIELD_TYPES = [
-  { id: 'question', title: '安全问题', secret: true },
-  { id: 'password', title: '密码', secret: true },
-  { id: 'otp', title: '一次性密码 (TOTP)', secret: false },
-  { id: 'text', title: '文本', secret: false },
-  { id: 'url', title: '网址 (URL)', secret: false },
-  { id: 'email', title: '电子邮件', secret: false },
-  { id: 'tel', title: '电话', secret: false },
-  { id: 'address', title: '地址', secret: false }
-];
+const KIND_KEYS = ['login', 'apiCredential', 'server', 'database', 'secureNote'];
+function kindMeta(kind) {
+  const k = KIND_KEYS.includes(kind) ? kind : 'login';
+  return {
+    title: t(`kind.${k}`),
+    short: t(`kind.${k}Short`),
+    userLabel: t(`kind.userLabel.${k}`),
+    pwLabel: t(`kind.pwLabel.${k}`),
+    titleHint: t(`kind.titleHint.${k}`)
+  };
+}
+function getFieldTypes() {
+  return [
+    { id: 'question', title: t('field.question'), secret: true },
+    { id: 'password', title: t('field.password'), secret: true },
+    { id: 'otp', title: t('field.otp'), secret: false },
+    { id: 'text', title: t('field.text'), secret: false },
+    { id: 'url', title: t('field.url'), secret: false },
+    { id: 'email', title: t('field.email'), secret: false },
+    { id: 'tel', title: t('field.tel'), secret: false },
+    { id: 'address', title: t('field.address'), secret: false }
+  ];
+}
 
 let state = null;
 let groupsCache = [];
@@ -88,11 +95,7 @@ async function copySensitive(secret, label, accountId = null) {
   try {
     await navigator.clipboard.writeText(secret);
   } catch {}
-  showToast(`已复制${label}（已屏蔽 Windows 剪贴板历史，45 秒后自动清空）`);
-}
-
-function kindMeta(kind) {
-  return KIND_INFO[kind] || KIND_INFO.login;
+  showToast(t('app.copiedEphemeral', { label, seconds: 45 }));
 }
 
 function renderLogo(domain, title, size, kind = 'login') {
@@ -122,15 +125,15 @@ function renderLogo(domain, title, size, kind = 'login') {
 }
 
 function honestStatusText(s) {
-  if (!s) return '仅保存在本机 · 配置同步 ›';
+  if (!s) return `${t('sync.state.localOnly')} ›`;
   switch (s.kind) {
-    case 'queued': return `有 ${s.count} 项待同步 ›`;
-    case 'p2pVerified': return `✓ 已与 ${s.peerName} 直连核验 ›`;
-    case 'hubUnverified': return `群晖/自建中心已同步（未独立核验）›`;
-    case 'hubOffline': return `自建中心离线 · 数据安全留在本地 ›`;
-    case 'concurrentConflict': return `⚠ ${s.branchCount} 个并发分支冲突待合并 ›`;
-    case 'historyGapPaused': return `⚠ 历史缺口 ${s.missingParentShortHex} · 已暂停 ›`;
-    default: return '仅保存在本机 · 配置同步 ›';
+    case 'queued': return `${t('sync.state.pending', { count: s.count })} ›`;
+    case 'p2pVerified': return `✓ ${t('sync.state.p2pVerified')} (${s.peerName}) ›`;
+    case 'hubUnverified': return `${t('sync.state.hubUnverified')} ›`;
+    case 'hubOffline': return `${t('sync.state.hubOffline')} ›`;
+    case 'concurrentConflict': return `⚠ ${t('sync.state.conflict')} (${s.branchCount}) ›`;
+    case 'historyGapPaused': return `⚠ ${t('sync.state.gap')} (${s.missingParentShortHex}) ›`;
+    default: return `${t('sync.state.localOnly')} ›`;
   }
 }
 
@@ -142,38 +145,38 @@ function computeQuickCopy(acc) {
     if (acc.username) {
       const lines = [`export ${p}_ACCESS_KEY_ID='${acc.username}'`, `export ${p}_SECRET_ACCESS_KEY='${acc.password || ''}'`];
       if (m.endpoint) lines.push(`export ${p}_REGION='${m.endpoint.trim()}'`);
-      return { label: '一键复制 export 环境变量', hint: `export ${p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY`, value: lines.join('\n') };
+      return { label: t('dev.quickCopyExport'), hint: `export ${p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY`, value: lines.join('\n') };
     }
-    if (acc.password) return { label: '一键复制 export API_KEY', hint: `export ${p}_API_KEY='••••••'`, value: `export ${p}_API_KEY='${acc.password}'` };
+    if (acc.password) return { label: t('dev.quickCopyExport'), hint: `export ${p}_API_KEY='••••••'`, value: `export ${p}_API_KEY='${acc.password}'` };
   }
   if (kind === 'server' && m.host) {
     const user = acc.username || 'root';
     const pArg = m.port && m.port !== '22' ? ` -p ${m.port}` : '';
     const jArg = m.jumpHost ? ` -J ${m.jumpHost}` : '';
     const cmd = `ssh${jArg} ${user}@${m.host}${pArg}`;
-    return { label: '一键复制 SSH 连接命令', hint: cmd, value: cmd };
+    return { label: t('dev.quickCopySsh'), hint: cmd, value: cmd };
   }
   if (kind === 'database' && m.host) {
     const eng = (m.dbEngine || 'PostgreSQL').toLowerCase();
     const db = m.databaseName || '';
     if (eng.includes('redis')) {
       const p = m.port || '6379';
-      return { label: '一键复制 Redis DSN', hint: `redis://${acc.password ? ':••••@' : ''}${m.host}:${p}/${db || '0'}`, value: `redis://${acc.password ? `:${acc.password}@` : ''}${m.host}:${p}/${db || '0'}` };
+      return { label: t('dev.quickCopyDb'), hint: `redis://${acc.password ? ':••••@' : ''}${m.host}:${p}/${db || '0'}`, value: `redis://${acc.password ? `:${acc.password}@` : ''}${m.host}:${p}/${db || '0'}` };
     }
     if (eng.includes('mongo')) {
       const p = m.port || '27017';
-      return { label: '一键复制 MongoDB URI', hint: `mongodb://${acc.username}:••••@${m.host}:${p}/${db}`, value: `mongodb://${acc.username}:${acc.password}@${m.host}:${p}/${db}` };
+      return { label: t('dev.quickCopyDb'), hint: `mongodb://${acc.username}:••••@${m.host}:${p}/${db}`, value: `mongodb://${acc.username}:${acc.password}@${m.host}:${p}/${db}` };
     }
     if (eng.includes('mysql')) {
       const p = m.port || '3306';
-      return { label: '一键复制 MySQL DSN', hint: `mysql://${acc.username}:••••@${m.host}:${p}/${db}`, value: `mysql://${acc.username}:${acc.password}@${m.host}:${p}/${db}` };
+      return { label: t('dev.quickCopyDb'), hint: `mysql://${acc.username}:••••@${m.host}:${p}/${db}`, value: `mysql://${acc.username}:${acc.password}@${m.host}:${p}/${db}` };
     }
     const p = m.port || '5432';
     const ssl = m.sslMode ? `?sslmode=${m.sslMode}` : '';
-    return { label: '一键复制 PostgreSQL DSN', hint: `postgresql://${acc.username}:••••@${m.host}:${p}/${db}${ssl}`, value: `postgresql://${acc.username}:${acc.password}@${m.host}:${p}/${db}${ssl}` };
+    return { label: t('dev.quickCopyDb'), hint: `postgresql://${acc.username}:••••@${m.host}:${p}/${db}${ssl}`, value: `postgresql://${acc.username}:${acc.password}@${m.host}:${p}/${db}${ssl}` };
   }
   if (kind === 'secureNote' && acc.notes) {
-    return { label: '一键复制加密笔记正文', hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${acc.notes.length} 字符`, value: acc.notes };
+    return { label: t('dev.quickCopyNote'), hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${acc.notes.length}`, value: acc.notes };
   }
   return null;
 }
@@ -245,8 +248,8 @@ function render() {
   // Chrome Bridge Live Badge
   const chromeOnline = cb.activeConnections > 0;
   $('tbChromeBadge').textContent = chromeOnline
-    ? `🔐 Chrome 已加密直连 (SAS ${cb.lastSasCode || '---'})`
-    : (cb.shareSessionWithBrowser ? '🧩 Chrome 加密管道就绪' : '🧩 Chrome 共享会话已暂停');
+    ? t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' })
+    : t('win.navChromeBridge');
   $('tbChromeBadge').className = `tb-pill ${chromeOnline ? 'ok' : ''}`;
   $('dotChrome').className = `side-dot ${chromeOnline ? 'online' : ''}`;
 
@@ -706,31 +709,31 @@ function renderConflictWorkbench(det) {
   det.innerHTML = `
     <div class="detail-wrap">
       <div>
-        <h1 class="detail-title">并发分支冲突合并工作台</h1>
-        <p class="detail-sub">Rust 历史状态机（core/sync）拒绝按时间戳静默覆盖；选择保留版本后写入带双父版本的不可变合并密文。</p>
+        <h1 class="detail-title">${esc(t('sync.conflictsTitle'))}</h1>
+        <p class="detail-sub">${esc(t('sync.conflictsSub'))}</p>
       </div>
       ${conflicts.length === 0
-        ? `<div class="callout ok"><strong>✓ 所有历史分支均已收敛（SingleHead）</strong><br/>当前没有冲突。可点击左侧「模拟双分支冲突」生成两份真实加密分支进行测试。</div>`
+        ? `<div class="callout ok"><strong>${esc(t('sync.conflictsClean'))}</strong></div>`
         : conflicts.map((c) => `
           <div class="card">
             <div class="row-between" style="margin-bottom:12px">
-              <strong>${esc(c.itemTitle)} · ${esc(c.domain || '开发者凭据')}</strong>
-              <span class="pill danger">${c.branches.length} 个并行分支</span>
+              <strong>${esc(c.itemTitle)} · ${esc(c.domain || t('kind.apiCredentialShort'))}</strong>
+              <span class="pill danger">${c.branches.length}</span>
             </div>
             <div class="grid-2">
               ${c.branches.map((b, idx) => `
                 <div class="card" style="background:var(--bg)">
                   <div class="row-between" style="margin-bottom:8px">
-                    <strong style="color:var(--brand)">分支 ${idx === 0 ? 'A' : 'B'} · ${esc(b.authorDeviceName)}</strong>
+                    <strong style="color:var(--brand)">${idx === 0 ? 'A' : 'B'} · ${esc(b.authorDeviceName)}</strong>
                     <span class="mono" style="font-size:11.5px;color:var(--sub)">${esc((b.objectIDHex || '').slice(0, 8))}</span>
                   </div>
-                  <div class="row-label">用户名 / AK</div>
+                  <div class="row-label">${esc(t('kind.userLabel.login'))}</div>
                   <div class="row-value mono" style="font-size:13px;margin-bottom:8px">${esc(b.username)}</div>
-                  <div class="row-label">密码 / Secret</div>
+                  <div class="row-label">${esc(t('kind.pwLabel.login'))}</div>
                   <div class="row-value mono" style="font-size:13px;margin-bottom:8px">${esc(b.password)}</div>
-                  <div class="row-label">备注</div>
-                  <div style="font-size:13px;margin-bottom:12px;white-space:pre-wrap">${esc(b.notes || '（空）')}</div>
-                  <button class="btn primary sm" style="width:100%" data-merge-id="${esc(c.id)}" data-merge-idx="${idx}">采纳此版本并写入双父合并</button>
+                  <div class="row-label">${esc(t('dev.notes'))}</div>
+                  <div style="font-size:13px;margin-bottom:12px;white-space:pre-wrap">${esc(b.notes || t('app.empty'))}</div>
+                  <button class="btn primary sm" style="width:100%" data-merge-id="${esc(c.id)}" data-merge-idx="${idx}">${esc(t('sync.conflictsAdopt'))}</button>
                 </div>`).join('')}
             </div>
           </div>`).join('')}
@@ -769,50 +772,50 @@ function renderSyncCenter(det) {
   det.innerHTML = `
     <div class="detail-wrap">
       <div>
-        <h1 class="detail-title">双通道端到端加密同步中心</h1>
-        <p class="detail-sub">局域网直连（Windows ↔ Mac/iPhone/Android）与群晖自建中心交换完全相同的不可变 .kfobj 密文对象（共享 Rust KFS1 协议）。</p>
+        <h1 class="detail-title">${esc(t('sync.title'))}</h1>
+        <p class="detail-sub">${esc(t('sync.subtitle'))}</p>
       </div>
       <div class="grid-2">
         <div class="card">
           <div class="row-between" style="margin-bottom:10px">
-            <strong>💻 局域网设备直连 (KFS1 TCP)</strong>
-            <span class="pill ok">监听 :${state.lanListeningPort || '—'}</span>
+            <strong>💻 ${esc(t('sync.lanTitle'))}</strong>
+            <span class="pill ok">${esc(t('sync.lanListening', { port: state.lanListeningPort || '—' }))}</span>
           </div>
-          <p style="font-size:12.5px;color:var(--sub);margin:0 0 12px">填写同一局域网内 Mac / iPhone / Android / 另一台 Windows 的 IP 与端口，发起双向密文同步与检查点核验。</p>
+          <p style="font-size:12.5px;color:var(--sub);margin:0 0 12px">${esc(t('sync.lanDesc'))}</p>
           <div class="row-gap">
             <input id="lanHost" class="input mono" placeholder="192.168.1.10" value="127.0.0.1" />
-            <input id="lanPort" class="input mono" placeholder="端口" style="width:96px;flex:none" />
+            <input id="lanPort" class="input mono" placeholder="${esc(t('dev.port'))}" style="width:96px;flex:none" />
           </div>
           <div class="row-gap" style="margin-top:10px">
-            <button id="btnLanSyncNow" class="btn primary" style="flex:1">直连同步并核验</button>
-            <button id="btnOpenPairFromSync" class="btn secondary">X-Wing 配对</button>
+            <button id="btnLanSyncNow" class="btn primary" style="flex:1">${esc(t('sync.lanSyncNow'))}</button>
+            <button id="btnOpenPairFromSync" class="btn secondary">${esc(t('sync.xwingPair'))}</button>
           </div>
         </div>
 
         <div class="card">
           <div class="row-between" style="margin-bottom:10px">
-            <strong>🖧 群晖 / 自建同步中心 (keyfold-syncd)</strong>
-            ${hub?.isApprovedByDSM ? '<span class="pill warn">已绑定</span>' : '<span class="pill">未绑定</span>'}
+            <strong>🖧 ${esc(t('sync.hubTitle'))}</strong>
+            ${hub?.isApprovedByDSM ? `<span class="pill warn">${esc(t('sync.hubBound'))}</span>` : `<span class="pill">${esc(t('sync.hubUnbound'))}</span>`}
           </div>
           ${hub?.isApprovedByDSM ? `
             <div class="callout warn" style="margin-bottom:12px">
-              <strong>${hub.isSimulatedOffline ? '中心当前离线 · 本机数据安全' : '已绑定 · 同步后诚实标注「未独立核验」'}</strong><br/>
+              <strong>${esc(hub.isSimulatedOffline ? t('sync.state.hubOffline') : t('sync.state.hubUnverified'))}</strong><br/>
               <span class="mono" style="font-size:12px">${esc(hub.endpointURL)}</span>
             </div>
             <div class="row-gap">
-              <button id="btnHubSyncNow" class="btn primary" style="flex:1">立即异步同步</button>
-              <button id="btnHubUnbind" class="btn secondary">解绑</button>
+              <button id="btnHubSyncNow" class="btn primary" style="flex:1">${esc(t('sync.hubSyncNow'))}</button>
+              <button id="btnHubUnbind" class="btn secondary">${esc(t('sync.hubUnbindBtn'))}</button>
             </div>` : `
-            <p style="font-size:12.5px;color:var(--sub);margin:0 0 10px">中心仅做盲密文存储，绝不接收主密码与 Secret Key。</p>
+            <p style="font-size:12.5px;color:var(--sub);margin:0 0 10px">${esc(t('sync.hubZeroKnowledge'))}</p>
             <input id="hubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
-            <input id="hubToken" class="input mono" placeholder="设备 Bearer Token" style="margin-top:8px" />
-            <button id="btnHubBind" class="btn primary" style="width:100%;margin-top:10px">绑定群晖 / 自建中心</button>`}
+            <input id="hubToken" class="input mono" placeholder="Bearer Token" style="margin-top:8px" />
+            <button id="btnHubBind" class="btn primary" style="width:100%;margin-top:10px">${esc(t('sync.hubBind'))}</button>`}
         </div>
       </div>
 
       ${(state.syncActivityLog || []).length > 0 ? `
         <div class="card">
-          <div class="row-label">最近同步校验审计日志</div>
+          <div class="row-label">${esc(t('sync.auditLog'))}</div>
           <div class="code-box">${state.syncActivityLog.map(esc).join('\n')}</div>
         </div>` : ''}
     </div>`;
@@ -861,39 +864,36 @@ function renderChromeBridgePanel(det) {
   det.innerHTML = `
     <div class="detail-wrap">
       <div>
-        <h1 class="detail-title">Windows Chrome / Edge 加密桥接中心</h1>
-        <p class="detail-sub">通过 OS 隔离的 Native Messaging stdio + Windows 命名管道 KFNM1 (ECDH P-256 + HKDF-SHA-256 + AES-256-GCM) 通讯，零 localhost 端口暴露。</p>
+        <h1 class="detail-title">${esc(t('win.chromeTitle'))}</h1>
+        <p class="detail-sub">${esc(t('win.chromeSub'))}</p>
       </div>
 
       <div class="card">
         <div class="switch-row">
           <div>
-            <strong>允许 Chrome 扩展共享桌面已解锁会话</strong>
-            <div style="font-size:12.5px;color:var(--sub);margin-top:3px">开启后，在 Windows 桌面端解锁一次即可在 Chrome/Edge 直接自动填充；点击锁定立即同步锁定浏览器。</div>
+            <strong>${esc(t('win.chromeShareTitle'))}</strong>
+            <div style="font-size:12.5px;color:var(--sub);margin-top:3px">${esc(t('win.chromeShareSub'))}</div>
           </div>
           <button id="btnToggleChromeShare" class="toggle-btn ${cb.shareSessionWithBrowser ? 'on' : ''}" type="button"></button>
         </div>
         <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
           <div class="callout ${cb.activeConnections > 0 ? 'ok' : 'neutral'}">
-            <strong>实时管道状态</strong><br/>
-            ${cb.activeConnections > 0 ? `✓ 已建立 ${cb.activeConnections} 条加密桥接会话 · SAS <code class="mono">${esc(cb.lastSasCode || '---')}</code>` : '等待 Chrome 扩展通过 Native Host 接入…'}
+            <strong>${esc(t('win.chromePipeLive'))}</strong><br/>
+            ${cb.activeConnections > 0 ? esc(t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' })) : esc(t('win.chromePipeWaiting'))}
           </div>
           <div class="callout neutral">
-            <strong>隔离通道地址 (${esc(cb.ipcTransport)})</strong><br/>
+            <strong>IPC (${esc(cb.ipcTransport)})</strong><br/>
             <span class="mono" style="font-size:11.5px;word-break:break-all">${esc(cb.ipcEndpoint)}</span>
           </div>
         </div>
       </div>
 
       <div class="card">
-        <strong style="font-size:15px">一键注册 Windows 注册表（HKCU）与 Native Messaging Manifest</strong>
-        <p style="font-size:12.5px;color:var(--sub);margin:6px 0 12px">
-          在 Chrome / Edge 打开 <code>chrome://extensions</code> → 开启开发者模式 → 加载已解压的 <code>apps/browser/chrome</code>，复制 32 位扩展 ID 填入下方即可一键写入当前用户注册表（无需管理员权限）：
-        </p>
-        <div class="row-gap">
-          <input id="chromeExtId" class="input mono" placeholder="32 位小写扩展 ID（例如 abcdefghijklmnopqrstuvwxyzabcdef）" />
-          <button id="btnChromeReg" class="btn primary" style="flex:none">一键注册</button>
-          <button id="btnChromeUnreg" class="btn danger" style="flex:none">卸载注册</button>
+        <strong style="font-size:15px">${esc(t('win.chromeRegTitle'))}</strong>
+        <div class="row-gap" style="margin-top:10px">
+          <input id="chromeExtId" class="input mono" placeholder="abcdefghijklmnopabcdefghijklmnop" />
+          <button id="btnChromeReg" class="btn primary" style="flex:none">${esc(t('win.chromeRegBtn'))}</button>
+          <button id="btnChromeUnreg" class="btn danger" style="flex:none">${esc(t('win.chromeUnregBtn'))}</button>
         </div>
 
         <div style="margin-top:14px">
@@ -903,20 +903,20 @@ function renderChromeBridgePanel(det) {
                 <strong>${esc(b.browser)}</strong>
                 <div class="mono" style="font-size:11.5px;color:var(--sub)">${esc(b.targetPath)}</div>
               </div>
-              <span class="pill ${b.installed ? 'ok' : ''}">${b.installed ? '✓ 已注册' : '未注册'}</span>
+              <span class="pill ${b.installed ? 'ok' : ''}">${b.installed ? esc(t('win.chromeInstalled')) : esc(t('win.chromeNotInstalled'))}</span>
             </div>`).join('')}
         </div>
       </div>
 
       <div class="card">
         <div class="row-between" style="margin-bottom:8px">
-          <strong>命令行 / PowerShell 自动化部署脚本</strong>
-          <button id="btnCopyPs1" class="btn secondary sm">复制命令</button>
+          <strong>${esc(t('chrome.installTitle'))}</strong>
+          <button id="btnCopyPs1" class="btn secondary sm">${esc(t('app.copy'))}</button>
         </div>
         <div id="ps1Cmd" class="code-box">${isWin ? `.\\scripts\\install-chrome-native-host.ps1 <YOUR_32_CHAR_EXTENSION_ID>` : `./scripts/install-chrome-native-host.sh <YOUR_32_CHAR_EXTENSION_ID>`}</div>
         <div style="font-size:12px;color:var(--sub);margin-top:8px">
-          Native Host 路径：<code class="mono">${esc(cb.nativeHostBinary)}</code><br/>
-          Manifest 路径：<code class="mono">${esc(cb.manifestPath)}</code>
+          Native Host: <code class="mono">${esc(cb.nativeHostBinary)}</code><br/>
+          Manifest: <code class="mono">${esc(cb.manifestPath)}</code>
         </div>
       </div>
     </div>`;
@@ -949,31 +949,31 @@ function renderIdentitySecurity(det) {
   const p = state.activeProfile;
   det.innerHTML = `
     <div class="detail-wrap">
-      <h1 class="detail-title">身份与安全设置</h1>
+      <h1 class="detail-title">${esc(t('win.securityTitle'))}</h1>
       <div class="card tight">
         <div class="card-row" style="cursor:pointer" id="secChangePw">
-          <div><strong>🔑 修改主密码</strong><div style="font-size:12.5px;color:var(--sub)">仅重包 KFW1 根密钥信封，零重加密条目</div></div>
+          <div><strong>🔑 ${esc(t('auth.changePassword'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.changePasswordSub'))}</div></div>
           <span>›</span>
         </div>
         <div class="card-row" style="cursor:pointer" id="secViewKit">
-          <div><strong>🪪 查看 14 组离线应急卡（KF1-…）</strong><div style="font-size:12.5px;color:var(--sub)">由 Windows DPAPI 本机保护，建议纸质抄录保管</div></div>
+          <div><strong>🪪 ${esc(t('auth.emergencyKit'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.emergencyKitSub'))}</div></div>
           <span>›</span>
         </div>
         <div class="card-row" style="cursor:pointer" id="secOpenPair">
-          <div><strong>📡 配对新设备（X-Wing 混合抗量子会话）</strong><div style="font-size:12.5px;color:var(--sub)">ML-KEM-768 + X25519 · 6 组指纹核对</div></div>
+          <div><strong>📡 ${esc(t('sync.pairModalTitle'))}</strong></div>
           <span>›</span>
         </div>
         <div class="card-row" style="cursor:pointer" id="secNewId">
-          <div><strong>👤 创建新的独立隔离身份</strong><div style="font-size:12.5px;color:var(--sub)">独立随机根密钥、独立密文空间、切换即清零</div></div>
+          <div><strong>👤 ${esc(t('auth.createNew'))}</strong></div>
           <span>›</span>
         </div>
       </div>
 
       <div class="card">
-        <div class="row-label">已授权的可信设备（${(p?.trustedPeers?.length || 0) + 1}）</div>
+        <div class="row-label">${esc(t('win.trustedDevices', { count: (p?.trustedPeers?.length || 0) + 1 }))}</div>
         <div class="row-between" style="padding:8px 0">
-          <strong>💻 ${esc(state.deviceName)}（本机）</strong>
-          <span class="pill ok">当前会话</span>
+          <strong>💻 ${esc(state.deviceName)} ${esc(t('win.thisDevice'))}</strong>
+          <span class="pill ok">${esc(t('win.currentSession'))}</span>
         </div>
         ${(p?.trustedPeers || []).map((peer) => `
           <div class="row-between" style="padding:8px 0;border-top:1px solid var(--line)">
@@ -982,7 +982,7 @@ function renderIdentitySecurity(det) {
           </div>`).join('')}
       </div>
 
-      <button id="secLockNow" class="btn danger" style="max-width:280px">🔒 立即锁定并擦除内存根密钥</button>
+      <button id="secLockNow" class="btn danger" style="max-width:300px">🔒 ${esc(t('app.lockNow'))}</button>
     </div>`;
 
   $('secChangePw')?.addEventListener('click', openChangePasswordModal);
@@ -1149,10 +1149,10 @@ function openItemEditorModal(existing, prefill = {}) {
 
   const renderForm = () => {
     const km = kindMeta(kind);
-    showModal(isEdit ? `编辑${km.short}` : `新增${km.short}`, `
+    showModal(isEdit ? `${t('app.edit')} · ${km.short}` : `${t('app.add')} · ${km.short}`, `
       ${!isEdit && !prefill.lockDomain ? `
         <div class="chip-bar" id="edKindBar">
-          ${Object.entries(KIND_INFO).map(([k, v]) => `<button type="button" class="chip ${k === kind ? 'active' : ''}" data-ek="${k}">${v.short}</button>`).join('')}
+          ${KIND_KEYS.map((k) => `<button type="button" class="chip ${k === kind ? 'active' : ''}" data-ek="${k}">${esc(kindMeta(k).short)}</button>`).join('')}
         </div>` : ''}
 
       <label class="field-label">名称</label>
@@ -1226,35 +1226,35 @@ function openItemEditorModal(existing, prefill = {}) {
 
       <div class="card" style="margin-top:12px;background:var(--wash)">
         <div class="row-between" style="gap:8px;flex-wrap:wrap">
-          <strong style="font-size:12.5px;color:var(--brand)">⏱️ 一次性验证码 (TOTP / 2FA) 快捷导入</strong>
+          <strong style="font-size:12.5px;color:var(--brand)">⏱️ ${esc(t('otp.sectionTitle'))}</strong>
           <div class="row-gap">
-            <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">📋 读剪贴板（文字/图片）</button>
-            <button id="btnOtpFromFile" type="button" class="btn secondary sm">🖼️ 导入二维码图片</button>
+            <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">📋 ${esc(t('otp.readClipboard'))}</button>
+            <button id="btnOtpFromFile" type="button" class="btn secondary sm">🖼️ ${esc(t('otp.importImageFile'))}</button>
             <input id="otpFileInput" type="file" accept="image/*" class="hidden" />
           </div>
         </div>
         <div id="otpImportHint" style="font-size:12px;color:var(--sub);margin-top:6px">
-          支持复制 Base32 密钥、<code>otpauth://</code> 链接或直接 <code>Win+Shift+S</code> 截图二维码后点「读剪贴板」或按 <code>Ctrl+V</code> 粘贴。
+          ${esc(t('otp.hintWin'))}
         </div>
       </div>
 
       <div class="card" style="margin-top:12px;background:var(--wash)">
         <div class="row-between">
-          <strong style="font-size:12.5px;color:var(--brand)">扩展自定义字段（8 类，含 TOTP / 安全问题 / 地址）</strong>
+          <strong style="font-size:12.5px;color:var(--brand)">${esc(t('field.customSectionHeader'))}</strong>
           <div class="row-gap">
-            <select id="edNewFieldType" class="input" style="width:130px;padding:4px 8px;font-size:12px">
-              ${FIELD_TYPES.map((t) => `<option value="${t.id}">${t.title}</option>`).join('')}
+            <select id="edNewFieldType" class="input" style="width:150px;padding:4px 8px;font-size:12px">
+              ${getFieldTypes().map((ft) => `<option value="${ft.id}">${esc(ft.title)}</option>`).join('')}
             </select>
-            <button id="btnAddCustomField" type="button" class="btn secondary sm">+ 添加字段</button>
+            <button id="btnAddCustomField" type="button" class="btn secondary sm">${esc(t('field.addField'))}</button>
           </div>
         </div>
         <div id="customFieldsWrap" style="margin-top:8px;display:flex;flex-direction:column;gap:8px"></div>
       </div>
 
-      <label class="field-label">${kind === 'secureNote' ? '加密正文（.env / PEM / 授权码等）' : '备注（可选）'}</label>
+      <label class="field-label">${kind === 'secureNote' ? esc(t('dev.noteBody')) : esc(t('dev.notes'))}</label>
       <textarea id="edNotes" class="input ${kind === 'secureNote' ? 'mono' : ''}" rows="${kind === 'secureNote' ? 5 : 2}">${esc(existing?.notes || '')}</textarea>
       <p id="edErr" class="err-text"></p>
-      <button id="btnEdSave" class="btn primary lg" style="margin-top:6px">AES-256-GCM 加密保存</button>
+      <button id="btnEdSave" class="btn primary lg" style="margin-top:6px">${esc(t('win.saveEncrypted'))}</button>
     `);
 
     const applyOtpImportResult = (res, targetIdx = null) => {
@@ -1272,12 +1272,17 @@ function openItemEditorModal(existing, prefill = {}) {
       if ($('edUser') && !$('edUser').value.trim() && res.account) {
         $('edUser').value = res.account;
       }
-      const srcLabel = res.source === 'clipboard_image' ? '剪贴板二维码图片' : res.source === 'image' ? '二维码图片' : '剪贴板文本';
+      const srcLabel = res.source === 'clipboard_image'
+        ? t('otp.srcClipboardImage')
+        : res.source === 'image'
+          ? t('otp.srcImageFile')
+          : t('otp.srcClipboardText');
+      const okMsg = t('otp.importedSuccess', { source: srcLabel, code: res.liveFormatted, seconds: res.remainingSeconds });
       if ($('otpImportHint')) {
-        $('otpImportHint').innerHTML = `<span style="color:var(--ok);font-weight:600">✓ 已从${srcLabel}识别 TOTP · 当前验证码 <code class="mono">${esc(res.liveFormatted)}</code>（剩余 ${res.remainingSeconds}s）</span>`;
+        $('otpImportHint').innerHTML = `<span style="color:var(--ok);font-weight:600">${esc(okMsg)}</span>`;
       }
       renderCustomFields();
-      showToast(`✓ 已导入 TOTP 密钥（当前 ${res.liveFormatted}）`);
+      showToast(okMsg);
     };
 
     const renderCustomFields = () => {
@@ -1361,9 +1366,9 @@ function openItemEditorModal(existing, prefill = {}) {
       if ($('edPort')) $('edPort').value = def[e.target.value] || '5432';
     });
     $('btnAddCustomField')?.addEventListener('click', () => {
-      const t = $('edNewFieldType').value;
-      const meta = FIELD_TYPES.find((x) => x.id === t);
-      customSections[0].fields.push({ id: crypto.randomUUID(), type: t, label: meta?.title || t, value: '', region: '', postal: '' });
+      const ftype = $('edNewFieldType').value;
+      const meta = getFieldTypes().find((x) => x.id === ftype);
+      customSections[0].fields.push({ id: crypto.randomUUID(), type: ftype, label: meta?.title || ftype, value: '', region: '', postal: '' });
       renderCustomFields();
     });
     $('btnEdSave').addEventListener('click', async () => {
@@ -1551,7 +1556,7 @@ async function doLock() {
   closeModal();
   revealPassword = false;
   revealSshKey = false;
-  showToast('🔒 已锁定并清零内存根密钥');
+  showToast(`🔒 ${t('auth.lockedToast')}`);
   await refreshAll();
 }
 
@@ -1624,4 +1629,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeModal();
 });
 
-refreshAll();
+(async () => {
+  await window.KeyfoldI18n.init();
+  window.KeyfoldI18n.onChange(() => render());
+  await refreshAll();
+})();

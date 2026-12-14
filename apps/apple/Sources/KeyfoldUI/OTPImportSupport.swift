@@ -28,18 +28,18 @@ public enum OTPClipboardImporter {
         let pb = UIPasteboard.general
         // 1. Check text / URL first if it already contains a valid OTP secret or otpauth:// URI
         if let str = pb.string, let parsed = OTPAuthParser.parse(str) {
-            return .success(OTPImportOutcome(config: parsed, sourceDescription: "剪贴板文本"))
+            return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardText")))
         }
         if let urlStr = pb.url?.absoluteString, let parsed = OTPAuthParser.parse(urlStr) {
-            return .success(OTPImportOutcome(config: parsed, sourceDescription: "剪贴板链接"))
+            return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardLink")))
         }
         // 2. Check image data on clipboard (copied QR image or iOS screenshot copied via markup preview)
         if pb.hasImages, let uiImg = pb.image {
             if let cg = uiImg.cgImage, let parsed = AppleQRImageDecoder.decodeOTP(from: cg) {
-                return .success(OTPImportOutcome(config: parsed, sourceDescription: "剪贴板二维码图片"))
+                return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardImage")))
             }
             if let png = uiImg.pngData(), let parsed = AppleQRImageDecoder.decodeOTP(fromImageData: png) {
-                return .success(OTPImportOutcome(config: parsed, sourceDescription: "剪贴板二维码图片"))
+                return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardImage")))
             }
             return .failure(.noQRFoundInImage)
         }
@@ -51,18 +51,18 @@ public enum OTPClipboardImporter {
         let pb = NSPasteboard.general
         // 1. Check text first if valid OTP
         if let str = pb.string(forType: .string), let parsed = OTPAuthParser.parse(str) {
-            return .success(OTPImportOutcome(config: parsed, sourceDescription: "剪贴板文本"))
+            return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardText")))
         }
         // 2. Check clipboard image (Cmd+Ctrl+Shift+4 screenshot, Copy Image, PNG/TIFF)
         if let img = NSImage(pasteboard: pb) {
             var rect = CGRect(origin: .zero, size: img.size)
             if let cg = img.cgImage(forProposedRect: &rect, context: nil, hints: nil),
                let parsed = AppleQRImageDecoder.decodeOTP(from: cg) {
-                return .success(OTPImportOutcome(config: parsed, sourceDescription: "剪贴板二维码图片"))
+                return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardImage")))
             }
             if let tiff = img.tiffRepresentation,
                let parsed = AppleQRImageDecoder.decodeOTP(fromImageData: tiff) {
-                return .success(OTPImportOutcome(config: parsed, sourceDescription: "剪贴板二维码图片"))
+                return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardImage")))
             }
             return .failure(.noQRFoundInImage)
         }
@@ -96,7 +96,7 @@ public enum OTPClipboardImporter {
         guard ok else { return .failure(.cancelled) }
         let res = importFromClipboard()
         if case let .success(outcome) = res {
-            return .success(OTPImportOutcome(config: outcome.config, sourceDescription: "屏幕窗口二维码"))
+            return .success(OTPImportOutcome(config: outcome.config, sourceDescription: kfTr("otp.srcScreenWindow")))
         }
         return res
     }
@@ -114,17 +114,17 @@ public enum OTPImportError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .clipboardEmpty:
-            return "剪贴板为空，请先复制 TOTP 密钥、otpauth:// 链接或二维码图片"
+            return kfTr("otp.errClipboardEmpty")
         case .invalidOTPText:
-            return "剪贴板文本不是有效的 Base32 密钥或 otpauth://totp/ 链接"
+            return kfTr("otp.errClipboardInvalid")
         case .noQRFoundInImage:
-            return "图片中未识别出有效的 TOTP 二维码"
+            return kfTr("otp.errNoQrInImage")
         case .cameraUnavailable:
-            return "当前设备无法打开相机，请检查相机权限或改用「读剪贴板 / 屏幕窗口二维码」"
+            return kfTr("otp.errCameraUnavailable")
         case let .screenCaptureUnavailable(msg):
             return msg
         case .cancelled:
-            return "已取消截取"
+            return kfTr("otp.errCancelled")
         }
     }
 }
@@ -137,7 +137,7 @@ struct IOSCameraQRScannerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var torchOn: Bool = false
-    @State private var statusText: String = "将两步验证（2FA / TOTP）二维码对准取景框"
+    @State private var statusText: String = kfTr("otp.cameraPrompt")
     @State private var permissionDenied: Bool = false
     @State private var cameraUnavailable: Bool = false
 
@@ -150,15 +150,15 @@ struct IOSCameraQRScannerSheet: View {
                     Image(systemName: "camera.viewfinder")
                         .font(.system(size: 46, weight: .light))
                         .foregroundStyle(.white.opacity(0.85))
-                    Text(permissionDenied ? "需要相机权限以离线扫描二维码" : "当前环境未检测到可用相机")
+                    Text(permissionDenied ? kfTr("otp.cameraPermTitle") : kfTr("otp.errCameraUnavailable"))
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("画面仅在本地实时解析，不会录制或上传。你也可以返回使用「读剪贴板」或「读屏幕窗口二维码」。")
+                    Text(kfTr("otp.cameraPermDesc"))
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.72))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 28)
-                    Button("返回") { dismiss() }
+                    Button(kfTr("app.back")) { dismiss() }
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 28)
@@ -173,10 +173,10 @@ struct IOSCameraQRScannerSheet: View {
                         if let parsed = OTPAuthParser.parse(payload) {
                             let gen = UINotificationFeedbackGenerator()
                             gen.notificationOccurred(.success)
-                            onDetected(OTPImportOutcome(config: parsed, sourceDescription: "相机扫码"))
+                            onDetected(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcCamera")))
                             dismiss()
                         } else {
-                            statusText = "检测到二维码，但不是有效的 TOTP / otpauth:// 密钥"
+                            statusText = kfTr("otp.cameraNotTotp")
                         }
                     }
                 )
@@ -378,10 +378,10 @@ struct IOSScreenWindowQRScannerSheet: View {
                                 .frame(width: 40, height: 40)
                                 .background(Indigo21.action, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("读取屏幕窗口里的二维码")
+                                Text(kfTr("otp.screenSheetTitle"))
                                     .font(.system(size: 19, weight: .bold))
                                     .foregroundStyle(Indigo21.ink)
-                                Text("全部通过本机 Apple Vision 离线识别，零像素上传")
+                                Text(kfTr("otp.screenSheetSub"))
                                     .font(.system(size: 13))
                                     .foregroundStyle(Indigo21.sub)
                             }
@@ -401,10 +401,10 @@ struct IOSScreenWindowQRScannerSheet: View {
                                     .frame(width: 36, height: 36)
                                     .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("选取屏幕窗口截图（推荐）")
+                                    Text(kfTr("otp.iosPickScreenshot"))
                                         .font(.system(size: 16, weight: .semibold))
                                         .foregroundStyle(Indigo21.ink)
-                                    Text("直接过滤系统「截屏」相册，单张授权即刻识别")
+                                    Text(kfTr("otp.iosPickScreenshotSub"))
                                         .font(.system(size: 13))
                                         .foregroundStyle(Indigo21.sub)
                                 }
@@ -425,7 +425,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                         Button {
                             autoDetectOnReturn = true
                             isError = false
-                            feedbackMessage = "已开启切回自动识别：请切到目标窗口截屏并点「拷贝并删除」，切回 Keyfold 即自动识别！"
+                            feedbackMessage = kfTr("otp.iosAutoReturnHint")
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: autoDetectOnReturn ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
@@ -434,10 +434,10 @@ struct IOSScreenWindowQRScannerSheet: View {
                                     .frame(width: 36, height: 36)
                                     .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(autoDetectOnReturn ? "等待切回自动识别屏幕截图…" : "切到其他窗口拷贝截图 → 切回自动识别")
+                                    Text(autoDetectOnReturn ? kfTr("otp.iosAutoReturnActive") : kfTr("otp.iosAutoReturn"))
                                         .font(.system(size: 15.5, weight: .semibold))
                                         .foregroundStyle(Indigo21.ink)
-                                    Text("无需保存相册：在其他 App 截屏后选「拷贝并删除」再切回即可")
+                                    Text(kfTr("otp.iosAutoReturnSub"))
                                         .font(.system(size: 13))
                                         .foregroundStyle(Indigo21.sub)
                                 }
@@ -462,10 +462,10 @@ struct IOSScreenWindowQRScannerSheet: View {
                                     .frame(width: 36, height: 36)
                                     .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(isCapturingReplayKit ? "正在捕获屏幕帧并识别…" : "直接扫描当前屏幕窗口（ReplayKit）")
+                                    Text(isCapturingReplayKit ? kfTr("otp.iosReplayKitActive") : kfTr("otp.iosReplayKit"))
                                         .font(.system(size: 15.5, weight: .semibold))
                                         .foregroundStyle(Indigo21.ink)
-                                    Text("通过系统屏幕捕获单帧实时解析二维码，识别后立刻停止")
+                                    Text(kfTr("otp.iosReplayKitSub"))
                                         .font(.system(size: 13))
                                         .foregroundStyle(Indigo21.sub)
                                 }
@@ -484,10 +484,10 @@ struct IOSScreenWindowQRScannerSheet: View {
                         Image(systemName: "square.and.arrow.down.on.square")
                             .font(.system(size: 24, weight: .medium))
                             .foregroundStyle(isDropTargeted ? Indigo21.brand : Indigo21.sub)
-                        Text("支持将隔壁窗口的二维码直接拖放到这里")
+                        Text(kfTr("otp.iosDropTitle"))
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(Indigo21.ink)
-                        Text("在分屏或长按网页二维码拖动时松手，自动离线提取 TOTP 密钥")
+                        Text(kfTr("otp.iosDropSub"))
                             .font(.system(size: 12.5))
                             .foregroundStyle(Indigo21.sub)
                             .multilineTextAlignment(.center)
@@ -525,7 +525,7 @@ struct IOSScreenWindowQRScannerSheet: View {
             .background(Indigo21.bg.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(kfTr("app.close")) { dismiss() }
                 }
             }
         }
@@ -534,10 +534,10 @@ struct IOSScreenWindowQRScannerSheet: View {
             Task {
                 if let data = try? await newItem.loadTransferable(type: Data.self),
                    let parsed = AppleQRImageDecoder.decodeOTP(fromImageData: data) {
-                    deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: "屏幕窗口截图二维码"))
+                    deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcScreenScreenshot")))
                 } else {
                     isError = true
-                    feedbackMessage = "所选截图中未识别出有效的 TOTP 二维码，请确认二维码清晰完整。"
+                    feedbackMessage = kfTr("otp.errNoQrInImage")
                 }
             }
         }
@@ -546,14 +546,14 @@ struct IOSScreenWindowQRScannerSheet: View {
             switch OTPClipboardImporter.importFromClipboard() {
             case let .success(outcome):
                 autoDetectOnReturn = false
-                deliverSuccess(OTPImportOutcome(config: outcome.config, sourceDescription: "屏幕窗口截图（剪贴板）"))
+                deliverSuccess(OTPImportOutcome(config: outcome.config, sourceDescription: kfTr("otp.srcScreenReturn")))
             case .failure:
                 break
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
             guard case let .success(outcome) = OTPClipboardImporter.importFromClipboard() else { return }
-            deliverSuccess(OTPImportOutcome(config: outcome.config, sourceDescription: "实时截屏二维码"))
+            deliverSuccess(OTPImportOutcome(config: outcome.config, sourceDescription: kfTr("otp.srcScreenScreenshot")))
         }
     }
 
@@ -609,7 +609,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                         Task { @MainActor in
                             recorder.stopCapture { _ in }
                             isCapturingReplayKit = false
-                            deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: "屏幕窗口实时捕获"))
+                            deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcScreenWindow")))
                         }
                         return
                     }
@@ -620,7 +620,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                 Task { @MainActor in
                     isCapturingReplayKit = false
                     isError = true
-                    feedbackMessage = "屏幕捕获未启动（\(err.localizedDescription)），请改用「选取屏幕窗口截图」。"
+                    feedbackMessage = "\(kfTr("otp.errNoQrInImage")) (\(err.localizedDescription))"
                 }
             }
         }
@@ -632,7 +632,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                 recorder.stopCapture { _ in }
                 isCapturingReplayKit = false
                 isError = true
-                feedbackMessage = "当前窗口未检测到 TOTP 二维码。若二维码在其他 App 中，请截屏后点上方「选取屏幕窗口截图」。"
+                feedbackMessage = kfTr("otp.errNoQrInImage")
             }
         }
     }
@@ -644,12 +644,12 @@ struct IOSScreenWindowQRScannerSheet: View {
                     guard let data, let parsed = AppleQRImageDecoder.decodeOTP(fromImageData: data) else {
                         Task { @MainActor in
                             isError = true
-                            feedbackMessage = "拖入的图片中未检测到有效 TOTP 二维码"
+                            feedbackMessage = kfTr("otp.errNoQrInImage")
                         }
                         return
                     }
                     Task { @MainActor in
-                        deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: "跨窗口拖放二维码"))
+                        deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcDrop")))
                     }
                 }
                 return true
@@ -659,7 +659,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                     guard let data, let str = String(data: data, encoding: .utf8),
                           let parsed = OTPAuthParser.parse(str) else { return }
                     Task { @MainActor in
-                        deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: "跨窗口拖放文本"))
+                        deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcDrop")))
                     }
                 }
                 return true

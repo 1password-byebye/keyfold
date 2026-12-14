@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "KeyfoldApple",
+    defaultLocalization: "zh-Hans",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
         .library(name: "KeyfoldTransport", targets: ["KeyfoldTransport"]),
@@ -22,6 +23,9 @@ let package = Package(
             dependencies: [
                 "KeyfoldCoreFFI",
                 "KeyfoldTransport",
+            ],
+            resources: [
+                .process("Resources"),
             ]
         ),
         .target(

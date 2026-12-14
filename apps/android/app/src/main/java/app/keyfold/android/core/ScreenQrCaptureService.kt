@@ -80,14 +80,14 @@ class ScreenQrCaptureService : Service() {
         val initialDelayMs = intent.getLongExtra(EXTRA_DELAY_MS, 400L).coerceIn(200L, 6000L)
 
         if (resultCode == 0 || projectionData == null) {
-            finishWith(Result.failure(IllegalStateException("未获取屏幕窗口授权")))
+            finishWith(Result.failure(IllegalStateException(KeyfoldI18n.tr(this, "otp.androidErrNoAuth"))))
             return START_NOT_STICKY
         }
 
         val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
         val projection = runCatching { mgr?.getMediaProjection(resultCode, projectionData) }.getOrNull()
         if (projection == null) {
-            finishWith(Result.failure(IllegalStateException("启动屏幕窗口捕获失败")))
+            finishWith(Result.failure(IllegalStateException(KeyfoldI18n.tr(this, "otp.androidErrNoAuth"))))
             return START_NOT_STICKY
         }
 
@@ -99,7 +99,7 @@ class ScreenQrCaptureService : Service() {
 
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
-                finishWith(Result.failure(IllegalStateException("屏幕窗口共享已停止")))
+                finishWith(Result.failure(IllegalStateException(KeyfoldI18n.tr(this@ScreenQrCaptureService, "otp.errCancelled"))))
             }
         }, handler)
 
@@ -121,7 +121,7 @@ class ScreenQrCaptureService : Service() {
         }.getOrNull()
 
         if (virtualDisplay == null) {
-            finishWith(Result.failure(IllegalStateException("无法创建虚拟显示以读取窗口二维码")))
+            finishWith(Result.failure(IllegalStateException(KeyfoldI18n.tr(this, "otp.androidErrTimeout"))))
             return START_NOT_STICKY
         }
 
@@ -159,13 +159,13 @@ class ScreenQrCaptureService : Service() {
                     }
 
                     if (parsed != null) {
-                        finishWith(Result.success(OtpImportOutcome(parsed, "屏幕窗口实时二维码")))
+                        finishWith(Result.success(OtpImportOutcome(parsed, KeyfoldI18n.tr(this@ScreenQrCaptureService, "otp.srcScreenWindow"))))
                         return
                     }
                 }
 
                 if (System.currentTimeMillis() >= deadline) {
-                    finishWith(Result.failure(IllegalStateException("未在当前屏幕窗口中检测到有效的 TOTP 二维码")))
+                    finishWith(Result.failure(IllegalStateException(KeyfoldI18n.tr(this@ScreenQrCaptureService, "otp.androidErrTimeout"))))
                 } else {
                     handler.postDelayed(this, 350L)
                 }
@@ -201,14 +201,14 @@ class ScreenQrCaptureService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "屏幕窗口二维码离线识别",
+            KeyfoldI18n.tr(this, "perm.android.screenQrChannel"),
             NotificationManager.IMPORTANCE_LOW
         )
         nm.createNotificationChannel(channel)
 
         val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Keyfold 正在识别屏幕窗口二维码")
-            .setContentText("识别完成后将立即自动停止，零画面落盘")
+            .setContentTitle(KeyfoldI18n.tr(this, "perm.android.screenQrTitle"))
+            .setContentText(KeyfoldI18n.tr(this, "perm.android.screenQrBody"))
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setOngoing(true)
             .build()

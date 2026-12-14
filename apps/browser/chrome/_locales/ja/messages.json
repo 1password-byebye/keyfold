@@ -1,0 +1,956 @@
+{
+  "extName": {
+    "message": "Keyfold — エンドツーエンド暗号化パスワードマネージャー"
+  },
+  "extShortName": {
+    "message": "Keyfold"
+  },
+  "extDescription": {
+    "message": "ゼロ平文・完全一致ドメイン保護の個人用パスワードマネージャー。ECDH P-256 + AES-256-GCM 暗号化ネイティブブリッジでローカルの Rust コアと安全に通信し、自動入力・保存・オフライン TOTP を提供します。"
+  },
+  "app_add": {
+    "message": "追加"
+  },
+  "app_all": {
+    "message": "すべて"
+  },
+  "app_allItems": {
+    "message": "すべての項目"
+  },
+  "app_back": {
+    "message": "戻る"
+  },
+  "app_cancel": {
+    "message": "キャンセル"
+  },
+  "app_close": {
+    "message": "閉じる"
+  },
+  "app_copied": {
+    "message": "{label}をコピーしました"
+  },
+  "app_copiedEphemeral": {
+    "message": "{label}を安全にコピーしました（{seconds}秒後に自動消去）"
+  },
+  "app_copy": {
+    "message": "コピー"
+  },
+  "app_delete": {
+    "message": "削除"
+  },
+  "app_done": {
+    "message": "完了"
+  },
+  "app_edit": {
+    "message": "編集"
+  },
+  "app_empty": {
+    "message": "（空）"
+  },
+  "app_favorites": {
+    "message": "お気に入り"
+  },
+  "app_generate": {
+    "message": "生成"
+  },
+  "app_hide": {
+    "message": "非表示"
+  },
+  "app_lock": {
+    "message": "ロック"
+  },
+  "app_lockNow": {
+    "message": "今すぐロックしてメモリ鍵を消去"
+  },
+  "app_name": {
+    "message": "Keyfold"
+  },
+  "app_no": {
+    "message": "いいえ"
+  },
+  "app_optional": {
+    "message": "任意"
+  },
+  "app_regenerate": {
+    "message": "再生成"
+  },
+  "app_remove": {
+    "message": "削除"
+  },
+  "app_save": {
+    "message": "保存"
+  },
+  "app_search": {
+    "message": "検索"
+  },
+  "app_show": {
+    "message": "表示"
+  },
+  "app_tagline": {
+    "message": "すべての鍵を、ひとつに安全収納。"
+  },
+  "app_unlock": {
+    "message": "ロック解除"
+  },
+  "app_yes": {
+    "message": "はい"
+  },
+  "auth_activeIdentity": {
+    "message": "現在の分離 ID"
+  },
+  "auth_changePassword": {
+    "message": "マスターパスワードを変更"
+  },
+  "auth_changePasswordSub": {
+    "message": "KFW1 ルート鍵エンベロープのみ再暗号化（項目の再暗号化不要）"
+  },
+  "auth_confirmPassword": {
+    "message": "マスターパスワード（確認）"
+  },
+  "auth_confirmPasswordPlaceholder": {
+    "message": "もう一度マスターパスワードを入力"
+  },
+  "auth_createFirst": {
+    "message": "最初のローカル ID を作成"
+  },
+  "auth_createNew": {
+    "message": "新しい分離ローカル ID を作成"
+  },
+  "auth_currentPassword": {
+    "message": "現在のマスターパスワード"
+  },
+  "auth_emergencyKit": {
+    "message": "14 グループ緊急キット（KF1-…）を表示"
+  },
+  "auth_emergencyKitSaved": {
+    "message": "オフラインで控えました・保管庫へ進む"
+  },
+  "auth_emergencyKitSub": {
+    "message": "この 256-bit Secret Key は端末の安全領域で保護されています。クラウド写真へ保存せず必ず紙にオフライン保管してください："
+  },
+  "auth_emergencyKitTitle": {
+    "message": "14 グループ緊急キットを紙に控え保管してください"
+  },
+  "auth_errEmptyNameOrPw": {
+    "message": "ID 名とマスターパスワードを入力してください"
+  },
+  "auth_errPwMismatch": {
+    "message": "入力されたマスターパスワードが一致しません"
+  },
+  "auth_errWrongPw": {
+    "message": "マスターパスワードまたは端末の Secret Key の検証に失敗しました"
+  },
+  "auth_identityIcon": {
+    "message": "アイコン"
+  },
+  "auth_identityName": {
+    "message": "ID 名"
+  },
+  "auth_identityNamePlaceholder": {
+    "message": "例：個人、仕事、運用"
+  },
+  "auth_lockedToast": {
+    "message": "保管庫をロックし、メモリ内のルート鍵を消去しました"
+  },
+  "auth_masterPassword": {
+    "message": "マスターパスワード"
+  },
+  "auth_masterPasswordPlaceholder": {
+    "message": "マスターパスワードを入力…"
+  },
+  "auth_newPassword": {
+    "message": "新しいマスターパスワード"
+  },
+  "auth_receivePairing": {
+    "message": "新デバイスとして X-Wing ペアリングを受信"
+  },
+  "auth_recoverOffline": {
+    "message": "14 グループ緊急キットでオフライン復元"
+  },
+  "auth_switchIdentity": {
+    "message": "ローカル ID を切り替え"
+  },
+  "auth_unlockBtn": {
+    "message": "オフラインでロック解除"
+  },
+  "auth_unlockSubtitle": {
+    "message": "マスターパスワードを入力してローカルのルート鍵をオフライン復号します"
+  },
+  "auth_unlockTitle": {
+    "message": "Keyfold のロックを解除"
+  },
+  "auth_unlockWinSub": {
+    "message": "マスターパスワードと Windows DPAPI 保護の Secret Key でルート鍵をオフライン復号します"
+  },
+  "auth_unlocking": {
+    "message": "Argon2id (64 MiB) で鍵を導出中…"
+  },
+  "auth_welcomeMeta": {
+    "message": "ローカル優先 · クラウド不要 · 共有 Rust 耐量子暗号コア · ディスク上ゼロ平文"
+  },
+  "auth_welcomeWinMeta": {
+    "message": "Windows ローカル優先 · クラウド不要 · 共有 Rust 耐量子コア · DPAPI + Chrome 暗号化ブリッジ"
+  },
+  "chrome_autoLock": {
+    "message": "アイドル自動ロック"
+  },
+  "chrome_autoLockMin": {
+    "message": "{count} 分"
+  },
+  "chrome_channelChecking": {
+    "message": "安全チャネルを確認中…"
+  },
+  "chrome_channelDesktop": {
+    "message": "🔗 デスクトップパイプ · {device}"
+  },
+  "chrome_channelLocal": {
+    "message": "🛡️ ブラウザローカルゼロ平文モード"
+  },
+  "chrome_channelNative": {
+    "message": "🔐 Rust Native Host · KFNM1"
+  },
+  "chrome_content_autofillTitle": {
+    "message": "Keyfold · {domain}"
+  },
+  "chrome_content_lockedHint": {
+    "message": "Keyfold はロック中です · ツールバーアイコンから解除してください"
+  },
+  "chrome_content_noAccounts": {
+    "message": "このサイトに保存済みのログインはありません"
+  },
+  "chrome_content_notNow": {
+    "message": "今はしない"
+  },
+  "chrome_content_saveBtn": {
+    "message": "暗号化保存"
+  },
+  "chrome_content_savePromptTitle": {
+    "message": "Keyfold に保存しますか？"
+  },
+  "chrome_copyInstallCmd": {
+    "message": "導入コマンドをコピー"
+  },
+  "chrome_copyPassword": {
+    "message": "パスワードコピー"
+  },
+  "chrome_copyTotp": {
+    "message": "OTPコピー"
+  },
+  "chrome_fillNow": {
+    "message": "自動入力"
+  },
+  "chrome_installTitle": {
+    "message": "ローカル Rust Native Host を導入（デスクトップ共有）"
+  },
+  "chrome_newForSite": {
+    "message": "+ このサイトに新規アカウントを保存"
+  },
+  "chrome_reconnectNative": {
+    "message": "Native Host に再ハンドシェイク"
+  },
+  "chrome_securityTitle": {
+    "message": "エンドツーエンド通信セキュリティ状態"
+  },
+  "chrome_sheetDetail": {
+    "message": "項目詳細"
+  },
+  "chrome_sheetEdit": {
+    "message": "項目を編集"
+  },
+  "chrome_sheetNew": {
+    "message": "新規項目"
+  },
+  "chrome_tabGen": {
+    "message": "生成"
+  },
+  "chrome_tabSecurity": {
+    "message": "セキュリティ"
+  },
+  "chrome_tabSite": {
+    "message": "現在のサイト"
+  },
+  "chrome_tabVault": {
+    "message": "すべて"
+  },
+  "dev_apiSection": {
+    "message": "API / AK-SK 詳細設定"
+  },
+  "dev_copySshPem": {
+    "message": "SSH 秘密鍵 PEM をコピー"
+  },
+  "dev_dbEngine": {
+    "message": "DB エンジン"
+  },
+  "dev_dbName": {
+    "message": "データベース名"
+  },
+  "dev_dbSection": {
+    "message": "データベース接続設定"
+  },
+  "dev_endpoint": {
+    "message": "Region / Endpoint"
+  },
+  "dev_envPrefix": {
+    "message": "環境変数プレフィックス"
+  },
+  "dev_expiresAt": {
+    "message": "有効期限 / ローテーション"
+  },
+  "dev_host": {
+    "message": "ホスト / IP"
+  },
+  "dev_jumpHost": {
+    "message": "踏み台 JumpHost（任意）"
+  },
+  "dev_noteBody": {
+    "message": "暗号化本文（.env / PEM / ライセンスなど）"
+  },
+  "dev_noteFormat": {
+    "message": "本文フォーマット"
+  },
+  "dev_notes": {
+    "message": "メモ（任意）"
+  },
+  "dev_port": {
+    "message": "ポート"
+  },
+  "dev_provider": {
+    "message": "クラウド / プロバイダー"
+  },
+  "dev_quickCopyDb": {
+    "message": "DB 接続 URI をコピー"
+  },
+  "dev_quickCopyExport": {
+    "message": "export 環境変数コマンドをコピー"
+  },
+  "dev_quickCopyNote": {
+    "message": "暗号化本文をコピー"
+  },
+  "dev_quickCopySsh": {
+    "message": "SSH 接続コマンドをコピー"
+  },
+  "dev_scope": {
+    "message": "権限スコープ (Scope)"
+  },
+  "dev_serverSection": {
+    "message": "サーバー / SSH 設定"
+  },
+  "dev_sshPemHidden": {
+    "message": "暗号化済み・非表示（「表示」または「秘密鍵をコピー」）"
+  },
+  "dev_sshPrivateKey": {
+    "message": "SSH 秘密鍵 PEM（既定で非表示・AES-256-GCM 暗号化）"
+  },
+  "dev_sshPublicKey": {
+    "message": "SSH 公開鍵（任意）"
+  },
+  "dev_sslMode": {
+    "message": "SSL モード"
+  },
+  "ext_description": {
+    "message": "ゼロ平文・完全一致ドメイン保護の個人用パスワードマネージャー。ECDH P-256 + AES-256-GCM 暗号化ネイティブブリッジでローカルの Rust コアと安全に通信し、自動入力・保存・オフライン TOTP を提供します。"
+  },
+  "ext_name": {
+    "message": "Keyfold — エンドツーエンド暗号化パスワードマネージャー"
+  },
+  "ext_shortName": {
+    "message": "Keyfold"
+  },
+  "field_addField": {
+    "message": "+ フィールド追加"
+  },
+  "field_addMore": {
+    "message": "さらに追加"
+  },
+  "field_addTo": {
+    "message": "「{name}」に追加"
+  },
+  "field_addToGroup": {
+    "message": "このグループに追加"
+  },
+  "field_address": {
+    "message": "住所"
+  },
+  "field_answerLabel": {
+    "message": "回答"
+  },
+  "field_belongsToGroup": {
+    "message": "所属グループ"
+  },
+  "field_chooseGroup": {
+    "message": "グループを選択"
+  },
+  "field_customSectionHeader": {
+    "message": "カスタムフィールド（8 種類：TOTP / 秘密の質問 / 住所など）"
+  },
+  "field_dissolveGroup": {
+    "message": "グループを解除"
+  },
+  "field_editGroup": {
+    "message": "グループを編集"
+  },
+  "field_email": {
+    "message": "メール"
+  },
+  "field_fieldName": {
+    "message": "フィールド名"
+  },
+  "field_moveDown": {
+    "message": "下へ移動"
+  },
+  "field_moveUp": {
+    "message": "上へ移動"
+  },
+  "field_newGroup": {
+    "message": "新規グループ"
+  },
+  "field_newGroupSub": {
+    "message": "関連するフィールドを整理します"
+  },
+  "field_otp": {
+    "message": "ワンタイムパスワード (TOTP)"
+  },
+  "field_password": {
+    "message": "パスワード"
+  },
+  "field_question": {
+    "message": "秘密の質問"
+  },
+  "field_questionLabel": {
+    "message": "質問"
+  },
+  "field_removeField": {
+    "message": "フィールドを削除"
+  },
+  "field_tel": {
+    "message": "電話番号"
+  },
+  "field_text": {
+    "message": "テキスト"
+  },
+  "field_ungrouped": {
+    "message": "未分類"
+  },
+  "field_url": {
+    "message": "Web URL"
+  },
+  "gen_copyPassword": {
+    "message": "パスワードをコピー"
+  },
+  "gen_length": {
+    "message": "長さ：{count} 文字"
+  },
+  "gen_passphrase": {
+    "message": "パスフレーズ"
+  },
+  "gen_random": {
+    "message": "ランダム文字"
+  },
+  "gen_symbols": {
+    "message": "記号を含める"
+  },
+  "gen_title": {
+    "message": "Rust CSPRNG パスワード生成器"
+  },
+  "gen_usePassword": {
+    "message": "このパスワードを使用"
+  },
+  "gen_words": {
+    "message": "単語数：{count} 語 + 数字 4 桁"
+  },
+  "kind_apiCredential": {
+    "message": "API キー / AK·SK"
+  },
+  "kind_apiCredentialShort": {
+    "message": "API·AK"
+  },
+  "kind_database": {
+    "message": "データベース接続"
+  },
+  "kind_databaseShort": {
+    "message": "DB"
+  },
+  "kind_domainExactNotice": {
+    "message": "ドメインが完全一致する場合のみ自動入力を提供します。"
+  },
+  "kind_isolationNotice": {
+    "message": "開発者・インフラ認証情報はブラウザの自動入力から完全に隔離されます。"
+  },
+  "kind_login": {
+    "message": "Web ログイン"
+  },
+  "kind_loginShort": {
+    "message": "ログイン"
+  },
+  "kind_pwLabel_apiCredential": {
+    "message": "Secret Key (SK) / API Token"
+  },
+  "kind_pwLabel_database": {
+    "message": "DB パスワード"
+  },
+  "kind_pwLabel_login": {
+    "message": "パスワード"
+  },
+  "kind_pwLabel_secureNote": {
+    "message": "追加シークレット（任意）"
+  },
+  "kind_pwLabel_server": {
+    "message": "パスワード / 秘密鍵パスフレーズ（任意）"
+  },
+  "kind_secureNote": {
+    "message": "セキュアノート / .env"
+  },
+  "kind_secureNoteShort": {
+    "message": "ノート"
+  },
+  "kind_server": {
+    "message": "サーバー / SSH"
+  },
+  "kind_serverShort": {
+    "message": "サーバー"
+  },
+  "kind_titleHint_apiCredential": {
+    "message": "例：本番 OSS / AWS / OpenAI API キー"
+  },
+  "kind_titleHint_database": {
+    "message": "例：注文プライマリ PostgreSQL"
+  },
+  "kind_titleHint_login": {
+    "message": "例：GitHub、Google、AWS コンソール"
+  },
+  "kind_titleHint_secureNote": {
+    "message": "例：本番 .env / TLS 証明書 / ライセンスキー"
+  },
+  "kind_titleHint_server": {
+    "message": "例：本番ノード prod-01"
+  },
+  "kind_userLabel_apiCredential": {
+    "message": "Access Key (AK) / Key ID"
+  },
+  "kind_userLabel_database": {
+    "message": "DB ユーザー名"
+  },
+  "kind_userLabel_login": {
+    "message": "ユーザー名 / メール"
+  },
+  "kind_userLabel_secureNote": {
+    "message": "ラベル / タグ（任意）"
+  },
+  "kind_userLabel_server": {
+    "message": "SSH ユーザー名"
+  },
+  "lang_en": {
+    "message": "English"
+  },
+  "lang_ja": {
+    "message": "日本語"
+  },
+  "lang_label": {
+    "message": "言語"
+  },
+  "lang_ru": {
+    "message": "Русский"
+  },
+  "lang_system": {
+    "message": "システムに従う"
+  },
+  "lang_zhHans": {
+    "message": "简体中文"
+  },
+  "lang_zhHant": {
+    "message": "繁體中文"
+  },
+  "otp_androidCapturing": {
+    "message": "画面ウィンドウの QR コードを認識中…"
+  },
+  "otp_androidCapturingDelay": {
+    "message": "許可完了：3 秒以内に QR コード表示ウィンドウへ切り替えてください…"
+  },
+  "otp_androidCapturingNow": {
+    "message": "選択した画面ウィンドウから QR コードをオフライン読取中…"
+  },
+  "otp_androidDelayToggle": {
+    "message": "3 秒後に取得（別の全画面アプリへ切り替える場合）"
+  },
+  "otp_androidErrNoAuth": {
+    "message": "画面ウィンドウの取得許可がキャンセルされました"
+  },
+  "otp_androidErrTimeout": {
+    "message": "取得した画面ウィンドウから有効な TOTP QR コードが見つかりませんでした"
+  },
+  "otp_androidLiveTitle": {
+    "message": "方法 1 · 画面 / 単一アプリウィンドウをリアルタイム読取"
+  },
+  "otp_androidPickPhotoSub": {
+    "message": "Android フォトピッカーからスクショを選択し ZXing で即座オフライン認識"
+  },
+  "otp_androidPickPhotoTitle": {
+    "message": "方法 2 · 既存のスクリーンショットから認識（権限不要）"
+  },
+  "otp_androidStartCapture": {
+    "message": "アプリウィンドウ / 画面を選択して QR を読取"
+  },
+  "otp_base32Label": {
+    "message": "Base32 シークレットまたは otpauth:// URI"
+  },
+  "otp_cameraGrantBtn": {
+    "message": "カメラ権限を許可"
+  },
+  "otp_cameraNotTotp": {
+    "message": "QR コードを検出しましたが、有効な TOTP / otpauth:// ではありません"
+  },
+  "otp_cameraPermDesc": {
+    "message": "映像は端末メモリ内でのみリアルタイム解析され、録画・保存・送信されません。"
+  },
+  "otp_cameraPermTitle": {
+    "message": "カメラ権限が必要です"
+  },
+  "otp_cameraPrompt": {
+    "message": "2FA / TOTP の QR コードを枠内に合わせてください"
+  },
+  "otp_cameraTitle": {
+    "message": "オフライン TOTP QR スキャン"
+  },
+  "otp_captureScreenMac": {
+    "message": "画面キャプチャ"
+  },
+  "otp_errCameraUnavailable": {
+    "message": "カメラを使用できません。権限を確認するかクリップボード／画面QRをご利用ください。"
+  },
+  "otp_errCancelled": {
+    "message": "キャプチャをキャンセルしました"
+  },
+  "otp_errClipboardEmpty": {
+    "message": "クリップボードが空です。TOTP キー、otpauth://、または QR 画像をコピーしてください。"
+  },
+  "otp_errClipboardInvalid": {
+    "message": "クリップボードに有効な Base32 キー、otpauth://、または QR 画像が見つかりません。"
+  },
+  "otp_errNoQrInImage": {
+    "message": "画像から有効な TOTP QR コードを検出できませんでした。"
+  },
+  "otp_errNoQrInTab": {
+    "message": "現在のページ表示領域から QR コードを検出できませんでした。"
+  },
+  "otp_fieldPlaceholder": {
+    "message": "シークレット、otpauth:// または下から取り込み"
+  },
+  "otp_hintChrome": {
+    "message": "クリップボードの文字・QR画像、表示中ページの QR、または Ctrl+V 貼り付けに対応しています"
+  },
+  "otp_hintWin": {
+    "message": "Base32 キーや otpauth:// をコピー、または Win+Shift+S で QR を切り取って「クリップボード」または Ctrl+V で取り込めます。"
+  },
+  "otp_importImageFile": {
+    "message": "QR画像を選択"
+  },
+  "otp_importedNoPreview": {
+    "message": "✓ {source}から TOTP シークレットを取り込みました"
+  },
+  "otp_importedSuccess": {
+    "message": "✓ {source}から TOTP を取込済 · 現在 {code}（残り {seconds}秒）"
+  },
+  "otp_invalidFormat": {
+    "message": "✗ 無効な形式です（Base32 または otpauth://totp/ に対応）"
+  },
+  "otp_iosAutoReturn": {
+    "message": "別アプリでスクショをコピー → 戻ると自動認識"
+  },
+  "otp_iosAutoReturnActive": {
+    "message": "アプリ復帰時の自動認識を待機中…"
+  },
+  "otp_iosAutoReturnHint": {
+    "message": "自動認識を有効化しました：対象画面でスクショ→「コピーして削除」後に Keyfold へ戻ってください！"
+  },
+  "otp_iosAutoReturnSub": {
+    "message": "写真に保存不要：別アプリでスクショ後に「コピーして削除」して戻ってください"
+  },
+  "otp_iosDropSub": {
+    "message": "Split View や他アプリからのドロップでオフライン TOTP 抽出に対応"
+  },
+  "otp_iosDropTitle": {
+    "message": "別ウィンドウの QR コードをここへドラッグ＆ドロップ"
+  },
+  "otp_iosPickScreenshot": {
+    "message": "スクリーンショットから選択（推奨）"
+  },
+  "otp_iosPickScreenshotSub": {
+    "message": "システムの「スクリーンショット」を直接表示し、選択画像1枚のみオフライン解析します"
+  },
+  "otp_iosReplayKit": {
+    "message": "現在の画面ウィンドウを直接スキャン（ReplayKit）"
+  },
+  "otp_iosReplayKitActive": {
+    "message": "画面フレームを取得して解析中…"
+  },
+  "otp_iosReplayKitSub": {
+    "message": "システム画面キャプチャで1フレームをオフライン解析し、完了後すぐ停止します"
+  },
+  "otp_labelDefault": {
+    "message": "ワンタイムコード"
+  },
+  "otp_liveValid": {
+    "message": "✓ 有効 · 現在のコード {code}（残り {seconds}秒）"
+  },
+  "otp_readClipboard": {
+    "message": "クリップボード(文字/画像)"
+  },
+  "otp_readClipboardShort": {
+    "message": "クリップボード"
+  },
+  "otp_scanActiveTab": {
+    "message": "現ページQR読取"
+  },
+  "otp_scanCamera": {
+    "message": "カメラ読取"
+  },
+  "otp_screenSheetSub": {
+    "message": "端末内メモリで完全オフライン解析後に即座破棄されます。画像は一切保存・送信されません。"
+  },
+  "otp_screenSheetTitle": {
+    "message": "画面ウィンドウ内の QR コードを読み取る"
+  },
+  "otp_screenWindowQr": {
+    "message": "画面ウィンドウQR"
+  },
+  "otp_sectionTitle": {
+    "message": "ワンタイムコード (TOTP / 2FA) クイック取込"
+  },
+  "otp_srcActiveTab": {
+    "message": "表示中ページのQR"
+  },
+  "otp_srcCamera": {
+    "message": "カメラQRスキャン"
+  },
+  "otp_srcClipboardImage": {
+    "message": "クリップボードQR画像"
+  },
+  "otp_srcClipboardLink": {
+    "message": "クリップボードリンク"
+  },
+  "otp_srcClipboardText": {
+    "message": "クリップボードテキスト"
+  },
+  "otp_srcDrop": {
+    "message": "他ウィンドウからのドロップQR"
+  },
+  "otp_srcImageFile": {
+    "message": "ローカルQR画像"
+  },
+  "otp_srcScreenReturn": {
+    "message": "画面スクリーンショット（クリップボード）"
+  },
+  "otp_srcScreenScreenshot": {
+    "message": "画面スクリーンショットQR"
+  },
+  "otp_srcScreenWindow": {
+    "message": "画面ウィンドウリアルタイムQR"
+  },
+  "perm_android_screenQrBody": {
+    "message": "読み取り完了後に自動停止し、画像は一切保存されません"
+  },
+  "perm_android_screenQrChannel": {
+    "message": "画面ウィンドウ QR コードオフライン認識"
+  },
+  "perm_android_screenQrTitle": {
+    "message": "Keyfold が画面ウィンドウの QR コードを読み取り中"
+  },
+  "perm_ios_camera": {
+    "message": "Keyfold は 2 要素認証（TOTP）の QR コードをオフラインでスキャンするためにカメラを使用します。映像は端末内でのみ解析され、録画・送信されません。"
+  },
+  "perm_ios_faceId": {
+    "message": "Keyfold はキーチェーン内の Secret Key を保護解除して保管庫をオフラインでロック解除するために Face ID を使用します。"
+  },
+  "perm_ios_localNetwork": {
+    "message": "Keyfold は対面ペアリングおよびエンドツーエンド暗号化直接同期のために、ローカルネットワーク上のペアリング済み Apple デバイスを検出します。"
+  },
+  "perm_mac_localNetwork": {
+    "message": "Keyfold は平文データを送信せずにエンドツーエンド暗号化同期を行うため、ローカルネットワーク内のみで Bonjour を使用して他のデバイスを検出します。"
+  },
+  "perm_mac_screenCapture": {
+    "message": "Keyfold は「画面キャプチャスキャン」を選択した際に、指定領域の TOTP QR コードをオフライン解析するためだけに画面を取得します。録画や送信は行いません。"
+  },
+  "sync_auditLog": {
+    "message": "最近の同期検証監査ログ"
+  },
+  "sync_conflictsAdopt": {
+    "message": "この版を採用して双親マージを書き込む"
+  },
+  "sync_conflictsClean": {
+    "message": "✓ すべての履歴ブランチが収束しています（SingleHead）"
+  },
+  "sync_conflictsDemo": {
+    "message": "2 ブランチ競合をシミュレート"
+  },
+  "sync_conflictsSub": {
+    "message": "Rust 履歴ステートマシンはタイムスタンプによる暗黙上書きを拒否します。採用版を選んで双親マージ暗号文を書き込みます。"
+  },
+  "sync_conflictsTitle": {
+    "message": "同時編集コンフリクト統合ワークベンチ"
+  },
+  "sync_hubBind": {
+    "message": "Synology / 自前ハブを接続"
+  },
+  "sync_hubBound": {
+    "message": "接続済"
+  },
+  "sync_hubSyncNow": {
+    "message": "今すぐ非同期同期"
+  },
+  "sync_hubTitle": {
+    "message": "Synology / 自前同期ハブ (keyfold-syncd)"
+  },
+  "sync_hubUnbindBtn": {
+    "message": "接続解除"
+  },
+  "sync_hubUnbound": {
+    "message": "未接続"
+  },
+  "sync_hubZeroKnowledge": {
+    "message": "暗号文の保管専用です。マスターパスワードや Secret Key は一切送信されません。"
+  },
+  "sync_lanDesc": {
+    "message": "同一 LAN 上の Mac / iPhone / Android / Windows の IP とポートを入力して双方向暗号同期を実行します。"
+  },
+  "sync_lanListening": {
+    "message": "待受 :{port}"
+  },
+  "sync_lanSyncNow": {
+    "message": "直接同期して検証"
+  },
+  "sync_lanTitle": {
+    "message": "LAN デバイス直接同期 (KFS1 TCP)"
+  },
+  "sync_pairConfirmSend": {
+    "message": "2. 指紋一致を確認 · X-Wing 暗号化送信"
+  },
+  "sync_pairFetchOffer": {
+    "message": "1. 新デバイスの公開鍵と 6 グループ指紋を取得"
+  },
+  "sync_pairModalTitle": {
+    "message": "対面 X-Wing 耐量子ペアリング (ML-KEM-768 + X25519)"
+  },
+  "sync_pairStartRecv": {
+    "message": "3 分間の X-Wing 受信ウィンドウを開始"
+  },
+  "sync_pairTabRecv": {
+    "message": "この端末で受信（新デバイス）"
+  },
+  "sync_pairTabSend": {
+    "message": "新デバイスへ現在の ID を送信"
+  },
+  "sync_state_conflict": {
+    "message": "同時編集の競合あり"
+  },
+  "sync_state_gap": {
+    "message": "履歴欠損を検出 · 同期一時停止"
+  },
+  "sync_state_hubOffline": {
+    "message": "ハブオフライン · ローカル保護済"
+  },
+  "sync_state_hubUnverified": {
+    "message": "ハブ同期済 · 未独立検証"
+  },
+  "sync_state_localOnly": {
+    "message": "ローカルのみ"
+  },
+  "sync_state_p2pVerified": {
+    "message": "直接同期・検証済"
+  },
+  "sync_state_pending": {
+    "message": "{count} 件の未同期変更"
+  },
+  "sync_subtitle": {
+    "message": "LAN 直接同期（Windows ↔ Mac/iPhone/Android）と Synology 自前ハブは同一の不変 .kfobj 暗号オブジェクトを Rust KFS1 で交換します。"
+  },
+  "sync_title": {
+    "message": "デュアルチャネル E2E 暗号化同期センター"
+  },
+  "sync_xwingPair": {
+    "message": "X-Wing ペアリング"
+  },
+  "win_chromeInstalled": {
+    "message": "✓ 登録済"
+  },
+  "win_chromeNotInstalled": {
+    "message": "未登録"
+  },
+  "win_chromePipeConnected": {
+    "message": "✓ {count} 件の暗号ブリッジ接続中 · SAS {sas}"
+  },
+  "win_chromePipeLive": {
+    "message": "パイプ接続状態"
+  },
+  "win_chromePipeWaiting": {
+    "message": "Native Host 経由の Chrome 拡張接続を待機中…"
+  },
+  "win_chromeRegBtn": {
+    "message": "今すぐ登録"
+  },
+  "win_chromeRegTitle": {
+    "message": "Windows レジストリ（HKCU）＆ Native Messaging Manifest ワンクリック登録"
+  },
+  "win_chromeShareSub": {
+    "message": "有効にすると Windows デスクトップで1回解除するだけで Chrome/Edge で即座自動入力可能。デスクトップをロックすると即座にブラウザもロックされます。"
+  },
+  "win_chromeShareTitle": {
+    "message": "Chrome 拡張機能とデスクトップのロック解除状態を共有"
+  },
+  "win_chromeSub": {
+    "message": "OS 分離 Native Messaging stdio + Windows 名前付きパイプ KFNM1（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM）で通信し、localhost ポートを一切開きません。"
+  },
+  "win_chromeTitle": {
+    "message": "Windows Chrome / Edge 暗号化ブリッジ"
+  },
+  "win_chromeUnregBtn": {
+    "message": "登録解除"
+  },
+  "win_currentSession": {
+    "message": "現在のセッション"
+  },
+  "win_emptySelectSub": {
+    "message": "Web ログイン、API AK/SK、SSH 秘密鍵、DB 接続情報はすべて AES-256-GCM 暗号文としてローカルに保存されます。"
+  },
+  "win_emptySelectTitle": {
+    "message": "項目を選択して詳細を表示"
+  },
+  "win_navChromeBridge": {
+    "message": "Chrome 暗号ブリッジ"
+  },
+  "win_navConflicts": {
+    "message": "競合マージ作業台"
+  },
+  "win_navSecurity": {
+    "message": "ID とセキュリティ"
+  },
+  "win_navSync": {
+    "message": "同期とセキュリティ"
+  },
+  "win_navSyncCenter": {
+    "message": "デュアル同期センター"
+  },
+  "win_navVault": {
+    "message": "保管庫カテゴリ"
+  },
+  "win_saveEncrypted": {
+    "message": "AES-256-GCM で暗号化保存"
+  },
+  "win_searchPlaceholder": {
+    "message": "サイト、AK、サーバー IP、DB、ノートを検索…"
+  },
+  "win_securityTitle": {
+    "message": "ID とセキュリティ設定"
+  },
+  "win_sortAlpha": {
+    "message": "名前順 A–Z"
+  },
+  "win_sortRecent": {
+    "message": "最近の使用順"
+  },
+  "win_thisDevice": {
+    "message": "（この端末）"
+  },
+  "win_trustedDevices": {
+    "message": "認可済み信頼デバイス（{count}）"
+  }
+}

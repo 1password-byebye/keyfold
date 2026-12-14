@@ -4,6 +4,7 @@ import SwiftUI
 /// Cold-launch Welcome screen matching `docs/design/ios/flows.js` (`screens.welcome`).
 public struct WelcomeView: View {
     @ObservedObject var vault: VaultController
+    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
     let onCreateNew: () -> Void
     let onStartPairing: () -> Void
     let onStartRecovery: () -> Void
@@ -30,7 +31,13 @@ public struct WelcomeView: View {
             AmbientLockBackground()
 
             VStack(spacing: 0) {
-                Spacer(minLength: 30)
+                HStack {
+                    Spacer()
+                    KeyfoldLanguageMenuButton()
+                }
+                .padding(.top, 8)
+
+                Spacer(minLength: 16)
 
                 ZStack {
                     EtchedWavesView(opacity: 0.075)
@@ -45,13 +52,13 @@ public struct WelcomeView: View {
                     .foregroundStyle(Indigo21.ink)
                     .padding(.top, 10)
 
-                Text("所有钥匙，一处收纳。")
+                Text(kfTr("app.tagline"))
                     .font(.system(size: 16))
                     .foregroundStyle(Indigo21.sub)
                     .padding(.top, 6)
 
-                Text("无需注册云账号。创建一个本机身份，\n离线也能管理和使用密码。")
-                    .font(.system(size: 16))
+                Text(kfTr("auth.welcomeMeta"))
+                    .font(.system(size: 15))
                     .lineSpacing(5)
                     .foregroundStyle(Indigo21.sub)
                     .multilineTextAlignment(.center)
@@ -60,16 +67,16 @@ public struct WelcomeView: View {
                 Spacer(minLength: 30)
 
                 VStack(spacing: 12) {
-                    IndigoPrimaryButton("创建新身份", action: onCreateNew)
+                    IndigoPrimaryButton(kfTr("auth.createFirst"), action: onCreateNew)
 
-                    IndigoSecondaryButton("导入已有身份") {
+                    IndigoSecondaryButton(kfTr("auth.receivePairing")) {
                         showImportOptions = true
                     }
 
                     if !vault.profiles.isEmpty {
                         Button(action: onGoUnlock) {
                             HStack(spacing: 4) {
-                                Text("解锁本机保险库")
+                                Text(kfTr("auth.unlockBtn"))
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 12, weight: .bold))
                             }

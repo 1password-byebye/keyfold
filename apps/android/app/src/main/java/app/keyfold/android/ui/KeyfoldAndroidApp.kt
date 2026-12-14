@@ -15,8 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.keyfold.android.core.ConflictBranch
+import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.VaultController
 import kotlinx.coroutines.delay
 
@@ -35,6 +37,10 @@ private sealed class ModalRoute {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KeyfoldAndroidApp(controller: VaultController) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        KeyfoldI18n.init(context)
+    }
     val uiState by controller.uiState.collectAsState()
     var selectedTab by remember { mutableStateOf(AppTab.VAULT) }
     var modalRoute by remember { mutableStateOf<ModalRoute>(ModalRoute.None) }

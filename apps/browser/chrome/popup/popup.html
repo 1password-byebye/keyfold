@@ -12,12 +12,13 @@
       <img src="../icons/icon32.png" alt="Keyfold" class="brand-icon" />
       <div>
         <div class="brand-title">Keyfold</div>
-        <div id="channelPill" class="channel-pill">检测安全通道…</div>
+        <div id="channelPill" class="channel-pill" data-i18n="chrome.channelChecking">检测安全通道…</div>
       </div>
     </div>
     <div class="top-actions">
-      <button id="btnAddTop" class="icon-btn hidden" title="新增账号">+</button>
-      <button id="btnLockTop" class="icon-btn hidden" title="立即锁定并清零内存">🔒</button>
+      <select id="topLangSelect" class="kf-lang-select" aria-label="Language" style="font-size:11px;padding:3px 4px;border-radius:8px;border:1px solid rgba(62,81,118,.22);background:#fff;color:#1e2638;max-width:84px"></select>
+      <button id="btnAddTop" class="icon-btn hidden" title="Add">+</button>
+      <button id="btnLockTop" class="icon-btn hidden" title="Lock">🔒</button>
     </div>
   </header>
 
@@ -27,19 +28,19 @@
   <main id="lockedView" class="view hidden">
     <div class="hero">
       <img src="../icons/icon128.png" alt="Keyfold" class="hero-icon" />
-      <h1 id="lockedTitle">解锁 Keyfold</h1>
-      <p id="lockedSub">输入主密码以离线解包根密钥</p>
+      <h1 id="lockedTitle" data-i18n="auth.unlockTitle">解锁 Keyfold</h1>
+      <p id="lockedSub" data-i18n="auth.unlockSubtitle">输入主密码以离线解包根密钥</p>
     </div>
 
     <!-- Existing Identity Unlock Form -->
     <section id="unlockFormCard" class="card hidden">
-      <label class="field-label">当前隔离身份</label>
+      <label class="field-label" data-i18n="auth.activeIdentity">当前隔离身份</label>
       <select id="identitySelect" class="input"></select>
-      <label class="field-label" style="margin-top:10px">主密码</label>
-      <input id="unlockPassword" type="password" class="input" placeholder="输入主密码…" autocomplete="current-password" />
+      <label class="field-label" style="margin-top:10px" data-i18n="auth.masterPassword">主密码</label>
+      <input id="unlockPassword" type="password" class="input" data-i18n-placeholder="auth.masterPasswordPlaceholder" placeholder="输入主密码…" autocomplete="current-password" />
       <p id="unlockErr" class="err-text"></p>
-      <button id="btnUnlock" class="btn primary" style="margin-top:10px">离线解锁保险库</button>
-      <button id="btnShowCreate" class="btn link" style="margin-top:6px">+ 创建新的本地身份</button>
+      <button id="btnUnlock" class="btn primary" style="margin-top:10px" data-i18n="auth.unlockBtn">离线解锁保险库</button>
+      <button id="btnShowCreate" class="btn link" style="margin-top:6px" data-i18n="auth.createNew">+ 创建新的本地身份</button>
     </section>
 
     <!-- Create First / New Identity Form -->
@@ -71,19 +72,19 @@
     <section id="tabSite" class="tab-panel">
       <div id="siteStatusCard" class="callout"></div>
       <div id="siteAccountsList" class="list-stack"></div>
-      <button id="btnNewForSite" class="btn secondary hidden" style="margin-top:10px">+ 为当前站点保存新账号</button>
+      <button id="btnNewForSite" class="btn secondary hidden" style="margin-top:10px" data-i18n="chrome.newForSite">+ 为当前站点保存新账号</button>
     </section>
 
     <!-- Tab 2: All Vault Items -->
     <section id="tabVault" class="tab-panel hidden">
-      <input id="vaultSearch" type="search" class="input" placeholder="搜索网站、AK、服务器 IP、数据库或笔记…" />
+      <input id="vaultSearch" type="search" class="input" data-i18n-placeholder="win.searchPlaceholder" placeholder="搜索网站、AK、服务器 IP、数据库或笔记…" />
       <div id="kindFilterBar" class="chip-bar">
-        <button class="chip active" data-kind="all">全部</button>
-        <button class="chip" data-kind="login">登录</button>
-        <button class="chip" data-kind="apiCredential">API·AK</button>
-        <button class="chip" data-kind="server">服务器</button>
-        <button class="chip" data-kind="database">数据库</button>
-        <button class="chip" data-kind="secureNote">笔记</button>
+        <button class="chip active" data-kind="all" data-i18n="app.all">全部</button>
+        <button class="chip" data-kind="login" data-i18n="kind.loginShort">登录</button>
+        <button class="chip" data-kind="apiCredential" data-i18n="kind.apiCredentialShort">API·AK</button>
+        <button class="chip" data-kind="server" data-i18n="kind.serverShort">服务器</button>
+        <button class="chip" data-kind="database" data-i18n="kind.databaseShort">数据库</button>
+        <button class="chip" data-kind="secureNote" data-i18n="kind.secureNoteShort">笔记</button>
       </div>
       <div id="vaultItemsList" class="list-stack" style="margin-top:8px"></div>
     </section>
@@ -92,26 +93,26 @@
     <section id="tabGen" class="tab-panel hidden">
       <div class="card">
         <div class="seg">
-          <button id="genModeRandom" class="seg-btn active">随机字符</button>
-          <button id="genModePhrase" class="seg-btn">易记词组</button>
+          <button id="genModeRandom" class="seg-btn active" data-i18n="gen.random">随机字符</button>
+          <button id="genModePhrase" class="seg-btn" data-i18n="gen.passphrase">易记词组</button>
         </div>
         <div id="genPreview" class="gen-preview">…</div>
         <div id="genRandomOpts">
           <div class="row-between">
-            <span class="muted-sm">长度：<strong id="genLenVal">22</strong> 位</span>
-            <label class="muted-sm"><input id="genSymbols" type="checkbox" checked /> 含符号</label>
+            <span class="muted-sm"><strong id="genLenVal">22</strong></span>
+            <label class="muted-sm"><input id="genSymbols" type="checkbox" checked /> <span data-i18n="gen.symbols">包含特殊符号</span></label>
           </div>
           <input id="genLenRange" type="range" min="12" max="40" value="22" class="range" />
         </div>
         <div id="genPhraseOpts" class="hidden">
           <div class="row-between">
-            <span class="muted-sm">词数：<strong id="genWordsVal">4</strong> 词 + 4 位数字</span>
+            <span class="muted-sm"><strong id="genWordsVal">4</strong></span>
           </div>
           <input id="genWordsRange" type="range" min="4" max="8" value="4" class="range" />
         </div>
         <div class="row-gap" style="margin-top:12px">
-          <button id="btnRegenerate" class="btn secondary">换一个</button>
-          <button id="btnCopyGen" class="btn primary">复制密码</button>
+          <button id="btnRegenerate" class="btn secondary" data-i18n="app.regenerate">换一个</button>
+          <button id="btnCopyGen" class="btn primary" data-i18n="gen.copyPassword">复制密码</button>
         </div>
       </div>
     </section>
@@ -119,29 +120,28 @@
     <!-- Tab 4: Security & Native Bridge -->
     <section id="tabSecurity" class="tab-panel hidden">
       <div class="card">
-        <div class="card-title">端到端通讯安全状态</div>
+        <div class="card-title" data-i18n="chrome.securityTitle">端到端通讯安全状态</div>
         <div id="bridgeDetails" class="spec-list"></div>
         <div class="row-gap" style="margin-top:10px">
-          <button id="btnReconnectNative" class="btn secondary">重新握手 Native Host</button>
+          <button id="btnReconnectNative" class="btn secondary" data-i18n="chrome.reconnectNative">重新握手 Native Host</button>
         </div>
       </div>
       <div class="card">
-        <div class="card-title">安装本地 Rust Native Host（共享桌面库）</div>
-        <p class="muted-sm">在仓库根目录运行以下命令绑定当前扩展 ID，启用 ECDH P-256 + AES-256-GCM 原生加密管道（零 localhost 端口暴露）：</p>
-        <div id="installCmdBox" class="code-box"></div>
-        <button id="btnCopyInstallCmd" class="btn secondary" style="margin-top:8px">复制安装命令</button>
+        <div class="card-title" data-i18n="chrome.installTitle">安装本地 Rust Native Host（共享桌面库）</div>
+        <div id="installCmdBox" class="code-box" style="margin-top:8px"></div>
+        <button id="btnCopyInstallCmd" class="btn secondary" style="margin-top:8px" data-i18n="chrome.copyInstallCmd">复制安装命令</button>
       </div>
       <div class="card">
         <div class="row-between">
-          <span class="field-label" style="margin:0">空闲自动锁定</span>
+          <span class="field-label" style="margin:0" data-i18n="chrome.autoLock">空闲自动锁定</span>
           <select id="autoLockSelect" class="input" style="width:120px;padding:6px 8px">
-            <option value="1">1 分钟</option>
-            <option value="5">5 分钟</option>
-            <option value="15">15 分钟</option>
-            <option value="30">30 分钟</option>
+            <option value="1">1 min</option>
+            <option value="5">5 min</option>
+            <option value="15">15 min</option>
+            <option value="30">30 min</option>
           </select>
         </div>
-        <button id="btnLockNow" class="btn danger" style="margin-top:12px">立即锁定并清零内存密钥</button>
+        <button id="btnLockNow" class="btn danger" style="margin-top:12px" data-i18n="app.lockNow">立即锁定并清零内存密钥</button>
       </div>
     </section>
 
@@ -270,30 +270,30 @@
         </div>
 
         <div id="edTotpGroup">
-          <label class="field-label" style="margin-top:8px">一次性验证码 TOTP（Base32 / otpauth:// / 二维码）</label>
-          <input id="edTotp" class="input" placeholder="输入密钥、otpauth:// 或下方一键导入" />
+          <label class="field-label" style="margin-top:8px" data-i18n="otp.sectionTitle">一次性验证码 TOTP（Base32 / otpauth:// / 二维码）</label>
+          <input id="edTotp" class="input" data-i18n-placeholder="otp.fieldPlaceholder" placeholder="输入密钥、otpauth:// 或下方一键导入" />
           <div class="row-gap" style="margin-top:6px;flex-wrap:wrap">
-            <button id="btnEdTotpClipboard" type="button" class="btn secondary" style="flex:1;font-size:11.5px;padding:6px 8px">📋 读剪贴板(文/图)</button>
-            <button id="btnEdTotpTabQr" type="button" class="btn secondary" style="flex:1;font-size:11.5px;padding:6px 8px">📷 扫当前网页码</button>
-            <button id="btnEdTotpFile" type="button" class="btn secondary" style="flex:0 0 auto;font-size:11.5px;padding:6px 8px">🖼️ 图</button>
+            <button id="btnEdTotpClipboard" type="button" class="btn secondary" style="flex:1;font-size:11.5px;padding:6px 8px">📋 <span data-i18n="otp.readClipboard">读剪贴板(文/图)</span></button>
+            <button id="btnEdTotpTabQr" type="button" class="btn secondary" style="flex:1;font-size:11.5px;padding:6px 8px">📷 <span data-i18n="otp.scanActiveTab">扫当前网页码</span></button>
+            <button id="btnEdTotpFile" type="button" class="btn secondary" style="flex:0 0 auto;font-size:11.5px;padding:6px 8px">🖼️ <span data-i18n="otp.importImageFile">选图</span></button>
             <input id="edTotpFileInput" type="file" accept="image/*" class="hidden" />
           </div>
           <div id="edTotpPreview" class="muted-sm" style="margin-top:4px"></div>
         </div>
 
-        <label id="edNotesLabel" class="field-label" style="margin-top:8px">备注（可选）</label>
+        <label id="edNotesLabel" class="field-label" style="margin-top:8px" data-i18n="dev.notes">备注（可选）</label>
         <textarea id="edNotes" class="input" rows="2"></textarea>
         <p id="edErr" class="err-text"></p>
-        <button id="btnEdSave" class="btn primary" style="margin-top:10px">加密保存</button>
+        <button id="btnEdSave" class="btn primary" style="margin-top:10px" data-i18n="win.saveEncrypted">加密保存</button>
       </div>
     </section>
   </main>
 
   <nav id="bottomNav" class="bottom-nav hidden">
-    <button class="nav-btn active" data-tab="Site">当前站点</button>
-    <button class="nav-btn" data-tab="Vault">全部凭据</button>
-    <button class="nav-btn" data-tab="Gen">密码生成</button>
-    <button class="nav-btn" data-tab="Security">安全桥接</button>
+    <button class="nav-btn active" data-tab="Site" data-i18n="chrome.tabSite">当前站点</button>
+    <button class="nav-btn" data-tab="Vault" data-i18n="chrome.tabVault">全部凭据</button>
+    <button class="nav-btn" data-tab="Gen" data-i18n="chrome.tabGen">密码生成</button>
+    <button class="nav-btn" data-tab="Security" data-i18n="chrome.tabSecurity">安全桥接</button>
   </nav>
 
   <script type="module" src="popup.js"></script>

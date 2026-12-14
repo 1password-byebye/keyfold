@@ -60,6 +60,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.OtpAuthParser
 import app.keyfold.android.core.OtpImportOutcome
 import app.keyfold.android.core.ScreenQrCaptureCoordinator
@@ -84,7 +85,7 @@ fun CameraQrScannerDialog(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    var statusText by remember { mutableStateOf("将两步验证（2FA / TOTP）二维码对准取景框") }
+    var statusText by remember { mutableStateOf(KeyfoldI18n.tr(context, "otp.cameraPrompt")) }
     var permissionRequested by remember { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -92,7 +93,7 @@ fun CameraQrScannerDialog(
     ) { granted ->
         hasCameraPerm = granted
         if (!granted) {
-            statusText = "未授予相机权限，可在系统设置开启，或返回使用「读剪贴板 / 屏幕窗口二维码」"
+            statusText = KeyfoldI18n.tr(context, "otp.errCameraUnavailable")
         }
     }
 
@@ -117,9 +118,9 @@ fun CameraQrScannerDialog(
                     onDecodedQr = { rawQr ->
                         val parsed = OtpAuthParser.parse(rawQr)
                         if (parsed != null) {
-                            onDetected(OtpImportOutcome(parsed, "相机扫码"))
+                            onDetected(OtpImportOutcome(parsed, KeyfoldI18n.tr(context, "otp.srcCamera")))
                         } else {
-                            statusText = "检测到二维码，但不是有效的 TOTP / otpauth:// 密钥"
+                            statusText = KeyfoldI18n.tr(context, "otp.cameraNotTotp")
                         }
                     },
                     onError = { msg -> statusText = msg }
@@ -141,13 +142,13 @@ fun CameraQrScannerDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        "需要相机权限离线扫描二维码",
+                        kfTr("otp.cameraPermTitle"),
                         color = Color.White,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "画面仅在本机内存实时解码，绝不保存或上传。",
+                        kfTr("otp.cameraPermDesc"),
                         color = Color.White.copy(alpha = 0.78f),
                         fontSize = 13.5.sp
                     )
@@ -157,7 +158,7 @@ fun CameraQrScannerDialog(
                         color = palette.action
                     ) {
                         Text(
-                            "请求相机权限",
+                            kfTr("otp.cameraGrantBtn"),
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
@@ -180,7 +181,7 @@ fun CameraQrScannerDialog(
                     color = Color.Black.copy(alpha = 0.55f)
                 ) {
                     Text(
-                        "关闭",
+                        kfTr("app.close"),
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -188,7 +189,7 @@ fun CameraQrScannerDialog(
                     )
                 }
                 Text(
-                    "离线扫码识别 TOTP",
+                    kfTr("otp.cameraTitle"),
                     color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
@@ -400,7 +401,7 @@ fun ScreenWindowQrCaptureDialog(
                 onDetected(outcome)
             }.onFailure { err ->
                 isError = true
-                statusMsg = err.message ?: "未能从屏幕窗口识别出二维码"
+                statusMsg = err.message ?: KeyfoldI18n.tr(context, "otp.androidErrTimeout")
             }
         }
         onDispose {
@@ -416,9 +417,9 @@ fun ScreenWindowQrCaptureDialog(
             isCapturing = true
             isError = false
             statusMsg = if (delayThreeSeconds) {
-                "已授权：请在 3 秒内切换到含二维码的应用窗口，识别完成后自动停止…"
+                KeyfoldI18n.tr(context, "otp.androidCapturingDelay")
             } else {
-                "正在离线读取所选屏幕窗口中的二维码…"
+                KeyfoldI18n.tr(context, "otp.androidCapturingNow")
             }
             val delayMs = if (delayThreeSeconds) 3_000L else 500L
             val serviceIntent = ScreenQrCaptureService.createStartIntent(
@@ -432,7 +433,7 @@ fun ScreenWindowQrCaptureDialog(
         } else {
             isCapturing = false
             isError = true
-            statusMsg = "已取消屏幕窗口授权"
+            statusMsg = KeyfoldI18n.tr(context, "otp.androidErrNoAuth")
         }
     }
 
@@ -444,20 +445,20 @@ fun ScreenWindowQrCaptureDialog(
             app.keyfold.android.core.ZxingQrDecoder.decodeOtpFromImageUri(context, uri)
         }.getOrNull()
         if (parsed != null) {
-            onDetected(OtpImportOutcome(parsed, "屏幕截图图片"))
+            onDetected(OtpImportOutcome(parsed, KeyfoldI18n.tr(context, "otp.srcScreenScreenshot")))
         } else {
             isError = true
-            statusMsg = "所选图片中未识别出有效的 TOTP 二维码"
+            statusMsg = KeyfoldI18n.tr(context, "otp.errNoQrInImage")
         }
     }
 
     AlertDialog(
         onDismissRequest = { if (!isCapturing) onDismiss() },
-        title = { Text("读取屏幕窗口里的二维码", fontWeight = FontWeight.Bold) },
+        title = { Text(kfTr("otp.screenSheetTitle"), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "适用于二维码显示在同一台手机的浏览器或其他 App 窗口内。画面仅在内存离线解码并立即销毁，绝不保存截图文件。",
+                    kfTr("otp.screenSheetSub"),
                     color = palette.sub,
                     fontSize = 13.sp
                 )
@@ -472,7 +473,7 @@ fun ScreenWindowQrCaptureDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            "方式一 · 实时读取屏幕 / 单个应用窗口",
+                            kfTr("otp.androidLiveTitle"),
                             color = palette.brand,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold
@@ -483,7 +484,7 @@ fun ScreenWindowQrCaptureDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "延迟 3 秒再抓取（便于切到其他全屏应用）",
+                                kfTr("otp.androidDelayToggle"),
                                 color = palette.ink,
                                 fontSize = 12.5.sp,
                                 modifier = Modifier.weight(1f)
@@ -500,7 +501,7 @@ fun ScreenWindowQrCaptureDialog(
                                 val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
                                 if (mpm == null) {
                                     isError = true
-                                    statusMsg = "当前系统不支持屏幕窗口捕获"
+                                    statusMsg = KeyfoldI18n.tr(context, "otp.androidErrNoAuth")
                                     return@Surface
                                 }
                                 controller.allowTransientSystemCapture(durationMs = 25_000L)
@@ -516,7 +517,7 @@ fun ScreenWindowQrCaptureDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                if (isCapturing) "正在识别屏幕窗口二维码…" else "选择应用窗口 / 屏幕并读取二维码",
+                                if (isCapturing) kfTr("otp.androidCapturing") else kfTr("otp.androidStartCapture"),
                                 color = Color.White,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -544,13 +545,13 @@ fun ScreenWindowQrCaptureDialog(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            "方式二 · 从已有截屏 / 图片识别（零权限）",
+                            kfTr("otp.androidPickPhotoTitle"),
                             color = palette.ink,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "直接选择刚截好的屏幕截图，ZXing 离线秒级识别",
+                            kfTr("otp.androidPickPhotoSub"),
                             color = palette.sub,
                             fontSize = 12.sp
                         )
@@ -569,7 +570,7 @@ fun ScreenWindowQrCaptureDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss, enabled = !isCapturing) {
-                Text("关闭")
+                Text(kfTr("app.close"))
             }
         }
     )

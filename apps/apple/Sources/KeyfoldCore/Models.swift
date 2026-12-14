@@ -301,21 +301,21 @@ public enum ExtraFieldType: String, CaseIterable, Codable, Sendable, Equatable {
 
     public var title: String {
         switch self {
-        case .question: return "安全问题"
-        case .password: return "密码"
-        case .otp: return "一次性密码"
-        case .text: return "文本"
-        case .url: return "网址 (URL)"
-        case .email: return "电子邮件"
-        case .tel: return "电话"
-        case .address: return "地址"
+        case .question: return kfTr("field.question")
+        case .password: return kfTr("field.password")
+        case .otp: return kfTr("field.otp")
+        case .text: return kfTr("field.text")
+        case .url: return kfTr("field.url")
+        case .email: return kfTr("field.email")
+        case .tel: return kfTr("field.tel")
+        case .address: return kfTr("field.address")
         }
     }
 
     public var defaultLabel: String {
         switch self {
         case .question: return ""
-        case .url: return "网址"
+        case .url: return kfTr("field.url")
         default: return title
         }
     }
@@ -338,7 +338,7 @@ public enum ExtraFieldType: String, CaseIterable, Codable, Sendable, Equatable {
     }
 
     public var copyActionTitle: String {
-        self == .question ? "答案" : title
+        self == .question ? kfTr("field.answerLabel") : title
     }
 }
 
@@ -410,21 +410,21 @@ public enum VaultItemKind: String, CaseIterable, Codable, Sendable, Equatable {
 
     public var title: String {
         switch self {
-        case .login: return "网站登录"
-        case .apiCredential: return "API 密钥 / AK-SK"
-        case .server: return "服务器 / SSH"
-        case .database: return "数据库"
-        case .secureNote: return "安全笔记 / 密钥"
+        case .login: return kfTr("kind.login")
+        case .apiCredential: return kfTr("kind.apiCredential")
+        case .server: return kfTr("kind.server")
+        case .database: return kfTr("kind.database")
+        case .secureNote: return kfTr("kind.secureNote")
         }
     }
 
     public var shortTitle: String {
         switch self {
-        case .login: return "登录"
-        case .apiCredential: return "API·AK"
-        case .server: return "服务器"
-        case .database: return "数据库"
-        case .secureNote: return "笔记"
+        case .login: return kfTr("kind.loginShort")
+        case .apiCredential: return kfTr("kind.apiCredentialShort")
+        case .server: return kfTr("kind.serverShort")
+        case .database: return kfTr("kind.databaseShort")
+        case .secureNote: return kfTr("kind.secureNoteShort")
         }
     }
 
@@ -440,21 +440,21 @@ public enum VaultItemKind: String, CaseIterable, Codable, Sendable, Equatable {
 
     public var usernameLabel: String {
         switch self {
-        case .login: return "用户名"
-        case .apiCredential: return "Access Key ID (AK)"
-        case .server: return "SSH 用户名"
-        case .database: return "数据库用户名"
-        case .secureNote: return "标识 / 标签"
+        case .login: return kfTr("kind.userLabel.login")
+        case .apiCredential: return kfTr("kind.userLabel.apiCredential")
+        case .server: return kfTr("kind.userLabel.server")
+        case .database: return kfTr("kind.userLabel.database")
+        case .secureNote: return kfTr("kind.userLabel.secureNote")
         }
     }
 
     public var passwordLabel: String {
         switch self {
-        case .login: return "密码"
-        case .apiCredential: return "Secret Key (SK) / Token"
-        case .server: return "登录密码 / 私钥口令"
-        case .database: return "数据库密码"
-        case .secureNote: return "关联口令（可选）"
+        case .login: return kfTr("kind.pwLabel.login")
+        case .apiCredential: return kfTr("kind.pwLabel.apiCredential")
+        case .server: return kfTr("kind.pwLabel.server")
+        case .database: return kfTr("kind.pwLabel.database")
+        case .secureNote: return kfTr("kind.pwLabel.secureNote")
         }
     }
 }
@@ -658,9 +658,9 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
                 if !devMeta.endpoint.isEmpty {
                     lines.append("export \(p)_REGION='\(devMeta.endpoint)'")
                 }
-                return ("复制 export 环境变量", lines.joined(separator: "\n"))
+                return (kfTr("dev.quickCopyExport"), lines.joined(separator: "\n"))
             } else if !password.isEmpty {
-                return ("复制 export API_KEY", "export \(p)_API_KEY='\(password)'")
+                return (kfTr("dev.quickCopyExport"), "export \(p)_API_KEY='\(password)'")
             }
             return nil
         case .server:
@@ -670,7 +670,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
             let port = devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
             let portArg = (!port.isEmpty && port != "22") ? " -p \(port)" : ""
             let jumpArg = !devMeta.jumpHost.isEmpty ? " -J \(devMeta.jumpHost)" : ""
-            return ("复制 SSH 连接命令", "ssh\(jumpArg) \(user)@\(host)\(portArg)")
+            return (kfTr("dev.quickCopySsh"), "ssh\(jumpArg) \(user)@\(host)\(portArg)")
         case .database:
             let host = devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !host.isEmpty else { return nil }
@@ -680,20 +680,20 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
             if eng.contains("redis") {
                 let p = port.isEmpty ? "6379" : port
                 let auth = password.isEmpty ? "" : ":\(password)@"
-                return ("复制 Redis DSN", "redis://\(auth)\(host):\(p)/\(db.isEmpty ? "0" : db)")
+                return ("\(kfTr("dev.quickCopyDb")) (Redis)", "redis://\(auth)\(host):\(p)/\(db.isEmpty ? "0" : db)")
             } else if eng.contains("mongo") {
                 let p = port.isEmpty ? "27017" : port
-                return ("复制 MongoDB URI", "mongodb://\(username):\(password)@\(host):\(p)/\(db)")
+                return ("\(kfTr("dev.quickCopyDb")) (MongoDB)", "mongodb://\(username):\(password)@\(host):\(p)/\(db)")
             } else if eng.contains("mysql") {
                 let p = port.isEmpty ? "3306" : port
-                return ("复制 MySQL DSN", "mysql://\(username):\(password)@\(host):\(p)/\(db)")
+                return ("\(kfTr("dev.quickCopyDb")) (MySQL)", "mysql://\(username):\(password)@\(host):\(p)/\(db)")
             } else {
                 let p = port.isEmpty ? "5432" : port
                 let ssl = devMeta.sslMode.isEmpty ? "" : "?sslmode=\(devMeta.sslMode)"
-                return ("复制 PostgreSQL DSN", "postgresql://\(username):\(password)@\(host):\(p)/\(db)\(ssl)")
+                return ("\(kfTr("dev.quickCopyDb")) (PostgreSQL)", "postgresql://\(username):\(password)@\(host):\(p)/\(db)\(ssl)")
             }
         case .secureNote:
-            return notes.isEmpty ? nil : ("复制加密笔记正文", notes)
+            return notes.isEmpty ? nil : (kfTr("dev.quickCopyNote"), notes)
         }
     }
 

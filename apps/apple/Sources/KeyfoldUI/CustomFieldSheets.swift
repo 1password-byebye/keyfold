@@ -14,7 +14,7 @@ struct FieldTypePickerSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("添加更多")
+                Text(kfTr("field.addMore"))
                     .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(Indigo21.ink)
                 Spacer()
@@ -28,7 +28,7 @@ struct FieldTypePickerSheet: View {
                 .buttonStyle(.plain)
             }
 
-            Text("添加到「\(contextName)」")
+            Text(kfTr("field.addTo", ["name": contextName]))
                 .font(.system(size: 15))
                 .foregroundStyle(Indigo21.sub)
                 .padding(.top, 4)
@@ -69,10 +69,10 @@ struct FieldTypePickerSheet: View {
                             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                         )
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("新建组")
+                        Text(kfTr("field.newGroup"))
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(Indigo21.ink)
-                        Text("把相关字段放在一起")
+                        Text(kfTr("field.newGroupSub"))
                             .font(.system(size: 13.5))
                             .foregroundStyle(Indigo21.sub)
                     }
@@ -151,9 +151,9 @@ struct CustomFieldEditorSheet: View {
     }
 
     private var targetSectionName: String {
-        guard sections.indices.contains(targetSectionIndex) else { return "未分组" }
+        guard sections.indices.contains(targetSectionIndex) else { return kfTr("field.ungrouped") }
         let name = sections[targetSectionIndex].name
-        return name.isEmpty ? "未分组" : name
+        return name.isEmpty ? kfTr("field.ungrouped") : name
     }
 
     var body: some View {
@@ -183,7 +183,7 @@ struct CustomFieldEditorSheet: View {
                     // Main Field Inputs Card
                     GroupedCard {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(fieldType == .question ? "问题" : "字段名称")
+                            Text(fieldType == .question ? kfTr("field.questionLabel") : kfTr("field.fieldName"))
                                 .font(.system(size: 14))
                                 .foregroundStyle(Indigo21.sub)
                             TextField(fieldType == .question ? "你小时候最喜欢哪本书？" : "给这个字段取个名字", text: $label)
@@ -205,7 +205,7 @@ struct CustomFieldEditorSheet: View {
                             Image(systemName: "folder")
                                 .font(.system(size: 17, weight: .medium))
                                 .foregroundStyle(Indigo21.brand)
-                            Text("所属组")
+                            Text(kfTr("field.belongsToGroup"))
                                 .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(Indigo21.ink)
                             Spacer()
@@ -244,7 +244,7 @@ struct CustomFieldEditorSheet: View {
                                 Button {
                                     moveIndex -= 1
                                 } label: {
-                                    Label("上移字段", systemImage: "arrow.up")
+                                    Label(kfTr("field.moveUp"), systemImage: "arrow.up")
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(Indigo21.brand)
                                         .padding(.horizontal, 13)
@@ -257,7 +257,7 @@ struct CustomFieldEditorSheet: View {
                                 Button {
                                     moveIndex += 1
                                 } label: {
-                                    Label("下移字段", systemImage: "arrow.down")
+                                    Label(kfTr("field.moveDown"), systemImage: "arrow.down")
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundStyle(Indigo21.brand)
                                         .padding(.horizontal, 13)
@@ -269,13 +269,13 @@ struct CustomFieldEditorSheet: View {
                         }
                     }
 
-                    IndigoPrimaryButton(isEditing ? "完成" : "添加\(fieldType.title)") {
+                    IndigoPrimaryButton(isEditing ? kfTr("app.done") : "\(kfTr("app.add")) \(fieldType.title)") {
                         commitField()
                     }
                     .padding(.top, 10)
 
                     if isEditing, onDelete != nil {
-                        Button("移除字段") {
+                        Button(kfTr("field.removeField")) {
                             showRemoveConfirm = true
                         }
                         .font(.system(size: 16, weight: .medium))
@@ -334,9 +334,9 @@ struct CustomFieldEditorSheet: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 if let data = try? Data(contentsOf: url),
                    let parsed = AppleQRImageDecoder.decodeOTP(fromImageData: data) {
-                    applyImportedOTP(OTPImportOutcome(config: parsed, sourceDescription: "二维码图片"))
+                    applyImportedOTP(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcImageFile")))
                 } else {
-                    showError("图片中未识别出有效的 TOTP 二维码")
+                    showError(kfTr("otp.errNoQrInImage"))
                 }
             case .failure:
                 break
@@ -398,8 +398,8 @@ struct CustomFieldEditorSheet: View {
 
         case .otp:
             VStack(alignment: .leading, spacing: 6) {
-                Text("Base32 密钥或 otpauth:// 链接").font(.system(size: 14)).foregroundStyle(Indigo21.sub)
-                TextField("输入、扫码或读取剪贴板（文字/二维码图片）", text: $value)
+                Text(kfTr("otp.base32Label")).font(.system(size: 14)).foregroundStyle(Indigo21.sub)
+                TextField(kfTr("otp.fieldPlaceholder"), text: $value)
                     .font(.system(size: 15, design: .monospaced))
                     #if os(iOS)
                     .textInputAutocapitalization(.characters)
@@ -411,7 +411,7 @@ struct CustomFieldEditorSheet: View {
                        period: parsed.period,
                        useSha256: parsed.useSha256
                    ) {
-                    Text("✓ 有效 · 当前验证码 \(live.formatted)（剩余 \(live.remainingSeconds)s）")
+                    Text(kfTr("otp.liveValid", ["code": live.formatted, "seconds": "\(live.remainingSeconds)"]))
                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Indigo21.ok)
                         .padding(.top, 2)
@@ -427,13 +427,13 @@ struct CustomFieldEditorSheet: View {
 
             #if os(iOS)
             HStack(spacing: 8) {
-                otpActionChip(icon: "qrcode.viewfinder", title: "相机扫码") {
+                otpActionChip(icon: "qrcode.viewfinder", title: kfTr("otp.scanCamera")) {
                     showCameraQR = true
                 }
-                otpActionChip(icon: "doc.on.clipboard", title: "剪贴板(文/图)") {
+                otpActionChip(icon: "doc.on.clipboard", title: kfTr("otp.readClipboardShort")) {
                     importOTPFromClipboard()
                 }
-                otpActionChip(icon: "rectangle.inset.filled.and.person.filled", title: "屏幕窗口码") {
+                otpActionChip(icon: "rectangle.inset.filled.and.person.filled", title: kfTr("otp.screenWindowQr")) {
                     showScreenWindowQR = true
                 }
             }
@@ -441,13 +441,13 @@ struct CustomFieldEditorSheet: View {
             .padding(.vertical, 12)
             #else
             HStack(spacing: 8) {
-                otpActionChip(icon: "doc.on.clipboard", title: "读剪贴板(文字/图片)") {
+                otpActionChip(icon: "doc.on.clipboard", title: kfTr("otp.readClipboard")) {
                     importOTPFromClipboard()
                 }
-                otpActionChip(icon: "photo", title: "选二维码图") {
+                otpActionChip(icon: "photo", title: kfTr("otp.importImageFile")) {
                     showImageFileImporter = true
                 }
-                otpActionChip(icon: "viewfinder.rectangular", title: "截屏扫码") {
+                otpActionChip(icon: "viewfinder.rectangular", title: kfTr("otp.captureScreenMac")) {
                     Task {
                         let res = await OTPClipboardImporter.captureScreenWindowQR()
                         switch res {
@@ -550,9 +550,9 @@ struct CustomFieldEditorSheet: View {
     private func applyImportedOTP(_ outcome: OTPImportOutcome) {
         value = outcome.config.secret
         if label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            label = "动态验证码"
+            label = kfTr("otp.labelDefault")
         }
-        otpStatusNote = "已从\(outcome.sourceDescription)识别密钥"
+        otpStatusNote = kfTr("otp.importedNoPreview", ["source": outcome.sourceDescription])
     }
 
     private func commitField() {
@@ -572,7 +572,7 @@ struct CustomFieldEditorSheet: View {
         }
         if fieldType == .otp {
             guard let parsed = OTPAuthParser.parse(cleanVal) else {
-                showError("TOTP 密钥格式无效（需为 Base32 密钥或 otpauth://totp/ 链接）")
+                showError(kfTr("otp.invalidFormat"))
                 return
             }
             cleanVal = parsed.secret

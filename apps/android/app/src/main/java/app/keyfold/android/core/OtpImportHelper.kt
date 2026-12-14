@@ -373,10 +373,10 @@ object ZxingQrDecoder {
 object AndroidClipboardOtpImporter {
     fun importFromClipboard(context: Context): Result<OtpImportOutcome> {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            ?: return Result.failure(IllegalStateException("无法访问系统剪贴板"))
+            ?: return Result.failure(IllegalStateException(KeyfoldI18n.tr(context, "otp.errClipboardEmpty")))
         val clip = cm.primaryClip
         if (clip == null || clip.itemCount == 0) {
-            return Result.failure(IllegalStateException("剪贴板为空，请先复制 TOTP 密钥、otpauth:// 链接或二维码图片"))
+            return Result.failure(IllegalStateException(KeyfoldI18n.tr(context, "otp.errClipboardEmpty")))
         }
 
         // 1. Check direct text first
@@ -386,7 +386,7 @@ object AndroidClipboardOtpImporter {
             if (!text.isNullOrBlank()) {
                 val parsed = OtpAuthParser.parse(text)
                 if (parsed != null) {
-                    return Result.success(OtpImportOutcome(parsed, "剪贴板文本"))
+                    return Result.success(OtpImportOutcome(parsed, KeyfoldI18n.tr(context, "otp.srcClipboardText")))
                 }
             }
         }
@@ -399,9 +399,9 @@ object AndroidClipboardOtpImporter {
             if (mime.startsWith("image/") || clip.description?.hasMimeType("image/*") == true) {
                 val parsed = runCatching { ZxingQrDecoder.decodeOtpFromImageUri(context, uri) }.getOrNull()
                 if (parsed != null) {
-                    return Result.success(OtpImportOutcome(parsed, "剪贴板二维码图片"))
+                    return Result.success(OtpImportOutcome(parsed, KeyfoldI18n.tr(context, "otp.srcClipboardImage")))
                 }
-                return Result.failure(IllegalStateException("剪贴板图片中未识别出有效的 TOTP 二维码"))
+                return Result.failure(IllegalStateException(KeyfoldI18n.tr(context, "otp.errNoQrInImage")))
             }
         }
 
@@ -411,11 +411,11 @@ object AndroidClipboardOtpImporter {
             if (!coerced.isNullOrBlank()) {
                 val parsed = OtpAuthParser.parse(coerced)
                 if (parsed != null) {
-                    return Result.success(OtpImportOutcome(parsed, "剪贴板文本"))
+                    return Result.success(OtpImportOutcome(parsed, KeyfoldI18n.tr(context, "otp.srcClipboardText")))
                 }
             }
         }
 
-        return Result.failure(IllegalStateException("剪贴板中没有有效的 Base32 密钥、otpauth:// 链接或二维码图片"))
+        return Result.failure(IllegalStateException(KeyfoldI18n.tr(context, "otp.errClipboardInvalid")))
     }
 }

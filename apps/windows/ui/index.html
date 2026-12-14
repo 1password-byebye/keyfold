@@ -14,14 +14,17 @@
   <section id="welcomeScreen" class="auth-screen hidden">
     <div class="ambient-waves"></div>
     <div class="auth-card">
+      <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+        <select class="pill-select kf-lang-select" aria-label="Language"></select>
+      </div>
       <div class="fold-artwork" id="welcomeArt"></div>
       <h1 class="brand-h1">Keyfold</h1>
-      <p class="brand-sub">所有钥匙，一处收纳。</p>
-      <p class="brand-meta">Windows 本地优先 · 零云账号 · 共享 Rust 抗量子加密核心 · DPAPI + Chrome 加密桥接</p>
+      <p class="brand-sub" data-i18n="app.tagline">所有钥匙，一处收纳。</p>
+      <p class="brand-meta" data-i18n="auth.welcomeWinMeta">Windows 本地优先 · 零云账号 · 共享 Rust 抗量子加密核心 · DPAPI + Chrome 加密桥接</p>
       <div class="auth-actions">
-        <button id="btnWelcomeCreate" class="btn primary lg">创建新身份</button>
-        <button id="btnWelcomePair" class="btn secondary lg">面对面 X-Wing 配对接收（从 Mac / iPhone / Android 导入）</button>
-        <button id="btnWelcomeRecover" class="btn link">使用 14 组离线应急卡 / 群晖同步中心恢复</button>
+        <button id="btnWelcomeCreate" class="btn primary lg" data-i18n="auth.createFirst">创建第一个本地身份</button>
+        <button id="btnWelcomePair" class="btn secondary lg" data-i18n="auth.receivePairing">作为新设备接收 X-Wing 配对</button>
+        <button id="btnWelcomeRecover" class="btn link" data-i18n="auth.recoverOffline">用 14 组应急卡离线恢复</button>
       </div>
     </div>
   </section>
@@ -30,9 +33,12 @@
   <section id="unlockScreen" class="auth-screen hidden">
     <div class="ambient-waves"></div>
     <div class="auth-card">
+      <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+        <select class="pill-select kf-lang-select" aria-label="Language"></select>
+      </div>
       <div class="fold-artwork" id="unlockArt"></div>
       <h1 class="brand-h1">Keyfold</h1>
-      <p class="brand-sub">所有钥匙，一处收纳。</p>
+      <p class="brand-sub" data-i18n="app.tagline">所有钥匙，一处收纳。</p>
 
       <div class="unlock-identity-row">
         <select id="unlockIdentitySelect" class="pill-select"></select>
@@ -41,18 +47,18 @@
       <div id="unlockPairedNotice" class="callout ok hidden"></div>
 
       <div class="input-with-btn">
-        <input id="unlockPassword" type="password" class="input lg" placeholder="输入主密码（按 Enter 解锁）" autocomplete="current-password" />
-        <button id="btnToggleUnlockPw" class="ghost-icon" type="button" title="显示/隐藏">👁</button>
+        <input id="unlockPassword" type="password" class="input lg" data-i18n-placeholder="auth.masterPasswordPlaceholder" placeholder="输入主密码…" autocomplete="current-password" />
+        <button id="btnToggleUnlockPw" class="ghost-icon" type="button" data-i18n-title="app.show" title="显示/隐藏">👁</button>
       </div>
       <p id="unlockErr" class="err-text"></p>
-      <button id="btnUnlockSubmit" class="btn primary lg">离线解锁保险库</button>
+      <button id="btnUnlockSubmit" class="btn primary lg" data-i18n="auth.unlockBtn">离线解锁保险库</button>
 
       <div class="unlock-links">
-        <button id="btnUnlockCreate" class="btn link">创建其他身份</button>
-        <button id="btnUnlockPair" class="btn link">X-Wing 配对接收</button>
-        <button id="btnUnlockRecover" class="btn link muted">应急卡恢复</button>
+        <button id="btnUnlockCreate" class="btn link" data-i18n="auth.createNew">创建新的独立隔离身份</button>
+        <button id="btnUnlockPair" class="btn link" data-i18n="sync.xwingPair">X-Wing 配对</button>
+        <button id="btnUnlockRecover" class="btn link muted" data-i18n="auth.recoverOffline">用 14 组应急卡离线恢复</button>
       </div>
-      <div class="offline-guarantee">🔒 仅在本机离线解包 DPAPI Secret Key + VaultRootKey，主密码绝不上传</div>
+      <div class="offline-guarantee">🔒 <span data-i18n="auth.unlockWinSub">输入主密码，联合 Windows DPAPI 保护的 Secret Key 离线解包根密钥</span></div>
     </div>
   </section>
 
@@ -65,10 +71,11 @@
         <span id="tbChromeBadge" class="tb-pill">Chrome 桥接待命</span>
       </div>
       <div class="tb-right">
-        <button id="btnTbNew" class="tb-btn primary" title="新增凭据 (Ctrl+N)">＋ 新建凭据</button>
-        <button id="btnTbSync" class="tb-btn" title="同步中心 (Ctrl+Shift+S)">↻ 同步中心</button>
-        <button id="btnTbTheme" class="tb-btn" title="切换浅色/深色外观">◐ 外观</button>
-        <button id="btnTbLock" class="tb-btn danger" title="立即锁定并擦除内存根密钥 (Ctrl+L)">🔒 锁定</button>
+        <select class="tb-btn kf-lang-select" aria-label="Language" style="padding:4px 8px"></select>
+        <button id="btnTbNew" class="tb-btn primary" title="Ctrl+N">＋ <span data-i18n="app.add">新增</span></button>
+        <button id="btnTbSync" class="tb-btn" title="Ctrl+Shift+S">↻ <span data-i18n="win.navSyncCenter">双通道同步中心</span></button>
+        <button id="btnTbTheme" class="tb-btn" title="Theme">◐</button>
+        <button id="btnTbLock" class="tb-btn danger" title="Ctrl+L">🔒 <span data-i18n="app.lock">锁定</span></button>
       </div>
     </header>
 
@@ -91,46 +98,46 @@
         </div>
 
         <nav class="side-nav">
-          <div class="side-section">保险库</div>
+          <div class="side-section" data-i18n="win.navVault">保险库分类</div>
           <button class="side-item active" data-nav="all">
-            <span>🔐 全部凭据</span><span class="side-count" id="cntAll">0</span>
+            <span>🔐 <span data-i18n="app.allItems">全部凭据</span></span><span class="side-count" id="cntAll">0</span>
           </button>
           <button class="side-item" data-nav="favorites">
-            <span>⭐ 个人收藏</span><span class="side-count" id="cntFav">0</span>
+            <span>⭐ <span data-i18n="app.favorites">收藏</span></span><span class="side-count" id="cntFav">0</span>
           </button>
           <button class="side-item" data-nav="multi">
-            <span>👥 多账号平台</span><span class="side-count" id="cntMulti">0</span>
+            <span>👥 Multi</span><span class="side-count" id="cntMulti">0</span>
           </button>
           <button class="side-item" data-nav="conflicts">
-            <span>⚡ 版本冲突</span><span class="side-count danger-badge hidden" id="cntConflicts">0</span>
+            <span>⚡ <span data-i18n="win.navConflicts">冲突合并工作台</span></span><span class="side-count danger-badge hidden" id="cntConflicts">0</span>
           </button>
 
-          <div class="side-section">按类型</div>
+          <div class="side-section" data-i18n="app.all">按类型</div>
           <button class="side-item" data-nav="kind:login">
-            <span>🌐 网站登录</span><span class="side-count" id="cntLogin">0</span>
+            <span>🌐 <span data-i18n="kind.login">网站登录</span></span><span class="side-count" id="cntLogin">0</span>
           </button>
           <button class="side-item" data-nav="kind:apiCredential">
-            <span>🔑 API 密钥 / AK-SK</span><span class="side-count" id="cntApi">0</span>
+            <span>🔑 <span data-i18n="kind.apiCredential">API 密钥 / AK·SK</span></span><span class="side-count" id="cntApi">0</span>
           </button>
           <button class="side-item" data-nav="kind:server">
-            <span>🖥️ 服务器 / SSH</span><span class="side-count" id="cntServer">0</span>
+            <span>🖥️ <span data-i18n="kind.server">服务器 / SSH</span></span><span class="side-count" id="cntServer">0</span>
           </button>
           <button class="side-item" data-nav="kind:database">
-            <span>🗄️ 数据库</span><span class="side-count" id="cntDb">0</span>
+            <span>🗄️ <span data-i18n="kind.database">数据库连接</span></span><span class="side-count" id="cntDb">0</span>
           </button>
           <button class="side-item" data-nav="kind:secureNote">
-            <span>📄 安全笔记</span><span class="side-count" id="cntNote">0</span>
+            <span>📄 <span data-i18n="kind.secureNote">安全笔记 / .env</span></span><span class="side-count" id="cntNote">0</span>
           </button>
 
-          <div class="side-section">同步与安全</div>
+          <div class="side-section" data-i18n="win.navSync">同步与安全</div>
           <button class="side-item" data-nav="syncCenter">
-            <span>🔄 同步中心</span>
+            <span>🔄 <span data-i18n="win.navSyncCenter">双通道同步中心</span></span>
           </button>
           <button class="side-item" data-nav="chromeBridge">
-            <span>🧩 Chrome 浏览器桥接</span><span class="side-dot" id="dotChrome"></span>
+            <span>🧩 <span data-i18n="win.navChromeBridge">Chrome 加密桥接</span></span><span class="side-dot" id="dotChrome"></span>
           </button>
           <button class="side-item" data-nav="identitySecurity">
-            <span>🛡️ 身份与安全</span>
+            <span>🛡️ <span data-i18n="win.navSecurity">身份与安全设置</span></span>
           </button>
         </nav>
 
@@ -159,6 +166,7 @@
     </div>
   </div>
 
+  <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

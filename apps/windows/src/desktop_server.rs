@@ -34,7 +34,14 @@ use crate::vault::{SaveItemInput, VaultController};
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 const STYLES_CSS: &str = include_str!("../ui/styles.css");
+const I18N_JS: &str = include_str!("../ui/i18n.js");
 const APP_JS: &str = include_str!("../ui/app.js");
+
+const LOCALE_ZH_HANS: &str = include_str!("../ui/locales/zh-Hans.json");
+const LOCALE_ZH_HANT: &str = include_str!("../ui/locales/zh-Hant.json");
+const LOCALE_EN: &str = include_str!("../ui/locales/en.json");
+const LOCALE_JA: &str = include_str!("../ui/locales/ja.json");
+const LOCALE_RU: &str = include_str!("../ui/locales/ru.json");
 
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
@@ -459,11 +466,34 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             }
             return HttpResponse::text(200, "OK", "text/css; charset=utf-8", STYLES_CSS);
         }
+        ("GET", "/i18n.js") => {
+            if !verify_host(&req.headers, state) {
+                return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
+            }
+            return HttpResponse::text(200, "OK", "application/javascript; charset=utf-8", I18N_JS);
+        }
         ("GET", "/app.js") => {
             if !verify_host(&req.headers, state) {
                 return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
             }
             return HttpResponse::text(200, "OK", "application/javascript; charset=utf-8", APP_JS);
+        }
+        ("GET", p) if p.starts_with("/locales/") => {
+            if !verify_host(&req.headers, state) {
+                return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
+            }
+            let payload = match p {
+                "/locales/zh-Hans.json" => Some(LOCALE_ZH_HANS),
+                "/locales/zh-Hant.json" => Some(LOCALE_ZH_HANT),
+                "/locales/en.json" => Some(LOCALE_EN),
+                "/locales/ja.json" => Some(LOCALE_JA),
+                "/locales/ru.json" => Some(LOCALE_RU),
+                _ => None,
+            };
+            return match payload {
+                Some(json_str) => HttpResponse::text(200, "OK", "application/json; charset=utf-8", json_str),
+                None => HttpResponse::text(404, "Not Found", "text/plain; charset=utf-8", "Unknown locale"),
+            };
         }
         _ => {}
     }

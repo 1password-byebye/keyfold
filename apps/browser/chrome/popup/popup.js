@@ -4,6 +4,7 @@
 
 import { computeWebCryptoTotp, parseOtpInput } from '../src/shared/security.js';
 import { decodeQrFromImageBlob } from '../src/shared/qr_decoder.js';
+import { initI18n, onLocaleChange, t } from '../src/shared/i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -16,56 +17,17 @@ let editingItemId = null;
 let detailItem = null;
 let totpTimer = null;
 
-const KIND_INFO = {
-  login: {
-    title: '网站登录',
-    short: '登录',
-    titleLabel: '平台名称',
-    titlePlaceholder: '如 GitHub',
-    domainLabel: '精确匹配域名',
-    userLabel: '用户名 / 邮箱',
-    passwordLabel: '密码'
-  },
-  apiCredential: {
-    title: 'API 密钥 / AK-SK',
-    short: 'API·AK',
-    titleLabel: '密钥名称',
-    titlePlaceholder: '如 阿里云生产 OSS',
-    domainLabel: '关联控制台域名（可选，不参与自动填充）',
-    userLabel: 'Access Key ID (AK)',
-    passwordLabel: 'Secret Key (SK) / Token'
-  },
-  server: {
-    title: '服务器 / SSH',
-    short: '服务器',
-    titleLabel: '服务器名称',
-    titlePlaceholder: '如 生产核心节点-01',
-    domainLabel: '关联域名（可选）',
-    userLabel: 'SSH 用户名',
-    passwordLabel: '登录密码 / 私钥口令'
-  },
-  database: {
-    title: '数据库',
-    short: '数据库',
-    titleLabel: '数据库名称',
-    titlePlaceholder: '如 订单主库 PG',
-    domainLabel: '关联域名（可选）',
-    userLabel: '数据库用户名',
-    passwordLabel: '数据库密码'
-  },
-  secureNote: {
-    title: '安全笔记 / 密钥',
-    short: '笔记',
-    titleLabel: '笔记标题',
-    titlePlaceholder: '如 支付网关 .env',
-    domainLabel: '关联域名（可选）',
-    userLabel: '标识 / 标签（可选）',
-    passwordLabel: '关联口令（可选）'
-  }
-};
-
 function kindMeta(kind) {
-  return KIND_INFO[kind] || KIND_INFO.login;
+  const k = ['login', 'apiCredential', 'server', 'database', 'secureNote'].includes(kind) ? kind : 'login';
+  return {
+    title: t(`kind.${k}`),
+    short: t(`kind.${k}Short`),
+    titleLabel: t(`kind.${k}`),
+    titlePlaceholder: t(`kind.titleHint.${k}`),
+    domainLabel: k === 'login' ? t('kind.domainExactNotice') : t('kind.isolationNotice'),
+    userLabel: t(`kind.userLabel.${k}`),
+    passwordLabel: t(`kind.pwLabel.${k}`)
+  };
 }
 
 function buildQuickCopySnippet(creds) {
@@ -80,14 +42,14 @@ function buildQuickCopySnippet(creds) {
       ];
       if (m.endpoint) lines.push(`export ${p}_REGION='${m.endpoint.trim()}'`);
       return {
-        label: '一键复制 export 环境变量',
+        label: t('dev.quickCopyExport'),
         hint: `export ${p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY`,
         value: lines.join('\n')
       };
     }
     if (creds.password) {
       return {
-        label: '一键复制 export API_KEY',
+        label: t('dev.quickCopyExport'),
         hint: `export ${p}_API_KEY='••••••'`,
         value: `export ${p}_API_KEY='${creds.password}'`
       };
@@ -102,7 +64,7 @@ function buildQuickCopySnippet(creds) {
     const portArg = port && port !== '22' ? ` -p ${port}` : '';
     const jumpArg = m.jumpHost ? ` -J ${m.jumpHost.trim()}` : '';
     const cmd = `ssh${jumpArg} ${user}@${host}${portArg}`;
-    return { label: '一键复制 SSH 连接命令', hint: cmd, value: cmd };
+    return { label: t('dev.quickCopySsh'), hint: cmd, value: cmd };
   }
   if (kind === 'database') {
     const host = (m.host || '').trim();
@@ -116,7 +78,7 @@ function buildQuickCopySnippet(creds) {
       const p = port || '6379';
       const auth = pw ? `:${pw}@` : '';
       return {
-        label: '一键复制 Redis DSN',
+        label: `${t('dev.quickCopyDb')} (Redis)`,
         hint: `redis://${pw ? ':••••@' : ''}${host}:${p}/${db || '0'}`,
         value: `redis://${auth}${host}:${p}/${db || '0'}`
       };
@@ -124,7 +86,7 @@ function buildQuickCopySnippet(creds) {
     if (eng.includes('mongo')) {
       const p = port || '27017';
       return {
-        label: '一键复制 MongoDB URI',
+        label: `${t('dev.quickCopyDb')} (MongoDB)`,
         hint: `mongodb://${u}:••••@${host}:${p}/${db}`,
         value: `mongodb://${u}:${pw}@${host}:${p}/${db}`
       };
@@ -132,7 +94,7 @@ function buildQuickCopySnippet(creds) {
     if (eng.includes('mysql')) {
       const p = port || '3306';
       return {
-        label: '一键复制 MySQL DSN',
+        label: `${t('dev.quickCopyDb')} (MySQL)`,
         hint: `mysql://${u}:••••@${host}:${p}/${db}`,
         value: `mysql://${u}:${pw}@${host}:${p}/${db}`
       };
@@ -140,15 +102,15 @@ function buildQuickCopySnippet(creds) {
     const p = port || '5432';
     const ssl = m.sslMode ? `?sslmode=${m.sslMode.trim()}` : '';
     return {
-      label: '一键复制 PostgreSQL DSN',
+      label: `${t('dev.quickCopyDb')} (PostgreSQL)`,
       hint: `postgresql://${u}:••••@${host}:${p}/${db}${ssl}`,
       value: `postgresql://${u}:${pw}@${host}:${p}/${db}${ssl}`
     };
   }
   if (kind === 'secureNote' && creds.notes) {
     return {
-      label: '一键复制加密笔记正文',
-      hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${creds.notes.length} 字符`,
+      label: t('dev.quickCopyNote'),
+      hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${creds.notes.length}`,
       value: creds.notes
     };
   }
@@ -184,7 +146,7 @@ function showToast(text) {
 
 async function copySecret(text, label) {
   await navigator.clipboard.writeText(text);
-  showToast(`✓ 已复制${label}`);
+  showToast(`✓ ${t('app.copied', { label })}`);
 }
 
 async function refreshState() {
@@ -204,9 +166,9 @@ function render() {
 
   $('channelPill').textContent = isNative
     ? (isDesktopBridge
-        ? `🔐 已直连桌面端加密会话 · KFNM1 (SAS ${appState.sasCode || '---'})`
-        : `🔐 Rust Native Host · KFNM1 (SAS ${appState.sasCode || '---'})`)
-    : '🔒 浏览器本地零明文加密库（未连接 Native Host）';
+        ? `${t('chrome.channelDesktop', { device: appState.desktopDeviceName || 'Keyfold Desktop' })} (SAS ${appState.sasCode || '---'})`
+        : `${t('chrome.channelNative')} (SAS ${appState.sasCode || '---'})`)
+    : t('chrome.channelLocal');
 
   const extId = chrome.runtime.id || '<CHROME_EXTENSION_ID>';
   $('installCmdBox').textContent = isWindows
@@ -223,14 +185,14 @@ function render() {
 
     const ids = appState.identities || [];
     if (ids.length === 0) {
-      $('lockedTitle').textContent = '欢迎使用 Keyfold';
-      $('lockedSub').textContent = '创建第一个本地端到端加密身份';
+      $('lockedTitle').textContent = t('app.name');
+      $('lockedSub').textContent = t('auth.createFirst');
       $('unlockFormCard').classList.add('hidden');
       $('createFormCard').classList.remove('hidden');
       $('btnBackUnlock').classList.add('hidden');
     } else {
-      $('lockedTitle').textContent = '解锁 Keyfold';
-      $('lockedSub').textContent = '输入主密码离线解包根密钥';
+      $('lockedTitle').textContent = t('auth.unlockTitle');
+      $('lockedSub').textContent = t('auth.unlockSubtitle');
       $('identitySelect').innerHTML = ids
         .map((p) => `<option value="${esc(p.id)}" ${p.id === appState.activeIdentityId ? 'selected' : ''}>${esc(p.displayName)} (${esc((p.spaceId || '').slice(0, 10))}…)</option>`)
         .join('');
@@ -295,8 +257,8 @@ function renderSiteTab() {
           </div>
         </div>
         <div class="row-gap">
-          <button class="btn primary" data-fill-id="${esc(acc.id)}">一键填充</button>
-          <button class="btn secondary" data-copy-pw-id="${esc(acc.id)}" style="width:92px;flex:none">复制密码</button>
+          <button class="btn primary" data-fill-id="${esc(acc.id)}">${esc(t('chrome.fillNow'))}</button>
+          <button class="btn secondary" data-copy-pw-id="${esc(acc.id)}" style="width:92px;flex:none">${esc(t('chrome.copyPassword'))}</button>
         </div>
       </div>`
     )
@@ -406,26 +368,26 @@ async function openDetail(itemId) {
         if (clean) rows.push({ label, val: clean, mono });
       };
       if (kind === 'apiCredential') {
-        add('云厂商 / 服务商', m.provider);
-        add('Region / Endpoint', m.endpoint, true);
-        add('环境变量前缀', (m.envPrefix || '').toUpperCase(), true);
-        add('权限范围 (Scope)', m.scope);
-        add('轮换 / 有效期', m.expiresAt, true);
-        add('关联控制台域名', creds.domain, true);
+        add(t('dev.provider'), m.provider);
+        add(t('dev.endpoint'), m.endpoint, true);
+        add(t('dev.envPrefix'), (m.envPrefix || '').toUpperCase(), true);
+        add(t('dev.scope'), m.scope);
+        add(t('dev.expiresAt'), m.expiresAt, true);
+        add(t('field.url'), creds.domain, true);
       } else if (kind === 'server') {
-        add('主机 / IP', m.host, true);
-        add('端口', m.port || '22', true);
-        add('跳板机', m.jumpHost, true);
-        add('SSH 公钥', m.sshPublicKey, true);
+        add(t('dev.host'), m.host, true);
+        add(t('dev.port'), m.port || '22', true);
+        add(t('dev.jumpHost'), m.jumpHost, true);
+        add(t('dev.sshPublicKey'), m.sshPublicKey, true);
       } else if (kind === 'database') {
-        add('数据库引擎', m.dbEngine);
-        add('主机地址', m.host, true);
-        add('端口', m.port, true);
-        add('数据库名', m.databaseName, true);
-        add('SSL 模式', m.sslMode, true);
+        add(t('dev.dbEngine'), m.dbEngine);
+        add(t('dev.host'), m.host, true);
+        add(t('dev.port'), m.port, true);
+        add(t('dev.dbName'), m.databaseName, true);
+        add(t('dev.sslMode'), m.sslMode, true);
       } else if (kind === 'secureNote') {
-        add('内容格式', (m.noteFormat || 'text').toUpperCase(), true);
-        add('关联域名', creds.domain, true);
+        add(t('dev.noteFormat'), (m.noteFormat || 'text').toUpperCase(), true);
+        add(t('field.url'), creds.domain, true);
       }
       return rows;
     };
@@ -437,7 +399,7 @@ async function openDetail(itemId) {
       const hasSshPem = kind === 'server' && Boolean(m.sshPrivateKey && m.sshPrivateKey.trim());
 
       $('detailContent').innerHTML = `
-        ${kind !== 'login' ? `<div class="iso-note">🛡️ <strong>${esc(km.title)}</strong> · 仅加密保管，已与浏览器网页自动填充严格隔离</div>` : ''}
+        ${kind !== 'login' ? `<div class="iso-note">🛡️ <strong>${esc(km.title)}</strong> · ${esc(t('kind.isolationNotice'))}</div>` : ''}
         ${
           snippet
             ? `<button id="dtQuickCopy" class="quick-copy-card" type="button">
@@ -445,7 +407,7 @@ async function openDetail(itemId) {
                   <div class="quick-copy-title">${esc(snippet.label)}</div>
                   <div class="quick-copy-hint">${esc(snippet.hint)}</div>
                 </div>
-                <span class="pill">复制</span>
+                <span class="pill">${esc(t('app.copy'))}</span>
               </button>`
             : ''
         }
@@ -454,7 +416,7 @@ async function openDetail(itemId) {
             ? `<div class="card">
                 ${
                   kind === 'login'
-                    ? `<div class="field-label">精确域名</div>
+                    ? `<div class="field-label">${esc(t('field.url'))}</div>
                        <div style="font-family:ui-monospace,monospace;font-size:13px;margin-bottom:10px">${esc(creds.domain)}</div>`
                     : ''
                 }
@@ -463,7 +425,7 @@ async function openDetail(itemId) {
                     ? `<div class="field-label">${esc(km.userLabel)}</div>
                        <div class="row-between" style="margin-bottom:${showPw ? '10px' : '0'}">
                          <span style="word-break:break-all;${kind !== 'login' ? 'font-family:ui-monospace,monospace;font-size:12.5px' : ''}">${esc(creds.username)}</span>
-                         <button id="dtCopyUser" class="btn secondary" style="width:62px;flex:none;padding:6px">复制</button>
+                         <button id="dtCopyUser" class="btn secondary" style="width:62px;flex:none;padding:6px">${esc(t('app.copy'))}</button>
                        </div>`
                     : ''
                 }
@@ -473,8 +435,8 @@ async function openDetail(itemId) {
                        <div class="row-between">
                          <span style="font-family:ui-monospace,monospace;word-break:break-all">${revealed ? esc(creds.password) : '••••••••••••••••'}</span>
                          <div class="row-gap">
-                           <button id="dtTogglePw" class="btn secondary" style="width:52px;padding:6px">${revealed ? '隐藏' : '显示'}</button>
-                           <button id="dtCopyPw" class="btn primary" style="width:56px;padding:6px">复制</button>
+                           <button id="dtTogglePw" class="btn secondary" style="width:52px;padding:6px">${esc(revealed ? t('app.hide') : t('app.show'))}</button>
+                           <button id="dtCopyPw" class="btn primary" style="width:56px;padding:6px">${esc(t('app.copy'))}</button>
                          </div>
                        </div>`
                     : ''
@@ -494,7 +456,7 @@ async function openDetail(itemId) {
                         <div class="field-label" style="margin-bottom:2px">${esc(r.label)}</div>
                         <div style="word-break:break-all;${r.mono ? 'font-family:ui-monospace,monospace;font-size:12px' : ''}">${esc(r.val)}</div>
                       </div>
-                      <button class="btn secondary" data-copy-meta-idx="${idx}" style="width:54px;flex:none;padding:5px">复制</button>
+                      <button class="btn secondary" data-copy-meta-idx="${idx}" style="width:54px;flex:none;padding:5px">${esc(t('app.copy'))}</button>
                     </div>`
                     )
                     .join('')}
@@ -502,16 +464,16 @@ async function openDetail(itemId) {
                     hasSshPem
                       ? `<div class="spec-row" style="flex-direction:column;align-items:stretch;gap:6px">
                           <div class="row-between">
-                            <span class="field-label" style="margin:0">SSH 私钥 (PEM)</span>
+                            <span class="field-label" style="margin:0">${esc(t('dev.sshPrivateKey'))}</span>
                             <div class="row-gap">
-                              <button id="dtToggleSsh" class="btn secondary" style="width:52px;padding:5px">${revealedSshKey ? '隐藏' : '显示'}</button>
-                              <button id="dtCopySsh" class="btn primary" style="width:74px;padding:5px">复制私钥</button>
+                              <button id="dtToggleSsh" class="btn secondary" style="width:52px;padding:5px">${esc(revealedSshKey ? t('app.hide') : t('app.show'))}</button>
+                              <button id="dtCopySsh" class="btn primary" style="width:74px;padding:5px">${esc(t('app.copy'))}</button>
                             </div>
                           </div>
                           ${
                             revealedSshKey
                               ? `<div class="code-box" style="white-space:pre-wrap;max-height:130px;overflow-y:auto">${esc(m.sshPrivateKey)}</div>`
-                              : '<div style="font-family:ui-monospace,monospace;color:var(--sub)">••••••••••••（已加密隐藏）</div>'
+                              : `<div style="font-family:ui-monospace,monospace;color:var(--sub)">${esc(t('dev.sshPemHidden'))}</div>`
                           }
                         </div>`
                       : ''
@@ -525,12 +487,12 @@ async function openDetail(itemId) {
             ? `<div class="card">
                 <div class="row-between">
                   <div>
-                    <div class="field-label">动态验证码 (RFC 6238)</div>
+                    <div class="field-label">${esc(t('otp.labelDefault'))} (RFC 6238)</div>
                     <div id="dtTotpDigits" style="font-family:ui-monospace,monospace;font-size:24px;font-weight:700;color:#3E5176">${esc(creds.totpCode || '------')}</div>
                   </div>
                   <div class="row-gap">
                     <span id="dtTotpRem" class="pill">${creds.totpRemaining || 30}s</span>
-                    <button id="dtCopyTotp" class="btn secondary" style="width:64px;padding:6px">复制</button>
+                    <button id="dtCopyTotp" class="btn secondary" style="width:64px;padding:6px">${esc(t('app.copy'))}</button>
                   </div>
                 </div>
               </div>`
@@ -540,8 +502,8 @@ async function openDetail(itemId) {
           creds.notes
             ? `<div class="card">
                 <div class="row-between" style="margin-bottom:6px">
-                  <div class="field-label" style="margin:0">${kind === 'secureNote' ? '加密正文' : '备注'}</div>
-                  ${kind === 'secureNote' ? '<button id="dtCopyNote" class="btn secondary" style="width:68px;padding:5px">复制正文</button>' : ''}
+                  <div class="field-label" style="margin:0">${esc(kind === 'secureNote' ? t('dev.noteBody') : t('dev.notes'))}</div>
+                  ${kind === 'secureNote' ? `<button id="dtCopyNote" class="btn secondary" style="width:68px;padding:5px">${esc(t('app.copy'))}</button>` : ''}
                 </div>
                 <div style="white-space:pre-wrap;word-break:break-all;${kind === 'secureNote' ? 'font-family:ui-monospace,monospace;font-size:12px' : ''}">${esc(creds.notes)}</div>
               </div>`
@@ -593,13 +555,13 @@ async function openDetail(itemId) {
 }
 
 function applyEditorKind(kind) {
-  editorKind = KIND_INFO[kind] ? kind : 'login';
+  editorKind = ['login', 'apiCredential', 'server', 'database', 'secureNote'].includes(kind) ? kind : 'login';
   const km = kindMeta(editorKind);
   document.querySelectorAll('#edKindChips .chip').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.edKind === editorKind);
   });
 
-  $('sheetTitle').textContent = editingItemId ? `编辑${km.short}` : `新增${km.short}`;
+  $('sheetTitle').textContent = editingItemId ? `${t('chrome.sheetEdit')} · ${km.short}` : `${t('chrome.sheetNew')} · ${km.short}`;
   $('edTitleLabel').textContent = km.titleLabel;
   $('edTitle').placeholder = km.titlePlaceholder;
   $('edDomainLabel').textContent = km.domainLabel;
@@ -615,7 +577,7 @@ function applyEditorKind(kind) {
   $('edMetaDatabase').classList.toggle('hidden', editorKind !== 'database');
   $('edMetaNote').classList.toggle('hidden', editorKind !== 'secureNote');
 
-  $('edNotesLabel').textContent = editorKind === 'secureNote' ? '加密正文（.env / PEM / 配置）' : '备注（可选）';
+  $('edNotesLabel').textContent = editorKind === 'secureNote' ? t('dev.noteBody') : t('dev.notes');
   $('edNotes').rows = editorKind === 'secureNote' ? 5 : 2;
   $('edNotes').classList.toggle('textarea-mono', editorKind === 'secureNote');
 }
@@ -637,7 +599,7 @@ function openEditor(prefill = {}) {
   $('edUsername').value = prefill.username || '';
   $('edPassword').value = prefill.password || '';
   $('edTotp').value = '';
-  $('edTotpPreview').textContent = '支持读剪贴板文字/截图二维码，或直接 Ctrl+V 粘贴二维码图片';
+  $('edTotpPreview').textContent = t('otp.hintChrome');
   $('edTotpPreview').style.color = '';
   $('edNotes').value = prefill.notes || '';
 
@@ -718,20 +680,20 @@ $('btnUnlock').addEventListener('click', async () => {
   const pw = $('unlockPassword').value;
   const id = $('identitySelect').value;
   if (!pw) {
-    $('unlockErr').textContent = '请输入主密码';
+    $('unlockErr').textContent = t('auth.masterPasswordPlaceholder');
     return;
   }
   $('btnUnlock').disabled = true;
-  $('btnUnlock').textContent = '离线解包根密钥中…';
+  $('btnUnlock').textContent = t('auth.unlocking');
   try {
     await sendBg({ type: 'POPUP_UNLOCK', identityId: id, masterPassword: pw });
     $('unlockPassword').value = '';
     await refreshState();
   } catch (e) {
-    $('unlockErr').textContent = e.message === 'auth_failed' ? '主密码错误，无法解包根密钥' : `解锁失败：${e.message}`;
+    $('unlockErr').textContent = e.message === 'auth_failed' ? t('auth.errWrongPw') : `${e.message}`;
   } finally {
     $('btnUnlock').disabled = false;
-    $('btnUnlock').textContent = '离线解锁保险库';
+    $('btnUnlock').textContent = t('auth.unlockBtn');
   }
 });
 
@@ -755,11 +717,11 @@ $('btnCreateIdentity').addEventListener('click', async () => {
   const pw = $('createPassword').value;
   const cf = $('createPasswordConfirm').value;
   if (!name || !pw) {
-    $('createErr').textContent = '请填写身份名称与主密码';
+    $('createErr').textContent = t('auth.errEmptyNameOrPw');
     return;
   }
   if (pw !== cf) {
-    $('createErr').textContent = '两次输入的主密码不一致';
+    $('createErr').textContent = t('auth.errPwMismatch');
     return;
   }
   $('btnCreateIdentity').disabled = true;
@@ -789,7 +751,7 @@ $('btnKitDone').addEventListener('click', async () => {
 const doLock = async () => {
   await sendBg({ type: 'POPUP_LOCK' });
   closeSheet();
-  showToast('✓ 已锁定并清零内存密钥');
+  showToast(`✓ ${t('auth.lockedToast')}`);
   await refreshState();
 };
 $('btnLockTop').addEventListener('click', doLock);
@@ -871,7 +833,7 @@ $('btnEdSave').addEventListener('click', async () => {
     const rawTotp = editorKind === 'secureNote' ? '' : $('edTotp').value.trim();
     const parsedOtp = rawTotp ? parseOtpInput(rawTotp) : null;
     if (rawTotp && !parsedOtp) {
-      $('edErr').textContent = 'TOTP 密钥格式无效（需为 Base32 密钥或 otpauth://totp/ 链接）';
+      $('edErr').textContent = t('otp.invalidFormat');
       return;
     }
     await sendBg({
@@ -898,9 +860,9 @@ $('btnEdSave').addEventListener('click', async () => {
 async function applyParsedOtpToEditor(rawText, sourceLabel) {
   const parsed = parseOtpInput(rawText);
   if (!parsed) {
-    $('edTotpPreview').textContent = `✗ 未在${sourceLabel}中找到有效的 TOTP 密钥或 otpauth:// 链接`;
+    $('edTotpPreview').textContent = t('otp.invalidFormat');
     $('edTotpPreview').style.color = '#c43e3e';
-    showToast('未识别出有效 TOTP 密钥');
+    showToast(t('otp.invalidFormat'));
     return false;
   }
   $('edTotp').value = parsed.secret;
@@ -908,9 +870,10 @@ async function applyParsedOtpToEditor(rawText, sourceLabel) {
   if (!$('edUsername').value.trim() && parsed.account) $('edUsername').value = parsed.account;
   const live = await computeWebCryptoTotp(parsed.secret);
   const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
-  $('edTotpPreview').textContent = `✓ 已从${sourceLabel}导入 · 当前验证码 ${formatted} (${live?.remaining || 30}s)`;
+  const msg = t('otp.importedSuccess', { source: sourceLabel, code: formatted, seconds: live?.remaining || 30 });
+  $('edTotpPreview').textContent = msg;
   $('edTotpPreview').style.color = '#1e7e57';
-  showToast(`✓ 已从${sourceLabel}识别 TOTP (${formatted})`);
+  showToast(msg);
   return true;
 }
 
@@ -922,13 +885,13 @@ $('edTotp')?.addEventListener('input', async () => {
   }
   const parsed = parseOtpInput(val);
   if (!parsed) {
-    $('edTotpPreview').textContent = '✗ 格式无效（需 Base32 或 otpauth://totp/）';
+    $('edTotpPreview').textContent = t('otp.invalidFormat');
     $('edTotpPreview').style.color = '#c43e3e';
     return;
   }
   const live = await computeWebCryptoTotp(parsed.secret);
   const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
-  $('edTotpPreview').textContent = `✓ 有效 · 当前 ${formatted} (${live?.remaining || 30}s)`;
+  $('edTotpPreview').textContent = t('otp.liveValid', { code: formatted, seconds: live?.remaining || 30 });
   $('edTotpPreview').style.color = '#1e7e57';
 });
 
@@ -937,12 +900,12 @@ $('btnEdTotpClipboard')?.addEventListener('click', async () => {
     if (navigator.clipboard?.read) {
       const items = await navigator.clipboard.read();
       for (const item of items) {
-        const imgType = item.types.find((t) => t.startsWith('image/'));
+        const imgType = item.types.find((tp) => tp.startsWith('image/'));
         if (imgType) {
           const blob = await item.getType(imgType);
           const qrText = await decodeQrFromImageBlob(blob);
           if (qrText) {
-            await applyParsedOtpToEditor(qrText, '剪贴板二维码图片');
+            await applyParsedOtpToEditor(qrText, t('otp.srcClipboardImage'));
             return;
           }
         }
@@ -950,7 +913,7 @@ $('btnEdTotpClipboard')?.addEventListener('click', async () => {
           const blob = await item.getType('text/plain');
           const txt = (await blob.text()).trim();
           if (txt && parseOtpInput(txt)) {
-            await applyParsedOtpToEditor(txt, '剪贴板文本');
+            await applyParsedOtpToEditor(txt, t('otp.srcClipboardText'));
             return;
           }
         }
@@ -959,13 +922,13 @@ $('btnEdTotpClipboard')?.addEventListener('click', async () => {
     if (navigator.clipboard?.readText) {
       const txt = (await navigator.clipboard.readText()).trim();
       if (txt) {
-        await applyParsedOtpToEditor(txt, '剪贴板文本');
+        await applyParsedOtpToEditor(txt, t('otp.srcClipboardText'));
         return;
       }
     }
-    showToast('剪贴板中未检测到 TOTP 文本或二维码图片');
+    showToast(t('otp.errClipboardInvalid'));
   } catch (e) {
-    showToast(`读取剪贴板失败：${e.message || '请在浏览器允许剪贴板读取'}`);
+    showToast(e.message || t('otp.errClipboardEmpty'));
   }
 });
 
@@ -973,7 +936,7 @@ $('btnEdTotpTabQr')?.addEventListener('click', async () => {
   try {
     const dataUrl = await new Promise((resolve, reject) => {
       chrome.tabs.captureVisibleTab(null, { format: 'png' }, (url) => {
-        if (chrome.runtime.lastError || !url) reject(new Error(chrome.runtime.lastError?.message || '无法截取当前页面'));
+        if (chrome.runtime.lastError || !url) reject(new Error(chrome.runtime.lastError?.message || t('otp.errNoQrInTab')));
         else resolve(url);
       });
     });
@@ -981,14 +944,14 @@ $('btnEdTotpTabQr')?.addEventListener('click', async () => {
     const blob = await resp.blob();
     const qrText = await decodeQrFromImageBlob(blob);
     if (!qrText) {
-      $('edTotpPreview').textContent = '✗ 当前网页可见区域未检测到二维码';
+      $('edTotpPreview').textContent = t('otp.errNoQrInTab');
       $('edTotpPreview').style.color = '#c43e3e';
-      showToast('当前页面未检测到二维码');
+      showToast(t('otp.errNoQrInTab'));
       return;
     }
-    await applyParsedOtpToEditor(qrText, '当前网页二维码');
+    await applyParsedOtpToEditor(qrText, t('otp.srcActiveTab'));
   } catch (e) {
-    showToast(`网页扫码失败：${e.message}`);
+    showToast(e.message);
   }
 });
 
@@ -999,12 +962,12 @@ $('edTotpFileInput')?.addEventListener('change', async (e) => {
   try {
     const qrText = await decodeQrFromImageBlob(file);
     if (!qrText) {
-      showToast('图片中未识别出二维码');
+      showToast(t('otp.errNoQrInImage'));
       return;
     }
-    await applyParsedOtpToEditor(qrText, '本地二维码图片');
+    await applyParsedOtpToEditor(qrText, t('otp.srcImageFile'));
   } catch (err) {
-    showToast(`识别图片失败：${err.message}`);
+    showToast(err.message);
   } finally {
     e.target.value = '';
   }
@@ -1021,12 +984,12 @@ $('editorSheet')?.addEventListener('paste', async (e) => {
   try {
     const qrText = await decodeQrFromImageBlob(blob);
     if (!qrText) {
-      showToast('粘贴的图片中未识别出二维码');
+      showToast(t('otp.errNoQrInImage'));
       return;
     }
-    await applyParsedOtpToEditor(qrText, '粘贴的二维码图片');
+    await applyParsedOtpToEditor(qrText, t('otp.srcClipboardImage'));
   } catch (err) {
-    showToast(`二维码解析失败：${err.message}`);
+    showToast(err.message);
   }
 });
 
@@ -1070,7 +1033,13 @@ $('btnCopyInstallCmd').addEventListener('click', () => copySecret($('installCmdB
 
 $('autoLockSelect').addEventListener('change', async () => {
   await sendBg({ type: 'POPUP_SET_AUTO_LOCK', minutes: Number($('autoLockSelect').value) });
-  showToast(`✓ 自动锁定已设为 ${$('autoLockSelect').value} 分钟`);
+  showToast(`✓ ${t('chrome.autoLock')}: ${t('chrome.autoLockMin', { count: $('autoLockSelect').value })}`);
 });
 
-refreshState();
+(async () => {
+  await initI18n();
+  onLocaleChange(() => {
+    if (appState) render();
+  });
+  await refreshState();
+})();

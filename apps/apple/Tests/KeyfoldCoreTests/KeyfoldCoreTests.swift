@@ -846,3 +846,32 @@ import Testing
     let totp = try RustCryptoCore.computeTotp(base32Secret: decoded.secret, timestamp: 59)
     #expect(totp.digits == "287082")
 }
+
+@Test func fiveLanguageLocalizationBundlesAndPlaceholderFormatting() throws {
+    // Verify all 5 bundled `.lproj/Localizable.strings` resolve distinct translations + named placeholders
+    let zhHans = kfTr("otp.liveValid", ["code": "287 082", "seconds": "15"], localeOverride: .zhHans)
+    let zhHant = kfTr("otp.liveValid", ["code": "287 082", "seconds": "15"], localeOverride: .zhHant)
+    let en = kfTr("otp.liveValid", ["code": "287 082", "seconds": "15"], localeOverride: .en)
+    let ja = kfTr("otp.liveValid", ["code": "287 082", "seconds": "15"], localeOverride: .ja)
+    let ru = kfTr("otp.liveValid", ["code": "287 082", "seconds": "15"], localeOverride: .ru)
+
+    for str in [zhHans, zhHant, en, ja, ru] {
+        #expect(str.contains("287 082"))
+        #expect(str.contains("15"))
+        #expect(!str.contains("{code}"))
+        #expect(!str.contains("{seconds}"))
+        #expect(str != "otp.liveValid")
+    }
+    #expect(zhHans.contains("验证码"))
+    #expect(zhHant.contains("驗證碼"))
+    #expect(en.contains("Valid"))
+    #expect(ja.contains("有効"))
+    #expect(ru.contains("Верно"))
+
+    // Verify system locale detection maps Traditional/Simplified/JA/RU/EN cleanly
+    #expect(KeyfoldLocale.detectSystemLprojCode(preferredLanguages: ["zh-Hant-TW"]) == "zh-Hant")
+    #expect(KeyfoldLocale.detectSystemLprojCode(preferredLanguages: ["zh-Hans-CN"]) == "zh-Hans")
+    #expect(KeyfoldLocale.detectSystemLprojCode(preferredLanguages: ["ja-JP"]) == "ja")
+    #expect(KeyfoldLocale.detectSystemLprojCode(preferredLanguages: ["ru-RU"]) == "ru")
+    #expect(KeyfoldLocale.detectSystemLprojCode(preferredLanguages: ["fr-FR"]) == "en")
+}

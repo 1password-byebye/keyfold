@@ -1092,8 +1092,14 @@ fun FloatingPillBottomBar(
                                     )
                                 }
                             }
+                            val tabLabel = when (tab) {
+                                AppTab.VAULT -> kfTr("app.allItems")
+                                AppTab.SYNC -> kfTr("win.navSync")
+                                AppTab.AUTOFILL -> kfTr("chrome.tabSite")
+                                AppTab.SECURITY -> kfTr("win.navSecurity")
+                            }
                             Text(
-                                text = tab.label,
+                                text = tabLabel,
                                 color = if (selected) palette.brand else palette.muted,
                                 fontSize = 10.5.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,

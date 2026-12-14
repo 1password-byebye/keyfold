@@ -1,6 +1,13 @@
 name: KeyfoldiOS
 options:
   bundleIdPrefix: app.keyfold
+  developmentLanguage: zh-Hans
+  knownRegions:
+    - zh-Hans
+    - zh-Hant
+    - en
+    - ja
+    - ru
   deploymentTarget:
     iOS: "18.0"
   xcodeVersion: "16.0"

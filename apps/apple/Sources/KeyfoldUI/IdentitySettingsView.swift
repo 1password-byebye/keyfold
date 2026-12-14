@@ -4,6 +4,7 @@ import SwiftUI
 /// Identity & Security Tab matching `docs/design/ios/flows.js` (`screens['identity-settings']`).
 public struct IdentitySettingsView: View {
     @ObservedObject var vault: VaultController
+    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
     let onAddNewIdentity: () -> Void
 
     @State private var showSwitcher: Bool = false
@@ -32,7 +33,7 @@ public struct IdentitySettingsView: View {
                         }
                         .padding(.top, 4)
 
-                        Text("身份与安全")
+                        Text(kfTr("win.securityTitle"))
                             .font(.system(size: 34, weight: .bold))
                             .tracking(-0.9)
                             .foregroundStyle(Indigo21.ink)
@@ -87,7 +88,7 @@ public struct IdentitySettingsView: View {
                                 NavigationLink {
                                     ChangeMasterPasswordView(vault: vault)
                                 } label: {
-                                    settingsRow(icon: "key", title: "修改主密码", subtitle: nil)
+                                    settingsRow(icon: "key", title: kfTr("auth.changePassword"), subtitle: nil)
                                 }
                                 .buttonStyle(.plain)
 
@@ -96,9 +97,13 @@ public struct IdentitySettingsView: View {
                                 Button {
                                     showEmergencyGate = true
                                 } label: {
-                                    settingsRow(icon: "creditcard", title: "查看离线应急卡", subtitle: nil)
+                                    settingsRow(icon: "creditcard", title: kfTr("auth.emergencyKit"), subtitle: nil)
                                 }
                                 .buttonStyle(.plain)
+
+                                InsetDivider(leading: 62)
+
+                                KeyfoldLanguageSettingsRow()
 
                                 InsetDivider(leading: 62)
 
@@ -110,7 +115,7 @@ public struct IdentitySettingsView: View {
                                 .buttonStyle(.plain)
                             }
 
-                            IndigoSecondaryButton("立即锁定", systemImage: "lock") {
+                            IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock") {
                                 vault.lockCurrentSession()
                             }
                             .padding(.top, 16)

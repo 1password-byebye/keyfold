@@ -51,6 +51,7 @@ import app.keyfold.android.core.DevCredentialMeta
 import app.keyfold.android.core.ExtraField
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.FieldSection
+import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.LoginItem
 import app.keyfold.android.core.OtpAuthParser
 import app.keyfold.android.core.OtpImportOutcome
@@ -139,7 +140,7 @@ fun AddOrEditAccountScreen(
                 this[existingIdx] = this[existingIdx].copy(value = secret)
             }
         } else {
-            firstSec.fields + ExtraField(type = ExtraFieldType.OTP, label = "动态验证码", value = secret)
+            firstSec.fields + ExtraField(type = ExtraFieldType.OTP, label = KeyfoldI18n.tr(context, "otp.labelDefault"), value = secret)
         }
         sections = if (sections.isEmpty()) {
             listOf(firstSec.copy(fields = updatedFields))
@@ -161,9 +162,15 @@ fun AddOrEditAccountScreen(
         }.getOrNull()
         otpBannerError = false
         otpBannerMsg = if (live != null) {
-            "✓ 已从${outcome.sourceDescription}导入 TOTP · 当前 ${live.formatted} (${live.remainingSeconds}s)"
+            KeyfoldI18n.tr(
+                context,
+                "otp.importedSuccess",
+                "source" to outcome.sourceDescription,
+                "code" to live.formatted,
+                "seconds" to live.remainingSeconds
+            )
         } else {
-            "✓ 已从${outcome.sourceDescription}导入 TOTP 密钥"
+            KeyfoldI18n.tr(context, "otp.importedNoPreview", "source" to outcome.sourceDescription)
         }
     }
 
@@ -190,9 +197,9 @@ fun AddOrEditAccountScreen(
                 }
                 Text(
                     when (mode) {
-                        is AccountEditorMode.NewLogin -> "新增${itemKind.shortTitle}"
-                        is AccountEditorMode.AddToPlatform -> "添加 ${mode.platformTitle} 账号"
-                        is AccountEditorMode.EditAccount -> "编辑${itemKind.shortTitle}"
+                        is AccountEditorMode.NewLogin -> "${kfTr("app.add")} · ${itemKind.localizedShortTitle()}"
+                        is AccountEditorMode.AddToPlatform -> "${kfTr("app.add")} · ${mode.platformTitle}"
+                        is AccountEditorMode.EditAccount -> "${kfTr("app.edit")} · ${itemKind.localizedShortTitle()}"
                     },
                     color = palette.ink,
                     fontSize = 21.sp,
@@ -218,7 +225,7 @@ fun AddOrEditAccountScreen(
                         border = BorderStroke(0.75.dp, if (selected) palette.action else palette.line)
                     ) {
                         Text(
-                            k.shortTitle,
+                            k.localizedShortTitle(),
                             color = if (selected) Color.White else palette.ink,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -231,13 +238,7 @@ fun AddOrEditAccountScreen(
 
         // Core Credentials Card tailored per VaultItemKind
         GroupedCard {
-            val titleHint = when (itemKind) {
-                VaultItemKind.LOGIN -> "平台名称（如 GitHub、Google）"
-                VaultItemKind.API_CREDENTIAL -> "名称（如 阿里云生产 OSS、OpenAI Key）"
-                VaultItemKind.SERVER -> "服务器名称（如 生产核心节点-01）"
-                VaultItemKind.DATABASE -> "数据库名称（如 订单主库 PG）"
-                VaultItemKind.SECURE_NOTE -> "笔记标题（如 支付网关 .env、TLS 证书）"
-            }
+            val titleHint = itemKind.localizedTitleHint()
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it; errorMsg = null },
@@ -252,7 +253,7 @@ fun AddOrEditAccountScreen(
                 OutlinedTextField(
                     value = domain,
                     onValueChange = { domain = it.lowercase(); errorMsg = null },
-                    label = { Text("精确匹配域名（如 github.com）") },
+                    label = { Text(kfTr("kind.domainExactNotice")) },
                     enabled = !domainLocked,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -264,7 +265,7 @@ fun AddOrEditAccountScreen(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it; errorMsg = null },
-                    label = { Text(itemKind.usernameLabel) },
+                    label = { Text(itemKind.localizedUserLabel()) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -272,11 +273,11 @@ fun AddOrEditAccountScreen(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it; errorMsg = null },
-                    label = { Text(itemKind.passwordLabel) },
+                    label = { Text(itemKind.localizedPwLabel()) },
                     singleLine = true,
                     trailingIcon = {
                         TextButton(onClick = { showGenerator = true }) {
-                            Text("生成", color = palette.brand, fontWeight = FontWeight.SemiBold)
+                            Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -286,7 +287,7 @@ fun AddOrEditAccountScreen(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it; errorMsg = null },
-                    label = { Text("标识 / 标签（可选）") },
+                    label = { Text(itemKind.localizedUserLabel()) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -504,7 +505,7 @@ fun AddOrEditAccountScreen(
         if (itemKind != VaultItemKind.SECURE_NOTE) {
             GroupedCard(contentPadding = 14.dp) {
                 Text(
-                    "一次性验证码 (TOTP / 2FA) 快捷导入",
+                    kfTr("otp.sectionTitle"),
                     color = palette.brand,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold
@@ -521,7 +522,7 @@ fun AddOrEditAccountScreen(
                         color = palette.tint
                     ) {
                         Text(
-                            "📷 相机扫码",
+                            "📷 ${kfTr("otp.scanCamera")}",
                             color = palette.brand,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -535,7 +536,7 @@ fun AddOrEditAccountScreen(
                                 .onSuccess { applyImportedOtpToAccount(it) }
                                 .onFailure {
                                     otpBannerError = true
-                                    otpBannerMsg = it.message ?: "剪贴板读取失败"
+                                    otpBannerMsg = it.message ?: KeyfoldI18n.tr(context, "otp.errClipboardEmpty")
                                 }
                         },
                         modifier = Modifier.weight(1f),
@@ -543,7 +544,7 @@ fun AddOrEditAccountScreen(
                         color = palette.tint
                     ) {
                         Text(
-                            "📋 剪贴板(文/图)",
+                            "📋 ${kfTr("otp.readClipboardShort")}",
                             color = palette.brand,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -558,7 +559,7 @@ fun AddOrEditAccountScreen(
                         color = palette.tint
                     ) {
                         Text(
-                            "🖥️ 屏幕窗口码",
+                            "🖥️ ${kfTr("otp.screenWindowQr")}",
                             color = palette.brand,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -851,11 +852,11 @@ fun PasswordGeneratorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rust CSPRNG 密码生成器") },
+        title = { Text(kfTr("gen.title")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("随机字符", "易记词组").forEachIndexed { idx, label ->
+                    listOf(kfTr("gen.random"), kfTr("gen.passphrase")).forEachIndexed { idx, label ->
                         val sel = mode == idx
                         Surface(
                             onClick = { mode = idx; regenerate() },
@@ -892,7 +893,7 @@ fun PasswordGeneratorDialog(
                 }
 
                 if (mode == 0) {
-                    Text("长度：${length.toInt()} 位", color = palette.sub, fontSize = 13.sp)
+                    Text(kfTr("gen.length", "count" to length.toInt()), color = palette.sub, fontSize = 13.sp)
                     Slider(
                         value = length,
                         onValueChange = { length = it; regenerate() },
@@ -903,11 +904,11 @@ fun PasswordGeneratorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("包含特殊符号", color = palette.ink, fontSize = 14.sp)
+                        Text(kfTr("gen.symbols"), color = palette.ink, fontSize = 14.sp)
                         Switch(checked = includeSymbols, onCheckedChange = { includeSymbols = it; regenerate() })
                     }
                 } else {
-                    Text("词组数量：${wordCount.toInt()} 个单词", color = palette.sub, fontSize = 13.sp)
+                    Text(kfTr("gen.words", "count" to wordCount.toInt()), color = palette.sub, fontSize = 13.sp)
                     Slider(
                         value = wordCount,
                         onValueChange = { wordCount = it; regenerate() },
@@ -918,12 +919,12 @@ fun PasswordGeneratorDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onUse(preview) }) { Text("填入密码", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = { onUse(preview) }) { Text(kfTr("gen.usePassword"), fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { regenerate() }) { Text("换一个") }
-                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = { regenerate() }) { Text(kfTr("app.regenerate")) }
+                TextButton(onClick = onDismiss) { Text(kfTr("app.cancel")) }
             }
         }
     )
@@ -957,7 +958,7 @@ private fun FieldTypePickerDialog(
                                     modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Text(t.title, color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(t.localizedTitle(), color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                     Text(
                                         if (t.isSecret) "默认隐藏敏感项" else "标准加密字段",
                                         color = palette.muted,
@@ -1099,7 +1100,7 @@ private fun CustomFieldEditorDialog(
                             color = palette.tint
                         ) {
                             Text(
-                                "📷 扫码",
+                                "📷 ${kfTr("otp.scanCamera")}",
                                 color = palette.brand,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1112,10 +1113,10 @@ private fun CustomFieldEditorDialog(
                                 AndroidClipboardOtpImporter.importFromClipboard(context)
                                     .onSuccess {
                                         value = it.config.secret
-                                        otpImportNote = "✓ 已从${it.sourceDescription}识别"
+                                        otpImportNote = KeyfoldI18n.tr(context, "otp.importedNoPreview", "source" to it.sourceDescription)
                                     }
                                     .onFailure {
-                                        otpImportNote = it.message ?: "剪贴板读取失败"
+                                        otpImportNote = it.message ?: KeyfoldI18n.tr(context, "otp.errClipboardEmpty")
                                     }
                             },
                             modifier = Modifier.weight(1f),
@@ -1123,7 +1124,7 @@ private fun CustomFieldEditorDialog(
                             color = palette.tint
                         ) {
                             Text(
-                                "📋 剪贴板",
+                                "📋 ${kfTr("otp.readClipboardShort")}",
                                 color = palette.brand,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1138,7 +1139,7 @@ private fun CustomFieldEditorDialog(
                             color = palette.tint
                         ) {
                             Text(
-                                "🖥️ 屏幕码",
+                                "🖥️ ${kfTr("otp.screenWindowQr")}",
                                 color = palette.brand,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1154,8 +1155,8 @@ private fun CustomFieldEditorDialog(
 
                 if (field.type == ExtraFieldType.OTP && value.isNotBlank()) {
                     Text(
-                        if (otpPreview != null) "✓ 密钥有效 · 当前验证码 ${otpPreview.formatted}"
-                        else "✗ 密钥格式无效（支持 Base32 或 otpauth://totp/）",
+                        if (otpPreview != null) kfTr("otp.liveValid", "code" to otpPreview.formatted, "seconds" to otpPreview.remainingSeconds)
+                        else kfTr("otp.invalidFormat"),
                         color = if (otpPreview != null) palette.ok else palette.danger,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -1215,7 +1216,7 @@ private fun CustomFieldEditorDialog(
             onDetected = {
                 showFieldCameraQr = false
                 value = it.config.secret
-                otpImportNote = "✓ 已从${it.sourceDescription}识别"
+                otpImportNote = KeyfoldI18n.tr(context, "otp.importedNoPreview", "source" to it.sourceDescription)
             }
         )
     }
@@ -1227,7 +1228,7 @@ private fun CustomFieldEditorDialog(
             onDetected = {
                 showFieldScreenQr = false
                 value = it.config.secret
-                otpImportNote = "✓ 已从${it.sourceDescription}识别"
+                otpImportNote = KeyfoldI18n.tr(context, "otp.importedNoPreview", "source" to it.sourceDescription)
             }
         )
     }
