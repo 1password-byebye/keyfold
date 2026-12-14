@@ -1,0 +1,102 @@
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · **日本語** · [Русский](README.ru.md)
+
+# Keyfold
+
+> **All your keys. One fold.**
+> **すべての鍵を、ひとつに折りたたむ。**
+
+Keyfold は**ローカルファースト・クラウドアカウント不要・エンドツーエンド暗号化**のパスワード・2FA・開発者向けシークレットマネージャーです。
+
+すべての暗号プリミティブ、履歴 DAG ステートマシン、クロスプラットフォーム通信プロトコル、移行パーサーは共有 Rust コア（`#![forbid(unsafe_code)]`）に実装され、**iOS・macOS・Android・Windows・Chrome 拡張機能**で共通利用されます。秘密情報はメモリを出る前に必ず端末内で暗号化されるため、OS サンドボックス保存・LAN 直接同期・ブラウザ連携・Synology NAS / 自前サーバー経由の非同期リレーのいずれでも、外部に見えるのは改ざん検知付きの不変暗号文のみです。
+
+---
+
+## コアセキュリティ原則
+
+- **クラウドアカウント不要・中央管理なし**：完全オフラインで複数の分離されたローカルアイデンティティを作成・管理でき、マスターパスワードや秘密鍵を外部サーバーへ一切送信しません。
+- **必須 2 要素ロック解除（`P + K`）**：ルート鍵の復号には**マスターパスワード（`P`）**と端末固有 256-bit **Secret Key（`K`）**の両方が必要です。どちらか一方や暗号文だけではオフライン総当たり復号できません。
+- **リビジョン毎の独立サブ鍵・ディスク上ゼロ平文**：ルート鍵で項目を直接暗号化せず、保存ごとに新規 32B `revision_id` から HKDF で専用サブ鍵を導出します。サイト名・ドメイン・ユーザー名・パスワード・TOTP・API キー・SSH 秘密鍵・メモ・カスタム項目まですべて `<sha256>.kfobj` に密封します。
+- **耐量子ハイブリッドペアリングと二重署名**：対面ペアリングに **X-Wing HPKE（`ML-KEM-768 + X25519`）**、端末認可・チェックポイントに **ECDSA P-256 + FIPS 204 ML-DSA-65 二重署名**を採用し、「今傍受して将来量子計算機で復号」する脅威を防ぎます。
+- **誠実な同期ステータスと決定的履歴**：Synology / 自前同期センターは信頼しない追記専用ブラインドリレーとして扱い、ハブ同期のみで「最新検証済み」とは表示しません。オフライン並行編集は時計ベースの黙殺上書き（LWW）を行わず、すべての分岐を保持（`PreserveBranches`）します。履歴欠落（`MissingParent`）時は即座に停止してローカル検証済みデータを保護します。
+- **開発者認証情報の自動入力完全分離**：API キー（`AK/SK`）、サーバー / SSH 秘密鍵、DB 接続、セキュアノートはブラウザ Web 自動入力から完全に隔離されます。
+- **メモリ衛生とフェイルクローズ**：コア crate は `#![forbid(unsafe_code)]` および `unwrap`/`expect`/`panic` 禁止を強制。機密バッファは `ZeroizeOnDrop` を実装し、ロック・バックグラウンド移行時に即座に RAM をゼロ消去します。
+
+---
+
+## マルチプラットフォーム対応
+
+| プラットフォーム | 主な機能 | ローカル鍵保護と隔離 |
+| :--- | :--- | :--- |
+| **iOS / iPadOS**（`apps/apple/KeyfoldiOS`） | マルチアイデンティティ、5 種別、8 種カスタム項目、TOTP（カメラ QR / クリップボード文・画像 / ReplayKit・スクリーンショット画面ウィンドウ QR）、LAN Bonjour & Synology 同期、2 親マージ | Apple Keychain（`ThisDeviceOnly` / Face ID、iCloud 同期無効）+ `.completeFileProtection` + iCloud バックアップ除外 |
+| **macOS**（`apps/apple/KeyfoldMac`） | ネイティブ 3 カラム UI、5 種別、TOTP（クリップボード文・画像 + インタラクティブ画面 QR 取得）、LAN & Synology 同期、**1Password ワンクリック移行（`.1pux` / `.csv` / `op` CLI ゼロディスク直結）** | Apple Keychain（`ThisDeviceOnly`）+ ゼロ平文 `.kfobj` |
+| **Android**（`apps/android`） | Jetpack Compose、Rust JNI（`arm64-v8a` / `x86_64`）、5 種別、TOTP（Camera2 + ZXing / クリップボード文・画像 / MediaProjection 画面ウィンドウ QR）、LAN & Synology 同期 | Android Keystore ハードウェア AES-256-GCM + `FLAG_SECURE` + `allowBackup=false` |
+| **Windows**（`apps/windows`） | ネイティブ Rust デスクトップ、強化ローカル UI（単回ブートストラップ / `HttpOnly` Cookie / CSRF / 厳格 Host・CSP）、TOTP クリップボード文・DIB 画像解析、**Chrome 暗号化名前付きパイプ（`KFNM1`）**、**1Password ワンクリック移行** | Windows DPAPI（`CryptProtectData`, `KFDP1`）+ OS 隔離名前付きパイプ（Chrome 向け localhost ポート露出ゼロ） |
+| **Chrome / Edge MV3**（`apps/browser/chrome`） | 厳格完全一致 HTTPS 自動入力（HTTP / Punycode 偽装 / クロスオリジン iframe 遮断）、Closed Shadow DOM UI、スマート保存/更新検知、TOTP クリップボード・現在タブ QR 読取 | Native Messaging stdio + **`KFNM1`（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM）** + 6 桁 SAS |
+| **Synology DSM 7.x / 自前サーバー**（`server/syncd`, `deploy/synology`） | Protocol v0 追記専用ブラインド暗号文リレー + DSM 7.x `.spk` パッケージ & Docker Compose | 匿名 `sp_...` 空間と不変 `.kfobj` のみ保管（マスターパスワード・Secret Key・ルート鍵は一切受信せず） |
+
+全クライアントは **5 言語**（`English`、`简体中文`、`繁體中文`、`日本語`、`Русский`）およびシステム追従に対応（単一ソース [`locales/`](locales/) より同期生成）。
+
+---
+
+## 暗号アルゴリズム体系
+
+| アルゴリズム / 規格 | 用途 | 暗号化 / 署名 | 復号 / 検証 | 仕様とダウングレード防止 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Argon2id v1.3** (RFC 9106) | 2 要素 KDF | `NFC(P)` + 256-bit `K` + 16B Salt → 32B `UnlockKey` | 安全範囲パラメータ検証後に `UnlockKey` を再計算 | 標準 `64 MiB · 3 iter · 4 lanes`（下限 `64 MiB / 3`、上限 `512 MiB / 16`） |
+| **AES-256-GCM** (SP 800-38D) | 認証付き暗号 | ① `VaultRootKey` を 115B `KFW1` にラップ<br>② 項目ペイロードを `KFR1` に密封 | 構造化 AAD と 128-bit タグ検証を先に行い失敗時は平文非出力 | 256-bit 鍵・毎回新規 12B Nonce・16B Tag |
+| **HKDF-SHA-256** (RFC 5869) | 鍵階層・用途分離 | `Salt(vault_id ‖ gen)` + `Info(purpose ‖ rev_id)` で毎回独立 32B `SubKey` | 認証済みヘッダから決定的に再導出し使用後ゼロ消去 | `ItemRevision` / `AttachmentChunk` / `LocalIndex` / `BackupArchive` の 4 領域分離 |
+| **X-Wing HPKE** | 耐量子ハイブリッドペアリング | 旧端末が新端末の一時公開鍵へ `K` + `KFW1` を単回封入 | TTL・単回消費を検証し開封後に一時シードを即破棄 | ML-KEM-768 + X25519 + SHA3-256（Apple CryptoKit 互換） |
+| **ECDSA P-256 + ML-DSA-65** | 古典 + 耐量子二重署名 | 端末認可・チェックポイントへ両鍵で署名 | 両署名の同時合格と `context` 完全一致を要求 | ハードウェア P-256 + FIPS 204 ML-DSA-65 |
+| **`KFNM1` トンネル** | ブラウザ ↔ デスクトップ連携 | OS stdio / 名前付きパイプ上で ECDH P-256 + HKDF + AES-256-GCM | 64-bit 単調増加 `seq`・完全一致ドメイン・6 桁 SAS | localhost TCP ポート非公開 |
+| **SHA-256 / RFC 6238 TOTP / CSPRNG** | 内容アドレス・検証・2FA | `ObjectId = SHA-256(KFR1)`、24-bit 緊急カード検証、オフライン 30 秒 TOTP | 復号前にダイジェスト一致確認・1 文字誤入力検知 | ゼロネットワーク TOTP・バイアス排除乱数生成 |
+
+---
+
+## データ保護・転送・複数端末同期の仕組み
+
+```mermaid
+flowchart LR
+    P["マスターパスワード P"] --> A2["Argon2id v1.3"]
+    K["256-bit Secret Key K"] --> A2
+    K --> OS["OS セキュアストレージ (端末限定)"]
+    A2 -->|UnlockKey| KFW["KFW1 (115B) ⇄ VaultRootKey (RAM のみ)"]
+    KFW -->|HKDF-SHA-256 per revision| KFR["KFR1 不変暗号文 <sha256>.kfobj"]
+    KFR -->|LAN KFS1 直結 / Synology 盲リレー| DAG["5 段階検証 + 履歴 DAG (SingleHead / PreserveBranches / MissingParent)"]
+```
+
+- **保存時**：ルート鍵とマスターパスワードを分離しているため、パスワード変更時は 115B `KFW1` の再ラップのみで完結します。ディスク上にはハッシュ名の暗号文オブジェクトのみが存在します。
+- **転送時**：対面ペアリングは 6 グループ指紋確認付きの単回 X-Wing HPKE（マスターパスワード非送信）。日常同期は LAN 直結・Synology ハブともに同一の不変 `.kfobj` を `SHA-256` と GCM AAD で検証します。
+- **同期時**：ハブが侵害されても復号・改ざん・履歴隠蔽はできません。オフライン並行編集は双方の分岐を保持し、確認後に 2 親マージ（`parents = [revA, revB]`）で収束します。
+
+---
+
+## ワンクリック移行センター（1Password 対応済み + 他サービス予約）
+
+共有ゼロ依存 Rust エンジン [`core/migration`](core/migration/) により **macOS** と **Windows** で利用可能：
+
+- **1Password（利用可能）**：**`.1pux`（1Password 8 ZIP）**・**`.csv`** のドラッグ＆ドロップ移行（5 種別・SSH 鍵・TOTP・カスタムセクション完全保持、重複ポリシー選択、移行後の**一時平文ファイルゼロ上書き完全消去**対応）および **1Password CLI (`op`) ゼロディスク直接移行**（Touch ID / Windows Hello）。
+- **予約済みプロバイダ（近日対応）**：`Apple パスワード（CSV / CXF）`、`Chrome / Edge`、`Bitwarden / Vaultwarden`、`KeePass / KeePassXC`。
+
+---
+
+## ビルドと検証
+
+```bash
+node scripts/sync-locales.mjs --check
+(cd core && cargo test --offline && cargo clippy --workspace --all-targets -- -D warnings)
+(cd server/syncd && cargo test --offline && cargo clippy --all-targets -- -D warnings)
+(cd apps/windows && cargo test --offline && cargo clippy --all-targets -- -D warnings && cargo build --release --offline)
+node apps/browser/chrome/tests/e2e_security_test.mjs
+./scripts/build-apple-core.sh && (cd apps/apple && swift test)
+(cd apps/android && ./gradlew testDebugUnitTest assembleDebug --offline)
+```
+
+---
+
+## ドキュメントとセキュリティ状態
+
+- アーキテクチャと信頼境界：[`docs/architecture.md`](docs/architecture.md)
+- 暗号設計仕様：[`docs/cryptography.md`](docs/cryptography.md)
+- 同期プロトコル契約 v0：[`protocol/README.md`](protocol/README.md)
+
+> **セキュリティ注記**：共有 Rust コア、Synology `syncd`、iOS / macOS / Android / Windows / Chrome 拡張機能の実装と自動テストは完了していますが、独立した第三者による暗号セキュリティ監査はまだ実施されていません。監査完了前は代替不可能な本番シークレットの唯一の保管先として使用しないでください。
