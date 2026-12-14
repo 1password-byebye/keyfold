@@ -4,7 +4,7 @@
 <dict>
     <key>keychain-access-groups</key>
     <array>
-        <string>$(AppIdentifierPrefix)app.keyfold.ios</string>
+        <string>$(AppIdentifierPrefix)app.keyfold</string>
     </array>
 </dict>
 </plist>

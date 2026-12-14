@@ -25,7 +25,7 @@ targets:
       - path: KeyfoldiOS/App
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.ios
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
         INFOPLIST_FILE: KeyfoldiOS/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldiOS/App/KeyfoldiOS.entitlements
         CODE_SIGN_STYLE: Automatic
@@ -48,7 +48,7 @@ targets:
       - path: KeyfoldMac/App
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.mac
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
         INFOPLIST_FILE: KeyfoldMac/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldMac/App/KeyfoldMac.entitlements
         CODE_SIGN_STYLE: Automatic
@@ -71,7 +71,7 @@ targets:
       - path: KeyfoldiOS/Tests
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.ios.tests
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.tests
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"

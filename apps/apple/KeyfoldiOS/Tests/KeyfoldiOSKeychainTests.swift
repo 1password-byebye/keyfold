@@ -9,7 +9,7 @@ final class KeyfoldiOSKeychainTests: XCTestCase {
             .appendingPathComponent("KeyfoldiOSTest-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let service = "app.keyfold.ios.test.\(UUID().uuidString)"
+        let service = "app.keyfold.test.\(UUID().uuidString)"
         let keychain = AppleKeychainStore(service: service)
         let storage = try EncryptedVaultStorage(rootDirectory: tempDir)
         let controller = VaultController(keychain: keychain, storage: storage)

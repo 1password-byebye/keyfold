@@ -11,7 +11,7 @@ android {
     ndkVersion = "28.1.13356709"
 
     defaultConfig {
-        applicationId = "app.keyfold.android"
+        applicationId = "app.keyfold"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

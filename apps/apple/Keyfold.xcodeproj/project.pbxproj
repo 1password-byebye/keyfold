@@ -357,7 +357,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -378,7 +378,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.mac;
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};
@@ -458,7 +458,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.ios.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.tests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -480,7 +480,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -501,7 +501,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.mac;
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};
@@ -574,7 +574,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.ios.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.tests;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
