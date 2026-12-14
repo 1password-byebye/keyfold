@@ -114,7 +114,7 @@ async function callBackend(op, params = {}) {
     case 'query_domain':
       return localVault.queryDomain(params.domain);
     case 'list_items':
-      return localVault.listItems(params.query || '');
+      return localVault.listItems(params.query || '', params.itemKind || '');
     case 'get_credentials':
       return localVault.getCredentials(params.itemId, params.expectedDomain || null);
     case 'check_capture':
@@ -271,6 +271,7 @@ async function handleMessage(msg, sender) {
       if (!originCheck.ok) throw new Error(originCheck.reason);
       const saved = await callBackend('save_item', {
         existingId: msg.existingId || undefined,
+        itemKind: 'login',
         title: msg.title || originCheck.domain,
         domain: originCheck.domain,
         username: msg.username,
@@ -340,7 +341,10 @@ async function handleMessage(msg, sender) {
     case 'POPUP_LIST_ITEMS': {
       if (isFromContentScript) throw new Error('popup_only');
       await touchActivityAlarm();
-      return callBackend('list_items', { query: msg.query || '' });
+      return callBackend('list_items', {
+        query: msg.query || '',
+        itemKind: msg.itemKind || ''
+      });
     }
 
     case 'POPUP_GET_CREDENTIALS': {

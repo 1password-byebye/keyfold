@@ -213,7 +213,7 @@ object SyncEngine {
             val opened = RustCryptoCore.openItemRecord(rootKey, vaultId, generation, bytes)
             val decoded = gson.fromJson(String(opened.plaintext, Charsets.UTF_8), LoginItem::class.java)
             val revB64 = java.util.Base64.getEncoder().encodeToString(opened.revisionId)
-            val normalized = decoded.copy(objectIDHex = objHex, revisionIDBase64 = revB64)
+            val normalized = decoded.normalized().copy(objectIDHex = objHex, revisionIDBase64 = revB64)
             byRevHex[opened.revisionId.toHexLower()] = AuthenticatedRecord(
                 objectIdHex = objHex,
                 sealedBytes = bytes,

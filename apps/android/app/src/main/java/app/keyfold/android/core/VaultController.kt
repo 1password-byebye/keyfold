@@ -91,12 +91,18 @@ class VaultController(
         _uiState.update { it.copy(isPrivacyShieldActive = active) }
     }
 
-    // MARK: - Platform Grouping (One Platform, Multiple Accounts)
+    // MARK: - Platform Grouping & Multi-Kind Isolation
 
+    /**
+     * Exact-domain lookup strictly restricted to `VaultItemKind.LOGIN` so developer credentials
+     * (AK/SK, SSH private keys, database passwords, secure notes) NEVER appear in web/OS autofill.
+     */
     fun accounts(forDomain: String): List<LoginItem> {
         val state = _uiState.value
         val normalized = forDomain.trim().lowercase()
-        val matched = state.items.filter { it.domain == normalized }.toMutableList()
+        val matched = state.items
+            .filter { it.resolvedItemKind == VaultItemKind.LOGIN && it.domain == normalized }
+            .toMutableList()
         if (matched.isEmpty()) return emptyList()
         val defaultId = state.activeProfile?.defaultAccountIDs?.get(normalized)
         if (defaultId != null) {
@@ -109,20 +115,46 @@ class VaultController(
         return matched
     }
 
-    fun platformGroups(query: String = "", sortOrder: VaultSortOrder = VaultSortOrder.RECENT): List<PlatformGroup> {
+    fun accountsForGroupKey(groupKey: String): List<LoginItem> {
+        if (groupKey.startsWith("item:")) {
+            val targetId = groupKey.removePrefix("item:")
+            return _uiState.value.items.filter { it.id == targetId }
+        }
+        return accounts(groupKey)
+    }
+
+    fun platformGroups(
+        query: String = "",
+        sortOrder: VaultSortOrder = VaultSortOrder.RECENT,
+        kindFilter: VaultItemKind? = null
+    ): List<PlatformGroup> {
         val q = query.trim().lowercase()
         val state = _uiState.value
-        val orderedDomains = linkedSetOf<String>()
-        for (item in state.items) orderedDomains.add(item.domain)
+        val candidates = if (kindFilter == null) {
+            state.items
+        } else {
+            state.items.filter { it.resolvedItemKind == kindFilter }
+        }
 
-        val groups = orderedDomains.mapNotNull { domain ->
-            val all = accounts(domain)
+        val orderedKeys = linkedSetOf<String>()
+        for (item in candidates) orderedKeys.add(item.groupKey)
+
+        val groups = orderedKeys.mapNotNull { key ->
+            val all = accountsForGroupKey(key).filter { kindFilter == null || it.resolvedItemKind == kindFilter }
             val filtered = if (q.isEmpty()) all else all.filter { acc ->
+                val meta = acc.resolvedDevMeta
                 acc.title.lowercase().contains(q)
                     || acc.domain.lowercase().contains(q)
                     || acc.username.lowercase().contains(q)
+                    || acc.subtitleText.lowercase().contains(q)
+                    || meta.provider.lowercase().contains(q)
+                    || meta.host.lowercase().contains(q)
+                    || meta.databaseName.lowercase().contains(q)
+                    || meta.endpoint.lowercase().contains(q)
+                    || meta.scope.lowercase().contains(q)
+                    || (acc.resolvedItemKind == VaultItemKind.SECURE_NOTE && acc.notes.lowercase().contains(q))
             }
-            if (filtered.isEmpty()) null else PlatformGroup(domain, filtered)
+            if (filtered.isEmpty()) null else PlatformGroup(key, filtered)
         }
 
         return when (sortOrder) {
@@ -137,7 +169,10 @@ class VaultController(
     fun setDefaultAccount(accountId: String, domain: String) {
         val profile = activeProfile ?: return
         val normalized = domain.trim().lowercase()
-        if (_uiState.value.items.none { it.id == accountId && it.domain == normalized }) return
+        if (_uiState.value.items.none {
+                it.id == accountId && it.resolvedItemKind == VaultItemKind.LOGIN && it.domain == normalized
+            }
+        ) return
         val newDefaults = profile.defaultAccountIDs.toMutableMap().apply { put(normalized, accountId) }
         updateProfile(profile.copy(defaultAccountIDs = newDefaults))
     }
@@ -146,8 +181,7 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
-        val normalized = domain.trim().lowercase()
-        val platformAccounts = accounts(normalized)
+        val platformAccounts = accountsForGroupKey(domain.trim())
         if (platformAccounts.isEmpty()) return
         val newFav = platformAccounts.none { it.isFavorite }
 
@@ -434,11 +468,13 @@ class VaultController(
 
     fun saveLoginItem(
         existingId: String? = null,
+        itemKind: VaultItemKind = VaultItemKind.LOGIN,
         title: String,
         domain: String,
         username: String,
         password: String,
         notes: String = "",
+        devMeta: DevCredentialMeta = DevCredentialMeta(),
         sections: List<FieldSection>? = null
     ): LoginItem {
         val profile = activeProfile
@@ -448,17 +484,60 @@ class VaultController(
 
         val cleanDomain = domain.trim().lowercase()
         val cleanUser = username.trim()
-        val existingSite = accounts(cleanDomain)
-        val cleanTitle = existingSite.firstOrNull()?.title ?: title.trim()
+        val cleanMeta = devMeta.safe()
+        val existingSite = if (itemKind == VaultItemKind.LOGIN) accounts(cleanDomain) else emptyList()
+        val cleanTitle = if (itemKind == VaultItemKind.LOGIN) {
+            existingSite.firstOrNull()?.title ?: title.trim()
+        } else {
+            title.trim()
+        }
 
-        if (cleanTitle.isEmpty() || cleanDomain.isEmpty() || cleanUser.isEmpty() || password.isEmpty()) {
-            throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写平台、域名、用户名和密码")
+        if (cleanTitle.isEmpty()) {
+            throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写条目名称")
         }
-        if (!isValidExactDomain(cleanDomain)) {
-            throw VaultActionException(VaultActionException.Kind.INVALID_DOMAIN, "仅填写完整域名，例如 example.com")
-        }
-        if (existingSite.any { it.username == cleanUser && it.id != existingId }) {
-            throw VaultActionException(VaultActionException.Kind.DUPLICATE_USERNAME, "这个用户名已存在，请打开原账号编辑")
+
+        when (itemKind) {
+            VaultItemKind.LOGIN -> {
+                if (cleanDomain.isEmpty() || cleanUser.isEmpty() || password.isEmpty()) {
+                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写平台、域名、用户名和密码")
+                }
+                if (!isValidExactDomain(cleanDomain)) {
+                    throw VaultActionException(VaultActionException.Kind.INVALID_DOMAIN, "仅填写完整域名，例如 example.com")
+                }
+                if (existingSite.any { it.username == cleanUser && it.id != existingId }) {
+                    throw VaultActionException(VaultActionException.Kind.DUPLICATE_USERNAME, "这个用户名已存在，请打开原账号编辑")
+                }
+            }
+
+            VaultItemKind.API_CREDENTIAL -> {
+                if (cleanUser.isEmpty() && password.isEmpty()) {
+                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写 Access Key (AK) 或 Secret Key / Token")
+                }
+                if (cleanDomain.isNotEmpty() && !isValidExactDomain(cleanDomain)) {
+                    throw VaultActionException(VaultActionException.Kind.INVALID_DOMAIN, "关联控制台域名格式无效，例如 aliyun.com")
+                }
+            }
+
+            VaultItemKind.SERVER -> {
+                if (cleanMeta.host.trim().isEmpty() && cleanDomain.isEmpty()) {
+                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写服务器主机地址或 IP")
+                }
+                if (cleanUser.isEmpty() && password.isEmpty() && cleanMeta.sshPrivateKey.trim().isEmpty()) {
+                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写 SSH 用户名、密码或私钥 PEM")
+                }
+            }
+
+            VaultItemKind.DATABASE -> {
+                if (cleanMeta.host.trim().isEmpty()) {
+                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写数据库主机地址")
+                }
+            }
+
+            VaultItemKind.SECURE_NOTE -> {
+                if (notes.trim().isEmpty() && password.isEmpty()) {
+                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写加密笔记或密钥正文")
+                }
+            }
         }
 
         val oldItem = existingId?.let { id -> _uiState.value.items.firstOrNull { it.id == id } }
@@ -472,11 +551,13 @@ class VaultController(
 
         val item = LoginItem(
             id = existingId ?: UUID.randomUUID().toString(),
+            itemKind = itemKind,
             title = cleanTitle,
             domain = cleanDomain,
             username = cleanUser,
             password = password,
             notes = notes.trim(),
+            devMeta = cleanMeta,
             isFavorite = oldItem?.isFavorite ?: existingSite.firstOrNull()?.isFavorite ?: false,
             sections = normalizedSections,
             updatedAtMs = now,
@@ -911,7 +992,9 @@ class VaultController(
         username: String,
         password: String,
         notes: String,
-        sections: List<FieldSection>
+        sections: List<FieldSection>,
+        itemKind: VaultItemKind? = null,
+        devMeta: DevCredentialMeta? = null
     ): LoginItem {
         val profile = activeProfile
         if (!_uiState.value.isUnlocked || profile == null) {
@@ -925,13 +1008,17 @@ class VaultController(
 
         val revBytes = RustCryptoCore.generateRootKey()
         val now = System.currentTimeMillis()
+        val resolvedKind = itemKind ?: conflict.branches[0].resolvedItemKind
+        val resolvedMeta = (devMeta ?: conflict.branches[0].resolvedDevMeta).safe()
         val merged = LoginItem(
             id = itemId,
+            itemKind = resolvedKind,
             title = title.trim(),
             domain = domain.trim().lowercase(),
             username = username.trim(),
             password = password,
             notes = notes.trim(),
+            devMeta = resolvedMeta,
             isFavorite = conflict.branches.any { it.isFavorite },
             sections = if (sections.isEmpty()) listOf(FieldSection(name = "", fields = emptyList())) else sections,
             updatedAtMs = now,

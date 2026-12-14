@@ -1,6 +1,7 @@
 package app.keyfold.android
 
 import app.keyfold.android.core.CiphertextTransport
+import app.keyfold.android.core.DevCredentialMeta
 import app.keyfold.android.core.EncryptedVaultStorage
 import app.keyfold.android.core.ExtraField
 import app.keyfold.android.core.ExtraFieldType
@@ -12,6 +13,7 @@ import app.keyfold.android.core.KF_ERR_AUTH_FAILED
 import app.keyfold.android.core.KF_ERR_INVALID_SECRET_KEY
 import app.keyfold.android.core.KF_ERR_SCOPE_MISMATCH
 import app.keyfold.android.core.KeyfoldCryptoException
+import app.keyfold.android.core.LoginItem
 import app.keyfold.android.core.ObjectPage
 import app.keyfold.android.core.RustCryptoCore
 import app.keyfold.android.core.SealedObject
@@ -21,6 +23,7 @@ import app.keyfold.android.core.SynologyNetworkSafety
 import app.keyfold.android.core.TransportException
 import app.keyfold.android.core.VaultActionException
 import app.keyfold.android.core.VaultController
+import app.keyfold.android.core.VaultItemKind
 import app.keyfold.android.core.toHexLower
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -470,5 +473,141 @@ class KeyfoldAndroidCoreTest {
         val recoveredSync = freshPhone.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
         assertEquals(1, recoveredSync.downloadedCount)
         assertEquals("notion-secret-pw", freshPhone.uiState.value.items.first().password)
+    }
+
+    @Test
+    fun testDeveloperCredentialsEncryptedRoundTripQuickCopyAndAutofillIsolation() = runBlocking {
+        val dir = newTempDir("kf_android_dev_creds")
+        val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")
+        controller.createIdentity("DevOps", IdentityGlyph.WORK, "dev-master-2026!")
+
+        // 1. Standard Web Login
+        controller.saveLoginItem(
+            itemKind = VaultItemKind.LOGIN,
+            title = "Aliyun Console",
+            domain = "aliyun.com",
+            username = "ops@company.dev",
+            password = "ConsolePass#1"
+        )
+
+        // 2. API AK/SK with console domain set — MUST NEVER appear in accounts("aliyun.com")
+        val ak = controller.saveLoginItem(
+            itemKind = VaultItemKind.API_CREDENTIAL,
+            title = "阿里云生产 OSS",
+            domain = "aliyun.com",
+            username = "LTAI5tAndroidAK001",
+            password = "AndroidSuperSecretSK9988",
+            devMeta = DevCredentialMeta(
+                provider = "Aliyun OSS",
+                endpoint = "cn-hangzhou",
+                envPrefix = "OSS",
+                scope = "oss:PutObject"
+            )
+        )
+
+        // 3. Server / SSH with PEM key (empty domain allowed!)
+        val sshPem = "-----BEGIN OPENSSH PRIVATE KEY-----\nANDROID_TEST_SSH_PEM_SECRET\n-----END OPENSSH PRIVATE KEY-----"
+        val srv = controller.saveLoginItem(
+            itemKind = VaultItemKind.SERVER,
+            title = "生产节点-01",
+            domain = "",
+            username = "deploy",
+            password = "",
+            devMeta = DevCredentialMeta(
+                host = "10.24.0.15",
+                port = "2222",
+                sshPrivateKey = sshPem,
+                jumpHost = "bastion.internal"
+            )
+        )
+
+        // 4. Database
+        val db = controller.saveLoginItem(
+            itemKind = VaultItemKind.DATABASE,
+            title = "订单主库 PG",
+            domain = "",
+            username = "orders_rw",
+            password = "PgAndroidSecret#88",
+            devMeta = DevCredentialMeta(
+                host = "pg-prod.internal",
+                port = "5432",
+                dbEngine = "PostgreSQL",
+                databaseName = "orders_prod",
+                sslMode = "require"
+            )
+        )
+
+        // 5. Secure Note (.env)
+        val note = controller.saveLoginItem(
+            itemKind = VaultItemKind.SECURE_NOTE,
+            title = "支付网关 .env",
+            domain = "",
+            username = "prod-env",
+            password = "",
+            notes = "STRIPE_WEBHOOK_SECRET=whsec_android_secret_123",
+            devMeta = DevCredentialMeta(noteFormat = "env")
+        )
+
+        // Strict Autofill Isolation: ONLY the LOGIN item is returned!
+        val autofill = controller.accounts("aliyun.com")
+        assertEquals(1, autofill.size)
+        assertEquals(VaultItemKind.LOGIN, autofill.first().resolvedItemKind)
+        assertEquals("ops@company.dev", autofill.first().username)
+
+        // Quick-copy developer snippets
+        assertTrue(ak.quickCopySnippet!!.second.contains("export OSS_ACCESS_KEY_ID='LTAI5tAndroidAK001'"))
+        assertTrue(ak.quickCopySnippet!!.second.contains("export OSS_SECRET_ACCESS_KEY='AndroidSuperSecretSK9988'"))
+        assertEquals("ssh -J bastion.internal deploy@10.24.0.15 -p 2222", srv.quickCopySnippet!!.second)
+        assertEquals(
+            "postgresql://orders_rw:PgAndroidSecret#88@pg-prod.internal:5432/orders_prod?sslmode=require",
+            db.quickCopySnippet!!.second
+        )
+        assertEquals("STRIPE_WEBHOOK_SECRET=whsec_android_secret_123", note.quickCopySnippet!!.second)
+
+        // Filtering & Search across devMeta
+        assertEquals(1, controller.platformGroups(kindFilter = VaultItemKind.API_CREDENTIAL).size)
+        assertEquals(1, controller.platformGroups(kindFilter = VaultItemKind.SERVER).size)
+        assertEquals(1, controller.platformGroups(kindFilter = VaultItemKind.DATABASE).size)
+        assertEquals(1, controller.platformGroups(kindFilter = VaultItemKind.SECURE_NOTE).size)
+        assertEquals(1, controller.platformGroups(query = "10.24.0.15").size)
+        assertEquals(1, controller.platformGroups(query = "orders_prod").size)
+
+        // Favorite toggle works for non-login items via groupKey
+        controller.togglePlatformFavorite(ak.groupKey)
+        assertTrue(controller.uiState.value.items.first { it.id == ak.id }.isFavorite)
+
+        // Zero plaintext scan across ALL files on disk
+        val forbidden = listOf(
+            "LTAI5tAndroidAK001", "AndroidSuperSecretSK9988",
+            "ANDROID_TEST_SSH_PEM_SECRET", "PgAndroidSecret#88", "whsec_android_secret_123"
+        )
+        dir.walkTopDown().filter { it.isFile }.forEach { f ->
+            val raw = String(f.readBytes(), Charsets.ISO_8859_1)
+            for (needle in forbidden) {
+                assertFalse("Plaintext '$needle' leaked in ${f.name}!", raw.contains(needle))
+            }
+        }
+
+        // Lock & re-unlock from Rust KFR1 ciphertext on disk
+        controller.lockCurrentSession()
+        assertTrue(controller.uiState.value.items.isEmpty())
+        assertTrue(controller.unlockSelectedIdentity("dev-master-2026!"))
+        assertEquals(5, controller.uiState.value.items.size)
+        val reloadedAk = controller.uiState.value.items.first { it.id == ak.id }
+        assertEquals(VaultItemKind.API_CREDENTIAL, reloadedAk.resolvedItemKind)
+        assertEquals("Aliyun OSS", reloadedAk.resolvedDevMeta.provider)
+        assertEquals("AndroidSuperSecretSK9988", reloadedAk.password)
+
+        val reloadedSrv = controller.uiState.value.items.first { it.id == srv.id }
+        assertEquals(sshPem, reloadedSrv.resolvedDevMeta.sshPrivateKey)
+
+        // Gson backward compatibility: legacy JSON missing itemKind & devMeta decodes safely without NPE
+        val legacyJson = """
+            {"id":"legacy-1","title":"Legacy","domain":"legacy.example.com","username":"old","password":"pw","revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+        """.trimIndent()
+        val decodedLegacy = com.google.gson.Gson().fromJson(legacyJson, LoginItem::class.java).normalized()
+        assertEquals(VaultItemKind.LOGIN, decodedLegacy.resolvedItemKind)
+        assertEquals("", decodedLegacy.resolvedDevMeta.provider)
+        assertEquals("legacy.example.com", decodedLegacy.groupKey)
     }
 }

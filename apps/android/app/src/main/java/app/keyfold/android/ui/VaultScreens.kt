@@ -62,6 +62,7 @@ import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.LoginItem
 import app.keyfold.android.core.PlatformGroup
 import app.keyfold.android.core.VaultController
+import app.keyfold.android.core.VaultItemKind
 import app.keyfold.android.core.VaultSortOrder
 import app.keyfold.android.core.VaultUiState
 
@@ -82,9 +83,10 @@ fun VaultHomeScreen(
     val profile = uiState.activeProfile
     var query by remember { mutableStateOf("") }
     var sortOrder by remember { mutableStateOf(VaultSortOrder.RECENT) }
+    var selectedKind by remember { mutableStateOf<VaultItemKind?>(null) }
 
-    val groups = remember(uiState.items, profile?.defaultAccountIDs, query, sortOrder) {
-        controller.platformGroups(query, sortOrder)
+    val groups = remember(uiState.items, profile?.defaultAccountIDs, query, sortOrder, selectedKind) {
+        controller.platformGroups(query, sortOrder, selectedKind)
     }
     val favorites = remember(uiState.items, profile?.defaultAccountIDs) {
         controller.favoritePlatforms()
@@ -163,12 +165,42 @@ fun VaultHomeScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索平台、精确域名或用户名", fontSize = 14.sp) },
+                placeholder = { Text("搜索网站、AK、服务器 IP、数据库或笔记", fontSize = 14.sp) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = palette.hint) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+
+        // Category Filter Pills (All / Login / API·AK / Server / Database / Note)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val filterOptions: List<Pair<VaultItemKind?, String>> = listOf(null to "全部") +
+                    VaultItemKind.entries.map { it to it.shortTitle }
+                filterOptions.forEach { (kind, label) ->
+                    val active = selectedKind == kind
+                    Surface(
+                        onClick = { selectedKind = kind },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) palette.action else palette.card,
+                        border = BorderStroke(0.75.dp, if (active) palette.action else palette.line)
+                    ) {
+                        Text(
+                            label,
+                            color = if (active) Color.White else palette.ink,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Conflict alert banner when Rust core/sync reports PreserveBranches
@@ -207,7 +239,7 @@ fun VaultHomeScreen(
         }
 
         // Horizontal Favorites Carousel
-        if (query.isBlank() && favorites.isNotEmpty()) {
+        if (query.isBlank() && selectedKind == null && favorites.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -244,7 +276,7 @@ fun VaultHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    "全部平台（${groups.size}）",
+                    "${selectedKind?.title ?: "全部凭据"}（${groups.size}）",
                     color = palette.muted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
@@ -281,20 +313,20 @@ fun VaultHomeScreen(
                     ) {
                         KeyfoldCompactMark(size = 40.dp)
                         Text(
-                            if (query.isBlank()) "当前身份尚无登录凭据" else "未找到匹配的凭据",
+                            if (query.isBlank()) "当前分类尚无加密凭据" else "未找到匹配的凭据",
                             color = palette.ink,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "每条凭据均以独立 AES-256-GCM 密文对象落盘，同一精确域名支持多账号收纳与 8 类自定义字段。",
+                            "支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记，均以独立 AES-256-GCM 密文对象落盘。",
                             color = palette.sub,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
                         )
                         if (query.isBlank()) {
                             Spacer(modifier = Modifier.height(6.dp))
-                            IndigoPrimaryButton(text = "+ 添加第一条登录凭据", onClick = onAddLogin)
+                            IndigoPrimaryButton(text = "+ 添加新凭据", onClick = onAddLogin)
                         }
                     }
                 }
@@ -333,7 +365,7 @@ private fun FavoritePlatformTile(group: PlatformGroup, onClick: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                PlatformLogoBadge(domain = group.domain, title = group.title, size = 40.dp)
+                PlatformLogoBadge(domain = group.domain, title = group.title, size = 40.dp, itemKind = group.itemKind)
                 if (group.isMultiAccount) {
                     Box(
                         modifier = Modifier
@@ -359,7 +391,7 @@ private fun FavoritePlatformTile(group: PlatformGroup, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                if (group.isMultiAccount) "${group.accounts.size} 个账号" else group.primaryAccount.username,
+                if (group.isMultiAccount) "${group.accounts.size} 个账号" else group.primaryAccount.subtitleText,
                 color = palette.muted,
                 fontSize = 11.5.sp,
                 maxLines = 1,
@@ -386,7 +418,7 @@ private fun PlatformGroupRowCard(group: PlatformGroup, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            PlatformLogoBadge(domain = group.domain, title = group.title, size = 44.dp)
+            PlatformLogoBadge(domain = group.domain, title = group.title, size = 44.dp, itemKind = group.itemKind)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -419,13 +451,27 @@ private fun PlatformGroupRowCard(group: PlatformGroup, onClick: () -> Unit) {
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                    } else if (group.itemKind != VaultItemKind.LOGIN) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.tint)
+                                .padding(horizontal = 7.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                group.itemKind.shortTitle,
+                                color = palette.brand,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
                 Text(
-                    if (group.isMultiAccount) {
-                        "默认：${group.primaryAccount.username} · ${group.domain}"
-                    } else {
-                        "${group.primaryAccount.username} · ${group.domain}"
+                    when {
+                        group.isMultiAccount -> "默认：${group.primaryAccount.username} · ${group.domain}"
+                        group.itemKind == VaultItemKind.LOGIN -> "${group.primaryAccount.username} · ${group.domain}"
+                        else -> group.primaryAccount.subtitleText
                     },
                     color = palette.muted,
                     fontSize = 12.5.sp,
@@ -704,7 +750,10 @@ fun AccountDetailScreen(
         onBack()
         return
     }
-    val siblingAccounts = remember(uiState.items, item.domain) { controller.accounts(item.domain) }
+    val kind = item.resolvedItemKind
+    val siblingAccounts = remember(uiState.items, item.domain, kind) {
+        if (kind == VaultItemKind.LOGIN) controller.accounts(item.domain) else listOf(item)
+    }
     var revealPassword by remember(item.id) { mutableStateOf(false) }
     val revealedFields = remember(item.id) { mutableStateMapOf<String, Boolean>() }
     var showSecuritySheet by remember { mutableStateOf(false) }
@@ -729,8 +778,8 @@ fun AccountDetailScreen(
             }
             Row {
                 IconButton(onClick = {
-                    runCatching { controller.togglePlatformFavorite(item.domain) }
-                    onToast(if (item.isFavorite) "已取消收藏" else "已收藏至常用平台")
+                    runCatching { controller.togglePlatformFavorite(item.groupKey) }
+                    onToast(if (item.isFavorite) "已取消收藏" else "已加入收藏")
                 }) {
                     Icon(
                         Icons.Filled.Star,
@@ -749,20 +798,21 @@ fun AccountDetailScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            PlatformLogoBadge(domain = item.domain, title = item.title, size = 60.dp)
+            PlatformLogoBadge(domain = item.domain, title = item.title, size = 60.dp, itemKind = kind)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.title, color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "精确域名匹配 · ${item.domain}",
-                    color = palette.muted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.5.sp
+                    if (kind == VaultItemKind.LOGIN) "精确域名匹配 · ${item.domain}" else "${kind.title} · 已与网页自动填充隔离",
+                    color = if (kind == VaultItemKind.LOGIN) palette.muted else palette.brand,
+                    fontFamily = if (kind == VaultItemKind.LOGIN) FontFamily.Monospace else FontFamily.Default,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (kind == VaultItemKind.LOGIN) FontWeight.Normal else FontWeight.Medium
                 )
             }
         }
 
-        // Multi-account switcher pills
-        if (siblingAccounts.size > 1) {
+        // Multi-account switcher pills (Web Logins only)
+        if (kind == VaultItemKind.LOGIN && siblingAccounts.size > 1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -789,71 +839,97 @@ fun AccountDetailScreen(
             }
         }
 
-        // Core Credentials Card
-        GroupedCard(contentPadding = 0.dp) {
-            // Username
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        SecureClipboardHelper.copySensitive(context, "Keyfold 用户名", item.username)
-                        onToast("已复制用户名")
-                    }
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("用户名", color = palette.muted, fontSize = 12.sp)
-                    Text(item.username, color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
-                }
-                Text("复制", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            HorizontalDivider(color = palette.line, thickness = 0.6.dp)
-
-            // Password
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("密码", color = palette.muted, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(
-                            if (revealPassword) "隐藏" else "显示",
-                            color = palette.brand,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { revealPassword = !revealPassword }
-                        )
-                        Text(
-                            "复制",
-                            color = palette.brand,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                SecureClipboardHelper.copySensitive(context, "Keyfold 密码", item.password)
-                                controller.markAccountUsed(item.id)
-                                onToast("密码已复制到安全剪贴板（45 秒后自动清空）")
+        // Core Credentials Card (tailored labels per itemKind)
+        val showUserRow = kind == VaultItemKind.LOGIN || item.username.isNotBlank()
+        val showSecretRow = kind == VaultItemKind.LOGIN || item.password.isNotBlank()
+        if (showUserRow || showSecretRow) {
+            GroupedCard(contentPadding = 0.dp) {
+                if (showUserRow) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                SecureClipboardHelper.copySensitive(context, "Keyfold ${kind.usernameLabel}", item.username)
+                                onToast("已复制${kind.usernameLabel}")
                             }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(kind.usernameLabel, color = palette.muted, fontSize = 12.sp)
+                            Text(
+                                item.username,
+                                color = palette.ink,
+                                fontFamily = if (kind == VaultItemKind.LOGIN) FontFamily.Default else FontFamily.Monospace,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Text("复制", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                if (showUserRow && showSecretRow) {
+                    HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                }
+
+                if (showSecretRow) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(kind.passwordLabel, color = palette.muted, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text(
+                                    if (revealPassword) "隐藏" else "显示",
+                                    color = palette.brand,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { revealPassword = !revealPassword }
+                                )
+                                Text(
+                                    "复制",
+                                    color = palette.brand,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable {
+                                        SecureClipboardHelper.copySensitive(context, "Keyfold ${kind.passwordLabel}", item.password)
+                                        controller.markAccountUsed(item.id)
+                                        onToast("已复制到安全剪贴板（45 秒后自动清空）")
+                                    }
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (revealPassword) item.password else "••••••••••••••••",
+                            color = palette.ink,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
-                Text(
-                    text = if (revealPassword) item.password else "••••••••••••••••",
-                    color = palette.ink,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
+        }
+
+        // Structured Developer Metadata & One-Click Quick Copy (AK/SSH/DB/Note)
+        if (kind != VaultItemKind.LOGIN) {
+            DevMetadataDetailCard(
+                item = item,
+                onCopy = { label, value ->
+                    SecureClipboardHelper.copySensitive(context, "Keyfold $label", value)
+                    controller.markAccountUsed(item.id)
+                    onToast("已复制$label（45 秒后自动清空）")
+                }
+            )
         }
 
         // Primary live TOTP Hero Card
@@ -896,12 +972,40 @@ fun AccountDetailScreen(
             }
         }
 
-        // Notes
+        // Notes / Encrypted Note Body
         if (item.notes.isNotBlank()) {
             GroupedCard {
-                Text("备注", color = palette.muted, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (kind == VaultItemKind.SECURE_NOTE) "加密内容" else "备注",
+                        color = palette.muted,
+                        fontSize = 12.sp
+                    )
+                    if (kind == VaultItemKind.SECURE_NOTE) {
+                        Text(
+                            "复制正文",
+                            color = palette.brand,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                SecureClipboardHelper.copySensitive(context, "Keyfold 加密内容", item.notes)
+                                onToast("已复制加密正文（45 秒后清空）")
+                            }
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(item.notes, color = palette.ink, fontSize = 14.5.sp, lineHeight = 21.sp)
+                Text(
+                    item.notes,
+                    color = palette.ink,
+                    fontFamily = if (kind == VaultItemKind.SECURE_NOTE) FontFamily.Monospace else FontFamily.Default,
+                    fontSize = if (kind == VaultItemKind.SECURE_NOTE) 13.5.sp else 14.5.sp,
+                    lineHeight = 21.sp
+                )
             }
         }
 
@@ -1024,5 +1128,187 @@ private fun CustomFieldDetailRow(
             fontFamily = if (field.type == ExtraFieldType.PASSWORD) FontFamily.Monospace else FontFamily.Default,
             fontSize = 14.5.sp
         )
+    }
+}
+
+@Composable
+private fun DevMetadataDetailCard(
+    item: LoginItem,
+    onCopy: (String, String) -> Unit
+) {
+    val palette = LocalIndigo.current
+    val kind = item.resolvedItemKind
+    val m = item.resolvedDevMeta
+    var revealSshKey by remember(item.id) { mutableStateOf(false) }
+
+    val snippet = item.quickCopySnippet
+    val maskedHint = when (kind) {
+        VaultItemKind.API_CREDENTIAL -> {
+            val p = m.envPrefix.trim().uppercase().ifEmpty { "API" }
+            if (item.username.isBlank()) "export ${p}_API_KEY='••••••'" else "export ${p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY"
+        }
+        VaultItemKind.SERVER -> {
+            val u = item.username.ifBlank { "root" }
+            val pArg = if (m.port.isNotBlank() && m.port != "22") " -p ${m.port}" else ""
+            "ssh $u@${m.host}$pArg"
+        }
+        VaultItemKind.DATABASE -> {
+            val eng = m.dbEngine.ifBlank { "postgresql" }.lowercase()
+            "$eng://${item.username}:••••••@${m.host}/${m.databaseName}"
+        }
+        VaultItemKind.SECURE_NOTE -> "加密正文（点击安全复制到 45 秒临时剪贴板）"
+        VaultItemKind.LOGIN -> ""
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (snippet != null) {
+            Surface(
+                onClick = { onCopy(snippet.first, snippet.second) },
+                shape = RoundedCornerShape(20.dp),
+                color = palette.tint,
+                border = BorderStroke(1.dp, palette.brand.copy(alpha = 0.25f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(snippet.first, color = palette.brand, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            maskedHint,
+                            color = palette.sub,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("一键复制", color = palette.brand, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        val rows = buildList<Triple<String, String, Boolean>> {
+            fun add(label: String, value: String, mono: Boolean = false) {
+                val clean = value.trim()
+                if (clean.isNotEmpty()) add(Triple(label, clean, mono))
+            }
+            when (kind) {
+                VaultItemKind.API_CREDENTIAL -> {
+                    add("云厂商 / 服务商", m.provider)
+                    add("Region / Endpoint", m.endpoint, true)
+                    add("环境变量前缀", m.envPrefix.uppercase(), true)
+                    add("权限范围 (Scope)", m.scope)
+                    add("轮换 / 有效期", m.expiresAt, true)
+                    add("关联控制台域名", item.domain, true)
+                }
+                VaultItemKind.SERVER -> {
+                    add("主机地址 (Host / IP)", m.host, true)
+                    add("端口 (Port)", m.port.ifBlank { "22" }, true)
+                    add("跳板机 (JumpHost)", m.jumpHost, true)
+                    add("SSH 公钥", m.sshPublicKey, true)
+                }
+                VaultItemKind.DATABASE -> {
+                    add("数据库引擎", m.dbEngine)
+                    add("主机地址", m.host, true)
+                    add("端口", m.port, true)
+                    add("数据库名", m.databaseName, true)
+                    add("SSL 模式", m.sslMode, true)
+                }
+                VaultItemKind.SECURE_NOTE -> {
+                    add("内容格式", m.noteFormat.ifBlank { "TEXT" }.uppercase(), true)
+                    add("关联域名 / 标识", item.domain, true)
+                }
+                VaultItemKind.LOGIN -> Unit
+            }
+        }
+
+        val hasSshKey = kind == VaultItemKind.SERVER && m.sshPrivateKey.isNotBlank()
+        if (rows.isNotEmpty() || hasSshKey) {
+            GroupedCard(contentPadding = 0.dp) {
+                rows.forEachIndexed { idx, (label, value, mono) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onCopy(label, value) }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(label, color = palette.muted, fontSize = 12.sp)
+                            Text(
+                                value,
+                                color = palette.ink,
+                                fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Text("复制", color = palette.brand, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (idx < rows.lastIndex || hasSshKey) {
+                        HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                    }
+                }
+
+                if (hasSshKey) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("SSH 私钥 (PEM)", color = palette.muted, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text(
+                                    if (revealSshKey) "隐藏" else "显示",
+                                    color = palette.brand,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { revealSshKey = !revealSshKey }
+                                )
+                                Text(
+                                    "复制私钥",
+                                    color = palette.brand,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { onCopy("SSH 私钥", m.sshPrivateKey) }
+                                )
+                            }
+                        }
+                        if (revealSshKey) {
+                            Surface(shape = RoundedCornerShape(12.dp), color = palette.bg) {
+                                Text(
+                                    m.sshPrivateKey,
+                                    color = palette.ink,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                "••••••••••••••（已加密隐藏）",
+                                color = palette.ink,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

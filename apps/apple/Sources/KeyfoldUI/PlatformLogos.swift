@@ -1,34 +1,45 @@
+import KeyfoldCore
 import SwiftUI
 
-/// Local offline platform emblems preserving original brand colors (`docs/design/ios/art.js`).
+/// Local offline platform & developer item emblems preserving original brand colors (`docs/design/ios/art.js`).
 /// Never fetches remote favicons over the network.
 public struct PlatformLogoView: View {
     public let domain: String
     public let title: String
     public let size: CGFloat
+    public let itemKind: VaultItemKind
 
-    public init(domain: String, title: String, size: CGFloat = 44) {
+    public init(domain: String, title: String, size: CGFloat = 44, itemKind: VaultItemKind = .login) {
         self.domain = domain.lowercased()
         self.title = title
         self.size = size
+        self.itemKind = itemKind
     }
 
     private enum BrandKind {
         case github, google, apple, figma, dropbox, notion, cloudflare, microsoft, server, work, generic
+        case devApi, devServer, devDatabase, devNote
     }
 
     private var kind: BrandKind {
-        if domain.contains("github.com") { return .github }
-        if domain.contains("google.com") { return .google }
-        if domain.contains("apple.com") { return .apple }
-        if domain.contains("figma.com") { return .figma }
-        if domain.contains("dropbox.com") { return .dropbox }
-        if domain.contains("notion.so") { return .notion }
-        if domain.contains("cloudflare.com") { return .cloudflare }
-        if domain.contains("microsoft") || domain.contains("live.com") { return .microsoft }
-        if domain.contains("nas.") || domain.hasSuffix(".arpa") || domain.contains("synology") { return .server }
-        if domain.contains("corp.") || domain.contains("sso.") { return .work }
-        return .generic
+        switch itemKind {
+        case .apiCredential: return .devApi
+        case .server: return .devServer
+        case .database: return .devDatabase
+        case .secureNote: return .devNote
+        case .login:
+            if domain.contains("github.com") { return .github }
+            if domain.contains("google.com") { return .google }
+            if domain.contains("apple.com") { return .apple }
+            if domain.contains("figma.com") { return .figma }
+            if domain.contains("dropbox.com") { return .dropbox }
+            if domain.contains("notion.so") { return .notion }
+            if domain.contains("cloudflare.com") { return .cloudflare }
+            if domain.contains("microsoft") || domain.contains("live.com") { return .microsoft }
+            if domain.contains("nas.") || domain.hasSuffix(".arpa") || domain.contains("synology") { return .server }
+            if domain.contains("corp.") || domain.contains("sso.") { return .work }
+            return .generic
+        }
     }
 
     private var cornerRadius: CGFloat {
@@ -53,7 +64,7 @@ public struct PlatformLogoView: View {
 
     private var isBrandCard: Bool {
         switch kind {
-        case .generic, .server, .work: return false
+        case .generic, .server, .work, .devApi, .devServer, .devDatabase, .devNote: return false
         default: return true
         }
     }
@@ -191,6 +202,26 @@ public struct PlatformLogoView: View {
         case .generic:
             Image(systemName: "globe")
                 .font(.system(size: size * 0.45, weight: .medium))
+                .foregroundStyle(Indigo21.brand)
+
+        case .devApi:
+            Image(systemName: "key.horizontal.fill")
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(Indigo21.brand)
+
+        case .devServer:
+            Image(systemName: "terminal.fill")
+                .font(.system(size: size * 0.40, weight: .semibold))
+                .foregroundStyle(Indigo21.ok)
+
+        case .devDatabase:
+            Image(systemName: "cylinder.split.1x2.fill")
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(Indigo21.pending)
+
+        case .devNote:
+            Image(systemName: "doc.text.fill")
+                .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(Indigo21.brand)
         }
     }

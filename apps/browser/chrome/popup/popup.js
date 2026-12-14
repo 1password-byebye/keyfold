@@ -6,10 +6,151 @@ const $ = (id) => document.getElementById(id);
 
 let appState = null;
 let currentTab = 'Site';
+let vaultKindFilter = 'all';
+let editorKind = 'login';
 let genMode = 'random';
 let editingItemId = null;
 let detailItem = null;
 let totpTimer = null;
+
+const KIND_INFO = {
+  login: {
+    title: '网站登录',
+    short: '登录',
+    titleLabel: '平台名称',
+    titlePlaceholder: '如 GitHub',
+    domainLabel: '精确匹配域名',
+    userLabel: '用户名 / 邮箱',
+    passwordLabel: '密码'
+  },
+  apiCredential: {
+    title: 'API 密钥 / AK-SK',
+    short: 'API·AK',
+    titleLabel: '密钥名称',
+    titlePlaceholder: '如 阿里云生产 OSS',
+    domainLabel: '关联控制台域名（可选，不参与自动填充）',
+    userLabel: 'Access Key ID (AK)',
+    passwordLabel: 'Secret Key (SK) / Token'
+  },
+  server: {
+    title: '服务器 / SSH',
+    short: '服务器',
+    titleLabel: '服务器名称',
+    titlePlaceholder: '如 生产核心节点-01',
+    domainLabel: '关联域名（可选）',
+    userLabel: 'SSH 用户名',
+    passwordLabel: '登录密码 / 私钥口令'
+  },
+  database: {
+    title: '数据库',
+    short: '数据库',
+    titleLabel: '数据库名称',
+    titlePlaceholder: '如 订单主库 PG',
+    domainLabel: '关联域名（可选）',
+    userLabel: '数据库用户名',
+    passwordLabel: '数据库密码'
+  },
+  secureNote: {
+    title: '安全笔记 / 密钥',
+    short: '笔记',
+    titleLabel: '笔记标题',
+    titlePlaceholder: '如 支付网关 .env',
+    domainLabel: '关联域名（可选）',
+    userLabel: '标识 / 标签（可选）',
+    passwordLabel: '关联口令（可选）'
+  }
+};
+
+function kindMeta(kind) {
+  return KIND_INFO[kind] || KIND_INFO.login;
+}
+
+function buildQuickCopySnippet(creds) {
+  const kind = creds.itemKind || 'login';
+  const m = creds.devMeta || {};
+  if (kind === 'apiCredential') {
+    const p = (m.envPrefix || 'API').trim().toUpperCase() || 'API';
+    if (creds.username) {
+      const lines = [
+        `export ${p}_ACCESS_KEY_ID='${creds.username}'`,
+        `export ${p}_SECRET_ACCESS_KEY='${creds.password || ''}'`
+      ];
+      if (m.endpoint) lines.push(`export ${p}_REGION='${m.endpoint.trim()}'`);
+      return {
+        label: '一键复制 export 环境变量',
+        hint: `export ${p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY`,
+        value: lines.join('\n')
+      };
+    }
+    if (creds.password) {
+      return {
+        label: '一键复制 export API_KEY',
+        hint: `export ${p}_API_KEY='••••••'`,
+        value: `export ${p}_API_KEY='${creds.password}'`
+      };
+    }
+    return null;
+  }
+  if (kind === 'server') {
+    const host = (m.host || '').trim();
+    if (!host) return null;
+    const user = (creds.username || 'root').trim() || 'root';
+    const port = (m.port || '').trim();
+    const portArg = port && port !== '22' ? ` -p ${port}` : '';
+    const jumpArg = m.jumpHost ? ` -J ${m.jumpHost.trim()}` : '';
+    const cmd = `ssh${jumpArg} ${user}@${host}${portArg}`;
+    return { label: '一键复制 SSH 连接命令', hint: cmd, value: cmd };
+  }
+  if (kind === 'database') {
+    const host = (m.host || '').trim();
+    if (!host) return null;
+    const eng = (m.dbEngine || 'PostgreSQL').toLowerCase();
+    const port = (m.port || '').trim();
+    const db = (m.databaseName || '').trim();
+    const u = creds.username || '';
+    const pw = creds.password || '';
+    if (eng.includes('redis')) {
+      const p = port || '6379';
+      const auth = pw ? `:${pw}@` : '';
+      return {
+        label: '一键复制 Redis DSN',
+        hint: `redis://${pw ? ':••••@' : ''}${host}:${p}/${db || '0'}`,
+        value: `redis://${auth}${host}:${p}/${db || '0'}`
+      };
+    }
+    if (eng.includes('mongo')) {
+      const p = port || '27017';
+      return {
+        label: '一键复制 MongoDB URI',
+        hint: `mongodb://${u}:••••@${host}:${p}/${db}`,
+        value: `mongodb://${u}:${pw}@${host}:${p}/${db}`
+      };
+    }
+    if (eng.includes('mysql')) {
+      const p = port || '3306';
+      return {
+        label: '一键复制 MySQL DSN',
+        hint: `mysql://${u}:••••@${host}:${p}/${db}`,
+        value: `mysql://${u}:${pw}@${host}:${p}/${db}`
+      };
+    }
+    const p = port || '5432';
+    const ssl = m.sslMode ? `?sslmode=${m.sslMode.trim()}` : '';
+    return {
+      label: '一键复制 PostgreSQL DSN',
+      hint: `postgresql://${u}:••••@${host}:${p}/${db}${ssl}`,
+      value: `postgresql://${u}:${pw}@${host}:${p}/${db}${ssl}`
+    };
+  }
+  if (kind === 'secureNote' && creds.notes) {
+    return {
+      label: '一键复制加密笔记正文',
+      hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${creds.notes.length} 字符`,
+      value: creds.notes
+    };
+  }
+  return null;
+}
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -188,26 +329,38 @@ function renderSiteTab() {
 async function loadVaultItems() {
   const query = $('vaultSearch').value || '';
   try {
-    const res = await sendBg({ type: 'POPUP_LIST_ITEMS', query });
+    const res = await sendBg({
+      type: 'POPUP_LIST_ITEMS',
+      query,
+      itemKind: vaultKindFilter === 'all' ? '' : vaultKindFilter
+    });
     const items = res.items || [];
     const listEl = $('vaultItemsList');
     if (items.length === 0) {
-      listEl.innerHTML = '<div class="card"><p class="muted-sm" style="margin:0">没有找到匹配的加密凭据。</p></div>';
+      listEl.innerHTML = '<div class="card"><p class="muted-sm" style="margin:0">当前分类没有匹配的加密凭据。</p></div>';
       return;
     }
     listEl.innerHTML = items
-      .map(
-        (it) => `
+      .map((it) => {
+        const kind = it.itemKind || 'login';
+        const km = kindMeta(kind);
+        const sub = kind === 'login'
+          ? `${it.username || ''}${it.domain ? ` · ${it.domain}` : ''}`
+          : (it.subtitle || it.username || km.title);
+        const badge = kind !== 'login'
+          ? `<span class="pill dev">${esc(km.short)}</span>`
+          : (it.hasTotp ? '<span class="pill ok">TOTP</span>' : '<span class="pill">查看 ›</span>');
+        return `
         <div class="item-card">
           <div class="item-top" data-open-id="${esc(it.id)}">
             <div>
               <div class="item-title">${esc(it.title)}</div>
-              <div class="item-sub">${esc(it.username)} · ${esc(it.domain)}</div>
+              <div class="item-sub">${esc(sub)}</div>
             </div>
-            ${it.hasTotp ? '<span class="pill ok">TOTP</span>' : '<span class="pill">查看 ›</span>'}
+            ${badge}
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join('');
     listEl.querySelectorAll('[data-open-id]').forEach((el) => {
       el.addEventListener('click', () => openDetail(el.getAttribute('data-open-id')));
@@ -221,34 +374,142 @@ async function openDetail(itemId) {
   clearInterval(totpTimer);
   try {
     const creds = await sendBg({ type: 'POPUP_GET_CREDENTIALS', itemId });
+    const kind = creds.itemKind || 'login';
+    const km = kindMeta(kind);
+    const m = creds.devMeta || {};
     detailItem = creds;
     editingItemId = creds.id;
-    $('sheetTitle').textContent = creds.title || creds.domain;
+    $('sheetTitle').textContent = creds.title || creds.domain || km.title;
     $('btnEditMode').classList.remove('hidden');
     $('editorForm').classList.add('hidden');
     $('detailContent').classList.remove('hidden');
     $('editorSheet').classList.remove('hidden');
 
     let revealed = false;
+    let revealedSshKey = false;
+    const snippet = buildQuickCopySnippet(creds);
+
+    const buildMetaRows = () => {
+      const rows = [];
+      const add = (label, val, mono = false) => {
+        const clean = String(val || '').trim();
+        if (clean) rows.push({ label, val: clean, mono });
+      };
+      if (kind === 'apiCredential') {
+        add('云厂商 / 服务商', m.provider);
+        add('Region / Endpoint', m.endpoint, true);
+        add('环境变量前缀', (m.envPrefix || '').toUpperCase(), true);
+        add('权限范围 (Scope)', m.scope);
+        add('轮换 / 有效期', m.expiresAt, true);
+        add('关联控制台域名', creds.domain, true);
+      } else if (kind === 'server') {
+        add('主机 / IP', m.host, true);
+        add('端口', m.port || '22', true);
+        add('跳板机', m.jumpHost, true);
+        add('SSH 公钥', m.sshPublicKey, true);
+      } else if (kind === 'database') {
+        add('数据库引擎', m.dbEngine);
+        add('主机地址', m.host, true);
+        add('端口', m.port, true);
+        add('数据库名', m.databaseName, true);
+        add('SSL 模式', m.sslMode, true);
+      } else if (kind === 'secureNote') {
+        add('内容格式', (m.noteFormat || 'text').toUpperCase(), true);
+        add('关联域名', creds.domain, true);
+      }
+      return rows;
+    };
+
     const renderDetailBody = () => {
+      const showUser = kind === 'login' || Boolean(creds.username);
+      const showPw = kind === 'login' || Boolean(creds.password);
+      const metaRows = buildMetaRows();
+      const hasSshPem = kind === 'server' && Boolean(m.sshPrivateKey && m.sshPrivateKey.trim());
+
       $('detailContent').innerHTML = `
-        <div class="card">
-          <div class="field-label">精确域名</div>
-          <div style="font-family:ui-monospace,monospace;font-size:13px;margin-bottom:10px">${esc(creds.domain)}</div>
-          <div class="field-label">用户名</div>
-          <div class="row-between" style="margin-bottom:10px">
-            <span style="word-break:break-all">${esc(creds.username)}</span>
-            <button id="dtCopyUser" class="btn secondary" style="width:68px;flex:none;padding:6px">复制</button>
-          </div>
-          <div class="field-label">密码</div>
-          <div class="row-between">
-            <span style="font-family:ui-monospace,monospace;word-break:break-all">${revealed ? esc(creds.password) : '••••••••••••••••'}</span>
-            <div class="row-gap">
-              <button id="dtTogglePw" class="btn secondary" style="width:54px;padding:6px">${revealed ? '隐藏' : '显示'}</button>
-              <button id="dtCopyPw" class="btn primary" style="width:58px;padding:6px">复制</button>
-            </div>
-          </div>
-        </div>
+        ${kind !== 'login' ? `<div class="iso-note">🛡️ <strong>${esc(km.title)}</strong> · 仅加密保管，已与浏览器网页自动填充严格隔离</div>` : ''}
+        ${
+          snippet
+            ? `<button id="dtQuickCopy" class="quick-copy-card" type="button">
+                <div>
+                  <div class="quick-copy-title">${esc(snippet.label)}</div>
+                  <div class="quick-copy-hint">${esc(snippet.hint)}</div>
+                </div>
+                <span class="pill">复制</span>
+              </button>`
+            : ''
+        }
+        ${
+          showUser || showPw || kind === 'login'
+            ? `<div class="card">
+                ${
+                  kind === 'login'
+                    ? `<div class="field-label">精确域名</div>
+                       <div style="font-family:ui-monospace,monospace;font-size:13px;margin-bottom:10px">${esc(creds.domain)}</div>`
+                    : ''
+                }
+                ${
+                  showUser
+                    ? `<div class="field-label">${esc(km.userLabel)}</div>
+                       <div class="row-between" style="margin-bottom:${showPw ? '10px' : '0'}">
+                         <span style="word-break:break-all;${kind !== 'login' ? 'font-family:ui-monospace,monospace;font-size:12.5px' : ''}">${esc(creds.username)}</span>
+                         <button id="dtCopyUser" class="btn secondary" style="width:62px;flex:none;padding:6px">复制</button>
+                       </div>`
+                    : ''
+                }
+                ${
+                  showPw
+                    ? `<div class="field-label">${esc(km.passwordLabel)}</div>
+                       <div class="row-between">
+                         <span style="font-family:ui-monospace,monospace;word-break:break-all">${revealed ? esc(creds.password) : '••••••••••••••••'}</span>
+                         <div class="row-gap">
+                           <button id="dtTogglePw" class="btn secondary" style="width:52px;padding:6px">${revealed ? '隐藏' : '显示'}</button>
+                           <button id="dtCopyPw" class="btn primary" style="width:56px;padding:6px">复制</button>
+                         </div>
+                       </div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+        ${
+          metaRows.length > 0 || hasSshPem
+            ? `<div class="card">
+                <div class="spec-list">
+                  ${metaRows
+                    .map(
+                      (r, idx) => `
+                    <div class="spec-row" style="align-items:center">
+                      <div style="min-width:0;flex:1">
+                        <div class="field-label" style="margin-bottom:2px">${esc(r.label)}</div>
+                        <div style="word-break:break-all;${r.mono ? 'font-family:ui-monospace,monospace;font-size:12px' : ''}">${esc(r.val)}</div>
+                      </div>
+                      <button class="btn secondary" data-copy-meta-idx="${idx}" style="width:54px;flex:none;padding:5px">复制</button>
+                    </div>`
+                    )
+                    .join('')}
+                  ${
+                    hasSshPem
+                      ? `<div class="spec-row" style="flex-direction:column;align-items:stretch;gap:6px">
+                          <div class="row-between">
+                            <span class="field-label" style="margin:0">SSH 私钥 (PEM)</span>
+                            <div class="row-gap">
+                              <button id="dtToggleSsh" class="btn secondary" style="width:52px;padding:5px">${revealedSshKey ? '隐藏' : '显示'}</button>
+                              <button id="dtCopySsh" class="btn primary" style="width:74px;padding:5px">复制私钥</button>
+                            </div>
+                          </div>
+                          ${
+                            revealedSshKey
+                              ? `<div class="code-box" style="white-space:pre-wrap;max-height:130px;overflow-y:auto">${esc(m.sshPrivateKey)}</div>`
+                              : '<div style="font-family:ui-monospace,monospace;color:var(--sub)">••••••••••••（已加密隐藏）</div>'
+                          }
+                        </div>`
+                      : ''
+                  }
+                </div>
+              </div>`
+            : ''
+        }
         ${
           creds.hasTotp
             ? `<div class="card">
@@ -265,15 +526,39 @@ async function openDetail(itemId) {
               </div>`
             : ''
         }
-        ${creds.notes ? `<div class="card"><div class="field-label">备注</div><div>${esc(creds.notes)}</div></div>` : ''}
+        ${
+          creds.notes
+            ? `<div class="card">
+                <div class="row-between" style="margin-bottom:6px">
+                  <div class="field-label" style="margin:0">${kind === 'secureNote' ? '加密正文' : '备注'}</div>
+                  ${kind === 'secureNote' ? '<button id="dtCopyNote" class="btn secondary" style="width:68px;padding:5px">复制正文</button>' : ''}
+                </div>
+                <div style="white-space:pre-wrap;word-break:break-all;${kind === 'secureNote' ? 'font-family:ui-monospace,monospace;font-size:12px' : ''}">${esc(creds.notes)}</div>
+              </div>`
+            : ''
+        }
       `;
-      $('dtCopyUser')?.addEventListener('click', () => copySecret(creds.username, '用户名'));
-      $('dtCopyPw')?.addEventListener('click', () => copySecret(creds.password, '密码'));
+
+      $('dtQuickCopy')?.addEventListener('click', () => copySecret(snippet.value, snippet.label));
+      $('dtCopyUser')?.addEventListener('click', () => copySecret(creds.username, km.userLabel));
+      $('dtCopyPw')?.addEventListener('click', () => copySecret(creds.password, km.passwordLabel));
       $('dtTogglePw')?.addEventListener('click', () => {
         revealed = !revealed;
         renderDetailBody();
       });
+      $('dtToggleSsh')?.addEventListener('click', () => {
+        revealedSshKey = !revealedSshKey;
+        renderDetailBody();
+      });
+      $('dtCopySsh')?.addEventListener('click', () => copySecret(m.sshPrivateKey, 'SSH 私钥'));
+      $('dtCopyNote')?.addEventListener('click', () => copySecret(creds.notes, '加密正文'));
       $('dtCopyTotp')?.addEventListener('click', () => copySecret(creds.totpCode || '', '动态验证码'));
+      $('detailContent').querySelectorAll('[data-copy-meta-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const row = metaRows[Number(btn.getAttribute('data-copy-meta-idx'))];
+          if (row) copySecret(row.val, row.label);
+        });
+      });
     };
 
     renderDetailBody();
@@ -297,21 +582,75 @@ async function openDetail(itemId) {
   }
 }
 
+function applyEditorKind(kind) {
+  editorKind = KIND_INFO[kind] ? kind : 'login';
+  const km = kindMeta(editorKind);
+  document.querySelectorAll('#edKindChips .chip').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.edKind === editorKind);
+  });
+
+  $('sheetTitle').textContent = editingItemId ? `编辑${km.short}` : `新增${km.short}`;
+  $('edTitleLabel').textContent = km.titleLabel;
+  $('edTitle').placeholder = km.titlePlaceholder;
+  $('edDomainLabel').textContent = km.domainLabel;
+  $('edUserLabel').textContent = km.userLabel;
+  $('edPasswordLabel').textContent = km.passwordLabel;
+
+  $('edDomainGroup').classList.toggle('hidden', editorKind === 'server' || editorKind === 'database');
+  $('edPasswordGroup').classList.toggle('hidden', editorKind === 'secureNote');
+  $('edTotpGroup').classList.toggle('hidden', editorKind === 'secureNote');
+
+  $('edMetaApi').classList.toggle('hidden', editorKind !== 'apiCredential');
+  $('edMetaServer').classList.toggle('hidden', editorKind !== 'server');
+  $('edMetaDatabase').classList.toggle('hidden', editorKind !== 'database');
+  $('edMetaNote').classList.toggle('hidden', editorKind !== 'secureNote');
+
+  $('edNotesLabel').textContent = editorKind === 'secureNote' ? '加密正文（.env / PEM / 配置）' : '备注（可选）';
+  $('edNotes').rows = editorKind === 'secureNote' ? 5 : 2;
+  $('edNotes').classList.toggle('textarea-mono', editorKind === 'secureNote');
+}
+
 function openEditor(prefill = {}) {
   clearInterval(totpTimer);
   editingItemId = prefill.id || null;
-  $('sheetTitle').textContent = editingItemId ? '编辑账号' : '新增账号';
+  const initialKind = prefill.itemKind || (vaultKindFilter !== 'all' && !prefill.domain ? vaultKindFilter : 'login');
+  const m = prefill.devMeta || {};
+
   $('btnEditMode').classList.add('hidden');
   $('detailContent').classList.add('hidden');
   $('editorForm').classList.remove('hidden');
   $('editorSheet').classList.remove('hidden');
+  $('edKindSection').classList.toggle('hidden', Boolean(editingItemId || prefill.lockKind));
+
   $('edTitle').value = prefill.title || '';
-  $('edDomain').value = prefill.domain || (appState?.activeSite?.ok ? appState.activeSite.domain : '');
+  $('edDomain').value = prefill.domain ?? (initialKind === 'login' && appState?.activeSite?.ok ? appState.activeSite.domain : '');
   $('edUsername').value = prefill.username || '';
   $('edPassword').value = prefill.password || '';
   $('edTotp').value = '';
   $('edNotes').value = prefill.notes || '';
+
+  $('edProvider').value = m.provider || '';
+  $('edEndpoint').value = m.endpoint || '';
+  $('edEnvPrefix').value = m.envPrefix || '';
+  $('edExpiresAt').value = m.expiresAt || '';
+  $('edScope').value = m.scope || '';
+
+  $('edSrvHost').value = m.host || '';
+  $('edSrvPort').value = m.port || '';
+  $('edJumpHost').value = m.jumpHost || '';
+  $('edSshPrivateKey').value = m.sshPrivateKey || '';
+  $('edSshPublicKey').value = m.sshPublicKey || '';
+
+  $('edDbEngine').value = m.dbEngine || 'PostgreSQL';
+  $('edDbHost').value = m.host || '';
+  $('edDbPort').value = m.port || '';
+  $('edDbName').value = m.databaseName || '';
+  $('edSslMode').value = m.sslMode || '';
+
+  $('edNoteFormat').value = m.noteFormat || 'env';
   $('edErr').textContent = '';
+
+  applyEditorKind(initialKind);
 }
 
 function closeSheet() {
@@ -445,6 +784,8 @@ $('btnLockNow').addEventListener('click', doLock);
 $('btnAddTop').addEventListener('click', () => openEditor());
 $('btnNewForSite').addEventListener('click', () =>
   openEditor({
+    itemKind: 'login',
+    lockKind: true,
     domain: appState?.activeSite?.domain || '',
     title: appState?.activeSite?.domain || ''
   })
@@ -454,6 +795,34 @@ $('btnEditMode').addEventListener('click', () => {
   if (detailItem) openEditor(detailItem);
 });
 
+document.querySelectorAll('#kindFilterBar .chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    vaultKindFilter = btn.dataset.kind || 'all';
+    document.querySelectorAll('#kindFilterBar .chip').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+    loadVaultItems();
+  });
+});
+
+document.querySelectorAll('#edKindChips .chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const nextKind = btn.dataset.edKind || 'login';
+    if (nextKind !== 'login' && !editingItemId) {
+      $('edDomain').value = '';
+    }
+    applyEditorKind(nextKind);
+  });
+});
+
+$('edDbEngine').addEventListener('change', () => {
+  const cur = $('edDbPort').value.trim();
+  if (!cur || ['5432', '3306', '6379', '27017'].includes(cur)) {
+    const defaults = { PostgreSQL: '5432', MySQL: '3306', Redis: '6379', MongoDB: '27017' };
+    $('edDbPort').value = defaults[$('edDbEngine').value] || '5432';
+  }
+});
+
 $('btnEdGen').addEventListener('click', async () => {
   const res = await sendBg({ type: 'POPUP_GENERATE_PASSWORD', mode: 'random', length: 22, includeSymbols: true });
   $('edPassword').value = res.password;
@@ -461,16 +830,41 @@ $('btnEdGen').addEventListener('click', async () => {
 
 $('btnEdSave').addEventListener('click', async () => {
   $('edErr').textContent = '';
+  const devMeta = {};
+  if (editorKind === 'apiCredential') {
+    devMeta.provider = $('edProvider').value.trim();
+    devMeta.endpoint = $('edEndpoint').value.trim();
+    devMeta.envPrefix = $('edEnvPrefix').value.trim().toUpperCase();
+    devMeta.expiresAt = $('edExpiresAt').value.trim();
+    devMeta.scope = $('edScope').value.trim();
+  } else if (editorKind === 'server') {
+    devMeta.host = $('edSrvHost').value.trim();
+    devMeta.port = $('edSrvPort').value.trim();
+    devMeta.jumpHost = $('edJumpHost').value.trim();
+    devMeta.sshPrivateKey = $('edSshPrivateKey').value.trim();
+    devMeta.sshPublicKey = $('edSshPublicKey').value.trim();
+  } else if (editorKind === 'database') {
+    devMeta.dbEngine = $('edDbEngine').value;
+    devMeta.host = $('edDbHost').value.trim();
+    devMeta.port = $('edDbPort').value.trim();
+    devMeta.databaseName = $('edDbName').value.trim();
+    devMeta.sslMode = $('edSslMode').value.trim();
+  } else if (editorKind === 'secureNote') {
+    devMeta.noteFormat = $('edNoteFormat').value;
+  }
+
   try {
     await sendBg({
       type: 'POPUP_SAVE_ITEM',
       existingId: editingItemId || undefined,
+      itemKind: editorKind,
       title: $('edTitle').value.trim(),
-      domain: $('edDomain').value.trim(),
+      domain: editorKind === 'server' || editorKind === 'database' ? '' : $('edDomain').value.trim(),
       username: $('edUsername').value.trim(),
-      password: $('edPassword').value,
-      totpSecret: $('edTotp').value.trim(),
-      notes: $('edNotes').value.trim()
+      password: editorKind === 'secureNote' ? '' : $('edPassword').value,
+      totpSecret: editorKind === 'secureNote' ? '' : $('edTotp').value.trim(),
+      notes: $('edNotes').value.trim(),
+      devMeta
     });
     closeSheet();
     showToast('✓ 已加密保存至保险库');

@@ -641,3 +641,168 @@ import Testing
     #expect(deviceC.items[0].password == "CF_V2!")
     let _ = v2
 }
+
+@MainActor
+@Test func developerCredentialsEncryptedRoundTripQuickCopyAndAutofillIsolation() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("KeyfoldDevCreds-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let storage = try EncryptedVaultStorage(rootDirectory: tempDir)
+    let controller = VaultController(keychain: InMemoryKeychainStore(), storage: storage)
+    let receipt = try await controller.createIdentity(
+        displayName: "DevOps",
+        glyph: .work,
+        masterPassword: "dev-vault-strong-password-2026!",
+        requireBiometry: false
+    )
+
+    // 1. Standard Web Login (eligible for exact-domain autofill)
+    _ = try controller.saveLoginItem(
+        itemKind: .login,
+        title: "Aliyun Console",
+        domain: "aliyun.com",
+        username: "admin@company.dev",
+        password: "ConsolePassword#1"
+    )
+
+    // 2. API Credential (AK/SK) with console domain set — MUST NEVER appear in accounts(forDomain:)
+    let akItem = try controller.saveLoginItem(
+        itemKind: .apiCredential,
+        title: "阿里云生产 OSS",
+        domain: "aliyun.com",
+        username: "LTAI5tKeyfoldProdAK001",
+        password: "SuperSecretSKValue99887766",
+        devMeta: DevCredentialMeta(
+            provider: "Aliyun OSS",
+            endpoint: "cn-hangzhou",
+            envPrefix: "OSS",
+            expiresAt: "2027-01-01",
+            scope: "oss:PutObject,oss:GetObject"
+        )
+    )
+
+    // 3. Server / SSH with PEM private key (domain intentionally empty!)
+    let sshPem = "-----BEGIN OPENSSH PRIVATE KEY-----\nKEYFOLD_TEST_SSH_PEM_BODY_SECRET\n-----END OPENSSH PRIVATE KEY-----"
+    let serverItem = try controller.saveLoginItem(
+        itemKind: .server,
+        title: "生产核心节点-01",
+        domain: "",
+        username: "deploy",
+        password: "",
+        devMeta: DevCredentialMeta(
+            host: "10.24.0.15",
+            port: "2222",
+            sshPrivateKey: sshPem,
+            jumpHost: "bastion.internal"
+        )
+    )
+
+    // 4. Database credential
+    let dbItem = try controller.saveLoginItem(
+        itemKind: .database,
+        title: "订单主库 PG",
+        domain: "",
+        username: "orders_rw",
+        password: "PgStrongSecret#88",
+        devMeta: DevCredentialMeta(
+            host: "pg-prod.internal",
+            port: "5432",
+            dbEngine: "PostgreSQL",
+            databaseName: "orders_prod",
+            sslMode: "require"
+        )
+    )
+
+    // 5. Secure Note (.env config)
+    let noteItem = try controller.saveLoginItem(
+        itemKind: .secureNote,
+        title: "支付网关 .env",
+        domain: "",
+        username: "prod-env",
+        password: "",
+        notes: "STRIPE_WEBHOOK_SECRET=whsec_keyfold_secret_123",
+        devMeta: DevCredentialMeta(noteFormat: "env")
+    )
+
+    // Strict Web-Autofill Isolation: ONLY the .login item matches aliyun.com!
+    let aliyunAutofill = controller.accounts(forDomain: "aliyun.com")
+    #expect(aliyunAutofill.count == 1)
+    #expect(aliyunAutofill[0].itemKind == .login)
+    #expect(aliyunAutofill[0].username == "admin@company.dev")
+
+    // Quick-copy developer snippets
+    #expect(akItem.quickCopySnippet?.value.contains("export OSS_ACCESS_KEY_ID='LTAI5tKeyfoldProdAK001'") == true)
+    #expect(akItem.quickCopySnippet?.value.contains("export OSS_SECRET_ACCESS_KEY='SuperSecretSKValue99887766'") == true)
+    #expect(serverItem.quickCopySnippet?.value == "ssh -J bastion.internal deploy@10.24.0.15 -p 2222")
+    #expect(dbItem.quickCopySnippet?.value == "postgresql://orders_rw:PgStrongSecret#88@pg-prod.internal:5432/orders_prod?sslmode=require")
+    #expect(noteItem.quickCopySnippet?.value == "STRIPE_WEBHOOK_SECRET=whsec_keyfold_secret_123")
+
+    // Category filtering & search across devMeta
+    #expect(controller.platformGroups(kindFilter: .apiCredential).count == 1)
+    #expect(controller.platformGroups(kindFilter: .server).count == 1)
+    #expect(controller.platformGroups(kindFilter: .database).count == 1)
+    #expect(controller.platformGroups(kindFilter: .secureNote).count == 1)
+    #expect(controller.platformGroups(matching: "10.24.0.15").count == 1)
+    #expect(controller.platformGroups(matching: "orders_prod").count == 1)
+    #expect(controller.platformGroups(matching: "cn-hangzhou").count == 1)
+
+    // Zero plaintext on disk across ALL .kfobj files
+    let spaceID = receipt.profile.spaceIDString
+    let objectIDs = try storage.listSealedObjectIDs(spaceID: spaceID)
+    #expect(objectIDs.count == 5)
+    let forbiddenSecrets = [
+        "LTAI5tKeyfoldProdAK001",
+        "SuperSecretSKValue99887766",
+        "KEYFOLD_TEST_SSH_PEM_BODY_SECRET",
+        "PgStrongSecret#88",
+        "whsec_keyfold_secret_123"
+    ]
+    for objID in objectIDs {
+        let raw = try storage.loadSealedObject(objectIDHex: objID, spaceID: spaceID)
+        for secret in forbiddenSecrets {
+            #expect(raw.range(of: Data(secret.utf8)) == nil)
+        }
+    }
+
+    // Lock, wipe memory, and unlock fresh from Rust KFR1 ciphertext on disk
+    controller.lockCurrentSession()
+    #expect(controller.items.isEmpty)
+    let unlocked = await controller.unlockSelectedIdentity(masterPassword: "dev-vault-strong-password-2026!")
+    #expect(unlocked)
+    #expect(controller.items.count == 5)
+
+    let reloadedAK = try #require(controller.items.first(where: { $0.id == akItem.id }))
+    #expect(reloadedAK.itemKind == .apiCredential)
+    #expect(reloadedAK.devMeta.provider == "Aliyun OSS")
+    #expect(reloadedAK.devMeta.envPrefix == "OSS")
+    #expect(reloadedAK.password == "SuperSecretSKValue99887766")
+
+    let reloadedSSH = try #require(controller.items.first(where: { $0.id == serverItem.id }))
+    #expect(reloadedSSH.itemKind == .server)
+    #expect(reloadedSSH.devMeta.sshPrivateKey == sshPem)
+
+    // Backward compatibility: legacy JSON missing itemKind & devMeta decodes cleanly as .login
+    let legacyJSON = """
+    {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "title": "Legacy Site",
+      "domain": "legacy.example.com",
+      "username": "olduser",
+      "password": "oldpassword",
+      "notes": "",
+      "isFavorite": false,
+      "sections": [],
+      "updatedAt": 0,
+      "lastUsedAt": 0,
+      "revisionID": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "objectIDHex": "abc",
+      "authorDeviceName": "iPhone",
+      "keyGeneration": 1,
+      "dualSignatureVerified": true
+    }
+    """.data(using: .utf8)!
+    let decodedLegacy = try JSONDecoder().decode(LoginItem.self, from: legacyJSON)
+    #expect(decodedLegacy.itemKind == .login)
+    #expect(decodedLegacy.devMeta == DevCredentialMeta())
+}

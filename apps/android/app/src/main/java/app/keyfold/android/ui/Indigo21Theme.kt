@@ -76,6 +76,7 @@ import app.keyfold.android.core.HonestSyncState
 import app.keyfold.android.core.IdentityGlyph
 import app.keyfold.android.core.IdentityProfile
 import app.keyfold.android.core.RustCryptoCore
+import app.keyfold.android.core.VaultItemKind
 import kotlinx.coroutines.delay
 
 /**
@@ -409,8 +410,42 @@ fun KeyfoldCompactMark(size: Dp = 26.dp, monochromeWhite: Boolean = false) {
 // MARK: - Local Offline Brand Logos (Zero Remote Favicon Fetching)
 
 @Composable
-fun PlatformLogoBadge(domain: String, title: String, size: Dp = 44.dp) {
+fun PlatformLogoBadge(
+    domain: String,
+    title: String,
+    size: Dp = 44.dp,
+    itemKind: VaultItemKind = VaultItemKind.LOGIN
+) {
     val palette = LocalIndigo.current
+    val radius = size * 0.295f
+
+    if (itemKind != VaultItemKind.LOGIN) {
+        val (bgColor, fgColor, badgeLabel) = when (itemKind) {
+            VaultItemKind.API_CREDENTIAL -> Triple(palette.tint, palette.brand, "AK")
+            VaultItemKind.SERVER -> Triple(Color(0xFF1F2B42), Color(0xFF9AC5FF), ">_")
+            VaultItemKind.DATABASE -> Triple(palette.okBg, palette.ok, "DB")
+            VaultItemKind.SECURE_NOTE -> Triple(palette.pendingBg, palette.pending, "ENV")
+            VaultItemKind.LOGIN -> Triple(palette.tint, palette.brand, "KF")
+        }
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(radius))
+                .background(bgColor)
+                .border(0.75.dp, fgColor.copy(alpha = 0.24f), RoundedCornerShape(radius)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = badgeLabel,
+                color = fgColor,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = (size.value * (if (badgeLabel.length >= 3) 0.28f else 0.35f)).sp
+            )
+        }
+        return
+    }
+
     val d = domain.lowercase()
     val kind = when {
         d.contains("github.com") -> "github"
@@ -426,7 +461,6 @@ fun PlatformLogoBadge(domain: String, title: String, size: Dp = 44.dp) {
         else -> "generic"
     }
     val isBrandCard = kind !in setOf("generic", "server", "work")
-    val radius = size * 0.295f
 
     Box(
         modifier = Modifier

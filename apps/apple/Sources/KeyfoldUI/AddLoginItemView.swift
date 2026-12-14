@@ -14,11 +14,13 @@ public struct AddLoginItemView: View {
     public let mode: AccountEditorMode
     @Environment(\.dismiss) private var dismiss
 
+    @State private var itemKind: VaultItemKind
     @State private var title: String
     @State private var domain: String
     @State private var username: String
     @State private var password: String
     @State private var notes: String
+    @State private var devMeta: DevCredentialMeta
     @State private var sections: [FieldSection]
 
     @State private var revealPassword: Bool = false
@@ -49,25 +51,31 @@ public struct AddLoginItemView: View {
         self.mode = mode
         switch mode {
         case .newLogin:
+            _itemKind = State(initialValue: .login)
             _title = State(initialValue: "")
             _domain = State(initialValue: "")
             _username = State(initialValue: "")
             _password = State(initialValue: "")
             _notes = State(initialValue: "")
+            _devMeta = State(initialValue: DevCredentialMeta())
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .addToPlatform(t, d):
+            _itemKind = State(initialValue: .login)
             _title = State(initialValue: t)
             _domain = State(initialValue: d)
             _username = State(initialValue: "")
             _password = State(initialValue: "")
             _notes = State(initialValue: "")
+            _devMeta = State(initialValue: DevCredentialMeta())
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .editAccount(item):
+            _itemKind = State(initialValue: item.itemKind)
             _title = State(initialValue: item.title)
             _domain = State(initialValue: item.domain)
             _username = State(initialValue: item.username)
             _password = State(initialValue: item.password)
             _notes = State(initialValue: item.notes)
+            _devMeta = State(initialValue: item.devMeta)
             _sections = State(initialValue: item.sections.isEmpty ? [FieldSection(name: "", fields: [])] : item.sections)
         }
     }
@@ -79,9 +87,9 @@ public struct AddLoginItemView: View {
 
     private var navTitle: String {
         switch mode {
-        case .newLogin: return "添加登录信息"
+        case .newLogin: return "添加\(itemKind.title)"
         case .addToPlatform: return "添加同平台账号"
-        case .editAccount: return "编辑账号"
+        case .editAccount: return "编辑\(itemKind.shortTitle)"
         }
     }
 
@@ -137,16 +145,48 @@ public struct AddLoginItemView: View {
                             .padding(.bottom, 14)
                         }
 
-                        // Platform Card (bound vs new)
+                        // 5-Kind Selector for new entries (网站登录 / API·AK / 服务器 / 数据库 / 安全笔记)
+                        if !isBoundPlatform {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(VaultItemKind.allCases, id: \.self) { kind in
+                                        let active = itemKind == kind
+                                        Button {
+                                            itemKind = kind
+                                            if kind == .server && devMeta.port.isEmpty { devMeta.port = "22" }
+                                            if kind == .database && devMeta.dbEngine.isEmpty {
+                                                devMeta.dbEngine = "PostgreSQL"
+                                                devMeta.port = "5432"
+                                            }
+                                            if kind == .secureNote && devMeta.noteFormat.isEmpty { devMeta.noteFormat = "env" }
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: kind.sfSymbol).font(.system(size: 12, weight: .semibold))
+                                                Text(kind.shortTitle).font(.system(size: 13.5, weight: .semibold))
+                                            }
+                                            .foregroundStyle(active ? .white : Indigo21.brand)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 8)
+                                            .background(active ? Indigo21.action : Indigo21.card, in: Capsule())
+                                            .overlay(Capsule().stroke(Indigo21.line, lineWidth: active ? 0 : 0.8))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            .padding(.bottom, 14)
+                        }
+
+                        // Platform / Entry Identity Card (bound vs new, kind-aware)
                         GroupedCard {
                             if isBoundPlatform {
                                 HStack(spacing: 13) {
-                                    PlatformLogoView(domain: domain, title: title, size: 44)
+                                    PlatformLogoView(domain: domain, title: title, size: 44, itemKind: itemKind)
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(title)
                                             .font(.system(size: 17, weight: .semibold))
                                             .foregroundStyle(Indigo21.ink)
-                                        Text(domain)
+                                        Text(itemKind == .login ? domain : itemKind.title)
                                             .font(.system(size: 14))
                                             .foregroundStyle(Indigo21.sub)
                                     }
@@ -159,109 +199,138 @@ public struct AddLoginItemView: View {
                                 .padding(.vertical, 14)
                             } else {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("平台名称").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                    TextField("网站或应用名称", text: $title)
+                                    Text(itemKind == .login ? "平台名称" : "条目名称").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    TextField(
+                                        itemKind == .apiCredential ? "如：阿里云生产 OSS / OpenAI Key" :
+                                        itemKind == .server ? "如：香港生产机 prod-01" :
+                                        itemKind == .database ? "如：订单主库 PostgreSQL" :
+                                        itemKind == .secureNote ? "如：生产 .env / 证书配置" : "网站或应用名称",
+                                        text: $title
+                                    )
                                         .font(.system(size: 17))
                                         .foregroundStyle(Indigo21.ink)
                                 }
                                 .padding(.horizontal, 17).padding(.vertical, 12)
 
+                                if itemKind == .login {
+                                    InsetDivider()
+
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text("精确域名").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                            TextField("example.com", text: $domain)
+                                                .font(.system(size: 16, design: .monospaced))
+                                                .foregroundStyle(Indigo21.ink)
+                                                #if os(iOS)
+                                                .textInputAutocapitalization(.never)
+                                                .autocorrectionDisabled()
+                                                .keyboardType(.URL)
+                                                #endif
+                                        }
+                                        Image(systemName: "globe")
+                                            .font(.system(size: 18))
+                                            .foregroundStyle(Indigo21.sub)
+                                    }
+                                    .padding(.horizontal, 17).padding(.vertical, 12)
+                                }
+                            }
+                        }
+
+                        if itemKind == .login {
+                            let hint = joinHintText
+                            Text(hint.text)
+                                .font(.system(size: 14))
+                                .foregroundStyle(hint.highlighted ? Indigo21.brand : Indigo21.sub)
+                                .padding(.horizontal, 6)
+                                .padding(.top, 9)
+                        } else {
+                            Text("开发者与基础设施凭据无需域名，严格与浏览器网页自动填充隔离。")
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(Indigo21.sub)
+                                .padding(.horizontal, 6)
+                                .padding(.top, 9)
+                        }
+
+                        // Developer Structured Fields Card (AK/SK, Server/SSH, Database, Secure Note)
+                        if itemKind != .login {
+                            devMetaEditorCard
+                                .padding(.top, 14)
+                        }
+
+                        // Core Credentials Section (`登录凭据` / `密钥凭据`)
+                        if itemKind != .secureNote {
+                            Text(itemKind == .login ? "登录凭据" : "核心密钥与认证")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(Indigo21.ink)
+                                .padding(.top, 20)
+                                .padding(.bottom, 10)
+
+                            GroupedCard {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(itemKind.usernameLabel).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    TextField(
+                                        itemKind == .apiCredential ? "如：LTAI5t... / AKIA...（单 Token 可留空）" :
+                                        itemKind == .server ? "如：root / ubuntu" :
+                                        itemKind == .database ? "如：postgres / root" : "邮箱或用户名",
+                                        text: $username
+                                    )
+                                        .font(.system(size: 16, design: itemKind == .apiCredential ? .monospaced : .default))
+                                        .foregroundStyle(Indigo21.ink)
+                                        #if os(iOS)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        #endif
+                                }
+                                .padding(.horizontal, 17).padding(.vertical, 13)
+
                                 InsetDivider()
 
                                 HStack {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text("精确域名").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                        TextField("example.com", text: $domain)
-                                            .font(.system(size: 16, design: .monospaced))
-                                            .foregroundStyle(Indigo21.ink)
-                                            #if os(iOS)
-                                            .textInputAutocapitalization(.never)
-                                            .autocorrectionDisabled()
-                                            .keyboardType(.URL)
-                                            #endif
+                                        Text(itemKind.passwordLabel).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                        if revealPassword {
+                                            TextField("输入密钥或密码", text: $password)
+                                                .font(.system(size: 15.5, design: .monospaced))
+                                                #if os(iOS)
+                                                .textInputAutocapitalization(.never)
+                                                .autocorrectionDisabled()
+                                                #endif
+                                        } else {
+                                            SecureField("输入密钥或密码", text: $password)
+                                                .font(.system(size: 17))
+                                        }
                                     }
-                                    Image(systemName: "globe")
-                                        .font(.system(size: 18))
-                                        .foregroundStyle(Indigo21.sub)
+                                    Button { revealPassword.toggle() } label: {
+                                        Image(systemName: revealPassword ? "eye.slash" : "eye")
+                                            .font(.system(size: 18))
+                                            .foregroundStyle(Indigo21.sub)
+                                            .frame(width: 36, height: 36)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                                 .padding(.horizontal, 17).padding(.vertical, 12)
-                            }
-                        }
 
-                        let hint = joinHintText
-                        Text(hint.text)
-                            .font(.system(size: 14))
-                            .foregroundStyle(hint.highlighted ? Indigo21.brand : Indigo21.sub)
-                            .padding(.horizontal, 6)
-                            .padding(.top, 9)
+                                InsetDivider()
 
-                        // Login Credentials Section (`登录凭据`)
-                        Text("登录凭据")
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(Indigo21.ink)
-                            .padding(.top, 20)
-                            .padding(.bottom, 10)
-
-                        GroupedCard {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("用户名").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                TextField("邮箱或用户名", text: $username)
-                                    .font(.system(size: 17))
-                                    .foregroundStyle(Indigo21.ink)
-                                    #if os(iOS)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    #endif
-                            }
-                            .padding(.horizontal, 17).padding(.vertical, 13)
-
-                            InsetDivider()
-
-                            HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("密码").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                    if revealPassword {
-                                        TextField("输入密码", text: $password)
-                                            .font(.system(size: 16, design: .monospaced))
-                                            #if os(iOS)
-                                            .textInputAutocapitalization(.never)
-                                            .autocorrectionDisabled()
-                                            #endif
-                                    } else {
-                                        SecureField("输入密码", text: $password)
-                                            .font(.system(size: 17))
+                                Button {
+                                    showGenerator = true
+                                } label: {
+                                    HStack(spacing: 7) {
+                                        Image(systemName: "sparkles")
+                                        Text("生成高强度密码")
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(Indigo21.hint)
                                     }
-                                }
-                                Button { revealPassword.toggle() } label: {
-                                    Image(systemName: revealPassword ? "eye.slash" : "eye")
-                                        .font(.system(size: 18))
-                                        .foregroundStyle(Indigo21.sub)
-                                        .frame(width: 36, height: 36)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(Indigo21.brand)
+                                    .padding(.horizontal, 17)
+                                    .frame(minHeight: 51)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 17).padding(.vertical, 12)
-
-                            InsetDivider()
-
-                            Button {
-                                showGenerator = true
-                            } label: {
-                                HStack(spacing: 7) {
-                                    Image(systemName: "sparkles")
-                                    Text("生成新密码")
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(Indigo21.hint)
-                                }
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.brand)
-                                .padding(.horizontal, 17)
-                                .frame(minHeight: 51)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
                         }
 
                         // Custom Field Sections (`添加更多` / `添加到此组`)
@@ -477,15 +546,80 @@ public struct AddLoginItemView: View {
         sections[targetSec].fields.insert(saved, at: destPos)
     }
 
+    @ViewBuilder
+    private var devMetaEditorCard: some View {
+        GroupedCard {
+            switch itemKind {
+            case .apiCredential:
+                devFieldRow("云厂商 / 服务名", placeholder: "如：阿里云、AWS、腾讯云、OpenAI", text: $devMeta.provider)
+                InsetDivider()
+                devFieldRow("Region / Endpoint", placeholder: "如：cn-hangzhou / us-east-1", text: $devMeta.endpoint, monospaced: true)
+                InsetDivider()
+                devFieldRow("环境变量前缀（一键生成 export）", placeholder: "如：AWS / ALIBABA_CLOUD / OPENAI", text: $devMeta.envPrefix, monospaced: true)
+                InsetDivider()
+                devFieldRow("权限范围 / 过期时间（可选）", placeholder: "如：OSS ReadOnly · 2027-06-30", text: $devMeta.scope)
+
+            case .server:
+                devFieldRow("主机地址 / IP（必填）", placeholder: "如：10.0.1.25 / prod-api.internal", text: $devMeta.host, monospaced: true)
+                InsetDivider()
+                devFieldRow("SSH 端口", placeholder: "22", text: $devMeta.port, monospaced: true)
+                InsetDivider()
+                devFieldRow("跳板机 Bastion（可选）", placeholder: "如：ops@bastion.corp.internal", text: $devMeta.jumpHost, monospaced: true)
+                InsetDivider()
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("SSH 私钥 PEM（多行，加密落盘，可选）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                    TextEditor(text: $devMeta.sshPrivateKey)
+                        .font(.system(size: 13, design: .monospaced))
+                        .frame(minHeight: 86)
+                        .scrollContentBackground(.hidden)
+                }
+                .padding(.horizontal, 17).padding(.vertical, 12)
+
+            case .database:
+                devFieldRow("数据库引擎", placeholder: "PostgreSQL / MySQL / Redis / MongoDB", text: $devMeta.dbEngine)
+                InsetDivider()
+                devFieldRow("主机地址（必填）", placeholder: "如：db-prod.internal", text: $devMeta.host, monospaced: true)
+                InsetDivider()
+                devFieldRow("端口", placeholder: "5432 / 3306 / 6379", text: $devMeta.port, monospaced: true)
+                InsetDivider()
+                devFieldRow("数据库名称", placeholder: "如：keyfold_prod", text: $devMeta.databaseName, monospaced: true)
+                InsetDivider()
+                devFieldRow("SSL 模式（可选）", placeholder: "如：require / verify-full", text: $devMeta.sslMode, monospaced: true)
+
+            case .secureNote:
+                devFieldRow("格式类型", placeholder: "env / pem / json / text", text: $devMeta.noteFormat, monospaced: true)
+
+            case .login:
+                EmptyView()
+            }
+        }
+    }
+
+    private func devFieldRow(_ label: String, placeholder: String, text: Binding<String>, monospaced: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+            TextField(placeholder, text: text)
+                .font(monospaced ? .system(size: 15.5, design: .monospaced) : .system(size: 16.5))
+                .foregroundStyle(Indigo21.ink)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+        }
+        .padding(.horizontal, 17).padding(.vertical, 12)
+    }
+
     private func commitSave() {
         do {
             _ = try vault.saveLoginItem(
                 existingID: existingID,
+                itemKind: itemKind,
                 title: title,
                 domain: domain,
                 username: username,
                 password: password,
                 notes: notes,
+                devMeta: devMeta,
                 sections: sections
             )
             dismiss()

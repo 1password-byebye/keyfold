@@ -90,23 +90,52 @@ async function testLocalEncryptedVaultZeroPlaintext() {
   });
   assert.equal(saved.saved, true);
 
+  // Save developer AK/SK + SSH Private Key in LocalEncryptedVault
+  const akSaved = await vault.saveItem({
+    itemKind: 'apiCredential',
+    title: '阿里云生产 OSS',
+    domain: 'aliyun.com',
+    username: 'LTAI5tChromeLocalAK',
+    password: 'ChromeLocalSecretSK!99',
+    devMeta: { provider: 'Aliyun OSS', endpoint: 'cn-hangzhou', envPrefix: 'OSS' }
+  });
+  const sshPem = '-----BEGIN OPENSSH PRIVATE KEY-----\nCHROME_LOCAL_SSH_PEM_SECRET\n-----END OPENSSH PRIVATE KEY-----';
+  const srvSaved = await vault.saveItem({
+    itemKind: 'server',
+    title: '生产节点-01',
+    username: 'deploy',
+    devMeta: { host: '10.24.0.15', port: '2222', sshPrivateKey: sshPem }
+  });
+  assert.equal(akSaved.item.itemKind, 'apiCredential');
+  assert.equal(srvSaved.item.devMeta.sshPrivateKey, undefined, 'SSH private key MUST be redacted from list metadata');
+
+  // Strict web-autofill isolation: aliyun.com query MUST NOT return apiCredential!
+  assert.equal(vault.queryDomain('aliyun.com').accounts.length, 0);
+  await assert.rejects(() => vault.getCredentials(akSaved.item.id, 'aliyun.com'), /domain_mismatch_blocked/);
+
   // Inspect raw persisted storage: ZERO plaintext allowed!
   const dumped = JSON.stringify(Object.fromEntries(mem.entries()));
   assert.equal(dumped.includes('LocalOnlySecret!8899'), false, 'Password leaked in chrome.storage!');
   assert.equal(dumped.includes('local_alice@example.com'), false, 'Username leaked in chrome.storage!');
   assert.equal(dumped.includes('JBSWY3DPEHPK3PXP'), false, 'TOTP leaked in chrome.storage!');
+  assert.equal(dumped.includes('ChromeLocalSecretSK!99'), false, 'SK leaked in chrome.storage!');
+  assert.equal(dumped.includes('CHROME_LOCAL_SSH_PEM_SECRET'), false, 'SSH PEM leaked in chrome.storage!');
 
-  // Lock -> wrong password rejected -> right password restores
+  // Lock -> wrong password rejected -> right password restores ALL 3 items
   vault.lock();
   await assert.rejects(() => vault.unlock({ masterPassword: 'wrong' }), /auth_failed/);
   const ul = await vault.unlock({ masterPassword: 'local-master-pw-2026' });
-  assert.equal(ul.itemCount, 1);
+  assert.equal(ul.itemCount, 3);
+  assert.equal(vault.listItems('', 'apiCredential').items.length, 1);
+  assert.equal(vault.listItems('', 'server').items.length, 1);
+  assert.equal(vault.listItems('10.24.0.15').items.length, 1);
+  assert.equal((await vault.getCredentials(srvSaved.item.id)).devMeta.sshPrivateKey, sshPem);
 
   const creds = await vault.getCredentials(saved.item.id, 'github.com');
   assert.equal(creds.password, 'LocalOnlySecret!8899');
   assert.equal(creds.totpCode.length, 6);
   await assert.rejects(() => vault.getCredentials(saved.item.id, 'evil.com'), /domain_mismatch_blocked/);
-  console.log('✓ [2/3] Standalone zero-plaintext Web Crypto vault passed');
+  console.log('✓ [2/3] Standalone zero-plaintext Web Crypto vault (incl. AK/SK & SSH isolation) passed');
 }
 
 async function testLiveJsToRustNativeHostKfnm1Interop() {
@@ -213,11 +242,70 @@ async function testLiveJsToRustNativeHostKfnm1Interop() {
     });
     assert.equal(afterUnlock.password, 'RotatedNewPassword!88');
 
-    // 8. Rust CSPRNG password generation via encrypted tunnel
+    // 8. Developer credentials over KFNM1 encrypted tunnel (AK/SK + SSH + DB + Note) & autofill isolation
+    const akRes = await client.call('save_item', {
+      itemKind: 'apiCredential',
+      title: '阿里云生产 OSS',
+      domain: 'aliyun.com',
+      username: 'LTAI5tBridgeAK001',
+      password: 'BridgeSuperSecretSK!99',
+      devMeta: { provider: 'Aliyun OSS', endpoint: 'cn-hangzhou', envPrefix: 'OSS' }
+    });
+    const sshPemBridge = '-----BEGIN OPENSSH PRIVATE KEY-----\nBRIDGE_SSH_PEM_SECRET_XYZ\n-----END OPENSSH PRIVATE KEY-----';
+    const srvRes = await client.call('save_item', {
+      itemKind: 'server',
+      title: '生产核心节点',
+      username: 'deploy',
+      devMeta: { host: '10.24.0.99', port: '2222', sshPrivateKey: sshPemBridge }
+    });
+    const dbRes = await client.call('save_item', {
+      itemKind: 'database',
+      title: '订单主库 PG',
+      username: 'orders_rw',
+      password: 'BridgePgSecret!44',
+      devMeta: { dbEngine: 'PostgreSQL', host: 'pg.internal', port: '5432', databaseName: 'orders', sslMode: 'require' }
+    });
+    const noteRes = await client.call('save_item', {
+      itemKind: 'secureNote',
+      title: '生产 .env',
+      notes: 'WEBHOOK_SECRET=whsec_bridge_secret_777',
+      devMeta: { noteFormat: 'env' }
+    });
+    assert.equal(akRes.saved, true);
+    assert.equal(srvRes.item.devMeta.sshPrivateKey, undefined, 'Rust host MUST redact sshPrivateKey from metadata');
+    assert.equal(dbRes.item.itemKind, 'database');
+    assert.equal(noteRes.item.itemKind, 'secureNote');
+
+    // Verify ZERO plaintext across ALL Rust .kfobj files for dev secrets!
+    for (const f of walkFiles(tmpVaultDir)) {
+      const raw = fs.readFileSync(f).toString('latin1');
+      assert.equal(raw.includes('BridgeSuperSecretSK!99'), false, `SK leaked in ${f}`);
+      assert.equal(raw.includes('BRIDGE_SSH_PEM_SECRET_XYZ'), false, `SSH PEM leaked in ${f}`);
+      assert.equal(raw.includes('BridgePgSecret!44'), false, `DB password leaked in ${f}`);
+      assert.equal(raw.includes('whsec_bridge_secret_777'), false, `Note body leaked in ${f}`);
+    }
+
+    // Strict autofill isolation on Rust host: aliyun.com MUST NOT return apiCredential!
+    const aliyunQ = await client.call('query_domain', { domain: 'aliyun.com' });
+    assert.equal(aliyunQ.accounts.length, 0);
+    await assert.rejects(
+      () => client.call('get_credentials', { itemId: akRes.item.id, expectedDomain: 'aliyun.com' }),
+      /domain_mismatch_blocked/
+    );
+
+    // Category filter & full unlock roundtrip via Rust KFR1
+    assert.equal((await client.call('list_items', { itemKind: 'apiCredential' })).items.length, 1);
+    assert.equal((await client.call('list_items', { itemKind: 'server' })).items.length, 1);
+    await client.call('lock');
+    await client.call('unlock', { masterPassword: 'chrome-rust-bridge-master' });
+    const unlockedSrv = await client.call('get_credentials', { itemId: srvRes.item.id });
+    assert.equal(unlockedSrv.devMeta.sshPrivateKey, sshPemBridge);
+
+    // 9. Rust CSPRNG password generation via encrypted tunnel
     const gen = await client.call('generate_password', { mode: 'passphrase', wordCount: 4 });
     assert.equal(gen.password.split('-').length, 5);
 
-    console.log(`✓ [3/3] Live Chrome Web Crypto JS <-> Rust Native Host KFNM1 interop passed (SAS ${hs.sasCode})`);
+    console.log(`✓ [3/3] Live Chrome Web Crypto JS <-> Rust Native Host KFNM1 interop + 5-kind isolation passed (SAS ${hs.sasCode})`);
   } finally {
     child.stdin.end();
     child.kill();

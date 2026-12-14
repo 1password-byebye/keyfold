@@ -43,9 +43,9 @@ public struct ItemDetailView: View {
             Indigo21.bg.ignoresSafeArea()
 
             if let item {
-                let siteAccounts = vault.accounts(forDomain: item.domain)
-                let isMulti = siteAccounts.count > 1
-                let compact = item.hasExtendedFields
+                let siteAccounts = item.itemKind == .login ? vault.accounts(forDomain: item.domain) : [item]
+                let isMulti = item.itemKind == .login && siteAccounts.count > 1
+                let compact = item.hasExtendedFields || item.itemKind != .login
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -54,7 +54,7 @@ public struct ItemDetailView: View {
                             IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
                             Spacer()
                             if compact {
-                                Text("账号详情")
+                                Text(item.itemKind == .login ? "账号详情" : item.itemKind.shortTitle)
                                     .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(Indigo21.ink)
                                 Spacer()
@@ -69,8 +69,8 @@ public struct ItemDetailView: View {
                                         systemImage: item.isFavorite ? "star.fill" : "star",
                                         tint: item.isFavorite ? Indigo21.gold : Indigo21.ink
                                     ) {
-                                        try? vault.togglePlatformFavorite(domain: item.domain)
-                                        showToast(item.isFavorite ? "已取消收藏" : "已收藏平台")
+                                        try? vault.togglePlatformFavorite(domain: item.groupKey)
+                                        showToast(item.isFavorite ? "已取消收藏" : "已收藏")
                                     }
                                 }
 
@@ -92,22 +92,30 @@ public struct ItemDetailView: View {
                         // Adaptive Header (Large Centered vs Compact Horizontal)
                         if compact {
                             HStack(spacing: 13) {
-                                PlatformLogoView(domain: item.domain, title: item.title, size: 57)
-                                VStack(alignment: .leading, spacing: 2) {
+                                PlatformLogoView(domain: item.domain, title: item.title, size: 57, itemKind: item.itemKind)
+                                VStack(alignment: .leading, spacing: 3) {
                                     Text(item.title)
                                         .font(.system(size: 23, weight: .bold))
                                         .foregroundStyle(Indigo21.ink)
                                         .lineLimit(1)
-                                    Button {
-                                        copyEphemeral(item.domain, label: "域名")
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: "globe").font(.system(size: 12))
-                                            Text(item.domain).font(.system(size: 14))
+                                    if item.itemKind == .login {
+                                        Button {
+                                            copyEphemeral(item.domain, label: "域名")
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "globe").font(.system(size: 12))
+                                                Text(item.domain).font(.system(size: 14))
+                                            }
+                                            .foregroundStyle(Indigo21.sub)
                                         }
-                                        .foregroundStyle(Indigo21.sub)
+                                        .buttonStyle(.plain)
+                                    } else {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: item.itemKind.sfSymbol).font(.system(size: 11.5))
+                                            Text(item.itemKind.title).font(.system(size: 13.5, weight: .medium))
+                                        }
+                                        .foregroundStyle(Indigo21.brand)
                                     }
-                                    .buttonStyle(.plain)
                                 }
                                 Spacer(minLength: 6)
                                 if isMulti {
@@ -118,7 +126,7 @@ public struct ItemDetailView: View {
                             .padding(.bottom, 12)
                         } else {
                             VStack(spacing: 6) {
-                                PlatformLogoView(domain: item.domain, title: item.title, size: 78)
+                                PlatformLogoView(domain: item.domain, title: item.title, size: 78, itemKind: item.itemKind)
                                 Text(item.title)
                                     .font(.system(size: 28, weight: .bold))
                                     .foregroundStyle(Indigo21.ink)
@@ -144,57 +152,75 @@ public struct ItemDetailView: View {
                             .padding(.bottom, 22)
                         }
 
-                        // Primary Username & Password Card
-                        GroupedCard {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("用户名")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(Indigo21.sub)
-                                    Text(item.username)
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(Indigo21.ink)
-                                        .textSelection(.enabled)
+                        // Primary Credentials Card (tailored labels per itemKind)
+                        let showUsernameRow = item.itemKind == .login || !item.username.isEmpty
+                        let showPasswordRow = item.itemKind == .login || !item.password.isEmpty
+                        if showUsernameRow || showPasswordRow {
+                            GroupedCard {
+                                if showUsernameRow {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(item.itemKind.usernameLabel)
+                                                .font(.system(size: 14))
+                                                .foregroundStyle(Indigo21.sub)
+                                            Text(item.username)
+                                                .font(item.itemKind == .login ? .system(size: 16, weight: .semibold) : .system(size: 15, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(Indigo21.ink)
+                                                .textSelection(.enabled)
+                                        }
+                                        Spacer()
+                                        copyIconButton(item.itemKind.usernameLabel) {
+                                            copyEphemeral(item.username, label: item.itemKind.usernameLabel)
+                                        }
+                                    }
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, compact ? 13 : 16)
                                 }
-                                Spacer()
-                                copyIconButton("用户名") {
-                                    copyEphemeral(item.username, label: "用户名")
+
+                                if showUsernameRow && showPasswordRow {
+                                    InsetDivider()
+                                }
+
+                                if showPasswordRow {
+                                    HStack(spacing: 4) {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(item.itemKind.passwordLabel)
+                                                .font(.system(size: 14))
+                                                .foregroundStyle(Indigo21.sub)
+                                            Text(revealPassword ? item.password : String(repeating: "•", count: 14))
+                                                .font(revealPassword ? .system(size: 15, design: .monospaced) : .system(size: 18))
+                                                .tracking(revealPassword ? 0 : 1.5)
+                                                .foregroundStyle(Indigo21.ink)
+                                                .textSelection(.enabled)
+                                        }
+                                        Spacer()
+                                        Button {
+                                            revealPassword.toggle()
+                                        } label: {
+                                            Image(systemName: revealPassword ? "eye.slash" : "eye")
+                                                .font(.system(size: 18))
+                                                .foregroundStyle(Indigo21.sub)
+                                                .frame(width: 40, height: 40)
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        copyIconButton(item.itemKind.passwordLabel) {
+                                            copyEphemeral(item.password, label: item.itemKind.passwordLabel)
+                                        }
+                                    }
+                                    .padding(.leading, 18)
+                                    .padding(.trailing, 10)
+                                    .padding(.vertical, compact ? 12 : 15)
                                 }
                             }
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, compact ? 13 : 16)
+                        }
 
-                            InsetDivider()
-
-                            HStack(spacing: 4) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("密码")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(Indigo21.sub)
-                                    Text(revealPassword ? item.password : String(repeating: "•", count: 14))
-                                        .font(revealPassword ? .system(size: 15, design: .monospaced) : .system(size: 18))
-                                        .tracking(revealPassword ? 0 : 1.5)
-                                        .foregroundStyle(Indigo21.ink)
-                                        .textSelection(.enabled)
-                                }
-                                Spacer()
-                                Button {
-                                    revealPassword.toggle()
-                                } label: {
-                                    Image(systemName: revealPassword ? "eye.slash" : "eye")
-                                        .font(.system(size: 18))
-                                        .foregroundStyle(Indigo21.sub)
-                                        .frame(width: 40, height: 40)
-                                }
-                                .buttonStyle(.plain)
-
-                                copyIconButton("密码") {
-                                    copyEphemeral(item.password, label: "密码")
-                                }
+                        // Structured Developer / Infrastructure Metadata + Quick Copy Snippet
+                        if item.itemKind != .login {
+                            DevItemMetadataDetailSection(item: item) { value, label in
+                                copyEphemeral(value, label: label)
                             }
-                            .padding(.leading, 18)
-                            .padding(.trailing, 10)
-                            .padding(.vertical, compact ? 12 : 15)
+                            .padding(.top, (showUsernameRow || showPasswordRow) ? 14 : 0)
                         }
 
                         // Render Custom Sections (Ungrouped + Collapsible Named Groups)
@@ -204,16 +230,30 @@ public struct ItemDetailView: View {
                             }
                         }
 
-                        // Notes Card (`备注`)
+                        // Notes / Encrypted Note Body Card
                         if !item.notes.isEmpty {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("备注")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Indigo21.sub)
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text(item.itemKind == .secureNote ? "加密内容" : "备注")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(Indigo21.sub)
+                                    Spacer()
+                                    if item.itemKind == .secureNote {
+                                        Button {
+                                            copyEphemeral(item.notes, label: "加密内容")
+                                        } label: {
+                                            Label("复制正文", systemImage: "doc.on.doc")
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundStyle(Indigo21.brand)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
                                 Text(item.notes)
-                                    .font(.system(size: 16))
+                                    .font(item.itemKind == .secureNote ? .system(size: 14, design: .monospaced) : .system(size: 16))
                                     .foregroundStyle(Indigo21.ink)
                                     .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
                             }
                             .padding(18)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,8 +262,8 @@ public struct ItemDetailView: View {
                             .padding(.top, 15)
                         }
 
-                        // Add Same-Platform Account button when currently single-account
-                        if !isMulti {
+                        // Add Same-Platform Account button only for single-account Web Logins
+                        if !isMulti && item.itemKind == .login {
                             Button {
                                 showAddSamePlatformSheet = true
                             } label: {
@@ -734,5 +774,224 @@ private struct VersionSecuritySheet: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 54)
+    }
+}
+
+// MARK: - Reusable Developer Credential Metadata & Quick-Copy Card (iOS & macOS)
+
+public struct DevItemMetadataDetailSection: View {
+    public let item: LoginItem
+    public let onCopy: (String, String) -> Void
+
+    @State private var revealSSHKey: Bool = false
+
+    public init(item: LoginItem, onCopy: @escaping (String, String) -> Void) {
+        self.item = item
+        self.onCopy = onCopy
+    }
+
+    private struct MetaRowItem: Identifiable {
+        let id: String
+        let label: String
+        let value: String
+        let mono: Bool
+        let copyable: Bool
+    }
+
+    private var metadataRows: [MetaRowItem] {
+        var rows: [MetaRowItem] = []
+        let m = item.devMeta
+        func add(_ id: String, _ label: String, _ value: String, mono: Bool = false, copyable: Bool = true) {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            rows.append(MetaRowItem(id: id, label: label, value: trimmed, mono: mono, copyable: copyable))
+        }
+
+        switch item.itemKind {
+        case .login:
+            break
+        case .apiCredential:
+            add("provider", "云厂商 / 服务商", m.provider, mono: false, copyable: false)
+            add("endpoint", "Region / Endpoint", m.endpoint, mono: true, copyable: true)
+            add("envPrefix", "环境变量前缀", m.envPrefix.uppercased(), mono: true, copyable: true)
+            add("scope", "权限范围 (Scope)", m.scope, mono: false, copyable: false)
+            add("expiresAt", "轮换 / 有效期", m.expiresAt, mono: true, copyable: false)
+            add("domain", "关联控制台域名", item.domain, mono: true, copyable: true)
+        case .server:
+            add("host", "主机地址 (Host / IP)", m.host, mono: true, copyable: true)
+            add("port", "端口 (Port)", m.port.isEmpty ? "22" : m.port, mono: true, copyable: true)
+            add("jumpHost", "跳板机 (JumpHost)", m.jumpHost, mono: true, copyable: true)
+            add("sshPublicKey", "SSH 公钥", m.sshPublicKey, mono: true, copyable: true)
+        case .database:
+            add("dbEngine", "数据库引擎", m.dbEngine, mono: false, copyable: false)
+            add("host", "主机地址", m.host, mono: true, copyable: true)
+            add("port", "端口", m.port, mono: true, copyable: true)
+            add("databaseName", "数据库名", m.databaseName, mono: true, copyable: true)
+            add("sslMode", "SSL 模式", m.sslMode, mono: true, copyable: false)
+        case .secureNote:
+            add("noteFormat", "内容格式", m.noteFormat.isEmpty ? "TEXT" : m.noteFormat.uppercased(), mono: true, copyable: false)
+            add("domain", "关联域名 / 标识", item.domain, mono: true, copyable: true)
+        }
+        return rows
+    }
+
+    private var maskedSnippetHint: String {
+        switch item.itemKind {
+        case .apiCredential:
+            let p = item.devMeta.envPrefix.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let prefix = p.isEmpty ? "API" : p
+            return item.username.isEmpty ? "export \(prefix)_API_KEY='••••••'" : "export \(prefix)_ACCESS_KEY_ID / SECRET_ACCESS_KEY"
+        case .server:
+            let host = item.devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            let user = item.username.isEmpty ? "root" : item.username
+            let port = item.devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pArg = (!port.isEmpty && port != "22") ? " -p \(port)" : ""
+            return "ssh \(user)@\(host)\(pArg)"
+        case .database:
+            let eng = item.devMeta.dbEngine.isEmpty ? "postgresql" : item.devMeta.dbEngine.lowercased()
+            return "\(eng)://\(item.username):••••••@\(item.devMeta.host)/\(item.devMeta.databaseName)"
+        case .secureNote:
+            return "已加密正文（点击安全复制到临时剪贴板）"
+        case .login:
+            return ""
+        }
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let snippet = item.quickCopySnippet {
+                Button {
+                    onCopy(snippet.value, snippet.label)
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(Indigo21.brand.opacity(0.14))
+                            Image(systemName: item.itemKind.sfSymbol)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Indigo21.brand)
+                        }
+                        .frame(width: 38, height: 38)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(snippet.label)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Indigo21.brand)
+                            Text(maskedSnippetHint)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(Indigo21.sub)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "doc.on.doc.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Indigo21.brand)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                    .background(Indigo21.tint.opacity(0.62), in: RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous)
+                            .stroke(Indigo21.brand.opacity(0.24), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            let hasSSHKey = item.itemKind == .server && !item.devMeta.sshPrivateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !metadataRows.isEmpty || hasSSHKey {
+                GroupedCard {
+                    ForEach(Array(metadataRows.enumerated()), id: \.element.id) { idx, row in
+                        if idx > 0 { InsetDivider() }
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(row.label)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Indigo21.sub)
+                                Text(row.value)
+                                    .font(row.mono ? .system(size: 14.5, weight: .medium, design: .monospaced) : .system(size: 15, weight: .medium))
+                                    .foregroundStyle(Indigo21.ink)
+                                    .lineLimit(row.id == "sshPublicKey" ? 3 : nil)
+                                    .textSelection(.enabled)
+                            }
+                            Spacer(minLength: 4)
+                            if row.copyable {
+                                Button {
+                                    onCopy(row.value, row.label)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.system(size: 16, weight: .medium))
+                                        .foregroundStyle(Indigo21.brand)
+                                        .frame(width: 36, height: 36)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    }
+
+                    if hasSSHKey {
+                        if !metadataRows.isEmpty { InsetDivider() }
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("SSH 私钥 (PEM)")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Indigo21.sub)
+                                    Text(revealSSHKey ? "已展开明文，切勿截图" : "••••••••••••••（已加密隐藏）")
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .foregroundStyle(revealSSHKey ? Indigo21.danger : Indigo21.ink)
+                                }
+                                Spacer()
+                                Button {
+                                    revealSSHKey.toggle()
+                                } label: {
+                                    Image(systemName: revealSSHKey ? "eye.slash" : "eye")
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(Indigo21.sub)
+                                        .frame(width: 36, height: 36)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    onCopy(item.devMeta.sshPrivateKey, "SSH 私钥")
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.system(size: 16, weight: .medium))
+                                        .foregroundStyle(Indigo21.brand)
+                                        .frame(width: 36, height: 36)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if revealSSHKey {
+                                Text(item.devMeta.sshPrivateKey)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(Indigo21.ink)
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Indigo21.ok)
+                Text("仅用于本机及可信设备加密保管，已与浏览器 / 网页自动填充严格隔离")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Indigo21.sub)
+            }
+            .padding(.horizontal, 4)
+        }
+        .onChange(of: item.id) { _, _ in
+            revealSSHKey = false
+        }
     }
 }

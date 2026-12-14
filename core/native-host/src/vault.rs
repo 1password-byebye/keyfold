@@ -57,24 +57,92 @@ impl BridgeProfile {
 #[derive(Clone, Debug)]
 pub struct BridgeLoginItem {
     pub id: String,
+    pub item_kind: String,
     pub title: String,
     pub domain: String,
     pub username: String,
     pub password: String,
     pub notes: String,
     pub totp_secret: String,
+    pub dev_meta: BTreeMap<String, String>,
     pub updated_at_ms: u64,
     pub revision_id: [u8; 32],
     pub object_id_hex: String,
 }
 
+pub fn normalize_item_kind(raw: Option<&str>) -> &'static str {
+    match raw.unwrap_or("login").trim() {
+        "apiCredential" => "apiCredential",
+        "server" => "server",
+        "database" => "database",
+        "secureNote" => "secureNote",
+        _ => "login",
+    }
+}
+
+fn dev_meta_to_json(meta: &BTreeMap<String, String>, include_secrets: bool) -> JsonValue {
+    let mut map = BTreeMap::new();
+    for (k, v) in meta {
+        if !include_secrets && k == "sshPrivateKey" {
+            if !v.trim().is_empty() {
+                map.insert("hasSshPrivateKey".to_string(), JsonValue::Bool(true));
+            }
+            continue;
+        }
+        map.insert(k.clone(), jstr(v.clone()));
+    }
+    JsonValue::Object(map)
+}
+
 impl BridgeLoginItem {
+    pub fn subtitle(&self) -> String {
+        match self.item_kind.as_str() {
+            "apiCredential" => {
+                let provider = self.dev_meta.get("provider").map(String::as_str).unwrap_or("");
+                let ak = self.username.as_str();
+                match (provider.is_empty(), ak.is_empty()) {
+                    (false, false) => format!("{provider} · {ak}"),
+                    (false, true) => provider.to_string(),
+                    (true, false) => ak.to_string(),
+                    (true, true) => "API / AK-SK 凭据".to_string(),
+                }
+            }
+            "server" => {
+                let host = self.dev_meta.get("host").map(String::as_str).unwrap_or("");
+                let port = self.dev_meta.get("port").map(String::as_str).unwrap_or("22");
+                if self.username.is_empty() {
+                    format!("{host}:{port}")
+                } else {
+                    format!("{}@{}:{}", self.username, host, port)
+                }
+            }
+            "database" => {
+                let engine = self.dev_meta.get("dbEngine").map(String::as_str).unwrap_or("DB");
+                let host = self.dev_meta.get("host").map(String::as_str).unwrap_or("");
+                let db = self.dev_meta.get("databaseName").map(String::as_str).unwrap_or("");
+                if db.is_empty() {
+                    format!("{engine} · {host}")
+                } else {
+                    format!("{engine} · {host}/{db}")
+                }
+            }
+            "secureNote" => {
+                let fmt = self.dev_meta.get("noteFormat").map(String::as_str).unwrap_or("text");
+                format!("加密笔记 ({fmt})")
+            }
+            _ => self.username.clone(),
+        }
+    }
+
     pub fn to_metadata_json(&self, is_default: bool) -> JsonValue {
         obj(vec![
             ("id", jstr(self.id.clone())),
+            ("itemKind", jstr(self.item_kind.clone())),
             ("title", jstr(self.title.clone())),
             ("domain", jstr(self.domain.clone())),
             ("username", jstr(self.username.clone())),
+            ("subtitle", jstr(self.subtitle())),
+            ("devMeta", dev_meta_to_json(&self.dev_meta, false)),
             ("hasTotp", JsonValue::Bool(!self.totp_secret.trim().is_empty())),
             ("isDefault", JsonValue::Bool(is_default)),
             ("updatedAtMs", JsonValue::Number(self.updated_at_ms as i64)),
@@ -99,11 +167,13 @@ impl BridgeLoginItem {
 
         obj(vec![
             ("id", jstr(self.id.clone())),
+            ("itemKind", jstr(self.item_kind.clone())),
             ("title", jstr(self.title.clone())),
             ("domain", jstr(self.domain.clone())),
             ("username", jstr(self.username.clone())),
             ("password", jstr(self.password.clone())),
             ("notes", jstr(self.notes.clone())),
+            ("devMeta", dev_meta_to_json(&self.dev_meta, true)),
             ("isFavorite", JsonValue::Bool(false)),
             ("sections", sections),
             ("updatedAtMs", JsonValue::Number(self.updated_at_ms as i64)),
@@ -279,7 +349,7 @@ impl VaultBridge {
         ]))
     }
 
-    /// Returns ONLY non-secret metadata matching exact lowercase ASCII domain.
+    /// Returns ONLY non-secret metadata matching exact lowercase ASCII domain (`itemKind == "login"` ONLY).
     pub fn query_domain(&self, domain: &str) -> Result<JsonValue, &'static str> {
         if !self.is_unlocked() {
             return Err("vault_locked");
@@ -288,7 +358,7 @@ impl VaultBridge {
         let matched: Vec<JsonValue> = self
             .items
             .iter()
-            .filter(|i| i.domain == clean)
+            .filter(|i| i.item_kind == "login" && i.domain == clean)
             .enumerate()
             .map(|(idx, i)| i.to_metadata_json(idx == 0))
             .collect();
@@ -298,19 +368,26 @@ impl VaultBridge {
         ]))
     }
 
-    pub fn list_items(&self, query: &str) -> Result<JsonValue, &'static str> {
+    pub fn list_items(&self, query: &str, kind_filter: Option<&str>) -> Result<JsonValue, &'static str> {
         if !self.is_unlocked() {
             return Err("vault_locked");
         }
         let q = query.trim().to_ascii_lowercase();
+        let kf = kind_filter.unwrap_or("").trim();
         let matched: Vec<JsonValue> = self
             .items
             .iter()
+            .filter(|i| kf.is_empty() || kf == "all" || i.item_kind == kf)
             .filter(|i| {
                 q.is_empty()
                     || i.title.to_ascii_lowercase().contains(&q)
                     || i.domain.contains(&q)
                     || i.username.to_ascii_lowercase().contains(&q)
+                    || i.subtitle().to_ascii_lowercase().contains(&q)
+                    || i.dev_meta
+                        .iter()
+                        .filter(|(k, _)| k.as_str() != "sshPrivateKey")
+                        .any(|(_, v)| v.to_ascii_lowercase().contains(&q))
             })
             .map(|i| i.to_metadata_json(false))
             .collect();
@@ -334,7 +411,7 @@ impl VaultBridge {
 
         if let Some(dom) = expected_domain {
             let clean = normalize_exact_domain(dom)?;
-            if item.domain != clean {
+            if item.item_kind != "login" || item.domain != clean {
                 return Err("domain_mismatch_blocked");
             }
         }
@@ -351,11 +428,13 @@ impl VaultBridge {
 
         Ok(obj(vec![
             ("id", jstr(item.id.clone())),
+            ("itemKind", jstr(item.item_kind.clone())),
             ("title", jstr(item.title.clone())),
             ("domain", jstr(item.domain.clone())),
             ("username", jstr(item.username.clone())),
             ("password", jstr(item.password.clone())),
             ("notes", jstr(item.notes.clone())),
+            ("devMeta", dev_meta_to_json(&item.dev_meta, true)),
             ("totpCode", totp_code),
             ("totpRemaining", totp_remaining),
             ("hasTotp", JsonValue::Bool(!item.totp_secret.trim().is_empty())),
@@ -374,7 +453,7 @@ impl VaultBridge {
         if let Some(existing) = self
             .items
             .iter()
-            .find(|i| i.domain == clean && i.username == user)
+            .find(|i| i.item_kind == "login" && i.domain == clean && i.username == user)
         {
             if existing.password == password {
                 Ok(obj(vec![("action", jstr("unchanged"))]))
@@ -398,12 +477,14 @@ impl VaultBridge {
     pub fn save_item(
         &mut self,
         existing_id: Option<&str>,
+        item_kind: Option<&str>,
         title: &str,
         domain: &str,
         username: &str,
         password: &str,
         notes: &str,
         totp_secret: &str,
+        dev_meta_in: BTreeMap<String, String>,
     ) -> Result<JsonValue, &'static str> {
         let Some(root_key) = self.active_root_key.as_ref() else {
             return Err("vault_locked");
@@ -416,23 +497,61 @@ impl VaultBridge {
             .cloned()
             .ok_or("identity_not_found")?;
 
-        let clean_domain = normalize_exact_domain(domain)?;
+        let kind = normalize_item_kind(item_kind);
+        let clean_domain = if kind == "login" {
+            normalize_exact_domain(domain)?
+        } else if domain.trim().is_empty() {
+            String::new()
+        } else {
+            domain.trim().to_ascii_lowercase()
+        };
         let clean_user = username.trim();
         let clean_title = if title.trim().is_empty() {
             clean_domain.clone()
         } else {
             title.trim().to_string()
         };
-        if clean_user.is_empty() || password.is_empty() {
-            return Err("empty_required_fields");
+
+        match kind {
+            "login" => {
+                if clean_title.is_empty() || clean_user.is_empty() || password.is_empty() {
+                    return Err("empty_required_fields");
+                }
+            }
+            "apiCredential" => {
+                if clean_title.is_empty() || password.is_empty() {
+                    return Err("empty_required_fields");
+                }
+            }
+            "server" => {
+                let has_host = dev_meta_in.get("host").is_some_and(|h| !h.trim().is_empty());
+                let has_key = dev_meta_in.get("sshPrivateKey").is_some_and(|k| !k.trim().is_empty());
+                if clean_title.is_empty() || !has_host || (password.is_empty() && !has_key) {
+                    return Err("empty_required_fields");
+                }
+            }
+            "database" => {
+                let has_host = dev_meta_in.get("host").is_some_and(|h| !h.trim().is_empty());
+                if clean_title.is_empty() || !has_host || password.is_empty() {
+                    return Err("empty_required_fields");
+                }
+            }
+            "secureNote" if clean_title.is_empty() || notes.trim().is_empty() => {
+                return Err("empty_required_fields");
+            }
+            _ => {}
         }
 
         let existing = existing_id
             .and_then(|id| self.items.iter().find(|i| i.id == id))
             .or_else(|| {
-                self.items
-                    .iter()
-                    .find(|i| i.domain == clean_domain && i.username == clean_user)
+                if kind == "login" {
+                    self.items
+                        .iter()
+                        .find(|i| i.item_kind == "login" && i.domain == clean_domain && i.username == clean_user)
+                } else {
+                    None
+                }
             })
             .cloned();
 
@@ -463,15 +582,22 @@ impl VaultBridge {
         } else {
             totp_secret.trim().to_string()
         };
+        let merged_meta = if dev_meta_in.is_empty() {
+            existing.as_ref().map(|e| e.dev_meta.clone()).unwrap_or_default()
+        } else {
+            dev_meta_in
+        };
 
         let new_item = BridgeLoginItem {
             id: item_id,
+            item_kind: kind.to_string(),
             title: clean_title,
             domain: clean_domain,
             username: clean_user.to_string(),
             password: password.to_string(),
             notes: merged_notes,
             totp_secret: merged_totp,
+            dev_meta: merged_meta,
             updated_at_ms: now_unix_secs().saturating_mul(1000),
             revision_id: rev_bytes,
             object_id_hex: String::new(),
@@ -600,14 +726,24 @@ fn reconstruct_items(
             continue;
         }
         let totp_secret = extract_primary_totp(&val);
+        let mut dev_meta = BTreeMap::new();
+        if let Some(dm) = val.get("devMeta").and_then(JsonValue::as_object) {
+            for (k, v) in dm {
+                if let Some(s) = v.as_str() {
+                    dev_meta.insert(k.clone(), s.to_string());
+                }
+            }
+        }
         let item = BridgeLoginItem {
             id: item_id.clone(),
+            item_kind: normalize_item_kind(val.get_str("itemKind")).to_string(),
             title: val.get_str("title").unwrap_or("").to_string(),
             domain: val.get_str("domain").unwrap_or("").to_ascii_lowercase(),
             username: val.get_str("username").unwrap_or("").to_string(),
             password: val.get_str("password").unwrap_or("").to_string(),
             notes: val.get_str("notes").unwrap_or("").to_string(),
             totp_secret,
+            dev_meta,
             updated_at_ms: val.get_u64("updatedAtMs").unwrap_or(0),
             revision_id: *sealed.header.revision_id.as_bytes(),
             object_id_hex: oid_hex,

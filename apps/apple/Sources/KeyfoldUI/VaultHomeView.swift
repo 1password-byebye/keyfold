@@ -8,6 +8,7 @@ public struct VaultHomeView: View {
     let onAddNewIdentity: () -> Void
 
     @State private var searchText: String = ""
+    @State private var selectedKindFilter: VaultItemKind? = nil
     @State private var sortOrder: VaultSortOrder = .recent
     @State private var showIdentitySwitcher: Bool = false
     @State private var showSortSheet: Bool = false
@@ -24,7 +25,7 @@ public struct VaultHomeView: View {
     }
 
     private var platforms: [PlatformGroup] {
-        vault.platformGroups(matching: searchText, sortOrder: sortOrder)
+        vault.platformGroups(matching: searchText, sortOrder: sortOrder, kindFilter: selectedKindFilter)
     }
 
     private var favorites: [PlatformGroup] {
@@ -101,6 +102,21 @@ public struct VaultHomeView: View {
                         .frame(height: 45)
                         .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
 
+                        // Kind filter pills (全部 / 登录 / API·AK / 服务器 / 数据库 / 笔记)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                kindFilterPill(title: "全部", icon: "square.grid.2x2", active: selectedKindFilter == nil) {
+                                    selectedKindFilter = nil
+                                }
+                                ForEach(VaultItemKind.allCases, id: \.self) { kind in
+                                    kindFilterPill(title: kind.shortTitle, icon: kind.sfSymbol, active: selectedKindFilter == kind) {
+                                        selectedKindFilter = (selectedKindFilter == kind) ? nil : kind
+                                    }
+                                }
+                            }
+                            .padding(.top, 12)
+                        }
+
                         // Favorites horizontal 4-column track (`个人收藏`)
                         if !favorites.isEmpty {
                             Text("个人收藏")
@@ -127,7 +143,7 @@ public struct VaultHomeView: View {
                         // All Platforms header + sort switcher
                         HStack(alignment: .firstTextBaseline) {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "全部平台" : "搜索结果")
+                                Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (selectedKindFilter?.title ?? "全部凭据") : "搜索结果")
                                     .font(.system(size: 19, weight: .semibold))
                                     .foregroundStyle(Indigo21.ink)
                                 Text("\(platforms.count)")
@@ -200,6 +216,21 @@ public struct VaultHomeView: View {
         }
     }
 
+    private func kindFilterPill(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                Text(title).font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(active ? .white : Indigo21.brand)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(active ? Indigo21.action : Indigo21.card, in: Capsule())
+            .overlay(Capsule().stroke(Indigo21.line, lineWidth: active ? 0 : 0.75))
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private func destinationView(for group: PlatformGroup) -> some View {
         if group.isMultiAccount {
@@ -249,7 +280,7 @@ private struct FavoritePlatformTile: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 8) {
-                PlatformLogoView(domain: group.domain, title: group.title, size: 38)
+                PlatformLogoView(domain: group.domain, title: group.title, size: 38, itemKind: group.itemKind)
                 Text(group.title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Indigo21.ink)
@@ -280,7 +311,7 @@ private struct PlatformListRow: View {
 
     var body: some View {
         HStack(spacing: 13) {
-            PlatformLogoView(domain: group.domain, title: group.title, size: 44)
+            PlatformLogoView(domain: group.domain, title: group.title, size: 44, itemKind: group.itemKind)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(group.title)
@@ -302,6 +333,13 @@ private struct PlatformListRow: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else if group.itemKind != .login {
+                Text(group.itemKind.shortTitle)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Indigo21.brand)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Indigo21.wash, in: Capsule())
             }
 
             Image(systemName: "chevron.right")
@@ -314,6 +352,9 @@ private struct PlatformListRow: View {
     }
 
     private var subtitle: String {
+        if group.itemKind != .login {
+            return group.primaryAccount.subtitleText
+        }
         if isSearching && group.accounts.count == 1 {
             return group.primaryAccount.username
         }

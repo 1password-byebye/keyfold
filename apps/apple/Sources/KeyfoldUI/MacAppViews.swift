@@ -8,6 +8,11 @@ public enum MacSidebarItem: Hashable, Sendable {
     case allPlatforms
     case favorites
     case multiAccount
+    case logins
+    case apiCredentials
+    case servers
+    case databases
+    case secureNotes
     case conflicts
     case syncCenter
     case identitySecurity
@@ -320,14 +325,23 @@ public struct KeyfoldMacRootView: View {
     // MARK: - 2. Main 3-Column macOS Workspace (`NavigationSplitView`)
 
     private var filteredPlatforms: [PlatformGroup] {
-        let base = vault.platformGroups(matching: searchText, sortOrder: sortOrder)
         switch sidebarSelection {
         case .favorites:
-            return base.filter(\.isFavorite)
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder).filter(\.isFavorite)
         case .multiAccount:
-            return base.filter(\.isMultiAccount)
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder).filter(\.isMultiAccount)
+        case .logins:
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder, kindFilter: .login)
+        case .apiCredentials:
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder, kindFilter: .apiCredential)
+        case .servers:
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder, kindFilter: .server)
+        case .databases:
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder, kindFilter: .database)
+        case .secureNotes:
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder, kindFilter: .secureNote)
         default:
-            return base
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder)
         }
     }
 
@@ -418,7 +432,7 @@ public struct KeyfoldMacRootView: View {
 
             List(selection: $sidebarSelection) {
                 Section("保险库") {
-                    sidebarRow(.allPlatforms, title: "全部平台", icon: "lock.rectangle.stack", count: vault.platformGroups().count)
+                    sidebarRow(.allPlatforms, title: "全部凭据", icon: "lock.rectangle.stack", count: vault.platformGroups().count)
                     sidebarRow(.favorites, title: "个人收藏", icon: "star.fill", count: vault.favoritePlatforms.count)
                     sidebarRow(.multiAccount, title: "多账号平台", icon: "person.2.fill", count: vault.platformGroups().filter(\.isMultiAccount).count)
 
@@ -436,6 +450,14 @@ public struct KeyfoldMacRootView: View {
                         }
                     }
                     .tag(MacSidebarItem.conflicts)
+                }
+
+                Section("按类型") {
+                    sidebarRow(.logins, title: "网站登录", icon: VaultItemKind.login.sfSymbol, count: vault.platformGroups(kindFilter: .login).count)
+                    sidebarRow(.apiCredentials, title: "API 密钥 / AK-SK", icon: VaultItemKind.apiCredential.sfSymbol, count: vault.items.filter { $0.itemKind == .apiCredential }.count)
+                    sidebarRow(.servers, title: "服务器 / SSH", icon: VaultItemKind.server.sfSymbol, count: vault.items.filter { $0.itemKind == .server }.count)
+                    sidebarRow(.databases, title: "数据库", icon: VaultItemKind.database.sfSymbol, count: vault.items.filter { $0.itemKind == .database }.count)
+                    sidebarRow(.secureNotes, title: "安全笔记", icon: VaultItemKind.secureNote.sfSymbol, count: vault.items.filter { $0.itemKind == .secureNote }.count)
                 }
 
                 Section("同步与安全") {
@@ -508,7 +530,7 @@ public struct KeyfoldMacRootView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 13))
                         .foregroundStyle(Indigo21.muted)
-                    TextField("搜索平台、域名或用户名", text: $searchText)
+                    TextField("搜索网站、AK、服务器或数据库", text: $searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13.5))
                 }
@@ -535,11 +557,11 @@ public struct KeyfoldMacRootView: View {
                     Image(systemName: "key.fill")
                         .font(.system(size: 32))
                         .foregroundStyle(Indigo21.brandPale)
-                    Text(searchText.isEmpty ? "还没有登录信息" : "未找到匹配账号")
+                    Text(searchText.isEmpty ? "当前分类还没有凭据" : "未找到匹配条目")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Indigo21.ink)
                     if searchText.isEmpty {
-                        Button("添加第一个账号") { showAddLoginSheet = true }
+                        Button("添加新凭据") { showAddLoginSheet = true }
                             .buttonStyle(.borderedProminent)
                             .tint(Indigo21.action)
                     }
@@ -557,7 +579,7 @@ public struct KeyfoldMacRootView: View {
                                 selectedAccountID = group.primaryAccount.id
                             } label: {
                                 HStack(spacing: 11) {
-                                    PlatformLogoView(domain: group.domain, title: group.title, size: 38)
+                                    PlatformLogoView(domain: group.domain, title: group.title, size: 38, itemKind: group.itemKind)
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 5) {
                                             Text(group.title)
@@ -573,7 +595,7 @@ public struct KeyfoldMacRootView: View {
                                                 Circle().fill(Indigo21.danger).frame(width: 7, height: 7)
                                             }
                                         }
-                                        Text(group.isMultiAccount ? group.domain : group.primaryAccount.username)
+                                        Text(group.isMultiAccount ? group.domain : group.primaryAccount.subtitleText)
                                             .font(.system(size: 12.5))
                                             .foregroundStyle(Indigo21.sub)
                                             .lineLimit(1)
@@ -584,6 +606,13 @@ public struct KeyfoldMacRootView: View {
                                             .font(.system(size: 11, weight: .semibold))
                                             .foregroundStyle(Indigo21.brand)
                                             .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Indigo21.tint, in: Capsule())
+                                    } else if group.itemKind != .login {
+                                        Text(group.itemKind.shortTitle)
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(Indigo21.brand)
+                                            .padding(.horizontal, 7)
                                             .padding(.vertical, 3)
                                             .background(Indigo21.tint, in: Capsule())
                                     }
@@ -823,7 +852,7 @@ private struct MacPlatformInspectorView: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var accounts: [LoginItem] {
-        vault.accounts(forDomain: domain)
+        vault.accounts(forGroupKey: domain)
     }
 
     private var activeAccount: LoginItem? {
@@ -839,7 +868,7 @@ private struct MacPlatformInspectorView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     // Platform + Multi-Account Header
                     HStack(spacing: 16) {
-                        PlatformLogoView(domain: domain, title: account.title, size: 60)
+                        PlatformLogoView(domain: account.domain, title: account.title, size: 60, itemKind: account.itemKind)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
                                 Text(account.title)
@@ -854,22 +883,33 @@ private struct MacPlatformInspectorView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
-                            HStack(spacing: 6) {
-                                Image(systemName: "globe")
-                                Text(domain)
+                            if account.itemKind == .login {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "globe")
+                                    Text(account.domain)
+                                }
+                                .font(.system(size: 14))
+                                .foregroundStyle(Indigo21.sub)
+                            } else {
+                                HStack(spacing: 6) {
+                                    Image(systemName: account.itemKind.sfSymbol)
+                                    Text(account.itemKind.title)
+                                }
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Indigo21.brand)
                             }
-                            .font(.system(size: 14))
-                            .foregroundStyle(Indigo21.sub)
                         }
                         Spacer()
 
-                        Button {
-                            onAddAccountToPlatform(account.title, domain)
-                        } label: {
-                            Label("添加账号", systemImage: "plus")
-                                .font(.system(size: 13.5, weight: .semibold))
+                        if account.itemKind == .login {
+                            Button {
+                                onAddAccountToPlatform(account.title, account.domain)
+                            } label: {
+                                Label("添加账号", systemImage: "plus")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.bordered)
 
                         Button {
                             onEditAccount(account)
@@ -881,8 +921,8 @@ private struct MacPlatformInspectorView: View {
                         .tint(Indigo21.action)
                     }
 
-                    // Multi-account switcher bar when platform has > 1 accounts
-                    if accounts.count > 1 {
+                    // Multi-account switcher bar when web login platform has > 1 accounts
+                    if account.itemKind == .login && accounts.count > 1 {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Text("同平台账号（\(accounts.count)）")
@@ -891,7 +931,7 @@ private struct MacPlatformInspectorView: View {
                                 Spacer()
                                 if account.id != accounts.first?.id {
                                     Button("设为默认账号") {
-                                        vault.setDefaultAccount(account.id, forDomain: domain)
+                                        vault.setDefaultAccount(account.id, forDomain: account.domain)
                                         onToast("已将 \(account.username) 设为默认账号")
                                     }
                                     .font(.system(size: 13, weight: .semibold))
@@ -932,52 +972,69 @@ private struct MacPlatformInspectorView: View {
                         }
                     }
 
-                    // Core Credentials Card
-                    GroupedCard {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("用户名").font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
-                                Text(account.username)
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(Indigo21.ink)
-                                    .textSelection(.enabled)
+                    // Core Credentials Card (tailored per itemKind)
+                    let showUser = account.itemKind == .login || !account.username.isEmpty
+                    let showSecret = account.itemKind == .login || !account.password.isEmpty
+                    if showUser || showSecret {
+                        GroupedCard {
+                            if showUser {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(account.itemKind.usernameLabel).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
+                                        Text(account.username)
+                                            .font(account.itemKind == .login ? .system(size: 16, weight: .medium) : .system(size: 15, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(Indigo21.ink)
+                                            .textSelection(.enabled)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        copyTemporary(account.username, label: account.itemKind.usernameLabel)
+                                    } label: {
+                                        Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(16)
                             }
-                            Spacer()
-                            Button {
-                                copyTemporary(account.username, label: "用户名")
-                            } label: {
-                                Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
+
+                            if showUser && showSecret {
+                                InsetDivider()
                             }
-                            .buttonStyle(.plain)
+
+                            if showSecret {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(account.itemKind.passwordLabel).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
+                                        Text(revealPassword ? account.password : String(repeating: "•", count: max(12, min(account.password.count, 18))))
+                                            .font(.system(size: 16, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(Indigo21.ink)
+                                            .textSelection(.enabled)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        revealPassword.toggle()
+                                    } label: {
+                                        Image(systemName: revealPassword ? "eye.slash" : "eye").foregroundStyle(Indigo21.sub)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button {
+                                        copyTemporary(account.password, label: account.itemKind.passwordLabel)
+                                    } label: {
+                                        Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(16)
+                            }
                         }
-                        .padding(16)
+                    }
 
-                        InsetDivider()
-
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("密码").font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
-                                Text(revealPassword ? account.password : String(repeating: "•", count: max(12, min(account.password.count, 18))))
-                                    .font(.system(size: 16, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(Indigo21.ink)
-                                    .textSelection(.enabled)
-                            }
-                            Spacer()
-                            Button {
-                                revealPassword.toggle()
-                            } label: {
-                                Image(systemName: revealPassword ? "eye.slash" : "eye").foregroundStyle(Indigo21.sub)
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                copyTemporary(account.password, label: "密码")
-                            } label: {
-                                Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
-                            }
-                            .buttonStyle(.plain)
+                    // Developer / Infrastructure Metadata + Quick-Copy Snippet Card
+                    if account.itemKind != .login {
+                        DevItemMetadataDetailSection(item: account) { value, label in
+                            copyTemporary(value, label: label)
                         }
-                        .padding(16)
                     }
 
                     // Live Rust TOTP Hero Card
@@ -1061,9 +1118,27 @@ private struct MacPlatformInspectorView: View {
 
                     if !account.notes.isEmpty {
                         GroupedCard {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("备注").font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
-                                Text(account.notes).font(.system(size: 14.5)).foregroundStyle(Indigo21.ink).textSelection(.enabled)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(account.itemKind == .secureNote ? "加密内容" : "备注")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Indigo21.sub)
+                                    Spacer()
+                                    if account.itemKind == .secureNote {
+                                        Button {
+                                            copyTemporary(account.notes, label: "加密内容")
+                                        } label: {
+                                            Label("复制正文", systemImage: "doc.on.doc")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundStyle(Indigo21.brand)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                Text(account.notes)
+                                    .font(account.itemKind == .secureNote ? .system(size: 13.5, design: .monospaced) : .system(size: 14.5))
+                                    .foregroundStyle(Indigo21.ink)
+                                    .textSelection(.enabled)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(16)
@@ -1192,7 +1267,9 @@ private struct MacConflictWorkbenchView: View {
                                                         username: branch.username,
                                                         password: branch.password,
                                                         notes: branch.notes,
-                                                        sections: branch.sections
+                                                        sections: branch.sections,
+                                                        itemKind: branch.itemKind,
+                                                        devMeta: branch.devMeta
                                                     )
                                                     onToast("已写入双父合并版本 \(merged.shortRevisionHex)，冲突已收敛")
                                                 } catch {

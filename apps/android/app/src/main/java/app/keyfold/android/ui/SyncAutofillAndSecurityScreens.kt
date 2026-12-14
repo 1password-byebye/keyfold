@@ -793,7 +793,9 @@ fun ConflictMergeScreen(
                     username = chosen.username,
                     password = mergedPassword,
                     notes = mergedNotes,
-                    sections = chosen.sections
+                    sections = chosen.sections,
+                    itemKind = chosen.resolvedItemKind,
+                    devMeta = chosen.resolvedDevMeta
                 )
                 onMerged()
             } catch (e: Exception) {
@@ -813,7 +815,13 @@ fun AutofillPreviewScreen(
 ) {
     val palette = LocalIndigo.current
     val context = LocalContext.current
-    var testDomain by remember { mutableStateOf(uiState.items.firstOrNull()?.domain ?: "github.com") }
+    var testDomain by remember {
+        mutableStateOf(
+            uiState.items.firstOrNull {
+                it.resolvedItemKind == app.keyfold.android.core.VaultItemKind.LOGIN && it.domain.isNotBlank()
+            }?.domain ?: "github.com"
+        )
+    }
     val cleanTest = testDomain.trim().lowercase()
     val hasNonAscii = cleanTest.any { it.code > 127 }
     val validFormat = VaultController.isValidExactDomain(cleanTest) && !hasNonAscii

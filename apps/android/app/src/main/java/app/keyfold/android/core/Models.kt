@@ -1,5 +1,6 @@
 package app.keyfold.android.core
 
+import com.google.gson.annotations.SerializedName
 import java.net.URI
 import java.util.Arrays
 import java.util.Base64
@@ -162,13 +163,73 @@ data class FieldSection(
     val isUngrouped: Boolean get() = name.trim().isEmpty()
 }
 
+enum class VaultItemKind(
+    val raw: String,
+    val title: String,
+    val shortTitle: String,
+    val usernameLabel: String,
+    val passwordLabel: String
+) {
+    @SerializedName("login")
+    LOGIN("login", "网站登录", "登录", "用户名", "密码"),
+    @SerializedName("apiCredential")
+    API_CREDENTIAL("apiCredential", "API 密钥 / AK-SK", "API·AK", "Access Key ID (AK)", "Secret Key (SK) / Token"),
+    @SerializedName("server")
+    SERVER("server", "服务器 / SSH", "服务器", "SSH 用户名", "登录密码 / 私钥口令"),
+    @SerializedName("database")
+    DATABASE("database", "数据库", "数据库", "数据库用户名", "数据库密码"),
+    @SerializedName("secureNote")
+    SECURE_NOTE("secureNote", "安全笔记 / 密钥", "笔记", "标识 / 标签", "关联口令（可选）");
+
+    companion object {
+        fun fromRaw(raw: String?): VaultItemKind = entries.firstOrNull { it.raw == raw } ?: LOGIN
+    }
+}
+
+data class DevCredentialMeta(
+    val provider: String = "",
+    val endpoint: String = "",
+    val envPrefix: String = "",
+    val expiresAt: String = "",
+    val scope: String = "",
+    val host: String = "",
+    val port: String = "",
+    val sshPrivateKey: String = "",
+    val sshPublicKey: String = "",
+    val jumpHost: String = "",
+    val dbEngine: String = "",
+    val databaseName: String = "",
+    val sslMode: String = "",
+    val noteFormat: String = ""
+) {
+    @Suppress("USELESS_ELVIS")
+    fun safe(): DevCredentialMeta = DevCredentialMeta(
+        provider = provider ?: "",
+        endpoint = endpoint ?: "",
+        envPrefix = envPrefix ?: "",
+        expiresAt = expiresAt ?: "",
+        scope = scope ?: "",
+        host = host ?: "",
+        port = port ?: "",
+        sshPrivateKey = sshPrivateKey ?: "",
+        sshPublicKey = sshPublicKey ?: "",
+        jumpHost = jumpHost ?: "",
+        dbEngine = dbEngine ?: "",
+        databaseName = databaseName ?: "",
+        sslMode = sslMode ?: "",
+        noteFormat = noteFormat ?: ""
+    )
+}
+
 data class LoginItem(
     val id: String = UUID.randomUUID().toString(),
+    val itemKind: VaultItemKind? = VaultItemKind.LOGIN,
     val title: String,
     val domain: String,
     val username: String,
     val password: String,
     val notes: String = "",
+    val devMeta: DevCredentialMeta? = DevCredentialMeta(),
     val isFavorite: Boolean = false,
     val sections: List<FieldSection> = listOf(FieldSection(name = "", fields = emptyList())),
     val updatedAtMs: Long = System.currentTimeMillis(),
@@ -179,6 +240,113 @@ data class LoginItem(
     val keyGeneration: Int = 1,
     val dualSignatureVerified: Boolean = true
 ) {
+    val resolvedItemKind: VaultItemKind get() = itemKind ?: VaultItemKind.LOGIN
+    val resolvedDevMeta: DevCredentialMeta get() = (devMeta ?: DevCredentialMeta()).safe()
+
+    @Suppress("USELESS_ELVIS")
+    fun normalized(): LoginItem = copy(
+        itemKind = resolvedItemKind,
+        domain = domain ?: "",
+        username = username ?: "",
+        password = password ?: "",
+        notes = notes ?: "",
+        devMeta = resolvedDevMeta,
+        sections = sections ?: listOf(FieldSection(name = "", fields = emptyList())),
+        objectIDHex = objectIDHex ?: "",
+        authorDeviceName = authorDeviceName ?: "Android"
+    )
+
+    val groupKey: String
+        get() = if (resolvedItemKind == VaultItemKind.LOGIN) domain else "item:$id"
+
+    val subtitleText: String
+        get() {
+            val m = resolvedDevMeta
+            return when (resolvedItemKind) {
+                VaultItemKind.LOGIN -> username
+                VaultItemKind.API_CREDENTIAL -> {
+                    val parts = listOf(m.provider, username).map { it.trim() }.filter { it.isNotEmpty() }
+                    if (parts.isEmpty()) "API / AK-SK 密钥" else parts.joinToString(" · ")
+                }
+                VaultItemKind.SERVER -> {
+                    val host = m.host.ifBlank { domain }
+                    val port = m.port.ifBlank { "22" }
+                    if (username.isBlank()) "$host:$port" else "$username@$host:$port"
+                }
+                VaultItemKind.DATABASE -> {
+                    val eng = m.dbEngine.ifBlank { "Database" }
+                    val target = if (m.databaseName.isBlank()) m.host else "${m.host}/${m.databaseName}"
+                    "$eng · $target"
+                }
+                VaultItemKind.SECURE_NOTE -> {
+                    val fmt = if (m.noteFormat.isBlank()) "加密文本" else m.noteFormat.uppercase()
+                    "安全笔记 · $fmt"
+                }
+            }
+        }
+
+    val quickCopySnippet: Pair<String, String>?
+        get() {
+            val m = resolvedDevMeta
+            return when (resolvedItemKind) {
+                VaultItemKind.LOGIN -> null
+                VaultItemKind.API_CREDENTIAL -> {
+                    val p = m.envPrefix.trim().uppercase().ifEmpty { "API" }
+                    when {
+                        username.isNotBlank() -> {
+                            val lines = mutableListOf(
+                                "export ${p}_ACCESS_KEY_ID='$username'",
+                                "export ${p}_SECRET_ACCESS_KEY='$password'"
+                            )
+                            if (m.endpoint.isNotBlank()) {
+                                lines.add("export ${p}_REGION='${m.endpoint.trim()}'")
+                            }
+                            "复制 export 环境变量" to lines.joinToString("\n")
+                        }
+                        password.isNotBlank() -> "复制 export API_KEY" to "export ${p}_API_KEY='$password'"
+                        else -> null
+                    }
+                }
+                VaultItemKind.SERVER -> {
+                    val host = m.host.trim()
+                    if (host.isEmpty()) return null
+                    val user = username.trim().ifEmpty { "root" }
+                    val port = m.port.trim()
+                    val portArg = if (port.isNotEmpty() && port != "22") " -p $port" else ""
+                    val jumpArg = if (m.jumpHost.isNotBlank()) " -J ${m.jumpHost.trim()}" else ""
+                    "复制 SSH 连接命令" to "ssh$jumpArg $user@$host$portArg"
+                }
+                VaultItemKind.DATABASE -> {
+                    val host = m.host.trim()
+                    if (host.isEmpty()) return null
+                    val eng = m.dbEngine.lowercase()
+                    val port = m.port.trim()
+                    val db = m.databaseName.trim()
+                    when {
+                        eng.contains("redis") -> {
+                            val p = port.ifEmpty { "6379" }
+                            val auth = if (password.isEmpty()) "" else ":$password@"
+                            "复制 Redis DSN" to "redis://$auth$host:$p/${db.ifEmpty { "0" }}"
+                        }
+                        eng.contains("mongo") -> {
+                            val p = port.ifEmpty { "27017" }
+                            "复制 MongoDB URI" to "mongodb://$username:$password@$host:$p/$db"
+                        }
+                        eng.contains("mysql") -> {
+                            val p = port.ifEmpty { "3306" }
+                            "复制 MySQL DSN" to "mysql://$username:$password@$host:$p/$db"
+                        }
+                        else -> {
+                            val p = port.ifEmpty { "5432" }
+                            val ssl = if (m.sslMode.isBlank()) "" else "?sslmode=${m.sslMode.trim()}"
+                            "复制 PostgreSQL DSN" to "postgresql://$username:$password@$host:$p/$db$ssl"
+                        }
+                    }
+                }
+                VaultItemKind.SECURE_NOTE -> if (notes.isBlank()) null else ("复制加密笔记正文" to notes)
+            }
+        }
+
     val revisionID: ByteArray get() = Base64.getDecoder().decode(revisionIDBase64)
     val shortRevisionHex: String get() = "rev_" + revisionID.take(4).toByteArray().toHexLower()
 
@@ -194,9 +362,10 @@ data class PlatformGroup(
     val accounts: List<LoginItem>
 ) {
     val primaryAccount: LoginItem get() = accounts.first()
+    val itemKind: VaultItemKind get() = primaryAccount.resolvedItemKind
     val title: String get() = primaryAccount.title
     val isFavorite: Boolean get() = accounts.any { it.isFavorite }
-    val isMultiAccount: Boolean get() = accounts.size > 1
+    val isMultiAccount: Boolean get() = itemKind == VaultItemKind.LOGIN && accounts.size > 1
     val mostRecentUseMs: Long get() = accounts.maxOfOrNull { it.lastUsedAtMs } ?: primaryAccount.updatedAtMs
 }
 

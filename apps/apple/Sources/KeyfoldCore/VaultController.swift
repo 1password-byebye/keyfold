@@ -115,13 +115,14 @@ public final class VaultController: ObservableObject {
         lastErrorMessage = nil
     }
 
-    // MARK: - Platform Grouping (One Platform, Multiple Accounts)
+    // MARK: - Platform Grouping & Developer Multi-Kind Support
 
-    /// Returns all accounts matching exact `domain` inside the active identity,
-    /// placing the user's chosen default account first.
+    /// Returns all web login accounts matching exact `domain` inside the active identity
+    /// (strictly `.login` only so AK/SK, SSH, DB & Notes never leak into autofill).
     public func accounts(forDomain domain: String) -> [LoginItem] {
         let normalized = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var matched = items.filter { $0.domain == normalized }
+        guard !normalized.isEmpty else { return [] }
+        var matched = items.filter { $0.itemKind == .login && $0.domain == normalized }
         guard !matched.isEmpty else { return [] }
         if let defaultID = activeProfile?.defaultAccountIDs[normalized],
            let idx = matched.firstIndex(where: { $0.id == defaultID }) {
@@ -131,26 +132,52 @@ public final class VaultController: ObservableObject {
         return matched
     }
 
-    /// Groups credentials strictly by exact domain inside the current local profile.
-    public func platformGroups(matching query: String = "", sortOrder: VaultSortOrder = .recent) -> [PlatformGroup] {
+    /// Resolves accounts for either an exact login domain OR a developer item groupKey (`item:<uuid>`).
+    public func accounts(forGroupKey key: String) -> [LoginItem] {
+        if key.hasPrefix("item:") {
+            let rawUUID = String(key.dropFirst(5))
+            if let uuid = UUID(uuidString: rawUUID),
+               let found = items.first(where: { $0.id == uuid }) {
+                return [found]
+            }
+            return []
+        }
+        return accounts(forDomain: key)
+    }
+
+    /// Groups login credentials by exact domain and lists developer items (AK/SSH/DB/Notes) individually.
+    public func platformGroups(
+        matching query: String = "",
+        sortOrder: VaultSortOrder = .recent,
+        kindFilter: VaultItemKind? = nil
+    ) -> [PlatformGroup] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var orderedDomains: [String] = []
+        var orderedKeys: [String] = []
         var seen: Set<String> = []
         for item in items {
-            if seen.insert(item.domain).inserted {
-                orderedDomains.append(item.domain)
+            if let kindFilter, item.itemKind != kindFilter { continue }
+            let key = item.groupKey
+            if seen.insert(key).inserted {
+                orderedKeys.append(key)
             }
         }
 
-        var groups: [PlatformGroup] = orderedDomains.compactMap { domain in
-            let all = accounts(forDomain: domain)
+        var groups: [PlatformGroup] = orderedKeys.compactMap { key in
+            let all = accounts(forGroupKey: key)
             let filtered = q.isEmpty ? all : all.filter { acc in
                 acc.title.lowercased().contains(q)
                     || acc.domain.lowercased().contains(q)
                     || acc.username.lowercased().contains(q)
+                    || acc.subtitleText.lowercased().contains(q)
+                    || acc.devMeta.provider.lowercased().contains(q)
+                    || acc.devMeta.host.lowercased().contains(q)
+                    || acc.devMeta.databaseName.lowercased().contains(q)
+                    || acc.devMeta.endpoint.lowercased().contains(q)
+                    || acc.devMeta.scope.lowercased().contains(q)
+                    || (acc.itemKind == .secureNote && acc.notes.lowercased().contains(q))
             }
             guard !filtered.isEmpty else { return nil }
-            return PlatformGroup(domain: domain, accounts: filtered)
+            return PlatformGroup(domain: key, accounts: filtered)
         }
 
         groups.sort { a, b in
@@ -171,15 +198,14 @@ public final class VaultController: ObservableObject {
     public func setDefaultAccount(_ accountID: UUID, forDomain domain: String) {
         guard var profile = activeProfile else { return }
         let normalized = domain.lowercased()
-        guard items.contains(where: { $0.id == accountID && $0.domain == normalized }) else { return }
+        guard items.contains(where: { $0.id == accountID && $0.itemKind == .login && $0.domain == normalized }) else { return }
         profile.defaultAccountIDs[normalized] = accountID
         updateProfile(profile)
     }
 
     public func togglePlatformFavorite(domain: String) throws {
         guard isUnlocked else { throw VaultActionError.locked }
-        let normalized = domain.lowercased()
-        let platformAccounts = accounts(forDomain: normalized)
+        let platformAccounts = accounts(forGroupKey: domain)
         guard !platformAccounts.isEmpty else { return }
         let newFav = !platformAccounts.contains(where: \.isFavorite)
 
@@ -410,11 +436,13 @@ public final class VaultController: ObservableObject {
 
     public func saveLoginItem(
         existingID: UUID? = nil,
+        itemKind: VaultItemKind = .login,
         title: String,
         domain: String,
         username: String,
         password: String,
         notes: String = "",
+        devMeta: DevCredentialMeta = DevCredentialMeta(),
         sections: [FieldSection]? = nil
     ) throws -> LoginItem {
         guard isUnlocked, let profile = activeProfile else {
@@ -423,19 +451,42 @@ public final class VaultController: ObservableObject {
 
         let cleanDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let existingSite = accounts(forDomain: cleanDomain)
-        let cleanTitle = existingSite.first?.title ?? title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existingSite = itemKind == .login ? accounts(forDomain: cleanDomain) : []
+        let cleanTitle = (itemKind == .login ? existingSite.first?.title : nil)
+            ?? title.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard !cleanTitle.isEmpty, !cleanDomain.isEmpty, !cleanUser.isEmpty, !password.isEmpty else {
-            throw VaultActionError.emptyRequiredFields
-        }
-        guard Self.isValidExactDomain(cleanDomain) else {
-            throw VaultActionError.invalidDomain
-        }
-
-        // Prevent duplicate username under the same exact domain.
-        if existingSite.contains(where: { $0.username == cleanUser && $0.id != existingID }) {
-            throw VaultActionError.duplicateUsername
+        switch itemKind {
+        case .login:
+            guard !cleanTitle.isEmpty, !cleanDomain.isEmpty, !cleanUser.isEmpty, !password.isEmpty else {
+                throw VaultActionError.emptyRequiredFields
+            }
+            guard Self.isValidExactDomain(cleanDomain) else {
+                throw VaultActionError.invalidDomain
+            }
+            if existingSite.contains(where: { $0.username == cleanUser && $0.id != existingID }) {
+                throw VaultActionError.duplicateUsername
+            }
+        case .apiCredential:
+            guard !cleanTitle.isEmpty, !password.isEmpty else {
+                throw VaultActionError.emptyRequiredFields
+            }
+        case .server:
+            guard !cleanTitle.isEmpty,
+                  !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  (!password.isEmpty || !devMeta.sshPrivateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else {
+                throw VaultActionError.emptyRequiredFields
+            }
+        case .database:
+            guard !cleanTitle.isEmpty,
+                  !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !password.isEmpty else {
+                throw VaultActionError.emptyRequiredFields
+            }
+        case .secureNote:
+            guard !cleanTitle.isEmpty, !cleanNotes.isEmpty else {
+                throw VaultActionError.emptyRequiredFields
+            }
         }
 
         let oldItem = existingID.flatMap { id in items.first(where: { $0.id == id }) }
@@ -451,11 +502,13 @@ public final class VaultController: ObservableObject {
 
         let item = LoginItem(
             id: existingID ?? UUID(),
+            itemKind: itemKind,
             title: cleanTitle,
             domain: cleanDomain,
             username: cleanUser,
             password: password,
-            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+            notes: cleanNotes,
+            devMeta: devMeta,
             isFavorite: oldItem?.isFavorite ?? existingSite.first?.isFavorite ?? false,
             sections: normalizedSections,
             updatedAt: now,
@@ -931,7 +984,9 @@ public final class VaultController: ObservableObject {
         username: String,
         password: String,
         notes: String,
-        sections: [FieldSection]
+        sections: [FieldSection],
+        itemKind: VaultItemKind? = nil,
+        devMeta: DevCredentialMeta? = nil
     ) throws -> LoginItem {
         guard isUnlocked, let profile = activeProfile else { throw VaultActionError.locked }
         guard let conflict = conflicts.first(where: { $0.id == itemID }), conflict.branches.count >= 2 else {
@@ -940,13 +995,17 @@ public final class VaultController: ObservableObject {
 
         let revBytes = try RustCryptoCore.generateRootKey()
         let now = Date()
+        let resolvedKind = itemKind ?? conflict.branches[0].itemKind
+        let resolvedMeta = devMeta ?? conflict.branches[0].devMeta
         let merged = LoginItem(
             id: itemID,
+            itemKind: resolvedKind,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             domain: domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+            devMeta: resolvedMeta,
             isFavorite: conflict.branches.contains(where: \.isFavorite),
             sections: sections.isEmpty ? [FieldSection(name: "", fields: [])] : sections,
             updatedAt: now,

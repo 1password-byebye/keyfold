@@ -148,7 +148,9 @@ impl NativeHostServer {
                 req.get_str("masterPassword").unwrap_or(""),
             ),
             "query_domain" => self.vault.query_domain(req.get_str("domain").unwrap_or("")),
-            "list_items" => self.vault.list_items(req.get_str("query").unwrap_or("")),
+            "list_items" => self
+                .vault
+                .list_items(req.get_str("query").unwrap_or(""), req.get_str("itemKind")),
             "get_credentials" => self
                 .vault
                 .get_credentials(req.get_str("itemId").unwrap_or(""), req.get_str("expectedDomain")),
@@ -157,15 +159,27 @@ impl NativeHostServer {
                 req.get_str("username").unwrap_or(""),
                 req.get_str("password").unwrap_or(""),
             ),
-            "save_item" => self.vault.save_item(
-                req.get_str("existingId"),
-                req.get_str("title").unwrap_or(""),
-                req.get_str("domain").unwrap_or(""),
-                req.get_str("username").unwrap_or(""),
-                req.get_str("password").unwrap_or(""),
-                req.get_str("notes").unwrap_or(""),
-                req.get_str("totpSecret").unwrap_or(""),
-            ),
+            "save_item" => {
+                let mut dev_meta = std::collections::BTreeMap::new();
+                if let Some(dm) = req.get("devMeta").and_then(JsonValue::as_object) {
+                    for (k, v) in dm {
+                        if let Some(s) = v.as_str() {
+                            dev_meta.insert(k.clone(), s.to_string());
+                        }
+                    }
+                }
+                self.vault.save_item(
+                    req.get_str("existingId"),
+                    req.get_str("itemKind"),
+                    req.get_str("title").unwrap_or(""),
+                    req.get_str("domain").unwrap_or(""),
+                    req.get_str("username").unwrap_or(""),
+                    req.get_str("password").unwrap_or(""),
+                    req.get_str("notes").unwrap_or(""),
+                    req.get_str("totpSecret").unwrap_or(""),
+                    dev_meta,
+                )
+            }
             "generate_password" => self.vault.generate_password_json(
                 req.get_str("mode").unwrap_or("random"),
                 req.get_u64("length").unwrap_or(22) as usize,
@@ -481,6 +495,45 @@ mod tests {
             Some("update")
         );
 
+        // 7b. Developer AK/SK, Server/SSH, Database & Secure Note items (NO domain required, strictly isolated from web autofill!)
+        let ak_saved = call_rpc(obj(vec![
+            ("id", jstr("8a")),
+            ("op", jstr("save_item")),
+            ("itemKind", jstr("apiCredential")),
+            ("title", jstr("阿里云生产 OSS")),
+            ("username", jstr("LTAI5tKeyfoldProdAK")),
+            ("password", jstr("SecretAccessKey99887766")),
+            ("devMeta", obj(vec![
+                ("provider", jstr("阿里云")),
+                ("endpoint", jstr("cn-hangzhou")),
+                ("envPrefix", jstr("ALIBABA_CLOUD")),
+            ])),
+        ]));
+        assert_eq!(ak_saved.get_bool("ok"), Some(true));
+        let ak_id = ak_saved
+            .get("data")
+            .and_then(|d| d.get("item"))
+            .and_then(|i| i.get_str("id"))
+            .unwrap_or("")
+            .to_string();
+        // API AK/SK must NEVER be returned for web autofill even if someone queries its ID with a domain!
+        let ak_web_blocked = call_rpc(obj(vec![
+            ("id", jstr("8b")),
+            ("op", jstr("get_credentials")),
+            ("itemId", jstr(ak_id.clone())),
+            ("expectedDomain", jstr("aliyun.com")),
+        ]));
+        assert_eq!(ak_web_blocked.get_bool("ok"), Some(false));
+        let ak_list = call_rpc(obj(vec![
+            ("id", jstr("8c")),
+            ("op", jstr("list_items")),
+            ("itemKind", jstr("apiCredential")),
+        ]));
+        assert_eq!(
+            ak_list.get("data").and_then(|d| d.get("items")).and_then(JsonValue::as_array).map(|a| a.len()),
+            Some(1)
+        );
+
         // 8. Lock -> Unlock roundtrip verifies zero-plaintext KFR1 disk reload
         let _ = call_rpc(obj(vec![("id", jstr("9")), ("op", jstr("lock"))]));
         let locked_q = call_rpc(obj(vec![
@@ -497,7 +550,7 @@ mod tests {
         assert_eq!(unlocked.get_bool("ok"), Some(true));
         assert_eq!(
             unlocked.get("data").and_then(|d| d.get_u64("itemCount")),
-            Some(1)
+            Some(2)
         );
 
         // 9. Replay attack (re-using old seq=1) tears down tunnel & locks vault immediately!

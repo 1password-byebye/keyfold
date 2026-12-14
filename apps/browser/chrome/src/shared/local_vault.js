@@ -20,6 +20,52 @@ const decoder = new TextDecoder();
 
 const STORAGE_KEY = 'keyfold_local_encrypted_vault_v1';
 const PBKDF2_ITERATIONS = 600_000;
+const VALID_KINDS = new Set(['login', 'apiCredential', 'server', 'database', 'secureNote']);
+
+function normalizeItemKind(kind) {
+  const k = String(kind || '').trim();
+  return VALID_KINDS.has(k) ? k : 'login';
+}
+
+function sanitizeDevMeta(raw, includeSecrets = true) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (!includeSecrets && k === 'sshPrivateKey') continue;
+    if (typeof v === 'string' && v.trim() !== '') {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function computeSubtitle(item) {
+  const kind = normalizeItemKind(item.itemKind);
+  const m = item.devMeta || {};
+  switch (kind) {
+    case 'apiCredential': {
+      const parts = [m.provider || '', item.username || ''].map((s) => s.trim()).filter(Boolean);
+      return parts.length ? parts.join(' · ') : 'API / AK-SK 密钥';
+    }
+    case 'server': {
+      const host = (m.host || item.domain || '').trim();
+      const port = (m.port || '22').trim() || '22';
+      return item.username ? `${item.username}@${host}:${port}` : `${host}:${port}`;
+    }
+    case 'database': {
+      const eng = (m.dbEngine || 'DB').trim() || 'DB';
+      const host = (m.host || '').trim();
+      const db = (m.databaseName || '').trim();
+      return db ? `${eng} · ${host}/${db}` : `${eng} · ${host}`;
+    }
+    case 'secureNote': {
+      const fmt = (m.noteFormat || 'text').trim().toUpperCase();
+      return `加密笔记 (${fmt})`;
+    }
+    default:
+      return item.username || '';
+  }
+}
 
 async function deriveWrappingKey(masterPassword, salt) {
   const baseKey = await crypto.subtle.importKey(
@@ -196,7 +242,10 @@ export class LocalEncryptedVault {
             recCt
           )
         );
-        items.push(JSON.parse(decoder.decode(pt)));
+        const parsed = JSON.parse(decoder.decode(pt));
+        parsed.itemKind = normalizeItemKind(parsed.itemKind);
+        parsed.devMeta = sanitizeDevMeta(parsed.devMeta, true);
+        items.push(parsed);
         pt.fill(0);
       } catch {
         // Ignore corrupted entries fail-closed
@@ -226,12 +275,15 @@ export class LocalEncryptedVault {
     const check = normalizeExactDomain(domain);
     if (!check.ok) throw new Error(check.reason);
     const accounts = this._items
-      .filter((i) => i.domain === check.domain)
+      .filter((i) => normalizeItemKind(i.itemKind) === 'login' && i.domain === check.domain)
       .map((i, idx) => ({
         id: i.id,
+        itemKind: 'login',
         title: i.title,
         domain: i.domain,
         username: i.username,
+        subtitle: computeSubtitle(i),
+        devMeta: {},
         hasTotp: Boolean(i.totpSecret && i.totpSecret.trim()),
         isDefault: idx === 0,
         updatedAtMs: i.updatedAtMs || 0
@@ -239,22 +291,35 @@ export class LocalEncryptedVault {
     return { domain: check.domain, accounts };
   }
 
-  listItems(query = '') {
+  listItems(query = '', itemKind = '') {
     if (!this.isUnlocked()) throw new Error('vault_locked');
     const q = String(query || '').trim().toLowerCase();
+    const kf = String(itemKind || '').trim();
     const items = this._items
-      .filter(
-        (i) =>
-          !q ||
-          i.title.toLowerCase().includes(q) ||
-          i.domain.includes(q) ||
-          i.username.toLowerCase().includes(q)
-      )
+      .filter((i) => !kf || kf === 'all' || normalizeItemKind(i.itemKind) === kf)
+      .filter((i) => {
+        if (!q) return true;
+        const sub = computeSubtitle(i).toLowerCase();
+        const metaMatch = Object.entries(i.devMeta || {})
+          .filter(([k]) => k !== 'sshPrivateKey')
+          .some(([, v]) => String(v || '').toLowerCase().includes(q));
+        return (
+          (i.title || '').toLowerCase().includes(q) ||
+          (i.domain || '').toLowerCase().includes(q) ||
+          (i.username || '').toLowerCase().includes(q) ||
+          sub.includes(q) ||
+          metaMatch ||
+          (normalizeItemKind(i.itemKind) === 'secureNote' && (i.notes || '').toLowerCase().includes(q))
+        );
+      })
       .map((i) => ({
         id: i.id,
+        itemKind: normalizeItemKind(i.itemKind),
         title: i.title,
-        domain: i.domain,
-        username: i.username,
+        domain: i.domain || '',
+        username: i.username || '',
+        subtitle: computeSubtitle(i),
+        devMeta: sanitizeDevMeta(i.devMeta, false),
         hasTotp: Boolean(i.totpSecret && i.totpSecret.trim()),
         updatedAtMs: i.updatedAtMs || 0
       }));
@@ -265,9 +330,10 @@ export class LocalEncryptedVault {
     if (!this.isUnlocked()) throw new Error('vault_locked');
     const item = this._items.find((i) => i.id === itemId);
     if (!item) throw new Error('item_not_found');
+    const kind = normalizeItemKind(item.itemKind);
     if (expectedDomain) {
       const check = normalizeExactDomain(expectedDomain);
-      if (!check.ok || check.domain !== item.domain) {
+      if (!check.ok || kind !== 'login' || check.domain !== item.domain) {
         throw new Error('domain_mismatch_blocked');
       }
     }
@@ -282,11 +348,13 @@ export class LocalEncryptedVault {
     }
     return {
       id: item.id,
+      itemKind: kind,
       title: item.title,
-      domain: item.domain,
-      username: item.username,
-      password: item.password,
+      domain: item.domain || '',
+      username: item.username || '',
+      password: item.password || '',
       notes: item.notes || '',
+      devMeta: sanitizeDevMeta(item.devMeta, true),
       totpCode,
       totpRemaining,
       hasTotp: Boolean(item.totpSecret && item.totpSecret.trim())
@@ -299,7 +367,9 @@ export class LocalEncryptedVault {
     if (!check.ok) throw new Error(check.reason);
     const user = String(username || '').trim();
     if (!user || !password) return { action: 'ignore' };
-    const existing = this._items.find((i) => i.domain === check.domain && i.username === user);
+    const existing = this._items.find(
+      (i) => normalizeItemKind(i.itemKind) === 'login' && i.domain === check.domain && i.username === user
+    );
     if (existing) {
       if (existing.password === password) return { action: 'unchanged' };
       return {
@@ -312,30 +382,75 @@ export class LocalEncryptedVault {
     return { action: 'new', domain: check.domain };
   }
 
-  async saveItem({ existingId, title, domain, username, password, notes = '', totpSecret = '' }) {
+  async saveItem({
+    existingId,
+    itemKind = 'login',
+    title,
+    domain = '',
+    username = '',
+    password = '',
+    notes = '',
+    totpSecret = '',
+    devMeta = {}
+  }) {
     if (!this.isUnlocked()) throw new Error('vault_locked');
-    const check = normalizeExactDomain(domain);
-    if (!check.ok) throw new Error(check.reason);
+    const existingById = existingId ? this._items.find((i) => i.id === existingId) : null;
+    const kind = normalizeItemKind(itemKind || existingById?.itemKind);
+    const cleanTitle = String(title || '').trim();
     const cleanUser = String(username || '').trim();
-    if (!cleanUser || !password) throw new Error('empty_required_fields');
+    const cleanNotes = String(notes || '');
+    const cleanMeta = sanitizeDevMeta(devMeta, true);
+    let cleanDomain = String(domain || '').trim().toLowerCase();
+
+    if (kind === 'login') {
+      const check = normalizeExactDomain(cleanDomain);
+      if (!check.ok) throw new Error(check.reason);
+      cleanDomain = check.domain;
+      if (!cleanUser || !password) throw new Error('empty_required_fields');
+    } else {
+      if (!cleanTitle) throw new Error('empty_title');
+      if (cleanDomain) {
+        const check = normalizeExactDomain(cleanDomain);
+        if (!check.ok) throw new Error(check.reason);
+        cleanDomain = check.domain;
+      }
+      if (kind === 'apiCredential' && !cleanUser && !password) {
+        throw new Error('empty_required_fields');
+      }
+      if (kind === 'server' && !(cleanMeta.host || cleanDomain)) {
+        throw new Error('empty_host');
+      }
+      if (kind === 'database' && !cleanMeta.host) {
+        throw new Error('empty_host');
+      }
+      if (kind === 'secureNote' && !cleanNotes.trim() && !password) {
+        throw new Error('empty_note');
+      }
+    }
 
     const store = await this._loadStore();
     const profile = store.profiles.find((p) => p.id === this._activeProfileId);
     if (!profile) throw new Error('identity_not_found');
 
     const existing =
-      (existingId && this._items.find((i) => i.id === existingId)) ||
-      this._items.find((i) => i.domain === check.domain && i.username === cleanUser) ||
+      existingById ||
+      (kind === 'login'
+        ? this._items.find(
+            (i) => normalizeItemKind(i.itemKind) === 'login' && i.domain === cleanDomain && i.username === cleanUser
+          )
+        : null) ||
       null;
 
     const item = {
       id: existing ? existing.id : makeHexId('itm_', 12),
-      title: String(title || '').trim() || existing?.title || check.domain,
-      domain: check.domain,
+      itemKind: kind,
+      title: cleanTitle || existing?.title || cleanDomain || '未命名凭据',
+      domain: cleanDomain,
       username: cleanUser,
-      password,
-      notes: notes || existing?.notes || '',
+      password: String(password || ''),
+      notes: cleanNotes || (existingId ? '' : existing?.notes || ''),
       totpSecret: String(totpSecret || '').trim() || existing?.totpSecret || '',
+      devMeta: kind === 'login' ? {} : cleanMeta,
       updatedAtMs: Date.now()
     };
 
@@ -366,9 +481,12 @@ export class LocalEncryptedVault {
       saved: true,
       item: {
         id: item.id,
+        itemKind: item.itemKind,
         title: item.title,
         domain: item.domain,
         username: item.username,
+        subtitle: computeSubtitle(item),
+        devMeta: sanitizeDevMeta(item.devMeta, false),
         hasTotp: Boolean(item.totpSecret),
         updatedAtMs: item.updatedAtMs
       }

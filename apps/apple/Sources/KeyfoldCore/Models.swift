@@ -397,14 +397,146 @@ public struct FieldSection: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-/// Decrypted account record held strictly in memory while the owning identity is unlocked.
+// MARK: - Multi-Kind Vault Items (Web Login, API AK/SK, Server/SSH, Database, Secure Note)
+
+/// Vault entry category supporting both web logins (exact-domain autofill) and
+/// server/developer credentials (AK/SK, SSH, Database, Secure Notes).
+public enum VaultItemKind: String, CaseIterable, Codable, Sendable, Equatable {
+    case login
+    case apiCredential
+    case server
+    case database
+    case secureNote
+
+    public var title: String {
+        switch self {
+        case .login: return "网站登录"
+        case .apiCredential: return "API 密钥 / AK-SK"
+        case .server: return "服务器 / SSH"
+        case .database: return "数据库"
+        case .secureNote: return "安全笔记 / 密钥"
+        }
+    }
+
+    public var shortTitle: String {
+        switch self {
+        case .login: return "登录"
+        case .apiCredential: return "API·AK"
+        case .server: return "服务器"
+        case .database: return "数据库"
+        case .secureNote: return "笔记"
+        }
+    }
+
+    public var sfSymbol: String {
+        switch self {
+        case .login: return "globe"
+        case .apiCredential: return "key.horizontal.fill"
+        case .server: return "terminal.fill"
+        case .database: return "cylinder.split.1x2.fill"
+        case .secureNote: return "doc.text.fill"
+        }
+    }
+
+    public var usernameLabel: String {
+        switch self {
+        case .login: return "用户名"
+        case .apiCredential: return "Access Key ID (AK)"
+        case .server: return "SSH 用户名"
+        case .database: return "数据库用户名"
+        case .secureNote: return "标识 / 标签"
+        }
+    }
+
+    public var passwordLabel: String {
+        switch self {
+        case .login: return "密码"
+        case .apiCredential: return "Secret Key (SK) / Token"
+        case .server: return "登录密码 / 私钥口令"
+        case .database: return "数据库密码"
+        case .secureNote: return "关联口令（可选）"
+        }
+    }
+}
+
+/// Optional structured metadata for developer & infrastructure credentials (`devMeta` JSON key).
+public struct DevCredentialMeta: Codable, Sendable, Equatable {
+    public var provider: String
+    public var endpoint: String
+    public var envPrefix: String
+    public var expiresAt: String
+    public var scope: String
+    public var host: String
+    public var port: String
+    public var sshPrivateKey: String
+    public var sshPublicKey: String
+    public var jumpHost: String
+    public var dbEngine: String
+    public var databaseName: String
+    public var sslMode: String
+    public var noteFormat: String
+
+    public init(
+        provider: String = "",
+        endpoint: String = "",
+        envPrefix: String = "",
+        expiresAt: String = "",
+        scope: String = "",
+        host: String = "",
+        port: String = "",
+        sshPrivateKey: String = "",
+        sshPublicKey: String = "",
+        jumpHost: String = "",
+        dbEngine: String = "",
+        databaseName: String = "",
+        sslMode: String = "",
+        noteFormat: String = ""
+    ) {
+        self.provider = provider
+        self.endpoint = endpoint
+        self.envPrefix = envPrefix
+        self.expiresAt = expiresAt
+        self.scope = scope
+        self.host = host
+        self.port = port
+        self.sshPrivateKey = sshPrivateKey
+        self.sshPublicKey = sshPublicKey
+        self.jumpHost = jumpHost
+        self.dbEngine = dbEngine
+        self.databaseName = databaseName
+        self.sslMode = sslMode
+        self.noteFormat = noteFormat
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.provider = (try? c.decode(String.self, forKey: .provider)) ?? ""
+        self.endpoint = (try? c.decode(String.self, forKey: .endpoint)) ?? ""
+        self.envPrefix = (try? c.decode(String.self, forKey: .envPrefix)) ?? ""
+        self.expiresAt = (try? c.decode(String.self, forKey: .expiresAt)) ?? ""
+        self.scope = (try? c.decode(String.self, forKey: .scope)) ?? ""
+        self.host = (try? c.decode(String.self, forKey: .host)) ?? ""
+        self.port = (try? c.decode(String.self, forKey: .port)) ?? ""
+        self.sshPrivateKey = (try? c.decode(String.self, forKey: .sshPrivateKey)) ?? ""
+        self.sshPublicKey = (try? c.decode(String.self, forKey: .sshPublicKey)) ?? ""
+        self.jumpHost = (try? c.decode(String.self, forKey: .jumpHost)) ?? ""
+        self.dbEngine = (try? c.decode(String.self, forKey: .dbEngine)) ?? ""
+        self.databaseName = (try? c.decode(String.self, forKey: .databaseName)) ?? ""
+        self.sslMode = (try? c.decode(String.self, forKey: .sslMode)) ?? ""
+        self.noteFormat = (try? c.decode(String.self, forKey: .noteFormat)) ?? ""
+    }
+}
+
+/// Decrypted vault record held strictly in memory while the owning identity is unlocked.
 public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
+    public var itemKind: VaultItemKind
     public var title: String
     public var domain: String
     public var username: String
     public var password: String
     public var notes: String
+    public var devMeta: DevCredentialMeta
     public var isFavorite: Bool
     public var sections: [FieldSection]
     public var updatedAt: Date
@@ -417,12 +549,14 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
 
     public init(
         id: UUID = UUID(),
+        itemKind: VaultItemKind = .login,
         title: String,
         domain: String,
         username: String,
         password: String,
         totpSecret: String = "",
         notes: String = "",
+        devMeta: DevCredentialMeta = DevCredentialMeta(),
         isFavorite: Bool = false,
         sections: [FieldSection]? = nil,
         updatedAt: Date = Date(),
@@ -434,11 +568,13 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         dualSignatureVerified: Bool = true
     ) {
         self.id = id
+        self.itemKind = itemKind
         self.title = title
         self.domain = domain
         self.username = username
         self.password = password
         self.notes = notes
+        self.devMeta = devMeta
         self.isFavorite = isFavorite
         if let sections, !sections.isEmpty {
             self.sections = sections
@@ -456,6 +592,109 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.authorDeviceName = authorDeviceName
         self.keyGeneration = keyGeneration
         self.dualSignatureVerified = dualSignatureVerified
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.itemKind = (try? c.decode(VaultItemKind.self, forKey: .itemKind)) ?? .login
+        self.title = try c.decode(String.self, forKey: .title)
+        self.domain = (try? c.decode(String.self, forKey: .domain)) ?? ""
+        self.username = (try? c.decode(String.self, forKey: .username)) ?? ""
+        self.password = (try? c.decode(String.self, forKey: .password)) ?? ""
+        self.notes = (try? c.decode(String.self, forKey: .notes)) ?? ""
+        self.devMeta = (try? c.decode(DevCredentialMeta.self, forKey: .devMeta)) ?? DevCredentialMeta()
+        self.isFavorite = (try? c.decode(Bool.self, forKey: .isFavorite)) ?? false
+        self.sections = (try? c.decode([FieldSection].self, forKey: .sections)) ?? [FieldSection(name: "", fields: [])]
+        self.updatedAt = (try? c.decode(Date.self, forKey: .updatedAt)) ?? Date()
+        self.lastUsedAt = (try? c.decode(Date.self, forKey: .lastUsedAt)) ?? Date()
+        self.revisionID = try c.decode(Data.self, forKey: .revisionID)
+        self.objectIDHex = (try? c.decode(String.self, forKey: .objectIDHex)) ?? ""
+        self.authorDeviceName = (try? c.decode(String.self, forKey: .authorDeviceName)) ?? "本机"
+        self.keyGeneration = (try? c.decode(UInt32.self, forKey: .keyGeneration)) ?? 1
+        self.dualSignatureVerified = (try? c.decode(Bool.self, forKey: .dualSignatureVerified)) ?? true
+    }
+
+    /// Unique grouping key: exact domain for web logins; isolated item key for dev/infra records.
+    public var groupKey: String {
+        itemKind == .login ? domain : "item:\(id.uuidString)"
+    }
+
+    /// Human-readable subtitle tailored to the item kind.
+    public var subtitleText: String {
+        switch itemKind {
+        case .login:
+            return username
+        case .apiCredential:
+            let parts = [devMeta.provider, username].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            return parts.isEmpty ? "API / AK-SK 密钥" : parts.joined(separator: " · ")
+        case .server:
+            let host = devMeta.host.isEmpty ? domain : devMeta.host
+            let port = devMeta.port.isEmpty ? "22" : devMeta.port
+            return username.isEmpty ? "\(host):\(port)" : "\(username)@\(host):\(port)"
+        case .database:
+            let eng = devMeta.dbEngine.isEmpty ? "Database" : devMeta.dbEngine
+            let target = devMeta.databaseName.isEmpty ? devMeta.host : "\(devMeta.host)/\(devMeta.databaseName)"
+            return "\(eng) · \(target)"
+        case .secureNote:
+            let fmt = devMeta.noteFormat.isEmpty ? "加密文本" : devMeta.noteFormat.uppercased()
+            return "安全笔记 · \(fmt)"
+        }
+    }
+
+    /// One-click developer snippet (ENV export / SSH command / DB DSN / Note text).
+    public var quickCopySnippet: (label: String, value: String)? {
+        switch itemKind {
+        case .login:
+            return nil
+        case .apiCredential:
+            let prefix = devMeta.envPrefix.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let p = prefix.isEmpty ? "API" : prefix
+            if !username.isEmpty {
+                var lines = [
+                    "export \(p)_ACCESS_KEY_ID='\(username)'",
+                    "export \(p)_SECRET_ACCESS_KEY='\(password)'"
+                ]
+                if !devMeta.endpoint.isEmpty {
+                    lines.append("export \(p)_REGION='\(devMeta.endpoint)'")
+                }
+                return ("复制 export 环境变量", lines.joined(separator: "\n"))
+            } else if !password.isEmpty {
+                return ("复制 export API_KEY", "export \(p)_API_KEY='\(password)'")
+            }
+            return nil
+        case .server:
+            let host = devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !host.isEmpty else { return nil }
+            let user = username.isEmpty ? "root" : username
+            let port = devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
+            let portArg = (!port.isEmpty && port != "22") ? " -p \(port)" : ""
+            let jumpArg = !devMeta.jumpHost.isEmpty ? " -J \(devMeta.jumpHost)" : ""
+            return ("复制 SSH 连接命令", "ssh\(jumpArg) \(user)@\(host)\(portArg)")
+        case .database:
+            let host = devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !host.isEmpty else { return nil }
+            let eng = devMeta.dbEngine.lowercased()
+            let port = devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
+            let db = devMeta.databaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if eng.contains("redis") {
+                let p = port.isEmpty ? "6379" : port
+                let auth = password.isEmpty ? "" : ":\(password)@"
+                return ("复制 Redis DSN", "redis://\(auth)\(host):\(p)/\(db.isEmpty ? "0" : db)")
+            } else if eng.contains("mongo") {
+                let p = port.isEmpty ? "27017" : port
+                return ("复制 MongoDB URI", "mongodb://\(username):\(password)@\(host):\(p)/\(db)")
+            } else if eng.contains("mysql") {
+                let p = port.isEmpty ? "3306" : port
+                return ("复制 MySQL DSN", "mysql://\(username):\(password)@\(host):\(p)/\(db)")
+            } else {
+                let p = port.isEmpty ? "5432" : port
+                let ssl = devMeta.sslMode.isEmpty ? "" : "?sslmode=\(devMeta.sslMode)"
+                return ("复制 PostgreSQL DSN", "postgresql://\(username):\(password)@\(host):\(p)/\(db)\(ssl)")
+            }
+        case .secureNote:
+            return notes.isEmpty ? nil : ("复制加密笔记正文", notes)
+        }
     }
 
     /// Returns the first configured OTP field across sections (for platform default hero card).
@@ -476,16 +715,17 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-/// Platform entry grouped strictly by exact domain inside a single local identity.
+/// Vault list group: exact-domain grouped accounts for `.login`, or single first-class item for dev credentials.
 public struct PlatformGroup: Identifiable, Sendable, Equatable {
     public var id: String { domain }
     public let domain: String
     public let accounts: [LoginItem]
 
     public var primaryAccount: LoginItem { accounts[0] }
+    public var itemKind: VaultItemKind { primaryAccount.itemKind }
     public var title: String { primaryAccount.title }
     public var isFavorite: Bool { accounts.contains(where: \.isFavorite) }
-    public var isMultiAccount: Bool { accounts.count > 1 }
+    public var isMultiAccount: Bool { itemKind == .login && accounts.count > 1 }
     public var mostRecentUse: Date { accounts.map(\.lastUsedAt).max() ?? primaryAccount.updatedAt }
 }
 

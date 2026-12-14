@@ -76,8 +76,16 @@
 
     <!-- Tab 2: All Vault Items -->
     <section id="tabVault" class="tab-panel hidden">
-      <input id="vaultSearch" type="search" class="input" placeholder="搜索平台、精确域名或用户名…" />
-      <div id="vaultItemsList" class="list-stack" style="margin-top:10px"></div>
+      <input id="vaultSearch" type="search" class="input" placeholder="搜索网站、AK、服务器 IP、数据库或笔记…" />
+      <div id="kindFilterBar" class="chip-bar">
+        <button class="chip active" data-kind="all">全部</button>
+        <button class="chip" data-kind="login">登录</button>
+        <button class="chip" data-kind="apiCredential">API·AK</button>
+        <button class="chip" data-kind="server">服务器</button>
+        <button class="chip" data-kind="database">数据库</button>
+        <button class="chip" data-kind="secureNote">笔记</button>
+      </div>
+      <div id="vaultItemsList" class="list-stack" style="margin-top:8px"></div>
     </section>
 
     <!-- Tab 3: Password Generator -->
@@ -146,21 +154,128 @@
       </div>
       <div id="detailContent" class="hidden"></div>
       <div id="editorForm" class="hidden">
-        <label class="field-label">平台名称</label>
-        <input id="edTitle" class="input" placeholder="如 GitHub" />
-        <label class="field-label" style="margin-top:8px">精确匹配域名</label>
-        <input id="edDomain" class="input" placeholder="如 github.com" />
-        <label class="field-label" style="margin-top:8px">用户名 / 邮箱</label>
-        <input id="edUsername" class="input" />
-        <label class="field-label" style="margin-top:8px">密码</label>
-        <div class="row-gap">
-          <input id="edPassword" class="input" type="text" />
-          <button id="btnEdGen" class="btn secondary" style="width:76px;flex:none">生成</button>
+        <div id="edKindSection">
+          <label class="field-label">凭据类型</label>
+          <div id="edKindChips" class="chip-bar" style="margin-top:2px;margin-bottom:8px">
+            <button type="button" class="chip active" data-ed-kind="login">登录</button>
+            <button type="button" class="chip" data-ed-kind="apiCredential">API·AK</button>
+            <button type="button" class="chip" data-ed-kind="server">服务器</button>
+            <button type="button" class="chip" data-ed-kind="database">数据库</button>
+            <button type="button" class="chip" data-ed-kind="secureNote">笔记</button>
+          </div>
         </div>
-        <label class="field-label" style="margin-top:8px">TOTP Base32 密钥（可选）</label>
-        <input id="edTotp" class="input" placeholder="如 JBSWY3DPEHPK3PXP" />
-        <label class="field-label" style="margin-top:8px">备注（可选）</label>
-        <input id="edNotes" class="input" />
+
+        <label id="edTitleLabel" class="field-label">平台名称</label>
+        <input id="edTitle" class="input" placeholder="如 GitHub" />
+
+        <div id="edDomainGroup">
+          <label id="edDomainLabel" class="field-label" style="margin-top:8px">精确匹配域名</label>
+          <input id="edDomain" class="input" placeholder="如 github.com" />
+        </div>
+
+        <div id="edUserGroup">
+          <label id="edUserLabel" class="field-label" style="margin-top:8px">用户名 / 邮箱</label>
+          <input id="edUsername" class="input" />
+        </div>
+
+        <div id="edPasswordGroup">
+          <label id="edPasswordLabel" class="field-label" style="margin-top:8px">密码</label>
+          <div class="row-gap">
+            <input id="edPassword" class="input" type="text" />
+            <button id="btnEdGen" class="btn secondary" style="width:76px;flex:none">生成</button>
+          </div>
+        </div>
+
+        <!-- Tailored Dev Metadata Sections -->
+        <div id="edMetaApi" class="meta-box hidden">
+          <div class="meta-title">API / AK-SK 配置（不参与网页自动填充）</div>
+          <label class="field-label">云厂商 / 服务商</label>
+          <input id="edProvider" class="input" placeholder="如 Aliyun、AWS、OpenAI" />
+          <label class="field-label" style="margin-top:6px">Region / Endpoint</label>
+          <input id="edEndpoint" class="input" placeholder="如 cn-hangzhou" />
+          <div class="row-gap" style="margin-top:6px">
+            <div style="flex:1">
+              <label class="field-label">环境变量前缀</label>
+              <input id="edEnvPrefix" class="input" placeholder="OSS / AWS" />
+            </div>
+            <div style="flex:1">
+              <label class="field-label">轮换 / 有效期</label>
+              <input id="edExpiresAt" class="input" placeholder="2027-01-01" />
+            </div>
+          </div>
+          <label class="field-label" style="margin-top:6px">权限范围 (Scope)</label>
+          <input id="edScope" class="input" placeholder="如 oss:PutObject" />
+        </div>
+
+        <div id="edMetaServer" class="meta-box hidden">
+          <div class="meta-title">服务器 / SSH 配置</div>
+          <div class="row-gap">
+            <div style="flex:2">
+              <label class="field-label">主机 / IP</label>
+              <input id="edSrvHost" class="input" placeholder="10.24.0.15" />
+            </div>
+            <div style="flex:1">
+              <label class="field-label">端口</label>
+              <input id="edSrvPort" class="input" placeholder="22" />
+            </div>
+          </div>
+          <label class="field-label" style="margin-top:6px">跳板机 JumpHost（可选）</label>
+          <input id="edJumpHost" class="input" placeholder="bastion.internal" />
+          <label class="field-label" style="margin-top:6px">SSH 私钥 PEM（默认隐藏，AES-256-GCM 加密）</label>
+          <textarea id="edSshPrivateKey" class="input textarea-mono" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+          <label class="field-label" style="margin-top:6px">SSH 公钥（可选）</label>
+          <input id="edSshPublicKey" class="input" placeholder="ssh-ed25519 AAAA..." />
+        </div>
+
+        <div id="edMetaDatabase" class="meta-box hidden">
+          <div class="meta-title">数据库连接配置</div>
+          <div class="row-gap">
+            <div style="flex:1.2">
+              <label class="field-label">数据库引擎</label>
+              <select id="edDbEngine" class="input">
+                <option value="PostgreSQL">PostgreSQL</option>
+                <option value="MySQL">MySQL</option>
+                <option value="Redis">Redis</option>
+                <option value="MongoDB">MongoDB</option>
+              </select>
+            </div>
+            <div style="flex:1">
+              <label class="field-label">SSL 模式</label>
+              <input id="edSslMode" class="input" placeholder="require" />
+            </div>
+          </div>
+          <div class="row-gap" style="margin-top:6px">
+            <div style="flex:2">
+              <label class="field-label">主机地址</label>
+              <input id="edDbHost" class="input" placeholder="pg-prod.internal" />
+            </div>
+            <div style="flex:1">
+              <label class="field-label">端口</label>
+              <input id="edDbPort" class="input" placeholder="5432" />
+            </div>
+          </div>
+          <label class="field-label" style="margin-top:6px">数据库名</label>
+          <input id="edDbName" class="input" placeholder="orders_prod" />
+        </div>
+
+        <div id="edMetaNote" class="meta-box hidden">
+          <div class="meta-title">安全笔记 / 密钥文件格式</div>
+          <select id="edNoteFormat" class="input">
+            <option value="env">.env 环境变量</option>
+            <option value="pem">PEM 证书 / 密钥</option>
+            <option value="json">JSON 配置</option>
+            <option value="yaml">YAML 配置</option>
+            <option value="text">纯文本安全笔记</option>
+          </select>
+        </div>
+
+        <div id="edTotpGroup">
+          <label class="field-label" style="margin-top:8px">TOTP Base32 密钥（可选）</label>
+          <input id="edTotp" class="input" placeholder="如 JBSWY3DPEHPK3PXP" />
+        </div>
+
+        <label id="edNotesLabel" class="field-label" style="margin-top:8px">备注（可选）</label>
+        <textarea id="edNotes" class="input" rows="2"></textarea>
         <p id="edErr" class="err-text"></p>
         <button id="btnEdSave" class="btn primary" style="margin-top:10px">加密保存</button>
       </div>
