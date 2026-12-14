@@ -1,6 +1,43 @@
 import KeyfoldCore
 import SwiftUI
 
+/// Labelled password row for grouped form cards: field label → 6 → field, trailing reveal toggle.
+/// Revealed text uses `secret` (generated / typed secrets), masked text uses `body`.
+private struct OnboardingPasswordRow: View {
+    let title: String
+    let placeholder: String
+    @Binding var text: String
+    @Binding var revealed: Bool
+
+    var body: some View {
+        HStack(spacing: KFLayout.inlineGap) {
+            VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                KFFieldLabel(title)
+                Group {
+                    if revealed {
+                        TextField(placeholder, text: $text)
+                            .font(.kf(.secret))
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+                    } else {
+                        SecureField(placeholder, text: $text)
+                            .font(.kf(.body))
+                    }
+                }
+                .textFieldStyle(.plain)
+                .foregroundStyle(Indigo21.ink)
+            }
+            KFGhostIconButton(revealed ? "eye.slash" : "eye", tint: Indigo21.sub) {
+                revealed.toggle()
+            }
+        }
+        .padding(.horizontal, KFLayout.rowPaddingH)
+        .padding(.vertical, KFLayout.rowPaddingV)
+    }
+}
+
 /// Cold-launch Welcome screen matching `docs/design/ios/flows.js` (`screens.welcome`).
 public struct WelcomeView: View {
     @ObservedObject var vault: VaultController
@@ -11,6 +48,9 @@ public struct WelcomeView: View {
     let onGoUnlock: () -> Void
 
     @State private var showImportOptions: Bool = false
+
+    /// Fold artwork width on the phone welcome screen (artwork scale, not a layout token).
+    private let artWidth: CGFloat = 148
 
     public init(
         vault: VaultController,
@@ -35,38 +75,21 @@ public struct WelcomeView: View {
                     Spacer()
                     KeyfoldLanguageMenuButton()
                 }
-                .padding(.top, 8)
+                .frame(height: KFLayout.toolbarHeight)
 
-                Spacer(minLength: 16)
+                Spacer(minLength: KFSpace.s16)
 
-                ZStack {
-                    EtchedWavesView(opacity: 0.075)
-                        .frame(height: 220)
-                    KeyfoldFoldArtwork(width: 148)
-                }
-                .frame(height: 158)
-
-                Text("Keyfold")
-                    .font(.system(size: 41, weight: .bold))
-                    .tracking(-1.5)
-                    .foregroundStyle(Indigo21.ink)
-                    .padding(.top, 10)
-
-                Text(kfTr("app.tagline"))
-                    .font(.system(size: 16))
-                    .foregroundStyle(Indigo21.sub)
-                    .padding(.top, 6)
+                KFAuthHero(title: "Keyfold", tagline: kfTr("app.tagline"), artWidth: artWidth, showsWaves: true)
 
                 Text(kfTr("auth.welcomeMeta"))
-                    .font(.system(size: 15))
-                    .lineSpacing(5)
-                    .foregroundStyle(Indigo21.sub)
+                    .kfText(.callout)
+                    .foregroundStyle(Indigo21.muted)
                     .multilineTextAlignment(.center)
-                    .padding(.top, 42)
+                    .padding(.top, KFSpace.s16)
 
-                Spacer(minLength: 30)
+                Spacer(minLength: KFSpace.s32)
 
-                VStack(spacing: 12) {
+                VStack(spacing: KFLayout.stackGap) {
                     IndigoPrimaryButton(kfTr("auth.createFirst"), action: onCreateNew)
 
                     IndigoSecondaryButton(kfTr("auth.receivePairing")) {
@@ -75,23 +98,25 @@ public struct WelcomeView: View {
 
                     if !vault.profiles.isEmpty {
                         Button(action: onGoUnlock) {
-                            HStack(spacing: 4) {
+                            HStack(spacing: KFSpace.s4) {
                                 Text(kfTr("auth.unlockBtn"))
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .bold))
                             }
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.kf(.footnote, weight: .semibold))
                             .foregroundStyle(Indigo21.brand)
-                            .frame(minHeight: 44)
+                            .frame(minHeight: KFSize.controlSm)
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .padding(.top, 4)
+                        .buttonStyle(KFPressStyle())
                     }
                 }
+                .frame(maxWidth: KFLayout.authMaxWidth)
+
                 SupportLinks()
-                    .padding(.bottom, 4)
+                    .padding(.top, KFSpace.s8)
+                    .padding(.bottom, KFSpace.s4)
             }
-            .padding(.horizontal, 30)
+            .padding(.horizontal, KFLayout.gutter)
         }
         .sheet(isPresented: $showImportOptions) {
             ImportOptionsSheet(
@@ -116,80 +141,31 @@ private struct ImportOptionsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("导入已有身份")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 34, height: 34)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(alignment: .leading, spacing: KFSpace.s16) {
+            KFSheetHeader("导入已有身份") { dismiss() }
 
             GroupedCard {
                 Button(action: onPair) {
-                    HStack(spacing: 12) {
-                        tileIcon("qrcode.viewfinder")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("面对面配对")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                            Text("使用已解锁的旧设备扫码")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(Indigo21.sub)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Indigo21.hint)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
+                    KFRow("面对面配对", subtitle: "使用已解锁的旧设备扫码", showsChevron: true, leading: {
+                        KFIconTile("qrcode.viewfinder", size: KFSize.logoMd)
+                    })
                 }
                 .buttonStyle(.plain)
 
-                InsetDivider(leading: 62)
+                InsetDivider(leadingIcon: KFSize.logoMd)
 
                 Button(action: onRecover) {
-                    HStack(spacing: 12) {
-                        tileIcon("creditcard")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("从应急卡恢复")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                            Text("准备加密备份和对应的主密码")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(Indigo21.sub)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Indigo21.hint)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
+                    KFRow("从应急卡恢复", subtitle: "准备加密备份和对应的主密码", showsChevron: true, leading: {
+                        KFIconTile("creditcard", size: KFSize.logoMd)
+                    })
                 }
                 .buttonStyle(.plain)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFLayout.gutter)
         .background(Indigo21.bg.ignoresSafeArea())
-    }
-
-    private func tileIcon(_ sym: String) -> some View {
-        Image(systemName: sym)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(Indigo21.brand)
-            .frame(width: 34, height: 34)
-            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 }
 
@@ -231,6 +207,9 @@ public struct CreateIdentityWizardView: View {
         return groups[2]
     }
 
+    /// Identity preview avatar on step 1 (illustration scale, not a layout token).
+    private let previewAvatarSize: CGFloat = 72
+
     public var body: some View {
         ZStack(alignment: .bottom) {
             Indigo21.bg.ignoresSafeArea()
@@ -247,28 +226,29 @@ public struct CreateIdentityWizardView: View {
                             }
                         }
                     } else {
-                        Color.clear.frame(width: 44, height: 44)
+                        Color.clear.frame(width: KFSize.iconButton, height: KFSize.iconButton)
                     }
 
                     Spacer()
 
-                    HStack(spacing: 5) {
+                    HStack(spacing: KFSpace.s4) {
                         ForEach(1...3, id: \.self) { n in
                             Capsule()
                                 .fill(n <= step ? Indigo21.brand : Indigo21.line)
-                                .frame(width: 31, height: 5)
+                                .frame(width: KFSpace.s32, height: KFSpace.s4)
                         }
                     }
+                    .animation(KFMotion.standard, value: step)
 
                     Spacer()
-                    Color.clear.frame(width: 44, height: 44)
+                    Color.clear.frame(width: KFSize.iconButton, height: KFSize.iconButton)
                 }
-                .padding(.horizontal, Indigo21.gutter)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
+                .frame(height: KFLayout.toolbarHeight)
+                .padding(.horizontal, KFLayout.gutter)
+                .padding(.top, KFSpace.s12)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    Group {
                         if step == 1 {
                             step1View
                         } else if step == 2 {
@@ -277,57 +257,46 @@ public struct CreateIdentityWizardView: View {
                             step3View
                         }
                     }
-                    .padding(.horizontal, Indigo21.gutter)
-                    .padding(.top, 10)
-                    .padding(.bottom, 32)
+                    .padding(.horizontal, KFLayout.gutter)
+                    .padding(.top, KFSpace.s16)
+                    .padding(.bottom, KFSpace.s32)
+                    .frame(maxWidth: KFLayout.contentMaxWidth)
+                    .frame(maxWidth: .infinity)
                 }
             }
 
             if let toastMessage {
                 DesignToastBanner(toastMessage)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, KFFlowInset.toast)
             }
         }
     }
 
     private var step1View: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("创建本机身份")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Text("为身份取个名字，方便区分生活和工作。")
-                    .font(.system(size: 16))
-                    .foregroundStyle(Indigo21.sub)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.sectionGap) {
+            KFPageIntro("创建本机身份", subtitle: "为身份取个名字，方便区分生活和工作。")
 
-            VStack(spacing: 10) {
-                IdentityAvatarView(glyph: selectedGlyph, size: 74)
-                    .shadow(color: Indigo21.brandBase.opacity(0.22), radius: 12, y: 6)
-                Text(displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "新身份" : displayName)
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-
-            GroupedCard {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("身份名称")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Indigo21.sub)
-                    TextField("例如，个人或工作", text: $displayName)
-                        .font(.system(size: 17))
+            VStack(spacing: KFLayout.stackGap) {
+                VStack(spacing: KFSpace.s12) {
+                    IdentityAvatarView(glyph: selectedGlyph, size: previewAvatarSize)
+                        .kfShadow(.e2, tint: Indigo21.brandBase)
+                    Text(displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "新身份" : displayName)
+                        .kfText(.section)
                         .foregroundStyle(Indigo21.ink)
                 }
-                .padding(.horizontal, 17)
-                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, KFSpace.s12)
+
+                GroupedCard {
+                    KFFormRow("身份名称") {
+                        TextField("例如，个人或工作", text: $displayName)
+                            .font(.kf(.body))
+                    }
+                }
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                Text("身份图标")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
+            VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                KFSectionHeader("身份图标")
 
                 HStack {
                     ForEach(IdentityGlyph.allCases, id: \.self) { glyph in
@@ -336,30 +305,34 @@ public struct CreateIdentityWizardView: View {
                             selectedGlyph = glyph
                         } label: {
                             Image(systemName: glyph.sfSymbol)
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(isSelected ? .white : Indigo21.brand)
-                                .frame(width: 48, height: 48)
+                                .font(.system(size: KFSize.iconMd, weight: .semibold))
+                                .foregroundStyle(isSelected ? Indigo21.onAction : Indigo21.brand)
+                                .frame(width: KFSize.controlLg, height: KFSize.controlLg)
                                 .background(isSelected ? Indigo21.action : Indigo21.card, in: Circle())
+                                .overlay(Circle().strokeBorder(isSelected ? Color.clear : Indigo21.line, lineWidth: KFSize.hairline))
                                 .overlay(
-                                    Circle().stroke(isSelected ? Indigo21.brand : .clear, lineWidth: 2)
-                                        .padding(-3)
+                                    Circle()
+                                        .strokeBorder(isSelected ? Indigo21.action : .clear, lineWidth: 2)
+                                        .padding(-KFSpace.s4)
                                 )
-                                .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
+                                .kfShadow(.e1)
+                                .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(KFPressStyle())
                         .accessibilityLabel(glyph.label)
                         if glyph != IdentityGlyph.allCases.last {
-                            Spacer()
+                            Spacer(minLength: KFSpace.s8)
                         }
                     }
                 }
-                .padding(.horizontal, 6)
-            }
+                .padding(.horizontal, KFSpace.s4)
+                .padding(.vertical, KFSpace.s4)
 
-            Text("身份名称仅显示在本机。每个身份都有独立的主密码和同步设置。")
-                .font(.system(size: 14))
-                .foregroundStyle(Indigo21.sub)
-                .padding(.horizontal, 4)
+                Text("身份名称仅显示在本机。每个身份都有独立的主密码和同步设置。")
+                    .kfText(.footnote)
+                    .foregroundStyle(Indigo21.sub)
+                    .padding(.top, KFSpace.s4)
+            }
 
             IndigoPrimaryButton("继续") {
                 let clean = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -372,58 +345,45 @@ public struct CreateIdentityWizardView: View {
                     step = 2
                 }
             }
-            .padding(.top, 16)
         }
     }
 
     private var step2View: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("设置主密码")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Text("在新设备上恢复保险库时，需要主密码和应急卡中的密钥。")
-                    .font(.system(size: 16))
-                    .foregroundStyle(Indigo21.sub)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.sectionGap) {
+            KFPageIntro("设置主密码", subtitle: "在新设备上恢复保险库时，需要主密码和应急卡中的密钥。")
 
-            GroupedCard {
-                passwordFieldRow(title: "主密码", placeholder: "输入高强度主密码", text: $masterPassword, revealed: $revealPass)
-                InsetDivider()
-                passwordFieldRow(title: "确认主密码", placeholder: "再输入一次", text: $repeatPassword, revealed: $revealRepeat)
-            }
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                GroupedCard {
+                    OnboardingPasswordRow(title: "主密码", placeholder: "输入高强度主密码", text: $masterPassword, revealed: $revealPass)
+                    InsetDivider()
+                    OnboardingPasswordRow(title: "确认主密码", placeholder: "再输入一次", text: $repeatPassword, revealed: $revealRepeat)
+                }
 
-            // 4-bar meter (`passMeter`)
-            HStack(spacing: 6) {
-                ForEach(1...4, id: \.self) { n in
-                    Capsule()
-                        .fill(n <= strengthLevel ? Indigo21.brand : Indigo21.line)
-                        .frame(height: 5)
+                // 4-bar meter (`passMeter`)
+                HStack(spacing: KFSpace.s6) {
+                    ForEach(1...4, id: \.self) { n in
+                        Capsule()
+                            .fill(n <= strengthLevel ? Indigo21.brand : Indigo21.line)
+                            .frame(height: KFSpace.s4)
+                    }
+                    Text("\(masterPassword.count) 位")
+                        .font(.kf(.footnote))
+                        .monospacedDigit()
+                        .foregroundStyle(Indigo21.sub)
+                        .padding(.leading, KFSpace.s4)
                 }
-                Text("\(masterPassword.count) 位")
-                    .font(.system(size: 13))
-                    .monospacedDigit()
-                    .foregroundStyle(Indigo21.sub)
-                    .padding(.leading, 4)
-            }
-            .padding(.horizontal, 4)
+                .animation(KFMotion.standard, value: strengthLevel)
+                .padding(.horizontal, KFLayout.rowPaddingH)
 
-            Button {
-                if let phrase = try? RustCryptoCore.generatePassphrase(wordCount: 4) {
-                    masterPassword = phrase
-                    repeatPassword = phrase
-                    revealPass = true
+                KFTextButton("使用建议词组", systemImage: "sparkles") {
+                    if let phrase = try? RustCryptoCore.generatePassphrase(wordCount: 4) {
+                        masterPassword = phrase
+                        repeatPassword = phrase
+                        revealPass = true
+                    }
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                    Text("使用建议词组")
-                }
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Indigo21.brand)
+                .padding(.horizontal, KFLayout.rowPaddingH)
             }
-            .buttonStyle(.plain)
-            .padding(.leading, 4)
 
             DesignCallout(
                 icon: "exclamationmark.triangle",
@@ -435,20 +395,12 @@ public struct CreateIdentityWizardView: View {
             IndigoPrimaryButton("继续", isLoading: isWorking) {
                 Task { await createIdentityNow() }
             }
-            .padding(.top, 14)
         }
     }
 
     private var step3View: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("保存离线应急卡")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Text("抄下全部 \(receipt?.emergencyKitGroups.count ?? 14) 组字符，放在安全的地方。")
-                    .font(.system(size: 16))
-                    .foregroundStyle(Indigo21.sub)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.sectionGap) {
+            KFPageIntro("保存离线应急卡", subtitle: "抄下全部 \(receipt?.emergencyKitGroups.count ?? 14) 组字符，放在安全的地方。")
 
             if let receipt {
                 EmergencyKeyCardView(
@@ -457,31 +409,25 @@ public struct CreateIdentityWizardView: View {
                     highlightThirdGroup: true
                 )
 
-                Text("确认抄录无误")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
+                VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                    KFSectionHeader("确认抄录无误")
 
-                GroupedCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("输入高亮的第 3 组字符")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Indigo21.sub)
-                        TextField("4 位字符", text: $verifyG3Input)
-                            .font(.system(size: 17, design: .monospaced))
-                            .foregroundStyle(Indigo21.ink)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.characters)
-                            .autocorrectionDisabled()
-                            #endif
+                    GroupedCard {
+                        KFFormRow("输入高亮的第 3 组字符") {
+                            TextField("4 位字符", text: $verifyG3Input)
+                                .font(.kf(.secret))
+                                #if os(iOS)
+                                .textInputAutocapitalization(.characters)
+                                .autocorrectionDisabled()
+                                #endif
+                        }
                     }
-                    .padding(.horizontal, 17)
-                    .padding(.vertical, 14)
-                }
 
-                Text("应急卡、主密码和完整加密备份需要分开保管。")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Indigo21.sub)
-                    .padding(.horizontal, 4)
+                    Text("应急卡、主密码和完整加密备份需要分开保管。")
+                        .kfText(.footnote)
+                        .foregroundStyle(Indigo21.sub)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
+                }
 
                 IndigoPrimaryButton("完成创建") {
                     if verifyG3Input.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == g3Expected {
@@ -490,48 +436,8 @@ public struct CreateIdentityWizardView: View {
                         showToast("请检查第 3 组字符")
                     }
                 }
-                .padding(.top, 8)
             }
         }
-    }
-
-    private func passwordFieldRow(
-        title: String,
-        placeholder: String,
-        text: Binding<String>,
-        revealed: Binding<Bool>
-    ) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Indigo21.sub)
-                if revealed.wrappedValue {
-                    TextField(placeholder, text: text)
-                        .font(.system(size: 16, design: .monospaced))
-                        .foregroundStyle(Indigo21.ink)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        #endif
-                } else {
-                    SecureField(placeholder, text: text)
-                        .font(.system(size: 17))
-                        .foregroundStyle(Indigo21.ink)
-                }
-            }
-            Button {
-                revealed.wrappedValue.toggle()
-            } label: {
-                Image(systemName: revealed.wrappedValue ? "eye.slash" : "eye")
-                    .font(.system(size: 18))
-                    .foregroundStyle(Indigo21.sub)
-                    .frame(width: 36, height: 36)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 17)
-        .padding(.vertical, 13)
     }
 
     private func createIdentityNow() async {
@@ -557,10 +463,10 @@ public struct CreateIdentityWizardView: View {
     }
 
     private func showToast(_ msg: String) {
-        withAnimation { toastMessage = msg }
+        withAnimation(KFMotion.standard) { toastMessage = msg }
         Task {
-            try? await Task.sleep(for: .seconds(2.5))
-            withAnimation {
+            try? await Task.sleep(for: .seconds(KFMotion.toastSeconds))
+            withAnimation(KFMotion.standard) {
                 if toastMessage == msg { toastMessage = nil }
             }
         }
@@ -588,67 +494,37 @@ public struct ChangeMasterPasswordView: View {
             Indigo21.bg.ignoresSafeArea()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("设置新主密码")
-                            .font(.system(size: 28, weight: .bold))
-                            .foregroundStyle(Indigo21.ink)
-                        Text("仅重新包装本机保险库根密钥，无需重加密全部条目。")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Indigo21.sub)
-                    }
+                VStack(alignment: .leading, spacing: KFLayout.sectionGap) {
+                    KFPageIntro("设置新主密码", subtitle: "仅重新包装本机保险库根密钥，无需重加密全部条目。")
 
-                    GroupedCard {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("当前主密码").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                            SecureField("输入当前主密码", text: $oldPassword)
-                                .font(.system(size: 17))
-                        }
-                        .padding(.horizontal, 17).padding(.vertical, 13)
-
-                        InsetDivider()
-
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("新主密码").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                if revealNew {
-                                    TextField("输入新主密码", text: $newPassword).font(.system(size: 16, design: .monospaced))
-                                } else {
-                                    SecureField("输入新主密码", text: $newPassword).font(.system(size: 17))
-                                }
+                    VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                        GroupedCard {
+                            KFFormRow("当前主密码") {
+                                SecureField("输入当前主密码", text: $oldPassword)
+                                    .font(.kf(.body))
                             }
-                            Button { revealNew.toggle() } label: {
-                                Image(systemName: revealNew ? "eye.slash" : "eye")
-                                    .foregroundStyle(Indigo21.sub)
+
+                            InsetDivider()
+
+                            OnboardingPasswordRow(title: "新主密码", placeholder: "输入新主密码", text: $newPassword, revealed: $revealNew)
+
+                            InsetDivider()
+
+                            KFFormRow("确认新主密码") {
+                                SecureField("再输入一次", text: $repeatPassword)
+                                    .font(.kf(.body))
                             }
-                            .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 17).padding(.vertical, 13)
 
-                        InsetDivider()
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("确认新主密码").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                            SecureField("再输入一次", text: $repeatPassword).font(.system(size: 17))
+                        KFTextButton("使用建议词组", systemImage: "sparkles") {
+                            if let phrase = try? RustCryptoCore.generatePassphrase(wordCount: 4) {
+                                newPassword = phrase
+                                repeatPassword = phrase
+                                revealNew = true
+                            }
                         }
-                        .padding(.horizontal, 17).padding(.vertical, 13)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
                     }
-
-                    Button {
-                        if let phrase = try? RustCryptoCore.generatePassphrase(wordCount: 4) {
-                            newPassword = phrase
-                            repeatPassword = phrase
-                            revealNew = true
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles")
-                            Text("使用建议词组")
-                        }
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Indigo21.brand)
-                    }
-                    .buttonStyle(.plain)
 
                     DesignCallout(
                         icon: "exclamationmark.triangle",
@@ -661,11 +537,13 @@ public struct ChangeMasterPasswordView: View {
                         Task { await submit() }
                     }
                 }
-                .padding(Indigo21.gutter)
+                .padding(KFLayout.gutter)
+                .frame(maxWidth: KFLayout.contentMaxWidth)
+                .frame(maxWidth: .infinity)
             }
 
             if let toastMessage {
-                DesignToastBanner(toastMessage).padding(.bottom, 24)
+                DesignToastBanner(toastMessage).padding(.bottom, KFFlowInset.toast)
             }
         }
         .navigationTitle("修改主密码")
@@ -694,10 +572,10 @@ public struct ChangeMasterPasswordView: View {
     }
 
     private func showToast(_ msg: String) {
-        withAnimation { toastMessage = msg }
+        withAnimation(KFMotion.standard) { toastMessage = msg }
         Task {
-            try? await Task.sleep(for: .seconds(2.5))
-            withAnimation { if toastMessage == msg { toastMessage = nil } }
+            try? await Task.sleep(for: .seconds(KFMotion.toastSeconds))
+            withAnimation(KFMotion.standard) { if toastMessage == msg { toastMessage = nil } }
         }
     }
 }
@@ -724,110 +602,92 @@ public struct RecoveryView: View {
             ZStack(alignment: .bottom) {
                 Indigo21.bg.ignoresSafeArea()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("找回应急材料")
-                                .font(.system(size: 28, weight: .bold))
-                                .foregroundStyle(Indigo21.ink)
-                            Text("使用对应身份的加密备份（或自建同步中心）、离线应急卡和主密码，在这台设备上恢复。")
-                                .font(.system(size: 16))
-                                .foregroundStyle(Indigo21.sub)
-                        }
+                    VStack(alignment: .leading, spacing: KFLayout.sectionGap) {
+                        KFPageIntro(
+                            "找回应急材料",
+                            subtitle: "使用对应身份的加密备份（或自建同步中心）、离线应急卡和主密码，在这台设备上恢复。"
+                        )
 
                         GroupedCard {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("恢复后的本机身份名称")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
+                            KFFormRow("恢复后的本机身份名称") {
                                 TextField("例如 Jianbo · 个人", text: $displayName)
-                                    .font(.system(size: 16))
+                                    .font(.kf(.body))
                             }
-                            .padding(.horizontal, 17).padding(.vertical, 13)
 
                             InsetDivider()
 
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("离线应急卡密钥（KF1-…）")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
+                            KFFormRow("离线应急卡密钥（KF1-…）") {
                                 TextField("粘贴或输入 14 组应急卡字符", text: $emergencyKeyInput)
-                                    .font(.system(size: 15, design: .monospaced))
+                                    .font(.kf(.code))
                                     #if os(iOS)
                                     .textInputAutocapitalization(.characters)
                                     .autocorrectionDisabled()
                                     #endif
                             }
-                            .padding(.horizontal, 17).padding(.vertical, 13)
 
                             InsetDivider()
 
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("对应主密码")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
+                            KFFormRow("对应主密码") {
                                 SecureField("输入备份对应的主密码", text: $masterPassword)
-                                    .font(.system(size: 17))
+                                    .font(.kf(.body))
                             }
-                            .padding(.horizontal, 17).padding(.vertical, 13)
                         }
 
                         if vault != nil {
-                            Text("可选：从自建中心 / 群晖拉取密文恢复")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
+                            VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                                KFSectionHeader("可选：从自建中心 / 群晖拉取密文恢复")
 
-                            GroupedCard {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("同步中心地址").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                    TextField("https://nas.home.arpa:8443 或 http://127.0.0.1:8443", text: $hubURL)
-                                        .font(.system(size: 14.5, design: .monospaced))
-                                        #if os(iOS)
-                                        .textInputAutocapitalization(.never)
-                                        .autocorrectionDisabled()
-                                        #endif
+                                GroupedCard {
+                                    KFFormRow("同步中心地址") {
+                                        TextField("https://nas.home.arpa:8443 或 http://127.0.0.1:8443", text: $hubURL)
+                                            .font(.kf(.code))
+                                            #if os(iOS)
+                                            .textInputAutocapitalization(.never)
+                                            .autocorrectionDisabled()
+                                            #endif
+                                    }
+                                    InsetDivider()
+                                    KFFormRow("匿名空间 ID（sp_...）") {
+                                        TextField("sp_0123456789abcdef...", text: $spaceID)
+                                            .font(.kf(.code))
+                                            #if os(iOS)
+                                            .textInputAutocapitalization(.never)
+                                            .autocorrectionDisabled()
+                                            #endif
+                                    }
+                                    InsetDivider()
+                                    KFFormRow("中心接入令牌") {
+                                        SecureField("KEYFOLD_AUTH_TOKEN", text: $hubToken)
+                                            .font(.kf(.code))
+                                    }
                                 }
-                                .padding(.horizontal, 17).padding(.vertical, 12)
-                                InsetDivider()
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("匿名空间 ID（sp_...）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                    TextField("sp_0123456789abcdef...", text: $spaceID)
-                                        .font(.system(size: 14.5, design: .monospaced))
-                                        #if os(iOS)
-                                        .textInputAutocapitalization(.never)
-                                        .autocorrectionDisabled()
-                                        #endif
-                                }
-                                .padding(.horizontal, 17).padding(.vertical, 12)
-                                InsetDivider()
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("中心接入令牌").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                    SecureField("KEYFOLD_AUTH_TOKEN", text: $hubToken)
-                                        .font(.system(size: 14.5, design: .monospaced))
-                                }
-                                .padding(.horizontal, 17).padding(.vertical, 12)
                             }
                         }
 
-                        DesignCallout(
-                            icon: "exclamationmark.triangle",
-                            title: "请核对备份时间",
-                            message: "备份或自建中心副本可能缺少后续更改。恢复后请与可信设备直连核验。",
-                            tone: .pending
-                        )
+                        VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                            DesignCallout(
+                                icon: "exclamationmark.triangle",
+                                title: "请核对备份时间",
+                                message: "备份或自建中心副本可能缺少后续更改。恢复后请与可信设备直连核验。",
+                                tone: .pending
+                            )
 
-                        IndigoPrimaryButton(
-                            hubURL.isEmpty ? "校验应急卡格式" : "校验并从中心恢复保险库",
-                            systemImage: "checkmark.shield",
-                            isLoading: isWorking
-                        ) {
-                            Task { await performRecovery() }
+                            IndigoPrimaryButton(
+                                hubURL.isEmpty ? "校验应急卡格式" : "校验并从中心恢复保险库",
+                                systemImage: "checkmark.shield",
+                                isLoading: isWorking
+                            ) {
+                                Task { await performRecovery() }
+                            }
                         }
                     }
-                    .padding(Indigo21.gutter)
+                    .padding(KFLayout.gutter)
+                    .frame(maxWidth: KFLayout.contentMaxWidth)
+                    .frame(maxWidth: .infinity)
                 }
 
                 if let statusText {
-                    DesignToastBanner(statusText).padding(.bottom, 24)
+                    DesignToastBanner(statusText).padding(.bottom, KFFlowInset.toast)
                 }
             }
             .navigationTitle("从备份恢复")

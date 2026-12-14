@@ -43,6 +43,11 @@ public struct KeyfoldMacRootView: View {
     @State private var showEmergencyKitSheet: Bool = false
     @State private var showSynologyBindSheet: Bool = false
     @State private var toastMessage: String?
+    @State private var hoveredSidebarItem: MacSidebarItem?
+    @State private var hoveredDomain: String?
+
+    /// Fold artwork width on the desktop auth screens (artwork scale, not a layout token).
+    private let authArtWidth: CGFloat = 120
 
     public init(vault: VaultController) {
         self.vault = vault
@@ -63,7 +68,7 @@ public struct KeyfoldMacRootView: View {
 
             if let toastMessage {
                 DesignToastBanner(toastMessage)
-                    .padding(.bottom, 22)
+                    .padding(.bottom, KFFlowInset.toast)
             }
         }
         .background(Indigo21.bg)
@@ -148,86 +153,87 @@ public struct KeyfoldMacRootView: View {
 
     // MARK: - 1. Desktop Welcome & Unlock Screens
 
+    /// Language menu pinned to the top-trailing corner of the auth screens.
+    private var authLanguageBar: some View {
+        VStack {
+            HStack {
+                Spacer()
+                KeyfoldLanguageMenuButton()
+            }
+            .padding(KFLayout.gutter)
+            Spacer()
+        }
+    }
+
     private var macWelcomeScreen: some View {
         ZStack {
             AmbientLockBackground()
-            VStack {
-                HStack {
-                    Spacer()
-                    KeyfoldLanguageMenuButton()
-                }
-                .padding(20)
-                Spacer()
-            }
+            authLanguageBar
             VStack(spacing: 0) {
-                KeyfoldFoldArtwork(width: 146)
-                    .padding(.bottom, 16)
-
-                Text(kfTr("app.name"))
-                    .font(.system(size: 38, weight: .bold))
-                    .tracking(-1.0)
-                    .foregroundStyle(Indigo21.ink)
-
-                Text(kfTr("app.tagline"))
-                    .font(.system(size: 16))
-                    .foregroundStyle(Indigo21.sub)
-                    .padding(.top, 4)
+                KFAuthHero(title: kfTr("app.name"), tagline: kfTr("app.tagline"), artWidth: authArtWidth)
 
                 Text(kfTr("auth.welcomeMeta"))
-                    .font(.system(size: 14))
+                    .kfText(.callout)
                     .foregroundStyle(Indigo21.muted)
-                    .padding(.top, 12)
-                    .padding(.bottom, 28)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: KFLayout.authMaxWidth)
+                    .padding(.top, KFSpace.s12)
 
-                VStack(spacing: 12) {
+                VStack(spacing: KFLayout.stackGap) {
                     IndigoPrimaryButton(kfTr("auth.createFirst")) {
                         showCreateWizard = true
                     }
                     IndigoSecondaryButton(kfTr("auth.receivePairing")) {
                         showPairingSheet = true
                     }
-                    Button(kfTr("auth.recoverOffline")) {
-                        showRecoverySheet = true
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Indigo21.brand)
-                    .buttonStyle(.plain)
-                    .padding(.top, 6)
                 }
-                .frame(maxWidth: 380)
-                SupportLinks().padding(.top, 12)
+                .frame(maxWidth: KFLayout.authMaxWidth)
+                .padding(.top, KFSpace.s32)
+
+                KFTextButton(kfTr("auth.recoverOffline"), style: .footnote) {
+                    showRecoverySheet = true
+                }
+                .padding(.top, KFSpace.s16)
+
+                SupportLinks()
+                    .frame(maxWidth: KFLayout.authMaxWidth)
+                    .padding(.top, KFSpace.s8)
             }
-            .padding(40)
+            .padding(KFSpace.s40)
         }
     }
 
     @State private var unlockPassword: String = ""
     @State private var revealUnlockPassword: Bool = false
+    @FocusState private var unlockFieldFocused: Bool
+
+    /// Identity capsule (spec §8) used as the unlock-screen identity menu label.
+    private func identityCapsule(_ profile: IdentityProfile) -> some View {
+        HStack(spacing: KFLayout.inlineGap) {
+            IdentityAvatarView(glyph: profile.glyph, size: KFSize.avatarSm)
+            Text(profile.displayName)
+                .font(.kf(.headline))
+                .foregroundStyle(Indigo21.ink)
+                .lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.kf(.caption, weight: .bold))
+                .foregroundStyle(Indigo21.muted)
+        }
+        .padding(.leading, KFSpace.s6)
+        .padding(.trailing, KFSpace.s12)
+        .frame(height: KFSize.controlMd)
+        .background(Indigo21.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+        .kfShadow(.e1)
+        .contentShape(Capsule())
+    }
 
     private var macUnlockScreen: some View {
         ZStack {
             AmbientLockBackground()
-            VStack {
-                HStack {
-                    Spacer()
-                    KeyfoldLanguageMenuButton()
-                }
-                .padding(20)
-                Spacer()
-            }
+            authLanguageBar
             VStack(spacing: 0) {
-                KeyfoldFoldArtwork(width: 136)
-                    .padding(.bottom, 14)
-
-                Text(kfTr("app.name"))
-                    .font(.system(size: 36, weight: .bold))
-                    .tracking(-0.9)
-                    .foregroundStyle(Indigo21.ink)
-
-                Text(kfTr("app.tagline"))
-                    .font(.system(size: 15.5))
-                    .foregroundStyle(Indigo21.sub)
-                    .padding(.top, 3)
+                KFAuthHero(title: kfTr("app.name"), tagline: kfTr("app.tagline"), artWidth: authArtWidth)
 
                 if let active = vault.activeProfile {
                     Menu {
@@ -243,29 +249,18 @@ public struct KeyfoldMacRootView: View {
                         Button("创建新身份…") { showCreateWizard = true }
                         Button("通过 X-Wing 配对接收新身份…") { showPairingSheet = true }
                     } label: {
-                        HStack(spacing: 8) {
-                            IdentityAvatarView(glyph: active.glyph, size: 26)
-                            Text(active.displayName)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Indigo21.sub)
-                        }
-                        .padding(.leading, 6)
-                        .padding(.trailing, 14)
-                        .frame(height: 38)
-                        .background(Indigo21.card, in: Capsule())
-                        .overlay(Capsule().stroke(Indigo21.line, lineWidth: 0.8))
+                        identityCapsule(active)
                     }
-                    .menuStyle(.borderlessButton)
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
                     .fixedSize()
-                    .padding(.top, 22)
-                    .padding(.bottom, 16)
+                    .padding(.top, KFSpace.s32)
 
-                    VStack(spacing: 12) {
-                        HStack(spacing: 10) {
+                    VStack(spacing: 0) {
+                        HStack(spacing: KFLayout.inlineGap) {
                             Image(systemName: "key")
+                                .font(.system(size: KFSize.iconMd, weight: .medium))
                                 .foregroundStyle(Indigo21.sub)
                             Group {
                                 if revealUnlockPassword {
@@ -275,80 +270,76 @@ public struct KeyfoldMacRootView: View {
                                 }
                             }
                             .textFieldStyle(.plain)
-                            .font(.system(size: 15.5))
-                            .foregroundStyle(Indigo21.ink)
+                            .font(.kf(.body))
+                            .focused($unlockFieldFocused)
                             .onSubmit { Task { await performMacUnlock() } }
 
-                            Button {
+                            KFGhostIconButton(revealUnlockPassword ? "eye.slash" : "eye", tint: Indigo21.sub) {
                                 revealUnlockPassword.toggle()
-                            } label: {
-                                Image(systemName: revealUnlockPassword ? "eye.slash" : "eye")
-                                    .foregroundStyle(Indigo21.sub)
                             }
-                            .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 16)
-                        .frame(height: 50)
-                        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Indigo21.line, lineWidth: 1))
+                        .kfInputChrome(focused: unlockFieldFocused, error: vault.lastErrorMessage != nil, size: .large)
+                        .padding(.top, KFSpace.s16)
 
                         if let err = vault.lastErrorMessage {
                             Text(err)
-                                .font(.system(size: 13))
+                                .kfText(.footnote)
                                 .foregroundStyle(Indigo21.danger)
                                 .multilineTextAlignment(.center)
+                                .padding(.top, KFLayout.fieldGap)
                         }
 
                         if let notice = vault.lastPairedNotice {
                             DesignCallout(icon: "checkmark.shield", title: notice, tone: .ok)
+                                .padding(.top, KFLayout.stackGap)
                         }
 
-                        if vault.biometricQuickUnlockEnabled {
-                            IndigoPrimaryButton(
-                                kfTr("autofill.unlockWithBiometry"),
-                                systemImage: "touchid",
-                                isLoading: vault.isBusy
-                            ) {
-                                Task {
-                                    let ok = await vault.unlockSelectedIdentityWithBiometry()
-                                    if ok {
-                                        unlockPassword = ""
-                                        selectedDomain = vault.platformGroups(sortOrder: sortOrder).first?.domain
+                        VStack(spacing: KFLayout.stackGap) {
+                            if vault.biometricQuickUnlockEnabled {
+                                // Quick unlock is the preferred path, so it takes the single primary slot.
+                                IndigoPrimaryButton(
+                                    kfTr("autofill.unlockWithBiometry"),
+                                    systemImage: "touchid",
+                                    isLoading: vault.isBusy
+                                ) {
+                                    Task {
+                                        let ok = await vault.unlockSelectedIdentityWithBiometry()
+                                        if ok {
+                                            unlockPassword = ""
+                                            selectedDomain = vault.platformGroups(sortOrder: sortOrder).first?.domain
+                                        }
                                     }
+                                }
+                                IndigoSecondaryButton("解锁保险库", systemImage: "lock.open", disabled: vault.isBusy) {
+                                    Task { await performMacUnlock() }
+                                }
+                            } else {
+                                IndigoPrimaryButton("解锁保险库", systemImage: "lock.open", isLoading: vault.isBusy) {
+                                    Task { await performMacUnlock() }
                                 }
                             }
                         }
+                        .padding(.top, KFSpace.s16)
 
-                        IndigoPrimaryButton("解锁保险库", systemImage: "lock.open", isLoading: vault.isBusy) {
-                            Task { await performMacUnlock() }
+                        HStack(spacing: KFSpace.s20) {
+                            KFTextButton("创建其他身份", style: .footnote) { showCreateWizard = true }
+                            KFTextButton("X-Wing 配对接收", style: .footnote) { showPairingSheet = true }
+                            KFTextButton("应急卡恢复", tone: .neutral, style: .footnote) { showRecoverySheet = true }
                         }
-
-                        HStack(spacing: 20) {
-                            Button("创建其他身份") { showCreateWizard = true }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(Indigo21.brand)
-                            Button("X-Wing 配对接收") { showPairingSheet = true }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(Indigo21.brand)
-                            Button("应急卡恢复") { showRecoverySheet = true }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(Indigo21.sub)
-                        }
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .padding(.top, 6)
+                        .padding(.top, KFSpace.s16)
                     }
-                    .frame(maxWidth: 370)
+                    .frame(maxWidth: KFLayout.authMaxWidth)
                 }
 
-                HStack(spacing: 6) {
+                HStack(spacing: KFSpace.s6) {
                     Image(systemName: "lock")
                     Text("仅在本机离线解包 VaultRootKey，主密码绝不上传")
                 }
-                .font(.system(size: 12.5))
+                .font(.kf(.footnote))
                 .foregroundStyle(Indigo21.muted)
-                .padding(.top, 26)
+                .padding(.top, KFSpace.s32)
             }
-            .padding(40)
+            .padding(KFSpace.s40)
         }
     }
 
@@ -387,10 +378,18 @@ public struct KeyfoldMacRootView: View {
     private var macWorkspaceSplitView: some View {
         NavigationSplitView {
             macSidebar
-                .navigationSplitViewColumnWidth(min: 225, ideal: 248, max: 280)
+                .navigationSplitViewColumnWidth(
+                    min: KFLayout.sidebarWidth - KFSpace.s24,
+                    ideal: KFLayout.sidebarWidth,
+                    max: KFLayout.sidebarWidth + KFSpace.s48
+                )
         } content: {
             macMiddleColumn
-                .navigationSplitViewColumnWidth(min: 265, ideal: 295, max: 350)
+                .navigationSplitViewColumnWidth(
+                    min: KFLayout.listWidth - KFSpace.s40,
+                    ideal: KFLayout.listWidth,
+                    max: KFLayout.listWidth + KFSpace.s64
+                )
         } detail: {
             macDetailColumn
         }
@@ -422,6 +421,13 @@ public struct KeyfoldMacRootView: View {
 
     // MARK: Sidebar (Column 1)
 
+    /// Keyboard order of the sidebar destinations (↑ / ↓ move the selection).
+    private var sidebarOrder: [MacSidebarItem] {
+        [.allPlatforms, .favorites, .multiAccount, .conflicts,
+         .logins, .apiCredentials, .servers, .databases, .secureNotes,
+         .syncCenter, .migration, .identitySecurity]
+    }
+
     private var macSidebar: some View {
         VStack(spacing: 0) {
             // Identity Switcher Header
@@ -443,109 +449,167 @@ public struct KeyfoldMacRootView: View {
                     Divider()
                     Button("立即锁定保险库") { vault.lockCurrentSession() }
                 } label: {
-                    HStack(spacing: 10) {
-                        IdentityAvatarView(glyph: active.glyph, size: 34)
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: KFLayout.inlineGap) {
+                        IdentityAvatarView(glyph: active.glyph, size: KFSize.avatarMd)
+                        VStack(alignment: .leading, spacing: KFSpace.s2) {
                             Text(active.displayName)
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.kf(.headline))
                                 .foregroundStyle(Indigo21.ink)
                                 .lineLimit(1)
                             Text(active.shortSpaceID)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(Indigo21.sub)
+                                .font(.kf(.footnote).monospaced())
+                                .foregroundStyle(Indigo21.muted)
+                                .lineLimit(1)
                         }
-                        Spacer()
+                        Spacer(minLength: KFSpace.s4)
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(Indigo21.sub)
+                            .font(.kf(.caption, weight: .semibold))
+                            .foregroundStyle(Indigo21.muted)
                     }
-                    .padding(10)
-                    .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Indigo21.line, lineWidth: 0.8))
+                    .padding(KFSpace.s8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Indigo21.card, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous)
+                            .strokeBorder(Indigo21.line, lineWidth: KFSize.hairline)
+                    )
+                    .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
-                .padding(.horizontal, 12)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .padding(.horizontal, KFSpace.s12)
+                .padding(.top, KFSpace.s12)
+                .padding(.bottom, KFSpace.s4)
             }
 
-            List(selection: $sidebarSelection) {
-                Section("保险库") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: KFSpace.s2) {
+                    sidebarGroupLabel("保险库")
                     sidebarRow(.allPlatforms, title: "全部凭据", icon: "lock.rectangle.stack", count: vault.platformGroups().count)
-                    sidebarRow(.favorites, title: "个人收藏", icon: "star.fill", count: vault.favoritePlatforms.count)
-                    sidebarRow(.multiAccount, title: "多账号平台", icon: "person.2.fill", count: vault.platformGroups().filter(\.isMultiAccount).count)
+                    sidebarRow(.favorites, title: "个人收藏", icon: "star", count: vault.favoritePlatforms.count)
+                    sidebarRow(.multiAccount, title: "多账号平台", icon: "person.2", count: vault.platformGroups().filter(\.isMultiAccount).count)
+                    sidebarRow(.conflicts, title: "版本冲突", icon: "arrow.triangle.branch", count: 0, alertCount: vault.conflicts.count)
 
-                    HStack {
-                        Label("版本冲突", systemImage: "arrow.triangle.branch")
-                            .foregroundStyle(vault.conflicts.isEmpty ? Indigo21.ink : Indigo21.danger)
-                        Spacer()
-                        if !vault.conflicts.isEmpty {
-                            Text("\(vault.conflicts.count)")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Indigo21.danger, in: Capsule())
-                        }
-                    }
-                    .tag(MacSidebarItem.conflicts)
-                }
-
-                Section("按类型") {
+                    sidebarGroupLabel("按类型")
                     sidebarRow(.logins, title: "网站登录", icon: VaultItemKind.login.sfSymbol, count: vault.platformGroups(kindFilter: .login).count)
                     sidebarRow(.apiCredentials, title: "API 密钥 / AK-SK", icon: VaultItemKind.apiCredential.sfSymbol, count: vault.items.filter { $0.itemKind == .apiCredential }.count)
                     sidebarRow(.servers, title: "服务器 / SSH", icon: VaultItemKind.server.sfSymbol, count: vault.items.filter { $0.itemKind == .server }.count)
                     sidebarRow(.databases, title: "数据库", icon: VaultItemKind.database.sfSymbol, count: vault.items.filter { $0.itemKind == .database }.count)
                     sidebarRow(.secureNotes, title: "安全笔记", icon: VaultItemKind.secureNote.sfSymbol, count: vault.items.filter { $0.itemKind == .secureNote }.count)
-                }
 
-                Section("同步与安全") {
-                    Label(kfTr("win.navSyncCenter"), systemImage: "arrow.triangle.2.circlepath")
-                        .tag(MacSidebarItem.syncCenter)
-                    Label(kfTr("migrate.navTitle"), systemImage: "square.and.arrow.down.on.square")
-                        .tag(MacSidebarItem.migration)
-                    Label(kfTr("win.navSecurity"), systemImage: "checkmark.shield")
-                        .tag(MacSidebarItem.identitySecurity)
+                    sidebarGroupLabel("同步与安全")
+                    sidebarRow(.syncCenter, title: kfTr("win.navSyncCenter"), icon: "arrow.triangle.2.circlepath", count: 0)
+                    sidebarRow(.migration, title: kfTr("migrate.navTitle"), icon: "square.and.arrow.down.on.square", count: 0)
+                    sidebarRow(.identitySecurity, title: kfTr("win.navSecurity"), icon: "checkmark.shield", count: 0)
+                }
+                .padding(.horizontal, KFSpace.s12)
+                .padding(.bottom, KFSpace.s12)
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .onMoveCommand { direction in
+                let order = sidebarOrder
+                guard let current = sidebarSelection, let idx = order.firstIndex(of: current) else {
+                    sidebarSelection = order.first
+                    return
+                }
+                switch direction {
+                case .up: sidebarSelection = order[max(0, idx - 1)]
+                case .down: sidebarSelection = order[min(order.count - 1, idx + 1)]
+                default: break
                 }
             }
-            .listStyle(.sidebar)
 
             // Bottom Honest Sync Status Card
             if let profile = vault.activeProfile {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: KFSpace.s6) {
                     InlineSyncStatusLink(state: profile.honestSyncState) {
                         sidebarSelection = profile.hasConflict ? .conflicts : .syncCenter
                     }
                     if let port = vault.lanListeningPort {
-                        HStack(spacing: 5) {
-                            Circle().fill(Indigo21.ok).frame(width: 7, height: 7)
+                        HStack(spacing: KFSpace.s6) {
+                            Circle()
+                                .fill(Indigo21.ok)
+                                .frame(width: KFSpace.s6, height: KFSpace.s6)
                             Text("LAN 监听中 :\(port)")
-                                .font(.system(size: 11.5, design: .monospaced))
+                                .font(.kf(.footnote).monospaced())
                                 .foregroundStyle(Indigo21.sub)
                         }
                     }
                 }
-                .padding(12)
+                .padding(KFSpace.s12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Indigo21.line, lineWidth: 0.8))
-                .padding(12)
+                .background(Indigo21.card, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous)
+                        .strokeBorder(Indigo21.line, lineWidth: KFSize.hairline)
+                )
+                .padding(KFSpace.s12)
             }
         }
         .background(Indigo21.bg)
     }
 
-    private func sidebarRow(_ item: MacSidebarItem, title: String, icon: String, count: Int) -> some View {
-        HStack {
-            Label(title, systemImage: icon)
-            Spacer()
-            if count > 0 {
-                Text("\(count)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Indigo21.sub)
+    /// Sidebar group name: `caption` semibold · `muted`, 16 above / 4 below.
+    private func sidebarGroupLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.kf(.caption, weight: .semibold))
+            .tracking(KFTextStyle.caption.tracking)
+            .foregroundStyle(Indigo21.muted)
+            .padding(.horizontal, KFSpace.s8)
+            .padding(.top, KFSpace.s16)
+            .padding(.bottom, KFSpace.s4)
+    }
+
+    /// Sidebar item (spec §8): 32 high, `md` radius, `iconMd` glyph + `callout` medium label;
+    /// hover `wash`, selected `tint` + `brand` semibold. `alertCount` shows a danger pill instead of a count.
+    private func sidebarRow(_ item: MacSidebarItem, title: String, icon: String, count: Int, alertCount: Int = 0) -> some View {
+        let isSelected = sidebarSelection == item
+        let isHovered = hoveredSidebarItem == item
+        let isAlert = alertCount > 0
+        let labelColor = isSelected ? Indigo21.brand : (isAlert ? Indigo21.danger : Indigo21.ink)
+        let iconColor = isSelected ? Indigo21.brand : (isAlert ? Indigo21.danger : Indigo21.sub)
+        return Button {
+            sidebarSelection = item
+        } label: {
+            HStack(spacing: KFLayout.inlineGap) {
+                Image(systemName: icon)
+                    .symbolVariant(isSelected ? .fill : .none)
+                    .font(.system(size: KFSize.iconMd, weight: .medium))
+                    .foregroundStyle(iconColor)
+                    .frame(width: KFSize.iconLg)
+                Text(title)
+                    .font(.kf(.callout, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(labelColor)
+                    .lineLimit(1)
+                Spacer(minLength: KFSpace.s4)
+                if isAlert {
+                    KFPill("\(alertCount)", tone: .danger)
+                } else if count > 0 {
+                    Text("\(count)")
+                        .font(.kf(.footnote, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? Indigo21.brand : Indigo21.muted)
+                }
+            }
+            .padding(.horizontal, KFSpace.s8)
+            .frame(height: KFSpace.s32)
+            .background(
+                isSelected ? Indigo21.tint : (isHovered ? Indigo21.wash : Color.clear),
+                in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous)
+            )
+            .contentShape(Rectangle())
+            .animation(KFMotion.quick, value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                hoveredSidebarItem = item
+            } else if hoveredSidebarItem == item {
+                hoveredSidebarItem = nil
             }
         }
-        .tag(item)
     }
 
     // MARK: Middle Column (Column 2)
@@ -566,20 +630,22 @@ public struct KeyfoldMacRootView: View {
         }
     }
 
+    /// Column header: `section` title + trailing accessory.
+    private func macColumnHeader<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(alignment: .center, spacing: KFLayout.inlineGap) {
+            Text(title)
+                .kfText(.section)
+                .foregroundStyle(Indigo21.ink)
+                .lineLimit(1)
+            Spacer(minLength: KFSpace.s8)
+            trailing()
+        }
+    }
+
     private var macPlatformListColumn: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Indigo21.muted)
-                    TextField("搜索网站、AK、服务器或数据库", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13.5))
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            HStack(spacing: KFLayout.inlineGap) {
+                KFSearchField("搜索网站、AK、服务器或数据库", text: $searchText)
 
                 Picker("", selection: $sortOrder) {
                     ForEach(VaultSortOrder.allCases, id: \.self) { order in
@@ -587,152 +653,164 @@ public struct KeyfoldMacRootView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 82)
+                .pickerStyle(.menu)
+                .fixedSize()
             }
-            .padding(12)
+            .padding(KFSpace.s12)
 
-            Divider()
+            InsetDivider(leading: 0)
 
             let groups = filteredPlatforms
             if groups.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: KFSpace.s8) {
                     Spacer()
-                    Image(systemName: "key.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(Indigo21.brandPale)
+                    Image(systemName: "key")
+                        .font(.system(size: KFSize.logoMd, weight: .regular))
+                        .foregroundStyle(Indigo21.brand)
+                        .padding(.bottom, KFSpace.s8)
                     Text(searchText.isEmpty ? "当前分类还没有凭据" : "未找到匹配条目")
-                        .font(.system(size: 15, weight: .semibold))
+                        .kfText(.section)
                         .foregroundStyle(Indigo21.ink)
+                        .multilineTextAlignment(.center)
                     if searchText.isEmpty {
-                        HStack(spacing: 8) {
-                            Button(kfTr("app.add")) { showAddLoginSheet = true }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Indigo21.action)
-                            Button(kfTr("migrate.navTitle")) { sidebarSelection = .migration }
-                                .buttonStyle(.bordered)
+                        HStack(spacing: KFLayout.inlineGap) {
+                            IndigoSecondaryButton(kfTr("migrate.navTitle"), size: .small, fullWidth: false) {
+                                sidebarSelection = .migration
+                            }
+                            IndigoPrimaryButton(kfTr("app.add"), systemImage: "plus", size: .small, fullWidth: false) {
+                                showAddLoginSheet = true
+                            }
                         }
+                        .padding(.top, KFSpace.s8)
                     }
                     Spacer()
                 }
-                .padding(20)
+                .frame(maxWidth: .infinity)
+                .padding(KFLayout.gutter)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 4) {
+                    LazyVStack(spacing: KFSpace.s2) {
                         ForEach(groups) { group in
-                            let isSelected = selectedDomain == group.domain
-                            let hasConflict = vault.conflicts.contains(where: { $0.domain == group.domain })
-                            Button {
-                                selectedDomain = group.domain
-                                selectedAccountID = group.primaryAccount.id
-                            } label: {
-                                HStack(spacing: 11) {
-                                    PlatformLogoView(domain: group.domain, title: group.title, size: 38, itemKind: group.itemKind)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 5) {
-                                            Text(group.title)
-                                                .font(.system(size: 14.5, weight: .semibold))
-                                                .foregroundStyle(Indigo21.ink)
-                                                .lineLimit(1)
-                                            if group.isFavorite {
-                                                Image(systemName: "star.fill")
-                                                    .font(.system(size: 10))
-                                                    .foregroundStyle(Color(hex: "#F5B82E"))
-                                            }
-                                            if hasConflict {
-                                                Circle().fill(Indigo21.danger).frame(width: 7, height: 7)
-                                            }
-                                        }
-                                        Text(group.isMultiAccount ? group.domain : group.primaryAccount.subtitleText)
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(Indigo21.sub)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                    if group.isMultiAccount {
-                                        Text("\(group.accounts.count) 个账号")
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(Indigo21.brand)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(Indigo21.tint, in: Capsule())
-                                    } else if group.itemKind != .login {
-                                        Text(group.itemKind.shortTitle)
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                            .foregroundStyle(Indigo21.brand)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(Indigo21.tint, in: Capsule())
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(
-                                    isSelected ? Indigo21.tint : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
+                            platformRow(group)
                         }
                     }
-                    .padding(10)
+                    .padding(.horizontal, KFSpace.s8)
+                    .padding(.vertical, KFSpace.s8)
                 }
             }
         }
         .background(Indigo21.bg)
     }
 
+    /// List row (spec §8): `logoMd`, `headline` title, `footnote` subtitle, trailing pill; hover `wash`, selected `tint`.
+    private func platformRow(_ group: PlatformGroup) -> some View {
+        let isSelected = selectedDomain == group.domain
+        let isHovered = hoveredDomain == group.domain
+        let hasConflict = vault.conflicts.contains(where: { $0.domain == group.domain })
+        return Button {
+            selectedDomain = group.domain
+            selectedAccountID = group.primaryAccount.id
+        } label: {
+            HStack(spacing: KFSpace.s12) {
+                PlatformLogoView(domain: group.domain, title: group.title, size: KFSize.logoMd, itemKind: group.itemKind)
+                VStack(alignment: .leading, spacing: KFSpace.s2) {
+                    HStack(spacing: KFSpace.s4) {
+                        Text(group.title)
+                            .font(.kf(.headline))
+                            .foregroundStyle(Indigo21.ink)
+                            .lineLimit(1)
+                        if group.isFavorite {
+                            Image(systemName: "star.fill")
+                                .font(.kf(.caption))
+                                .foregroundStyle(Indigo21.gold)
+                        }
+                        if hasConflict {
+                            Circle()
+                                .fill(Indigo21.danger)
+                                .frame(width: KFSpace.s6, height: KFSpace.s6)
+                        }
+                    }
+                    Text(group.isMultiAccount ? group.domain : group.primaryAccount.subtitleText)
+                        .font(.kf(.footnote))
+                        .foregroundStyle(Indigo21.sub)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: KFSpace.s8)
+                if group.isMultiAccount {
+                    KFPill("\(group.accounts.count) 个账号", tone: .brand)
+                } else if group.itemKind != .login {
+                    KFPill(group.itemKind.shortTitle, tone: .neutral)
+                }
+            }
+            .padding(.horizontal, KFLayout.rowPaddingH)
+            .padding(.vertical, KFLayout.rowPaddingV)
+            .frame(minHeight: KFSize.listRowMin)
+            .background(
+                isSelected ? Indigo21.tint : (isHovered ? Indigo21.wash : Color.clear),
+                in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous)
+            )
+            .contentShape(Rectangle())
+            .animation(KFMotion.quick, value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                hoveredDomain = group.domain
+            } else if hoveredDomain == group.domain {
+                hoveredDomain = nil
+            }
+        }
+    }
+
     private var macConflictListColumn: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("并发分支冲突")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button("模拟双分支冲突") {
+        VStack(alignment: .leading, spacing: 0) {
+            macColumnHeader("并发分支冲突") {
+                IndigoSecondaryButton("模拟双分支冲突", size: .small, fullWidth: false) {
                     vault.triggerConcurrentConflictDemo()
                     showToast("已构造真实双分支加密冲突")
                 }
-                .font(.system(size: 12, weight: .semibold))
-                .buttonStyle(.bordered)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
+            .padding(.horizontal, KFSpace.s16)
+            .padding(.vertical, KFSpace.s12)
+
+            InsetDivider(leading: 0)
 
             if vault.conflicts.isEmpty {
-                VStack(spacing: 10) {
+                VStack {
                     Spacer()
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 36))
-                        .foregroundStyle(Indigo21.ok)
-                    Text("没有冲突需要合并")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Indigo21.ink)
-                    Text("当 Mac 与 iPhone 离线同时修改同一账号时，Rust 历史引擎（core/sync）会保留双方分支在这里逐项核对。")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Indigo21.sub)
-                        .multilineTextAlignment(.center)
+                    KFEmptyState(
+                        systemImage: "checkmark.shield",
+                        title: "没有冲突需要合并",
+                        message: "当 Mac 与 iPhone 离线同时修改同一账号时，Rust 历史引擎（core/sync）会保留双方分支在这里逐项核对。"
+                    )
                     Spacer()
                 }
-                .padding(20)
+                .padding(.horizontal, KFSpace.s16)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 8) {
+                    LazyVStack(spacing: KFSpace.s8) {
                         ForEach(vault.conflicts) { conflict in
-                            HStack(spacing: 10) {
-                                PlatformLogoView(domain: conflict.domain, title: conflict.itemTitle, size: 36)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(conflict.itemTitle).font(.system(size: 14, weight: .bold)).foregroundStyle(Indigo21.ink)
+                            HStack(spacing: KFSpace.s12) {
+                                PlatformLogoView(domain: conflict.domain, title: conflict.itemTitle, size: KFSize.logoMd)
+                                VStack(alignment: .leading, spacing: KFSpace.s2) {
+                                    Text(conflict.itemTitle)
+                                        .font(.kf(.headline))
+                                        .foregroundStyle(Indigo21.ink)
+                                        .lineLimit(1)
                                     Text("\(conflict.branches.count) 个并行分支 · 待双父合并")
-                                        .font(.system(size: 12)).foregroundStyle(Indigo21.danger)
+                                        .font(.kf(.footnote))
+                                        .foregroundStyle(Indigo21.danger)
+                                        .lineLimit(1)
                                 }
-                                Spacer()
+                                Spacer(minLength: 0)
                             }
-                            .padding(12)
-                            .background(Indigo21.dangerBg.opacity(0.6), in: RoundedRectangle(cornerRadius: 13))
+                            .padding(.horizontal, KFLayout.rowPaddingH)
+                            .padding(.vertical, KFLayout.rowPaddingV)
+                            .frame(minHeight: KFSize.listRowMin)
+                            .background(Indigo21.dangerBg, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(KFSpace.s8)
                 }
             }
         }
@@ -741,72 +819,64 @@ public struct KeyfoldMacRootView: View {
 
     private var macSyncSummaryColumn: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("同步方式与状态")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                macColumnHeader("同步方式与状态") { EmptyView() }
 
                 if let profile = vault.activeProfile {
                     SyncDeviceArtView(isServerTarget: profile.trustedPeers.isEmpty && profile.synologyHub != nil)
                         .frame(maxWidth: .infinity)
 
                     GroupedCard {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("匿名空间").font(.system(size: 12)).foregroundStyle(Indigo21.sub)
+                        VStack(alignment: .leading, spacing: KFSpace.s4) {
+                            KFFieldLabel("匿名空间")
                             Text(profile.spaceIDString)
-                                .font(.system(size: 11.5, design: .monospaced))
+                                .kfText(.code)
                                 .foregroundStyle(Indigo21.ink)
                                 .textSelection(.enabled)
                         }
-                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
+                        .padding(.vertical, KFSpace.s12)
                         InsetDivider()
-                        HStack {
-                            Text("本机 LAN 端口").font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
-                            Spacer()
-                            Text(vault.lanListeningPort.map { "\($0)" } ?? "未启动")
-                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(Indigo21.brand)
-                        }
-                        .padding(.horizontal, 14).frame(height: 44)
+                        KFKeyValueRow(
+                            "本机 LAN 端口",
+                            value: vault.lanListeningPort.map { "\($0)" } ?? "未启动",
+                            monospaced: true,
+                            valueColor: Indigo21.brand
+                        )
                         InsetDivider()
-                        HStack {
-                            Text("加密对象总数").font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
-                            Spacer()
-                            Text("\(vault.items.count) 条账号").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        }
-                        .padding(.horizontal, 14).frame(height: 44)
+                        KFKeyValueRow("加密对象总数", value: "\(vault.items.count) 条账号")
                     }
 
-                    IndigoSecondaryButton("面对面 X-Wing 抗量子配对", systemImage: "qrcode") {
+                    IndigoSecondaryButton("面对面 X-Wing 抗量子配对", systemImage: "qrcode", size: .medium) {
                         showPairingSheet = true
                     }
                 }
             }
-            .padding(16)
+            .padding(KFSpace.s16)
         }
         .background(Indigo21.bg)
     }
 
     private var macSecuritySummaryColumn: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("本机身份与保护")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                macColumnHeader("本机身份与保护") { EmptyView() }
 
                 if let profile = vault.activeProfile {
                     GroupedCard {
-                        VStack(spacing: 10) {
-                            IdentityAvatarView(glyph: profile.glyph, size: 58)
+                        VStack(spacing: KFSpace.s8) {
+                            IdentityAvatarView(glyph: profile.glyph, size: KFSize.avatarLg)
                             Text(profile.displayName)
-                                .font(.system(size: 18, weight: .bold))
+                                .kfText(.section)
                                 .foregroundStyle(Indigo21.ink)
                             Text("第 \(profile.keyGeneration) 代密钥 · \(profile.shortSpaceID)")
-                                .font(.system(size: 12.5, design: .monospaced))
+                                .font(.kf(.footnote).monospaced())
                                 .foregroundStyle(Indigo21.sub)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(18)
+                        .padding(.horizontal, KFLayout.cardPadding)
+                        .padding(.vertical, KFSpace.s24)
                     }
 
                     DesignCallout(
@@ -817,7 +887,7 @@ public struct KeyfoldMacRootView: View {
                     )
                 }
             }
-            .padding(16)
+            .padding(KFSpace.s16)
         }
         .background(Indigo21.bg)
     }
@@ -862,10 +932,10 @@ public struct KeyfoldMacRootView: View {
                     onToast: showToast
                 )
             } else {
-                VStack(spacing: 14) {
+                VStack(spacing: KFSpace.s16) {
                     KeyfoldFoldArtwork(width: 96)
                     Text("选择一个平台查看或管理账号")
-                        .font(.system(size: 16, weight: .semibold))
+                        .kfText(.section)
                         .foregroundStyle(Indigo21.sub)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -875,15 +945,67 @@ public struct KeyfoldMacRootView: View {
     }
 
     private func showToast(_ msg: String) {
-        withAnimation { toastMessage = msg }
+        withAnimation(KFMotion.standard) { toastMessage = msg }
         Task {
-            try? await Task.sleep(for: .seconds(2.6))
-            withAnimation { if toastMessage == msg { toastMessage = nil } }
+            try? await Task.sleep(for: .seconds(KFMotion.toastSeconds))
+            withAnimation(KFMotion.standard) { if toastMessage == msg { toastMessage = nil } }
         }
     }
 }
 
 // MARK: - macOS Detail Subviews
+
+/// Read-only field inside a detail card: `KFFieldLabel` above the value, 2pt apart.
+private struct MacFieldValue<Value: View>: View {
+    let label: String
+    private let value: Value
+
+    init(_ label: String, @ViewBuilder value: () -> Value) {
+        self.label = label
+        self.value = value()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: KFSpace.s2) {
+            KFFieldLabel(label)
+            value
+                .foregroundStyle(Indigo21.ink)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// Account switcher chip (KFChip spec) with an optional `micro` "默认" badge.
+private struct MacAccountChip: View {
+    let title: String
+    let isCurrent: Bool
+    let isDefault: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: KFSpace.s6) {
+                Text(title)
+                    .font(.kf(.footnote, weight: isCurrent ? .semibold : .medium))
+                    .lineLimit(1)
+                if isDefault {
+                    Text("默认")
+                        .font(.kf(.micro))
+                        .padding(.horizontal, KFSpace.s4)
+                        .padding(.vertical, KFSpace.s2)
+                        .background(isCurrent ? Indigo21.onAction.opacity(0.22) : Indigo21.tint, in: Capsule())
+                }
+            }
+            .foregroundStyle(isCurrent ? Indigo21.onAction : Indigo21.brand)
+            .padding(.horizontal, KFSpace.s12)
+            .frame(height: KFSize.controlSm)
+            .background(isCurrent ? Indigo21.action : Indigo21.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(isCurrent ? Color.clear : Indigo21.line, lineWidth: KFSize.hairline))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(KFPressStyle())
+    }
+}
 
 private struct MacPlatformInspectorView: View {
     @ObservedObject var vault: VaultController
@@ -912,311 +1034,284 @@ private struct MacPlatformInspectorView: View {
     }
 
     var body: some View {
-        ScrollView {
+        Group {
             if let account = activeAccount {
-                VStack(alignment: .leading, spacing: 18) {
-                    // Platform + Multi-Account Header
-                    HStack(spacing: 16) {
-                        PlatformLogoView(domain: account.domain, title: account.title, size: 60, itemKind: account.itemKind)
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(account.title)
-                                    .font(.system(size: 26, weight: .bold))
-                                    .foregroundStyle(Indigo21.ink)
-                                Button {
-                                    try? vault.togglePlatformFavorite(domain: domain)
-                                } label: {
-                                    Image(systemName: accounts.contains(where: \.isFavorite) ? "star.fill" : "star")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(accounts.contains(where: \.isFavorite) ? Color(hex: "#F5B82E") : Indigo21.sub)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            if account.itemKind == .login {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "globe")
-                                    Text(account.domain)
-                                }
-                                .font(.system(size: 14))
-                                .foregroundStyle(Indigo21.sub)
-                            } else {
-                                HStack(spacing: 6) {
-                                    Image(systemName: account.itemKind.sfSymbol)
-                                    Text(account.itemKind.title)
-                                }
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(Indigo21.brand)
-                            }
+                KFMacDetailPane {
+                    VStack(alignment: .leading, spacing: KFSpace.s16) {
+                        header(account)
+                        if account.itemKind == .login && accounts.count > 1 {
+                            accountSwitcher(account)
                         }
-                        Spacer()
-
-                        if account.itemKind == .login {
-                            Button {
-                                onAddAccountToPlatform(account.title, account.domain)
-                            } label: {
-                                Label("添加账号", systemImage: "plus")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                            }
-                            .buttonStyle(.bordered)
-                        }
-
-                        Button {
-                            onEditAccount(account)
-                        } label: {
-                            Label("编辑", systemImage: "pencil")
-                                .font(.system(size: 13.5, weight: .semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Indigo21.action)
                     }
 
-                    // Multi-account switcher bar when web login platform has > 1 accounts
-                    if account.itemKind == .login && accounts.count > 1 {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("同平台账号（\(accounts.count)）")
-                                    .font(.system(size: 14, weight: .semibold))
+                    VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                        credentialsCard(account)
+
+                        // Developer / Infrastructure Metadata + Quick-Copy Snippet Card
+                        if account.itemKind != .login {
+                            DevItemMetadataDetailSection(item: account) { value, label in
+                                copyTemporary(value, label: label)
+                            }
+                        }
+
+                        // Live Rust TOTP Hero Card
+                        if let otpField = account.primaryOTPField,
+                           let totp = try? RustCryptoCore.computeTotp(
+                               base32Secret: otpField.value,
+                               timestamp: UInt64(tick.timeIntervalSince1970)
+                           ) {
+                            OTPHeroCard(
+                                caption: otpField.label,
+                                codeFormatted: totp.formatted,
+                                remainingSeconds: totp.remainingSeconds
+                            ) {
+                                copyTemporary(totp.digits, label: "动态验证码")
+                            }
+                        }
+
+                        // Collapsible Custom 8-Type Field Sections
+                        ForEach(account.sections) { section in
+                            fieldSection(section, account: account)
+                        }
+
+                        if !account.notes.isEmpty {
+                            notesCard(account)
+                        }
+
+                        // Version & Security Metadata
+                        GroupedCard(padding: KFLayout.cardPadding) {
+                            VStack(alignment: .leading, spacing: KFSpace.s4) {
+                                Label("版本与加密认证", systemImage: "checkmark.shield")
+                                    .font(.kf(.callout, weight: .semibold))
+                                    .foregroundStyle(Indigo21.ok)
+                                Text("HKDF-SHA-256 + AES-256-GCM · \(account.shortRevisionHex) · 第 \(account.keyGeneration) 代")
+                                    .font(.kf(.footnote).monospaced())
                                     .foregroundStyle(Indigo21.sub)
-                                Spacer()
-                                if account.id != accounts.first?.id {
-                                    Button("设为默认账号") {
-                                        vault.setDefaultAccount(account.id, forDomain: account.domain)
-                                        onToast("已将 \(account.username) 设为默认账号")
-                                    }
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(Array(accounts.enumerated()), id: \.element.id) { idx, acc in
-                                        let isCurrent = acc.id == account.id
-                                        Button {
-                                            selectedAccountID = acc.id
-                                            revealPassword = false
-                                            revealedExtraIDs.removeAll()
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                Text(acc.username)
-                                                    .font(.system(size: 13.5, weight: isCurrent ? .semibold : .medium))
-                                                if idx == 0 {
-                                                    Text("默认")
-                                                        .font(.system(size: 10.5, weight: .bold))
-                                                        .padding(.horizontal, 6)
-                                                        .padding(.vertical, 2)
-                                                        .background(isCurrent ? Color.white.opacity(0.22) : Indigo21.tint, in: Capsule())
-                                                }
-                                            }
-                                            .foregroundStyle(isCurrent ? .white : Indigo21.ink)
-                                            .padding(.horizontal, 13)
-                                            .padding(.vertical, 7)
-                                            .background(isCurrent ? Indigo21.action : Indigo21.card, in: Capsule())
-                                            .overlay(Capsule().stroke(Indigo21.line, lineWidth: isCurrent ? 0 : 0.8))
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Core Credentials Card (tailored per itemKind)
-                    let showUser = account.itemKind == .login || !account.username.isEmpty
-                    let showSecret = account.itemKind == .login || !account.password.isEmpty
-                    if showUser || showSecret {
-                        GroupedCard {
-                            if showUser {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(account.itemKind.usernameLabel).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
-                                        Text(account.username)
-                                            .font(account.itemKind == .login ? .system(size: 16, weight: .medium) : .system(size: 15, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(Indigo21.ink)
-                                            .textSelection(.enabled)
-                                    }
-                                    Spacer()
-                                    Button {
-                                        copyTemporary(account.username, label: account.itemKind.usernameLabel)
-                                    } label: {
-                                        Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(16)
-                            }
-
-                            if showUser && showSecret {
-                                InsetDivider()
-                            }
-
-                            if showSecret {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(account.itemKind.passwordLabel).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
-                                        Text(revealPassword ? account.password : String(repeating: "•", count: max(12, min(account.password.count, 18))))
-                                            .font(.system(size: 16, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(Indigo21.ink)
-                                            .textSelection(.enabled)
-                                    }
-                                    Spacer()
-                                    Button {
-                                        revealPassword.toggle()
-                                    } label: {
-                                        Image(systemName: revealPassword ? "eye.slash" : "eye").foregroundStyle(Indigo21.sub)
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        copyTemporary(account.password, label: account.itemKind.passwordLabel)
-                                    } label: {
-                                        Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(16)
-                            }
-                        }
-                    }
-
-                    // Developer / Infrastructure Metadata + Quick-Copy Snippet Card
-                    if account.itemKind != .login {
-                        DevItemMetadataDetailSection(item: account) { value, label in
-                            copyTemporary(value, label: label)
-                        }
-                    }
-
-                    // Live Rust TOTP Hero Card
-                    if let otpField = account.primaryOTPField,
-                       let totp = try? RustCryptoCore.computeTotp(
-                           base32Secret: otpField.value,
-                           timestamp: UInt64(tick.timeIntervalSince1970)
-                       ) {
-                        OTPHeroCard(
-                            caption: otpField.label,
-                            codeFormatted: totp.formatted,
-                            remainingSeconds: totp.remainingSeconds
-                        ) {
-                            copyTemporary(totp.digits, label: "动态验证码")
-                        }
-                    }
-
-                    // Collapsible Custom 8-Type Field Sections
-                    ForEach(account.sections) { section in
-                        let visibleFields = section.fields.filter { $0.id != account.primaryOTPField?.id }
-                        if !visibleFields.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                if !section.isUngrouped {
-                                    Button {
-                                        if collapsedSectionIDs.contains(section.id) {
-                                            collapsedSectionIDs.remove(section.id)
-                                        } else {
-                                            collapsedSectionIDs.insert(section.id)
-                                        }
-                                    } label: {
-                                        HStack {
-                                            Text(section.name)
-                                                .font(.system(size: 16, weight: .semibold))
-                                                .foregroundStyle(Indigo21.ink)
-                                            Spacer()
-                                            Image(systemName: collapsedSectionIDs.contains(section.id) ? "chevron.right" : "chevron.down")
-                                                .font(.system(size: 12, weight: .bold))
-                                                .foregroundStyle(Indigo21.sub)
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-
-                                if !collapsedSectionIDs.contains(section.id) {
-                                    GroupedCard {
-                                        ForEach(Array(visibleFields.enumerated()), id: \.element.id) { idx, field in
-                                            if idx > 0 { InsetDivider(leading: 60) }
-                                            let isShown = revealedExtraIDs.contains(field.id)
-                                            let text = (field.type.isSecret && !isShown) ? "••••••••••" : (field.type == .address ? field.displayPreview : field.value)
-                                            HStack(spacing: 12) {
-                                                ExtraFieldIconBadge(type: field.type, size: 34, cornerRadius: 10)
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text(field.label).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
-                                                    Text(text).font(.system(size: 15, weight: .medium)).foregroundStyle(Indigo21.ink).textSelection(.enabled)
-                                                }
-                                                Spacer()
-                                                if field.type.isSecret {
-                                                    Button {
-                                                        if isShown { revealedExtraIDs.remove(field.id) }
-                                                        else { revealedExtraIDs.insert(field.id) }
-                                                    } label: {
-                                                        Image(systemName: isShown ? "eye.slash" : "eye").foregroundStyle(Indigo21.sub)
-                                                    }
-                                                    .buttonStyle(.plain)
-                                                }
-                                                Button {
-                                                    copyTemporary(field.type == .address ? field.displayPreview : field.value, label: field.type.copyActionTitle)
-                                                } label: {
-                                                    Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
-                                                }
-                                                .buttonStyle(.plain)
-                                            }
-                                            .padding(.horizontal, 16)
-                                            .padding(.vertical, 12)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if !account.notes.isEmpty {
-                        GroupedCard {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(account.itemKind == .secureNote ? "加密内容" : "备注")
-                                        .font(.system(size: 12.5))
-                                        .foregroundStyle(Indigo21.sub)
-                                    Spacer()
-                                    if account.itemKind == .secureNote {
-                                        Button {
-                                            copyTemporary(account.notes, label: "加密内容")
-                                        } label: {
-                                            Label("复制正文", systemImage: "doc.on.doc")
-                                                .font(.system(size: 12.5, weight: .semibold))
-                                                .foregroundStyle(Indigo21.brand)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                Text(account.notes)
-                                    .font(account.itemKind == .secureNote ? .system(size: 13.5, design: .monospaced) : .system(size: 14.5))
-                                    .foregroundStyle(Indigo21.ink)
                                     .textSelection(.enabled)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
                         }
-                    }
-
-                    // Version & Security Metadata
-                    GroupedCard {
-                        HStack {
-                            Label("版本与加密认证", systemImage: "checkmark.shield")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Indigo21.ok)
-                            Spacer()
-                            Text("HKDF-SHA-256 + AES-256-GCM · \(account.shortRevisionHex) · 第 \(account.keyGeneration) 代")
-                                .font(.system(size: 12.5, design: .monospaced))
-                                .foregroundStyle(Indigo21.sub)
-                        }
-                        .padding(14)
                     }
                 }
-                .padding(28)
-                .frame(maxWidth: 780, alignment: .leading)
+            } else {
+                Indigo21.bg
             }
         }
-        .background(Indigo21.bg)
         .onReceive(timer) { tick = $0 }
         .onChange(of: domain) { _, _ in
             revealPassword = false
             revealedExtraIDs.removeAll()
+        }
+    }
+
+    // Platform + Multi-Account Header
+    private func header(_ account: LoginItem) -> some View {
+        let isFavorite = accounts.contains(where: \.isFavorite)
+        return HStack(alignment: .center, spacing: KFSpace.s16) {
+            PlatformLogoView(domain: account.domain, title: account.title, size: KFSize.logoLg, itemKind: account.itemKind)
+            VStack(alignment: .leading, spacing: KFSpace.s4) {
+                HStack(spacing: KFLayout.inlineGap) {
+                    Text(account.title)
+                        .kfText(.largeTitle)
+                        .foregroundStyle(Indigo21.ink)
+                        .lineLimit(1)
+                    Button {
+                        try? vault.togglePlatformFavorite(domain: domain)
+                    } label: {
+                        Image(systemName: isFavorite ? "star.fill" : "star")
+                            .font(.system(size: KFSize.iconMd, weight: .medium))
+                            .foregroundStyle(isFavorite ? Indigo21.gold : Indigo21.hint)
+                    }
+                    .buttonStyle(KFPressStyle())
+                }
+                if account.itemKind == .login {
+                    HStack(spacing: KFSpace.s4) {
+                        Image(systemName: "globe")
+                        Text(account.domain)
+                    }
+                    .font(.kf(.callout))
+                    .foregroundStyle(Indigo21.sub)
+                    .lineLimit(1)
+                } else {
+                    HStack(spacing: KFSpace.s4) {
+                        Image(systemName: account.itemKind.sfSymbol)
+                        Text(account.itemKind.title)
+                    }
+                    .font(.kf(.callout, weight: .medium))
+                    .foregroundStyle(Indigo21.brand)
+                    .lineLimit(1)
+                }
+            }
+            Spacer(minLength: KFSpace.s8)
+
+            HStack(spacing: KFLayout.inlineGap) {
+                if account.itemKind == .login {
+                    IndigoSecondaryButton("添加账号", systemImage: "plus", size: .small, fullWidth: false) {
+                        onAddAccountToPlatform(account.title, account.domain)
+                    }
+                }
+                IndigoPrimaryButton("编辑", systemImage: "pencil", size: .small, fullWidth: false) {
+                    onEditAccount(account)
+                }
+            }
+        }
+    }
+
+    // Multi-account switcher bar when web login platform has > 1 accounts
+    private func accountSwitcher(_ account: LoginItem) -> some View {
+        VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+            HStack {
+                KFFieldLabel("同平台账号（\(accounts.count)）")
+                Spacer()
+                if account.id != accounts.first?.id {
+                    KFTextButton("设为默认账号", style: .footnote) {
+                        vault.setDefaultAccount(account.id, forDomain: account.domain)
+                        onToast("已将 \(account.username) 设为默认账号")
+                    }
+                }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: KFLayout.inlineGap) {
+                    ForEach(Array(accounts.enumerated()), id: \.element.id) { idx, acc in
+                        MacAccountChip(title: acc.username, isCurrent: acc.id == account.id, isDefault: idx == 0) {
+                            selectedAccountID = acc.id
+                            revealPassword = false
+                            revealedExtraIDs.removeAll()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Core Credentials Card (tailored per itemKind)
+    @ViewBuilder
+    private func credentialsCard(_ account: LoginItem) -> some View {
+        let showUser = account.itemKind == .login || !account.username.isEmpty
+        let showSecret = account.itemKind == .login || !account.password.isEmpty
+        if showUser || showSecret {
+            GroupedCard {
+                if showUser {
+                    HStack(spacing: KFSpace.s8) {
+                        MacFieldValue(account.itemKind.usernameLabel) {
+                            Text(account.username)
+                                .font(account.itemKind == .login ? .kf(.body, weight: .medium) : .kf(.code))
+                        }
+                        Spacer(minLength: KFSpace.s8)
+                        KFGhostIconButton("doc.on.doc") {
+                            copyTemporary(account.username, label: account.itemKind.usernameLabel)
+                        }
+                    }
+                    .padding(.horizontal, KFLayout.cardPadding)
+                    .padding(.vertical, KFSpace.s12)
+                }
+
+                if showUser && showSecret {
+                    InsetDivider(leading: KFLayout.cardPadding)
+                }
+
+                if showSecret {
+                    HStack(spacing: KFSpace.s4) {
+                        MacFieldValue(account.itemKind.passwordLabel) {
+                            Text(revealPassword ? account.password : String(repeating: "•", count: max(12, min(account.password.count, 18))))
+                                .kfText(.secret)
+                        }
+                        Spacer(minLength: KFSpace.s8)
+                        KFGhostIconButton(revealPassword ? "eye.slash" : "eye", tint: Indigo21.sub) {
+                            revealPassword.toggle()
+                        }
+                        KFGhostIconButton("doc.on.doc") {
+                            copyTemporary(account.password, label: account.itemKind.passwordLabel)
+                        }
+                    }
+                    .padding(.horizontal, KFLayout.cardPadding)
+                    .padding(.vertical, KFSpace.s12)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fieldSection(_ section: FieldSection, account: LoginItem) -> some View {
+        let visibleFields = section.fields.filter { $0.id != account.primaryOTPField?.id }
+        if !visibleFields.isEmpty {
+            VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                if !section.isUngrouped {
+                    Button {
+                        if collapsedSectionIDs.contains(section.id) {
+                            collapsedSectionIDs.remove(section.id)
+                        } else {
+                            collapsedSectionIDs.insert(section.id)
+                        }
+                    } label: {
+                        HStack {
+                            Text(section.name)
+                                .kfText(.section)
+                                .foregroundStyle(Indigo21.ink)
+                            Spacer()
+                            Image(systemName: collapsedSectionIDs.contains(section.id) ? "chevron.right" : "chevron.down")
+                                .font(.kf(.footnote, weight: .semibold))
+                                .foregroundStyle(Indigo21.muted)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, KFSpace.s12)
+                }
+
+                if !collapsedSectionIDs.contains(section.id) {
+                    GroupedCard {
+                        ForEach(Array(visibleFields.enumerated()), id: \.element.id) { idx, field in
+                            if idx > 0 {
+                                InsetDivider(leading: KFLayout.cardPadding + KFSize.logoSm + KFSpace.s12)
+                            }
+                            let isShown = revealedExtraIDs.contains(field.id)
+                            let text = (field.type.isSecret && !isShown) ? "••••••••••" : (field.type == .address ? field.displayPreview : field.value)
+                            HStack(spacing: KFSpace.s12) {
+                                ExtraFieldIconBadge(type: field.type, size: KFSize.logoSm)
+                                MacFieldValue(field.label) {
+                                    Text(text).font(.kf(.body, weight: .medium))
+                                }
+                                Spacer(minLength: KFSpace.s8)
+                                HStack(spacing: KFSpace.s4) {
+                                    if field.type.isSecret {
+                                        KFGhostIconButton(isShown ? "eye.slash" : "eye", tint: Indigo21.sub) {
+                                            if isShown { revealedExtraIDs.remove(field.id) }
+                                            else { revealedExtraIDs.insert(field.id) }
+                                        }
+                                    }
+                                    KFGhostIconButton("doc.on.doc") {
+                                        copyTemporary(field.type == .address ? field.displayPreview : field.value, label: field.type.copyActionTitle)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, KFLayout.cardPadding)
+                            .padding(.vertical, KFSpace.s12)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func notesCard(_ account: LoginItem) -> some View {
+        GroupedCard(padding: KFLayout.cardPadding) {
+            VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                HStack {
+                    KFFieldLabel(account.itemKind == .secureNote ? "加密内容" : "备注")
+                    Spacer()
+                    if account.itemKind == .secureNote {
+                        KFTextButton("复制正文", systemImage: "doc.on.doc", style: .footnote) {
+                            copyTemporary(account.notes, label: "加密内容")
+                        }
+                    }
+                }
+                Text(account.notes)
+                    .kfText(account.itemKind == .secureNote ? .code : .body)
+                    .foregroundStyle(Indigo21.ink)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -1241,108 +1336,99 @@ private struct MacConflictWorkbenchView: View {
     @State private var revealedRevs: Set<Data> = []
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("并发分支冲突合并工作台")
-                            .font(.system(size: 26, weight: .bold))
-                            .foregroundStyle(Indigo21.ink)
-                        Text("Rust 历史状态机（core/sync）拒绝按时间戳静默覆盖；选择保留版本后将写入带双父版本的不可变合并密文。")
-                            .font(.system(size: 14.5))
-                            .foregroundStyle(Indigo21.sub)
-                    }
-                    Spacer()
-                }
+        KFMacDetailPane {
+            KFMacPaneHeader(
+                "并发分支冲突合并工作台",
+                subtitle: "Rust 历史状态机（core/sync）拒绝按时间戳静默覆盖；选择保留版本后将写入带双父版本的不可变合并密文。"
+            )
 
-                if vault.conflicts.isEmpty {
-                    DesignCallout(
-                        icon: "checkmark.shield",
-                        title: "所有历史分支均已收敛（SingleHead）",
-                        message: "当前没有需要手动处理的冲突。如需测试，可在左侧点击「模拟双分支冲突」生成两份真实加密分支。",
-                        tone: .ok
-                    )
-                } else {
-                    ForEach(vault.conflicts) { conflict in
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack(spacing: 12) {
-                                PlatformLogoView(domain: conflict.domain, title: conflict.itemTitle, size: 42)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(conflict.itemTitle).font(.system(size: 20, weight: .bold)).foregroundStyle(Indigo21.ink)
-                                    Text("\(conflict.domain) · \(conflict.branches.count) 个并行分支").font(.system(size: 13)).foregroundStyle(Indigo21.danger)
-                                }
+            if vault.conflicts.isEmpty {
+                DesignCallout(
+                    icon: "checkmark.shield",
+                    title: "所有历史分支均已收敛（SingleHead）",
+                    message: "当前没有需要手动处理的冲突。如需测试，可在左侧点击「模拟双分支冲突」生成两份真实加密分支。",
+                    tone: .ok
+                )
+            } else {
+                ForEach(vault.conflicts) { conflict in
+                    VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                        HStack(spacing: KFSpace.s12) {
+                            PlatformLogoView(domain: conflict.domain, title: conflict.itemTitle, size: KFSize.logoMd)
+                            VStack(alignment: .leading, spacing: KFSpace.s2) {
+                                Text(conflict.itemTitle)
+                                    .kfText(.section)
+                                    .foregroundStyle(Indigo21.ink)
+                                Text("\(conflict.domain) · \(conflict.branches.count) 个并行分支")
+                                    .font(.kf(.footnote))
+                                    .foregroundStyle(Indigo21.danger)
                             }
+                        }
 
-                            HStack(alignment: .top, spacing: 16) {
-                                ForEach(Array(conflict.branches.enumerated()), id: \.element.revisionID) { idx, branch in
-                                    let shown = revealedRevs.contains(branch.revisionID)
-                                    GroupedCard {
-                                        VStack(alignment: .leading, spacing: 12) {
-                                            HStack {
-                                                Text(idx == 0 ? "分支 A · \(branch.authorDeviceName)" : "分支 B · \(branch.authorDeviceName)")
-                                                    .font(.system(size: 15, weight: .bold))
-                                                    .foregroundStyle(Indigo21.brand)
-                                                Spacer()
-                                                Text(branch.shortRevisionHex)
-                                                    .font(.system(size: 12, design: .monospaced))
-                                                    .foregroundStyle(Indigo21.sub)
-                                            }
-                                            Divider()
-                                            diffField("用户名", value: branch.username)
-                                            HStack {
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text("密码").font(.system(size: 12)).foregroundStyle(Indigo21.sub)
-                                                    Text(shown ? branch.password : "••••••••••••")
-                                                        .font(.system(size: 14, design: .monospaced))
-                                                        .foregroundStyle(Indigo21.ink)
-                                                }
-                                                Spacer()
-                                                Button {
-                                                    if shown { revealedRevs.remove(branch.revisionID) }
-                                                    else { revealedRevs.insert(branch.revisionID) }
-                                                } label: {
-                                                    Image(systemName: shown ? "eye.slash" : "eye").foregroundStyle(Indigo21.sub)
-                                                }
-                                                .buttonStyle(.plain)
-                                            }
-                                            diffField("备注", value: branch.notes.isEmpty ? "（空）" : branch.notes)
-
-                                            IndigoPrimaryButton("采纳此版本并写入双父合并") {
-                                                do {
-                                                    let merged = try vault.resolveConflict(
-                                                        itemID: conflict.id,
-                                                        title: branch.title,
-                                                        domain: branch.domain,
-                                                        username: branch.username,
-                                                        password: branch.password,
-                                                        notes: branch.notes,
-                                                        sections: branch.sections,
-                                                        itemKind: branch.itemKind,
-                                                        devMeta: branch.devMeta
-                                                    )
-                                                    onToast("已写入双父合并版本 \(merged.shortRevisionHex)，冲突已收敛")
-                                                } catch {
-                                                    onToast(error.localizedDescription)
-                                                }
-                                            }
-                                        }
-                                        .padding(18)
-                                    }
-                                }
+                        HStack(alignment: .top, spacing: KFLayout.stackGap) {
+                            ForEach(Array(conflict.branches.enumerated()), id: \.element.revisionID) { idx, branch in
+                                branchCard(conflict: conflict, branch: branch, index: idx)
                             }
                         }
                     }
                 }
             }
-            .padding(28)
         }
-        .background(Indigo21.bg)
+    }
+
+    private func branchCard(conflict: ConflictBranch, branch: LoginItem, index idx: Int) -> some View {
+        let shown = revealedRevs.contains(branch.revisionID)
+        return GroupedCard(padding: KFLayout.cardPadding) {
+            VStack(alignment: .leading, spacing: KFLayout.formGap) {
+                HStack(spacing: KFLayout.inlineGap) {
+                    Text(idx == 0 ? "分支 A · \(branch.authorDeviceName)" : "分支 B · \(branch.authorDeviceName)")
+                        .font(.kf(.headline))
+                        .foregroundStyle(Indigo21.brand)
+                        .lineLimit(1)
+                    Spacer(minLength: KFSpace.s4)
+                    Text(branch.shortRevisionHex)
+                        .font(.kf(.footnote).monospaced())
+                        .foregroundStyle(Indigo21.muted)
+                }
+                InsetDivider(leading: 0)
+                diffField("用户名", value: branch.username)
+                HStack(spacing: KFSpace.s4) {
+                    MacFieldValue("密码") {
+                        Text(shown ? branch.password : "••••••••••••")
+                            .font(.kf(.code))
+                    }
+                    Spacer(minLength: KFSpace.s8)
+                    KFGhostIconButton(shown ? "eye.slash" : "eye", tint: Indigo21.sub) {
+                        if shown { revealedRevs.remove(branch.revisionID) }
+                        else { revealedRevs.insert(branch.revisionID) }
+                    }
+                }
+                diffField("备注", value: branch.notes.isEmpty ? "（空）" : branch.notes)
+
+                IndigoSecondaryButton("采纳此版本并写入双父合并", size: .medium) {
+                    do {
+                        let merged = try vault.resolveConflict(
+                            itemID: conflict.id,
+                            title: branch.title,
+                            domain: branch.domain,
+                            username: branch.username,
+                            password: branch.password,
+                            notes: branch.notes,
+                            sections: branch.sections,
+                            itemKind: branch.itemKind,
+                            devMeta: branch.devMeta
+                        )
+                        onToast("已写入双父合并版本 \(merged.shortRevisionHex)，冲突已收敛")
+                    } catch {
+                        onToast(error.localizedDescription)
+                    }
+                }
+            }
+        }
     }
 
     private func diffField(_ label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(size: 12)).foregroundStyle(Indigo21.sub)
-            Text(value).font(.system(size: 14)).foregroundStyle(Indigo21.ink).textSelection(.enabled)
+        MacFieldValue(label) {
+            Text(value).font(.kf(.body))
         }
     }
 }
@@ -1358,172 +1444,181 @@ private struct MacSyncCenterDetailView: View {
     @State private var peerHost: String = "127.0.0.1"
     @State private var peerPort: String = ""
 
+    /// Width of the short port field (fits five digits).
+    private let portFieldWidth: CGFloat = 88
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("双通道端到端加密同步中心")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Text("局域网设备直连与群晖/自建中心交换完全相同的不可变 .kfobj 密文对象（底层由共享 Rust KFS1 协议驱动）。")
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(Indigo21.sub)
+        KFMacDetailPane {
+            KFMacPaneHeader(
+                "双通道端到端加密同步中心",
+                subtitle: "局域网设备直连与群晖/自建中心交换完全相同的不可变 .kfobj 密文对象（底层由共享 Rust KFS1 协议驱动）。"
+            )
 
-                HStack(alignment: .top, spacing: 18) {
-                    // Card 1: LAN Direct Peer Sync
-                    GroupedCard {
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack {
-                                Label("局域网设备直连", systemImage: "laptopcomputer.and.iphone")
-                                    .font(.system(size: 17, weight: .bold))
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 300), spacing: KFLayout.stackGap, alignment: .top)],
+                alignment: .leading,
+                spacing: KFLayout.stackGap
+            ) {
+                lanCard
+                hubCard
+            }
+
+            // Live Sync Activity Log
+            if !vault.syncActivityLog.isEmpty {
+                VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                    KFSectionHeader("最近同步校验日志")
+                    KFCodeBlock(vault.syncActivityLog.joined(separator: "\n"))
+                }
+            }
+        }
+    }
+
+    // Card 1: LAN Direct Peer Sync
+    private var lanCard: some View {
+        GroupedCard(padding: KFLayout.cardPadding) {
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                HStack(spacing: KFLayout.inlineGap) {
+                    Label("局域网设备直连", systemImage: "laptopcomputer.and.iphone")
+                        .font(.kf(.headline))
+                        .foregroundStyle(Indigo21.ink)
+                    Spacer(minLength: KFSpace.s4)
+                    if let p = vault.lanListeningPort {
+                        KFPill("监听 :\(p)", tone: .ok)
+                    }
+                }
+
+                if !bonjour.discoveredPeers.isEmpty {
+                    VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                        KFFieldLabel("Bonjour 发现的设备")
+                        ForEach(bonjour.discoveredPeers) { peer in
+                            HStack(spacing: KFLayout.inlineGap) {
+                                Text(peer.displayName)
+                                    .font(.kf(.body, weight: .medium))
                                     .foregroundStyle(Indigo21.ink)
-                                Spacer()
-                                if let p = vault.lanListeningPort {
-                                    Text("监听 :\(p)")
-                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(Indigo21.ok)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Indigo21.okBg, in: Capsule())
-                                }
-                            }
-
-                            if !bonjour.discoveredPeers.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Bonjour 发现的设备").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Indigo21.sub)
-                                    ForEach(bonjour.discoveredPeers) { peer in
-                                        HStack {
-                                            Text(peer.displayName).font(.system(size: 14, weight: .medium)).foregroundStyle(Indigo21.ink)
-                                            Spacer()
-                                            Button("直连同步") {
-                                                Task {
-                                                    do {
-                                                        let sum = try await vault.syncWithLANPeer(endpoint: peer.endpoint, peerDisplayName: peer.displayName)
-                                                        onToast("已与 \(peer.displayName) 直连核验（上传 \(sum.uploadedCount) / 下载 \(sum.downloadedCount)）")
-                                                    } catch {
-                                                        onToast(error.localizedDescription)
-                                                    }
-                                                }
-                                            }
-                                            .buttonStyle(.borderedProminent)
-                                            .tint(Indigo21.action)
-                                        }
-                                        .padding(10)
-                                        .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 10))
-                                    }
-                                }
-                            } else {
-                                Text("正在局域网扫描 _keyfold._tcp … 也可直接填写对端 IP 与端口发起直连。")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
-                            }
-
-                            HStack(spacing: 8) {
-                                TextField("127.0.0.1", text: $peerHost)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 13.5, design: .monospaced))
-                                TextField("端口", text: $peerPort)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 13.5, design: .monospaced))
-                                    .frame(width: 84)
-                                Button("连接同步") {
-                                    guard let port = UInt16(peerPort.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                                        onToast("请输入有效端口号")
-                                        return
-                                    }
+                                    .lineLimit(1)
+                                Spacer(minLength: KFSpace.s4)
+                                IndigoSecondaryButton("直连同步", size: .small, fullWidth: false) {
                                     Task {
                                         do {
-                                            let sum = try await vault.syncWithLANPeer(host: peerHost, port: port)
-                                            onToast("直连核验完成：上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)")
+                                            let sum = try await vault.syncWithLANPeer(endpoint: peer.endpoint, peerDisplayName: peer.displayName)
+                                            onToast("已与 \(peer.displayName) 直连核验（上传 \(sum.uploadedCount) / 下载 \(sum.downloadedCount)）")
                                         } catch {
                                             onToast(error.localizedDescription)
                                         }
                                     }
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Indigo21.action)
                             }
-
-                            Divider()
-                            HStack {
-                                Button("面对面 X-Wing 配对…", action: onOpenPairing)
-                                    .buttonStyle(.bordered)
-                                Spacer()
-                                Button("生成双分支冲突测试") {
-                                    vault.triggerConcurrentConflictDemo()
-                                    onToast("已生成真实加密双分支冲突，请切换左侧「版本冲突」查看")
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(Indigo21.sub)
-                            }
+                            .padding(.leading, KFSpace.s12)
+                            .padding(.trailing, KFSpace.s4)
+                            .padding(.vertical, KFSpace.s4)
+                            .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
                         }
-                        .padding(18)
                     }
+                } else {
+                    Text("正在局域网扫描 _keyfold._tcp … 也可直接填写对端 IP 与端口发起直连。")
+                        .kfText(.callout)
+                        .foregroundStyle(Indigo21.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
-                    // Card 2: Synology / Self-Hosted keyfold-syncd Hub
-                    GroupedCard {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Label("群晖 / 自建同步中心", systemImage: "server.rack")
-                                .font(.system(size: 17, weight: .bold))
-                                .foregroundStyle(Indigo21.ink)
-
-                            if let hub = vault.activeProfile?.synologyHub, hub.isApprovedByDSM {
-                                DesignCallout(
-                                    icon: hub.isSimulatedOffline ? "wifi.slash" : "cloud",
-                                    title: hub.isSimulatedOffline ? "中心当前离线 · 本机数据安全" : "群晖已绑定 · 同步后标记为未独立核验",
-                                    message: hub.endpointURL,
-                                    tone: .pending
-                                )
-
-                                HStack(spacing: 10) {
-                                    IndigoPrimaryButton("立即异步同步", systemImage: "arrow.triangle.2.circlepath", isLoading: vault.isSyncing) {
-                                        Task {
-                                            await vault.runSynologyAsyncSync()
-                                            onToast("已完成与自建中心的同步交互")
-                                        }
-                                    }
-                                    Button("解绑") {
-                                        vault.unbindSynologyHub()
-                                        onToast("已断开与同步中心的绑定（不撤销设备密钥）")
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-                            } else {
-                                Text("尚未绑定群晖 DSM 或自建 keyfold-syncd 服务。中心只做盲密文存储，绝不接收主密码与 Secret Key。")
-                                    .font(.system(size: 13.5))
-                                    .foregroundStyle(Indigo21.sub)
-
-                                IndigoPrimaryButton("绑定自建中心 / 群晖", systemImage: "link") {
-                                    onOpenBindHub()
-                                }
+                HStack(spacing: KFLayout.inlineGap) {
+                    TextField("127.0.0.1", text: $peerHost)
+                        .textFieldStyle(.plain)
+                        .font(.kf(.code))
+                        .kfInputChrome()
+                    TextField("端口", text: $peerPort)
+                        .textFieldStyle(.plain)
+                        .font(.kf(.code))
+                        .kfInputChrome()
+                        .frame(width: portFieldWidth)
+                    IndigoSecondaryButton("连接同步", size: .medium, fullWidth: false) {
+                        guard let port = UInt16(peerPort.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                            onToast("请输入有效端口号")
+                            return
+                        }
+                        Task {
+                            do {
+                                let sum = try await vault.syncWithLANPeer(host: peerHost, port: port)
+                                onToast("直连核验完成：上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)")
+                            } catch {
+                                onToast(error.localizedDescription)
                             }
                         }
-                        .padding(18)
                     }
                 }
 
-                // Live Sync Activity Log
-                if !vault.syncActivityLog.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("最近同步校验日志").font(.system(size: 15, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        GroupedCard {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(vault.syncActivityLog, id: \.self) { line in
-                                    Text(line)
-                                        .font(.system(size: 12.5, design: .monospaced))
-                                        .foregroundStyle(Indigo21.sub)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                        }
+                InsetDivider(leading: 0)
+
+                // Side by side when the pane is wide enough; stacked (never truncated) when it is not.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: KFLayout.inlineGap) {
+                        lanPairingButton
+                        Spacer(minLength: KFSpace.s4)
+                        lanConflictDemoButton
+                    }
+                    VStack(alignment: .leading, spacing: KFSpace.s8) {
+                        lanPairingButton
+                        lanConflictDemoButton
                     }
                 }
             }
-            .padding(28)
         }
-        .background(Indigo21.bg)
+    }
+
+    private var lanPairingButton: some View {
+        IndigoSecondaryButton("面对面 X-Wing 配对…", systemImage: "qrcode", size: .small, fullWidth: false, action: onOpenPairing)
+            .fixedSize()
+    }
+
+    private var lanConflictDemoButton: some View {
+        KFTextButton("生成双分支冲突测试", tone: .neutral, style: .footnote) {
+            vault.triggerConcurrentConflictDemo()
+            onToast("已生成真实加密双分支冲突，请切换左侧「版本冲突」查看")
+        }
+        .fixedSize()
+    }
+
+    // Card 2: Synology / Self-Hosted keyfold-syncd Hub
+    private var hubCard: some View {
+        GroupedCard(padding: KFLayout.cardPadding) {
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                Label("群晖 / 自建同步中心", systemImage: "server.rack")
+                    .font(.kf(.headline))
+                    .foregroundStyle(Indigo21.ink)
+
+                if let hub = vault.activeProfile?.synologyHub, hub.isApprovedByDSM {
+                    DesignCallout(
+                        icon: hub.isSimulatedOffline ? "wifi.slash" : "cloud",
+                        title: hub.isSimulatedOffline ? "中心当前离线 · 本机数据安全" : "群晖已绑定 · 同步后标记为未独立核验",
+                        message: hub.endpointURL,
+                        tone: .pending
+                    )
+
+                    HStack(spacing: KFLayout.inlineGap) {
+                        Spacer(minLength: 0)
+                        IndigoSecondaryButton("解绑", isDestructive: true, size: .medium, fullWidth: false) {
+                            vault.unbindSynologyHub()
+                            onToast("已断开与同步中心的绑定（不撤销设备密钥）")
+                        }
+                        IndigoPrimaryButton("立即异步同步", systemImage: "arrow.triangle.2.circlepath", isLoading: vault.isSyncing, size: .medium, fullWidth: false) {
+                            Task {
+                                await vault.runSynologyAsyncSync()
+                                onToast("已完成与自建中心的同步交互")
+                            }
+                        }
+                    }
+                } else {
+                    Text("尚未绑定群晖 DSM 或自建 keyfold-syncd 服务。中心只做盲密文存储，绝不接收主密码与 Secret Key。")
+                        .kfText(.callout)
+                        .foregroundStyle(Indigo21.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    IndigoPrimaryButton("绑定自建中心 / 群晖", systemImage: "link", size: .medium, fullWidth: false) {
+                        onOpenBindHub()
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1536,88 +1631,67 @@ private struct MacIdentitySecurityDetailView: View {
     let onOpenPairing: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(kfTr("win.securityTitle"))
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
+        KFMacDetailPane {
+            KFMacPaneHeader(kfTr("win.securityTitle"))
 
-                if let profile = vault.activeProfile {
-                    Text(kfTr("autofill.sectionTitle"))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Indigo21.ink)
+            if let profile = vault.activeProfile {
+                VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                    KFSectionHeader(kfTr("autofill.sectionTitle"))
+                    VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                        AutoFillSettingsCard(vault: vault)
 
-                    AutoFillSettingsCard(vault: vault)
-
-                    GroupedCard {
-                        KeyfoldLanguageSettingsRow()
-                        InsetDivider()
-                        actionRow("\(kfTr("auth.changePassword")) · \(kfTr("auth.changePasswordSub"))", icon: "key", action: onChangePassword)
-                        InsetDivider()
-                        actionRow(kfTr("auth.emergencyKit"), icon: "creditcard", action: onShowEmergencyKit)
-                        InsetDivider()
-                        actionRow(kfTr("sync.pairModalTitle"), icon: "qrcode", action: onOpenPairing)
-                        InsetDivider()
-                        actionRow(kfTr("auth.createNew"), icon: "person.badge.plus", action: onCreateNewIdentity)
-                    }
-
-                    SupportLinks()
-
-                    Text(kfTr("win.trustedDevices", ["count": "\(profile.trustedPeers.count + 1)"]))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Indigo21.ink)
-
-                    GroupedCard {
-                        HStack {
-                            Label("Mac \(kfTr("win.thisDevice"))", systemImage: "laptopcomputer")
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                            Spacer()
-                            Text(kfTr("win.currentSession")).font(.system(size: 13)).foregroundStyle(Indigo21.ok)
+                        GroupedCard {
+                            KeyfoldLanguageSettingsRow()
+                            InsetDivider(leadingIcon: KFSize.logoSm)
+                            actionRow("\(kfTr("auth.changePassword")) · \(kfTr("auth.changePasswordSub"))", icon: "key", action: onChangePassword)
+                            InsetDivider(leadingIcon: KFSize.logoSm)
+                            actionRow(kfTr("auth.emergencyKit"), icon: "creditcard", action: onShowEmergencyKit)
+                            InsetDivider(leadingIcon: KFSize.logoSm)
+                            actionRow(kfTr("sync.pairModalTitle"), icon: "qrcode", action: onOpenPairing)
+                            InsetDivider(leadingIcon: KFSize.logoSm)
+                            actionRow(kfTr("auth.createNew"), icon: "person.badge.plus", action: onCreateNewIdentity)
                         }
-                        .padding(16)
+
+                        SupportLinks()
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                    KFSectionHeader(kfTr("win.trustedDevices", ["count": "\(profile.trustedPeers.count + 1)"]))
+                    GroupedCard {
+                        KFRow(
+                            "Mac \(kfTr("win.thisDevice"))",
+                            leading: { KFIconTile("laptopcomputer") },
+                            trailing: { KFPill(kfTr("win.currentSession"), tone: .ok) }
+                        )
 
                         ForEach(profile.trustedPeers) { peer in
-                            InsetDivider()
-                            HStack {
-                                Label(peer.name, systemImage: "iphone")
-                                    .font(.system(size: 14.5, weight: .medium))
-                                    .foregroundStyle(Indigo21.ink)
-                                Spacer()
-                                Text(peer.mldsa65Fingerprint)
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(Indigo21.sub)
-                            }
-                            .padding(16)
+                            InsetDivider(leadingIcon: KFSize.logoSm)
+                            KFRow(
+                                peer.name,
+                                leading: { KFIconTile("iphone") },
+                                trailing: {
+                                    Text(peer.mldsa65Fingerprint)
+                                        .font(.kf(.footnote).monospaced())
+                                        .foregroundStyle(Indigo21.sub)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                            )
                         }
                     }
+                }
 
-                    IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock") {
-                        vault.lockCurrentSession()
-                    }
-                    .frame(maxWidth: 320)
+                IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock", size: .medium, fullWidth: false) {
+                    vault.lockCurrentSession()
                 }
             }
-            .padding(28)
-            .frame(maxWidth: 740, alignment: .leading)
         }
-        .background(Indigo21.bg)
     }
 
     private func actionRow(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .foregroundStyle(Indigo21.brand)
-                    .frame(width: 30, height: 30)
-                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 8))
-                Text(title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Indigo21.ink)
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Indigo21.hint)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 54)
-            .contentShape(Rectangle())
+            KFRow(title, showsChevron: true, leading: { KFIconTile(icon) })
         }
         .buttonStyle(.plain)
     }
@@ -1628,31 +1702,33 @@ private struct MacEmergencyKitSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("离线应急卡")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button("关闭") { dismiss() }
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            KFSheetHeader("离线应急卡") { dismiss() }
+                .padding(.horizontal, KFSpace.s24)
+                .padding(.vertical, KFSpace.s16)
 
-            if let profile = vault.activeProfile,
-               let groups = try? vault.loadEmergencyKitGroupsForActiveProfile() {
-                EmergencyKeyCardView(profileName: profile.displayName, groups: groups, highlightThirdGroup: false)
-                DesignCallout(
-                    icon: "exclamationmark.triangle",
-                    title: "请纸质抄录并与主密码分开保管",
-                    message: "切勿截图存入云相册。换新设备离线恢复时需要这 14 组字符 + 主密码。",
-                    tone: .pending
-                )
-            } else {
-                Text("无法从本机钥匙串读取 Secret Key。")
-                    .foregroundStyle(Indigo21.danger)
+            InsetDivider(leading: 0)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                    if let profile = vault.activeProfile,
+                       let groups = try? vault.loadEmergencyKitGroupsForActiveProfile() {
+                        EmergencyKeyCardView(profileName: profile.displayName, groups: groups, highlightThirdGroup: false)
+                        DesignCallout(
+                            icon: "exclamationmark.triangle",
+                            title: "请纸质抄录并与主密码分开保管",
+                            message: "切勿截图存入云相册。换新设备离线恢复时需要这 14 组字符 + 主密码。",
+                            tone: .pending
+                        )
+                    } else {
+                        Text("无法从本机钥匙串读取 Secret Key。")
+                            .kfText(.callout)
+                            .foregroundStyle(Indigo21.danger)
+                    }
+                }
+                .padding(KFSpace.s24)
             }
-            Spacer()
         }
-        .padding(24)
         .background(Indigo21.bg)
     }
 }

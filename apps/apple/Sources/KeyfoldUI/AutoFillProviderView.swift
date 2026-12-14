@@ -71,7 +71,9 @@ public struct AutoFillProviderView: View {
 
             VStack(spacing: 0) {
                 headerBar
-                Divider().background(Indigo21.line)
+                Rectangle()
+                    .fill(Indigo21.line)
+                    .frame(height: KFSize.hairline)
 
                 if vault.profiles.isEmpty {
                     emptyProfilesState
@@ -99,23 +101,20 @@ public struct AutoFillProviderView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 10) {
-            Button(kfTr("app.cancel")) {
+        HStack(spacing: KFSpace.s12) {
+            KFTextButton(kfTr("app.cancel"), tone: .neutral, style: .body) {
                 vault.lockCurrentSession()
                 onCancel()
             }
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(Indigo21.sub)
-            .buttonStyle(.plain)
 
             Spacer()
 
-            HStack(spacing: 6) {
+            HStack(spacing: KFSpace.s6) {
                 Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.kf(.headline))
                     .foregroundStyle(Indigo21.brand)
                 Text(kfTr("autofill.extTitle"))
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.kf(.headline))
                     .foregroundStyle(Indigo21.ink)
             }
 
@@ -132,55 +131,50 @@ public struct AutoFillProviderView: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: 4) {
-                        IdentityAvatarView(glyph: active.glyph, size: 22)
+                    HStack(spacing: KFSpace.s4) {
+                        IdentityAvatarView(glyph: active.glyph, size: KFSize.avatarSm)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.kf(.micro))
                             .foregroundStyle(Indigo21.sub)
                     }
                 }
             } else {
-                Color.clear.frame(width: 44, height: 22)
+                Color.clear.frame(width: KFSize.iconButton, height: KFSize.avatarSm)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, KFLayout.rowPaddingH)
+        .frame(minHeight: KFLayout.toolbarHeight)
     }
 
     private var emptyProfilesState: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 0) {
             Spacer()
-            Image(systemName: "key.slash")
-                .font(.system(size: 34))
-                .foregroundStyle(Indigo21.sub)
-            Text(kfTr("autofill.noProfiles"))
-                .font(.system(size: 15))
-                .foregroundStyle(Indigo21.sub)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
+            KFEmptyState(systemImage: "key.slash", title: kfTr("autofill.noProfiles"))
+                .padding(.horizontal, KFLayout.gutter)
             Spacer()
         }
     }
 
     private var unlockPanel: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: KFLayout.formGap) {
                 if let active = vault.activeProfile {
-                    VStack(spacing: 8) {
-                        IdentityAvatarView(glyph: active.glyph, size: 52)
+                    VStack(spacing: KFSpace.s8) {
+                        IdentityAvatarView(glyph: active.glyph, size: KFSize.logoLg)
                         Text(active.displayName)
-                            .font(.system(size: 18, weight: .semibold))
+                            .kfText(.section)
                             .foregroundStyle(Indigo21.ink)
                         if let firstDomain = requestedDomains.first {
                             Text(firstDomain)
-                                .font(.system(size: 13.5, design: .monospaced))
+                                .font(.kf(.footnote, weight: .medium).monospaced())
                                 .foregroundStyle(Indigo21.brand)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, KFSpace.s12)
+                                .padding(.vertical, KFSpace.s4)
                                 .background(Indigo21.tint, in: Capsule())
                         }
                     }
-                    .padding(.top, 18)
+                    .padding(.top, KFSpace.s24)
+                    .padding(.bottom, KFSpace.s8)
                 }
 
                 if vault.biometricQuickUnlockEnabled {
@@ -194,8 +188,9 @@ public struct AutoFillProviderView: View {
                 }
 
                 GroupedCard {
-                    HStack(spacing: 10) {
+                    HStack(spacing: KFSpace.s12) {
                         Image(systemName: "key")
+                            .font(.system(size: KFSize.iconMd, weight: .medium))
                             .foregroundStyle(Indigo21.sub)
                         Group {
                             if revealPassword {
@@ -205,7 +200,7 @@ public struct AutoFillProviderView: View {
                             }
                         }
                         .textFieldStyle(.plain)
-                        .font(.system(size: 16))
+                        .font(.kf(.body))
                         .foregroundStyle(Indigo21.ink)
                         .onSubmit { Task { await attemptMasterPasswordUnlock() } }
 
@@ -213,17 +208,21 @@ public struct AutoFillProviderView: View {
                             revealPassword.toggle()
                         } label: {
                             Image(systemName: revealPassword ? "eye.slash" : "eye")
+                                .font(.system(size: KFSize.iconMd))
                                 .foregroundStyle(Indigo21.sub)
+                                .frame(width: KFSize.controlMd, height: KFSize.controlMd)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 16)
-                    .frame(height: 50)
+                    .padding(.leading, KFLayout.rowPaddingH)
+                    .padding(.trailing, KFSpace.s4)
+                    .frame(height: KFSize.controlLg)
                 }
 
                 if let err = vault.lastErrorMessage {
                     Text(err)
-                        .font(.system(size: 13))
+                        .kfText(.footnote)
                         .foregroundStyle(Indigo21.danger)
                         .multilineTextAlignment(.center)
                 }
@@ -242,46 +241,30 @@ public struct AutoFillProviderView: View {
                     }
                 }
             }
-            .padding(.horizontal, Indigo21.gutter)
-            .padding(.bottom, 24)
+            .padding(.horizontal, KFLayout.gutter)
+            .padding(.bottom, KFSpace.s24)
+            .frame(maxWidth: KFLayout.authMaxWidth + KFSpace.s48)
+            .frame(maxWidth: .infinity)
         }
     }
 
     private var unlockedSelectionPanel: some View {
         VStack(spacing: 0) {
             // Search bar
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(Indigo21.sub)
-                TextField(kfTr("app.search"), text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15))
-                    .foregroundStyle(Indigo21.ink)
-                if !searchText.isEmpty {
-                    Button { searchText = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(Indigo21.hint)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Indigo21.line, lineWidth: 0.8))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            KFSearchField(kfTr("app.search"), text: $searchText)
+                .padding(.horizontal, KFLayout.rowPaddingH)
+                .padding(.vertical, KFSpace.s12)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
                     if case .textToInsert = mode {
                         textInsertionList
                     } else {
                         credentialSelectionList
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .padding(.horizontal, KFLayout.rowPaddingH)
+                .padding(.bottom, KFSpace.s24)
             }
         }
     }
@@ -305,32 +288,34 @@ public struct AutoFillProviderView: View {
 
         if !matched.isEmpty, let firstDomain = requestedDomains.first {
             Text(kfTr("autofill.matchedSection", ["domain": firstDomain]))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.kf(.footnote, weight: .semibold))
                 .foregroundStyle(Indigo21.brand)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, KFSpace.s4)
+                .padding(.top, KFSpace.s8)
 
             GroupedCard {
                 ForEach(Array(matched.enumerated()), id: \.element.id) { idx, item in
-                    if idx > 0 { InsetDivider(leading: 60) }
+                    if idx > 0 { InsetDivider(leadingIcon: KFSize.logoSm) }
                     credentialRow(item)
                 }
             }
         } else if !requestedDomains.isEmpty && q.isEmpty {
             Text(kfTr("autofill.noMatchingLogins"))
-                .font(.system(size: 13.5))
+                .kfText(.footnote)
                 .foregroundStyle(Indigo21.sub)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, KFSpace.s4)
         }
 
         if !others.isEmpty {
             Text(kfTr("autofill.allLoginsSection"))
-                .font(.system(size: 13, weight: .semibold))
+                .font(.kf(.footnote, weight: .semibold))
                 .foregroundStyle(Indigo21.sub)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, KFSpace.s4)
+                .padding(.top, KFSpace.s8)
 
             GroupedCard {
                 ForEach(Array(others.enumerated()), id: \.element.id) { idx, item in
-                    if idx > 0 { InsetDivider(leading: 60) }
+                    if idx > 0 { InsetDivider(leadingIcon: KFSize.logoSm) }
                     credentialRow(item)
                 }
             }
@@ -345,29 +330,11 @@ public struct AutoFillProviderView: View {
         return Button {
             deliverCredential(item, otpOnly: isOTPMode)
         } label: {
-            HStack(spacing: 12) {
-                PlatformLogoView(domain: item.domain, title: item.title, size: 36, itemKind: .login)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(Indigo21.ink)
-                        .lineLimit(1)
-                    Text("\(item.username) · \(item.domain)")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Indigo21.sub)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Text(isOTPMode ? kfTr("autofill.fillOtp") : kfTr("autofill.fillPassword"))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Indigo21.brand)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Indigo21.tint, in: Capsule())
+            KFRow(item.title, subtitle: "\(item.username) · \(item.domain)") {
+                PlatformLogoView(domain: item.domain, title: item.title, size: KFSize.logoSm, itemKind: .login)
+            } trailing: {
+                KFPill(isOTPMode ? kfTr("autofill.fillOtp") : kfTr("autofill.fillPassword"))
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -384,22 +351,23 @@ public struct AutoFillProviderView: View {
         }
 
         Text(kfTr("autofill.pickTextSection"))
-            .font(.system(size: 13, weight: .semibold))
+            .font(.kf(.footnote, weight: .semibold))
             .foregroundStyle(Indigo21.brand)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, KFSpace.s4)
+            .padding(.top, KFSpace.s8)
 
         ForEach(filtered) { item in
             GroupedCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
-                        PlatformLogoView(domain: item.domain, title: item.title, size: 30, itemKind: item.itemKind)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(item.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                            Text(item.subtitleText).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub).lineLimit(1)
+                VStack(alignment: .leading, spacing: KFSpace.s12) {
+                    HStack(spacing: KFSpace.s12) {
+                        PlatformLogoView(domain: item.domain, title: item.title, size: KFSize.logoSm, itemKind: item.itemKind)
+                        VStack(alignment: .leading, spacing: KFSpace.s2) {
+                            Text(item.title).font(.kf(.headline)).foregroundStyle(Indigo21.ink)
+                            Text(item.subtitleText).font(.kf(.footnote)).foregroundStyle(Indigo21.sub).lineLimit(1)
                         }
                         Spacer()
                     }
-                    HStack(spacing: 8) {
+                    HStack(spacing: KFSpace.s8) {
                         if !item.username.isEmpty {
                             insertChip(item.itemKind.usernameLabel) {
                                 completeTextInsert(item.username)
@@ -423,7 +391,7 @@ public struct AutoFillProviderView: View {
                         }
                     }
                 }
-                .padding(14)
+                .padding(KFLayout.cardPadding)
             }
         }
     }
@@ -431,13 +399,13 @@ public struct AutoFillProviderView: View {
     private func insertChip(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.kf(.caption, weight: .semibold))
                 .foregroundStyle(Indigo21.brand)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, KFSpace.s12)
+                .frame(minHeight: KFSize.controlSm)
                 .background(Indigo21.tint, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KFPressStyle())
     }
 
     // MARK: - Unlock & Direct Delivery
@@ -516,18 +484,14 @@ public struct AutoFillSettingsCard: View {
         GroupedCard {
             VStack(alignment: .leading, spacing: 0) {
                 // Row 1: System AutoFill Status & One-Tap Enable (`ASSettingsHelper`)
-                HStack(spacing: 12) {
-                    Image(systemName: "key.viewfinder")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Indigo21.brand)
-                        .frame(width: 34, height: 34)
-                        .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: KFSpace.s12) {
+                    KFSymbolTile(systemImage: "key.viewfinder")
+                    VStack(alignment: .leading, spacing: KFSpace.s2) {
                         Text(kfTr("autofill.systemStatus"))
-                            .font(.system(size: 15.5, weight: .medium))
+                            .font(.kf(.body, weight: .medium))
                             .foregroundStyle(Indigo21.ink)
                         Text(systemAutoFillEnabled ? kfTr("autofill.enabled") : kfTr("autofill.disabled"))
-                            .font(.system(size: 13))
+                            .font(.kf(.footnote))
                             .foregroundStyle(systemAutoFillEnabled ? Indigo21.ok : Indigo21.sub)
                     }
                     Spacer()
@@ -541,36 +505,33 @@ public struct AutoFillSettingsCard: View {
                         }
                     } label: {
                         Text(systemAutoFillEnabled ? kfTr("autofill.openSettings") : kfTr("autofill.enableOneTap"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Indigo21.action, in: Capsule())
+                            .font(.kf(.footnote, weight: .semibold))
+                            .foregroundStyle(Indigo21.onAction)
+                            .padding(.horizontal, KFSpace.s12)
+                            .frame(height: KFSize.controlSm)
+                            .background(Indigo21.action, in: RoundedRectangle(cornerRadius: KFRadius.sm, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KFPressStyle())
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
+                .padding(.horizontal, KFLayout.rowPaddingH)
+                .padding(.vertical, KFLayout.rowPaddingV)
+                .frame(minHeight: KFSize.listRowMin)
 
-                InsetDivider(leading: 62)
+                InsetDivider(leadingIcon: KFSize.logoSm)
 
                 // Row 2: Face ID / Touch ID Quick Unlock (zero KDF RAM inside AutoFill Extension)
-                HStack(spacing: 12) {
-                    Image(systemName: "faceid")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Indigo21.brand)
-                        .frame(width: 34, height: 34)
-                        .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: KFSpace.s12) {
+                    KFSymbolTile(systemImage: "faceid")
+                    VStack(alignment: .leading, spacing: KFSpace.s2) {
                         Text(kfTr("autofill.biometryTitle"))
-                            .font(.system(size: 15.5, weight: .medium))
+                            .font(.kf(.body, weight: .medium))
                             .foregroundStyle(Indigo21.ink)
                         Text(kfTr("autofill.biometrySub"))
-                            .font(.system(size: 12.5))
+                            .font(.kf(.footnote))
                             .foregroundStyle(Indigo21.sub)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: KFSpace.s8)
                     Toggle(
                         "",
                         isOn: Binding(
@@ -588,43 +549,41 @@ public struct AutoFillSettingsCard: View {
                         )
                     )
                     .labelsHidden()
-                    .tint(Indigo21.brand)
+                    .tint(Indigo21.action)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
+                .padding(.horizontal, KFLayout.rowPaddingH)
+                .padding(.vertical, KFLayout.rowPaddingV)
+                .frame(minHeight: KFSize.listRowMin)
 
                 if systemAutoFillEnabled {
-                    InsetDivider(leading: 62)
+                    InsetDivider(leadingIcon: KFSize.logoSm)
                     Button {
                         vault.scheduleAutoFillIndexSync()
                         isErrorBanner = false
                         statusBanner = "✓ \(kfTr("autofill.syncIndexNow"))"
                     } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(Indigo21.brand)
-                                .frame(width: 34, height: 34)
-                                .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        HStack(spacing: KFSpace.s12) {
+                            KFSymbolTile(systemImage: "arrow.clockwise")
                             Text(kfTr("autofill.syncIndexNow"))
-                                .font(.system(size: 15, weight: .medium))
+                                .font(.kf(.body, weight: .medium))
                                 .foregroundStyle(Indigo21.ink)
                             Spacer()
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
+                        .padding(.vertical, KFLayout.rowPaddingV)
+                        .frame(minHeight: KFSize.listRowMin)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
 
                 if let statusBanner {
-                    InsetDivider(leading: 16)
+                    InsetDivider()
                     Text(statusBanner)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.kf(.footnote, weight: .medium))
                         .foregroundStyle(isErrorBanner ? Indigo21.danger : Indigo21.ok)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
+                        .padding(.vertical, KFLayout.rowPaddingV)
                 }
             }
         }

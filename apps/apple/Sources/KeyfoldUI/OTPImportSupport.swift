@@ -141,30 +141,34 @@ struct IOSCameraQRScannerSheet: View {
     @State private var permissionDenied: Bool = false
     @State private var cameraUnavailable: Bool = false
 
+    /// Viewfinder frame size (camera artwork, not a layout token).
+    private let viewfinderSize: CGFloat = 248
+
+    // The camera chrome sits on a live (always dark) video feed, so it uses white
+    // foregrounds and system material instead of the light/dark Indigo 21 surfaces.
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
             if permissionDenied || cameraUnavailable {
-                VStack(spacing: 16) {
+                VStack(spacing: KFSpace.s8) {
                     Image(systemName: "camera.viewfinder")
-                        .font(.system(size: 46, weight: .light))
+                        .font(.system(size: KFSize.logoMd, weight: .regular))
                         .foregroundStyle(.white.opacity(0.85))
+                        .padding(.bottom, KFSpace.s8)
                     Text(permissionDenied ? kfTr("otp.cameraPermTitle") : kfTr("otp.errCameraUnavailable"))
-                        .font(.system(size: 17, weight: .semibold))
+                        .kfText(.section)
                         .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
                     Text(kfTr("otp.cameraPermDesc"))
-                        .font(.system(size: 14))
+                        .kfText(.callout)
                         .foregroundStyle(.white.opacity(0.72))
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 28)
-                    Button(kfTr("app.back")) { dismiss() }
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 28)
-                        .frame(height: 46)
-                        .background(Indigo21.action, in: Capsule())
+                        .padding(.horizontal, KFSpace.s24)
+                    IndigoPrimaryButton(kfTr("app.back"), size: .medium, fullWidth: false) { dismiss() }
+                        .padding(.top, KFSpace.s16)
                 }
+                .padding(.horizontal, KFLayout.gutter)
             } else {
                 AVCameraQRPreview(
                     torchOn: $torchOn,
@@ -187,39 +191,43 @@ struct IOSCameraQRScannerSheet: View {
                     HStack {
                         Button { dismiss() } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: KFSize.iconMd, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
+                                .frame(width: KFSize.iconButton, height: KFSize.iconButton)
                                 .background(.ultraThinMaterial, in: Circle())
                         }
+                        .buttonStyle(KFPressStyle())
                         Spacer()
                         Button { torchOn.toggle() } label: {
                             Image(systemName: torchOn ? "flashlight.on.fill" : "flashlight.off.fill")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(torchOn ? .yellow : .white)
-                                .frame(width: 40, height: 40)
+                                .font(.system(size: KFSize.iconMd, weight: .semibold))
+                                .foregroundStyle(torchOn ? Indigo21.gold : .white)
+                                .frame(width: KFSize.iconButton, height: KFSize.iconButton)
                                 .background(.ultraThinMaterial, in: Circle())
                         }
+                        .buttonStyle(KFPressStyle())
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 16)
+                    .padding(.horizontal, KFLayout.gutter)
+                    .padding(.top, KFSpace.s16)
 
                     Spacer()
 
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    RoundedRectangle(cornerRadius: KFRadius.xl, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.92), lineWidth: 2.5)
-                        .frame(width: 248, height: 248)
+                        .frame(width: viewfinderSize, height: viewfinderSize)
                         .shadow(color: Indigo21.brand.opacity(0.45), radius: 18)
 
                     Spacer()
 
                     Text(statusText)
-                        .font(.system(size: 14.5, weight: .medium))
+                        .font(.kf(.callout, weight: .medium))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 12)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, KFSpace.s16)
+                        .padding(.vertical, KFSpace.s12)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.bottom, 34)
+                        .padding(.horizontal, KFLayout.gutter)
+                        .padding(.bottom, KFSpace.s32)
                 }
             }
         }
@@ -366,27 +374,34 @@ struct IOSScreenWindowQRScannerSheet: View {
     @State private var isError: Bool = false
 
     var body: some View {
+        // Built here on the main actor: PhotosPicker's label closure is nonisolated.
+        let screenshotPickerRow = KFRow(
+            kfTr("otp.iosPickScreenshot"),
+            subtitle: kfTr("otp.iosPickScreenshotSub"),
+            showsChevron: true,
+            leading: { KFIconTile("photo.on.rectangle.angled", size: KFSize.logoMd) }
+        )
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: KFLayout.stackGap) {
                     // Header explanation
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "rectangle.inset.filled.and.person.filled")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
-                                .background(Indigo21.action, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(kfTr("otp.screenSheetTitle"))
-                                    .font(.system(size: 19, weight: .bold))
-                                    .foregroundStyle(Indigo21.ink)
-                                Text(kfTr("otp.screenSheetSub"))
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
-                            }
+                    HStack(spacing: KFSpace.s12) {
+                        Image(systemName: "rectangle.inset.filled.and.person.filled")
+                            .font(.system(size: KFSize.iconMd, weight: .semibold))
+                            .foregroundStyle(Indigo21.onAction)
+                            .frame(width: KFSize.logoMd, height: KFSize.logoMd)
+                            .background(Indigo21.action, in: RoundedRectangle(cornerRadius: KFRadius.sm, style: .continuous))
+                        VStack(alignment: .leading, spacing: KFSpace.s2) {
+                            Text(kfTr("otp.screenSheetTitle"))
+                                .kfText(.section)
+                                .foregroundStyle(Indigo21.ink)
+                            Text(kfTr("otp.screenSheetSub"))
+                                .kfText(.callout)
+                                .foregroundStyle(Indigo21.sub)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    .padding(.bottom, KFSpace.s8)
 
                     // Mode 1: Native Screenshots Picker (fastest for QR on another app on same phone)
                     GroupedCard {
@@ -394,32 +409,11 @@ struct IOSScreenWindowQRScannerSheet: View {
                             selection: $selectedScreenshot,
                             matching: .screenshots
                         ) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "photo.on.rectangle.angled")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                                    .frame(width: 36, height: 36)
-                                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(kfTr("otp.iosPickScreenshot"))
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(Indigo21.ink)
-                                    Text(kfTr("otp.iosPickScreenshotSub"))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Indigo21.sub)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Indigo21.hint)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .contentShape(Rectangle())
+                            screenshotPickerRow
                         }
                         .buttonStyle(.plain)
 
-                        InsetDivider(leading: 64)
+                        InsetDivider(leadingIcon: KFSize.logoMd)
 
                         // Mode 2: Auto-detect clipboard screenshot when returning from another app
                         Button {
@@ -427,83 +421,62 @@ struct IOSScreenWindowQRScannerSheet: View {
                             isError = false
                             feedbackMessage = kfTr("otp.iosAutoReturnHint")
                         } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: autoDetectOnReturn ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(autoDetectOnReturn ? Indigo21.ok : Indigo21.brand)
-                                    .frame(width: 36, height: 36)
-                                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(autoDetectOnReturn ? kfTr("otp.iosAutoReturnActive") : kfTr("otp.iosAutoReturn"))
-                                        .font(.system(size: 15.5, weight: .semibold))
-                                        .foregroundStyle(Indigo21.ink)
-                                    Text(kfTr("otp.iosAutoReturnSub"))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Indigo21.sub)
+                            KFRow(
+                                autoDetectOnReturn ? kfTr("otp.iosAutoReturnActive") : kfTr("otp.iosAutoReturn"),
+                                subtitle: kfTr("otp.iosAutoReturnSub"),
+                                leading: {
+                                    KFIconTile(
+                                        autoDetectOnReturn ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath",
+                                        tone: autoDetectOnReturn ? .ok : .brand,
+                                        size: KFSize.logoMd
+                                    )
                                 }
-                                Spacer()
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .contentShape(Rectangle())
+                            )
                         }
                         .buttonStyle(.plain)
 
-                        InsetDivider(leading: 64)
+                        InsetDivider(leadingIcon: KFSize.logoMd)
 
                         // Mode 3: ReplayKit live window frame capture (iPad Split View / current window)
                         Button {
                             captureCurrentWindowViaReplayKit()
                         } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "viewfinder.rectangular")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                                    .frame(width: 36, height: 36)
-                                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(isCapturingReplayKit ? kfTr("otp.iosReplayKitActive") : kfTr("otp.iosReplayKit"))
-                                        .font(.system(size: 15.5, weight: .semibold))
-                                        .foregroundStyle(Indigo21.ink)
-                                    Text(kfTr("otp.iosReplayKitSub"))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Indigo21.sub)
-                                }
-                                Spacer()
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .contentShape(Rectangle())
+                            KFRow(
+                                isCapturingReplayKit ? kfTr("otp.iosReplayKitActive") : kfTr("otp.iosReplayKit"),
+                                subtitle: kfTr("otp.iosReplayKitSub"),
+                                leading: { KFIconTile("viewfinder.rectangular", size: KFSize.logoMd) }
+                            )
                         }
                         .disabled(isCapturingReplayKit)
                         .buttonStyle(.plain)
                     }
 
                     // Split-View / Drag & Drop zone (great for iPad Split Screen & iPhone drag-and-drop!)
-                    VStack(spacing: 8) {
+                    VStack(spacing: KFSpace.s8) {
                         Image(systemName: "square.and.arrow.down.on.square")
-                            .font(.system(size: 24, weight: .medium))
+                            .font(.system(size: KFSize.iconLg, weight: .medium))
                             .foregroundStyle(isDropTargeted ? Indigo21.brand : Indigo21.sub)
                         Text(kfTr("otp.iosDropTitle"))
-                            .font(.system(size: 14.5, weight: .semibold))
+                            .font(.kf(.headline))
                             .foregroundStyle(Indigo21.ink)
+                            .multilineTextAlignment(.center)
                         Text(kfTr("otp.iosDropSub"))
-                            .font(.system(size: 12.5))
+                            .kfText(.footnote)
                             .foregroundStyle(Indigo21.sub)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 22)
-                    .padding(.horizontal, 16)
+                    .padding(.vertical, KFSpace.s24)
+                    .padding(.horizontal, KFSpace.s16)
                     .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
                             .fill(isDropTargeted ? Indigo21.tint : Indigo21.card)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
                             .strokeBorder(
-                                isDropTargeted ? Indigo21.brand : Indigo21.line,
-                                style: StrokeStyle(lineWidth: 1.4, dash: [6, 4])
+                                isDropTargeted ? Indigo21.brand : Indigo21.lineStrong,
+                                style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
                             )
                     )
                     .onDrop(of: [.image, .url, .plainText], isTargeted: $isDropTargeted) { providers in
@@ -511,16 +484,15 @@ struct IOSScreenWindowQRScannerSheet: View {
                     }
 
                     if let feedbackMessage {
-                        Text(feedbackMessage)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(isError ? Indigo21.danger : Indigo21.brand)
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        DesignCallout(
+                            icon: isError ? "exclamationmark.triangle" : "info.circle",
+                            title: feedbackMessage,
+                            tone: isError ? .danger : .brand
+                        )
                     }
                 }
-                .padding(.horizontal, Indigo21.gutter)
-                .padding(.vertical, 18)
+                .padding(.horizontal, KFLayout.gutter)
+                .padding(.vertical, KFSpace.s16)
             }
             .background(Indigo21.bg.ignoresSafeArea())
             .toolbar {

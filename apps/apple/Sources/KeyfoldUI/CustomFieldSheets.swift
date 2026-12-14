@@ -13,45 +13,28 @@ struct FieldTypePickerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(kfTr("field.addMore"))
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 34, height: 34)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            Text(kfTr("field.addTo", ["name": contextName]))
-                .font(.system(size: 15))
-                .foregroundStyle(Indigo21.sub)
-                .padding(.top, 4)
-                .padding(.bottom, 18)
+            KFSheetHeader(kfTr("field.addMore"), subtitle: kfTr("field.addTo", ["name": contextName]), onClose: { dismiss() })
+                .padding(.bottom, KFSpace.s20)
 
             // 2-column 8-type grid (`type-grid`)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)], spacing: 11) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: KFSpace.s12), GridItem(.flexible(), spacing: KFSpace.s12)], spacing: KFSpace.s12) {
                 ForEach(ExtraFieldType.allCases, id: \.self) { type in
                     Button {
                         onPickType(type)
                     } label: {
-                        HStack(spacing: 10) {
-                            ExtraFieldIconBadge(type: type, size: 37, cornerRadius: 12)
+                        HStack(spacing: KFSpace.s12) {
+                            ExtraFieldIconBadge(type: type, size: KFSize.logoMd)
                             Text(type.title)
-                                .font(.system(size: 15.5, weight: .medium))
+                                .font(.kf(.body, weight: .medium))
                                 .foregroundStyle(Indigo21.ink)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 66)
-                        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .shadow(color: Color.black.opacity(0.04), radius: 8, y: 2)
+                        .padding(.horizontal, KFSpace.s12)
+                        .frame(minHeight: KFSize.listRowMin)
+                        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous).strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+                        .kfShadow(.e1)
                     }
                     .buttonStyle(.plain)
                 }
@@ -59,40 +42,42 @@ struct FieldTypePickerSheet: View {
 
             // New Group button (`new-section`)
             Button(action: onCreateGroup) {
-                HStack(spacing: 12) {
+                HStack(spacing: KFSpace.s12) {
                     Image(systemName: "folder")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
+                        .font(.system(size: KFSize.iconMd, weight: .semibold))
+                        .foregroundStyle(Indigo21.onAction)
+                        .frame(width: KFSize.logoMd, height: KFSize.logoMd)
                         .background(
                             LinearGradient(colors: [Indigo21.brandRim, Indigo21.action], startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: KFRadius.logo(KFSize.logoMd), style: .continuous)
                         )
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: KFSpace.s2) {
                         Text(kfTr("field.newGroup"))
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.kf(.headline))
                             .foregroundStyle(Indigo21.ink)
                         Text(kfTr("field.newGroupSub"))
-                            .font(.system(size: 13.5))
+                            .font(.kf(.footnote))
                             .foregroundStyle(Indigo21.sub)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.kf(.footnote, weight: .semibold))
                         .foregroundStyle(Indigo21.hint)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 15)
-                .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .shadow(color: Color.black.opacity(0.04), radius: 8, y: 2)
+                .padding(.horizontal, KFLayout.rowPaddingH)
+                .padding(.vertical, KFLayout.rowPaddingV)
+                .frame(minHeight: KFSize.listRowMin)
+                .background(Indigo21.card, in: RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous).strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+                .kfShadow(.e1)
             }
-            .buttonStyle(.plain)
-            .padding(.top, 16)
+            .buttonStyle(KFPressStyle())
+            .padding(.top, KFLayout.stackGap)
 
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 22)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFSpace.s20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 }
@@ -161,36 +146,27 @@ struct CustomFieldEditorSheet: View {
             Indigo21.bg.ignoresSafeArea()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: KFLayout.stackGap) {
                     // Header
-                    HStack(spacing: 10) {
-                        ExtraFieldIconBadge(type: fieldType, size: 35, cornerRadius: 11)
+                    HStack(spacing: KFSpace.s12) {
+                        ExtraFieldIconBadge(type: fieldType, size: KFSize.logoSm)
                         Text(fieldType.title)
-                            .font(.system(size: 22, weight: .bold))
+                            .kfText(.section)
                             .foregroundStyle(Indigo21.ink)
                         Spacer()
-                        Button { dismiss() } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Indigo21.sub)
-                                .frame(width: 34, height: 34)
-                                .background(Indigo21.tray, in: Circle())
-                        }
-                        .buttonStyle(.plain)
+                        KFCloseButton { dismiss() }
                     }
-                    .padding(.top, 20)
+                    .padding(.top, KFSpace.s20)
 
                     // Main Field Inputs Card
                     GroupedCard {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(fieldType == .question ? kfTr("field.questionLabel") : kfTr("field.fieldName"))
-                                .font(.system(size: 14))
-                                .foregroundStyle(Indigo21.sub)
+                        VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                            KFFieldLabel(fieldType == .question ? kfTr("field.questionLabel") : kfTr("field.fieldName"))
                             TextField(fieldType == .question ? "你小时候最喜欢哪本书？" : "给这个字段取个名字", text: $label)
-                                .font(.system(size: 17))
+                                .font(.kf(.body))
                                 .foregroundStyle(Indigo21.ink)
                         }
-                        .padding(.horizontal, 17).padding(.vertical, 14)
+                        .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
 
                         InsetDivider()
 
@@ -201,33 +177,35 @@ struct CustomFieldEditorSheet: View {
                     Button {
                         showSectionPicker = true
                     } label: {
-                        HStack(spacing: 10) {
+                        HStack(spacing: KFSpace.s12) {
                             Image(systemName: "folder")
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: KFSize.iconMd, weight: .medium))
                                 .foregroundStyle(Indigo21.brand)
+                                .frame(width: KFSize.iconLg)
                             Text(kfTr("field.belongsToGroup"))
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.kf(.body, weight: .medium))
                                 .foregroundStyle(Indigo21.ink)
                             Spacer()
                             Text(targetSectionName)
-                                .font(.system(size: 15))
+                                .font(.kf(.callout))
                                 .foregroundStyle(Indigo21.sub)
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.kf(.footnote, weight: .semibold))
                                 .foregroundStyle(Indigo21.hint)
                         }
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: 58)
-                        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .shadow(color: Color.black.opacity(0.04), radius: 8, y: 2)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
+                        .frame(minHeight: KFSize.controlLg)
+                        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous).strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+                        .kfShadow(.e1)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(KFPressStyle())
 
                     if let tipText {
                         Text(tipText)
-                            .font(.system(size: 14))
+                            .kfText(.footnote)
                             .foregroundStyle(Indigo21.sub)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, KFSpace.s4)
                     }
 
                     // Ordering controls when editing within the same group
@@ -235,9 +213,9 @@ struct CustomFieldEditorSheet: View {
                        sections.indices.contains(originSectionIndex),
                        sections[originSectionIndex].fields.count > 1 {
                         let count = sections[originSectionIndex].fields.count
-                        HStack(spacing: 8) {
+                        HStack(spacing: KFSpace.s8) {
                             Text("第 \(moveIndex + 1) / \(count) 项")
-                                .font(.system(size: 13.5))
+                                .font(.kf(.footnote))
                                 .foregroundStyle(Indigo21.sub)
                             Spacer()
                             if moveIndex > 0 {
@@ -245,10 +223,10 @@ struct CustomFieldEditorSheet: View {
                                     moveIndex -= 1
                                 } label: {
                                     Label(kfTr("field.moveUp"), systemImage: "arrow.up")
-                                        .font(.system(size: 14, weight: .medium))
+                                        .font(.kf(.callout, weight: .medium))
                                         .foregroundStyle(Indigo21.brand)
-                                        .padding(.horizontal, 13)
-                                        .frame(height: 38)
+                                        .padding(.horizontal, KFSpace.s12)
+                                        .frame(height: KFSize.controlSm)
                                         .background(Indigo21.tint, in: Capsule())
                                 }
                                 .buttonStyle(.plain)
@@ -258,10 +236,10 @@ struct CustomFieldEditorSheet: View {
                                     moveIndex += 1
                                 } label: {
                                     Label(kfTr("field.moveDown"), systemImage: "arrow.down")
-                                        .font(.system(size: 14, weight: .medium))
+                                        .font(.kf(.callout, weight: .medium))
                                         .foregroundStyle(Indigo21.brand)
-                                        .padding(.horizontal, 13)
-                                        .frame(height: 38)
+                                        .padding(.horizontal, KFSpace.s12)
+                                        .frame(height: KFSize.controlSm)
                                         .background(Indigo21.tint, in: Capsule())
                                 }
                                 .buttonStyle(.plain)
@@ -272,24 +250,21 @@ struct CustomFieldEditorSheet: View {
                     IndigoPrimaryButton(isEditing ? kfTr("app.done") : "\(kfTr("app.add")) \(fieldType.title)") {
                         commitField()
                     }
-                    .padding(.top, 10)
+                    .padding(.top, KFSpace.s8)
 
                     if isEditing, onDelete != nil {
-                        Button(kfTr("field.removeField")) {
+                        KFTextButton(kfTr("field.removeField"), tone: .danger, style: .body) {
                             showRemoveConfirm = true
                         }
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Indigo21.danger)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, minHeight: KFSize.controlMd)
                     }
                 }
-                .padding(.horizontal, Indigo21.gutter)
-                .padding(.bottom, 30)
+                .padding(.horizontal, KFLayout.gutter)
+                .padding(.bottom, KFSpace.s32)
             }
 
             if let errorToast {
-                DesignToastBanner(errorToast).padding(.bottom, 20)
+                DesignToastBanner(errorToast).padding(.bottom, KFSpace.s20)
             }
         }
         .confirmationDialog("移除字段？", isPresented: $showRemoveConfirm, titleVisibility: .visible) {
@@ -350,29 +325,30 @@ struct CustomFieldEditorSheet: View {
         case .question, .password:
             let noun = fieldType == .question ? "答案" : "密码"
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(noun).font(.system(size: 14)).foregroundStyle(Indigo21.sub)
+                VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                    KFFieldLabel(noun)
                     if revealSecret {
                         TextField("输入\(noun)", text: $value)
-                            .font(.system(size: 16, design: .monospaced))
+                            .font(.kf(.code))
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             #endif
                     } else {
                         SecureField("输入\(noun)", text: $value)
-                            .font(.system(size: 17))
+                            .font(.kf(.body))
                     }
                 }
                 Button { revealSecret.toggle() } label: {
                     Image(systemName: revealSecret ? "eye.slash" : "eye")
-                        .font(.system(size: 18))
+                        .font(.system(size: KFSize.iconMd))
                         .foregroundStyle(Indigo21.sub)
-                        .frame(width: 36, height: 36)
+                        .frame(width: KFSize.controlMd, height: KFSize.controlMd)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 17).padding(.vertical, 13)
+            .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
 
             InsetDivider()
 
@@ -384,23 +360,25 @@ struct CustomFieldEditorSheet: View {
                 }
                 revealSecret = true
             } label: {
-                HStack(spacing: 7) {
+                HStack(spacing: KFSpace.s8) {
                     Image(systemName: "sparkles")
+                        .font(.system(size: KFSize.iconSm, weight: .semibold))
                     Text("生成随机\(noun)")
+                        .font(.kf(.body, weight: .semibold))
                     Spacer()
                 }
-                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Indigo21.brand)
-                .padding(.horizontal, 17)
-                .frame(minHeight: 50)
+                .padding(.horizontal, KFLayout.rowPaddingH)
+                .frame(minHeight: KFSize.controlLg)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
         case .otp:
-            VStack(alignment: .leading, spacing: 6) {
-                Text(kfTr("otp.base32Label")).font(.system(size: 14)).foregroundStyle(Indigo21.sub)
+            VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                KFFieldLabel(kfTr("otp.base32Label"))
                 TextField(kfTr("otp.fieldPlaceholder"), text: $value)
-                    .font(.system(size: 15, design: .monospaced))
+                    .font(.kf(.code))
                     #if os(iOS)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
@@ -412,21 +390,21 @@ struct CustomFieldEditorSheet: View {
                        useSha256: parsed.useSha256
                    ) {
                     Text(kfTr("otp.liveValid", ["code": live.formatted, "seconds": "\(live.remainingSeconds)"]))
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .font(.kf(.footnote, weight: .semibold).monospaced())
                         .foregroundStyle(Indigo21.ok)
-                        .padding(.top, 2)
+                        .padding(.top, KFSpace.s2)
                 } else if let otpStatusNote {
                     Text(otpStatusNote)
-                        .font(.system(size: 13))
+                        .font(.kf(.footnote))
                         .foregroundStyle(Indigo21.brand)
                 }
             }
-            .padding(.horizontal, 17).padding(.vertical, 14)
+            .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
 
             InsetDivider()
 
             #if os(iOS)
-            HStack(spacing: 8) {
+            HStack(spacing: KFSpace.s8) {
                 otpActionChip(icon: "qrcode.viewfinder", title: kfTr("otp.scanCamera")) {
                     showCameraQR = true
                 }
@@ -437,10 +415,10 @@ struct CustomFieldEditorSheet: View {
                     showScreenWindowQR = true
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, KFLayout.rowPaddingH)
+            .padding(.vertical, KFLayout.rowPaddingV + KFSpace.s4)
             #else
-            HStack(spacing: 8) {
+            HStack(spacing: KFSpace.s8) {
                 otpActionChip(icon: "doc.on.clipboard", title: kfTr("otp.readClipboard")) {
                     importOTPFromClipboard()
                 }
@@ -460,37 +438,37 @@ struct CustomFieldEditorSheet: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, KFLayout.rowPaddingH)
+            .padding(.vertical, KFLayout.rowPaddingV + KFSpace.s4)
             #endif
 
         case .address:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("国家或地区、省市").font(.system(size: 14)).foregroundStyle(Indigo21.sub)
-                TextField("例如，新加坡", text: $region).font(.system(size: 17))
+            VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                KFFieldLabel("国家或地区、省市")
+                TextField("例如，新加坡", text: $region).font(.kf(.body))
             }
-            .padding(.horizontal, 17).padding(.vertical, 13)
+            .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
             InsetDivider()
-            VStack(alignment: .leading, spacing: 4) {
-                Text("详细地址").font(.system(size: 14)).foregroundStyle(Indigo21.sub)
-                TextField("街道、门牌或房间号", text: $value).font(.system(size: 17))
+            VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                KFFieldLabel("详细地址")
+                TextField("街道、门牌或房间号", text: $value).font(.kf(.body))
             }
-            .padding(.horizontal, 17).padding(.vertical, 13)
+            .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
             InsetDivider()
-            VStack(alignment: .leading, spacing: 4) {
-                Text("邮政编码").font(.system(size: 14)).foregroundStyle(Indigo21.sub)
-                TextField("可选", text: $postal).font(.system(size: 17))
+            VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                KFFieldLabel("邮政编码")
+                TextField("可选", text: $postal).font(.kf(.body))
             }
-            .padding(.horizontal, 17).padding(.vertical, 13)
+            .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
 
         case .text:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("内容").font(.system(size: 14)).foregroundStyle(Indigo21.sub)
+            VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                KFFieldLabel("内容")
                 TextField("输入文本", text: $value, axis: .vertical)
                     .lineLimit(3...6)
-                    .font(.system(size: 16))
+                    .font(.kf(.body))
             }
-            .padding(.horizontal, 17).padding(.vertical, 14)
+            .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
 
         case .url, .email, .tel:
             let placeholder: String = switch fieldType {
@@ -498,16 +476,16 @@ struct CustomFieldEditorSheet: View {
             case .email: "name@example.com"
             default: "输入电话号码"
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(fieldType.title).font(.system(size: 14)).foregroundStyle(Indigo21.sub)
+            VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                KFFieldLabel(fieldType.title)
                 TextField(placeholder, text: $value)
-                    .font(.system(size: 16))
+                    .font(.kf(.body))
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     #endif
             }
-            .padding(.horizontal, 17).padding(.vertical, 14)
+            .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
         }
     }
 
@@ -523,17 +501,17 @@ struct CustomFieldEditorSheet: View {
 
     private func otpActionChip(icon: String, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: KFSpace.s4) {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.kf(.footnote, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.kf(.footnote, weight: .semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(Indigo21.brand)
-            .frame(maxWidth: .infinity, minHeight: 40)
-            .padding(.horizontal, 8)
-            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: KFSize.controlMd)
+            .padding(.horizontal, KFSpace.s8)
+            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -605,21 +583,9 @@ private struct SectionChooserSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("选择所属组")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+            KFSheetHeader("选择所属组", onClose: { dismiss() })
+                .padding(.bottom, KFSpace.s4)
 
             GroupedCard {
                 ForEach(Array(sections.enumerated()), id: \.element.id) { idx, part in
@@ -628,45 +594,38 @@ private struct SectionChooserSheet: View {
                         selectedIndex = idx
                         dismiss()
                     } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: KFSpace.s12) {
                             Image(systemName: "folder")
-                                .font(.system(size: 17))
+                                .font(.system(size: KFSize.iconMd))
                                 .foregroundStyle(Indigo21.brand)
+                                .frame(width: KFSize.iconLg)
                             Text(part.isUngrouped ? "未分组" : part.name)
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.kf(.body, weight: .medium))
                                 .foregroundStyle(Indigo21.ink)
                             Spacer()
                             if selectedIndex == idx {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.kf(.body, weight: .semibold))
                                     .foregroundStyle(Indigo21.brand)
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 54)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
+                        .frame(minHeight: KFSize.controlLg)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
 
-            Button {
+            KFTextButton("新建组", systemImage: "plus", style: .body) {
                 onCreateGroup()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "plus")
-                    Text("新建组")
-                }
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Indigo21.brand)
-                .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, minHeight: KFSize.controlMd)
 
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFSpace.s20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 }
@@ -703,44 +662,32 @@ struct GroupEditorSheet: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Indigo21.bg.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 15) {
-                HStack {
-                    Text(editingIndex == nil ? "新建组" : "编辑组")
-                        .font(.system(size: 21, weight: .bold))
-                        .foregroundStyle(Indigo21.ink)
-                    Spacer()
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Indigo21.sub)
-                            .frame(width: 34, height: 34)
-                            .background(Indigo21.tray, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                KFSheetHeader(editingIndex == nil ? "新建组" : "编辑组", onClose: { dismiss() })
+                    .padding(.bottom, KFSpace.s4)
 
                 GroupedCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("组名").font(.system(size: 14)).foregroundStyle(Indigo21.sub)
+                    VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                        KFFieldLabel("组名")
                         TextField("例如，账号恢复", text: $groupName)
-                            .font(.system(size: 17))
+                            .font(.kf(.body))
                             .foregroundStyle(Indigo21.ink)
                     }
-                    .padding(.horizontal, 17).padding(.vertical, 14)
+                    .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
                 }
 
                 if editingIndex == nil {
                     let available = suggestions.filter { s in !existingSections.contains(where: { $0.name == s }) }
                     if !available.isEmpty {
-                        HStack(spacing: 8) {
+                        HStack(spacing: KFSpace.s8) {
                             ForEach(available, id: \.self) { idea in
                                 Button(idea) {
                                     groupName = idea
                                 }
-                                .font(.system(size: 14, weight: .medium))
+                                .font(.kf(.callout, weight: .medium))
                                 .foregroundStyle(Indigo21.brand)
-                                .padding(.horizontal, 13)
-                                .frame(height: 38)
+                                .padding(.horizontal, KFSpace.s12)
+                                .frame(height: KFSize.controlSm)
                                 .background(Indigo21.tint, in: Capsule())
                                 .buttonStyle(.plain)
                             }
@@ -748,17 +695,17 @@ struct GroupEditorSheet: View {
                     }
                 } else if existingSections.count > 2 {
                     let namedCount = existingSections.count - 1
-                    HStack(spacing: 8) {
+                    HStack(spacing: KFSpace.s8) {
                         Text("第 \(moveIndex) / \(namedCount) 项")
-                            .font(.system(size: 13.5))
+                            .font(.kf(.footnote))
                             .foregroundStyle(Indigo21.sub)
                         Spacer()
                         if moveIndex > 1 {
                             Button { moveIndex -= 1 } label: {
                                 Label("上移组", systemImage: "arrow.up")
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.kf(.callout, weight: .medium))
                                     .foregroundStyle(Indigo21.brand)
-                                    .padding(.horizontal, 13).frame(height: 38)
+                                    .padding(.horizontal, KFSpace.s12).frame(height: KFSize.controlSm)
                                     .background(Indigo21.tint, in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -766,9 +713,9 @@ struct GroupEditorSheet: View {
                         if moveIndex < existingSections.count - 1 {
                             Button { moveIndex += 1 } label: {
                                 Label("下移组", systemImage: "arrow.down")
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.kf(.callout, weight: .medium))
                                     .foregroundStyle(Indigo21.brand)
-                                    .padding(.horizontal, 13).frame(height: 38)
+                                    .padding(.horizontal, KFSpace.s12).frame(height: KFSize.controlSm)
                                     .background(Indigo21.tint, in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -777,9 +724,9 @@ struct GroupEditorSheet: View {
                 }
 
                 Text("组只用于整理当前账号的字段。")
-                    .font(.system(size: 14))
+                    .kfText(.footnote)
                     .foregroundStyle(Indigo21.sub)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, KFSpace.s4)
 
                 IndigoPrimaryButton(editingIndex == nil ? "创建组" : "完成") {
                     let clean = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -794,24 +741,21 @@ struct GroupEditorSheet: View {
                     onCommit(clean, editingIndex != nil ? moveIndex : nil)
                     dismiss()
                 }
-                .padding(.top, 8)
+                .padding(.top, KFSpace.s8)
 
                 if editingIndex != nil, onDissolve != nil {
-                    Button("解散组") {
+                    KFTextButton("解散组", tone: .danger, style: .body) {
                         showDissolveConfirm = true
                     }
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Indigo21.danger)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, minHeight: KFSize.controlMd)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, Indigo21.gutter)
-            .padding(.top, 22)
+            .padding(.horizontal, KFLayout.gutter)
+            .padding(.top, KFSpace.s20)
 
             if let errorToast {
-                DesignToastBanner(errorToast).padding(.bottom, 20)
+                DesignToastBanner(errorToast).padding(.bottom, KFSpace.s20)
             }
         }
         .confirmationDialog("解散这个组？", isPresented: $showDissolveConfirm, titleVisibility: .visible) {

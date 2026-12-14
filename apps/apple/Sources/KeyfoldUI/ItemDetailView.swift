@@ -50,16 +50,16 @@ public struct ItemDetailView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         // Top bar: Back + optional center title + More/Star + Edit pill
-                        HStack {
+                        HStack(spacing: KFLayout.inlineGap) {
                             IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
                             Spacer()
                             if compact {
                                 Text(item.itemKind == .login ? "账号详情" : item.itemKind.shortTitle)
-                                    .font(.system(size: 17, weight: .semibold))
+                                    .font(.kf(.headline))
                                     .foregroundStyle(Indigo21.ink)
                                 Spacer()
                             }
-                            HStack(spacing: 10) {
+                            HStack(spacing: KFLayout.inlineGap) {
                                 if isMulti {
                                     IndigoRoundButton(systemImage: "ellipsis") {
                                         showAccountOptionsSheet = true
@@ -74,70 +74,73 @@ public struct ItemDetailView: View {
                                     }
                                 }
 
-                                Button("编辑") {
+                                Button {
                                     showEditSheet = true
+                                } label: {
+                                    Text("编辑")
+                                        .font(.kf(.body, weight: .medium))
+                                        .foregroundStyle(Indigo21.ink)
+                                        .padding(.horizontal, KFSpace.s20)
+                                        .frame(height: KFSize.iconButton)
+                                        .background(Indigo21.card, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+                                        .kfShadow(.e1)
                                 }
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Indigo21.ink)
-                                .frame(width: 68, height: 44)
-                                .background(Indigo21.card.opacity(0.92), in: Capsule())
-                                .overlay(Capsule().stroke(Indigo21.line.opacity(0.65), lineWidth: 0.75))
-                                .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
-                                .buttonStyle(.plain)
+                                .buttonStyle(KFPressStyle())
                             }
                         }
-                        .padding(.top, 6)
-                        .padding(.bottom, compact ? 10 : 16)
+                        .padding(.top, KFSpace.s4)
+                        .padding(.bottom, compact ? KFSpace.s12 : KFSpace.s16)
 
                         // Adaptive Header (Large Centered vs Compact Horizontal)
                         if compact {
-                            HStack(spacing: 13) {
-                                PlatformLogoView(domain: item.domain, title: item.title, size: 57, itemKind: item.itemKind)
-                                VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: KFSpace.s12) {
+                                PlatformLogoView(domain: item.domain, title: item.title, size: KFSize.logoLg, itemKind: item.itemKind)
+                                VStack(alignment: .leading, spacing: KFSpace.s4) {
                                     Text(item.title)
-                                        .font(.system(size: 23, weight: .bold))
+                                        .kfText(.title)
                                         .foregroundStyle(Indigo21.ink)
                                         .lineLimit(1)
                                     if item.itemKind == .login {
                                         Button {
                                             copyEphemeral(item.domain, label: "域名")
                                         } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: "globe").font(.system(size: 12))
-                                                Text(item.domain).font(.system(size: 14))
+                                            HStack(spacing: KFSpace.s4) {
+                                                Image(systemName: "globe").font(.kf(.footnote))
+                                                Text(item.domain).font(.kf(.callout))
                                             }
                                             .foregroundStyle(Indigo21.sub)
                                         }
                                         .buttonStyle(.plain)
                                     } else {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: item.itemKind.sfSymbol).font(.system(size: 11.5))
-                                            Text(item.itemKind.title).font(.system(size: 13.5, weight: .medium))
+                                        HStack(spacing: KFSpace.s4) {
+                                            Image(systemName: item.itemKind.sfSymbol).font(.kf(.footnote, weight: .medium))
+                                            Text(item.itemKind.title).font(.kf(.footnote, weight: .medium))
                                         }
                                         .foregroundStyle(Indigo21.brand)
                                     }
                                 }
-                                Spacer(minLength: 6)
+                                Spacer(minLength: KFSpace.s8)
                                 if isMulti {
                                     switchAccountPill
                                 }
                             }
-                            .padding(.vertical, 6)
-                            .padding(.bottom, 12)
+                            .padding(.bottom, KFLayout.sectionHeaderGap + KFSpace.s8)
                         } else {
-                            VStack(spacing: 6) {
-                                PlatformLogoView(domain: item.domain, title: item.title, size: 78, itemKind: item.itemKind)
+                            VStack(spacing: KFSpace.s8) {
+                                PlatformLogoView(domain: item.domain, title: item.title, size: 76, itemKind: item.itemKind)
                                 Text(item.title)
-                                    .font(.system(size: 28, weight: .bold))
+                                    .kfText(.title)
                                     .foregroundStyle(Indigo21.ink)
-                                    .padding(.top, 6)
-                                HStack(spacing: 8) {
+                                    .multilineTextAlignment(.center)
+                                    .padding(.top, KFSpace.s4)
+                                HStack(spacing: KFSpace.s8) {
                                     Button {
                                         copyEphemeral(item.domain, label: "域名")
                                     } label: {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: "globe").font(.system(size: 13))
-                                            Text(item.domain).font(.system(size: 15))
+                                        HStack(spacing: KFSpace.s4) {
+                                            Image(systemName: "globe").font(.kf(.footnote))
+                                            Text(item.domain).font(.kf(.callout))
                                         }
                                         .foregroundStyle(Indigo21.sub)
                                     }
@@ -149,7 +152,7 @@ public struct ItemDetailView: View {
                                 }
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, 22)
+                            .padding(.bottom, KFSpace.s24)
                         }
 
                         // Primary Credentials Card (tailored labels per itemKind)
@@ -158,13 +161,13 @@ public struct ItemDetailView: View {
                         if showUsernameRow || showPasswordRow {
                             GroupedCard {
                                 if showUsernameRow {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: KFSpace.s4) {
+                                        VStack(alignment: .leading, spacing: KFSpace.s4) {
                                             Text(item.itemKind.usernameLabel)
-                                                .font(.system(size: 14))
+                                                .font(.kf(.footnote))
                                                 .foregroundStyle(Indigo21.sub)
                                             Text(item.username)
-                                                .font(item.itemKind == .login ? .system(size: 16, weight: .semibold) : .system(size: 15, weight: .semibold, design: .monospaced))
+                                                .font(item.itemKind == .login ? .kf(.body, weight: .semibold) : .kf(.code, weight: .semibold))
                                                 .foregroundStyle(Indigo21.ink)
                                                 .textSelection(.enabled)
                                         }
@@ -173,8 +176,9 @@ public struct ItemDetailView: View {
                                             copyEphemeral(item.username, label: item.itemKind.usernameLabel)
                                         }
                                     }
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, compact ? 13 : 16)
+                                    .padding(.leading, KFLayout.rowPaddingH)
+                                    .padding(.trailing, KFSpace.s8)
+                                    .padding(.vertical, KFLayout.rowPaddingV)
                                 }
 
                                 if showUsernameRow && showPasswordRow {
@@ -182,14 +186,13 @@ public struct ItemDetailView: View {
                                 }
 
                                 if showPasswordRow {
-                                    HStack(spacing: 4) {
-                                        VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: KFSpace.s4) {
+                                        VStack(alignment: .leading, spacing: KFSpace.s4) {
                                             Text(item.itemKind.passwordLabel)
-                                                .font(.system(size: 14))
+                                                .font(.kf(.footnote))
                                                 .foregroundStyle(Indigo21.sub)
                                             Text(revealPassword ? item.password : String(repeating: "•", count: 14))
-                                                .font(revealPassword ? .system(size: 15, design: .monospaced) : .system(size: 18))
-                                                .tracking(revealPassword ? 0 : 1.5)
+                                                .kfText(.secret)
                                                 .foregroundStyle(Indigo21.ink)
                                                 .textSelection(.enabled)
                                         }
@@ -198,9 +201,10 @@ public struct ItemDetailView: View {
                                             revealPassword.toggle()
                                         } label: {
                                             Image(systemName: revealPassword ? "eye.slash" : "eye")
-                                                .font(.system(size: 18))
+                                                .font(.system(size: KFSize.iconMd))
                                                 .foregroundStyle(Indigo21.sub)
-                                                .frame(width: 40, height: 40)
+                                                .frame(width: KFSize.controlMd, height: KFSize.controlMd)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
 
@@ -208,9 +212,9 @@ public struct ItemDetailView: View {
                                             copyEphemeral(item.password, label: item.itemKind.passwordLabel)
                                         }
                                     }
-                                    .padding(.leading, 18)
-                                    .padding(.trailing, 10)
-                                    .padding(.vertical, compact ? 12 : 15)
+                                    .padding(.leading, KFLayout.rowPaddingH)
+                                    .padding(.trailing, KFSpace.s8)
+                                    .padding(.vertical, KFLayout.rowPaddingV)
                                 }
                             }
                         }
@@ -220,7 +224,7 @@ public struct ItemDetailView: View {
                             DevItemMetadataDetailSection(item: item) { value, label in
                                 copyEphemeral(value, label: label)
                             }
-                            .padding(.top, (showUsernameRow || showPasswordRow) ? 14 : 0)
+                            .padding(.top, (showUsernameRow || showPasswordRow) ? KFLayout.stackGap : 0)
                         }
 
                         // Render Custom Sections (Ungrouped + Collapsible Named Groups)
@@ -232,88 +236,71 @@ public struct ItemDetailView: View {
 
                         // Notes / Encrypted Note Body Card
                         if !item.notes.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: KFSpace.s8) {
                                 HStack {
                                     Text(item.itemKind == .secureNote ? "加密内容" : "备注")
-                                        .font(.system(size: 14))
+                                        .font(.kf(.footnote))
                                         .foregroundStyle(Indigo21.sub)
                                     Spacer()
                                     if item.itemKind == .secureNote {
-                                        Button {
+                                        KFTextButton("复制正文", systemImage: "doc.on.doc", style: .footnote) {
                                             copyEphemeral(item.notes, label: "加密内容")
-                                        } label: {
-                                            Label("复制正文", systemImage: "doc.on.doc")
-                                                .font(.system(size: 13, weight: .semibold))
-                                                .foregroundStyle(Indigo21.brand)
                                         }
-                                        .buttonStyle(.plain)
                                     }
                                 }
                                 Text(item.notes)
-                                    .font(item.itemKind == .secureNote ? .system(size: 14, design: .monospaced) : .system(size: 16))
+                                    .font(item.itemKind == .secureNote ? .kf(.code) : .kf(.body))
                                     .foregroundStyle(Indigo21.ink)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
                             }
-                            .padding(18)
+                            .padding(KFLayout.cardPadding)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous))
-                            .shadow(color: Color.black.opacity(0.04), radius: 10, y: 2)
-                            .padding(.top, 15)
+                            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous).strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+                            .kfShadow(.e1)
+                            .padding(.top, KFLayout.stackGap)
                         }
 
                         // Add Same-Platform Account button only for single-account Web Logins
                         if !isMulti && item.itemKind == .login {
-                            Button {
+                            KFTextButton("添加同平台账号", systemImage: "plus", style: .body) {
                                 showAddSamePlatformSheet = true
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "plus")
-                                    Text("添加同平台账号")
-                                }
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.brand)
-                                .frame(maxWidth: .infinity, minHeight: 44)
                             }
-                            .buttonStyle(.plain)
-                            .padding(.top, 10)
+                            .frame(maxWidth: .infinity, minHeight: KFSize.controlMd)
+                            .padding(.top, KFSpace.s8)
                         }
 
                         // Version & Security Card (`版本与安全 · 签名已核验 ›`)
                         Button {
                             showVersionSheet = true
                         } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: "checkmark.shield")
-                                    .font(.system(size: 19, weight: .medium))
-                                    .foregroundStyle(Indigo21.ok)
-                                Text("版本与安全")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(Indigo21.ink)
-                                Spacer()
-                                Text("签名已核验")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(Indigo21.ok)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Indigo21.hint)
+                            GroupedCard {
+                                KFRow("版本与安全", showsChevron: true) {
+                                    Image(systemName: "checkmark.shield")
+                                        .font(.system(size: KFSize.iconMd, weight: .medium))
+                                        .foregroundStyle(Indigo21.ok)
+                                        .frame(width: KFSize.iconLg)
+                                } trailing: {
+                                    Text("签名已核验")
+                                        .font(.kf(.footnote, weight: .medium))
+                                        .foregroundStyle(Indigo21.ok)
+                                }
                             }
-                            .padding(.horizontal, 17)
-                            .frame(minHeight: 60)
-                            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous))
-                            .shadow(color: Color.black.opacity(0.04), radius: 10, y: 2)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.top, 15)
+                        .buttonStyle(KFPressStyle())
+                        .padding(.top, KFLayout.stackGap)
 
                         Text("上次修改于 \(formattedTimestamp(item.updatedAt))")
-                            .font(.system(size: 13))
+                            .font(.kf(.footnote))
                             .foregroundStyle(Indigo21.muted)
                             .frame(maxWidth: .infinity)
-                            .padding(.top, 16)
+                            .padding(.top, KFSpace.s16)
                     }
-                    .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 110)
+                    .padding(.horizontal, KFLayout.gutter)
+                    .padding(.bottom, KFLayout.tabBarClearance)
+                    .frame(maxWidth: KFLayout.contentMaxWidth)
+                    .frame(maxWidth: .infinity)
                 }
                 .sheet(isPresented: $showSwitchAccountSheet) {
                     SwitchAccountSheet(
@@ -373,7 +360,9 @@ public struct ItemDetailView: View {
             }
 
             if let toastMessage {
-                DesignToastBanner(toastMessage).padding(.bottom, 92)
+                DesignToastBanner(toastMessage)
+                    .padding(.bottom, KFLayout.tabBarClearance - KFSpace.s12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         #if os(iOS)
@@ -387,25 +376,24 @@ public struct ItemDetailView: View {
         Button {
             showSwitchAccountSheet = true
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: KFSpace.s4) {
                 Text("切换账号")
+                    .font(.kf(.callout, weight: .medium))
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.kf(.caption, weight: .semibold))
             }
-            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Indigo21.brand)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background(Indigo21.card, in: Capsule())
-            .shadow(color: Color.black.opacity(0.04), radius: 5, y: 2)
+            .padding(.horizontal, KFSpace.s12)
+            .frame(height: KFSize.controlSm)
+            .background(Indigo21.tint, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KFPressStyle())
     }
 
     @ViewBuilder
     private func sectionView(_ section: FieldSection) -> some View {
         if section.isUngrouped {
-            VStack(spacing: 14) {
+            VStack(spacing: KFLayout.stackGap) {
                 ForEach(section.fields) { field in
                     if field.type == .otp {
                         otpCardForField(field, embedded: false)
@@ -416,12 +404,12 @@ public struct ItemDetailView: View {
                     }
                 }
             }
-            .padding(.top, 14)
+            .padding(.top, KFLayout.stackGap)
         } else {
             let isCollapsed = collapsedSectionIDs.contains(section.id)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(KFMotion.standard) {
                         if isCollapsed {
                             collapsedSectionIDs.remove(section.id)
                         } else {
@@ -433,16 +421,15 @@ public struct ItemDetailView: View {
                 } label: {
                     HStack {
                         Text(section.name)
-                            .font(.system(size: 18, weight: .semibold))
+                            .kfText(.section)
                             .foregroundStyle(Indigo21.ink)
                         Spacer()
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.kf(.footnote, weight: .semibold))
                             .foregroundStyle(Indigo21.sub)
                             .rotationEffect(.degrees(isCollapsed ? -90 : 0))
                     }
-                    .padding(.horizontal, 3)
-                    .padding(.vertical, 6)
+                    .frame(minHeight: KFSize.controlSm)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -450,7 +437,7 @@ public struct ItemDetailView: View {
                 if !isCollapsed {
                     GroupedCard {
                         ForEach(Array(section.fields.enumerated()), id: \.element.id) { idx, field in
-                            if idx > 0 { InsetDivider(leading: 62) }
+                            if idx > 0 { InsetDivider(leadingIcon: KFSize.logoSm) }
                             if field.type == .otp {
                                 otpCardForField(field, embedded: true)
                             } else {
@@ -460,7 +447,7 @@ public struct ItemDetailView: View {
                     }
                 }
             }
-            .padding(.top, 14)
+            .padding(.top, KFLayout.sectionGap - KFSpace.s8)
         }
     }
 
@@ -485,15 +472,15 @@ public struct ItemDetailView: View {
         let isShown = revealedExtraFieldIDs.contains(field.id)
         let displayedText = (field.type.isSecret && !isShown) ? "••••••••••" : (field.type == .address ? field.displayPreview : field.value)
 
-        return HStack(spacing: 12) {
-            ExtraFieldIconBadge(type: field.type, size: 35, cornerRadius: 11)
+        return HStack(spacing: KFSpace.s12) {
+            ExtraFieldIconBadge(type: field.type, size: KFSize.logoSm)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: KFSpace.s2) {
                 Text(field.label)
-                    .font(.system(size: 14))
+                    .font(.kf(.footnote))
                     .foregroundStyle(Indigo21.sub)
                 Text(displayedText)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(field.type.isSecret && isShown ? .kf(.code, weight: .medium) : .kf(.body, weight: .medium))
                     .foregroundStyle(Indigo21.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -510,9 +497,10 @@ public struct ItemDetailView: View {
                     }
                 } label: {
                     Image(systemName: isShown ? "eye.slash" : "eye")
-                        .font(.system(size: 17))
+                        .font(.system(size: KFSize.iconMd))
                         .foregroundStyle(Indigo21.sub)
-                        .frame(width: 36, height: 36)
+                        .frame(width: KFSize.controlMd, height: KFSize.controlMd)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -522,17 +510,18 @@ public struct ItemDetailView: View {
                 copyEphemeral(copyVal, label: field.type.copyActionTitle)
             }
         }
-        .padding(.leading, 15)
-        .padding(.trailing, 8)
-        .padding(.vertical, 12)
+        .padding(.leading, KFLayout.rowPaddingH)
+        .padding(.trailing, KFSpace.s8)
+        .padding(.vertical, KFLayout.rowPaddingV)
     }
 
     private func copyIconButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "doc.on.doc")
-                .font(.system(size: 17, weight: .medium))
+                .font(.system(size: KFSize.iconMd, weight: .medium))
                 .foregroundStyle(Indigo21.brand)
-                .frame(width: 40, height: 40)
+                .frame(width: KFSize.controlMd, height: KFSize.controlMd)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("复制\(label)")
@@ -559,10 +548,10 @@ public struct ItemDetailView: View {
     }
 
     private func showToast(_ msg: String) {
-        withAnimation { toastMessage = msg }
+        withAnimation(KFMotion.enter) { toastMessage = msg }
         Task {
-            try? await Task.sleep(for: .seconds(2.4))
-            withAnimation { if toastMessage == msg { toastMessage = nil } }
+            try? await Task.sleep(for: .seconds(KFMotion.toastSeconds))
+            withAnimation(KFMotion.standard) { if toastMessage == msg { toastMessage = nil } }
         }
     }
 
@@ -584,60 +573,38 @@ private struct SwitchAccountSheet: View {
 
     var body: some View {
         let site = vault.accounts(forDomain: domain)
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("切换账号")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+            KFSheetHeader("切换账号", onClose: { dismiss() })
+                .padding(.bottom, KFSpace.s4)
 
             GroupedCard {
                 ForEach(Array(site.enumerated()), id: \.element.id) { idx, acc in
                     let isSelected = acc.id == currentID
-                    if idx > 0 { InsetDivider(leading: 68) }
+                    if idx > 0 { InsetDivider(leadingIcon: KFSize.avatarMd) }
                     Button {
                         onSelect(acc.id)
                         dismiss()
                     } label: {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                Circle().fill(Indigo21.tint)
-                                Image(systemName: "person")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(Indigo21.brand)
-                            }
-                            .frame(width: 39, height: 39)
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: KFSpace.s12) {
+                            KFSymbolTile(systemImage: "person", size: KFSize.avatarMd, circular: true)
+                            VStack(alignment: .leading, spacing: KFSpace.s2) {
                                 if idx == 0 {
                                     Text("默认账号")
-                                        .font(.system(size: 12.5, weight: .medium))
+                                        .font(.kf(.caption))
                                         .foregroundStyle(Indigo21.brand)
                                 }
                                 Text(acc.username)
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.kf(.headline))
                                     .foregroundStyle(Indigo21.ink)
+                                    .lineLimit(1)
                             }
                             Spacer()
-                            if isSelected {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 22))
-                                    .foregroundStyle(Indigo21.brand)
-                            } else {
-                                Circle().stroke(Indigo21.hint, lineWidth: 1.7).frame(width: 20, height: 20)
-                            }
+                            KFSelectionMark(isSelected: isSelected)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 13)
-                        .background(isSelected ? Indigo21.tint.opacity(0.42) : .clear)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
+                        .padding(.vertical, KFLayout.rowPaddingV)
+                        .frame(minHeight: KFSize.listRowMin)
+                        .background(isSelected ? Indigo21.tint.opacity(0.45) : .clear)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -647,8 +614,8 @@ private struct SwitchAccountSheet: View {
             IndigoSecondaryButton("添加同平台账号", systemImage: "plus", action: onAddSamePlatform)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFSpace.s20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 }
@@ -660,54 +627,38 @@ private struct AccountOptionsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("账号选项")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+            KFSheetHeader("账号选项", onClose: { dismiss() })
+                .padding(.bottom, KFSpace.s4)
 
             GroupedCard {
                 optionRow("person.crop.circle", "切换账号", action: onSwitch)
-                InsetDivider(leading: 62)
+                InsetDivider(leadingIcon: KFSize.logoSm)
                 optionRow("checkmark.circle", "更改默认账号", action: onSetDefault)
-                InsetDivider(leading: 62)
+                InsetDivider(leadingIcon: KFSize.logoSm)
                 optionRow("plus", "添加同平台账号", action: onAddAccount)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFSpace.s20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 
     private func optionRow(_ sym: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: sym)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Indigo21.brand)
-                    .frame(width: 34, height: 34)
-                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            HStack(spacing: KFSpace.s12) {
+                KFSymbolTile(systemImage: sym)
                 Text(title)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.kf(.body, weight: .medium))
                     .foregroundStyle(Indigo21.ink)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.kf(.footnote, weight: .semibold))
                     .foregroundStyle(Indigo21.hint)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 56)
+            .padding(.horizontal, KFLayout.rowPaddingH)
+            .frame(minHeight: KFSize.listRowMin)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -720,21 +671,9 @@ private struct VersionSecuritySheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("版本与安全")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+            KFSheetHeader("版本与安全", onClose: { dismiss() })
+                .padding(.bottom, KFSpace.s4)
 
             GroupedCard {
                 kvRow("所属身份", profile?.displayName ?? "—")
@@ -744,36 +683,35 @@ private struct VersionSecuritySheet: View {
                 kvRow("版本 ID", item.shortRevisionHex, mono: true)
                 InsetDivider()
                 HStack {
-                    Text("本机签名").font(.system(size: 15)).foregroundStyle(Indigo21.sub)
+                    Text("本机签名").font(.kf(.callout)).foregroundStyle(Indigo21.sub)
                     Spacer()
-                    Text("双签名已核验")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Indigo21.ok)
+                    KFPill("双签名已核验", tone: .ok, systemImage: "checkmark")
                 }
-                .padding(.horizontal, 16).frame(minHeight: 54)
+                .padding(.horizontal, KFLayout.rowPaddingH)
+                .frame(minHeight: KFSize.controlLg)
             }
 
             Text("已核对 P-256 与 ML-DSA-65 签名，并使用 HKDF-SHA-256 独立版本密钥 + AES-256-GCM 认证加密。")
-                .font(.system(size: 14))
+                .kfText(.footnote)
                 .foregroundStyle(Indigo21.sub)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, KFSpace.s4)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFSpace.s20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 
     private func kvRow(_ k: String, _ v: String, mono: Bool = false) -> some View {
         HStack {
-            Text(k).font(.system(size: 15)).foregroundStyle(Indigo21.sub)
+            Text(k).font(.kf(.callout)).foregroundStyle(Indigo21.sub)
             Spacer()
             Text(v)
-                .font(mono ? .system(size: 14, design: .monospaced) : .system(size: 15))
+                .font(mono ? .kf(.code) : .kf(.callout, weight: .medium))
                 .foregroundStyle(Indigo21.ink)
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 54)
+        .padding(.horizontal, KFLayout.rowPaddingH)
+        .frame(minHeight: KFSize.controlLg)
     }
 }
 
@@ -858,44 +796,37 @@ public struct DevItemMetadataDetailSection: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: KFLayout.stackGap) {
             if let snippet = item.quickCopySnippet {
                 Button {
                     onCopy(snippet.value, snippet.label)
                 } label: {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Indigo21.brand.opacity(0.14))
-                            Image(systemName: item.itemKind.sfSymbol)
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.brand)
-                        }
-                        .frame(width: 38, height: 38)
+                    HStack(spacing: KFSpace.s12) {
+                        KFSymbolTile(systemImage: item.itemKind.sfSymbol, background: Indigo21.card)
 
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: KFSpace.s2) {
                             Text(snippet.label)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.kf(.headline))
                                 .foregroundStyle(Indigo21.brand)
                             Text(maskedSnippetHint)
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.kf(.caption).monospaced())
                                 .foregroundStyle(Indigo21.sub)
                                 .lineLimit(1)
                         }
                         Spacer()
                         Image(systemName: "doc.on.doc.fill")
-                            .font(.system(size: 15))
+                            .font(.system(size: KFSize.iconSm))
                             .foregroundStyle(Indigo21.brand)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
-                    .background(Indigo21.tint.opacity(0.62), in: RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous))
+                    .padding(.horizontal, KFLayout.rowPaddingH)
+                    .padding(.vertical, KFLayout.rowPaddingV)
+                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous)
-                            .stroke(Indigo21.brand.opacity(0.24), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
+                            .strokeBorder(Indigo21.brand.opacity(0.24), lineWidth: KFSize.hairline)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KFPressStyle())
             }
 
             let hasSSHKey = item.itemKind == .server && !item.devMeta.sshPrivateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -903,44 +834,39 @@ public struct DevItemMetadataDetailSection: View {
                 GroupedCard {
                     ForEach(Array(metadataRows.enumerated()), id: \.element.id) { idx, row in
                         if idx > 0 { InsetDivider() }
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: KFSpace.s8) {
+                            VStack(alignment: .leading, spacing: KFSpace.s2) {
                                 Text(row.label)
-                                    .font(.system(size: 13))
+                                    .font(.kf(.footnote))
                                     .foregroundStyle(Indigo21.sub)
                                 Text(row.value)
-                                    .font(row.mono ? .system(size: 14.5, weight: .medium, design: .monospaced) : .system(size: 15, weight: .medium))
+                                    .font(row.mono ? .kf(.code, weight: .medium) : .kf(.body, weight: .medium))
                                     .foregroundStyle(Indigo21.ink)
                                     .lineLimit(row.id == "sshPublicKey" ? 3 : nil)
                                     .textSelection(.enabled)
                             }
-                            Spacer(minLength: 4)
+                            Spacer(minLength: KFSpace.s4)
                             if row.copyable {
-                                Button {
+                                copyGlyphButton(row.label) {
                                     onCopy(row.value, row.label)
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundStyle(Indigo21.brand)
-                                        .frame(width: 36, height: 36)
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
+                        .padding(.leading, KFLayout.rowPaddingH)
+                        .padding(.trailing, KFSpace.s8)
+                        .padding(.vertical, KFLayout.rowPaddingV)
                     }
 
                     if hasSSHKey {
                         if !metadataRows.isEmpty { InsetDivider() }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: KFSpace.s8) {
+                            HStack(spacing: KFSpace.s4) {
+                                VStack(alignment: .leading, spacing: KFSpace.s2) {
                                     Text("SSH 私钥 (PEM)")
-                                        .font(.system(size: 13))
+                                        .font(.kf(.footnote))
                                         .foregroundStyle(Indigo21.sub)
                                     Text(revealSSHKey ? "已展开明文，切勿截图" : "••••••••••••••（已加密隐藏）")
-                                        .font(.system(size: 13, design: .monospaced))
+                                        .font(.kf(.code))
                                         .foregroundStyle(revealSSHKey ? Indigo21.danger : Indigo21.ink)
                                 }
                                 Spacer()
@@ -948,50 +874,52 @@ public struct DevItemMetadataDetailSection: View {
                                     revealSSHKey.toggle()
                                 } label: {
                                     Image(systemName: revealSSHKey ? "eye.slash" : "eye")
-                                        .font(.system(size: 16))
+                                        .font(.system(size: KFSize.iconMd))
                                         .foregroundStyle(Indigo21.sub)
-                                        .frame(width: 36, height: 36)
+                                        .frame(width: KFSize.controlMd, height: KFSize.controlMd)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
 
-                                Button {
+                                copyGlyphButton("SSH 私钥") {
                                     onCopy(item.devMeta.sshPrivateKey, "SSH 私钥")
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundStyle(Indigo21.brand)
-                                        .frame(width: 36, height: 36)
                                 }
-                                .buttonStyle(.plain)
                             }
                             if revealSSHKey {
-                                Text(item.devMeta.sshPrivateKey)
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(Indigo21.ink)
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .textSelection(.enabled)
+                                KFCodeBlock(item.devMeta.sshPrivateKey)
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
+                        .padding(.leading, KFLayout.rowPaddingH)
+                        .padding(.trailing, KFSpace.s8)
+                        .padding(.vertical, KFLayout.rowPaddingV)
                     }
                 }
             }
 
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: KFSpace.s6) {
                 Image(systemName: "shield.lefthalf.filled")
-                    .font(.system(size: 12))
+                    .font(.kf(.caption))
                     .foregroundStyle(Indigo21.ok)
                 Text("仅用于本机及可信设备加密保管，已与浏览器 / 网页自动填充严格隔离")
-                    .font(.system(size: 12))
+                    .kfText(.caption)
                     .foregroundStyle(Indigo21.sub)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, KFSpace.s4)
         }
         .onChange(of: item.id) { _, _ in
             revealSSHKey = false
         }
+    }
+
+    private func copyGlyphButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "doc.on.doc")
+                .font(.system(size: KFSize.iconMd, weight: .medium))
+                .foregroundStyle(Indigo21.brand)
+                .frame(width: KFSize.controlMd, height: KFSize.controlMd)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -24,33 +24,33 @@ public struct IdentitySettingsView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        HStack {
+                        HStack(spacing: KFLayout.inlineGap) {
                             if let profile = vault.activeProfile {
                                 IdentityCapsuleButton(profile: profile) { showSwitcher = true }
                             }
                             Spacer()
                             IndigoRoundButton(systemImage: "lock") { vault.lockCurrentSession() }
                         }
-                        .padding(.top, 4)
+                        .padding(.top, KFSpace.s4)
 
                         Text(kfTr("win.securityTitle"))
-                            .font(.system(size: 34, weight: .bold))
-                            .tracking(-0.9)
+                            .kfText(.largeTitle)
                             .foregroundStyle(Indigo21.ink)
-                            .padding(.top, 12)
+                            .padding(.top, KFSpace.s16)
 
                         if let profile = vault.activeProfile {
-                            VStack(spacing: 8) {
-                                IdentityAvatarView(glyph: profile.glyph, size: 58)
+                            VStack(spacing: KFSpace.s8) {
+                                IdentityAvatarView(glyph: profile.glyph, size: KFSize.logoLg)
                                 Text(profile.displayName)
-                                    .font(.system(size: 19, weight: .semibold))
+                                    .kfText(.section)
                                     .foregroundStyle(Indigo21.ink)
                                 Text("第 \(profile.keyGeneration) 代密钥 · \(profile.shortSpaceID)")
-                                    .font(.system(size: 13.5, design: .monospaced))
+                                    .font(.kf(.footnote).monospaced())
                                     .foregroundStyle(Indigo21.sub)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 18)
+                            .padding(.top, KFSpace.s24)
+                            .padding(.bottom, KFSpace.s24)
 
                             GroupedCard {
                                 Button {
@@ -64,7 +64,7 @@ public struct IdentitySettingsView: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                InsetDivider(leading: 62)
+                                InsetDivider(leadingIcon: KFSize.logoSm)
 
                                 NavigationLink {
                                     TrustedDevicesView(vault: vault)
@@ -78,19 +78,15 @@ public struct IdentitySettingsView: View {
                                 .buttonStyle(.plain)
                             }
 
-                            Text(kfTr("autofill.sectionTitle"))
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                                .padding(.top, 22)
-                                .padding(.bottom, 12)
+                            KFSectionHeader(kfTr("autofill.sectionTitle"))
+                                .padding(.top, KFLayout.sectionGap)
+                                .padding(.bottom, KFLayout.sectionHeaderGap)
 
                             AutoFillSettingsCard(vault: vault)
 
-                            Text("保护与恢复")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                                .padding(.top, 22)
-                                .padding(.bottom, 12)
+                            KFSectionHeader("保护与恢复")
+                                .padding(.top, KFLayout.sectionGap)
+                                .padding(.bottom, KFLayout.sectionHeaderGap)
 
                             GroupedCard {
                                 NavigationLink {
@@ -100,7 +96,7 @@ public struct IdentitySettingsView: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                InsetDivider(leading: 62)
+                                InsetDivider(leadingIcon: KFSize.logoSm)
 
                                 Button {
                                     showEmergencyGate = true
@@ -109,11 +105,11 @@ public struct IdentitySettingsView: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                InsetDivider(leading: 62)
+                                InsetDivider(leadingIcon: KFSize.logoSm)
 
                                 KeyfoldLanguageSettingsRow()
 
-                                InsetDivider(leading: 62)
+                                InsetDivider(leadingIcon: KFSize.logoSm)
 
                                 Button {
                                     vault.isPrivacyShieldActive = true
@@ -123,16 +119,18 @@ public struct IdentitySettingsView: View {
                                 .buttonStyle(.plain)
                             }
 
-                            SupportLinks().padding(.top, 12)
+                            SupportLinks().padding(.top, KFLayout.stackGap)
 
                             IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock") {
                                 vault.lockCurrentSession()
                             }
-                            .padding(.top, 16)
+                            .padding(.top, KFLayout.sectionGap)
                         }
                     }
-                    .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 114)
+                    .padding(.horizontal, KFLayout.gutter)
+                    .padding(.bottom, KFLayout.tabBarClearance)
+                    .frame(maxWidth: KFLayout.contentMaxWidth)
+                    .frame(maxWidth: .infinity)
                 }
             }
             #if os(iOS)
@@ -175,25 +173,22 @@ public struct IdentitySettingsView: View {
     }
 
     private func settingsRow(icon: String, title: String, subtitle: String?) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Indigo21.brand)
-                .frame(width: 34, height: 34)
-                .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 16, weight: .medium)).foregroundStyle(Indigo21.ink)
+        HStack(spacing: KFSpace.s12) {
+            KFSymbolTile(systemImage: icon)
+            VStack(alignment: .leading, spacing: KFSpace.s2) {
+                Text(title).font(.kf(.body, weight: .medium)).foregroundStyle(Indigo21.ink)
                 if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
+                    Text(subtitle).font(.kf(.footnote)).foregroundStyle(Indigo21.sub)
                 }
             }
             Spacer()
             Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .bold))
+                .font(.kf(.footnote, weight: .semibold))
                 .foregroundStyle(Indigo21.hint)
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 58)
+        .padding(.horizontal, KFLayout.rowPaddingH)
+        .padding(.vertical, KFLayout.rowPaddingV)
+        .frame(minHeight: KFSize.listRowMin)
         .contentShape(Rectangle())
     }
 }
@@ -203,29 +198,15 @@ private struct EmergencyAuthGateSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("本机身份验证").font(.system(size: 19, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            Text("查看应急卡前，请先确认当前身份。")
-                .font(.system(size: 15))
-                .foregroundStyle(Indigo21.sub)
+        VStack(alignment: .leading, spacing: KFLayout.formGap) {
+            KFSheetHeader("本机身份验证", subtitle: "查看应急卡前，请先确认当前身份。", onClose: { dismiss() })
 
             IndigoPrimaryButton("使用 Face ID 继续", systemImage: "faceid", action: onVerified)
+                .padding(.top, KFSpace.s8)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFSpace.s20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 }
@@ -236,31 +217,21 @@ private struct EmergencyCardSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("离线应急卡").font(.system(size: 19, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.formGap) {
+            KFSheetHeader("离线应急卡", onClose: { dismiss() })
 
             EmergencyKeyCardView(profileName: profileName, groups: groups, highlightThirdGroup: false)
 
             Text("请将应急卡与主密码和完整加密备份分开保存。")
-                .font(.system(size: 14))
+                .kfText(.footnote)
                 .foregroundStyle(Indigo21.sub)
 
             IndigoPrimaryButton("完成") { dismiss() }
+                .padding(.top, KFSpace.s8)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFSpace.s20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 }

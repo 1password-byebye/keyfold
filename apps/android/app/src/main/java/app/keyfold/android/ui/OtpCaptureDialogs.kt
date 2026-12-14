@@ -35,8 +35,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -54,8 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -67,6 +71,9 @@ import app.keyfold.android.core.ScreenQrCaptureCoordinator
 import app.keyfold.android.core.ScreenQrCaptureService
 import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.ZxingQrDecoder
+
+/** Camera viewfinder square (camera-overlay metric, not a layout token). */
+private val ViewfinderSize = 248.dp
 
 /**
  * Real Android Camera2 + ZXing offline QR scanner dialog (zero network calls, zero heavy ML downloads).
@@ -126,90 +133,92 @@ fun CameraQrScannerDialog(
                     onError = { msg -> statusText = msg }
                 )
 
-                // Indigo 21 viewfinder frame
+                // Viewfinder frame
                 Box(
                     modifier = Modifier
-                        .size(250.dp)
+                        .size(ViewfinderSize)
                         .align(Alignment.Center)
-                        .border(2.5.dp, Color.White.copy(alpha = 0.92f), RoundedCornerShape(22.dp))
+                        .border(KfSize.focusRing, Color.White.copy(alpha = 0.92f), KfShape.lg)
                 )
             } else {
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(28.dp),
+                        .widthIn(max = KfLayout.authMaxWidth)
+                        .padding(KfSpace.s32),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)
                 ) {
                     Text(
                         kfTr("otp.cameraPermTitle"),
+                        style = KfType.title,
                         color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
+                        textAlign = TextAlign.Center
                     )
                     Text(
                         kfTr("otp.cameraPermDesc"),
+                        style = KfType.callout,
                         color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 13.5.sp
+                        textAlign = TextAlign.Center
                     )
-                    Surface(
-                        onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.action
-                    ) {
-                        Text(
-                            kfTr("otp.cameraGrantBtn"),
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(KfSpace.s4))
+                    IndigoPrimaryButton(
+                        text = kfTr("otp.cameraGrantBtn"),
+                        fullWidth = false,
+                        onClick = { permLauncher.launch(Manifest.permission.CAMERA) }
+                    )
                 }
             }
 
-            // Top close bar
-            Row(
+            // Top bar: close pill + centred title
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 44.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = KfSpace.s16, vertical = KfSpace.s12)
             ) {
                 Surface(
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    shape = KfShape.full,
                     color = Color.Black.copy(alpha = 0.55f)
                 ) {
-                    Text(
-                        kfTr("app.close"),
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = KfSize.controlSm)
+                            .padding(horizontal = KfSpace.s16),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            kfTr("app.close"),
+                            style = KfType.callout.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                    }
                 }
                 Text(
                     kfTr("otp.cameraTitle"),
+                    style = KfType.headline,
                     color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold
+                    modifier = Modifier.align(Alignment.Center)
                 )
-                Spacer(modifier = Modifier.size(56.dp))
             }
 
             // Bottom status pill
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp, vertical = 42.dp),
-                shape = RoundedCornerShape(999.dp),
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = KfSpace.s24, vertical = KfSpace.s40),
+                shape = KfShape.full,
                 color = Color.Black.copy(alpha = 0.68f)
             ) {
                 Text(
                     statusText,
+                    style = KfType.callout,
                     color = Color.White,
-                    fontSize = 13.5.sp,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = KfSpace.s16, vertical = KfSpace.s12)
                 )
             }
         }
@@ -454,39 +463,34 @@ fun ScreenWindowQrCaptureDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isCapturing) onDismiss() },
-        title = { Text(kfTr("otp.screenSheetTitle"), fontWeight = FontWeight.Bold) },
+        title = { Text(kfTr("otp.screenSheetTitle")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    kfTr("otp.screenSheetSub"),
-                    color = palette.sub,
-                    fontSize = 13.sp
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)) {
+                Text(kfTr("otp.screenSheetSub"), style = KfType.callout, color = palette.sub)
 
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = KfShape.md,
                     color = palette.wash,
-                    border = BorderStroke(0.75.dp, palette.line)
+                    border = BorderStroke(KfSize.hairline, palette.line)
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.padding(KfSpace.s12),
+                        verticalArrangement = Arrangement.spacedBy(KfSpace.s8)
                     ) {
                         Text(
                             kfTr("otp.androidLiveTitle"),
-                            color = palette.brand,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold
+                            style = KfType.body.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.brand
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(KfSpace.s8),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 kfTr("otp.androidDelayToggle"),
+                                style = KfType.callout,
                                 color = palette.ink,
-                                fontSize = 12.5.sp,
                                 modifier = Modifier.weight(1f)
                             )
                             Switch(
@@ -495,34 +499,24 @@ fun ScreenWindowQrCaptureDialog(
                                 enabled = !isCapturing
                             )
                         }
-                        Surface(
-                            onClick = {
-                                if (isCapturing) return@Surface
-                                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-                                if (mpm == null) {
-                                    isError = true
-                                    statusMsg = KeyfoldI18n.tr(context, "otp.androidErrNoAuth")
-                                    return@Surface
-                                }
-                                controller.allowTransientSystemCapture(durationMs = 25_000L)
-                                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                                    mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
-                                } else {
-                                    mpm.createScreenCaptureIntent()
-                                }
-                                projectionLauncher.launch(intent)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isCapturing) palette.muted else palette.action,
-                            modifier = Modifier.fillMaxWidth()
+                        IndigoPrimaryButton(
+                            text = if (isCapturing) kfTr("otp.androidCapturing") else kfTr("otp.androidStartCapture"),
+                            enabled = !isCapturing,
+                            size = KfControlSize.MEDIUM
                         ) {
-                            Text(
-                                if (isCapturing) kfTr("otp.androidCapturing") else kfTr("otp.androidStartCapture"),
-                                color = Color.White,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                            )
+                            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                            if (mpm == null) {
+                                isError = true
+                                statusMsg = KeyfoldI18n.tr(context, "otp.androidErrNoAuth")
+                                return@IndigoPrimaryButton
+                            }
+                            controller.allowTransientSystemCapture(durationMs = 25_000L)
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
+                            } else {
+                                mpm.createScreenCaptureIntent()
+                            }
+                            projectionLauncher.launch(intent)
                         }
                     }
                 }
@@ -535,35 +529,33 @@ fun ScreenWindowQrCaptureDialog(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = KfShape.md,
                     color = palette.card,
-                    border = BorderStroke(0.85.dp, palette.line),
+                    border = BorderStroke(KfSize.hairline, palette.line),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        modifier = Modifier.padding(KfSpace.s12),
+                        verticalArrangement = Arrangement.spacedBy(KfSpace.s2)
                     ) {
                         Text(
                             kfTr("otp.androidPickPhotoTitle"),
-                            color = palette.ink,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                            style = KfType.callout.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
                         )
                         Text(
                             kfTr("otp.androidPickPhotoSub"),
-                            color = palette.sub,
-                            fontSize = 12.sp
+                            style = KfType.footnote,
+                            color = palette.sub
                         )
                     }
                 }
 
-                if (statusMsg != null) {
+                statusMsg?.let { msg ->
                     Text(
-                        statusMsg!!,
-                        color = if (isError) palette.danger else palette.brand,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium
+                        msg,
+                        style = KfType.footnote.copy(fontWeight = FontWeight.Medium),
+                        color = if (isError) palette.danger else palette.brand
                     )
                 }
             }

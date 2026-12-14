@@ -1,99 +1,9 @@
 import KeyfoldCore
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
 
-/// Keyfold iOS · 21 号靛蓝 Design Tokens (`docs/design/ios/tokens.css`).
-public enum Indigo21 {
-    public static let brandBase = Color(hex: "#3E5176")
-    public static let brandRim = Color(hex: "#7586A7")
-    public static let brandShadow = Color(hex: "#324260")
-    public static let brandMid = Color(hex: "#B2C2DF")
-    public static let brandPale = Color(hex: "#DBE1EC")
-
-    public static let brand = adaptive(light: "#3A4B6D", dark: "#BBCAE7")
-    public static let action = adaptive(light: "#3E5176", dark: "#60769D")
-    public static let press = adaptive(light: "#324260", dark: "#4F6181")
-    public static let card = adaptive(light: "#FFFFFD", dark: "#20252D")
-    public static let tint = adaptive(light: "#D9E0EC", dark: "#333944")
-    public static let wash = adaptive(light: "#E9ECF1", dark: "#1C222E")
-    public static let bloom = adaptive(light: "#C8D3E6", dark: "#252F41")
-    public static let wave = adaptive(light: "#65779A", dark: "#93A3C3")
-    public static let bg = adaptive(light: "#F4F5F8", dark: "#14171D")
-    public static let tray = adaptive(light: "#E9EAEE", dark: "#272D36")
-    public static let line = adaptive(light: "#E1E3E7", dark: "#363D48")
-    public static let ink = adaptive(light: "#222C3D", dark: "#E9ECF0")
-    public static let sub = adaptive(light: "#5B5F5F", dark: "#B1B8BE")
-    public static let muted = adaptive(light: "#636767", dark: "#A0A6AD")
-    public static let hint = adaptive(light: "#969C9D", dark: "#7E898E")
-
-    public static let ok = adaptive(light: "#087567", dark: "#60D6BE")
-    public static let okBg = adaptive(light: "#E0F5EF", dark: "#113B39")
-    public static let pending = adaptive(light: "#A45908", dark: "#FFC06A")
-    public static let pendingBg = adaptive(light: "#FFF0D9", dark: "#402F1E")
-    public static let danger = adaptive(light: "#C32B41", dark: "#FF8994")
-    public static let dangerBg = adaptive(light: "#FFEAED", dark: "#48232E")
-    public static let gold = adaptive(light: "#FFB21B", dark: "#FFBF44")
-
-    public static let gutter: CGFloat = 20
-    public static let cardRadius: CGFloat = 22
-
-    private static func adaptive(light: String, dark: String) -> Color {
-        #if canImport(UIKit)
-        Color(UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light)
-        })
-        #elseif canImport(AppKit)
-        Color(NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return NSColor(hex: isDark ? dark : light)
-        })
-        #else
-        Color(hex: light)
-        #endif
-    }
-}
-
-public extension Color {
-    init(hex: String) {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&int)
-        let r = Double((int >> 16) & 0xFF) / 255.0
-        let g = Double((int >> 8) & 0xFF) / 255.0
-        let b = Double(int & 0xFF) / 255.0
-        self.init(.sRGB, red: r, green: g, blue: b, opacity: 1.0)
-    }
-}
-
-#if canImport(UIKit)
-private extension UIColor {
-    convenience init(hex: String) {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&int)
-        let r = CGFloat((int >> 16) & 0xFF) / 255.0
-        let g = CGFloat((int >> 8) & 0xFF) / 255.0
-        let b = CGFloat(int & 0xFF) / 255.0
-        self.init(red: r, green: g, blue: b, alpha: 1.0)
-    }
-}
-#elseif canImport(AppKit)
-private extension NSColor {
-    convenience init(hex: String) {
-        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: cleaned).scanHexInt64(&int)
-        let r = CGFloat((int >> 16) & 0xFF) / 255.0
-        let g = CGFloat((int >> 8) & 0xFF) / 255.0
-        let b = CGFloat(int & 0xFF) / 255.0
-        self.init(srgbRed: r, green: g, blue: b, alpha: 1.0)
-    }
-}
-#endif
+// Keyfold Design System components and brand artwork.
+// Tokens (colours, type, spacing, radius, sizes, elevation, motion) live in the generated
+// `DesignTokens.swift`; the rules are in docs/design-system.md.
 
 // MARK: - Brand Artwork (`docs/design/ios/assets/fold.svg` & `mark.svg`)
 
@@ -344,13 +254,77 @@ public struct AmbientLockBackground: View {
     }
 }
 
-// MARK: - Core Indigo 21 Components (`screens.css`)
+// MARK: - Interaction
+
+/// Press feedback shared by tappable Keyfold surfaces (scale on touch, dim on desktop).
+public struct KFPressStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && KFDensity.current == .comfortable ? 0.98 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(KFMotion.quick, value: configuration.isPressed)
+    }
+}
+
+/// Button sizes (`controlLg / controlMd / controlSm`).
+public enum KFControlSize: Sendable {
+    case large, medium, small
+
+    var height: CGFloat {
+        switch self {
+        case .large: return KFSize.controlLg
+        case .medium: return KFSize.controlMd
+        case .small: return KFSize.controlSm
+        }
+    }
+
+    var font: Font {
+        switch self {
+        case .large, .medium: return .kf(.headline)
+        case .small: return .kf(.callout, weight: .semibold)
+        }
+    }
+
+    var iconSize: CGFloat { self == .small ? KFSize.iconSm : KFSize.iconMd }
+}
+
+private struct KFFilledButtonStyle: ButtonStyle {
+    let fill: Color
+    let pressedFill: Color
+    let foreground: Color
+    let stroke: Color?
+    let size: KFControlSize
+    let fullWidth: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous)
+        configuration.label
+            .font(size.font)
+            .foregroundStyle(foreground)
+            .lineLimit(1)
+            .padding(.horizontal, size == .small ? KFSpace.s12 : KFSpace.s16)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: size.height)
+            .background(configuration.isPressed ? pressedFill : fill, in: shape)
+            .overlay {
+                if let stroke {
+                    shape.strokeBorder(stroke, lineWidth: KFSize.hairline)
+                }
+            }
+            .contentShape(shape)
+            .scaleEffect(configuration.isPressed && KFDensity.current == .comfortable ? 0.98 : 1)
+            .animation(KFMotion.quick, value: configuration.isPressed)
+    }
+}
+
+// MARK: - Identity
 
 public struct IdentityAvatarView: View {
     public let glyph: IdentityGlyph
     public let size: CGFloat
 
-    public init(glyph: IdentityGlyph, size: CGFloat = 32) {
+    public init(glyph: IdentityGlyph, size: CGFloat = KFSize.avatarMd) {
         self.glyph = glyph
         self.size = size
     }
@@ -366,13 +340,14 @@ public struct IdentityAvatarView: View {
                     )
                 )
             Image(systemName: glyph.sfSymbol)
-                .font(.system(size: size * 0.48, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(.system(size: size * 0.46, weight: .semibold))
+                .foregroundStyle(Indigo21.onAction)
         }
         .frame(width: size, height: size)
     }
 }
 
+/// Identity switcher capsule used in the vault top bar and on the unlock screen.
 public struct IdentityCapsuleButton: View {
     public let profile: IdentityProfile
     public let action: () -> Void
@@ -384,27 +359,31 @@ public struct IdentityCapsuleButton: View {
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                IdentityAvatarView(glyph: profile.glyph, size: 32)
+            HStack(spacing: KFSpace.s8) {
+                IdentityAvatarView(glyph: profile.glyph, size: KFSize.avatarSm)
                 Text(profile.displayName)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.kf(.headline))
                     .foregroundStyle(Indigo21.ink)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Indigo21.sub)
+                    .font(.kf(.caption, weight: .bold))
+                    .foregroundStyle(Indigo21.muted)
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 14)
-            .frame(height: 44)
-            .background(Indigo21.card.opacity(0.92), in: Capsule())
-            .overlay(Capsule().stroke(Indigo21.line.opacity(0.65), lineWidth: 0.75))
-            .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
+            .padding(.leading, KFSpace.s6)
+            .padding(.trailing, KFSpace.s12)
+            .frame(height: KFSize.controlMd)
+            .background(Indigo21.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+            .kfShadow(.e1)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KFPressStyle())
     }
 }
 
+// MARK: - Buttons
+
+/// Circular icon button (`iconButton`). `filledBrand` = the one accent action of a top bar.
 public struct IndigoRoundButton: View {
     public let systemImage: String
     public let filledBrand: Bool
@@ -426,27 +405,27 @@ public struct IndigoRoundButton: View {
     public var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(filledBrand ? .white : (tint ?? Indigo21.ink))
-                .frame(width: 44, height: 44)
-                .background(
-                    filledBrand ? Indigo21.action : Indigo21.card.opacity(0.92),
-                    in: Circle()
-                )
-                .overlay(
-                    Circle().stroke(filledBrand ? Color.white.opacity(0.22) : Indigo21.line.opacity(0.65), lineWidth: 0.75)
-                )
-                .shadow(color: (filledBrand ? Indigo21.brandBase : Color.black).opacity(0.08), radius: 8, y: 3)
+                .font(.system(size: KFSize.iconMd, weight: .semibold))
+                .foregroundStyle(filledBrand ? Indigo21.onAction : (tint ?? Indigo21.ink))
+                .frame(width: KFSize.iconButton, height: KFSize.iconButton)
+                .background(filledBrand ? Indigo21.action : Indigo21.card, in: Circle())
+                .overlay(Circle().strokeBorder(filledBrand ? Color.clear : Indigo21.line, lineWidth: KFSize.hairline))
+                .kfShadow(.e1)
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KFPressStyle())
     }
 }
 
+/// Primary action: `action` fill, `headline` label, `md` radius. One per screen.
 public struct IndigoPrimaryButton: View {
     public let title: String
     public let systemImage: String?
     public let isLoading: Bool
     public let disabled: Bool
+    public let isDestructive: Bool
+    public let size: KFControlSize
+    public let fullWidth: Bool
     public let action: () -> Void
 
     public init(
@@ -454,45 +433,59 @@ public struct IndigoPrimaryButton: View {
         systemImage: String? = nil,
         isLoading: Bool = false,
         disabled: Bool = false,
+        isDestructive: Bool = false,
+        size: KFControlSize = .large,
+        fullWidth: Bool = true,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.systemImage = systemImage
         self.isLoading = isLoading
         self.disabled = disabled
+        self.isDestructive = isDestructive
+        self.size = size
+        self.fullWidth = fullWidth
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: KFLayout.inlineGap) {
                 if isLoading {
-                    ProgressView().tint(.white)
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Indigo21.onAction)
                 } else if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 19, weight: .medium))
+                        .font(.system(size: size.iconSize, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 17, weight: .semibold))
             }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 54)
-            .background(Indigo21.action, in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
-            .shadow(color: Indigo21.brandBase.opacity(0.18), radius: 10, y: 5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(
+            KFFilledButtonStyle(
+                fill: isDestructive ? Indigo21.danger : Indigo21.action,
+                pressedFill: isDestructive ? Indigo21.danger.opacity(0.85) : Indigo21.press,
+                foreground: Indigo21.onAction,
+                stroke: nil,
+                size: size,
+                fullWidth: fullWidth
+            )
+        )
         .disabled(disabled || isLoading)
-        .opacity((disabled || isLoading) ? 0.45 : 1.0)
+        .opacity((disabled || isLoading) ? 0.4 : 1.0)
     }
 }
 
+/// Secondary action: `tint` fill + `brand` label. `isCardStyle` = card fill + hairline for tinted backgrounds.
 public struct IndigoSecondaryButton: View {
     public let title: String
     public let systemImage: String?
     public let isDestructive: Bool
     public let isCardStyle: Bool
+    public let size: KFControlSize
+    public let fullWidth: Bool
+    public let disabled: Bool
     public let action: () -> Void
 
     public init(
@@ -500,73 +493,332 @@ public struct IndigoSecondaryButton: View {
         systemImage: String? = nil,
         isDestructive: Bool = false,
         isCardStyle: Bool = false,
+        size: KFControlSize = .large,
+        fullWidth: Bool = true,
+        disabled: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.systemImage = systemImage
         self.isDestructive = isDestructive
         self.isCardStyle = isCardStyle
+        self.size = size
+        self.fullWidth = fullWidth
+        self.disabled = disabled
         self.action = action
     }
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: KFLayout.inlineGap) {
                 if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: size.iconSize, weight: .semibold))
                 }
                 Text(title)
-                    .font(.system(size: 17, weight: .semibold))
             }
-            .foregroundStyle(isDestructive ? Indigo21.danger : Indigo21.brand)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 54)
-            .background(
-                isDestructive ? Indigo21.dangerBg : (isCardStyle ? Indigo21.card : Indigo21.tint),
-                in: RoundedRectangle(cornerRadius: isCardStyle ? 20 : 28, style: .continuous)
-            )
-            .shadow(color: isCardStyle ? Color.black.opacity(0.04) : .clear, radius: 8, y: 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(
+            KFFilledButtonStyle(
+                fill: isDestructive ? Indigo21.dangerBg : (isCardStyle ? Indigo21.card : Indigo21.tint),
+                pressedFill: isDestructive ? Indigo21.dangerBg.opacity(0.7) : (isCardStyle ? Indigo21.wash : Indigo21.bloom),
+                foreground: isDestructive ? Indigo21.danger : Indigo21.brand,
+                stroke: isCardStyle ? Indigo21.line : nil,
+                size: size,
+                fullWidth: fullWidth
+            )
+        )
+        .disabled(disabled)
+        .opacity(disabled ? 0.4 : 1.0)
     }
 }
 
+public enum KFTextButtonTone: Sendable {
+    case brand, neutral, danger
+
+    var color: Color {
+        switch self {
+        case .brand: return Indigo21.brand
+        case .neutral: return Indigo21.sub
+        case .danger: return Indigo21.danger
+        }
+    }
+}
+
+/// Tertiary / link button: no fill, semibold label, hit area ≥ `controlSm`.
+public struct KFTextButton: View {
+    public let title: String
+    public let systemImage: String?
+    public let tone: KFTextButtonTone
+    public let style: KFTextStyle
+    public let action: () -> Void
+
+    public init(
+        _ title: String,
+        systemImage: String? = nil,
+        tone: KFTextButtonTone = .brand,
+        style: KFTextStyle = .callout,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.tone = tone
+        self.style = style
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            HStack(spacing: KFSpace.s4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.kf(style, weight: .semibold))
+                }
+                Text(title)
+                    .font(.kf(style, weight: .semibold))
+            }
+            .foregroundStyle(tone.color)
+            .frame(minHeight: KFSize.controlSm)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KFPressStyle())
+    }
+}
+
+/// 32pt (28 on Mac) circular close button for sheet headers.
+public struct KFCloseButton: View {
+    public let action: () -> Void
+
+    public init(action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: KFSize.iconSm * 0.85, weight: .bold))
+                .foregroundStyle(Indigo21.sub)
+                .frame(width: KFSize.controlSm, height: KFSize.controlSm)
+                .background(Indigo21.tray, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(KFPressStyle())
+        .accessibilityLabel("关闭")
+    }
+}
+
+// MARK: - Headers
+
+/// Section header: `section` title + optional count + trailing text action.
+public struct KFSectionHeader: View {
+    public let title: String
+    public let count: Int?
+    public let actionTitle: String?
+    public let actionSystemImage: String?
+    public let action: (() -> Void)?
+
+    public init(
+        _ title: String,
+        count: Int? = nil,
+        actionTitle: String? = nil,
+        actionSystemImage: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.count = count
+        self.actionTitle = actionTitle
+        self.actionSystemImage = actionSystemImage
+        self.action = action
+    }
+
+    public var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: KFSpace.s8) {
+            Text(title)
+                .kfText(.section)
+                .foregroundStyle(Indigo21.ink)
+            if let count {
+                Text("\(count)")
+                    .font(.kf(.callout, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Indigo21.muted)
+            }
+            Spacer(minLength: KFSpace.s8)
+            if let action, actionTitle != nil || actionSystemImage != nil {
+                Button(action: action) {
+                    HStack(spacing: KFSpace.s4) {
+                        if let actionSystemImage {
+                            Image(systemName: actionSystemImage)
+                                .font(.kf(.footnote, weight: .semibold))
+                        }
+                        if let actionTitle {
+                            Text(actionTitle)
+                                .font(.kf(.callout, weight: .semibold))
+                        }
+                    }
+                    .foregroundStyle(Indigo21.brand)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(KFPressStyle())
+            }
+        }
+    }
+}
+
+/// Sheet / dialog header: `section` title, optional `callout` subtitle, close button.
+public struct KFSheetHeader: View {
+    public let title: String
+    public let subtitle: String?
+    public let onClose: (() -> Void)?
+
+    public init(_ title: String, subtitle: String? = nil, onClose: (() -> Void)? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+        self.onClose = onClose
+    }
+
+    public var body: some View {
+        HStack(alignment: .top, spacing: KFSpace.s12) {
+            VStack(alignment: .leading, spacing: KFSpace.s4) {
+                Text(title)
+                    .kfText(.section)
+                    .foregroundStyle(Indigo21.ink)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .kfText(.callout)
+                        .foregroundStyle(Indigo21.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+            if let onClose {
+                KFCloseButton(action: onClose)
+            }
+        }
+    }
+}
+
+// MARK: - Surfaces
+
+/// Card / grouped list: `card` fill, `lg` radius, hairline border, e1.
 public struct GroupedCard<Content: View>: View {
+    private let padding: CGFloat
     private let content: Content
 
-    public init(@ViewBuilder content: () -> Content) {
+    public init(padding: CGFloat = 0, @ViewBuilder content: () -> Content) {
+        self.padding = padding
         self.content = content()
     }
 
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
         VStack(spacing: 0) {
             content
         }
-        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous))
-        .shadow(color: Color.black.opacity(0.04), radius: 10, y: 2)
+        .padding(padding)
+        .background(Indigo21.card, in: shape)
+        .overlay(shape.strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+        .clipShape(shape)
+        .kfShadow(.e1)
     }
 }
 
+/// Hairline divider inset to the text column of a list row.
 public struct InsetDivider: View {
     public let leading: CGFloat
 
-    public init(leading: CGFloat = 18) {
+    public init(leading: CGFloat = KFLayout.rowPaddingH) {
         self.leading = leading
+    }
+
+    /// Inset that lines up with the title of a row whose leading icon / logo is `size` wide.
+    public init(leadingIcon size: CGFloat, gap: CGFloat = KFSpace.s12) {
+        self.leading = KFLayout.rowPaddingH + size + gap
     }
 
     public var body: some View {
         Rectangle()
-            .fill(Indigo21.line.opacity(0.85))
-            .frame(height: 0.65)
+            .fill(Indigo21.line)
+            .frame(height: KFSize.hairline)
             .padding(.leading, leading)
     }
 }
 
-public enum CalloutTone {
+/// Standard list row: optional leading view, `headline` title, `callout` subtitle, trailing view, chevron.
+public struct KFRow<Leading: View, Trailing: View>: View {
+    public let title: String
+    public let subtitle: String?
+    public let showsChevron: Bool
+    private let leading: Leading
+    private let trailing: Trailing
+
+    public init(
+        _ title: String,
+        subtitle: String? = nil,
+        showsChevron: Bool = false,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.showsChevron = showsChevron
+        self.leading = leading()
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        HStack(spacing: KFSpace.s12) {
+            leading
+            VStack(alignment: .leading, spacing: KFSpace.s2) {
+                Text(title)
+                    .font(.kf(.headline))
+                    .foregroundStyle(Indigo21.ink)
+                    .lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.kf(KFDensity.current == .compact ? .footnote : .callout))
+                        .foregroundStyle(Indigo21.sub)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: KFSpace.s8)
+            trailing
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.kf(.footnote, weight: .semibold))
+                    .foregroundStyle(Indigo21.hint)
+            }
+        }
+        .padding(.horizontal, KFLayout.rowPaddingH)
+        .padding(.vertical, KFLayout.rowPaddingV)
+        .frame(minHeight: KFSize.listRowMin)
+        .contentShape(Rectangle())
+    }
+}
+
+public extension KFRow where Leading == EmptyView, Trailing == EmptyView {
+    init(_ title: String, subtitle: String? = nil, showsChevron: Bool = false) {
+        self.init(title, subtitle: subtitle, showsChevron: showsChevron, leading: { EmptyView() }, trailing: { EmptyView() })
+    }
+}
+
+public extension KFRow where Trailing == EmptyView {
+    init(_ title: String, subtitle: String? = nil, showsChevron: Bool = false, @ViewBuilder leading: () -> Leading) {
+        self.init(title, subtitle: subtitle, showsChevron: showsChevron, leading: leading, trailing: { EmptyView() })
+    }
+}
+
+public extension KFRow where Leading == EmptyView {
+    init(_ title: String, subtitle: String? = nil, showsChevron: Bool = false, @ViewBuilder trailing: () -> Trailing) {
+        self.init(title, subtitle: subtitle, showsChevron: showsChevron, leading: { EmptyView() }, trailing: trailing)
+    }
+}
+
+// MARK: - Callouts, pills, chips
+
+public enum CalloutTone: Sendable {
     case brand, ok, pending, danger, neutral
 
-    var foreground: Color {
+    public var foreground: Color {
         switch self {
         case .brand: return Indigo21.brand
         case .ok: return Indigo21.ok
@@ -576,7 +828,7 @@ public enum CalloutTone {
         }
     }
 
-    var background: Color {
+    public var background: Color {
         switch self {
         case .brand: return Indigo21.tint
         case .ok: return Indigo21.okBg
@@ -587,6 +839,7 @@ public enum CalloutTone {
     }
 }
 
+/// Inline notice: tone background, `md` radius, `body` semibold title + `callout` message.
 public struct DesignCallout: View {
     public let icon: String
     public let title: String
@@ -601,30 +854,327 @@ public struct DesignCallout: View {
     }
 
     public var body: some View {
-        HStack(alignment: .top, spacing: 11) {
+        HStack(alignment: .top, spacing: KFSpace.s12) {
             Image(systemName: icon)
-                .font(.system(size: 19, weight: .semibold))
+                .font(.system(size: KFSize.iconMd, weight: .semibold))
                 .foregroundStyle(tone.foreground)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 4) {
+                .frame(width: KFSize.iconLg)
+            VStack(alignment: .leading, spacing: KFSpace.s4) {
                 Text(title)
-                    .font(.system(size: 16, weight: .semibold))
+                    .kfText(.body, weight: .semibold)
                     .foregroundStyle(tone.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let message, !message.isEmpty {
                     Text(message)
-                        .font(.system(size: 14))
+                        .kfText(.callout)
                         .foregroundStyle(Indigo21.sub)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
-        .background(tone.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(kfDensity(16, 12))
+        .background(tone.background, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
     }
 }
 
-/// Dynamic OTP card matching `vault-light.png` / `edit-account-light.png` / `fields-light.png`.
+/// Status pill: `caption` semibold on a tone background.
+public struct KFPill: View {
+    public let text: String
+    public let tone: CalloutTone
+    public let systemImage: String?
+
+    public init(_ text: String, tone: CalloutTone = .brand, systemImage: String? = nil) {
+        self.text = text
+        self.tone = tone
+        self.systemImage = systemImage
+    }
+
+    public var body: some View {
+        HStack(spacing: KFSpace.s4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.kf(.caption, weight: .bold))
+            }
+            Text(text)
+                .font(.kf(.caption, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(tone.foreground)
+        .padding(.horizontal, kfDensity(10, 8))
+        .padding(.vertical, kfDensity(4, 3))
+        .background(tone.background, in: Capsule())
+    }
+}
+
+/// Numeric badge (`micro`) — e.g. account count on a favourite tile.
+public struct KFCountBadge: View {
+    public let count: Int
+
+    public init(_ count: Int) {
+        self.count = count
+    }
+
+    public var body: some View {
+        Text("\(count)")
+            .font(.kf(.micro))
+            .monospacedDigit()
+            .foregroundStyle(Indigo21.onAction)
+            .padding(.horizontal, KFSpace.s4)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(Indigo21.action, in: Capsule())
+            .overlay(Capsule().strokeBorder(Indigo21.card, lineWidth: 2))
+    }
+}
+
+/// Filter chip (`controlSm`): card + hairline when idle, `action` fill when active.
+public struct KFChip: View {
+    public let title: String
+    public let systemImage: String?
+    public let isActive: Bool
+    public let action: () -> Void
+
+    public init(_ title: String, systemImage: String? = nil, isActive: Bool, action: @escaping () -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.isActive = isActive
+        self.action = action
+    }
+
+    public var body: some View {
+        let role: KFTextStyle = KFDensity.current == .compact ? .footnote : .callout
+        Button(action: action) {
+            HStack(spacing: KFSpace.s6) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.kf(role, weight: .semibold))
+                }
+                Text(title)
+                    .font(.kf(role, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isActive ? Indigo21.onAction : Indigo21.brand)
+            .padding(.horizontal, KFSpace.s12)
+            .frame(height: KFSize.controlSm)
+            .background(isActive ? Indigo21.action : Indigo21.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(isActive ? Color.clear : Indigo21.line, lineWidth: KFSize.hairline))
+            .contentShape(Capsule())
+            .animation(KFMotion.quick, value: isActive)
+        }
+        .buttonStyle(KFPressStyle())
+    }
+}
+
+// MARK: - Inputs
+
+/// Field label above a control: `footnote` semibold, `muted`.
+public struct KFFieldLabel: View {
+    public let text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+
+    public var body: some View {
+        Text(text)
+            .font(.kf(.footnote, weight: .semibold))
+            .foregroundStyle(Indigo21.muted)
+    }
+}
+
+public extension View {
+    /// Text-input chrome: card fill, `lineStrong` border (action when focused, danger on error), `md` radius.
+    func kfInputChrome(focused: Bool = false, error: Bool = false, size: KFControlSize = .medium) -> some View {
+        let shape = RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous)
+        let stroke = error ? Indigo21.danger : (focused ? Indigo21.action : Indigo21.lineStrong)
+        return self
+            .font(.kf(.body))
+            .foregroundStyle(Indigo21.ink)
+            .padding(.horizontal, kfDensity(14, 12))
+            .frame(minHeight: size.height)
+            .background(Indigo21.card, in: shape)
+            .overlay(shape.strokeBorder(stroke, lineWidth: focused || error ? 1.5 : 1))
+    }
+}
+
+/// Search field: `tray` fill, magnifier, clear button.
+public struct KFSearchField: View {
+    public let placeholder: String
+    @Binding public var text: String
+
+    public init(_ placeholder: String, text: Binding<String>) {
+        self.placeholder = placeholder
+        self._text = text
+    }
+
+    public var body: some View {
+        HStack(spacing: KFSpace.s8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: KFSize.iconMd * 0.85, weight: .medium))
+                .foregroundStyle(Indigo21.sub)
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(.kf(.body))
+                .foregroundStyle(Indigo21.ink)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: KFSize.iconMd * 0.85))
+                        .foregroundStyle(Indigo21.hint)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除")
+            }
+        }
+        .padding(.horizontal, KFSpace.s12)
+        .frame(height: KFSize.controlMd)
+        .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
+    }
+}
+
+// MARK: - Empty state & code
+
+public struct KFEmptyState: View {
+    public let systemImage: String
+    public let title: String
+    public let message: String?
+    public let actionTitle: String?
+    public let action: (() -> Void)?
+
+    public init(
+        systemImage: String,
+        title: String,
+        message: String? = nil,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.systemImage = systemImage
+        self.title = title
+        self.message = message
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    public var body: some View {
+        VStack(spacing: KFSpace.s8) {
+            Image(systemName: systemImage)
+                .font(.system(size: kfDensity(40, 32), weight: .light))
+                .foregroundStyle(Indigo21.brand)
+                .padding(.bottom, KFSpace.s8)
+            Text(title)
+                .kfText(.section)
+                .foregroundStyle(Indigo21.ink)
+                .multilineTextAlignment(.center)
+            if let message, !message.isEmpty {
+                Text(message)
+                    .kfText(.callout)
+                    .foregroundStyle(Indigo21.sub)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+            }
+            if let actionTitle, let action {
+                KFTextButton(actionTitle, systemImage: "plus", style: .body, action: action)
+                    .padding(.top, KFSpace.s4)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, KFSpace.s48)
+    }
+}
+
+/// Monospaced block for commands, public keys and IDs.
+public struct KFCodeBlock: View {
+    public let text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+
+    public var body: some View {
+        Text(text)
+            .kfText(.code)
+            .foregroundStyle(Indigo21.codeInk)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, KFSpace.s16)
+            .padding(.vertical, KFSpace.s12)
+            .background(Indigo21.codeBg, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
+    }
+}
+
+// MARK: - Icon tiles & selection
+
+/// Leading icon tile for option / settings rows: tone-tinted square (logo radius) or circle, `iconMd`-proportioned glyph.
+public struct KFSymbolTile: View {
+    public let systemImage: String
+    public let size: CGFloat
+    public let tone: CalloutTone
+    public let circular: Bool
+    public let background: Color?
+
+    public init(
+        systemImage: String,
+        size: CGFloat = KFSize.logoSm,
+        tone: CalloutTone = .brand,
+        circular: Bool = false,
+        background: Color? = nil
+    ) {
+        self.systemImage = systemImage
+        self.size = size
+        self.tone = tone
+        self.circular = circular
+        self.background = background
+    }
+
+    public var body: some View {
+        let fill = background ?? tone.background
+        Image(systemName: systemImage)
+            .font(.system(size: min(KFSize.iconMd, size * 0.5), weight: .semibold))
+            .foregroundStyle(tone.foreground)
+            .frame(width: size, height: size)
+            .background {
+                if circular {
+                    Circle().fill(fill)
+                } else {
+                    RoundedRectangle(cornerRadius: KFRadius.logo(size), style: .continuous).fill(fill)
+                }
+            }
+    }
+}
+
+/// Radio-style selection indicator: filled brand check when selected, hint ring otherwise (`iconLg` box).
+public struct KFSelectionMark: View {
+    public let isSelected: Bool
+
+    public init(isSelected: Bool) {
+        self.isSelected = isSelected
+    }
+
+    public var body: some View {
+        Group {
+            if isSelected {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: KFSize.iconLg))
+                    .foregroundStyle(Indigo21.brand)
+            } else {
+                Circle()
+                    .strokeBorder(Indigo21.hint, lineWidth: 1.5)
+                    .frame(width: KFSize.iconLg - KFSpace.s4, height: KFSize.iconLg - KFSpace.s4)
+            }
+        }
+        .frame(width: KFSize.iconLg, height: KFSize.iconLg)
+    }
+}
+
+// MARK: - OTP
+
+/// One-time code card: `wash` surface, `otp` digits, countdown ring; whole card copies the code.
 public struct OTPHeroCard: View {
     public let caption: String
     public let codeFormatted: String
@@ -647,68 +1197,69 @@ public struct OTPHeroCard: View {
         self.onCopy = onCopy
     }
 
+    private var urgent: Bool { remainingSeconds <= 5 }
+
     public var body: some View {
+        let accent = urgent ? Indigo21.danger : Indigo21.brand
+        let ring = kfDensity(40, 32)
         Button(action: onCopy) {
-            ZStack {
-                LinearGradient(
-                    colors: [Indigo21.tint.opacity(0.9), Indigo21.wash],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                EtchedWavesView(opacity: 0.065)
-
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(caption)
-                            .font(.system(size: 14))
-                            .foregroundStyle(Indigo21.sub)
-                        Text(codeFormatted)
-                            .font(.system(size: embedded ? 28 : 31, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .tracking(1.2)
-                            .foregroundStyle(Indigo21.brand)
-                    }
-                    Spacer()
-
-                    ZStack {
-                        Circle()
-                            .stroke(Indigo21.brand.opacity(0.18), lineWidth: 3.2)
-                        Circle()
-                            .trim(from: 0, to: CGFloat(remainingSeconds) / 30.0)
-                            .stroke(Indigo21.brand, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        Text("\(remainingSeconds)")
-                            .font(.system(size: 13, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(Indigo21.brand)
-                    }
-                    .frame(width: 39, height: 39)
-
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Indigo21.brand)
+            HStack(spacing: KFSpace.s16) {
+                VStack(alignment: .leading, spacing: KFSpace.s2) {
+                    Text(caption)
+                        .font(.kf(.footnote))
+                        .foregroundStyle(Indigo21.muted)
+                    Text(codeFormatted)
+                        .kfText(.otp)
+                        .foregroundStyle(accent)
+                        .contentTransition(.numericText())
                 }
-                .padding(.horizontal, 19)
-                .padding(.vertical, embedded ? 13 : 16)
+                Spacer(minLength: KFSpace.s8)
+
+                ZStack {
+                    Circle()
+                        .stroke(accent.opacity(0.16), lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(remainingSeconds) / 30.0)
+                        .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(KFMotion.standard, value: remainingSeconds)
+                    Text("\(remainingSeconds)")
+                        .font(.kf(.micro))
+                        .monospacedDigit()
+                        .foregroundStyle(accent)
+                }
+                .frame(width: ring, height: ring)
+
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: KFSize.iconMd, weight: .medium))
+                    .foregroundStyle(Indigo21.brand)
             }
-            .frame(minHeight: embedded ? 88 : 96)
-            .clipShape(RoundedRectangle(cornerRadius: embedded ? 0 : Indigo21.cardRadius, style: .continuous))
+            .padding(.horizontal, KFLayout.cardPadding)
+            .padding(.vertical, embedded ? KFSpace.s12 : KFSpace.s16)
+            .background {
+                ZStack {
+                    Indigo21.wash
+                    EtchedWavesView(opacity: 0.05)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: embedded ? 0 : KFRadius.lg, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KFPressStyle())
+        .accessibilityLabel("\(caption) \(codeFormatted)，剩余 \(remainingSeconds) 秒，轻点复制")
     }
 }
 
-/// Crisp rounded-square badge for all 8 custom `ExtraFieldType`s, using a shield-with-`?`
-/// composite for `.question` matching `docs/design/ios/fields.js`.
+/// Rounded-square badge for the 8 custom `ExtraFieldType`s (shield + `?` for `.question`).
 public struct ExtraFieldIconBadge: View {
     public let type: ExtraFieldType
     public let size: CGFloat
     public let cornerRadius: CGFloat
 
-    public init(type: ExtraFieldType, size: CGFloat = 35, cornerRadius: CGFloat = 11) {
+    public init(type: ExtraFieldType, size: CGFloat = KFSize.logoSm, cornerRadius: CGFloat? = nil) {
         self.type = type
         self.size = size
-        self.cornerRadius = cornerRadius
+        self.cornerRadius = cornerRadius ?? KFRadius.logo(size)
     }
 
     public var body: some View {
@@ -728,11 +1279,11 @@ public struct ExtraFieldIconBadge: View {
         }
         .foregroundStyle(Indigo21.brand)
         .frame(width: size, height: size)
-        .background(Indigo21.tint.opacity(0.78), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 
-/// Indigo 21 dark-gradient Emergency Kit card matching `flows.js` (`key-card`).
+/// Offline Emergency Kit card (brand gradient, `secret` groups in a 4-column grid).
 public struct EmergencyKeyCardView: View {
     public let profileName: String
     public let groups: [String]
@@ -753,54 +1304,132 @@ public struct EmergencyKeyCardView: View {
             )
             EtchedWavesView(opacity: 0.14)
 
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 7) {
-                    KeyfoldCompactMark(size: 26, monochromeWhite: true)
+            VStack(alignment: .leading, spacing: KFSpace.s12) {
+                HStack(spacing: KFSpace.s8) {
+                    KeyfoldCompactMark(size: KFSize.iconLg, monochromeWhite: true)
                     Text("Keyfold")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.kf(.headline))
                         .foregroundStyle(.white)
                     Spacer()
                     Text("离线应急卡")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .font(.kf(.footnote, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.9))
                 }
 
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Text(profileName)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.kf(.body, weight: .semibold))
                         .foregroundStyle(.white)
                     Spacer()
                     Text("256-bit Secret Key")
-                        .font(.system(size: 12))
+                        .font(.kf(.caption))
                         .foregroundStyle(.white.opacity(0.78))
                 }
 
                 LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4),
-                    spacing: 9
+                    columns: Array(repeating: GridItem(.flexible(), spacing: KFSpace.s8), count: 4),
+                    spacing: KFSpace.s8
                 ) {
                     ForEach(Array(groups.enumerated()), id: \.offset) { idx, grp in
                         let isSample = highlightThirdGroup && idx == 2
                         Text(grp)
-                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                            .tracking(0.8)
+                            .kfText(.secret)
                             .foregroundStyle(isSample ? Indigo21.brandShadow : .white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 3)
-                            .background(isSample ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                            .padding(.vertical, KFSpace.s6)
+                            .background(
+                                isSample ? Color.white : Color.white.opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: KFRadius.xs, style: .continuous)
+                            )
                     }
                 }
 
                 Text("共 \(groups.count) 组 · 含 24 位 SHA-256 校验码")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .font(.kf(.footnote))
+                    .foregroundStyle(.white.opacity(0.8))
             }
-            .padding(20)
+            .padding(KFSpace.s20)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: Indigo21.brandBase.opacity(0.2), radius: 14, y: 8)
+        .clipShape(RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous))
+        .kfShadow(.e2, tint: Indigo21.brandBase)
     }
 }
+
+// MARK: - Sync status & toast
+
+/// Compact honest sync status link placed beside a large title.
+public struct InlineSyncStatusLink: View {
+    public let state: HonestSyncState
+    public let action: () -> Void
+
+    public init(state: HonestSyncState, action: @escaping () -> Void) {
+        self.state = state
+        self.action = action
+    }
+
+    private var info: (icon: String, text: String, color: Color) {
+        switch state {
+        case .hubUnverified:
+            return ("cloud", "群晖已同步 · 未独立核验", Indigo21.pending)
+        case .p2pVerified:
+            return ("checkmark.shield", "已与 Mac 直连核验", Indigo21.ok)
+        case .localOnly:
+            return ("iphone", "仅保存在本机", Indigo21.sub)
+        case .queued:
+            return ("arrow.triangle.2.circlepath", "本机有更改待同步", Indigo21.pending)
+        case .hubOffline:
+            return ("cloud", "群晖离线 · 已保存到本机", Indigo21.pending)
+        case .historyGapPaused:
+            return ("exclamationmark.triangle", "历史记录不完整 · 同步已暂停", Indigo21.danger)
+        case .concurrentConflict:
+            return ("exclamationmark.triangle", "存在冲突 · 两个版本均已保留", Indigo21.danger)
+        }
+    }
+
+    public var body: some View {
+        let meta = info
+        Button(action: action) {
+            HStack(spacing: KFSpace.s4) {
+                Image(systemName: meta.icon)
+                    .font(.kf(.footnote, weight: .semibold))
+                Text(meta.text)
+                    .font(.kf(.footnote, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.kf(.micro))
+            }
+            .foregroundStyle(meta.color)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KFPressStyle())
+    }
+}
+
+/// Floating toast: `inverse` capsule, e2.
+public struct DesignToastBanner: View {
+    public let text: String
+
+    public init(_ text: String) {
+        self.text = text
+    }
+
+    public var body: some View {
+        Text(text)
+            .font(.kf(KFDensity.current == .compact ? .footnote : .callout, weight: .medium))
+            .foregroundStyle(Indigo21.onInverse)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, kfDensity(18, 16))
+            .padding(.vertical, kfDensity(12, 8))
+            .background(Indigo21.inverse, in: Capsule())
+            .kfShadow(.e2)
+            .padding(.horizontal, KFLayout.gutter)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+// MARK: - Sync artwork
 
 /// Tilted mini-device sync artwork (`flows.js` `syncArt`).
 public struct SyncDeviceArtView: View {
@@ -904,69 +1533,3 @@ public struct SyncDeviceArtView: View {
     }
 }
 
-/// Compact inline sync status button placed on the right of the `保险库` large title (`vault-light.png`).
-public struct InlineSyncStatusLink: View {
-    public let state: HonestSyncState
-    public let action: () -> Void
-
-    public init(state: HonestSyncState, action: @escaping () -> Void) {
-        self.state = state
-        self.action = action
-    }
-
-    private var info: (icon: String, text: String, color: Color) {
-        switch state {
-        case .hubUnverified:
-            return ("cloud", "群晖已同步 · 未独立核验", Indigo21.pending)
-        case .p2pVerified:
-            return ("checkmark.shield", "已与 Mac 直连核验", Indigo21.ok)
-        case .localOnly:
-            return ("iphone", "仅保存在本机", Indigo21.sub)
-        case .queued:
-            return ("arrow.triangle.2.circlepath", "本机有更改待同步", Indigo21.pending)
-        case .hubOffline:
-            return ("cloud", "群晖离线 · 已保存到本机", Indigo21.pending)
-        case .historyGapPaused:
-            return ("exclamationmark.triangle", "历史记录不完整 · 同步已暂停", Indigo21.danger)
-        case .concurrentConflict:
-            return ("exclamationmark.triangle", "存在冲突 · 两个版本均已保留", Indigo21.danger)
-        }
-    }
-
-    public var body: some View {
-        let meta = info
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: meta.icon)
-                    .font(.system(size: 13, weight: .medium))
-                Text(meta.text)
-                    .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-            }
-            .foregroundStyle(meta.color)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Floating pill toast matching `.toast` in `screens.css`.
-public struct DesignToastBanner: View {
-    public let text: String
-
-    public init(_ text: String) {
-        self.text = text
-    }
-
-    public var body: some View {
-        Text(text)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(Color(hex: "#141D33").opacity(0.94), in: Capsule())
-            .shadow(color: Color.black.opacity(0.18), radius: 14, y: 6)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-}

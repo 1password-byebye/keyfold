@@ -66,7 +66,7 @@ window.KeyfoldI18n = (() => {
     });
     root.querySelectorAll('select.kf-lang-select').forEach((sel) => {
       sel.innerHTML = [
-        ['system', `🌐 ${t('lang.system')}`],
+        ['system', t('lang.system')],
         ['zh-Hans', '简体中文'],
         ['zh-Hant', '繁體中文'],
         ['en', 'English'],

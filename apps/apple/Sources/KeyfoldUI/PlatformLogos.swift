@@ -9,7 +9,7 @@ public struct PlatformLogoView: View {
     public let size: CGFloat
     public let itemKind: VaultItemKind
 
-    public init(domain: String, title: String, size: CGFloat = 44, itemKind: VaultItemKind = .login) {
+    public init(domain: String, title: String, size: CGFloat = KFSize.logoMd, itemKind: VaultItemKind = .login) {
         self.domain = domain.lowercased()
         self.title = title
         self.size = size
@@ -43,23 +43,24 @@ public struct PlatformLogoView: View {
     }
 
     private var cornerRadius: CGFloat {
-        size * 0.295
+        KFRadius.logo(size)
     }
 
     public var body: some View {
         ZStack {
+            // Third-party brand marks sit on a white tile (artwork exception) so their own colours stay accurate.
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(isBrandCard ? Color.white : Indigo21.tint)
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(Color(hex: "#505879").opacity(isBrandCard ? 0.1 : 0.0), lineWidth: 0.75)
+                        .strokeBorder(isBrandCard ? Indigo21.line : .clear, lineWidth: KFSize.hairline)
                 )
 
             glyphView
                 .frame(width: size * 0.68, height: size * 0.68)
         }
         .frame(width: size, height: size)
-        .shadow(color: Color(hex: "#183061").opacity(size >= 60 ? 0.08 : 0.03), radius: size >= 60 ? 12 : 3, y: size >= 60 ? 4 : 1)
+        .modifier(LogoElevation(isLarge: size >= KFSize.logoLg))
     }
 
     private var isBrandCard: Bool {
@@ -223,6 +224,19 @@ public struct PlatformLogoView: View {
             Image(systemName: "doc.text.fill")
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .foregroundStyle(Indigo21.brand)
+        }
+    }
+}
+
+/// Large emblems (detail headers) float on e1; list-size logos rely on their tile / hairline only.
+private struct LogoElevation: ViewModifier {
+    let isLarge: Bool
+
+    func body(content: Content) -> some View {
+        if isLarge {
+            content.kfShadow(.e1, tint: Indigo21.brandShadow)
+        } else {
+            content
         }
     }
 }

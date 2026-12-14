@@ -127,88 +127,65 @@ public struct AddLoginItemView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         // Top sticky header (`cancel` / title / `保存`)
-                        HStack {
+                        HStack(spacing: KFLayout.inlineGap) {
                             IndigoRoundButton(systemImage: "xmark") { dismiss() }
                             Spacer()
                             Text(navTitle)
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(.kf(.headline))
                                 .foregroundStyle(Indigo21.ink)
+                                .lineLimit(1)
                             Spacer()
-                            Button(kfTr("app.save")) {
+                            KFTextButton(kfTr("app.save"), style: .body) {
                                 commitSave()
                             }
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Indigo21.brand)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .buttonStyle(.plain)
+                            .frame(minWidth: KFSize.iconButton, minHeight: KFSize.iconButton)
                         }
-                        .padding(.top, 8)
-                        .padding(.bottom, 8)
+                        .padding(.top, KFSpace.s8)
+                        .padding(.bottom, KFSpace.s8)
 
                         // Target Identity pill
                         if let profile = vault.activeProfile {
-                            HStack(spacing: 7) {
-                                IdentityAvatarView(glyph: profile.glyph, size: 24)
+                            HStack(spacing: KFSpace.s8) {
+                                IdentityAvatarView(glyph: profile.glyph, size: KFSize.avatarSm)
                                 Text(profile.displayName)
-                                    .font(.system(size: 14))
+                                    .font(.kf(.callout))
                                     .foregroundStyle(Indigo21.sub)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, 14)
+                            .padding(.bottom, KFSpace.s16)
                         }
 
                         // 5-Kind Selector for new entries (网站登录 / API·AK / 服务器 / 数据库 / 安全笔记)
                         if !isBoundPlatform {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
+                                HStack(spacing: KFSpace.s8) {
                                     ForEach(VaultItemKind.allCases, id: \.self) { kind in
-                                        let active = itemKind == kind
-                                        Button {
+                                        KFChip(kind.shortTitle, systemImage: kind.sfSymbol, isActive: itemKind == kind) {
                                             itemKind = kind
                                             if kind == .secureNote && devMeta.noteFormat.isEmpty {
                                                 devMeta.noteFormat = "text"
                                             }
-                                        } label: {
-                                            HStack(spacing: 5) {
-                                                Image(systemName: kind.sfSymbol).font(.system(size: 12, weight: .semibold))
-                                                Text(kind.shortTitle).font(.system(size: 13.5, weight: .semibold))
-                                            }
-                                            .foregroundStyle(active ? .white : Indigo21.brand)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 8)
-                                            .background(active ? Indigo21.action : Indigo21.card, in: Capsule())
-                                            .overlay(Capsule().stroke(Indigo21.line, lineWidth: active ? 0 : 0.8))
                                         }
-                                        .buttonStyle(.plain)
                                     }
                                 }
+                                .padding(.vertical, KFSpace.s2)
                             }
-                            .padding(.bottom, 14)
+                            .padding(.bottom, KFLayout.stackGap)
                         }
 
                         // Platform / Entry Identity Card (bound vs new, kind-aware)
                         GroupedCard {
                             if isBoundPlatform {
-                                HStack(spacing: 13) {
-                                    PlatformLogoView(domain: domain, title: title, size: 44, itemKind: itemKind)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(title)
-                                            .font(.system(size: 17, weight: .semibold))
-                                            .foregroundStyle(Indigo21.ink)
-                                        Text(itemKind == .login ? domain : itemKind.title)
-                                            .font(.system(size: 14))
-                                            .foregroundStyle(Indigo21.sub)
-                                    }
-                                    Spacer()
+                                KFRow(title, subtitle: itemKind == .login ? domain : itemKind.title) {
+                                    PlatformLogoView(domain: domain, title: title, size: KFSize.logoMd, itemKind: itemKind)
+                                } trailing: {
                                     Image(systemName: "lock")
-                                        .font(.system(size: 16))
+                                        .font(.system(size: KFSize.iconSm, weight: .medium))
                                         .foregroundStyle(Indigo21.sub)
                                 }
-                                .padding(.horizontal, 17)
-                                .padding(.vertical, 14)
                             } else {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(itemKind == .login ? "平台名称" : "条目名称").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                                    KFFieldLabel(itemKind == .login ? "平台名称" : "条目名称")
                                     TextField(
                                         itemKind == .apiCredential ? "如：阿里云生产 OSS / OpenAI Key" :
                                         itemKind == .server ? "如：香港生产机 prod-01" :
@@ -216,19 +193,19 @@ public struct AddLoginItemView: View {
                                         itemKind == .secureNote ? "如：生产 .env / 证书配置" : "网站或应用名称",
                                         text: $title
                                     )
-                                        .font(.system(size: 17))
+                                        .font(.kf(.body))
                                         .foregroundStyle(Indigo21.ink)
                                 }
-                                .padding(.horizontal, 17).padding(.vertical, 12)
+                                .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
 
                                 if itemKind == .login {
                                     InsetDivider()
 
                                     HStack {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text("精确域名").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                        VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                                            KFFieldLabel("精确域名")
                                             TextField("example.com", text: $domain)
-                                                .font(.system(size: 16, design: .monospaced))
+                                                .font(.kf(.code))
                                                 .foregroundStyle(Indigo21.ink)
                                                 #if os(iOS)
                                                 .textInputAutocapitalization(.never)
@@ -237,10 +214,10 @@ public struct AddLoginItemView: View {
                                                 #endif
                                         }
                                         Image(systemName: "globe")
-                                            .font(.system(size: 18))
+                                            .font(.system(size: KFSize.iconMd))
                                             .foregroundStyle(Indigo21.sub)
                                     }
-                                    .padding(.horizontal, 17).padding(.vertical, 12)
+                                    .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
                                 }
                             }
                         }
@@ -248,34 +225,32 @@ public struct AddLoginItemView: View {
                         if itemKind == .login {
                             let hint = joinHintText
                             Text(hint.text)
-                                .font(.system(size: 14))
+                                .kfText(.footnote)
                                 .foregroundStyle(hint.highlighted ? Indigo21.brand : Indigo21.sub)
-                                .padding(.horizontal, 6)
-                                .padding(.top, 9)
+                                .padding(.horizontal, KFSpace.s4)
+                                .padding(.top, KFSpace.s8)
                         } else {
                             Text(kfTr("kind.isolationNotice"))
-                                .font(.system(size: 13.5))
+                                .kfText(.footnote)
                                 .foregroundStyle(Indigo21.sub)
-                                .padding(.horizontal, 6)
-                                .padding(.top, 9)
+                                .padding(.horizontal, KFSpace.s4)
+                                .padding(.top, KFSpace.s8)
                         }
 
                         // Consolidated Credentials & Connection Card (minimal per VaultItemKind)
                         if itemKind == .secureNote {
                             GroupedCard {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(kfTr("dev.noteBody"))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Indigo21.sub)
+                                VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                                    KFFieldLabel(kfTr("dev.noteBody"))
                                     TextEditor(text: $notes)
-                                        .font(.system(size: 14.5, design: .monospaced))
+                                        .font(.kf(.code))
                                         .foregroundStyle(Indigo21.ink)
                                         .frame(minHeight: 150)
                                         .scrollContentBackground(.hidden)
                                 }
-                                .padding(.horizontal, 17).padding(.vertical, 13)
+                                .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
                             }
-                            .padding(.top, 14)
+                            .padding(.top, KFLayout.stackGap)
                         } else {
                             GroupedCard {
                                 if itemKind == .server {
@@ -298,100 +273,103 @@ public struct AddLoginItemView: View {
                                     InsetDivider()
                                 }
 
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(itemKind.usernameLabel).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                                    KFFieldLabel(itemKind.usernameLabel)
                                     TextField(
                                         itemKind == .apiCredential ? kfTr("dev.apiKeyOptionalHint") :
                                         itemKind == .server ? "root / ubuntu" :
                                         itemKind == .database ? "postgres / root" : "邮箱或用户名",
                                         text: $username
                                     )
-                                        .font(.system(size: 16, design: itemKind == .apiCredential ? .monospaced : .default))
+                                        .font(itemKind == .apiCredential ? .kf(.code) : .kf(.body))
                                         .foregroundStyle(Indigo21.ink)
                                         #if os(iOS)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
                                         #endif
                                 }
-                                .padding(.horizontal, 17).padding(.vertical, 13)
+                                .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
 
                                 InsetDivider()
 
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(itemKind.passwordLabel).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                                        KFFieldLabel(itemKind.passwordLabel)
                                         if revealPassword {
                                             TextField("输入密钥或密码", text: $password)
-                                                .font(.system(size: 15.5, design: .monospaced))
+                                                .font(.kf(.code))
                                                 #if os(iOS)
                                                 .textInputAutocapitalization(.never)
                                                 .autocorrectionDisabled()
                                                 #endif
                                         } else {
                                             SecureField("输入密钥或密码", text: $password)
-                                                .font(.system(size: 17))
+                                                .font(.kf(.body))
                                         }
                                     }
                                     Button { revealPassword.toggle() } label: {
                                         Image(systemName: revealPassword ? "eye.slash" : "eye")
-                                            .font(.system(size: 18))
+                                            .font(.system(size: KFSize.iconMd))
                                             .foregroundStyle(Indigo21.sub)
-                                            .frame(width: 36, height: 36)
+                                            .frame(width: KFSize.controlMd, height: KFSize.controlMd)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 }
-                                .padding(.horizontal, 17).padding(.vertical, 12)
+                                .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
 
                                 InsetDivider()
 
                                 Button {
                                     showGenerator = true
                                 } label: {
-                                    HStack(spacing: 7) {
+                                    HStack(spacing: KFSpace.s8) {
                                         Image(systemName: "sparkles")
+                                            .font(.system(size: KFSize.iconSm, weight: .semibold))
                                         Text(kfTr("gen.title"))
+                                            .font(.kf(.body, weight: .semibold))
                                         Spacer()
                                         Image(systemName: "chevron.right")
-                                            .font(.system(size: 12, weight: .bold))
+                                            .font(.kf(.footnote, weight: .semibold))
                                             .foregroundStyle(Indigo21.hint)
                                     }
-                                    .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(Indigo21.brand)
-                                    .padding(.horizontal, 17)
-                                    .frame(minHeight: 51)
+                                    .padding(.horizontal, KFLayout.rowPaddingH)
+                                    .frame(minHeight: KFSize.controlLg)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(.top, 14)
+                            .padding(.top, KFLayout.stackGap)
                         }
 
                         // Custom Field Sections (`添加更多` / `添加到此组`)
-                        VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: KFLayout.stackGap) {
                             ForEach(Array(sections.enumerated()), id: \.element.id) { secIdx, section in
-                                VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: KFSpace.s8) {
                                     if !section.isUngrouped {
                                         HStack {
                                             Text(section.name)
-                                                .font(.system(size: 18, weight: .semibold))
+                                                .kfText(.section)
                                                 .foregroundStyle(Indigo21.ink)
                                             Spacer()
                                             Button {
                                                 editingGroupContext = GroupEditTarget(editingIndex: secIdx)
                                             } label: {
                                                 Image(systemName: "ellipsis")
-                                                    .font(.system(size: 16, weight: .bold))
+                                                    .font(.system(size: KFSize.iconMd, weight: .semibold))
                                                     .foregroundStyle(Indigo21.brand)
-                                                    .frame(width: 34, height: 30)
+                                                    .frame(width: KFSize.controlSm, height: KFSize.controlSm)
+                                                    .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
                                         }
-                                        .padding(.horizontal, 4)
+                                        .padding(.leading, KFSpace.s4)
                                     }
 
                                     GroupedCard {
                                         ForEach(Array(section.fields.enumerated()), id: \.element.id) { fIdx, field in
-                                            if fIdx > 0 { InsetDivider(leading: 63) }
+                                            if fIdx > 0 { InsetDivider(leadingIcon: KFSize.logoSm) }
                                             Button {
                                                 editingFieldContext = FieldEditTarget(
                                                     field: field,
@@ -400,51 +378,51 @@ public struct AddLoginItemView: View {
                                                     fieldIndex: fIdx
                                                 )
                                             } label: {
-                                                HStack(spacing: 12) {
-                                                    ExtraFieldIconBadge(type: field.type, size: 35, cornerRadius: 11)
-                                                    VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: KFSpace.s12) {
+                                                    ExtraFieldIconBadge(type: field.type, size: KFSize.logoSm)
+                                                    VStack(alignment: .leading, spacing: KFSpace.s2) {
                                                         Text(field.label)
-                                                            .font(.system(size: 16, weight: .medium))
+                                                            .font(.kf(.body, weight: .medium))
                                                             .foregroundStyle(Indigo21.ink)
                                                             .lineLimit(1)
                                                         Text(field.displayPreview)
-                                                            .font(.system(size: 13.5))
+                                                            .font(.kf(.footnote))
                                                             .foregroundStyle(Indigo21.sub)
                                                             .lineLimit(1)
                                                     }
                                                     Spacer()
                                                     Image(systemName: "chevron.right")
-                                                        .font(.system(size: 12, weight: .bold))
+                                                        .font(.kf(.footnote, weight: .semibold))
                                                         .foregroundStyle(Indigo21.hint)
                                                 }
-                                                .padding(.horizontal, 16)
-                                                .padding(.vertical, 12)
+                                                .padding(.horizontal, KFLayout.rowPaddingH)
+                                                .padding(.vertical, KFLayout.rowPaddingV)
                                                 .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
                                         }
 
                                         if !section.fields.isEmpty {
-                                            InsetDivider(leading: 18)
+                                            InsetDivider()
                                         }
 
                                         Button {
                                             activeSectionForAdd = secIdx
                                             showFieldTypeMenu = true
                                         } label: {
-                                            HStack(spacing: 8) {
+                                            HStack(spacing: KFSpace.s8) {
                                                 Image(systemName: "plus.circle")
-                                                    .font(.system(size: 18, weight: .medium))
+                                                    .font(.system(size: KFSize.iconMd, weight: .medium))
                                                 Text(section.isUngrouped ? "添加更多" : "添加到此组")
-                                                    .font(.system(size: 16, weight: .semibold))
+                                                    .font(.kf(.body, weight: .semibold))
                                                 Spacer()
                                                 Image(systemName: "chevron.right")
-                                                    .font(.system(size: 12, weight: .bold))
+                                                    .font(.kf(.footnote, weight: .semibold))
                                                     .foregroundStyle(Indigo21.hint)
                                             }
                                             .foregroundStyle(Indigo21.brand)
-                                            .padding(.horizontal, 16)
-                                            .frame(minHeight: 54)
+                                            .padding(.horizontal, KFLayout.rowPaddingH)
+                                            .frame(minHeight: KFSize.controlLg)
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -452,41 +430,45 @@ public struct AddLoginItemView: View {
                                 }
                             }
                         }
-                        .padding(.top, 16)
+                        .padding(.top, KFLayout.sectionGap - KFSpace.s8)
 
                         // Quick One-Time Password (TOTP) Import Bar (focused on Web Login; other kinds still support OTP via "+ 添加更多")
                         if itemKind == .login {
                             quickOTPImportCard
-                                .padding(.top, 14)
+                                .padding(.top, KFLayout.stackGap)
                         }
 
                         // Notes Card (`备注`, hidden for Secure Note since main editor already holds `notes`)
                         if itemKind != .secureNote {
                             GroupedCard {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(kfTr("dev.notes")).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+                                    KFFieldLabel(kfTr("dev.notes"))
                                     TextField(kfTr("app.optional"), text: $notes, axis: .vertical)
                                         .lineLimit(2...5)
-                                        .font(.system(size: 16))
+                                        .font(.kf(.body))
                                         .foregroundStyle(Indigo21.ink)
                                 }
-                                .padding(.horizontal, 17).padding(.vertical, 13)
+                                .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
                             }
-                            .padding(.top, 16)
+                            .padding(.top, KFLayout.stackGap)
                         }
 
                         Text("所有凭据与自定义字段将使用 Rust HKDF-SHA-256 与 AES-256-GCM 认证加密落盘。")
-                            .font(.system(size: 13))
+                            .kfText(.footnote)
                             .foregroundStyle(Indigo21.sub)
-                            .padding(.horizontal, 6)
-                            .padding(.top, 11)
+                            .padding(.horizontal, KFSpace.s4)
+                            .padding(.top, KFSpace.s12)
                     }
-                    .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 32)
+                    .padding(.horizontal, KFLayout.gutter)
+                    .padding(.bottom, KFSpace.s32)
+                    .frame(maxWidth: KFLayout.contentMaxWidth)
+                    .frame(maxWidth: .infinity)
                 }
 
                 if let toastMessage {
-                    DesignToastBanner(toastMessage).padding(.bottom, 22)
+                    DesignToastBanner(toastMessage)
+                        .padding(.bottom, KFSpace.s24)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             #if os(iOS)
@@ -605,18 +587,18 @@ public struct AddLoginItemView: View {
     @ViewBuilder
     private var quickOTPImportCard: some View {
         GroupedCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
+            VStack(alignment: .leading, spacing: KFSpace.s12) {
+                HStack(spacing: KFSpace.s8) {
                     Image(systemName: "timer")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.kf(.callout, weight: .semibold))
                         .foregroundStyle(Indigo21.brand)
                     Text(kfTr("otp.sectionTitle"))
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.kf(.callout, weight: .semibold))
                         .foregroundStyle(Indigo21.ink)
                     Spacer()
                 }
                 #if os(iOS)
-                HStack(spacing: 8) {
+                HStack(spacing: KFSpace.s8) {
                     quickOtpBtn(icon: "qrcode.viewfinder", title: kfTr("otp.scanCamera")) {
                         showQuickCameraQR = true
                     }
@@ -628,7 +610,7 @@ public struct AddLoginItemView: View {
                     }
                 }
                 #else
-                HStack(spacing: 8) {
+                HStack(spacing: KFSpace.s8) {
                     quickOtpBtn(icon: "doc.on.clipboard", title: kfTr("otp.readClipboard")) {
                         handleQuickClipboardOTP()
                     }
@@ -650,21 +632,21 @@ public struct AddLoginItemView: View {
                 }
                 #endif
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, KFLayout.rowPaddingH)
+            .padding(.vertical, KFLayout.rowPaddingV + KFSpace.s4)
         }
     }
 
     private func quickOtpBtn(icon: String, title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 12.5, weight: .semibold))
-                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            HStack(spacing: KFSpace.s4) {
+                Image(systemName: icon).font(.kf(.footnote, weight: .semibold))
+                Text(title).font(.kf(.footnote, weight: .semibold)).lineLimit(1)
             }
             .foregroundStyle(Indigo21.brand)
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .padding(.horizontal, 8)
-            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .frame(maxWidth: .infinity, minHeight: KFSize.controlMd)
+            .padding(.horizontal, KFSpace.s8)
+            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -724,17 +706,17 @@ public struct AddLoginItemView: View {
     }
 
     private func devFieldRow(_ label: String, placeholder: String, text: Binding<String>, monospaced: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+        VStack(alignment: .leading, spacing: KFLayout.fieldGap) {
+            KFFieldLabel(label)
             TextField(placeholder, text: text)
-                .font(monospaced ? .system(size: 15.5, design: .monospaced) : .system(size: 16.5))
+                .font(monospaced ? .kf(.code) : .kf(.body))
                 .foregroundStyle(Indigo21.ink)
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 #endif
         }
-        .padding(.horizontal, 17).padding(.vertical, 12)
+        .padding(.horizontal, KFLayout.rowPaddingH).padding(.vertical, KFLayout.rowPaddingV)
     }
 
     private func commitSave() {
@@ -782,10 +764,10 @@ public struct AddLoginItemView: View {
     }
 
     private func showToast(_ msg: String) {
-        withAnimation { toastMessage = msg }
+        withAnimation(KFMotion.enter) { toastMessage = msg }
         Task {
-            try? await Task.sleep(for: .seconds(2.4))
-            withAnimation { if toastMessage == msg { toastMessage = nil } }
+            try? await Task.sleep(for: .seconds(KFMotion.toastSeconds))
+            withAnimation(KFMotion.standard) { if toastMessage == msg { toastMessage = nil } }
         }
     }
 }
@@ -811,17 +793,17 @@ public struct PasswordGeneratorView: View {
             Indigo21.bg.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: KFLayout.inlineGap) {
                     IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
                     Spacer()
                     Text("密码生成器")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.kf(.headline))
                         .foregroundStyle(Indigo21.ink)
                     Spacer()
-                    Color.clear.frame(width: 44, height: 44)
+                    Color.clear.frame(width: KFSize.iconButton, height: KFSize.iconButton)
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 14)
+                .padding(.top, KFSpace.s8)
+                .padding(.bottom, KFSpace.s16)
 
                 // Segmented control (`随机字符` / `易记词组`)
                 HStack(spacing: 0) {
@@ -834,86 +816,79 @@ public struct PasswordGeneratorView: View {
                         regenerate()
                     }
                 }
-                .padding(3)
-                .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .padding(KFSpace.s4)
+                .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
 
                 // Generated Password Display Card with color-coded characters (`pw-value`)
                 ZStack {
                     LinearGradient(colors: [Indigo21.card, Indigo21.wash], startPoint: .topLeading, endPoint: .bottomTrailing)
                     EtchedWavesView(opacity: 0.1)
 
-                    VStack(spacing: 14) {
+                    VStack(spacing: KFSpace.s16) {
                         highlightedPasswordText
-                            .font(.system(size: 23, weight: .semibold, design: .monospaced))
+                            .font(.kf(.title, weight: .semibold).monospaced())
                             .multilineTextAlignment(.center)
                             .frame(minHeight: 88)
 
-                        Button {
+                        KFTextButton("重新生成", systemImage: "arrow.triangle.2.circlepath", style: .body) {
                             regenerate()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                Text("重新生成")
-                            }
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Indigo21.brand)
                         }
-                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 22)
+                    .padding(.horizontal, KFSpace.s20)
+                    .padding(.vertical, KFSpace.s24)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .padding(.top, 16)
-                .padding(.bottom, 22)
+                .clipShape(RoundedRectangle(cornerRadius: KFRadius.xl, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: KFRadius.xl, style: .continuous).strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+                .padding(.top, KFSpace.s16)
+                .padding(.bottom, KFSpace.s24)
 
                 // Slider & Character Set Card
                 GroupedCard {
-                    VStack(spacing: 10) {
+                    VStack(spacing: KFSpace.s12) {
                         HStack {
                             Text(usePassphrase ? "词组数量" : "密码长度")
-                                .font(.system(size: 16))
+                                .font(.kf(.body))
                                 .foregroundStyle(Indigo21.ink)
                             Spacer()
                             Text("\(Int(usePassphrase ? wordCount : charLength))")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.kf(.body, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(Indigo21.brand)
                         }
                         if usePassphrase {
                             Slider(value: $wordCount, in: 4...8, step: 1)
-                                .tint(Indigo21.brand)
+                                .tint(Indigo21.action)
                                 .onChange(of: wordCount) { _, _ in regenerate() }
                         } else {
                             Slider(value: $charLength, in: 14...32, step: 1)
-                                .tint(Indigo21.brand)
+                                .tint(Indigo21.action)
                                 .onChange(of: charLength) { _, _ in regenerate() }
                         }
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 16)
+                    .padding(.horizontal, KFLayout.rowPaddingH)
+                    .padding(.vertical, KFLayout.cardPadding)
 
                     InsetDivider()
 
                     HStack {
                         Text(usePassphrase ? "分隔符" : "字符集")
-                            .font(.system(size: 15))
+                            .font(.kf(.callout))
                             .foregroundStyle(Indigo21.sub)
                         Spacer()
                         Text(usePassphrase ? "连字符  -" : "大小写字母、数字、符号")
-                            .font(.system(size: 15))
+                            .font(.kf(.callout, weight: .medium))
                             .foregroundStyle(Indigo21.ink)
                     }
-                    .padding(.horizontal, 18)
-                    .frame(minHeight: 54)
+                    .padding(.horizontal, KFLayout.rowPaddingH)
+                    .frame(minHeight: KFSize.controlLg)
                 }
 
                 Text("由 Rust 核心使用操作系统 CSPRNG 无偏抽样生成。")
-                    .font(.system(size: 14))
+                    .kfText(.footnote)
                     .foregroundStyle(Indigo21.sub)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .padding(.top, 12)
+                    .padding(.horizontal, KFSpace.s4)
+                    .padding(.top, KFSpace.s12)
 
                 Spacer()
 
@@ -921,9 +896,10 @@ public struct PasswordGeneratorView: View {
                     onAccept(generatedCode)
                     dismiss()
                 }
-                .padding(.bottom, 20)
+                .padding(.bottom, KFSpace.s20)
             }
-            .padding(.horizontal, Indigo21.gutter)
+            .padding(.horizontal, KFLayout.gutter)
+            .frame(maxWidth: KFLayout.contentMaxWidth)
         }
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
@@ -954,11 +930,11 @@ public struct PasswordGeneratorView: View {
     private func segmentButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14, weight: active ? .semibold : .medium))
+                .font(.kf(.callout, weight: active ? .semibold : .medium))
                 .foregroundStyle(active ? Indigo21.ink : Indigo21.sub)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .background(active ? Indigo21.card : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: active ? Color.black.opacity(0.05) : .clear, radius: 4, y: 1)
+                .frame(maxWidth: .infinity, minHeight: KFSize.controlSm + KFSpace.s4)
+                .background(active ? Indigo21.card : Color.clear, in: RoundedRectangle(cornerRadius: KFRadius.sm, style: .continuous))
+                .kfShadow(.e1, tint: active ? .black : .clear)
         }
         .buttonStyle(.plain)
     }

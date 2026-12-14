@@ -1,9 +1,13 @@
 package app.keyfold.android.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.Composable
@@ -16,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import app.keyfold.android.core.ConflictBranch
 import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.VaultController
@@ -49,7 +52,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
 
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {
-            delay(2600L)
+            delay(KfMotion.TOAST_MS)
             toastMessage = null
         }
     }
@@ -232,7 +235,11 @@ fun KeyfoldAndroidApp(controller: VaultController) {
             }
 
             if (showIdentitySheet) {
-                ModalBottomSheet(onDismissRequest = { showIdentitySheet = false }) {
+                ModalBottomSheet(
+                    onDismissRequest = { showIdentitySheet = false },
+                    shape = KfSheetShape,
+                    containerColor = LocalIndigo.current.bg
+                ) {
                     IdentitySwitcherContent(
                         profiles = uiState.profiles,
                         selectedId = uiState.activeProfile?.id,
@@ -252,14 +259,15 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                 }
             }
 
-            // Toast Banner
+            // Toast: bottom-centre, above the floating tab bar when it is showing (spec §8 Toast)
+            val tabBarVisible = modalRoute == ModalRoute.None && uiState.profiles.isNotEmpty() && uiState.isUnlocked
             toastMessage?.let { msg ->
                 DesignToastBanner(
                     message = msg,
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 12.dp, start = 20.dp, end = 20.dp)
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                        .padding(bottom = if (tabBarVisible) KfLayout.tabBarClearance else KfSpace.s24)
                 )
             }
 

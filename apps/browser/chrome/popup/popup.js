@@ -27,6 +27,12 @@ let editingBaseUsername = '';
 let detailItem = null;
 let totpTimer = null;
 
+// Display-only grouping for one-time codes (482913 -> 482 913); copying always uses the raw digits.
+function groupOtp(code) {
+  const c = String(code || '');
+  return /^\d{6,8}$/.test(c) ? c.slice(0, c.length / 2 | 0) + ' ' + c.slice(c.length / 2 | 0) : c;
+}
+
 function kindMeta(kind) {
   const k = ['login', 'apiCredential', 'server', 'database', 'secureNote'].includes(kind) ? kind : 'login';
   return {
@@ -131,6 +137,24 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+/* KDS icon helper: sprite symbols are inlined in popup.html (<!-- <kds-icons> -->). */
+function ic(name, cls = '') {
+  return `<svg class="icon${cls ? ` ${cls}` : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+const KIND_ICON = { login: 'globe', apiCredential: 'key', server: 'terminal', database: 'database', secureNote: 'note' };
+// Locale strings may start with a status glyph (✓ ✗ ⚠ 🔐 🔗 🛡️); places that already show an icon strip it.
+const LEAD_GLYPH = /^(?:\u2713|\u2717|\u26A0\uFE0F?|\u{1F510}|\u{1F517}|\u{1F6E1}\uFE0F?)\s*/u;
+const stripGlyph = (str) => String(str ?? '').replace(LEAD_GLYPH, '');
+
+function itemLogo(title, kind = 'login') {
+  if (kind && kind !== 'login') {
+    const label = { apiCredential: 'AK', server: '>_', database: 'DB', secureNote: 'ENV' }[kind] || 'KF';
+    return `<span class="item-logo mono ${label.length >= 3 ? 'long' : ''} ${esc(kind)}" aria-hidden="true">${esc(label)}</span>`;
+  }
+  const ch = (String(title || 'K').trim().charAt(0) || 'K').toUpperCase();
+  return `<span class="item-logo" aria-hidden="true">${esc(ch)}</span>`;
+}
+
 function sendBg(msg) {
   return new Promise((resolve, reject) => {
     chrome.runtime.sendMessage(msg, (resp) => {
@@ -146,9 +170,20 @@ function sendBg(msg) {
 }
 
 let toastHandle = null;
+// Leading status glyphs in toast copy are rendered as KDS icons instead of text.
+const TOAST_GLYPHS = [['✓', 'check'], ['✗', 'alert'], ['⚠', 'alert'], ['🔒', 'lock']];
 function showToast(text) {
   const el = $('toast');
-  el.textContent = text;
+  let msg = String(text ?? '');
+  let icon = '';
+  for (const [g, name] of TOAST_GLYPHS) {
+    if (msg.startsWith(g)) {
+      msg = msg.slice(g.length).replace(/^\uFE0F?\s*/, '');
+      icon = ic(name, 'sm');
+      break;
+    }
+  }
+  el.innerHTML = `${icon}<span>${esc(msg)}</span>`;
   el.classList.remove('hidden');
   clearTimeout(toastHandle);
   toastHandle = setTimeout(() => el.classList.add('hidden'), 2400);
@@ -174,11 +209,12 @@ function render() {
   const isDesktopBridge = Boolean(appState.desktopBridge);
   const isWindows = /Windows/i.test(navigator.userAgent || '');
 
-  $('channelPill').textContent = isNative
+  $('channelPill').textContent = stripGlyph(isNative
     ? (isDesktopBridge
         ? `${t('chrome.channelDesktop', { device: appState.desktopDeviceName || 'Keyfold Desktop' })} (SAS ${appState.sasCode || '---'})`
         : `${t('chrome.channelNative')} (SAS ${appState.sasCode || '---'})`)
-    : t('chrome.channelLocal');
+    : t('chrome.channelLocal'));
+  $('channelPill').className = `channel-pill ${isNative ? 'ok' : 'pending'}`;
 
   const extId = chrome.runtime.id || '<CHROME_EXTENSION_ID>';
   $('installCmdBox').textContent = isWindows
@@ -236,19 +272,19 @@ function renderSiteTab() {
   if (!site.ok) {
     const isDanger = ['insecure_scheme', 'homograph_non_ascii', 'homograph_punycode', 'cross_origin_iframe'].includes(site.reason);
     statusEl.className = `callout ${isDanger ? 'danger' : 'neutral'}`;
-    statusEl.innerHTML = `<strong>${isDanger ? '🛡️ 安全策略已阻断自动填充' : '当前页面不可自动填充'}</strong><br/>${esc(site.message)}`;
+    statusEl.innerHTML = `${ic(isDanger ? 'shield' : 'info')}<div class="callout-body"><strong>${isDanger ? '安全策略已阻断自动填充' : '当前页面不可自动填充'}</strong>${esc(site.message)}</div>`;
     listEl.innerHTML = '';
     newBtn.classList.add('hidden');
     return;
   }
 
   statusEl.className = 'callout ok';
-  statusEl.innerHTML = `<strong>✓ 精确 HTTPS 域名校验通过</strong><br/>仅匹配 <code>${esc(site.domain)}</code>（零子域模糊匹配）`;
+  statusEl.innerHTML = `${ic('shield-check')}<div class="callout-body"><strong>精确 HTTPS 域名校验通过</strong>仅匹配 <code>${esc(site.domain)}</code>（零子域模糊匹配）</div>`;
   newBtn.classList.remove('hidden');
 
   const accounts = appState.siteAccounts || [];
   if (accounts.length === 0) {
-    listEl.innerHTML = `<div class="card"><p class="muted-sm" style="margin:0">站点 <strong>${esc(site.domain)}</strong> 暂无已保存账号。点击下方按钮新增，或直接登录网页由 Keyfold 捕获保存。</p></div>`;
+    listEl.innerHTML = `<div class="empty-note">站点 <strong>${esc(site.domain)}</strong> 暂无已保存账号。点击下方按钮新增，或直接登录网页由 Keyfold 捕获保存。</div>`;
     return;
   }
 
@@ -257,18 +293,20 @@ function renderSiteTab() {
       (acc) => `
       <div class="item-card">
         <div class="item-top" data-open-id="${esc(acc.id)}">
-          <div>
+          ${itemLogo(acc.title, 'login')}
+          <div class="row-text">
             <div class="item-title">${esc(acc.title)}</div>
             <div class="item-sub">${esc(acc.username)}</div>
           </div>
-          <div class="row-gap">
+          <div class="pill-row">
             ${acc.isDefault ? '<span class="pill">默认</span>' : ''}
             ${acc.hasTotp ? '<span class="pill ok">TOTP</span>' : ''}
           </div>
+          ${ic('chevron-right', 'sm row-chev')}
         </div>
-        <div class="row-gap">
-          <button class="btn primary" data-fill-id="${esc(acc.id)}">${esc(t('chrome.fillNow'))}</button>
-          <button class="btn secondary" data-copy-pw-id="${esc(acc.id)}" style="width:92px;flex:none">${esc(t('chrome.copyPassword'))}</button>
+        <div class="item-actions">
+          <button class="btn primary" data-fill-id="${esc(acc.id)}">${ic('key')}${esc(t('chrome.fillNow'))}</button>
+          <button class="btn secondary" data-copy-pw-id="${esc(acc.id)}">${ic('copy')}${esc(t('chrome.copyPassword'))}</button>
         </div>
       </div>`
     )
@@ -319,10 +357,10 @@ async function loadVaultItems() {
     const items = res.items || [];
     const listEl = $('vaultItemsList');
     if (items.length === 0) {
-      listEl.innerHTML = '<div class="card"><p class="muted-sm" style="margin:0">当前分类没有匹配的加密凭据。</p></div>';
+      listEl.innerHTML = '<div class="empty-note">当前分类没有匹配的加密凭据。</div>';
       return;
     }
-    listEl.innerHTML = items
+    listEl.innerHTML = `<div class="list-group">${items
       .map((it) => {
         const kind = it.itemKind || 'login';
         const km = kindMeta(kind);
@@ -331,19 +369,19 @@ async function loadVaultItems() {
           : (it.subtitle || it.username || km.title);
         const badge = kind !== 'login'
           ? `<span class="pill dev">${esc(km.short)}</span>`
-          : (it.hasTotp ? '<span class="pill ok">TOTP</span>' : '<span class="pill">查看 ›</span>');
+          : (it.hasTotp ? '<span class="pill ok">TOTP</span>' : '');
         return `
-        <div class="item-card">
-          <div class="item-top" data-open-id="${esc(it.id)}">
-            <div>
-              <div class="item-title">${esc(it.title)}</div>
-              <div class="item-sub">${esc(sub)}</div>
-            </div>
-            ${badge}
+        <button class="list-row" data-open-id="${esc(it.id)}">
+          ${itemLogo(it.title, kind)}
+          <div class="row-text">
+            <div class="item-title">${esc(it.title)}</div>
+            <div class="item-sub">${esc(sub)}</div>
           </div>
-        </div>`;
+          ${badge}
+          ${ic('chevron-right', 'sm row-chev')}
+        </button>`;
       })
-      .join('');
+      .join('')}</div>`;
     listEl.querySelectorAll('[data-open-id]').forEach((el) => {
       el.addEventListener('click', () => openDetail(el.getAttribute('data-open-id')));
     });
@@ -408,45 +446,57 @@ async function openDetail(itemId) {
       const metaRows = buildMetaRows();
       const hasSshPem = kind === 'server' && Boolean(m.sshPrivateKey && m.sshPrivateKey.trim());
 
+      const copyBtn = (attrs, primary = false) => `<button class="btn ${primary ? 'primary' : 'secondary'} sm" ${attrs}>${ic('copy', 'sm')}${esc(t('app.copy'))}</button>`;
+      const userMono = kind !== 'login' ? 'mono' : '';
+
       $('detailContent').innerHTML = `
-        ${kind !== 'login' ? `<div class="iso-note">🛡️ <strong>${esc(km.title)}</strong> · ${esc(t('kind.isolationNotice'))}</div>` : ''}
+        ${kind !== 'login' ? `<div class="iso-note">${ic('shield', 'sm')}<div><strong>${esc(km.title)}</strong> · ${esc(t('kind.isolationNotice'))}</div></div>` : ''}
         ${
           snippet
             ? `<button id="dtQuickCopy" class="quick-copy-card" type="button">
-                <div>
+                <span class="qc-icon">${ic(KIND_ICON[kind] || 'copy')}</span>
+                <div class="row-text">
                   <div class="quick-copy-title">${esc(snippet.label)}</div>
                   <div class="quick-copy-hint">${esc(snippet.hint)}</div>
                 </div>
-                <span class="pill">${esc(t('app.copy'))}</span>
+                <span class="pill">${ic('copy', 'sm')}${esc(t('app.copy'))}</span>
               </button>`
             : ''
         }
         ${
           showUser || showPw || kind === 'login'
-            ? `<div class="card">
+            ? `<div class="card field-rows">
                 ${
                   kind === 'login'
-                    ? `<div class="field-label">${esc(t('field.url'))}</div>
-                       <div style="font-family:ui-monospace,monospace;font-size:13px;margin-bottom:10px">${esc(creds.domain)}</div>`
+                    ? `<div class="field-row">
+                         <div class="row-text">
+                           <div class="field-label">${esc(t('field.url'))}</div>
+                           <div class="field-value mono">${esc(creds.domain)}</div>
+                         </div>
+                       </div>`
                     : ''
                 }
                 ${
                   showUser
-                    ? `<div class="field-label">${esc(km.userLabel)}</div>
-                       <div class="row-between" style="margin-bottom:${showPw ? '10px' : '0'}">
-                         <span style="word-break:break-all;${kind !== 'login' ? 'font-family:ui-monospace,monospace;font-size:12.5px' : ''}">${esc(creds.username)}</span>
-                         <button id="dtCopyUser" class="btn secondary" style="width:62px;flex:none;padding:6px">${esc(t('app.copy'))}</button>
+                    ? `<div class="field-row">
+                         <div class="row-text">
+                           <div class="field-label">${esc(km.userLabel)}</div>
+                           <div class="field-value ${userMono}">${esc(creds.username)}</div>
+                         </div>
+                         <div class="field-actions">${copyBtn('id="dtCopyUser"')}</div>
                        </div>`
                     : ''
                 }
                 ${
                   showPw
-                    ? `<div class="field-label">${esc(km.passwordLabel)}</div>
-                       <div class="row-between">
-                         <span style="font-family:ui-monospace,monospace;word-break:break-all">${revealed ? esc(creds.password) : '••••••••••••••••'}</span>
-                         <div class="row-gap">
-                           <button id="dtTogglePw" class="btn secondary" style="width:52px;padding:6px">${esc(revealed ? t('app.hide') : t('app.show'))}</button>
-                           <button id="dtCopyPw" class="btn primary" style="width:56px;padding:6px">${esc(t('app.copy'))}</button>
+                    ? `<div class="field-row">
+                         <div class="row-text">
+                           <div class="field-label">${esc(km.passwordLabel)}</div>
+                           <div class="field-value secret">${revealed ? esc(creds.password) : '••••••••••••••••'}</div>
+                         </div>
+                         <div class="field-actions">
+                           <button id="dtTogglePw" class="btn secondary sm">${esc(revealed ? t('app.hide') : t('app.show'))}</button>
+                           ${copyBtn('id="dtCopyPw"', true)}
                          </div>
                        </div>`
                     : ''
@@ -456,66 +506,62 @@ async function openDetail(itemId) {
         }
         ${
           metaRows.length > 0 || hasSshPem
-            ? `<div class="card">
-                <div class="spec-list">
-                  ${metaRows
-                    .map(
-                      (r, idx) => `
-                    <div class="spec-row" style="align-items:center">
-                      <div style="min-width:0;flex:1">
-                        <div class="field-label" style="margin-bottom:2px">${esc(r.label)}</div>
-                        <div style="word-break:break-all;${r.mono ? 'font-family:ui-monospace,monospace;font-size:12px' : ''}">${esc(r.val)}</div>
-                      </div>
-                      <button class="btn secondary" data-copy-meta-idx="${idx}" style="width:54px;flex:none;padding:5px">${esc(t('app.copy'))}</button>
-                    </div>`
-                    )
-                    .join('')}
-                  ${
-                    hasSshPem
-                      ? `<div class="spec-row" style="flex-direction:column;align-items:stretch;gap:6px">
-                          <div class="row-between">
-                            <span class="field-label" style="margin:0">${esc(t('dev.sshPrivateKey'))}</span>
-                            <div class="row-gap">
-                              <button id="dtToggleSsh" class="btn secondary" style="width:52px;padding:5px">${esc(revealedSshKey ? t('app.hide') : t('app.show'))}</button>
-                              <button id="dtCopySsh" class="btn primary" style="width:74px;padding:5px">${esc(t('app.copy'))}</button>
-                            </div>
+            ? `<div class="card field-rows">
+                ${metaRows
+                  .map(
+                    (r, idx) => `
+                  <div class="field-row">
+                    <div class="row-text">
+                      <div class="field-label">${esc(r.label)}</div>
+                      <div class="field-value ${r.mono ? 'mono' : ''}">${esc(r.val)}</div>
+                    </div>
+                    <div class="field-actions">${copyBtn(`data-copy-meta-idx="${idx}"`)}</div>
+                  </div>`
+                  )
+                  .join('')}
+                ${
+                  hasSshPem
+                    ? `<div class="field-row stacked">
+                        <div class="row-between">
+                          <span class="field-label">${esc(t('dev.sshPrivateKey'))}</span>
+                          <div class="field-actions">
+                            <button id="dtToggleSsh" class="btn secondary sm">${esc(revealedSshKey ? t('app.hide') : t('app.show'))}</button>
+                            ${copyBtn('id="dtCopySsh"')}
                           </div>
-                          ${
-                            revealedSshKey
-                              ? `<div class="code-box" style="white-space:pre-wrap;max-height:130px;overflow-y:auto">${esc(m.sshPrivateKey)}</div>`
-                              : `<div style="font-family:ui-monospace,monospace;color:var(--sub)">${esc(t('dev.sshPemHidden'))}</div>`
-                          }
-                        </div>`
-                      : ''
-                  }
-                </div>
+                        </div>
+                        ${
+                          revealedSshKey
+                            ? `<div class="code-box scroll">${esc(m.sshPrivateKey)}</div>`
+                            : `<div class="field-value hint">${esc(t('dev.sshPemHidden'))}</div>`
+                        }
+                      </div>`
+                    : ''
+                }
               </div>`
             : ''
         }
         ${
           creds.hasTotp
-            ? `<div class="card">
-                <div class="row-between">
-                  <div>
-                    <div class="field-label">${esc(t('otp.labelDefault'))} (RFC 6238)</div>
-                    <div id="dtTotpDigits" style="font-family:ui-monospace,monospace;font-size:24px;font-weight:700;color:#3E5176">${esc(creds.totpCode || '------')}</div>
-                  </div>
-                  <div class="row-gap">
-                    <span id="dtTotpRem" class="pill">${creds.totpRemaining || 30}s</span>
-                    <button id="dtCopyTotp" class="btn secondary" style="width:64px;padding:6px">${esc(t('app.copy'))}</button>
-                  </div>
+            ? `<div class="otp-card">
+                <div>
+                  <div class="field-label">${esc(t('otp.labelDefault'))} (RFC 6238)</div>
+                  <div id="dtTotpDigits" class="otp-digits">${esc(groupOtp(creds.totpCode) || '------')}</div>
+                </div>
+                <div class="otp-side">
+                  <span id="dtTotpRem" class="pill neutral">${creds.totpRemaining || 30}s</span>
+                  ${copyBtn('id="dtCopyTotp"')}
                 </div>
               </div>`
             : ''
         }
         ${
           creds.notes
-            ? `<div class="card">
-                <div class="row-between" style="margin-bottom:6px">
-                  <div class="field-label" style="margin:0">${esc(kind === 'secureNote' ? t('dev.noteBody') : t('dev.notes'))}</div>
-                  ${kind === 'secureNote' ? `<button id="dtCopyNote" class="btn secondary" style="width:68px;padding:5px">${esc(t('app.copy'))}</button>` : ''}
+            ? `<div class="card stack">
+                <div class="card-head">
+                  <div class="field-label">${esc(kind === 'secureNote' ? t('dev.noteBody') : t('dev.notes'))}</div>
+                  ${kind === 'secureNote' ? copyBtn('id="dtCopyNote"') : ''}
                 </div>
-                <div style="white-space:pre-wrap;word-break:break-all;${kind === 'secureNote' ? 'font-family:ui-monospace,monospace;font-size:12px' : ''}">${esc(creds.notes)}</div>
+                <div class="${kind === 'secureNote' ? 'code-box' : 'note-body'}">${esc(creds.notes)}</div>
               </div>`
             : ''
         }
@@ -552,7 +598,7 @@ async function openDetail(itemId) {
           creds.totpRemaining = fresh.totpRemaining;
           const dEl = $('dtTotpDigits');
           const rEl = $('dtTotpRem');
-          if (dEl) dEl.textContent = fresh.totpCode || '------';
+          if (dEl) dEl.textContent = groupOtp(fresh.totpCode) || '------';
           if (rEl) rEl.textContent = `${fresh.totpRemaining || 30}s`;
         } catch {
           clearInterval(totpTimer);
@@ -612,8 +658,7 @@ function openEditor(prefill = {}) {
   $('edUsername').value = prefill.username || '';
   $('edPassword').value = prefill.password || '';
   $('edTotp').value = '';
-  $('edTotpPreview').textContent = t('otp.hintChrome');
-  $('edTotpPreview').style.color = '';
+  setTotpPreview(t('otp.hintChrome'));
   $('edNotes').value = prefill.notes || '';
 
   $('edSrvAddr').value = initialKind === 'server' ? formatServerAddress(m) : '';
@@ -649,8 +694,8 @@ function renderSecurityTab() {
   $('bridgeDetails').innerHTML = `
     <div class="spec-row"><span>通讯后端</span><strong>${isDesktopBridge ? `桌面端实时桥接 (${esc(appState.desktopDeviceName || 'Keyfold Desktop')})` : (isNative ? 'Rust keyfold-native-host' : '浏览器本地加密库')}</strong></div>
     <div class="spec-row"><span>隧道协议</span><strong>${isNative ? (isDesktopBridge ? `KFNM1 + ${esc(appState.desktopTransport || 'Named Pipe')}` : 'KFNM1 (ECDH P-256 + AES-256-GCM)') : 'Web Crypto PBKDF2 600k + AES-256-GCM'}</strong></div>
-    <div class="spec-row"><span>会话核对码 (SAS)</span><strong style="font-family:ui-monospace,monospace">${esc(appState.sasCode || '未建立 Native 隧道')}</strong></div>
-    ${isDesktopBridge && appState.desktopSasCode ? `<div class="spec-row"><span>桌面管道 SAS</span><strong style="font-family:ui-monospace,monospace">${esc(appState.desktopSasCode)}</strong></div>` : ''}
+    <div class="spec-row"><span>会话核对码 (SAS)</span><strong class="mono">${esc(appState.sasCode || '未建立 Native 隧道')}</strong></div>
+    ${isDesktopBridge && appState.desktopSasCode ? `<div class="spec-row"><span>桌面管道 SAS</span><strong class="mono">${esc(appState.desktopSasCode)}</strong></div>` : ''}
     <div class="spec-row"><span>防重放与隔离</span><strong>单调递增 64-bit seq · Closed Shadow DOM</strong></div>
     <div class="spec-row"><span>域名防钓鱼</span><strong>严格精确 HTTPS · 阻断 Punycode/跨源 iframe</strong></div>
   `;
@@ -840,11 +885,18 @@ $('btnEdSave').addEventListener('click', async () => {
 });
 
 // MARK: - OTP Import (Clipboard Text/Image + Active Tab QR + File + Ctrl+V Paste)
+function setTotpPreview(text, tone = '') {
+  const el = $('edTotpPreview');
+  el.classList.toggle('is-ok', tone === 'ok');
+  el.classList.toggle('is-error', tone === 'error');
+  if (!tone) { el.textContent = text; return; }
+  el.innerHTML = `${ic(tone === 'ok' ? 'check' : 'alert', 'sm')} ${esc(stripGlyph(text))}`;
+}
+
 async function applyParsedOtpToEditor(rawText, sourceLabel) {
   const parsed = parseOtpInput(rawText);
   if (!parsed) {
-    $('edTotpPreview').textContent = t('otp.invalidFormat');
-    $('edTotpPreview').style.color = '#c43e3e';
+    setTotpPreview(t('otp.invalidFormat'), 'error');
     showToast(t('otp.invalidFormat'));
     return false;
   }
@@ -854,8 +906,7 @@ async function applyParsedOtpToEditor(rawText, sourceLabel) {
   const live = await computeWebCryptoTotp(parsed.secret);
   const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
   const msg = t('otp.importedSuccess', { source: sourceLabel, code: formatted, seconds: live?.remaining || 30 });
-  $('edTotpPreview').textContent = msg;
-  $('edTotpPreview').style.color = '#1e7e57';
+  setTotpPreview(msg, 'ok');
   showToast(msg);
   return true;
 }
@@ -863,19 +914,17 @@ async function applyParsedOtpToEditor(rawText, sourceLabel) {
 $('edTotp')?.addEventListener('input', async () => {
   const val = $('edTotp').value.trim();
   if (!val) {
-    $('edTotpPreview').textContent = '';
+    setTotpPreview('');
     return;
   }
   const parsed = parseOtpInput(val);
   if (!parsed) {
-    $('edTotpPreview').textContent = t('otp.invalidFormat');
-    $('edTotpPreview').style.color = '#c43e3e';
+    setTotpPreview(t('otp.invalidFormat'), 'error');
     return;
   }
   const live = await computeWebCryptoTotp(parsed.secret);
   const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
-  $('edTotpPreview').textContent = t('otp.liveValid', { code: formatted, seconds: live?.remaining || 30 });
-  $('edTotpPreview').style.color = '#1e7e57';
+  setTotpPreview(t('otp.liveValid', { code: formatted, seconds: live?.remaining || 30 }), 'ok');
 });
 
 $('btnEdTotpClipboard')?.addEventListener('click', async () => {
@@ -927,8 +976,7 @@ $('btnEdTotpTabQr')?.addEventListener('click', async () => {
     const blob = await resp.blob();
     const qrText = await decodeQrFromImageBlob(blob);
     if (!qrText) {
-      $('edTotpPreview').textContent = t('otp.errNoQrInTab');
-      $('edTotpPreview').style.color = '#c43e3e';
+      setTotpPreview(t('otp.errNoQrInTab'), 'error');
       showToast(t('otp.errNoQrInTab'));
       return;
     }

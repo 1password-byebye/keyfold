@@ -155,10 +155,10 @@ public struct KeyfoldRootView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Floating Glass Pill TabBar (`tabbar` in `screens.css`)
+                // Floating pill tab bar (spec §8)
                 FloatingGlassTabBar(selectedTab: $selectedTab)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, KFSpace.s16)
+                    .padding(.bottom, KFSpace.s8)
             }
         }
     }
@@ -169,31 +169,36 @@ private struct FloatingGlassTabBar: View {
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: KFSpace.s4) {
             ForEach(KeyfoldTab.allCases, id: \.self) { tab in
                 let isSelected = selectedTab == tab
                 Button {
-                    selectedTab = tab
+                    withAnimation(KFMotion.quick) { selectedTab = tab }
                 } label: {
-                    VStack(spacing: 3) {
+                    VStack(spacing: KFSpace.s2) {
+                        // SF Symbols at point size `iconMd` fill the `iconLg` box.
                         Image(systemName: tab.symbol)
-                            .font(.system(size: 19, weight: isSelected ? .semibold : .regular))
+                            .symbolVariant(isSelected ? .fill : .none)
+                            .font(.system(size: KFSize.iconMd, weight: isSelected ? .semibold : .medium))
+                            .frame(height: KFSize.iconLg)
                         Text(tab.title)
-                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                            .font(.kf(.micro))
+                            .lineLimit(1)
                     }
-                    .foregroundStyle(isSelected ? Indigo21.brand : Indigo21.sub)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 55)
+                    .foregroundStyle(isSelected ? Indigo21.brand : Indigo21.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(isSelected ? Indigo21.tint : Color.clear, in: Capsule())
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KFPressStyle())
             }
         }
-        .padding(5)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(Indigo21.card.opacity(0.62), in: Capsule())
-        .overlay(Capsule().stroke(Indigo21.line.opacity(0.55), lineWidth: 0.75))
-        .shadow(color: Color(hex: "#0B235B").opacity(0.11), radius: 22, y: 8)
+        .padding(KFSpace.s6)
+        .frame(height: KFLayout.tabBarHeight)
+        .frame(maxWidth: KFLayout.contentMaxWidth)
+        .background(Indigo21.card.opacity(0.96), in: Capsule())
+        .overlay(Capsule().strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
+        .kfShadow(.e2, tint: Indigo21.brandShadow)
     }
 }
 
@@ -206,28 +211,26 @@ private struct PrivacyShieldScreen: View {
             AmbientLockBackground()
             EtchedWavesView(opacity: 0.08)
 
-            VStack(spacing: 10) {
+            VStack(spacing: 0) {
                 Spacer()
-                KeyfoldFoldArtwork(width: 126)
+                KeyfoldFoldArtwork(width: 128)
                 Text("Keyfold")
-                    .font(.system(size: 32, weight: .bold))
-                    .tracking(-1.0)
+                    .kfText(.hero)
                     .foregroundStyle(Indigo21.ink)
-                    .padding(.top, 8)
-                HStack(spacing: 5) {
+                    .padding(.top, KFSpace.s16)
+                HStack(spacing: KFSpace.s6) {
                     Image(systemName: "lock")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.kf(.callout, weight: .semibold))
                     Text("保险库已锁定")
-                        .font(.system(size: 15))
+                        .font(.kf(.callout))
                 }
                 .foregroundStyle(Indigo21.sub)
+                .padding(.top, KFSpace.s8)
                 Spacer()
-                Button("返回解锁", action: onReturn)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Indigo21.brand)
-                    .padding(.bottom, 26)
-                    .buttonStyle(.plain)
+                KFTextButton("返回解锁", style: .body, action: onReturn)
+                    .padding(.bottom, KFSpace.s24)
             }
+            .padding(.horizontal, KFLayout.gutter)
         }
     }
 }

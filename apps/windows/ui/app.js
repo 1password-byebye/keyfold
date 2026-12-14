@@ -5,22 +5,33 @@ const CSRF = document.querySelector('meta[name="kf-csrf"]')?.getAttribute('conte
 const $ = (id) => document.getElementById(id);
 const t = (key, params) => (window.KeyfoldI18n ? window.KeyfoldI18n.t(key, params) : key);
 
-const FOLD_SVG = `<svg width="118" height="112" viewBox="0 0 300 286" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <ellipse cx="150" cy="243" rx="81" ry="13" fill="#2F425F" fill-opacity="0.18"/>
-  <path d="M133 123Q150 113 167 123L257 175Q278 187 257 200L167 252Q150 262 133 252L43 200Q22 187 43 175Z" fill="#DCE2ED" stroke="#FFFFFF" stroke-width="2"/>
-  <path d="M133 76Q150 66 167 76L257 128Q278 140 257 153L167 205Q150 215 133 205L43 153Q22 140 43 128Z" fill="#9FB1D1" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
-  <path d="M133 29Q150 19 167 29L257 81Q278 93 257 106L167 158Q150 168 133 158L43 106Q22 93 43 81Z" fill="url(#kfTop)" stroke="rgba(255,255,255,0.45)" stroke-width="1.6"/>
-  <path d="M134 96C112 88 114 72 131 65C146 58 168 61 178 71C186 79 182 90 166 96L178 117Q180 122 173 122L127 122Q120 122 122 117Z" fill="#FFFFFD"/>
-  <defs><linearGradient id="kfTop" x1="80" y1="20" x2="220" y2="165" gradientUnits="userSpaceOnUse"><stop stop-color="#637598"/><stop offset="0.55" stop-color="#3E5176"/><stop offset="1" stop-color="#2F3F5E"/></linearGradient></defs>
+// Each injected copy gets its own gradient id: a url(#id) that points into a hidden (display:none) screen does not paint.
+const foldSvg = (gid) => `<svg width="118" height="112" viewBox="0 0 300 286" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <ellipse class="fold-shadow" cx="150" cy="243" rx="81" ry="13"/>
+  <path class="fold-l3 fold-rim" d="M133 123Q150 113 167 123L257 175Q278 187 257 200L167 252Q150 262 133 252L43 200Q22 187 43 175Z" stroke-width="2"/>
+  <path class="fold-l2 fold-rim" d="M133 76Q150 66 167 76L257 128Q278 140 257 153L167 205Q150 215 133 205L43 153Q22 140 43 128Z" stroke-opacity="0.55" stroke-width="1.6"/>
+  <path class="fold-rim" d="M133 29Q150 19 167 29L257 81Q278 93 257 106L167 158Q150 168 133 158L43 106Q22 93 43 81Z" fill="url(#${gid})" stroke-opacity="0.45" stroke-width="1.6"/>
+  <path class="fold-key" d="M134 96C112 88 114 72 131 65C146 58 168 61 178 71C186 79 182 90 166 96L178 117Q180 122 173 122L127 122Q120 122 122 117Z"/>
+  <defs><linearGradient id="${gid}" x1="80" y1="20" x2="220" y2="165" gradientUnits="userSpaceOnUse"><stop class="fold-stop-a"/><stop class="fold-stop-b" offset="0.55"/><stop class="fold-stop-c" offset="1"/></linearGradient></defs>
 </svg>`;
 
-const COMPACT_MARK = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <polygon points="12,11 21,16 12,21 3,16" fill="#DBE1EC"/>
-  <polygon points="12,7 21,12 12,17 3,12" fill="#B2C2DF"/>
-  <polygon points="12,3 21,8 12,13 3,8" fill="#3E5176"/>
+const COMPACT_MARK = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <polygon class="fold-l3" points="12,11 21,16 12,21 3,16"/>
+  <polygon class="fold-l2" points="12,7 21,12 12,17 3,12"/>
+  <polygon class="fold-top" points="12,3 21,8 12,13 3,8"/>
 </svg>`;
 
-const GLYPH_EMOJI = { user: '👤', work: '💼', house: '🏠', shield: '🛡️', star: '⭐' };
+/* KDS icon helper: sprite symbols are inlined in index.html (<!-- <kds-icons> -->). */
+function ic(name, cls = '') {
+  return `<svg class="icon${cls ? ` ${cls}` : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+// Locale strings may start with a status glyph (✓ ✗ ⚠ 🔐 🔗 🛡️); templates that already show an icon strip it.
+const LEAD_GLYPH = /^(?:\u2713|\u2717|\u26A0\uFE0F?|\u{1F510}|\u{1F517}|\u{1F6E1}\uFE0F?)\s*/u;
+const stripGlyph = (str) => String(str ?? '').replace(LEAD_GLYPH, '');
+const CARET = '<svg class="icon sm caret" aria-hidden="true"><use href="#i-chevron-down"/></svg>';
+const GLYPH_ICON = { user: 'user', work: 'briefcase', house: 'home', shield: 'shield', star: 'star' };
+const glyphIcon = (g, cls = '') => ic(GLYPH_ICON[g] || 'user', cls);
+const KIND_ICON = { login: 'globe', apiCredential: 'key', server: 'terminal', database: 'database', secureNote: 'note' };
 const KIND_KEYS = ['login', 'apiCredential', 'server', 'database', 'secureNote'];
 function kindMeta(kind) {
   const k = KIND_KEYS.includes(kind) ? kind : 'login';
@@ -75,9 +86,20 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Leading status glyphs in toast copy are rendered as KDS icons instead of text.
+const TOAST_GLYPHS = [['✓', 'check', 'ic-ok'], ['✗', 'alert', 'ic-danger'], ['⚠', 'alert', 'ic-pending'], ['🔒', 'lock', '']];
 function showToast(msg) {
   const el = $('toast');
-  el.textContent = msg;
+  let text = String(msg ?? '');
+  let icon = '';
+  for (const [g, name, tone] of TOAST_GLYPHS) {
+    if (text.startsWith(g)) {
+      text = text.slice(g.length).replace(/^\uFE0F?\s*/, '');
+      icon = ic(name, `sm ${tone}`);
+      break;
+    }
+  }
+  el.innerHTML = `${icon}<span>${esc(text)}</span>`;
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
@@ -110,42 +132,55 @@ async function copySensitive(secret, label, accountId = null) {
 }
 
 function renderLogo(domain, title, size, kind = 'login') {
+  // size maps onto the logo tokens: logoSm 24 · logoMd 32 · logoLg 48 (radius = size × 0.28 in CSS)
+  const sz = size >= 44 ? 'sz-lg' : size >= 28 ? 'sz-md' : 'sz-sm';
   if (kind !== 'login') {
     const label = { apiCredential: 'AK', server: '>_', database: 'DB', secureNote: 'ENV' }[kind] || 'KF';
-    const fs = Math.round(size * (label.length >= 3 ? 0.28 : 0.34));
-    return `<div class="logo-badge mono ${esc(kind)}" style="width:${size}px;height:${size}px;font-size:${fs}px">${label}</div>`;
+    return `<div class="logo-badge mono ${sz} ${label.length >= 3 ? 'long' : ''} ${esc(kind)}" aria-hidden="true">${esc(label)}</div>`;
   }
   const d = (domain || '').toLowerCase();
   const known = [
-    ['github.com', 'GH', '#191B22'],
-    ['google.com', 'G', '#4285F4'],
-    ['apple.com', '', '#101114'],
-    ['microsoft', 'MS', '#00A4EF'],
-    ['figma.com', 'F', '#F24E1E'],
-    ['notion.so', 'N', '#17191E'],
-    ['cloudflare.com', 'CF', '#F38020'],
-    ['dropbox.com', 'DB', '#0660FF']
+    ['github.com', 'GH', 'b-github'],
+    ['google.com', 'G', 'b-google'],
+    ['apple.com', '', 'b-apple'],
+    ['microsoft', 'MS', 'b-microsoft'],
+    ['figma.com', 'F', 'b-figma'],
+    ['notion.so', 'N', 'b-notion'],
+    ['cloudflare.com', 'CF', 'b-cloudflare'],
+    ['dropbox.com', 'DB', 'b-dropbox']
   ];
-  for (const [k, txt, col] of known) {
+  for (const [k, txt, cls] of known) {
     if (d.includes(k)) {
-      return `<div class="logo-badge brand-white" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px;color:${col}">${txt}</div>`;
+      return `<div class="logo-badge brand-white ${sz} ${cls}" aria-hidden="true">${txt}</div>`;
     }
   }
   const ch = (title || 'K').trim().charAt(0).toUpperCase() || 'K';
-  return `<div class="logo-badge" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px">${esc(ch)}</div>`;
+  return `<div class="logo-badge ${sz}" aria-hidden="true">${esc(ch)}</div>`;
 }
 
 function honestStatusText(s) {
-  if (!s) return `${t('sync.state.localOnly')} ›`;
+  if (!s) return t('sync.state.localOnly');
   switch (s.kind) {
-    case 'queued': return `${t('sync.state.pending', { count: s.count })} ›`;
-    case 'p2pVerified': return `✓ ${t('sync.state.p2pVerified')} (${s.peerName}) ›`;
-    case 'hubUnverified': return `${t('sync.state.hubUnverified')} ›`;
-    case 'hubOffline': return `${t('sync.state.hubOffline')} ›`;
-    case 'concurrentConflict': return `⚠ ${t('sync.state.conflict')} (${s.branchCount}) ›`;
-    case 'historyGapPaused': return `⚠ ${t('sync.state.gap')} (${s.missingParentShortHex}) ›`;
-    default: return `${t('sync.state.localOnly')} ›`;
+    case 'queued': return t('sync.state.pending', { count: s.count });
+    case 'p2pVerified': return `${t('sync.state.p2pVerified')} (${s.peerName})`;
+    case 'hubUnverified': return t('sync.state.hubUnverified');
+    case 'hubOffline': return t('sync.state.hubOffline');
+    case 'concurrentConflict': return `${t('sync.state.conflict')} (${s.branchCount})`;
+    case 'historyGapPaused': return `${t('sync.state.gap')} (${s.missingParentShortHex})`;
+    default: return t('sync.state.localOnly');
   }
+}
+
+function honestStatusHtml(s) {
+  const tone = {
+    queued: ['sync', 'ic-brand'],
+    p2pVerified: ['shield-check', 'ic-ok'],
+    hubUnverified: ['nas', 'ic-pending'],
+    hubOffline: ['nas', 'ic-pending'],
+    concurrentConflict: ['alert', 'ic-danger'],
+    historyGapPaused: ['alert', 'ic-pending']
+  }[s?.kind] || ['laptop', ''];
+  return `${ic(tone[0], `sm ${tone[1]}`)}<span>${esc(honestStatusText(s))}</span>${ic('chevron-right', 'sm row-chev')}`;
 }
 
 function computeQuickCopy(acc) {
@@ -211,8 +246,8 @@ function filteredGroups() {
 
 function render() {
   if (!state) return;
-  $('welcomeArt').innerHTML = FOLD_SVG;
-  $('unlockArt').innerHTML = FOLD_SVG;
+  $('welcomeArt').innerHTML = foldSvg('kfTopWelcome');
+  $('unlockArt').innerHTML = foldSvg('kfTopUnlock');
   $('tbMark').innerHTML = COMPACT_MARK;
 
   if (!state.profiles || state.profiles.length === 0) {
@@ -227,10 +262,12 @@ function render() {
     $('workspace').classList.add('hidden');
     $('unlockScreen').classList.remove('hidden');
     $('unlockIdentitySelect').innerHTML = state.profiles
-      .map((p) => `<option value="${esc(p.id)}" ${p.id === state.selectedProfileId ? 'selected' : ''}>${GLYPH_EMOJI[p.glyph] || '👤'} ${esc(p.displayName)}</option>`)
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === state.selectedProfileId ? 'selected' : ''}>${esc(p.displayName)}</option>`)
       .join('');
+    const selProfile = state.profiles.find((pr) => pr.id === state.selectedProfileId) || state.profiles[0];
+    document.querySelector('#unlockScreen .capsule .lead use')?.setAttribute('href', `#i-${GLYPH_ICON[selProfile?.glyph] || 'user'}`);
     if (state.lastPairedNotice) {
-      $('unlockPairedNotice').textContent = `✓ ${state.lastPairedNotice}`;
+      $('unlockPairedNotice').innerHTML = `${ic('check')}<div class="callout-body">${esc(state.lastPairedNotice)}</div>`;
       $('unlockPairedNotice').classList.remove('hidden');
     } else {
       $('unlockPairedNotice').classList.add('hidden');
@@ -245,7 +282,7 @@ function render() {
 
   const p = state.activeProfile;
   const cb = state.chromeBridge || {};
-  $('sideAvatar').textContent = GLYPH_EMOJI[p?.glyph] || '👤';
+  $('sideAvatar').innerHTML = glyphIcon(p?.glyph);
   $('sideIdName').textContent = p?.displayName || '个人';
   $('sideSpaceId').textContent = p ? `${p.vaultIDBase64 ? `sp_${(p.id || '').slice(0, 6)}…` : ''}` : '';
   if (p) {
@@ -259,7 +296,7 @@ function render() {
   // Chrome Bridge Live Badge
   const chromeOnline = cb.activeConnections > 0;
   $('tbChromeBadge').textContent = chromeOnline
-    ? t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' })
+    ? stripGlyph(t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' }))
     : t('win.navChromeBridge');
   $('tbChromeBadge').className = `tb-pill ${chromeOnline ? 'ok' : ''}`;
   $('dotChrome').className = `side-dot ${chromeOnline ? 'online' : ''}`;
@@ -281,8 +318,9 @@ function render() {
   $('cntConflicts').textContent = confCount;
   $('cntConflicts').classList.toggle('hidden', confCount === 0);
 
-  $('sideHonestStatus').textContent = honestStatusText(state.honestSyncState);
-  $('sideLanPort').textContent = state.lanListeningPort ? `● LAN KFS1 监听 :${state.lanListeningPort}` : 'LAN 监听未启动';
+  $('sideHonestStatus').innerHTML = honestStatusHtml(state.honestSyncState);
+  $('sideLanPort').textContent = state.lanListeningPort ? `LAN KFS1 监听 :${state.lanListeningPort}` : 'LAN 监听未启动';
+  $('sideLanPort').classList.toggle('on', Boolean(state.lanListeningPort));
 
   document.querySelectorAll('.side-item').forEach((el) => el.classList.toggle('active', el.dataset.nav === nav));
 
@@ -295,17 +333,17 @@ function renderMiddleColumn() {
   if (nav === 'conflicts') {
     const conflicts = state.conflicts || [];
     mid.innerHTML = `
-      <div class="mid-search-bar" style="justify-content:space-between;align-items:center">
-        <strong>并发分支冲突 (${conflicts.length})</strong>
+      <div class="mid-search-bar mid-head">
+        <span class="mid-head-title">并发分支冲突<span class="tnum">${conflicts.length}</span></span>
         <button id="btnMidDemoConflict" class="btn secondary sm">模拟双分支冲突</button>
       </div>
       <div class="mid-list">
         ${conflicts.length === 0
-          ? '<div class="empty-state"><div>🛡️</div><strong>没有冲突需要合并</strong><span style="font-size:12px">离线并发编辑会在此保留双方加密分支</span></div>'
+          ? `<div class="empty-state">${ic('shield-check')}<strong>没有冲突需要合并</strong><span>离线并发编辑会在此保留双方加密分支</span></div>`
           : conflicts.map((c) => `
-            <div class="card" style="padding:12px;border-color:rgba(195,43,65,0.35);background:var(--danger-bg)">
-              <div style="font-weight:700">${esc(c.itemTitle)}</div>
-              <div style="font-size:12px;color:var(--danger);margin-top:3px">${c.branches.length} 个并行分支 · 待双父合并</div>
+            <div class="conflict-card">
+              <div class="row-title">${esc(c.itemTitle)}</div>
+              <div class="row-meta tnum">${c.branches.length} 个并行分支 · 待双父合并</div>
             </div>`).join('')}
       </div>`;
     $('btnMidDemoConflict')?.addEventListener('click', async () => {
@@ -322,26 +360,40 @@ function renderMiddleColumn() {
     const p = state.activeProfile;
     const cb = state.chromeBridge || {};
     mid.innerHTML = `
-      <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <strong style="font-size:16px">${nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'chromeBridge' ? t('win.navChromeBridge') : nav === 'migration' ? t('migrate.title') : t('win.navSecurity')}</strong>
+      <div class="mid-context">
+        <div class="mid-context-title">${esc(nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'chromeBridge' ? t('win.navChromeBridge') : nav === 'migration' ? t('migrate.title') : t('win.navSecurity'))}</div>
         <div class="card">
-          <div class="row-label">当前隔离身份</div>
-          <div class="row-value">${esc(p?.displayName || '—')}</div>
-          <div class="row-label" style="margin-top:10px">Windows 本机设备名</div>
-          <div class="row-value mono" style="font-size:12.5px">${esc(state.deviceName)}</div>
-          <div class="row-label" style="margin-top:10px">零明文保险库路径</div>
-          <div class="row-value mono" style="font-size:11.5px;color:var(--sub)">${esc(state.vaultDir)}</div>
-          <div class="row-label" style="margin-top:10px">加密凭据总数</div>
-          <div class="row-value">${(state.items || []).length} 条独立 .kfobj 密文</div>
+          <div class="kv">
+            <div class="row-label">当前隔离身份</div>
+            <div class="row-value">${esc(p?.displayName || '—')}</div>
+          </div>
+          <div class="kv">
+            <div class="row-label">Windows 本机设备名</div>
+            <div class="row-value mono">${esc(state.deviceName)}</div>
+          </div>
+          <div class="kv">
+            <div class="row-label">零明文保险库路径</div>
+            <div class="row-value hint">${esc(state.vaultDir)}</div>
+          </div>
+          <div class="kv">
+            <div class="row-label">加密凭据总数</div>
+            <div class="row-value tnum">${(state.items || []).length} 条独立 .kfobj 密文</div>
+          </div>
         </div>
         <div class="callout ok">
-          <strong>🛡️ Windows DPAPI + 零明文落盘</strong><br/>
-          256-bit Secret Key 经当前用户 Windows DPAPI (<code>KFDP1</code>) 保护；切换身份或锁定立即清零内存 <code>VaultRootKey</code>。
+          ${ic('shield-check')}
+          <div class="callout-body">
+            <strong>Windows DPAPI + 零明文落盘</strong>
+            256-bit Secret Key 经当前用户 Windows DPAPI (<code>KFDP1</code>) 保护；切换身份或锁定立即清零内存 <code>VaultRootKey</code>。
+          </div>
         </div>
         ${nav === 'chromeBridge' ? `
         <div class="callout neutral">
-          <strong>🔐 零 localhost 端口暴露</strong><br/>
-          Chrome 扩展通过 Native Messaging stdio + <code>${esc(cb.ipcTransport || 'named_pipe')}</code> <code>KFNM1</code> (ECDH P-256 + AES-256-GCM) 与桌面端通讯。
+          ${ic('lock')}
+          <div class="callout-body">
+            <strong>零 localhost 端口暴露</strong>
+            Chrome 扩展通过 Native Messaging stdio + <code>${esc(cb.ipcTransport || 'named_pipe')}</code> <code>KFNM1</code> (ECDH P-256 + AES-256-GCM) 与桌面端通讯。
+          </div>
         </div>` : ''}
       </div>`;
     return;
@@ -355,32 +407,38 @@ function renderMiddleColumn() {
 
   mid.innerHTML = `
     <div class="mid-search-bar">
-      <input id="midSearch" class="input" placeholder="搜索网站、AK、服务器 IP、数据库…" value="${esc(searchText)}" />
-      <select id="midSort" class="input" style="width:94px;flex:none">
-        <option value="recent" ${!sortAlpha ? 'selected' : ''}>最近</option>
-        <option value="alpha" ${sortAlpha ? 'selected' : ''}>名称</option>
-      </select>
+      <label class="search-field">
+        ${ic('search')}
+        <input id="midSearch" class="input" placeholder="搜索网站、AK、服务器 IP、数据库…" value="${esc(searchText)}" />
+      </label>
+      <label class="select-wrap fixed">
+        <select id="midSort" class="input sort-select" aria-label="排序">
+          <option value="recent" ${!sortAlpha ? 'selected' : ''}>最近</option>
+          <option value="alpha" ${sortAlpha ? 'selected' : ''}>名称</option>
+        </select>
+        ${CARET}
+      </label>
     </div>
     <div class="mid-list">
       ${groups.length === 0
         ? `<div class="empty-state">
-             <div style="font-size:28px">🔑</div>
+             ${ic('key')}
              <strong>${searchText ? '未找到匹配凭据' : '当前分类暂无凭据'}</strong>
-             <button id="btnMidAdd" class="btn primary sm" style="margin-top:6px">+ 添加新凭据</button>
+             <button id="btnMidAdd" class="btn primary sm">${ic('plus', 'sm')}添加新凭据</button>
            </div>`
         : groups.map((g) => `
           <button class="plat-row ${g.domain === selectedGroupKey ? 'active' : ''}" data-gkey="${esc(g.domain)}">
-            ${renderLogo(g.accounts[0]?.domain || g.domain, g.title, 38, g.itemKind)}
+            ${renderLogo(g.accounts[0]?.domain || g.domain, g.title, 32, g.itemKind)}
             <div class="plat-info">
               <div class="plat-title-row">
                 <span class="plat-title">${esc(g.title)}</span>
-                ${g.isFavorite ? '<span style="color:var(--gold);font-size:12px">★</span>' : ''}
+                ${g.isFavorite ? `<span class="plat-fav" title="收藏">${ic('star', 'sm')}</span>` : ''}
               </div>
               <div class="plat-sub">${esc(g.subtitle)}</div>
             </div>
             ${g.isMultiAccount
               ? `<span class="pill">${g.accounts.length} 账号</span>`
-              : (g.itemKind !== 'login' ? `<span class="pill">${esc(kindMeta(g.itemKind).short)}</span>` : '')}
+              : (g.itemKind !== 'login' ? `<span class="pill neutral">${esc(kindMeta(g.itemKind).short)}</span>` : '')}
           </button>`).join('')}
     </div>`;
 
@@ -423,7 +481,7 @@ function renderDetailColumn() {
   const groups = filteredGroups();
   const group = groups.find((g) => g.domain === selectedGroupKey) || groups[0];
   if (!group) {
-    det.innerHTML = `<div class="empty-state">${FOLD_SVG}<strong>选择或新增一条加密凭据</strong><span>支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记</span></div>`;
+    det.innerHTML = `<div class="empty-state">${foldSvg('kfTopEmpty')}<strong>选择或新增一条加密凭据</strong><span>支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记</span></div>`;
     return;
   }
 
@@ -475,108 +533,113 @@ function renderDetailColumn() {
     if (primaryOtp) break;
   }
 
+  const copyBtn = (attrs, label = '复制') => `<button class="btn secondary sm" ${attrs}>${ic('copy', 'sm')}${label}</button>`;
+  const revealBtn = (attrs, shown) => `<button class="btn secondary sm" ${attrs}>${ic(shown ? 'eye-off' : 'eye', 'sm')}${shown ? '隐藏' : '显示'}</button>`;
+
   det.innerHTML = `
     <div class="detail-wrap">
-      <div class="detail-head">
+      <header class="detail-head">
         <div class="detail-head-left">
-          ${renderLogo(acc.domain, acc.title, 58, kind)}
-          <div>
-            <div class="row-gap">
+          ${renderLogo(acc.domain, acc.title, 48, kind)}
+          <div class="detail-head-text">
+            <div class="row-gap tight">
               <h1 class="detail-title">${esc(acc.title)}</h1>
-              <button id="btnDetFav" class="ghost-icon" title="收藏">${group.isFavorite ? '⭐' : '☆'}</button>
+              <button id="btnDetFav" class="ghost-icon fav ${group.isFavorite ? 'on' : ''}" title="收藏" aria-pressed="${group.isFavorite ? 'true' : 'false'}">${ic('star')}</button>
             </div>
-            <div class="detail-sub">${kind === 'login' ? `🌐 ${esc(acc.domain)}` : `🛡️ ${esc(km.title)} · 已与浏览器网页自动填充隔离`}</div>
+            <div class="detail-sub">${kind === 'login'
+              ? `${ic('globe', 'sm')}<span>${esc(acc.domain)}</span>`
+              : `${ic('shield', 'sm')}<span>${esc(km.title)} · 已与浏览器网页自动填充隔离</span>`}</div>
           </div>
         </div>
         <div class="detail-actions">
-          ${kind === 'login' ? '<button id="btnDetAddSame" class="btn secondary">+ 同平台账号</button>' : ''}
-          <button id="btnDetEdit" class="btn primary">编辑</button>
+          ${kind === 'login' ? `<button id="btnDetAddSame" class="btn secondary sm">${ic('plus', 'sm')}同平台账号</button>` : ''}
+          <button id="btnDetEdit" class="btn secondary sm">${ic('edit', 'sm')}编辑</button>
         </div>
-      </div>
+      </header>
 
       ${kind === 'login' && group.accounts.length > 1 ? `
-        <div>
-          <div class="row-between" style="margin-bottom:8px">
-            <span class="row-label" style="margin:0">同平台账号（${group.accounts.length}）</span>
+        <section class="detail-section">
+          <div class="section-head">
+            <span class="section-label">同平台账号<span class="tnum">（${group.accounts.length}）</span></span>
             ${acc.id !== group.accounts[0].id ? '<button id="btnSetDefaultAcc" class="btn link sm">设为默认账号</button>' : '<span class="pill ok">当前默认填充账号</span>'}
           </div>
           <div class="account-pills">
             ${group.accounts.map((a, idx) => `
-              <button class="acc-pill ${a.id === acc.id ? 'active' : ''}" data-acc-id="${esc(a.id)}">
-                ${esc(a.username)} ${idx === 0 ? '· 默认' : ''}
-              </button>`).join('')}
+              <button class="acc-pill ${a.id === acc.id ? 'active' : ''}" data-acc-id="${esc(a.id)}">${esc(a.username)}${idx === 0 ? ' · 默认' : ''}</button>`).join('')}
           </div>
-        </div>` : ''}
+        </section>` : ''}
 
       ${showUser || showPw ? `
         <div class="card tight">
           ${showUser ? `
             <div class="card-row">
-              <div>
+              <div class="row-text">
                 <div class="row-label">${esc(km.userLabel)}</div>
                 <div class="row-value ${kind !== 'login' ? 'mono' : ''}">${esc(acc.username)}</div>
               </div>
-              <button id="btnCopyUser" class="btn secondary sm">复制</button>
+              <div class="row-actions">${copyBtn('id="btnCopyUser"')}</div>
             </div>` : ''}
           ${showPw ? `
             <div class="card-row">
-              <div>
+              <div class="row-text">
                 <div class="row-label">${esc(km.pwLabel)}</div>
-                <div class="row-value mono">${revealPassword ? esc(acc.password) : '••••••••••••••••'}</div>
+                <div class="row-value secret">${revealPassword ? esc(acc.password) : '••••••••••••••••'}</div>
               </div>
-              <div class="row-gap">
-                <button id="btnRevealPw" class="btn secondary sm">${revealPassword ? '隐藏' : '显示'}</button>
-                <button id="btnCopyPw" class="btn primary sm">安全复制</button>
+              <div class="row-actions">
+                ${revealBtn('id="btnRevealPw"', revealPassword)}
+                ${copyBtn('id="btnCopyPw"', '安全复制')}
               </div>
             </div>` : ''}
         </div>` : ''}
 
       ${snippet ? `
         <button id="btnQuickCopy" class="quick-copy-banner" type="button">
-          <div>
-            <div style="font-weight:750;font-size:14.5px">${esc(snippet.label)}</div>
-            <div class="mono" style="font-size:12px;color:var(--sub);margin-top:2px">${esc(snippet.hint)}</div>
+          <span class="qc-icon">${ic(KIND_ICON[kind] || 'copy')}</span>
+          <div class="qc-text">
+            <div class="qc-title">${esc(snippet.label)}</div>
+            <div class="qc-hint">${esc(snippet.hint)}</div>
           </div>
-          <span class="pill">一键安全复制</span>
+          <span class="pill">${ic('copy', 'sm')}一键安全复制</span>
         </button>` : ''}
 
       ${metaRows.length > 0 || hasSshPem ? `
         <div class="card tight">
           ${metaRows.map((r, idx) => `
             <div class="card-row">
-              <div>
+              <div class="row-text">
                 <div class="row-label">${esc(r.label)}</div>
                 <div class="row-value ${r.mono ? 'mono' : ''}">${esc(r.val)}</div>
               </div>
-              <button class="btn secondary sm" data-copy-meta="${idx}">复制</button>
+              <div class="row-actions">${copyBtn(`data-copy-meta="${idx}"`)}</div>
             </div>`).join('')}
           ${hasSshPem ? `
-            <div class="card-row" style="flex-direction:column;align-items:stretch">
+            <div class="card-row stacked">
               <div class="row-between">
-                <div>
+                <div class="row-text">
                   <div class="row-label">SSH 私钥 (PEM)</div>
-                  <div class="mono" style="font-size:12.5px;color:${revealSshKey ? 'var(--danger)' : 'var(--sub)'}">
-                    ${revealSshKey ? '已展开明文，切勿截图' : '••••••••••••••（已加密隐藏）'}
-                  </div>
+                  <div class="row-value hint ${revealSshKey ? 'danger' : ''}">${revealSshKey ? '已展开明文，切勿截图' : '••••••••••••••（已加密隐藏）'}</div>
                 </div>
-                <div class="row-gap">
-                  <button id="btnRevealSsh" class="btn secondary sm">${revealSshKey ? '隐藏' : '显示'}</button>
-                  <button id="btnCopySsh" class="btn primary sm">复制私钥</button>
+                <div class="row-actions">
+                  ${revealBtn('id="btnRevealSsh"', revealSshKey)}
+                  ${copyBtn('id="btnCopySsh"', '复制私钥')}
                 </div>
               </div>
-              ${revealSshKey ? `<div class="code-box" style="margin-top:10px;max-height:200px;overflow:auto">${esc(m.sshPrivateKey)}</div>` : ''}
+              ${revealSshKey ? `<div class="code-box scroll">${esc(m.sshPrivateKey)}</div>` : ''}
             </div>` : ''}
         </div>` : ''}
 
       ${primaryOtp ? `
-        <div id="otpHeroCard" class="otp-card">
+        <div id="otpHeroCard" class="otp-card" title="点击复制">
           <div>
             <div class="row-label">${esc(primaryOtp.label || '动态验证码 (RFC 6238)')}</div>
-            <div id="otpDigits" class="otp-digits mono">------</div>
+            <div id="otpDigits" class="otp-digits">------</div>
           </div>
-          <div class="row-gap">
-            <span id="otpRem" class="pill">30s</span>
-            <span class="btn secondary sm">点击复制</span>
+          <div class="otp-side">
+            <span class="otp-copy-hint">${ic('copy', 'sm')}点击复制</span>
+            <div class="otp-ring">
+              <svg viewBox="0 0 32 32" aria-hidden="true"><circle class="track" cx="16" cy="16" r="14.5"/><circle id="otpRingProg" class="prog" cx="16" cy="16" r="14.5"/></svg>
+              <span id="otpRem">30s</span>
+            </div>
           </div>
         </div>` : ''}
 
@@ -585,10 +648,10 @@ function renderDetailColumn() {
         if (!fields.length) return '';
         const collapsed = collapsedSectionIds.has(sec.id);
         return `
-          <div>
+          <section class="detail-section">
             ${sec.name ? `
-              <button class="btn link" data-toggle-sec="${esc(sec.id)}" style="width:100%;display:flex;justify-content:space-between;padding:4px 2px">
-                <strong>${esc(sec.name)}</strong><span>${collapsed ? '▸' : '▾'}</span>
+              <button class="section-toggle" data-toggle-sec="${esc(sec.id)}" aria-expanded="${collapsed ? 'false' : 'true'}">
+                <span>${esc(sec.name)}</span>${ic(collapsed ? 'chevron-right' : 'chevron-down', 'sm')}
               </button>` : ''}
             ${collapsed ? '' : `
               <div class="card tight">
@@ -598,34 +661,32 @@ function renderDetailColumn() {
                   const val = f.type === 'address' ? [f.region, f.value, f.postal].filter(Boolean).join(' ') : f.value;
                   return `
                     <div class="card-row">
-                      <div>
+                      <div class="row-text">
                         <div class="row-label">${esc(f.label || f.type)}</div>
-                        <div class="row-value ${f.type === 'password' ? 'mono' : ''}">${isSecret && !shown ? '••••••••••' : esc(val)}</div>
+                        <div class="row-value ${f.type === 'password' ? 'secret' : ''}">${isSecret && !shown ? '••••••••••' : esc(val)}</div>
                       </div>
-                      <div class="row-gap">
-                        ${isSecret ? `<button class="btn secondary sm" data-reveal-field="${esc(f.id)}">${shown ? '隐藏' : '显示'}</button>` : ''}
-                        <button class="btn secondary sm" data-copy-field="${esc(f.id)}">复制</button>
+                      <div class="row-actions">
+                        ${isSecret ? revealBtn(`data-reveal-field="${esc(f.id)}"`, shown) : ''}
+                        ${copyBtn(`data-copy-field="${esc(f.id)}"`)}
                       </div>
                     </div>`;
                 }).join('')}
               </div>`}
-          </div>`;
+          </section>`;
       }).join('')}
 
       ${acc.notes ? `
-        <div class="card">
-          <div class="row-between" style="margin-bottom:6px">
-            <span class="row-label" style="margin:0">${kind === 'secureNote' ? '加密内容' : '备注'}</span>
-            ${kind === 'secureNote' ? '<button id="btnCopyNote" class="btn secondary sm">复制正文</button>' : ''}
+        <div class="card stack">
+          <div class="card-head">
+            <span class="section-label">${kind === 'secureNote' ? '加密内容' : '备注'}</span>
+            ${kind === 'secureNote' ? `<button id="btnCopyNote" class="btn secondary sm">${ic('copy', 'sm')}复制正文</button>` : ''}
           </div>
-          <div class="${kind === 'secureNote' ? 'code-box' : ''}" style="white-space:pre-wrap">${esc(acc.notes)}</div>
+          <div class="${kind === 'secureNote' ? 'code-box' : 'note-text'}">${esc(acc.notes)}</div>
         </div>` : ''}
 
-      <div class="card" style="padding:12px 16px">
-        <div class="row-between">
-          <span style="color:var(--ok);font-weight:700;font-size:13px">🛡️ 版本与加密认证通过</span>
-          <span class="mono" style="font-size:12px;color:var(--sub)">HKDF-SHA-256 + AES-256-GCM · ${esc((acc.objectIDHex || '').slice(0, 10))} · 第 ${acc.keyGeneration} 代</span>
-        </div>
+      <div class="integrity-strip">
+        <span class="integrity-ok">${ic('shield-check', 'sm')}版本与加密认证通过</span>
+        <span class="integrity-meta">HKDF-SHA-256 + AES-256-GCM · ${esc((acc.objectIDHex || '').slice(0, 10))} · 第 ${acc.keyGeneration} 代</span>
       </div>
     </div>`;
 
@@ -705,6 +766,13 @@ function renderDetailColumn() {
           dEl.classList.toggle('urgent', liveTotp.remainingSeconds <= 5);
         }
         if (rEl) rEl.textContent = `${liveTotp.remainingSeconds}s`;
+        const ring = $('otpRingProg');
+        if (ring) {
+          const period = Number(liveTotp.period) || 30;
+          const frac = Math.max(0, Math.min(1, liveTotp.remainingSeconds / period));
+          ring.style.strokeDashoffset = String(91.1 * (1 - frac));
+          ring.classList.toggle('urgent', liveTotp.remainingSeconds <= 5);
+        }
       } catch {}
     };
     tickOtp();
@@ -720,32 +788,38 @@ function renderConflictWorkbench(det) {
   const conflicts = state.conflicts || [];
   det.innerHTML = `
     <div class="detail-wrap">
-      <div>
+      <header class="pane-head">
         <h1 class="detail-title">${esc(t('sync.conflictsTitle'))}</h1>
         <p class="detail-sub">${esc(t('sync.conflictsSub'))}</p>
-      </div>
+      </header>
       ${conflicts.length === 0
-        ? `<div class="callout ok"><strong>${esc(t('sync.conflictsClean'))}</strong></div>`
+        ? `<div class="callout ok">${ic('shield-check')}<div class="callout-body"><strong>${esc(stripGlyph(t('sync.conflictsClean')))}</strong></div></div>`
         : conflicts.map((c) => `
-          <div class="card">
-            <div class="row-between" style="margin-bottom:12px">
-              <strong>${esc(c.itemTitle)} · ${esc(c.domain || t('kind.apiCredentialShort'))}</strong>
+          <div class="card stack">
+            <div class="card-head">
+              <span class="card-title">${ic('merge')}<span>${esc(c.itemTitle)} · ${esc(c.domain || t('kind.apiCredentialShort'))}</span></span>
               <span class="pill danger">${c.branches.length}</span>
             </div>
             <div class="grid-2">
               ${c.branches.map((b, idx) => `
-                <div class="card" style="background:var(--bg)">
-                  <div class="row-between" style="margin-bottom:8px">
-                    <strong style="color:var(--brand)">${idx === 0 ? 'A' : 'B'} · ${esc(b.authorDeviceName)}</strong>
-                    <span class="mono" style="font-size:11.5px;color:var(--sub)">${esc((b.objectIDHex || '').slice(0, 8))}</span>
+                <div class="branch-card">
+                  <div class="card-head">
+                    <span class="branch-name">${idx === 0 ? 'A' : 'B'} · ${esc(b.authorDeviceName)}</span>
+                    <span class="branch-hex">${esc((b.objectIDHex || '').slice(0, 8))}</span>
                   </div>
-                  <div class="row-label">${esc(t('kind.userLabel.login'))}</div>
-                  <div class="row-value mono" style="font-size:13px;margin-bottom:8px">${esc(b.username)}</div>
-                  <div class="row-label">${esc(t('kind.pwLabel.login'))}</div>
-                  <div class="row-value mono" style="font-size:13px;margin-bottom:8px">${esc(b.password)}</div>
-                  <div class="row-label">${esc(t('dev.notes'))}</div>
-                  <div style="font-size:13px;margin-bottom:12px;white-space:pre-wrap">${esc(b.notes || t('app.empty'))}</div>
-                  <button class="btn primary sm" style="width:100%" data-merge-id="${esc(c.id)}" data-merge-idx="${idx}">${esc(t('sync.conflictsAdopt'))}</button>
+                  <div>
+                    <div class="row-label">${esc(t('kind.userLabel.login'))}</div>
+                    <div class="row-value mono">${esc(b.username)}</div>
+                  </div>
+                  <div>
+                    <div class="row-label">${esc(t('kind.pwLabel.login'))}</div>
+                    <div class="row-value mono">${esc(b.password)}</div>
+                  </div>
+                  <div>
+                    <div class="row-label">${esc(t('dev.notes'))}</div>
+                    <div class="note-text">${esc(b.notes || t('app.empty'))}</div>
+                  </div>
+                  <button class="btn secondary sm block" data-merge-id="${esc(c.id)}" data-merge-idx="${idx}">${ic('check', 'sm')}${esc(t('sync.conflictsAdopt'))}</button>
                 </div>`).join('')}
             </div>
           </div>`).join('')}
@@ -783,53 +857,56 @@ function renderSyncCenter(det) {
   const hub = p?.synologyHub;
   det.innerHTML = `
     <div class="detail-wrap">
-      <div>
+      <header class="pane-head">
         <h1 class="detail-title">${esc(t('sync.title'))}</h1>
         <p class="detail-sub">${esc(t('sync.subtitle'))}</p>
-      </div>
-      <div class="grid-2">
-        <div class="card">
-          <div class="row-between" style="margin-bottom:10px">
-            <strong>💻 ${esc(t('sync.lanTitle'))}</strong>
+      </header>
+      <div class="grid-2 collapse">
+        <div class="card stack">
+          <div class="card-head">
+            <span class="card-title">${ic('laptop')}<span>${esc(t('sync.lanTitle'))}</span></span>
             <span class="pill ok">${esc(t('sync.lanListening', { port: state.lanListeningPort || '—' }))}</span>
           </div>
-          <p style="font-size:12.5px;color:var(--sub);margin:0 0 12px">${esc(t('sync.lanDesc'))}</p>
+          <p class="card-desc">${esc(t('sync.lanDesc'))}</p>
           <div class="row-gap">
             <input id="lanHost" class="input mono" placeholder="192.168.1.10" value="127.0.0.1" />
-            <input id="lanPort" class="input mono" placeholder="${esc(t('dev.port'))}" style="width:96px;flex:none" />
+            <input id="lanPort" class="input mono w-port" placeholder="${esc(t('dev.port'))}" />
           </div>
-          <div class="row-gap" style="margin-top:10px">
-            <button id="btnLanSyncNow" class="btn primary" style="flex:1">${esc(t('sync.lanSyncNow'))}</button>
+          <div class="row-gap">
+            <button id="btnLanSyncNow" class="btn primary grow">${ic('sync')}${esc(t('sync.lanSyncNow'))}</button>
             <button id="btnOpenPairFromSync" class="btn secondary">${esc(t('sync.xwingPair'))}</button>
           </div>
         </div>
 
-        <div class="card">
-          <div class="row-between" style="margin-bottom:10px">
-            <strong>🖧 ${esc(t('sync.hubTitle'))}</strong>
-            ${hub?.isApprovedByDSM ? `<span class="pill warn">${esc(t('sync.hubBound'))}</span>` : `<span class="pill">${esc(t('sync.hubUnbound'))}</span>`}
+        <div class="card stack">
+          <div class="card-head">
+            <span class="card-title">${ic('nas')}<span>${esc(t('sync.hubTitle'))}</span></span>
+            ${hub?.isApprovedByDSM ? `<span class="pill pending">${esc(t('sync.hubBound'))}</span>` : `<span class="pill neutral">${esc(t('sync.hubUnbound'))}</span>`}
           </div>
           ${hub?.isApprovedByDSM ? `
-            <div class="callout warn" style="margin-bottom:12px">
-              <strong>${esc(hub.isSimulatedOffline ? t('sync.state.hubOffline') : t('sync.state.hubUnverified'))}</strong><br/>
-              <span class="mono" style="font-size:12px">${esc(hub.endpointURL)}</span>
+            <div class="callout pending">
+              ${ic('alert')}
+              <div class="callout-body">
+                <strong>${esc(hub.isSimulatedOffline ? t('sync.state.hubOffline') : t('sync.state.hubUnverified'))}</strong>
+                <span class="mono-line">${esc(hub.endpointURL)}</span>
+              </div>
             </div>
             <div class="row-gap">
-              <button id="btnHubSyncNow" class="btn primary" style="flex:1">${esc(t('sync.hubSyncNow'))}</button>
+              <button id="btnHubSyncNow" class="btn primary grow">${ic('sync')}${esc(t('sync.hubSyncNow'))}</button>
               <button id="btnHubUnbind" class="btn secondary">${esc(t('sync.hubUnbindBtn'))}</button>
             </div>` : `
-            <p style="font-size:12.5px;color:var(--sub);margin:0 0 10px">${esc(t('sync.hubZeroKnowledge'))}</p>
+            <p class="card-desc">${esc(t('sync.hubZeroKnowledge'))}</p>
             <input id="hubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
-            <input id="hubToken" class="input mono" placeholder="Bearer Token" style="margin-top:8px" />
-            <button id="btnHubBind" class="btn primary" style="width:100%;margin-top:10px">${esc(t('sync.hubBind'))}</button>`}
+            <input id="hubToken" class="input mono" placeholder="Bearer Token" />
+            <button id="btnHubBind" class="btn primary block">${ic('link')}${esc(t('sync.hubBind'))}</button>`}
         </div>
       </div>
 
       ${(state.syncActivityLog || []).length > 0 ? `
-        <div class="card">
-          <div class="row-label">${esc(t('sync.auditLog'))}</div>
+        <section class="detail-section">
+          <div class="section-label">${esc(t('sync.auditLog'))}</div>
           <div class="code-box">${state.syncActivityLog.map(esc).join('\n')}</div>
-        </div>` : ''}
+        </section>` : ''}
     </div>`;
 
   $('btnLanSyncNow')?.addEventListener('click', async () => {
@@ -875,60 +952,65 @@ function renderChromeBridgePanel(det) {
   const isWin = cb.platform === 'windows';
   det.innerHTML = `
     <div class="detail-wrap">
-      <div>
+      <header class="pane-head">
         <h1 class="detail-title">${esc(t('win.chromeTitle'))}</h1>
         <p class="detail-sub">${esc(t('win.chromeSub'))}</p>
-      </div>
+      </header>
 
-      <div class="card">
+      <div class="card stack">
         <div class="switch-row">
-          <div>
-            <strong>${esc(t('win.chromeShareTitle'))}</strong>
-            <div style="font-size:12.5px;color:var(--sub);margin-top:3px">${esc(t('win.chromeShareSub'))}</div>
+          <div class="row-text">
+            <div class="row-title">${esc(t('win.chromeShareTitle'))}</div>
+            <div class="row-meta">${esc(t('win.chromeShareSub'))}</div>
           </div>
-          <button id="btnToggleChromeShare" class="toggle-btn ${cb.shareSessionWithBrowser ? 'on' : ''}" type="button"></button>
+          <button id="btnToggleChromeShare" class="toggle-btn ${cb.shareSessionWithBrowser ? 'on' : ''}" type="button" role="switch" aria-checked="${cb.shareSessionWithBrowser ? 'true' : 'false'}" aria-label="${esc(t('win.chromeShareTitle'))}"></button>
         </div>
-        <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div class="grid-2">
           <div class="callout ${cb.activeConnections > 0 ? 'ok' : 'neutral'}">
-            <strong>${esc(t('win.chromePipeLive'))}</strong><br/>
-            ${cb.activeConnections > 0 ? esc(t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' })) : esc(t('win.chromePipeWaiting'))}
+            ${ic(cb.activeConnections > 0 ? 'link' : 'clock')}
+            <div class="callout-body">
+              <strong>${esc(t('win.chromePipeLive'))}</strong>
+              ${cb.activeConnections > 0 ? esc(stripGlyph(t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' }))) : esc(t('win.chromePipeWaiting'))}
+            </div>
           </div>
           <div class="callout neutral">
-            <strong>IPC (${esc(cb.ipcTransport)})</strong><br/>
-            <span class="mono" style="font-size:11.5px;word-break:break-all">${esc(cb.ipcEndpoint)}</span>
+            ${ic('network')}
+            <div class="callout-body">
+              <strong>IPC (${esc(cb.ipcTransport)})</strong>
+              <span class="mono-line">${esc(cb.ipcEndpoint)}</span>
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="card">
-        <strong style="font-size:15px">${esc(t('win.chromeRegTitle'))}</strong>
-        <div class="row-gap" style="margin-top:10px">
+      <div class="card stack">
+        <div class="card-title">${esc(t('win.chromeRegTitle'))}</div>
+        <div class="row-gap">
           <input id="chromeExtId" class="input mono" placeholder="abcdefghijklmnopabcdefghijklmnop" />
-          <button id="btnChromeReg" class="btn primary" style="flex:none">${esc(t('win.chromeRegBtn'))}</button>
-          <button id="btnChromeUnreg" class="btn danger" style="flex:none">${esc(t('win.chromeUnregBtn'))}</button>
+          <button id="btnChromeReg" class="btn primary">${esc(t('win.chromeRegBtn'))}</button>
+          <button id="btnChromeUnreg" class="btn danger">${esc(t('win.chromeUnregBtn'))}</button>
         </div>
-
-        <div style="margin-top:14px">
+        <div class="list-rows">
           ${(cb.browsers || []).map((b) => `
-            <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--line)">
-              <div>
-                <strong>${esc(b.browser)}</strong>
-                <div class="mono" style="font-size:11.5px;color:var(--sub)">${esc(b.targetPath)}</div>
+            <div class="list-row">
+              <div class="row-text">
+                <div class="row-title">${esc(b.browser)}</div>
+                <div class="row-meta mono">${esc(b.targetPath)}</div>
               </div>
-              <span class="pill ${b.installed ? 'ok' : ''}">${b.installed ? esc(t('win.chromeInstalled')) : esc(t('win.chromeNotInstalled'))}</span>
+              <span class="pill ${b.installed ? 'ok' : 'neutral'}">${b.installed ? `${ic('check', 'sm')}${esc(stripGlyph(t('win.chromeInstalled')))}` : esc(t('win.chromeNotInstalled'))}</span>
             </div>`).join('')}
         </div>
       </div>
 
-      <div class="card">
-        <div class="row-between" style="margin-bottom:8px">
-          <strong>${esc(t('chrome.installTitle'))}</strong>
-          <button id="btnCopyPs1" class="btn secondary sm">${esc(t('app.copy'))}</button>
+      <div class="card stack">
+        <div class="card-head">
+          <span class="card-title">${ic('terminal')}<span>${esc(t('chrome.installTitle'))}</span></span>
+          <button id="btnCopyPs1" class="btn secondary sm">${ic('copy', 'sm')}${esc(t('app.copy'))}</button>
         </div>
         <div id="ps1Cmd" class="code-box">${isWin ? `.\\scripts\\install-chrome-native-host.ps1 <YOUR_32_CHAR_EXTENSION_ID>` : `./scripts/install-chrome-native-host.sh <YOUR_32_CHAR_EXTENSION_ID>`}</div>
-        <div style="font-size:12px;color:var(--sub);margin-top:8px">
-          Native Host: <code class="mono">${esc(cb.nativeHostBinary)}</code><br/>
-          Manifest: <code class="mono">${esc(cb.manifestPath)}</code>
+        <div class="card-foot">
+          Native Host: <code>${esc(cb.nativeHostBinary)}</code><br/>
+          Manifest: <code>${esc(cb.manifestPath)}</code>
         </div>
       </div>
     </div>`;
@@ -961,40 +1043,50 @@ function renderIdentitySecurity(det) {
   const p = state.activeProfile;
   det.innerHTML = `
     <div class="detail-wrap">
-      <h1 class="detail-title">${esc(t('win.securityTitle'))}</h1>
+      <header class="pane-head">
+        <h1 class="detail-title">${esc(t('win.securityTitle'))}</h1>
+      </header>
       <div class="card tight">
-        <div class="card-row" style="cursor:pointer" id="secChangePw">
-          <div><strong>🔑 ${esc(t('auth.changePassword'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.changePasswordSub'))}</div></div>
-          <span>›</span>
+        <div class="card-row clickable" id="secChangePw">
+          <span class="row-icon">${ic('key')}</span>
+          <div class="row-text"><div class="row-title">${esc(t('auth.changePassword'))}</div><div class="row-meta">${esc(t('auth.changePasswordSub'))}</div></div>
+          ${ic('chevron-right', 'sm row-chev')}
         </div>
-        <div class="card-row" style="cursor:pointer" id="secViewKit">
-          <div><strong>🪪 ${esc(t('auth.emergencyKit'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.emergencyKitSub'))}</div></div>
-          <span>›</span>
+        <div class="card-row clickable" id="secViewKit">
+          <span class="row-icon">${ic('note')}</span>
+          <div class="row-text"><div class="row-title">${esc(t('auth.emergencyKit'))}</div><div class="row-meta">${esc(t('auth.emergencyKitSub'))}</div></div>
+          ${ic('chevron-right', 'sm row-chev')}
         </div>
-        <div class="card-row" style="cursor:pointer" id="secOpenPair">
-          <div><strong>📡 ${esc(t('sync.pairModalTitle'))}</strong></div>
-          <span>›</span>
+        <div class="card-row clickable" id="secOpenPair">
+          <span class="row-icon">${ic('network')}</span>
+          <div class="row-text"><div class="row-title">${esc(t('sync.pairModalTitle'))}</div></div>
+          ${ic('chevron-right', 'sm row-chev')}
         </div>
-        <div class="card-row" style="cursor:pointer" id="secNewId">
-          <div><strong>👤 ${esc(t('auth.createNew'))}</strong></div>
-          <span>›</span>
+        <div class="card-row clickable" id="secNewId">
+          <span class="row-icon">${ic('user')}</span>
+          <div class="row-text"><div class="row-title">${esc(t('auth.createNew'))}</div></div>
+          ${ic('chevron-right', 'sm row-chev')}
         </div>
       </div>
 
-      <div class="card">
-        <div class="row-label">${esc(t('win.trustedDevices', { count: (p?.trustedPeers?.length || 0) + 1 }))}</div>
-        <div class="row-between" style="padding:8px 0">
-          <strong>💻 ${esc(state.deviceName)} ${esc(t('win.thisDevice'))}</strong>
-          <span class="pill ok">${esc(t('win.currentSession'))}</span>
+      <section class="detail-section">
+        <div class="section-label">${esc(t('win.trustedDevices', { count: (p?.trustedPeers?.length || 0) + 1 }))}</div>
+        <div class="card tight">
+          <div class="card-row">
+            <span class="row-icon">${ic('laptop')}</span>
+            <div class="row-text"><div class="row-title">${esc(state.deviceName)} ${esc(t('win.thisDevice'))}</div></div>
+            <span class="pill ok">${esc(t('win.currentSession'))}</span>
+          </div>
+          ${(p?.trustedPeers || []).map((peer) => `
+            <div class="card-row">
+              <span class="row-icon">${ic('phone')}</span>
+              <div class="row-text"><div class="row-title">${esc(peer.name)}</div></div>
+              <span class="integrity-meta">${esc(peer.mldsa65Fingerprint)}</span>
+            </div>`).join('')}
         </div>
-        ${(p?.trustedPeers || []).map((peer) => `
-          <div class="row-between" style="padding:8px 0;border-top:1px solid var(--line)">
-            <span>📱 ${esc(peer.name)}</span>
-            <span class="mono" style="font-size:12px;color:var(--sub)">${esc(peer.mldsa65Fingerprint)}</span>
-          </div>`).join('')}
-      </div>
+      </section>
 
-      <button id="secLockNow" class="btn danger" style="max-width:300px">🔒 ${esc(t('app.lockNow'))}</button>
+      <div><button id="secLockNow" class="btn danger">${ic('lock')}${esc(t('app.lockNow'))}</button></div>
     </div>`;
 
   $('secChangePw')?.addEventListener('click', openChangePasswordModal);
@@ -1110,14 +1202,14 @@ function openCreateIdentityModal() {
     <input id="ciName" class="input" placeholder="例如：个人、工作、运维" value="${state?.profiles?.length ? '' : '个人'}" />
     <label class="field-label">图标</label>
     <div class="chip-bar" id="ciGlyphs">
-      ${Object.entries(GLYPH_EMOJI).map(([k, em], i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-g="${k}">${em} ${k}</button>`).join('')}
+      ${Object.keys(GLYPH_ICON).map((k, i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-g="${k}">${glyphIcon(k, 'sm')}${k}</button>`).join('')}
     </div>
     <label class="field-label">设定主密码</label>
     <input id="ciPw" type="password" class="input" placeholder="建议 14 位以上或易记词组" />
     <label class="field-label">确认主密码</label>
     <input id="ciPw2" type="password" class="input" placeholder="再次输入主密码" />
     <p id="ciErr" class="err-text"></p>
-    <button id="btnCiSubmit" class="btn primary lg" style="margin-top:8px">生成 DPAPI 密钥并创建身份</button>
+    <div class="modal-actions"><button id="btnCiSubmit" class="btn primary">生成 DPAPI 密钥并创建身份</button></div>
   `);
   let glyph = 'user';
   document.querySelectorAll('#ciGlyphs .chip').forEach((b) => b.addEventListener('click', () => {
@@ -1134,11 +1226,11 @@ function openCreateIdentityModal() {
     $('btnCiSubmit').textContent = '正在执行 Argon2id 64 MiB 密钥派生…';
     try {
       const receipt = await api('/api/identities/create', { displayName, glyph, masterPassword: pw });
-      showModal('🛡️ 请纸质抄录 14 组离线应急卡', `
-        <p style="font-size:13px;color:var(--sub);margin:0 0 12px">此 256-bit Secret Key 已受 Windows DPAPI 保护；请立即离线抄写，切勿上传云相册：</p>
+      showModal('请纸质抄录 14 组离线应急卡', `
+        <p class="lead">此 256-bit Secret Key 已受 Windows DPAPI 保护；请立即离线抄写，切勿上传云相册：</p>
         <div class="kit-grid">${receipt.emergencyKitGroups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
-        <div class="code-box" style="margin-top:10px">${esc(receipt.emergencyKitString)}</div>
-        <button id="btnKitSaved" class="btn primary lg" style="margin-top:12px">我已离线抄录，进入保险库</button>
+        <div class="code-box">${esc(receipt.emergencyKitString)}</div>
+        <div class="modal-actions"><button id="btnKitSaved" class="btn primary">我已离线抄录，进入保险库</button></div>
       `);
       $('btnKitSaved').addEventListener('click', async () => {
         closeModal();
@@ -1337,43 +1429,44 @@ function openItemEditorModal(existing, prefill = {}) {
         <label class="field-label">${esc(km.pwLabel)}</label>
         <div class="row-gap">
           <input id="edPw" class="input mono" value="${esc(existing?.password || '')}" />
-          <button id="btnEdGen" type="button" class="btn secondary" style="flex:none">${esc(t('app.generate'))}</button>
-          <button id="btnEdPhrase" type="button" class="btn secondary" style="flex:none">${esc(t('gen.passphrase'))}</button>
+          <button id="btnEdGen" type="button" class="btn secondary">${ic('dice')}${esc(t('app.generate'))}</button>
+          <button id="btnEdPhrase" type="button" class="btn secondary">${esc(t('gen.passphrase'))}</button>
         </div>` : ''}
 
       ${kind === 'login' ? `
-        <div class="card" style="margin-top:12px;background:var(--wash)">
-          <div class="row-between" style="gap:8px;flex-wrap:wrap">
-            <strong style="font-size:12.5px;color:var(--brand)">⏱️ ${esc(t('otp.sectionTitle'))}</strong>
+        <div class="form-panel">
+          <div class="row-between row-gap wrap">
+            <span class="form-panel-title">${ic('clock', 'sm')}${esc(t('otp.sectionTitle'))}</span>
             <div class="row-gap">
-              <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">📋 ${esc(t('otp.readClipboard'))}</button>
-              <button id="btnOtpFromFile" type="button" class="btn secondary sm">🖼️ ${esc(t('otp.importImageFile'))}</button>
+              <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">${ic('clipboard', 'sm')}${esc(t('otp.readClipboard'))}</button>
+              <button id="btnOtpFromFile" type="button" class="btn secondary sm">${ic('image', 'sm')}${esc(t('otp.importImageFile'))}</button>
               <input id="otpFileInput" type="file" accept="image/*" class="hidden" />
             </div>
           </div>
-          <div id="otpImportHint" style="font-size:12px;color:var(--sub);margin-top:6px">
-            ${esc(t('otp.hintWin'))}
-          </div>
+          <div id="otpImportHint" class="field-help">${esc(t('otp.hintWin'))}</div>
         </div>` : ''}
 
       ${kind !== 'secureNote' || hasCustomFields ? `
-        <div class="card" style="margin-top:12px;background:var(--wash)">
+        <div class="form-panel">
           <div class="row-between">
-            <strong style="font-size:12.5px;color:var(--brand)">${esc(t('field.customSectionHeader'))}</strong>
+            <span class="form-panel-title">${esc(t('field.customSectionHeader'))}</span>
             <div class="row-gap">
-              <select id="edNewFieldType" class="input" style="width:150px;padding:4px 8px;font-size:12px">
-                ${getFieldTypes().map((ft) => `<option value="${ft.id}">${esc(ft.title)}</option>`).join('')}
-              </select>
-              <button id="btnAddCustomField" type="button" class="btn secondary sm">${esc(t('field.addField'))}</button>
+              <label class="select-wrap">
+                <select id="edNewFieldType" class="input" aria-label="${esc(t('field.addField'))}">
+                  ${getFieldTypes().map((ft) => `<option value="${ft.id}">${esc(ft.title)}</option>`).join('')}
+                </select>
+                ${CARET}
+              </label>
+              <button id="btnAddCustomField" type="button" class="btn secondary sm">${ic('plus', 'sm')}${esc(t('field.addField').replace(/^\+\s*/, ''))}</button>
             </div>
           </div>
-          <div id="customFieldsWrap" style="margin-top:8px;display:flex;flex-direction:column;gap:8px"></div>
+          <div id="customFieldsWrap" class="cf-list"></div>
         </div>` : ''}
 
       <label class="field-label">${kind === 'secureNote' ? esc(t('dev.noteBody')) : esc(t('dev.notes'))}</label>
       <textarea id="edNotes" class="input ${kind === 'secureNote' ? 'mono' : ''}" rows="${kind === 'secureNote' ? 6 : 2}">${esc(existing?.notes || '')}</textarea>
       <p id="edErr" class="err-text"></p>
-      <button id="btnEdSave" class="btn primary lg" style="margin-top:6px">${esc(t('win.saveEncrypted'))}</button>
+      <div class="modal-actions"><button id="btnEdSave" class="btn primary">${ic('lock')}${esc(t('win.saveEncrypted'))}</button></div>
     `);
 
     const applyOtpImportResult = (res, targetIdx = null) => {
@@ -1398,7 +1491,7 @@ function openItemEditorModal(existing, prefill = {}) {
           : t('otp.srcClipboardText');
       const okMsg = t('otp.importedSuccess', { source: srcLabel, code: res.liveFormatted, seconds: res.remainingSeconds });
       if ($('otpImportHint')) {
-        $('otpImportHint').innerHTML = `<span style="color:var(--ok);font-weight:600">${esc(okMsg)}</span>`;
+        $('otpImportHint').innerHTML = `<span class="ok">${ic('check', 'sm')} ${esc(stripGlyph(okMsg))}</span>`;
       }
       renderCustomFields();
       showToast(okMsg);
@@ -1409,15 +1502,15 @@ function openItemEditorModal(existing, prefill = {}) {
       if (!wrap) return;
       const fields = customSections[0].fields;
       if (!fields.length) {
-        wrap.innerHTML = '<span style="font-size:12px;color:var(--sub)">暂无扩展字段，可在上方一键读取剪贴板 TOTP，或在右上角添加其他字段。</span>';
+        wrap.innerHTML = '<span class="cf-empty">暂无扩展字段，可在上方一键读取剪贴板 TOTP，或在右上角添加其他字段。</span>';
         return;
       }
       wrap.innerHTML = fields.map((f, idx) => `
-        <div class="row-gap" style="background:var(--card);padding:8px;border-radius:10px;border:1px solid var(--line)">
-          <input class="input" style="width:115px;flex:none" data-cf-lbl="${idx}" placeholder="字段名" value="${esc(f.label)}" />
+        <div class="cf-row">
+          <input class="input cf-label" data-cf-lbl="${idx}" placeholder="字段名" value="${esc(f.label)}" />
           <input class="input mono" data-cf-val="${idx}" placeholder="${f.type === 'otp' ? 'Base32 密钥或 otpauth:// 链接' : '字段内容'}" value="${esc(f.value)}" />
-          ${f.type === 'otp' ? `<button type="button" class="btn secondary sm" style="flex:none" data-cf-otp-clip="${idx}" title="读取剪贴板文字或二维码截图">📋</button>` : ''}
-          <button type="button" class="ghost-icon" data-cf-del="${idx}">✕</button>
+          ${f.type === 'otp' ? `<button type="button" class="btn secondary sm" data-cf-otp-clip="${idx}" title="读取剪贴板文字或二维码截图" aria-label="读取剪贴板文字或二维码截图">${ic('clipboard', 'sm')}</button>` : ''}
+          <button type="button" class="ghost-icon" data-cf-del="${idx}" aria-label="删除">${ic('x', 'sm')}</button>
         </div>`).join('');
       wrap.querySelectorAll('[data-cf-lbl]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfLbl)].label = e.target.value; }));
       wrap.querySelectorAll('[data-cf-val]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfVal)].value = e.target.value; }));
@@ -1436,7 +1529,7 @@ function openItemEditorModal(existing, prefill = {}) {
         const res = await readOtpFromSystemOrBrowserClipboard();
         applyOtpImportResult(res);
       } catch (e) {
-        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span style="color:var(--danger)">${esc(e.message)}</span>`;
+        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span class="danger">${esc(e.message)}</span>`;
         showToast(e.message);
       }
     });
@@ -1448,7 +1541,7 @@ function openItemEditorModal(existing, prefill = {}) {
         const res = await decodeOtpFromImageBlob(file, 'image');
         applyOtpImportResult(res);
       } catch (err) {
-        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
+        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span class="danger">${esc(err.message)}</span>`;
         showToast(err.message);
       } finally {
         e.target.value = '';
@@ -1549,25 +1642,25 @@ function openItemEditorModal(existing, prefill = {}) {
 function openPairingModal() {
   let fetched = null;
   showModal('面对面 X-Wing 抗量子配对 (ML-KEM-768 + X25519)', `
-    <div class="chip-bar">
-      <button id="tabPairRecv" class="chip active">本机接收（新设备）</button>
-      <button id="tabPairSend" class="chip">向新设备发送当前身份</button>
+    <div class="seg" role="tablist">
+      <button id="tabPairRecv" class="active" role="tab">本机接收（新设备）</button>
+      <button id="tabPairSend" role="tab">向新设备发送当前身份</button>
     </div>
-    <div id="pairRecvPane">
-      <p style="font-size:13px;color:var(--sub)">开启 3 分钟一次性 X-Wing 接收窗口后，请在 Mac / iPhone / Android 输入本机 IP 与端口，当面核对 6 组指纹。</p>
+    <div id="pairRecvPane" class="pair-pane">
+      <p>开启 3 分钟一次性 X-Wing 接收窗口后，请在 Mac / iPhone / Android 输入本机 IP 与端口，当面核对 6 组指纹。</p>
       <div id="pairRecvStatus"></div>
-      <button id="btnStartPairRecv" class="btn primary lg" style="margin-top:10px">开启 3 分钟 X-Wing 接收窗口</button>
+      <button id="btnStartPairRecv" class="btn primary lg">${ic('network')}开启 3 分钟 X-Wing 接收窗口</button>
     </div>
-    <div id="pairSendPane" class="hidden">
-      <p style="font-size:13px;color:var(--sub)">输入新设备局域网 IP 和端口，核对 6 组指纹完全一致后发送 DPAPI Secret Key 与 KFW1 根密钥信封（绝不传主密码）。</p>
+    <div id="pairSendPane" class="pair-pane hidden">
+      <p>输入新设备局域网 IP 和端口，核对 6 组指纹完全一致后发送 DPAPI Secret Key 与 KFW1 根密钥信封（绝不传主密码）。</p>
       <div class="row-gap">
         <input id="psHost" class="input mono" placeholder="192.168.1.20" value="127.0.0.1" />
-        <input id="psPort" class="input mono" placeholder="端口" style="width:100px;flex:none" />
+        <input id="psPort" class="input mono w-port" placeholder="端口" />
       </div>
-      <button id="btnFetchOffer" class="btn secondary lg" style="margin-top:10px">1. 获取新设备公钥与 6 组指纹</button>
-      <div id="pairSendVerify" class="hidden" style="margin-top:12px">
-        <div class="callout ok"><strong>请当面核对 6 组指纹完全一致：</strong><div id="psFp" class="mono" style="font-size:17px;font-weight:800;margin-top:6px"></div></div>
-        <button id="btnConfirmPairSend" class="btn primary lg" style="margin-top:10px">2. 指纹一致 · X-Wing 加密发送</button>
+      <button id="btnFetchOffer" class="btn secondary lg">1. 获取新设备公钥与 6 组指纹</button>
+      <div id="pairSendVerify" class="hidden">
+        <div class="callout ok">${ic('shield-check')}<div class="callout-body"><strong>请当面核对 6 组指纹完全一致：</strong><span id="psFp" class="fingerprint"></span></div></div>
+        <button id="btnConfirmPairSend" class="btn primary lg">2. 指纹一致 · X-Wing 加密发送</button>
       </div>
       <p id="psErr" class="err-text"></p>
     </div>
@@ -1585,9 +1678,12 @@ function openPairingModal() {
     try {
       const r = await api('/api/sync/pairing/start', {});
       $('pairRecvStatus').innerHTML = `
-        <div class="callout ok" style="margin-top:10px">
-          <strong>监听端口 :${r.port}（3 分钟单次有效）</strong>
-          <div class="mono" style="font-size:18px;font-weight:800;margin-top:6px">${esc(r.fingerprint)}</div>
+        <div class="callout ok">
+          ${ic('shield-check')}
+          <div class="callout-body">
+            <strong>监听端口 :${esc(r.port)}（3 分钟单次有效）</strong>
+            <span class="fingerprint">${esc(r.fingerprint)}</span>
+          </div>
         </div>`;
       showToast(`X-Wing 接收窗口已开启 (:${r.port})`);
     } catch (e) { showToast(e.message); }
@@ -1622,14 +1718,14 @@ function openRecoveryModal() {
     <input id="rcPw" type="password" class="input" />
     <label class="field-label">群晖 / 自建同步中心地址（可选，若为空则填下方 KFW1 Base64）</label>
     <input id="rcHubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
-    <div class="grid-2" style="gap:8px">
+    <div class="grid-2 form-grid">
       <div><label class="field-label">匿名空间 ID</label><input id="rcSpace" class="input mono" placeholder="sp_..." /></div>
       <div><label class="field-label">设备 Token</label><input id="rcTok" class="input mono" placeholder="keyfold-dev-token" /></div>
     </div>
     <label class="field-label">或粘贴本地 root-key.kfwrap (Base64)</label>
     <textarea id="rcWrap" class="input mono" rows="2"></textarea>
     <p id="rcErr" class="err-text"></p>
-    <button id="btnRcSubmit" class="btn primary lg" style="margin-top:8px">离线校验应急卡并恢复</button>
+    <div class="modal-actions"><button id="btnRcSubmit" class="btn primary">离线校验应急卡并恢复</button></div>
   `);
   $('btnRcSubmit').addEventListener('click', async () => {
     $('rcErr').textContent = '';
@@ -1660,7 +1756,7 @@ function openChangePasswordModal() {
     <label class="field-label">确认新主密码</label>
     <input id="cpNew2" type="password" class="input" />
     <p id="cpErr" class="err-text"></p>
-    <button id="btnCpSave" class="btn primary lg" style="margin-top:8px">验证并更新主密码</button>
+    <div class="modal-actions"><button id="btnCpSave" class="btn primary">验证并更新主密码</button></div>
   `);
   $('btnCpSave').addEventListener('click', async () => {
     if ($('cpNew').value !== $('cpNew2').value) { $('cpErr').textContent = '两次新密码不一致'; return; }
@@ -1677,8 +1773,8 @@ async function openEmergencyKitModal() {
     const r = await api('/api/identities/emergency-kit');
     showModal('离线应急卡（KF1）', `
       <div class="kit-grid">${r.groups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
-      <div class="code-box" style="margin-top:10px">${esc(r.emergencyKitString)}</div>
-      <div class="callout warn" style="margin-top:10px">请纸质抄录并与主密码分开保管，切勿截图存入云相册。</div>
+      <div class="code-box">${esc(r.emergencyKitString)}</div>
+      <div class="callout pending">${ic('alert')}<div class="callout-body">请纸质抄录并与主密码分开保管，切勿截图存入云相册。</div></div>
     `);
   } catch (e) { showToast(e.message); }
 }
@@ -1729,70 +1825,79 @@ async function renderMigrationCenter(det) {
   const prev = migrationState.preview;
 
   det.innerHTML = `
-    <div style="max-width:860px;display:flex;flex-direction:column;gap:16px">
-      <div>
-        <h2 style="margin:0;font-size:24px">${esc(t('migrate.title'))}</h2>
-        <p style="margin:6px 0 0;color:var(--sub);font-size:13.5px">${esc(t('migrate.subtitle'))}</p>
-      </div>
+    <div class="detail-wrap">
+      <header class="pane-head">
+        <h1 class="detail-title">${esc(t('migrate.title'))}</h1>
+        <p class="detail-sub">${esc(t('migrate.subtitle'))}</p>
+      </header>
 
-      <div class="card">
-        <div class="row-label" style="margin-bottom:10px">${esc(t('migrate.sourcesTitle'))}</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px">
+      <section class="detail-section">
+        <div class="section-label">${esc(t('migrate.sourcesTitle'))}</div>
+        <div class="provider-grid">
           ${providers.map((p) => {
             const active = p.id === selected;
             const ready = p.status === 'available';
             return `
-              <button class="card" data-mig-provider="${esc(p.id)}" style="text-align:left;cursor:pointer;padding:12px;border:1.5px solid ${active ? 'var(--action)' : 'var(--line)'};background:${active ? 'var(--tint)' : 'var(--card)'};opacity:${ready ? '1' : '0.78'}">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-                  <strong style="font-size:14px">${esc(providerTitleKey(p.id, p.displayName))}</strong>
-                  <span class="pill ${ready ? 'ok' : ''}">${esc(ready ? t('migrate.statusAvailable') : t('migrate.statusComingSoon'))}</span>
+              <button class="provider-card ${active ? 'active' : ''} ${ready ? '' : 'soon'}" data-mig-provider="${esc(p.id)}" aria-pressed="${active ? 'true' : 'false'}">
+                <div class="card-head">
+                  <span class="row-title">${esc(providerTitleKey(p.id, p.displayName))}</span>
+                  <span class="pill ${ready ? 'ok' : 'neutral'}">${esc(ready ? t('migrate.statusAvailable') : t('migrate.statusComingSoon'))}</span>
                 </div>
-                <div style="font-size:12px;color:var(--sub);margin-top:6px;line-height:1.45">${esc(t(providerDescKey(p.id)))}</div>
+                <div class="card-desc">${esc(t(providerDescKey(p.id)))}</div>
               </button>`;
           }).join('')}
         </div>
-      </div>
+      </section>
 
       ${!isAvailable ? `
         <div class="callout neutral">
-          <strong>${esc(t('migrate.statusComingSoon'))}</strong><br/>
-          ${esc(t('migrate.comingSoonNotice'))}
+          ${ic('clock')}
+          <div class="callout-body">
+            <strong>${esc(t('migrate.statusComingSoon'))}</strong>
+            ${esc(t('migrate.comingSoonNotice'))}
+          </div>
         </div>
       ` : `
-        <div class="card" style="display:flex;flex-direction:column;gap:14px">
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button id="btnMigTabFile" class="btn ${migrationState.tab === 'file' ? 'primary' : 'secondary'} sm">${esc(t('migrate.tabFile'))}</button>
-            <button id="btnMigTabCli" class="btn ${migrationState.tab === 'cli' ? 'primary' : 'secondary'} sm">${esc(t('migrate.tabCli'))}</button>
+        <div class="card stack">
+          <div class="seg">
+            <button id="btnMigTabFile" class="${migrationState.tab === 'file' ? 'active' : ''}">${esc(t('migrate.tabFile'))}</button>
+            <button id="btnMigTabCli" class="${migrationState.tab === 'cli' ? 'active' : ''}">${esc(t('migrate.tabCli'))}</button>
           </div>
 
           ${migrationState.tab === 'file' ? `
-            <div class="callout neutral" style="font-size:12.5px;line-height:1.6">
-              <strong>${esc(t('migrate.guideTitle'))}</strong><br/>
-              ${esc(t('migrate.guideStep1'))}<br/>
-              ${esc(t('migrate.guideStep2'))}<br/>
-              ${esc(t('migrate.guideStep3'))}
+            <div class="callout neutral">
+              ${ic('info')}
+              <div class="callout-body">
+                <strong>${esc(t('migrate.guideTitle'))}</strong>
+                ${esc(t('migrate.guideStep1'))}<br/>
+                ${esc(t('migrate.guideStep2'))}<br/>
+                ${esc(t('migrate.guideStep3'))}
+              </div>
             </div>
 
-            <div id="migDropZone" style="border:2px dashed var(--brand);border-radius:16px;padding:24px;text-align:center;background:var(--wash);cursor:pointer">
-              <div style="font-size:26px;margin-bottom:6px">📦</div>
-              <div style="font-weight:700;font-size:14.5px">${esc(t('migrate.dropTitle'))}</div>
-              <div style="font-size:12.5px;color:var(--sub);margin-top:4px">${esc(t('migrate.dropSub'))}</div>
+            <div id="migDropZone" class="drop-zone">
+              ${ic('import')}
+              <div class="row-title">${esc(t('migrate.dropTitle'))}</div>
+              <div class="card-desc">${esc(t('migrate.dropSub'))}</div>
               <input id="migFileInput" type="file" accept=".1pux,.csv,.json" class="hidden" />
-              <button id="btnMigChooseFile" class="btn primary sm" style="margin-top:12px">${esc(t('migrate.chooseFile'))}</button>
+              <button id="btnMigChooseFile" class="btn primary sm">${esc(t('migrate.chooseFile'))}</button>
             </div>
 
-            <div style="display:flex;gap:8px;align-items:center">
+            <div class="row-gap">
               <input id="migLocalPath" class="input mono" placeholder="可选：粘贴本地 .1pux/.csv 绝对路径以支持导入后安全粉碎…" value="${esc(migrationState.localPath)}" />
-              <button id="btnMigReadLocalPath" class="btn secondary sm" style="flex:none">从路径读取</button>
+              <button id="btnMigReadLocalPath" class="btn secondary">从路径读取</button>
             </div>
           ` : `
-            <div style="display:flex;flex-direction:column;gap:10px">
-              <strong style="font-size:15px">${esc(t('migrate.cliTitle'))}</strong>
-              <p style="margin:0;color:var(--sub);font-size:13px;line-height:1.55">${esc(t('migrate.cliDesc'))}</p>
-              <div class="callout ${opCli.installed ? 'ok' : 'neutral'}" style="font-size:12.5px">
-                ${opCli.installed
-                  ? esc(t('migrate.cliDetected', { path: `${opCli.binaryPath} (v${opCli.version || ''})` }))
-                  : esc(t('migrate.cliNotFound'))}
+            <div class="stack">
+              <div class="card-title">${ic('terminal')}<span>${esc(t('migrate.cliTitle'))}</span></div>
+              <p class="card-desc">${esc(t('migrate.cliDesc'))}</p>
+              <div class="callout ${opCli.installed ? 'ok' : 'neutral'}">
+                ${ic(opCli.installed ? 'check' : 'info')}
+                <div class="callout-body">
+                  ${opCli.installed
+                    ? esc(stripGlyph(t('migrate.cliDetected', { path: `${opCli.binaryPath} (v${opCli.version || ''})` })))
+                    : esc(t('migrate.cliNotFound'))}
+                </div>
               </div>
               <div>
                 <button id="btnMigRunOpCli" class="btn primary" ${migrationState.busy ? 'disabled' : ''}>
@@ -1805,54 +1910,55 @@ async function renderMigrationCenter(det) {
       `}
 
       ${prev ? `
-        <div class="card" style="display:flex;flex-direction:column;gap:12px;border:1.5px solid var(--action)">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <div>
-              <strong style="font-size:16px">${esc(t('migrate.previewTitle'))}</strong>
-              <div style="font-size:12.5px;color:var(--sub);margin-top:3px">
-                ${esc(t('migrate.previewFormat', { format: prev.detectedFormat, count: prev.summary.totalItems }))}
-              </div>
+        <div class="card stack preview-card">
+          <div class="card-head">
+            <div class="row-text">
+              <div class="card-title">${esc(t('migrate.previewTitle'))}</div>
+              <div class="row-meta">${esc(t('migrate.previewFormat', { format: prev.detectedFormat, count: prev.summary.totalItems }))}</div>
             </div>
             <button id="btnMigClear" class="btn secondary sm">${esc(t('migrate.clearPreview'))}</button>
           </div>
 
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <span class="pill">🌐 ${esc(t('kind.loginShort'))}: ${prev.summary.loginCount}</span>
-            <span class="pill">🔑 ${esc(t('kind.apiCredentialShort'))}: ${prev.summary.apiCredentialCount}</span>
-            <span class="pill">🖥️ ${esc(t('kind.serverShort'))}: ${prev.summary.serverCount}</span>
-            <span class="pill">🗄️ ${esc(t('kind.databaseShort'))}: ${prev.summary.databaseCount}</span>
-            <span class="pill">📄 ${esc(t('kind.secureNoteShort'))}: ${prev.summary.secureNoteCount}</span>
-            <span class="pill ok">⏱️ ${esc(t('migrate.previewTotp', { count: prev.summary.totpCount }))}</span>
-            ${prev.summary.skippedCount > 0 ? `<span class="pill">${esc(t('migrate.previewSkipped', { count: prev.summary.skippedCount }))}</span>` : ''}
+          <div class="pill-row">
+            <span class="pill">${ic('globe', 'sm')}${esc(t('kind.loginShort'))}: ${prev.summary.loginCount}</span>
+            <span class="pill">${ic('key', 'sm')}${esc(t('kind.apiCredentialShort'))}: ${prev.summary.apiCredentialCount}</span>
+            <span class="pill">${ic('terminal', 'sm')}${esc(t('kind.serverShort'))}: ${prev.summary.serverCount}</span>
+            <span class="pill">${ic('database', 'sm')}${esc(t('kind.databaseShort'))}: ${prev.summary.databaseCount}</span>
+            <span class="pill">${ic('note', 'sm')}${esc(t('kind.secureNoteShort'))}: ${prev.summary.secureNoteCount}</span>
+            <span class="pill ok">${ic('clock', 'sm')}${esc(t('migrate.previewTotp', { count: prev.summary.totpCount }))}</span>
+            ${prev.summary.skippedCount > 0 ? `<span class="pill neutral">${esc(t('migrate.previewSkipped', { count: prev.summary.skippedCount }))}</span>` : ''}
           </div>
 
-          <div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px">
+          <div class="preview-list">
             ${(prev.items || []).slice(0, 60).map((it) => `
-              <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);gap:10px;font-size:12.5px">
-                <div style="min-width:0;flex:1">
-                  <strong>${esc(it.title)}</strong>
-                  <span style="color:var(--sub);margin-left:8px">${esc(it.domain || it.devMeta?.host || it.username || '')}</span>
+              <div class="preview-row">
+                <div class="row-text">
+                  <span class="row-title">${esc(it.title)}</span>
+                  <span class="meta">${esc(it.domain || it.devMeta?.host || it.username || '')}</span>
                 </div>
-                <div style="display:flex;gap:6px;align-items:center;flex:none">
+                <div class="row-actions">
                   ${it.totpSecret ? '<span class="pill ok">TOTP</span>' : ''}
-                  ${it.isDuplicate ? '<span class="pill">DUP</span>' : ''}
-                  <span class="pill">${esc(kindMeta(it.itemKind).short)}</span>
+                  ${it.isDuplicate ? '<span class="pill pending">DUP</span>' : ''}
+                  <span class="pill neutral">${esc(kindMeta(it.itemKind).short)}</span>
                 </div>
               </div>
             `).join('')}
           </div>
 
-          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-            <label style="font-size:13px;font-weight:600">${esc(t('migrate.dedupLabel'))}:</label>
-            <select id="migDedupSelect" class="input" style="max-width:260px">
-              <option value="skip" ${migrationState.dedupPolicy === 'skip' ? 'selected' : ''}>${esc(t('migrate.dedupSkip'))}</option>
-              <option value="overwrite" ${migrationState.dedupPolicy === 'overwrite' ? 'selected' : ''}>${esc(t('migrate.dedupOverwrite'))}</option>
-              <option value="keep_both" ${migrationState.dedupPolicy === 'keep_both' ? 'selected' : ''}>${esc(t('migrate.dedupKeepBoth'))}</option>
-            </select>
+          <div class="inline-field">
+            <label for="migDedupSelect">${esc(t('migrate.dedupLabel'))}:</label>
+            <label class="select-wrap">
+              <select id="migDedupSelect" class="input">
+                <option value="skip" ${migrationState.dedupPolicy === 'skip' ? 'selected' : ''}>${esc(t('migrate.dedupSkip'))}</option>
+                <option value="overwrite" ${migrationState.dedupPolicy === 'overwrite' ? 'selected' : ''}>${esc(t('migrate.dedupOverwrite'))}</option>
+                <option value="keep_both" ${migrationState.dedupPolicy === 'keep_both' ? 'selected' : ''}>${esc(t('migrate.dedupKeepBoth'))}</option>
+              </select>
+              ${CARET}
+            </label>
           </div>
 
           ${migrationState.localPath ? `
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--danger);cursor:pointer">
+            <label class="check-row">
               <input id="migShredCheck" type="checkbox" ${migrationState.shredAfterImport ? 'checked' : ''} />
               <span>${esc(t('migrate.shredToggle'))}</span>
             </label>
@@ -1868,12 +1974,15 @@ async function renderMigrationCenter(det) {
 
       ${migrationState.lastReport ? `
         <div class="callout ok">
-          <strong>${esc(t('migrate.commitSuccess', {
-            imported: migrationState.lastReport.importedCount,
-            updated: migrationState.lastReport.updatedCount,
-            skipped: migrationState.lastReport.skippedCount
-          }))}</strong>
-          ${migrationState.lastReport.shreddedSourceFile ? `<br/>${esc(t('migrate.shredSuccess'))}` : ''}
+          ${ic('check')}
+          <div class="callout-body">
+            <strong>${esc(stripGlyph(t('migrate.commitSuccess', {
+              imported: migrationState.lastReport.importedCount,
+              updated: migrationState.lastReport.updatedCount,
+              skipped: migrationState.lastReport.skippedCount
+            })))}</strong>
+            ${migrationState.lastReport.shreddedSourceFile ? esc(stripGlyph(t('migrate.shredSuccess'))) : ''}
+          </div>
         </div>
       ` : ''}
     </div>
@@ -1921,14 +2030,14 @@ async function renderMigrationCenter(det) {
   $('migDropZone')?.addEventListener('click', () => $('migFileInput')?.click());
   $('migDropZone')?.addEventListener('dragover', (e) => {
     e.preventDefault();
-    $('migDropZone').style.background = 'var(--tint)';
+    $('migDropZone').classList.add('over');
   });
   $('migDropZone')?.addEventListener('dragleave', () => {
-    $('migDropZone').style.background = 'var(--wash)';
+    $('migDropZone').classList.remove('over');
   });
   $('migDropZone')?.addEventListener('drop', (e) => {
     e.preventDefault();
-    $('migDropZone').style.background = 'var(--wash)';
+    $('migDropZone').classList.remove('over');
     const file = e.dataTransfer?.files?.[0];
     if (file) handleFileUpload(file);
   });

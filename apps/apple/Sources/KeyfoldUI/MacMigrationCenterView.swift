@@ -25,73 +25,23 @@ struct MacMigrationCenterDetailView: View {
     @State private var lastReport: MigrationCommitReport?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(kfTr("migrate.title"))
-                        .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(Indigo21.ink)
-                    Text(kfTr("migrate.subtitle"))
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(Indigo21.sub)
-                }
+        KFMacDetailPane {
+            KFMacPaneHeader(kfTr("migrate.title"), subtitle: kfTr("migrate.subtitle"))
 
-                // 1. Extensible Multi-Platform Provider Registry Cards
-                GroupedCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(kfTr("migrate.sourcesTitle"))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Indigo21.sub)
-
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 220), spacing: 10)],
-                            spacing: 10
-                        ) {
-                            ForEach(providers) { provider in
-                                let active = provider.id == selectedProviderId
-                                Button {
-                                    selectedProviderId = provider.id
-                                    preview = nil
-                                    errorMessage = nil
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        HStack {
-                                            Text(providerDisplayName(provider))
-                                                .font(.system(size: 14.5, weight: .bold))
-                                                .foregroundStyle(Indigo21.ink)
-                                            Spacer()
-                                            Text(provider.isAvailable ? kfTr("migrate.statusAvailable") : kfTr("migrate.statusComingSoon"))
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(provider.isAvailable ? Indigo21.ok : Indigo21.sub)
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 3)
-                                                .background(
-                                                    (provider.isAvailable ? Indigo21.ok.opacity(0.14) : Indigo21.tray),
-                                                    in: Capsule()
-                                                )
-                                        }
-                                        Text(providerDescription(provider.id))
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Indigo21.sub)
-                                            .multilineTextAlignment(.leading)
-                                            .lineLimit(3)
-                                    }
-                                    .padding(12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(active ? Indigo21.tint : Indigo21.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(active ? Indigo21.action : Indigo21.line, lineWidth: active ? 1.5 : 0.8)
-                                    )
-                                    .opacity(provider.isAvailable ? 1.0 : 0.78)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+            // 1. Extensible Multi-Platform Provider Registry Cards
+            VStack(alignment: .leading, spacing: KFLayout.sectionHeaderGap) {
+                KFSectionHeader(kfTr("migrate.sourcesTitle"))
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 220), spacing: KFLayout.stackGap, alignment: .top)],
+                    spacing: KFLayout.stackGap
+                ) {
+                    ForEach(providers) { provider in
+                        providerCard(provider)
                     }
-                    .padding(16)
                 }
+            }
 
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
                 // 2. Active Provider Workspace vs Reserved Coming-Soon Notice
                 if let current = providers.first(where: { $0.id == selectedProviderId }), !current.isAvailable {
                     DesignCallout(
@@ -132,10 +82,7 @@ struct MacMigrationCenterDetailView: View {
                     )
                 }
             }
-            .padding(28)
-            .frame(maxWidth: 860, alignment: .leading)
         }
-        .background(Indigo21.bg)
         .onAppear {
             if providers.isEmpty {
                 providers = (try? RustMigrationCore.providers()) ?? []
@@ -155,58 +102,102 @@ struct MacMigrationCenterDetailView: View {
         }
     }
 
+    /// Selectable source tile: card surface, `lg` radius; selected = `tint` fill + `action` stroke.
+    private func providerCard(_ provider: MigrationProviderInfo) -> some View {
+        let active = provider.id == selectedProviderId
+        let shape = RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
+        return Button {
+            selectedProviderId = provider.id
+            preview = nil
+            errorMessage = nil
+        } label: {
+            VStack(alignment: .leading, spacing: KFSpace.s6) {
+                HStack(alignment: .firstTextBaseline, spacing: KFLayout.inlineGap) {
+                    // Names like "Apple 密码 (Passkeys)" wrap to a second line instead of truncating.
+                    Text(providerDisplayName(provider))
+                        .font(.kf(.headline))
+                        .foregroundStyle(Indigo21.ink)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: KFSpace.s4)
+                    KFPill(
+                        provider.isAvailable ? kfTr("migrate.statusAvailable") : kfTr("migrate.statusComingSoon"),
+                        tone: provider.isAvailable ? .ok : .neutral
+                    )
+                    .fixedSize()
+                }
+                Text(providerDescription(provider.id))
+                    .kfText(.footnote)
+                    .foregroundStyle(Indigo21.sub)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3, reservesSpace: true)
+            }
+            .padding(KFSpace.s12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(active ? Indigo21.tint : Indigo21.card, in: shape)
+            .overlay(shape.strokeBorder(active ? Indigo21.action : Indigo21.line, lineWidth: active ? 1.5 : KFSize.hairline))
+            .contentShape(shape)
+            .opacity(provider.isAvailable ? 1.0 : 0.78)
+        }
+        .buttonStyle(KFPressStyle())
+    }
+
     private var onePasswordImportCard: some View {
-        GroupedCard {
-            VStack(alignment: .leading, spacing: 14) {
+        GroupedCard(padding: KFLayout.cardPadding) {
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
                 Picker("", selection: $importMode) {
                     Text(kfTr("migrate.tabFile")).tag(0)
                     Text(kfTr("migrate.tabCli")).tag(1)
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
 
                 if importMode == 0 {
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: KFSpace.s4) {
                         Text(kfTr("migrate.guideTitle"))
-                            .font(.system(size: 13.5, weight: .bold))
+                            .font(.kf(.callout, weight: .semibold))
                             .foregroundStyle(Indigo21.ink)
-                        Text(kfTr("migrate.guideStep1"))
-                        Text(kfTr("migrate.guideStep2"))
-                        Text(kfTr("migrate.guideStep3"))
+                        Group {
+                            Text(kfTr("migrate.guideStep1"))
+                            Text(kfTr("migrate.guideStep2"))
+                            Text(kfTr("migrate.guideStep3"))
+                        }
+                        .kfText(.footnote)
+                        .foregroundStyle(Indigo21.sub)
                     }
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(Indigo21.sub)
-                    .padding(12)
+                    .padding(KFSpace.s12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
 
-                    VStack(spacing: 10) {
-                        Image(systemName: "arrow.down.doc.fill")
-                            .font(.system(size: 28))
+                    VStack(spacing: KFSpace.s8) {
+                        Image(systemName: "arrow.down.doc")
+                            .font(.system(size: KFSize.iconLg, weight: .medium))
                             .foregroundStyle(Indigo21.brand)
                         Text(kfTr("migrate.dropTitle"))
-                            .font(.system(size: 14.5, weight: .semibold))
+                            .font(.kf(.headline))
                             .foregroundStyle(Indigo21.ink)
+                            .multilineTextAlignment(.center)
                         Text(kfTr("migrate.dropSub"))
-                            .font(.system(size: 12.5))
+                            .kfText(.footnote)
                             .foregroundStyle(Indigo21.sub)
-                        Button(kfTr("migrate.chooseFile")) {
+                            .multilineTextAlignment(.center)
+                        IndigoSecondaryButton(kfTr("migrate.chooseFile"), isCardStyle: true, size: .small, fullWidth: false) {
                             showFileImporter = true
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Indigo21.action)
-                        .padding(.top, 4)
+                        .padding(.top, KFSpace.s4)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                    .padding(.horizontal, 16)
+                    .padding(.vertical, KFSpace.s24)
+                    .padding(.horizontal, KFSpace.s16)
                     .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
                             .fill(isDropTargeted ? Indigo21.tint : Indigo21.bg)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
                             .strokeBorder(
-                                isDropTargeted ? Indigo21.action : Indigo21.brand.opacity(0.45),
+                                isDropTargeted ? Indigo21.action : Indigo21.lineStrong,
                                 style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
                             )
                     )
@@ -214,13 +205,16 @@ struct MacMigrationCenterDetailView: View {
                         handleDroppedFileProviders(providers)
                     }
                 } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(kfTr("migrate.cliTitle"))
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(Indigo21.ink)
-                        Text(kfTr("migrate.cliDesc"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(Indigo21.sub)
+                    VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                        VStack(alignment: .leading, spacing: KFSpace.s4) {
+                            Text(kfTr("migrate.cliTitle"))
+                                .font(.kf(.headline))
+                                .foregroundStyle(Indigo21.ink)
+                            Text(kfTr("migrate.cliDesc"))
+                                .kfText(.callout)
+                                .foregroundStyle(Indigo21.sub)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
 
                         DesignCallout(
                             icon: cliStatus.installed ? "checkmark.circle.fill" : "terminal",
@@ -231,103 +225,112 @@ struct MacMigrationCenterDetailView: View {
                             tone: cliStatus.installed ? .ok : .pending
                         )
 
-                        IndigoPrimaryButton(
-                            isBusy ? kfTr("migrate.cliRunning") : kfTr("migrate.cliRunBtn"),
-                            systemImage: "bolt.shield.fill",
-                            isLoading: isBusy,
-                            disabled: !cliStatus.installed
-                        ) {
-                            runLiveOpCliFetch()
+                        // Primary only until a preview exists; then the commit button owns the primary slot.
+                        if preview == nil {
+                            IndigoPrimaryButton(
+                                isBusy ? kfTr("migrate.cliRunning") : kfTr("migrate.cliRunBtn"),
+                                systemImage: "bolt.shield.fill",
+                                isLoading: isBusy,
+                                disabled: !cliStatus.installed,
+                                size: .medium,
+                                fullWidth: false
+                            ) {
+                                runLiveOpCliFetch()
+                            }
+                        } else {
+                            IndigoSecondaryButton(
+                                isBusy ? kfTr("migrate.cliRunning") : kfTr("migrate.cliRunBtn"),
+                                systemImage: "bolt.shield.fill",
+                                size: .medium,
+                                fullWidth: false,
+                                disabled: isBusy || !cliStatus.installed
+                            ) {
+                                runLiveOpCliFetch()
+                            }
                         }
-                        .frame(maxWidth: 340)
                     }
                 }
             }
-            .padding(18)
         }
     }
 
     private func previewCommitCard(_ prev: MigrationPreviewDTO) -> some View {
         let dupCount = vault.migrationDuplicateCount(for: prev)
-        return GroupedCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
+        return GroupedCard(padding: KFLayout.cardPadding) {
+            VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+                HStack(alignment: .top, spacing: KFLayout.inlineGap) {
+                    VStack(alignment: .leading, spacing: KFSpace.s2) {
                         Text(kfTr("migrate.previewTitle"))
-                            .font(.system(size: 17, weight: .bold))
+                            .kfText(.section)
                             .foregroundStyle(Indigo21.ink)
                         Text(kfTr("migrate.previewFormat", [
                             "format": prev.detectedFormat,
                             "count": "\(prev.summary.totalItems)",
                         ]))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Indigo21.sub)
+                        .kfText(.footnote)
+                        .foregroundStyle(Indigo21.sub)
                     }
-                    Spacer()
-                    Button(kfTr("migrate.clearPreview")) {
+                    Spacer(minLength: KFSpace.s8)
+                    IndigoSecondaryButton(kfTr("migrate.clearPreview"), size: .small, fullWidth: false) {
                         preview = nil
                         pickedFileURL = nil
                     }
-                    .buttonStyle(.bordered)
                 }
 
                 // 5-Kind & TOTP Summary Pills
-                HStack(spacing: 8) {
-                    statPill("🌐 \(VaultItemKind.login.shortTitle): \(prev.summary.loginCount)")
-                    statPill("🔑 \(VaultItemKind.apiCredential.shortTitle): \(prev.summary.apiCredentialCount)")
-                    statPill("🖥️ \(VaultItemKind.server.shortTitle): \(prev.summary.serverCount)")
-                    statPill("🗄️ \(VaultItemKind.database.shortTitle): \(prev.summary.databaseCount)")
-                    statPill("📄 \(VaultItemKind.secureNote.shortTitle): \(prev.summary.secureNoteCount)")
-                    statPill("⏱️ TOTP: \(prev.summary.totpCount)", highlight: true)
-                    if dupCount > 0 {
-                        statPill("DUP: \(dupCount)")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: KFSpace.s6) {
+                        statPill(VaultItemKind.login, count: prev.summary.loginCount)
+                        statPill(VaultItemKind.apiCredential, count: prev.summary.apiCredentialCount)
+                        statPill(VaultItemKind.server, count: prev.summary.serverCount)
+                        statPill(VaultItemKind.database, count: prev.summary.databaseCount)
+                        statPill(VaultItemKind.secureNote, count: prev.summary.secureNoteCount)
+                        KFPill("TOTP: \(prev.summary.totpCount)", tone: .ok, systemImage: "timer")
+                        if dupCount > 0 {
+                            KFPill("DUP: \(dupCount)", tone: .pending, systemImage: "square.on.square")
+                        }
                     }
                 }
-                .lineLimit(1)
 
                 // Sample Items Scrollable Preview
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(prev.items.prefix(60).enumerated()), id: \.offset) { _, it in
-                            HStack(spacing: 10) {
+                        ForEach(Array(prev.items.prefix(60).enumerated()), id: \.offset) { idx, it in
+                            if idx > 0 {
+                                InsetDivider()
+                            }
+                            HStack(spacing: KFLayout.inlineGap) {
                                 Text(it.title)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.kf(.callout, weight: .semibold))
                                     .foregroundStyle(Indigo21.ink)
                                     .lineLimit(1)
                                 Text(it.domain.isEmpty ? (it.devMeta.host.isEmpty ? it.username : it.devMeta.host) : it.domain)
-                                    .font(.system(size: 12, design: .monospaced))
+                                    .font(.kf(.footnote).monospaced())
                                     .foregroundStyle(Indigo21.sub)
                                     .lineLimit(1)
-                                Spacer()
+                                    .truncationMode(.middle)
+                                Spacer(minLength: KFSpace.s4)
                                 if !it.totpSecret.isEmpty {
-                                    Text("TOTP")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(Indigo21.ok)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Indigo21.ok.opacity(0.14), in: Capsule())
+                                    KFPill("TOTP", tone: .ok)
                                 }
-                                Text((VaultItemKind(rawValue: it.itemKind) ?? .login).shortTitle)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Indigo21.tint, in: Capsule())
+                                KFPill((VaultItemKind(rawValue: it.itemKind) ?? .login).shortTitle, tone: .neutral)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            Divider()
+                            .padding(.horizontal, KFLayout.rowPaddingH)
+                            .padding(.vertical, KFLayout.rowPaddingV)
                         }
                     }
                 }
-                .frame(maxHeight: 210)
-                .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Indigo21.line, lineWidth: 0.7))
+                .frame(maxHeight: KFSize.listRowMin * 4)
+                .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous)
+                        .strokeBorder(Indigo21.line, lineWidth: KFSize.hairline)
+                )
 
                 // Dedup Policy Picker
-                HStack(spacing: 12) {
+                HStack(spacing: KFSpace.s12) {
                     Text(kfTr("migrate.dedupLabel"))
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.kf(.callout, weight: .semibold))
                         .foregroundStyle(Indigo21.ink)
                     Picker("", selection: $dedupPolicy) {
                         Text(kfTr("migrate.dedupSkip")).tag(MigrationDedupPolicy.skip)
@@ -335,38 +338,38 @@ struct MacMigrationCenterDetailView: View {
                         Text(kfTr("migrate.dedupKeepBoth")).tag(MigrationDedupPolicy.keepBoth)
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 280)
+                    .fixedSize()
                 }
 
                 if pickedFileURL != nil {
                     Toggle(isOn: $shredSourceAfterImport) {
                         Text(kfTr("migrate.shredToggle"))
-                            .font(.system(size: 13))
+                            .kfText(.callout)
                             .foregroundStyle(Indigo21.danger)
                     }
+                    .tint(Indigo21.action)
                 }
 
-                IndigoPrimaryButton(
-                    isBusy ? kfTr("migrate.committing") : kfTr("migrate.commitBtn", ["count": "\(prev.items.count)"]),
-                    systemImage: "lock.shield.fill",
-                    isLoading: isBusy,
-                    disabled: prev.items.isEmpty
-                ) {
-                    commitImport(prev)
+                HStack {
+                    Spacer(minLength: 0)
+                    IndigoPrimaryButton(
+                        isBusy ? kfTr("migrate.committing") : kfTr("migrate.commitBtn", ["count": "\(prev.items.count)"]),
+                        systemImage: "lock.shield.fill",
+                        isLoading: isBusy,
+                        disabled: prev.items.isEmpty,
+                        size: .medium,
+                        fullWidth: false
+                    ) {
+                        commitImport(prev)
+                    }
                 }
-                .frame(maxWidth: 380)
             }
-            .padding(18)
         }
     }
 
-    private func statPill(_ label: String, highlight: Bool = false) -> some View {
-        Text(label)
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(highlight ? Indigo21.ok : Indigo21.brand)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(highlight ? Indigo21.ok.opacity(0.14) : Indigo21.tint, in: Capsule())
+    /// Kind count pill: kind glyph + `shortTitle: count` (replaces the former emoji prefixes, spec §9).
+    private func statPill(_ kind: VaultItemKind, count: Int) -> some View {
+        KFPill("\(kind.shortTitle): \(count)", tone: .brand, systemImage: kind.sfSymbol)
     }
 
     private func providerDisplayName(_ p: MigrationProviderInfo) -> String {

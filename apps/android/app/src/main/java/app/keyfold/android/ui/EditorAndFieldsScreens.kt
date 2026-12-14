@@ -2,32 +2,25 @@ package app.keyfold.android.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -42,13 +35,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import app.keyfold.android.core.AndroidClipboardOtpImporter
 import app.keyfold.android.core.DevCredentialMeta
 import app.keyfold.android.core.ExtraField
@@ -175,377 +167,269 @@ fun AddOrEditAccountScreen(
 
     val domainLocked = mode is AccountEditorMode.AddToPlatform
     val canPickKind = mode is AccountEditorMode.NewLogin
+    val generateAction: @Composable () -> Unit = {
+        KfTextButton(text = kfTr("app.generate"), onClick = { showGenerator = true })
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "取消", tint = palette.ink)
+    KfPage(onBack = onBack, backContentDescription = "取消", spacing = KfLayout.formGap) {
+        // Title + 5-kind selector when creating a new item
+        Column(verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)) {
+            KfPageTitle(
+                title = when (mode) {
+                    is AccountEditorMode.NewLogin -> "${kfTr("app.add")} · ${itemKind.localizedShortTitle()}"
+                    is AccountEditorMode.AddToPlatform -> "${kfTr("app.add")} · ${mode.platformTitle}"
+                    is AccountEditorMode.EditAccount -> "${kfTr("app.edit")} · ${itemKind.localizedShortTitle()}"
                 }
-                Text(
-                    when (mode) {
-                        is AccountEditorMode.NewLogin -> "${kfTr("app.add")} · ${itemKind.localizedShortTitle()}"
-                        is AccountEditorMode.AddToPlatform -> "${kfTr("app.add")} · ${mode.platformTitle}"
-                        is AccountEditorMode.EditAccount -> "${kfTr("app.edit")} · ${itemKind.localizedShortTitle()}"
-                    },
-                    color = palette.ink,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // 5-Kind Selector Bar when creating a new item
-        if (canPickKind) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VaultItemKind.entries.forEach { k ->
-                    val selected = itemKind == k
-                    Surface(
-                        onClick = { itemKind = k; errorMsg = null },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) palette.action else palette.card,
-                        border = BorderStroke(0.75.dp, if (selected) palette.action else palette.line)
-                    ) {
-                        Text(
-                            k.localizedShortTitle(),
-                            color = if (selected) Color.White else palette.ink,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Consolidated Core Credentials & Connection Card (minimal per VaultItemKind)
-        GroupedCard {
-            val titleHint = itemKind.localizedTitleHint()
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it; errorMsg = null },
-                label = { Text(titleHint) },
-                enabled = !domainLocked,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
             )
-
-            when (itemKind) {
-                VaultItemKind.LOGIN -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = domain,
-                        onValueChange = { domain = it.lowercase(); errorMsg = null },
-                        label = { Text(kfTr("kind.domainExactNotice")) },
-                        enabled = !domainLocked,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it; errorMsg = null },
-                        label = { Text(itemKind.localizedUserLabel()) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = password,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        onValueChange = { password = it; errorMsg = null },
-                        label = { Text(itemKind.localizedPwLabel()) },
-                        singleLine = true,
-                        trailingIcon = {
-                            TextButton(onClick = { showGenerator = true }) {
-                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                VaultItemKind.API_CREDENTIAL -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it; errorMsg = null },
-                        label = { Text(itemKind.localizedUserLabel()) },
-                        placeholder = { Text(kfTr("dev.apiKeyOptionalHint")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = password,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        onValueChange = { password = it; errorMsg = null },
-                        label = { Text(itemKind.localizedPwLabel()) },
-                        singleLine = true,
-                        trailingIcon = {
-                            TextButton(onClick = { showGenerator = true }) {
-                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                VaultItemKind.SERVER -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = serverAddress,
-                        onValueChange = { serverAddress = it; errorMsg = null },
-                        label = { Text(kfTr("dev.serverAddress")) },
-                        placeholder = { Text(kfTr("dev.serverAddressHint")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it; errorMsg = null },
-                        label = { Text(itemKind.localizedUserLabel()) },
-                        placeholder = { Text("root / ubuntu") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = password,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        onValueChange = { password = it; errorMsg = null },
-                        label = { Text(itemKind.localizedPwLabel()) },
-                        singleLine = true,
-                        trailingIcon = {
-                            TextButton(onClick = { showGenerator = true }) {
-                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                VaultItemKind.DATABASE -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = databaseAddress,
-                        onValueChange = { databaseAddress = it; errorMsg = null },
-                        label = { Text(kfTr("dev.dbAddress")) },
-                        placeholder = { Text(kfTr("dev.dbAddressHint")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it; errorMsg = null },
-                        label = { Text(itemKind.localizedUserLabel()) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = password,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        onValueChange = { password = it; errorMsg = null },
-                        label = { Text(itemKind.localizedPwLabel()) },
-                        singleLine = true,
-                        trailingIcon = {
-                            TextButton(onClick = { showGenerator = true }) {
-                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                VaultItemKind.SECURE_NOTE -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it; errorMsg = null },
-                        label = { Text(kfTr("dev.noteBody")) },
-                        minLines = 6,
-                        maxLines = 14,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-
-        // Quick One-Time Password (TOTP) Import Card (focused on Web Login; other kinds can still add OTP via custom fields)
-        if (itemKind == VaultItemKind.LOGIN) {
-            GroupedCard(contentPadding = 14.dp) {
-                Text(
-                    kfTr("otp.sectionTitle"),
-                    color = palette.brand,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+            if (canPickKind) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
                 ) {
-                    Surface(
-                        onClick = { showCameraQrScanner = true },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.tint
-                    ) {
-                        Text(
-                            "📷 ${kfTr("otp.scanCamera")}",
-                            color = palette.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 9.dp)
+                    VaultItemKind.entries.forEach { k ->
+                        KfChip(text = k.localizedShortTitle(), active = itemKind == k, onClick = { itemKind = k; errorMsg = null })
+                    }
+                }
+            }
+        }
+
+        // Core credentials & connection card (minimal per VaultItemKind)
+        GroupedCard {
+            Column(verticalArrangement = Arrangement.spacedBy(KfLayout.formGap)) {
+                val titleHint = itemKind.localizedTitleHint()
+                KfOutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it; errorMsg = null },
+                    label = { Text(titleHint) },
+                    enabled = !domainLocked,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                when (itemKind) {
+                    VaultItemKind.LOGIN -> {
+                        KfOutlinedTextField(
+                            value = domain,
+                            onValueChange = { domain = it.lowercase(); errorMsg = null },
+                            label = { Text(kfTr("kind.domainExactNotice")) },
+                            textStyle = KfType.code,
+                            enabled = !domainLocked,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KfOutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it; errorMsg = null },
+                            label = { Text(itemKind.localizedUserLabel()) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KfOutlinedTextField(
+                            value = password,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            onValueChange = { password = it; errorMsg = null },
+                            label = { Text(itemKind.localizedPwLabel()) },
+                            singleLine = true,
+                            trailingIcon = generateAction,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Surface(
-                        onClick = {
-                            AndroidClipboardOtpImporter.importFromClipboard(context)
-                                .onSuccess { applyImportedOtpToAccount(it) }
-                                .onFailure {
-                                    otpBannerError = true
-                                    otpBannerMsg = it.message ?: KeyfoldI18n.tr(context, "otp.errClipboardEmpty")
-                                }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.tint
-                    ) {
-                        Text(
-                            "📋 ${kfTr("otp.readClipboardShort")}",
-                            color = palette.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 9.dp)
+
+                    VaultItemKind.API_CREDENTIAL -> {
+                        KfOutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it; errorMsg = null },
+                            label = { Text(itemKind.localizedUserLabel()) },
+                            placeholder = { Text(kfTr("dev.apiKeyOptionalHint")) },
+                            textStyle = KfType.code,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KfOutlinedTextField(
+                            value = password,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            onValueChange = { password = it; errorMsg = null },
+                            label = { Text(itemKind.localizedPwLabel()) },
+                            singleLine = true,
+                            trailingIcon = generateAction,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    Surface(
-                        onClick = { showScreenWindowQr = true },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.tint
-                    ) {
-                        Text(
-                            "🖥️ ${kfTr("otp.screenWindowQr")}",
-                            color = palette.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 9.dp)
+
+                    VaultItemKind.SERVER -> {
+                        KfOutlinedTextField(
+                            value = serverAddress,
+                            onValueChange = { serverAddress = it; errorMsg = null },
+                            label = { Text(kfTr("dev.serverAddress")) },
+                            placeholder = { Text(kfTr("dev.serverAddressHint")) },
+                            textStyle = KfType.code,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KfOutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it; errorMsg = null },
+                            label = { Text(itemKind.localizedUserLabel()) },
+                            placeholder = { Text("root / ubuntu") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KfOutlinedTextField(
+                            value = password,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            onValueChange = { password = it; errorMsg = null },
+                            label = { Text(itemKind.localizedPwLabel()) },
+                            singleLine = true,
+                            trailingIcon = generateAction,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    VaultItemKind.DATABASE -> {
+                        KfOutlinedTextField(
+                            value = databaseAddress,
+                            onValueChange = { databaseAddress = it; errorMsg = null },
+                            label = { Text(kfTr("dev.dbAddress")) },
+                            placeholder = { Text(kfTr("dev.dbAddressHint")) },
+                            textStyle = KfType.code,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KfOutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it; errorMsg = null },
+                            label = { Text(itemKind.localizedUserLabel()) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        KfOutlinedTextField(
+                            value = password,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            onValueChange = { password = it; errorMsg = null },
+                            label = { Text(itemKind.localizedPwLabel()) },
+                            singleLine = true,
+                            trailingIcon = generateAction,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    VaultItemKind.SECURE_NOTE -> {
+                        KfOutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it; errorMsg = null },
+                            label = { Text(kfTr("dev.noteBody")) },
+                            minLines = 6,
+                            maxLines = 14,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
-                if (otpBannerMsg != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+
+        // Quick one-time password (TOTP) import (web logins; other kinds add OTP via custom fields)
+        if (itemKind == VaultItemKind.LOGIN) {
+            GroupedCard {
+                KfCardIntro(title = kfTr("otp.sectionTitle"))
+                Spacer(modifier = Modifier.height(KfLayout.stackGap))
+                OtpImportActions(
+                    onCamera = { showCameraQrScanner = true },
+                    onClipboard = {
+                        AndroidClipboardOtpImporter.importFromClipboard(context)
+                            .onSuccess { applyImportedOtpToAccount(it) }
+                            .onFailure {
+                                otpBannerError = true
+                                otpBannerMsg = it.message ?: KeyfoldI18n.tr(context, "otp.errClipboardEmpty")
+                            }
+                    },
+                    onScreen = { showScreenWindowQr = true }
+                )
+                otpBannerMsg?.let { msg ->
+                    Spacer(modifier = Modifier.height(KfLayout.stackGap))
                     Text(
-                        otpBannerMsg!!,
-                        color = if (otpBannerError) palette.danger else palette.ok,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        msg,
+                        style = KfType.footnote.copy(fontWeight = FontWeight.Medium),
+                        color = if (otpBannerError) palette.danger else palette.ok
                     )
                 }
             }
         }
 
-        // Custom Fields & Sections (8 types)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // Custom fields & sections (8 types)
+        Column(
+            modifier = Modifier.padding(top = KfLayout.sectionGap - KfLayout.formGap),
+            verticalArrangement = Arrangement.spacedBy(KfLayout.sectionHeaderGap)
         ) {
-            Text("扩展字段与分组（8 类）", color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { showAddGroupDialog = true }) {
-                    Text("+ 分组", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-                TextButton(onClick = { showTypePicker = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = null, tint = palette.brand)
-                    Text("字段", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "扩展字段与分组（8 类）",
+                    style = KfType.section,
+                    color = palette.ink,
+                    modifier = Modifier.weight(1f)
+                )
+                KfTextButton(text = "+ 分组", onClick = { showAddGroupDialog = true })
+                KfTextButton(text = "字段", icon = Icons.Filled.Add, onClick = { showTypePicker = true })
             }
-        }
 
-        sections.forEach { sec ->
-            if (!sec.isUngrouped || sec.fields.isNotEmpty()) {
-                GroupedCard(contentPadding = 14.dp) {
-                    if (!sec.isUngrouped) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(sec.name, color = palette.brand, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { editingGroup = sec }) {
-                                Text("管理分组", color = palette.muted, fontSize = 12.sp)
-                            }
-                        }
-                        HorizontalDivider(color = palette.line, thickness = 0.6.dp)
-                    }
-                    if (sec.fields.isEmpty()) {
-                        Text("暂无字段，点击右上角「+ 字段」添加", color = palette.hint, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
-                    } else {
-                        sec.fields.forEachIndexed { idx, field ->
+            sections.forEach { sec ->
+                if (!sec.isUngrouped || sec.fields.isNotEmpty()) {
+                    GroupedCard(contentPadding = KfSpace.s0) {
+                        if (!sec.isUngrouped) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { editingFieldTarget = sec.id to field }
-                                    .padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .heightIn(min = KfSize.controlLg)
+                                    .padding(start = KfLayout.rowPaddingH, end = KfSpace.s8),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "${field.type.title} · ${field.label.ifBlank { field.type.defaultLabel.ifBlank { "未命名" } }}",
-                                        color = palette.muted,
-                                        fontSize = 11.5.sp
-                                    )
-                                    Text(
-                                        field.displayPreview.ifBlank { "未填写" },
-                                        color = palette.ink,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                                Text("编辑", color = palette.brand, fontSize = 12.5.sp)
+                                Text(
+                                    sec.name,
+                                    style = KfType.headline,
+                                    color = palette.brand,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                KfTextButton(text = "管理分组", tone = KfTextTone.NEUTRAL, onClick = { editingGroup = sec })
                             }
-                            if (idx < sec.fields.lastIndex) HorizontalDivider(color = palette.line, thickness = 0.5.dp)
+                            KfInsetDivider(leading = KfSpace.s0)
+                        }
+                        if (sec.fields.isEmpty()) {
+                            Text(
+                                "暂无字段，点击右上角「+ 字段」添加",
+                                style = KfType.callout,
+                                color = palette.hint,
+                                modifier = Modifier.padding(KfLayout.cardPadding)
+                            )
+                        } else {
+                            sec.fields.forEachIndexed { idx, field ->
+                                if (idx > 0) KfInsetDivider()
+                                KfFieldRow(
+                                    label = "${field.type.title} · ${field.label.ifBlank { field.type.defaultLabel.ifBlank { "未命名" } }}",
+                                    value = field.displayPreview.ifBlank { "未填写" },
+                                    onClick = { editingFieldTarget = sec.id to field },
+                                    actions = { KfTextButton(text = "编辑", onClick = { editingFieldTarget = sec.id to field }) }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Notes (hidden for Secure Note since main editor already holds `notes`)
+        // Notes (hidden for Secure Note since the main editor already holds `notes`)
         if (itemKind != VaultItemKind.SECURE_NOTE) {
             GroupedCard {
-                OutlinedTextField(
+                KfOutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it; errorMsg = null },
                     label = { Text(kfTr("dev.notes")) },
@@ -556,9 +440,7 @@ fun AddOrEditAccountScreen(
             }
         }
 
-        if (errorMsg != null) {
-            Text(errorMsg!!, color = palette.danger, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        }
+        errorMsg?.let { KfErrorText(it) }
 
         IndigoPrimaryButton(text = kfTr("win.saveEncrypted")) {
             try {
@@ -604,8 +486,6 @@ fun AddOrEditAccountScreen(
                 errorMsg = e.message ?: "保存失败"
             }
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
     }
 
     // 1. Rust CSPRNG Password / Passphrase Generator Dialog
@@ -749,46 +629,26 @@ fun PasswordGeneratorDialog(
         onDismissRequest = onDismiss,
         title = { Text(kfTr("gen.title")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(kfTr("gen.random"), kfTr("gen.passphrase")).forEachIndexed { idx, label ->
-                        val sel = mode == idx
-                        Surface(
-                            onClick = { mode = idx; regenerate() },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (sel) palette.action else palette.wash
-                        ) {
-                            Text(
-                                label,
-                                color = if (sel) Color.White else palette.ink,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)) {
+                KfSegmentedControl(
+                    options = listOf(kfTr("gen.random"), kfTr("gen.passphrase")),
+                    selectedIndex = mode,
+                    onSelect = { mode = it; regenerate() }
+                )
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = palette.wash
-                ) {
-                    Text(
-                        preview,
-                        color = palette.ink,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                    )
-                }
+                Text(
+                    preview,
+                    style = KfType.secret,
+                    color = palette.ink,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(KfShape.md)
+                        .background(palette.tray)
+                        .padding(horizontal = KfSpace.s16, vertical = KfSpace.s12)
+                )
 
                 if (mode == 0) {
-                    Text(kfTr("gen.length", "count" to length.toInt()), color = palette.sub, fontSize = 13.sp)
+                    Text(kfTr("gen.length", "count" to length.toInt()), style = KfType.callout, color = palette.sub)
                     Slider(
                         value = length,
                         onValueChange = { length = it; regenerate() },
@@ -799,11 +659,11 @@ fun PasswordGeneratorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(kfTr("gen.symbols"), color = palette.ink, fontSize = 14.sp)
+                        Text(kfTr("gen.symbols"), style = KfType.body, color = palette.ink)
                         Switch(checked = includeSymbols, onCheckedChange = { includeSymbols = it; regenerate() })
                     }
                 } else {
-                    Text(kfTr("gen.words", "count" to wordCount.toInt()), color = palette.sub, fontSize = 13.sp)
+                    Text(kfTr("gen.words", "count" to wordCount.toInt()), style = KfType.callout, color = palette.sub)
                     Slider(
                         value = wordCount,
                         onValueChange = { wordCount = it; regenerate() },
@@ -814,12 +674,12 @@ fun PasswordGeneratorDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onUse(preview) }) { Text(kfTr("gen.usePassword"), fontWeight = FontWeight.Bold) }
+            TextButton(onClick = { onUse(preview) }) { Text(kfTr("gen.usePassword")) }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { regenerate() }) { Text(kfTr("app.regenerate")) }
-                TextButton(onClick = onDismiss) { Text(kfTr("app.cancel")) }
+                TextButton(onClick = { regenerate() }) { Text(kfTr("app.regenerate"), color = palette.sub) }
+                TextButton(onClick = onDismiss) { Text(kfTr("app.cancel"), color = palette.sub) }
             }
         }
     )
@@ -835,29 +695,33 @@ private fun FieldTypePickerDialog(
         onDismissRequest = onDismiss,
         title = { Text("选择自定义字段类型（8 类）") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s8)) {
                 ExtraFieldType.entries.chunked(2).forEach { pair ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
                     ) {
                         pair.forEach { t ->
                             Surface(
                                 onClick = { onPick(t) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                shape = KfShape.md,
                                 color = palette.wash,
-                                border = BorderStroke(0.75.dp, palette.line)
+                                border = BorderStroke(KfSize.hairline, palette.line)
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    modifier = Modifier.padding(KfSpace.s12),
+                                    verticalArrangement = Arrangement.spacedBy(KfSpace.s2)
                                 ) {
-                                    Text(t.localizedTitle(), color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(t.localizedTitle(), style = KfType.callout.copy(fontWeight = FontWeight.SemiBold), color = palette.ink)
                                     Text(
                                         if (t.isSecret) "默认隐藏敏感项" else "标准加密字段",
-                                        color = palette.muted,
-                                        fontSize = 11.sp
+                                        style = KfType.footnote,
+                                        color = palette.muted
                                     )
                                 }
                             }
@@ -867,7 +731,7 @@ private fun FieldTypePickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text("取消", color = palette.sub) }
         }
     )
 }
@@ -915,21 +779,19 @@ private fun CustomFieldEditorDialog(
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(KfSpace.s8),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("编辑${field.type.title}")
-                IconButton(onClick = { onDelete(field.id) }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "删除字段", tint = palette.danger)
-                }
+                Text("编辑${field.type.title}", modifier = Modifier.weight(1f))
+                KfIconButton(icon = Icons.Filled.Delete, contentDescription = "删除字段", tint = palette.danger, onClick = { onDelete(field.id) })
             }
         },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(KfSpace.s12)
             ) {
-                OutlinedTextField(
+                KfOutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
                     label = {
@@ -940,20 +802,20 @@ private fun CustomFieldEditorDialog(
                 )
 
                 if (field.type == ExtraFieldType.ADDRESS) {
-                    OutlinedTextField(
+                    KfOutlinedTextField(
                         value = region,
                         onValueChange = { region = it },
                         label = { Text("省 / 市 / 区") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    KfOutlinedTextField(
                         value = value,
                         onValueChange = { value = it },
                         label = { Text("详细街道地址") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    KfOutlinedTextField(
                         value = postal,
                         onValueChange = { postal = it },
                         label = { Text("邮政编码") },
@@ -961,7 +823,7 @@ private fun CustomFieldEditorDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    OutlinedTextField(
+                    KfOutlinedTextField(
                         value = value,
                         onValueChange = { value = it },
                         label = {
@@ -973,78 +835,36 @@ private fun CustomFieldEditorDialog(
                                 }
                             )
                         },
+                        textStyle = if (field.type == ExtraFieldType.OTP) KfType.code else KfType.body,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
                 if (field.type == ExtraFieldType.PASSWORD || field.type == ExtraFieldType.QUESTION) {
-                    TextButton(onClick = { value = RustCryptoCore.generatePassword(18, false) }) {
-                        Text("用 Rust CSPRNG 生成随机高强度内容", color = palette.brand, fontSize = 12.5.sp)
-                    }
+                    KfTextButton(
+                        text = "用 Rust CSPRNG 生成随机高强度内容",
+                        modifier = Modifier.offset(x = -KfSpace.s8),
+                        onClick = { value = RustCryptoCore.generatePassword(18, false) }
+                    )
                 }
 
                 if (field.type == ExtraFieldType.OTP) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            onClick = { showFieldCameraQr = true },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            color = palette.tint
-                        ) {
-                            Text(
-                                "📷 ${kfTr("otp.scanCamera")}",
-                                color = palette.brand,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                        Surface(
-                            onClick = {
-                                AndroidClipboardOtpImporter.importFromClipboard(context)
-                                    .onSuccess {
-                                        value = it.config.secret
-                                        otpImportNote = KeyfoldI18n.tr(context, "otp.importedNoPreview", "source" to it.sourceDescription)
-                                    }
-                                    .onFailure {
-                                        otpImportNote = it.message ?: KeyfoldI18n.tr(context, "otp.errClipboardEmpty")
-                                    }
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            color = palette.tint
-                        ) {
-                            Text(
-                                "📋 ${kfTr("otp.readClipboardShort")}",
-                                color = palette.brand,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                        Surface(
-                            onClick = { showFieldScreenQr = true },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            color = palette.tint
-                        ) {
-                            Text(
-                                "🖥️ ${kfTr("otp.screenWindowQr")}",
-                                color = palette.brand,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                    }
-                    if (otpImportNote != null) {
-                        Text(otpImportNote!!, color = palette.brand, fontSize = 11.5.sp)
+                    OtpImportActions(
+                        onCamera = { showFieldCameraQr = true },
+                        onClipboard = {
+                            AndroidClipboardOtpImporter.importFromClipboard(context)
+                                .onSuccess {
+                                    value = it.config.secret
+                                    otpImportNote = KeyfoldI18n.tr(context, "otp.importedNoPreview", "source" to it.sourceDescription)
+                                }
+                                .onFailure {
+                                    otpImportNote = it.message ?: KeyfoldI18n.tr(context, "otp.errClipboardEmpty")
+                                }
+                        },
+                        onScreen = { showFieldScreenQr = true }
+                    )
+                    otpImportNote?.let { note ->
+                        Text(note, style = KfType.footnote, color = palette.brand)
                     }
                 }
 
@@ -1052,30 +872,36 @@ private fun CustomFieldEditorDialog(
                     Text(
                         if (otpPreview != null) kfTr("otp.liveValid", "code" to otpPreview.formatted, "seconds" to otpPreview.remainingSeconds)
                         else kfTr("otp.invalidFormat"),
-                        color = if (otpPreview != null) palette.ok else palette.danger,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        style = KfType.footnote.copy(fontWeight = FontWeight.Medium),
+                        color = if (otpPreview != null) palette.ok else palette.danger
                     )
                 }
 
                 if (sections.size > 1) {
-                    Text("所属分组", color = palette.muted, fontSize = 12.sp)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        sections.forEach { sec ->
-                            val sel = sec.id == targetSectionId
-                            Surface(
-                                onClick = { targetSectionId = sec.id },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (sel) palette.tint else palette.wash
-                            ) {
-                                Text(
-                                    if (sec.isUngrouped) "未分组（默认）" else sec.name,
-                                    color = if (sel) palette.brand else palette.ink,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                )
+                    Column(verticalArrangement = Arrangement.spacedBy(KfLayout.fieldGap)) {
+                        KfFieldLabel("所属分组")
+                        Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+                            sections.forEach { sec ->
+                                val sel = sec.id == targetSectionId
+                                Surface(
+                                    onClick = { targetSectionId = sec.id },
+                                    shape = KfShape.md,
+                                    color = if (sel) palette.tint else palette.tray
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = KfSize.controlMd)
+                                            .padding(horizontal = KfSpace.s12),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (sec.isUngrouped) "未分组（默认）" else sec.name,
+                                            style = KfType.callout.copy(fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal),
+                                            color = if (sel) palette.brand else palette.ink
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1098,10 +924,10 @@ private fun CustomFieldEditorDialog(
                         postal = postal.trim()
                     )
                 )
-            }) { Text("保存字段", fontWeight = FontWeight.Bold) }
+            }) { Text("保存字段") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text("取消", color = palette.sub) }
         }
     )
 
@@ -1143,8 +969,8 @@ private fun GroupEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "新建字段分组" else "管理字段分组") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+            Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s12)) {
+                KfOutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("分组名称（如：安全验证、公司信息）") },
@@ -1152,19 +978,52 @@ private fun GroupEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (existing != null && !existing.isUngrouped) {
-                    TextButton(onClick = { onDelete(existing.id) }) {
-                        Text("删除分组（字段自动保留至未分组）", color = palette.danger, fontSize = 12.5.sp)
-                    }
+                    KfTextButton(
+                        text = "删除分组（字段自动保留至未分组）",
+                        tone = KfTextTone.DANGER,
+                        modifier = Modifier.offset(x = -KfSpace.s8),
+                        onClick = { onDelete(existing.id) }
+                    )
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = { onSave(name) }, enabled = name.trim().isNotEmpty()) {
-                Text("保存", fontWeight = FontWeight.Bold)
+                Text("保存")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text("取消", color = palette.sub) }
         }
     )
+}
+
+/** Three equal-width OTP import actions: camera QR · clipboard · screen / window QR. */
+@Composable
+internal fun OtpImportActions(onCamera: () -> Unit, onClipboard: () -> Unit, onScreen: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
+    ) {
+        KfActionTile(
+            text = kfTr("otp.scanCamera"),
+            icon = KfIcons.Scan,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            onClick = onCamera
+        )
+        KfActionTile(
+            text = kfTr("otp.readClipboardShort"),
+            icon = KfIcons.Clipboard,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            onClick = onClipboard
+        )
+        KfActionTile(
+            text = kfTr("otp.screenWindowQr"),
+            icon = KfIcons.Qr,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+            onClick = onScreen
+        )
+    }
 }

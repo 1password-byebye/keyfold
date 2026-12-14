@@ -37,10 +37,10 @@ public struct PlatformAccountsView: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         // Custom floating nav bar
-                        HStack {
+                        HStack(spacing: KFLayout.inlineGap) {
                             IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
                             Spacer()
-                            HStack(spacing: 10) {
+                            HStack(spacing: KFLayout.inlineGap) {
                                 IndigoRoundButton(
                                     systemImage: primary.isFavorite ? "star.fill" : "star",
                                     tint: primary.isFavorite ? Indigo21.gold : Indigo21.ink
@@ -55,82 +55,66 @@ public struct PlatformAccountsView: View {
                                 }
                             }
                         }
-                        .padding(.top, 6)
+                        .padding(.top, KFSpace.s4)
 
                         // Centered large platform emblem + title + domain
-                        VStack(spacing: 8) {
-                            PlatformLogoView(domain: primary.domain, title: primary.title, size: 78)
+                        VStack(spacing: KFSpace.s8) {
+                            PlatformLogoView(domain: primary.domain, title: primary.title, size: 76)
                             Text(primary.title)
-                                .font(.system(size: 28, weight: .bold))
+                                .kfText(.title)
                                 .foregroundStyle(Indigo21.ink)
-                                .padding(.top, 4)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, KFSpace.s4)
                             Button {
                                 copyEphemeral(primary.domain, label: "域名")
                             } label: {
-                                HStack(spacing: 5) {
+                                HStack(spacing: KFSpace.s4) {
                                     Image(systemName: "globe")
-                                        .font(.system(size: 13))
+                                        .font(.kf(.footnote))
                                     Text(primary.domain)
-                                        .font(.system(size: 15))
+                                        .font(.kf(.callout))
                                 }
                                 .foregroundStyle(Indigo21.sub)
                             }
                             .buttonStyle(.plain)
                         }
-                        .padding(.top, 10)
-                        .padding(.bottom, 16)
+                        .padding(.top, KFSpace.s8)
+                        .padding(.bottom, KFSpace.s24)
 
                         // Section header: 我的账号 N + 更改默认
-                        HStack(alignment: .firstTextBaseline) {
-                            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text("我的账号")
-                                    .font(.system(size: 19, weight: .semibold))
-                                    .foregroundStyle(Indigo21.ink)
-                                Text("\(accounts.count)")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Indigo21.sub)
-                            }
-                            Spacer()
-                            Button("更改默认") {
-                                showSetDefaultSheet = true
-                            }
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Indigo21.brand)
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.bottom, 12)
+                        KFSectionHeader("我的账号", count: accounts.count, actionTitle: "更改默认", action: {
+                            showSetDefaultSheet = true
+                        })
+                        .padding(.bottom, KFLayout.sectionHeaderGap)
 
                         // Primary Default Account Hero Card + Embedded Dynamic OTP
                         VStack(spacing: 0) {
                             NavigationLink {
                                 ItemDetailView(vault: vault, itemID: primary.id)
                             } label: {
-                                HStack(spacing: 12) {
-                                    ZStack {
-                                        Circle().fill(Indigo21.action)
-                                        Image(systemName: "person")
-                                            .font(.system(size: 17, weight: .semibold))
-                                            .foregroundStyle(.white)
-                                    }
-                                    .frame(width: 39, height: 39)
+                                HStack(spacing: KFSpace.s12) {
+                                    Image(systemName: "person")
+                                        .font(.system(size: KFSize.iconMd, weight: .semibold))
+                                        .foregroundStyle(Indigo21.onAction)
+                                        .frame(width: KFSize.avatarMd, height: KFSize.avatarMd)
+                                        .background(Indigo21.action, in: Circle())
 
-                                    VStack(alignment: .leading, spacing: 3) {
+                                    VStack(alignment: .leading, spacing: KFSpace.s2) {
                                         Text("默认账号")
-                                            .font(.system(size: 13, weight: .medium))
+                                            .font(.kf(.caption))
                                             .foregroundStyle(Indigo21.brand)
                                         Text(primary.username)
-                                            .font(.system(size: 16, weight: .semibold))
+                                            .font(.kf(.headline))
                                             .foregroundStyle(Indigo21.ink)
                                             .lineLimit(2)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.right")
-                                        .font(.system(size: 12, weight: .bold))
+                                        .font(.kf(.footnote, weight: .semibold))
                                         .foregroundStyle(Indigo21.hint)
                                 }
-                                .padding(.horizontal, 17)
-                                .padding(.vertical, 16)
+                                .padding(.horizontal, KFLayout.rowPaddingH)
+                                .padding(.vertical, KFLayout.cardPadding)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -156,46 +140,45 @@ public struct PlatformAccountsView: View {
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            in: RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: Indigo21.cardRadius, style: .continuous))
-                        .shadow(color: Color.black.opacity(0.04), radius: 10, y: 2)
-                        .padding(.bottom, 15)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous)
+                                .strokeBorder(Indigo21.line, lineWidth: KFSize.hairline)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: KFRadius.lg, style: .continuous))
+                        .kfShadow(.e1)
+                        .padding(.bottom, KFLayout.stackGap)
 
                         // Remaining accounts in grouped card
                         if accounts.count > 1 {
                             GroupedCard {
                                 ForEach(Array(accounts.dropFirst().enumerated()), id: \.element.id) { idx, acc in
-                                    if idx > 0 { InsetDivider(leading: 68) }
+                                    if idx > 0 { InsetDivider(leadingIcon: KFSize.avatarMd) }
                                     NavigationLink {
                                         ItemDetailView(vault: vault, itemID: acc.id)
                                     } label: {
-                                        HStack(spacing: 12) {
-                                            ZStack {
-                                                Circle().fill(Indigo21.tint)
-                                                Image(systemName: "person")
-                                                    .font(.system(size: 17, weight: .medium))
-                                                    .foregroundStyle(Indigo21.brand)
-                                            }
-                                            .frame(width: 39, height: 39)
+                                        HStack(spacing: KFSpace.s12) {
+                                            KFSymbolTile(systemImage: "person", size: KFSize.avatarMd, circular: true)
 
                                             Text(acc.username)
-                                                .font(.system(size: 16, weight: .semibold))
+                                                .font(.kf(.headline))
                                                 .foregroundStyle(Indigo21.ink)
                                                 .lineLimit(2)
                                             Spacer()
                                             Image(systemName: "chevron.right")
-                                                .font(.system(size: 12, weight: .bold))
+                                                .font(.kf(.footnote, weight: .semibold))
                                                 .foregroundStyle(Indigo21.hint)
                                         }
-                                        .padding(.horizontal, 17)
-                                        .padding(.vertical, 15)
+                                        .padding(.horizontal, KFLayout.rowPaddingH)
+                                        .padding(.vertical, KFLayout.rowPaddingV)
+                                        .frame(minHeight: KFSize.listRowMin)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.bottom, 18)
+                            .padding(.bottom, KFLayout.stackGap)
                         }
 
                         IndigoSecondaryButton("添加 \(primary.title) 账号", systemImage: "plus", isCardStyle: true) {
@@ -203,18 +186,22 @@ public struct PlatformAccountsView: View {
                         }
 
                         Text("自动填充时默认账号排在首位，也可以改选。")
-                            .font(.system(size: 13))
+                            .kfText(.footnote)
                             .foregroundStyle(Indigo21.sub)
                             .multilineTextAlignment(.center)
-                            .padding(.top, 13)
+                            .padding(.top, KFSpace.s12)
                     }
-                    .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 110)
+                    .padding(.horizontal, KFLayout.gutter)
+                    .padding(.bottom, KFLayout.tabBarClearance)
+                    .frame(maxWidth: KFLayout.contentMaxWidth)
+                    .frame(maxWidth: .infinity)
                 }
             }
 
             if let toastMessage {
-                DesignToastBanner(toastMessage).padding(.bottom, 92)
+                DesignToastBanner(toastMessage)
+                    .padding(.bottom, KFLayout.tabBarClearance - KFSpace.s12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         #if os(iOS)
@@ -263,10 +250,10 @@ public struct PlatformAccountsView: View {
     }
 
     private func showToast(_ msg: String) {
-        withAnimation { toastMessage = msg }
+        withAnimation(KFMotion.enter) { toastMessage = msg }
         Task {
-            try? await Task.sleep(for: .seconds(2.4))
-            withAnimation { if toastMessage == msg { toastMessage = nil } }
+            try? await Task.sleep(for: .seconds(KFMotion.toastSeconds))
+            withAnimation(KFMotion.standard) { if toastMessage == msg { toastMessage = nil } }
         }
     }
 }
@@ -279,57 +266,33 @@ public struct SelectDefaultAccountSheet: View {
 
     public var body: some View {
         let site = vault.accounts(forDomain: domain)
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("选择默认账号")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
+        VStack(alignment: .leading, spacing: KFLayout.stackGap) {
+            KFSheetHeader("选择默认账号", onClose: { dismiss() })
+                .padding(.bottom, KFSpace.s4)
 
             GroupedCard {
                 ForEach(Array(site.enumerated()), id: \.element.id) { idx, acc in
                     let isDefault = idx == 0
-                    if idx > 0 { InsetDivider(leading: 68) }
+                    if idx > 0 { InsetDivider(leadingIcon: KFSize.avatarMd) }
                     Button {
                         vault.setDefaultAccount(acc.id, forDomain: domain)
                         onSelected(acc.username)
                         dismiss()
                     } label: {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                Circle().fill(Indigo21.tint)
-                                Image(systemName: "person")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(Indigo21.brand)
-                            }
-                            .frame(width: 39, height: 39)
+                        HStack(spacing: KFSpace.s12) {
+                            KFSymbolTile(systemImage: "person", size: KFSize.avatarMd, circular: true)
 
                             Text(acc.username)
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.kf(.headline))
                                 .foregroundStyle(Indigo21.ink)
+                                .lineLimit(1)
                             Spacer()
-                            if isDefault {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 22))
-                                    .foregroundStyle(Indigo21.brand)
-                            } else {
-                                Circle()
-                                    .stroke(Indigo21.hint, lineWidth: 1.7)
-                                    .frame(width: 20, height: 20)
-                            }
+                            KFSelectionMark(isSelected: isDefault)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 14)
-                        .background(isDefault ? Indigo21.tint.opacity(0.42) : .clear)
+                        .padding(.horizontal, KFLayout.rowPaddingH)
+                        .padding(.vertical, KFLayout.rowPaddingV)
+                        .frame(minHeight: KFSize.listRowMin)
+                        .background(isDefault ? Indigo21.tint.opacity(0.45) : .clear)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -337,13 +300,13 @@ public struct SelectDefaultAccountSheet: View {
             }
 
             Text("默认账号会排在最前。自动填充前仍需确认。")
-                .font(.system(size: 14))
+                .kfText(.footnote)
                 .foregroundStyle(Indigo21.sub)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, KFSpace.s4)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
+        .padding(.horizontal, KFLayout.gutter)
+        .padding(.top, KFSpace.s20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 }

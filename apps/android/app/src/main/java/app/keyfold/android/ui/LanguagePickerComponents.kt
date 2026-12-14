@@ -9,12 +9,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -23,11 +24,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.KeyfoldLocale
@@ -111,29 +109,30 @@ fun KeyfoldLanguagePillButton(modifier: Modifier = Modifier) {
     val activeLabel = if (current == KeyfoldLocale.SYSTEM) kfTr("lang.system") else current.nativeLabel
 
     Box(modifier = modifier) {
-        Surface(
-            onClick = { expanded = true },
-            shape = RoundedCornerShape(999.dp),
-            color = palette.card.copy(alpha = 0.94f),
-            border = BorderStroke(0.75.dp, palette.line)
+        KfChip(text = activeLabel, active = false, icon = KfIcons.Globe, onClick = { expanded = true })
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = KfShape.md,
+            containerColor = palette.card,
+            shadowElevation = KfElevation.e2,
+            border = BorderStroke(KfSize.hairline, palette.line)
         ) {
-            Text(
-                text = "🌐 $activeLabel",
-                color = palette.brand,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-            )
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             KeyfoldLocale.entries.forEach { loc ->
-                val label = if (loc == KeyfoldLocale.SYSTEM) "🌐 ${kfTr("lang.system")}" else loc.nativeLabel
+                val label = if (loc == KeyfoldLocale.SYSTEM) kfTr("lang.system") else loc.nativeLabel
+                val selected = loc == current
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = if (loc == current) "✓ $label" else label,
-                            fontWeight = if (loc == current) FontWeight.Bold else FontWeight.Normal
+                            text = label,
+                            style = KfType.body.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                            color = if (selected) palette.brand else palette.ink
                         )
+                    },
+                    trailingIcon = if (selected) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand, modifier = Modifier.size(KfSize.iconMd)) }
+                    } else {
+                        null
                     },
                     onClick = {
                         expanded = false
@@ -152,43 +151,24 @@ fun KeyfoldLanguageSettingsCard() {
     val current by KeyfoldI18n.currentLocale.collectAsState()
 
     GroupedCard {
-        Column {
-            Text(
-                text = "🌐 ${kfTr("lang.label")}",
-                color = palette.ink,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Bold
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s2)) {
+            Text(text = kfTr("lang.label"), style = KfType.headline, color = palette.ink)
             Text(
                 text = "简体中文 · 繁體中文 · English · 日本語 · Русский",
-                color = palette.muted,
-                fontSize = 12.sp
+                style = KfType.callout,
+                color = palette.sub
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                KeyfoldLocale.entries.forEach { loc ->
-                    val selected = loc == current
-                    val label = if (loc == KeyfoldLocale.SYSTEM) kfTr("lang.system") else loc.nativeLabel
-                    Surface(
-                        onClick = { KeyfoldI18n.setLocale(context, loc) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) palette.action else palette.wash,
-                        border = BorderStroke(0.75.dp, if (selected) palette.action else palette.line)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) Color.White else palette.ink,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                        )
-                    }
-                }
+        }
+        Spacer(modifier = Modifier.height(KfLayout.stackGap))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
+        ) {
+            KeyfoldLocale.entries.forEach { loc ->
+                val label = if (loc == KeyfoldLocale.SYSTEM) kfTr("lang.system") else loc.nativeLabel
+                KfChip(text = label, active = loc == current, onClick = { KeyfoldI18n.setLocale(context, loc) })
             }
         }
     }

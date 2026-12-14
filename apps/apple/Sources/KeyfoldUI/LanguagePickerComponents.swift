@@ -22,20 +22,20 @@ public struct KeyfoldLanguageMenuButton: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: KFSpace.s6) {
                 Image(systemName: "globe")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.kf(.footnote, weight: .semibold))
                 Text(i18n.selectedLocale.nativeDisplayName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.kf(.footnote, weight: .semibold))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.kf(.micro))
             }
             .foregroundStyle(Indigo21.brand)
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(Indigo21.card.opacity(0.92), in: Capsule())
-            .overlay(Capsule().stroke(Indigo21.line, lineWidth: 0.8))
+            .padding(.horizontal, KFSpace.s12)
+            .frame(height: KFSize.controlSm)
+            .background(Indigo21.card.opacity(0.96), in: Capsule())
+            .overlay(Capsule().strokeBorder(Indigo21.line, lineWidth: KFSize.hairline))
         }
         #if os(macOS)
         .menuStyle(.borderlessButton)
@@ -51,18 +51,14 @@ public struct KeyfoldLanguageSettingsRow: View {
     public init() {}
 
     public var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "globe")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Indigo21.brand)
-                .frame(width: 34, height: 34)
-                .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: KFSpace.s12) {
+            KFSymbolTile(systemImage: "globe")
+            VStack(alignment: .leading, spacing: KFSpace.s2) {
                 Text(kfTr("lang.label"))
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.kf(.body, weight: .medium))
                     .foregroundStyle(Indigo21.ink)
                 Text("简中 · 繁中 · EN · 日本語 · Русский")
-                    .font(.system(size: 12.5))
+                    .font(.kf(.footnote))
                     .foregroundStyle(Indigo21.sub)
             }
             Spacer()
@@ -75,7 +71,9 @@ public struct KeyfoldLanguageSettingsRow: View {
             .pickerStyle(.menu)
             .tint(Indigo21.brand)
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 58)
+        .padding(.leading, KFLayout.rowPaddingH)
+        .padding(.trailing, KFSpace.s8)
+        .padding(.vertical, KFLayout.rowPaddingV)
+        .frame(minHeight: KFSize.listRowMin)
     }
 }

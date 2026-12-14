@@ -9,22 +9,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -32,11 +30,9 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,14 +45,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.ExtraField
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.LoginItem
@@ -65,6 +60,11 @@ import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.VaultItemKind
 import app.keyfold.android.core.VaultSortOrder
 import app.keyfold.android.core.VaultUiState
+
+/** Width of a favourite-platform tile in the horizontal carousel (≈ 2.5 tiles visible on a phone). */
+private val FavoriteTileWidth = 136.dp
+
+private val MonoFootnote: TextStyle = KfType.footnote.copy(fontFamily = FontFamily.Monospace)
 
 // MARK: - Vault Home Screen
 
@@ -97,162 +97,124 @@ fun VaultHomeScreen(
             .fillMaxSize()
             .background(palette.bg)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(
+            start = KfLayout.gutter,
+            end = KfLayout.gutter,
+            top = KfSpace.s8,
+            bottom = kfTabBarClearance()
+        )
     ) {
-        // Top bar: Identity capsule + Lock + Add
+        // Top bar: identity capsule · lock · add
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = KfLayout.toolbarHeight),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(KfSpace.s4)
             ) {
                 if (profile != null) {
                     IdentityCapsuleButton(profile = profile, onClick = onOpenIdentityPicker)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(
-                        onClick = onLock,
-                        shape = CircleShape,
-                        color = palette.card,
-                        border = BorderStroke(0.75.dp, palette.line)
-                    ) {
-                        Icon(
-                            Icons.Filled.Lock,
-                            contentDescription = "立即锁定",
-                            tint = palette.brand,
-                            modifier = Modifier
-                                .padding(9.dp)
-                                .size(19.dp)
-                        )
-                    }
-                    Surface(
-                        onClick = onAddLogin,
-                        shape = CircleShape,
-                        color = palette.action
-                    ) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = "新增登录",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(9.dp)
-                                .size(19.dp)
-                        )
-                    }
-                }
+                Spacer(Modifier.weight(1f))
+                KfIconButton(icon = Icons.Filled.Lock, contentDescription = "立即锁定", onClick = onLock)
+                KfIconButton(icon = Icons.Filled.Add, contentDescription = "新增登录", filled = true, onClick = onAddLogin)
             }
         }
 
         // Large title + inline honest sync link
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "保险库",
-                    color = palette.ink,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.6).sp
-                )
+            Column(
+                modifier = Modifier.padding(top = KfSpace.s16),
+                verticalArrangement = Arrangement.spacedBy(KfSpace.s4)
+            ) {
+                Text(text = "保险库", style = KfType.largeTitle, color = palette.ink)
                 if (profile != null) {
                     InlineSyncStatusLink(state = profile.honestSyncState, onClick = onOpenSyncTab)
                 }
             }
         }
 
-        // Search bar
+        // Search
         item {
-            OutlinedTextField(
+            KfSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索网站、AK、服务器 IP、数据库或笔记", fontSize = 14.sp) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = palette.hint) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
+                placeholder = "搜索网站、AK、服务器 IP、数据库或笔记",
+                modifier = Modifier.padding(top = KfLayout.stackGap)
             )
         }
 
-        // Category Filter Pills (All / Login / API·AK / Server / Database / Note)
+        // Kind filter chips (All / Login / API·AK / Server / Database / Note)
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(top = KfLayout.stackGap)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
             ) {
                 val filterOptions: List<Pair<VaultItemKind?, String>> = listOf(null to "全部") +
                     VaultItemKind.entries.map { it to it.shortTitle }
                 filterOptions.forEach { (kind, label) ->
-                    val active = selectedKind == kind
-                    Surface(
-                        onClick = { selectedKind = kind },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (active) palette.action else palette.card,
-                        border = BorderStroke(0.75.dp, if (active) palette.action else palette.line)
+                    KfChip(text = label, active = selectedKind == kind, onClick = { selectedKind = kind })
+                }
+            }
+        }
+
+        // Conflict alert when the Rust core / sync reports PreserveBranches
+        if (uiState.conflicts.isNotEmpty()) {
+            item {
+                Surface(
+                    onClick = onOpenSyncTab,
+                    modifier = Modifier.padding(top = KfLayout.stackGap),
+                    shape = KfShape.md,
+                    color = palette.dangerBg
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(KfLayout.cardPadding),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KfSpace.s12)
                     ) {
-                        Text(
-                            label,
-                            color = if (active) Color.White else palette.ink,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                        Icon(Icons.Filled.Warning, contentDescription = null, tint = palette.danger, modifier = Modifier.size(KfSize.iconMd))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+                            Text(
+                                "发现 ${uiState.conflicts.size} 处并发分支冲突",
+                                style = KfType.body.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.danger
+                            )
+                            Text(
+                                "所有离线版本均已加密保留，点击前往手动双父合并",
+                                style = KfType.callout,
+                                color = palette.sub
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = palette.danger,
+                            modifier = Modifier.size(KfSize.iconMd)
                         )
                     }
                 }
             }
         }
 
-        // Conflict alert banner when Rust core/sync reports PreserveBranches
-        if (uiState.conflicts.isNotEmpty()) {
-            item {
-                Surface(
-                    onClick = onOpenSyncTab,
-                    shape = RoundedCornerShape(18.dp),
-                    color = palette.dangerBg,
-                    border = BorderStroke(0.75.dp, palette.danger.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "发现 ${uiState.conflicts.size} 处并发分支冲突",
-                                color = palette.danger,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                "所有离线版本均已加密保留，点击前往手动双父合并",
-                                color = palette.sub,
-                                fontSize = 12.sp
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.danger)
-                    }
-                }
-            }
-        }
-
-        // Horizontal Favorites Carousel
+        // Favourites carousel
         if (query.isBlank() && selectedKind == null && favorites.isNotEmpty()) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "常用平台",
-                        color = palette.muted,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                Column(
+                    modifier = Modifier.padding(top = KfLayout.sectionGap),
+                    verticalArrangement = Arrangement.spacedBy(KfLayout.sectionHeaderGap)
+                ) {
+                    KfSectionHeader(title = "常用平台")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(KfLayout.stackGap)
                     ) {
                         favorites.forEach { group ->
                             FavoritePlatformTile(
@@ -268,78 +230,52 @@ fun VaultHomeScreen(
             }
         }
 
-        // Header + Sort toggle
+        // Section header + sort toggle
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    "${selectedKind?.title ?: "全部凭据"}（${groups.size}）",
-                    color = palette.muted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Surface(
-                    onClick = {
-                        sortOrder = if (sortOrder == VaultSortOrder.RECENT) {
-                            VaultSortOrder.ALPHABETICAL
-                        } else {
-                            VaultSortOrder.RECENT
-                        }
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    color = palette.wash
-                ) {
-                    Text(
-                        "排序：${sortOrder.shortLabel}",
-                        color = palette.brand,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
-                }
-            }
+            KfSectionHeader(
+                title = selectedKind?.title ?: "全部凭据",
+                count = groups.size,
+                actionText = "排序：${sortOrder.shortLabel}",
+                onAction = {
+                    sortOrder = if (sortOrder == VaultSortOrder.RECENT) {
+                        VaultSortOrder.ALPHABETICAL
+                    } else {
+                        VaultSortOrder.RECENT
+                    }
+                },
+                modifier = Modifier.padding(top = KfLayout.sectionGap, bottom = KfLayout.sectionHeaderGap)
+            )
         }
 
         if (groups.isEmpty()) {
             item {
-                GroupedCard(contentPadding = 24.dp) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        KeyfoldCompactMark(size = 40.dp)
-                        Text(
-                            if (query.isBlank()) "当前分类尚无加密凭据" else "未找到匹配的凭据",
-                            color = palette.ink,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            "支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记，均以独立 AES-256-GCM 密文对象落盘。",
-                            color = palette.sub,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp
-                        )
-                        if (query.isBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            IndigoPrimaryButton(text = "+ 添加新凭据", onClick = onAddLogin)
-                        }
-                    }
-                }
+                KfEmptyState(
+                    icon = if (query.isBlank()) Icons.Filled.Lock else Icons.Filled.Search,
+                    title = if (query.isBlank()) "当前分类尚无加密凭据" else "未找到匹配的凭据",
+                    message = "支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记，均以独立 AES-256-GCM 密文对象落盘。",
+                    actionText = if (query.isBlank()) "+ 添加新凭据" else null,
+                    onAction = if (query.isBlank()) onAddLogin else null
+                )
             }
         } else {
-            items(groups, key = { it.domain }) { group ->
-                PlatformGroupRowCard(
-                    group = group,
-                    onClick = {
-                        if (group.isMultiAccount) onOpenPlatform(group)
-                        else onOpenAccount(group.primaryAccount)
-                    }
-                )
+            itemsIndexed(groups, key = { _, g -> g.domain }) { index, group ->
+                Column(
+                    modifier = Modifier.kfGroupSegment(
+                        isFirst = index == 0,
+                        isLast = index == groups.lastIndex,
+                        fill = palette.card,
+                        line = palette.line
+                    )
+                ) {
+                    if (index > 0) KfInsetDivider(leading = kfRowInset(KfSize.logoMd))
+                    PlatformGroupRow(
+                        group = group,
+                        onClick = {
+                            if (group.isMultiAccount) onOpenPlatform(group)
+                            else onOpenAccount(group.primaryAccount)
+                        }
+                    )
+                }
             }
         }
     }
@@ -350,50 +286,38 @@ private fun FavoritePlatformTile(group: PlatformGroup, onClick: () -> Unit) {
     val palette = LocalIndigo.current
     Surface(
         onClick = onClick,
-        modifier = Modifier.width(122.dp),
-        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.width(FavoriteTileWidth),
+        shape = KfShape.lg,
         color = palette.card,
-        border = BorderStroke(0.75.dp, palette.line),
-        shadowElevation = 1.dp
+        border = BorderStroke(KfSize.hairline, palette.line)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(KfLayout.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(KfSpace.s2)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = KfSpace.s8),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                PlatformLogoBadge(domain = group.domain, title = group.title, size = 40.dp, itemKind = group.itemKind)
+                PlatformLogoBadge(domain = group.domain, title = group.title, size = KfSize.logoMd, itemKind = group.itemKind)
                 if (group.isMultiAccount) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.tint)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            "${group.accounts.size}",
-                            color = palette.brand,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    KfCountBadge(count = group.accounts.size)
                 }
             }
             Text(
                 group.title,
+                style = KfType.headline,
                 color = palette.ink,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 if (group.isMultiAccount) "${group.accounts.size} 个账号" else group.primaryAccount.subtitleText,
-                color = palette.muted,
-                fontSize = 11.5.sp,
+                style = KfType.footnote,
+                color = palette.sub,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -401,90 +325,62 @@ private fun FavoritePlatformTile(group: PlatformGroup, onClick: () -> Unit) {
     }
 }
 
+/** Vault list row (KDS list row): logo 40 · `headline` title + status pill · `callout` subtitle · chevron. */
 @Composable
-private fun PlatformGroupRowCard(group: PlatformGroup, onClick: () -> Unit) {
+private fun PlatformGroupRow(group: PlatformGroup, onClick: () -> Unit) {
     val palette = LocalIndigo.current
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = palette.card,
-        border = BorderStroke(0.75.dp, palette.line.copy(alpha = 0.7f)),
-        shadowElevation = 1.dp
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = KfSize.listRowMin)
+            .padding(horizontal = KfLayout.rowPaddingH, vertical = KfLayout.rowPaddingV),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s12)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            PlatformLogoBadge(domain = group.domain, title = group.title, size = 44.dp, itemKind = group.itemKind)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        group.title,
-                        color = palette.ink,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (group.isFavorite) {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = "常用",
-                            tint = palette.gold,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    if (group.isMultiAccount) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.tint)
-                                .padding(horizontal = 7.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                "${group.accounts.size} 个账号",
-                                color = palette.brand,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    } else if (group.itemKind != VaultItemKind.LOGIN) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.tint)
-                                .padding(horizontal = 7.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                group.itemKind.shortTitle,
-                                color = palette.brand,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
+        PlatformLogoBadge(domain = group.domain, title = group.title, size = KfSize.logoMd, itemKind = group.itemKind)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s2)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KfSpace.s6)) {
                 Text(
-                    when {
-                        group.isMultiAccount -> "默认：${group.primaryAccount.username} · ${group.domain}"
-                        group.itemKind == VaultItemKind.LOGIN -> "${group.primaryAccount.username} · ${group.domain}"
-                        else -> group.primaryAccount.subtitleText
-                    },
-                    color = palette.muted,
-                    fontSize = 12.5.sp,
+                    group.title,
+                    style = KfType.headline,
+                    color = palette.ink,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                if (group.isFavorite) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = "常用",
+                        tint = palette.gold,
+                        modifier = Modifier.size(KfSize.iconSm)
+                    )
+                }
+                if (group.isMultiAccount) {
+                    KfPill(text = "${group.accounts.size} 个账号")
+                } else if (group.itemKind != VaultItemKind.LOGIN) {
+                    KfPill(text = group.itemKind.shortTitle, tone = CalloutTone.NEUTRAL)
+                }
             }
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = palette.hint
+            Text(
+                when {
+                    group.isMultiAccount -> "默认：${group.primaryAccount.username} · ${group.domain}"
+                    group.itemKind == VaultItemKind.LOGIN -> "${group.primaryAccount.username} · ${group.domain}"
+                    else -> group.primaryAccount.subtitleText
+                },
+                style = KfType.callout,
+                color = palette.sub,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = palette.hint,
+            modifier = Modifier.size(KfSize.iconMd)
+        )
     }
 }
 
@@ -514,142 +410,124 @@ fun PlatformAccountsScreen(
         return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
-            }
-            Row {
-                IconButton(onClick = {
+    KfPage(
+        onBack = onBack,
+        spacing = KfLayout.stackGap,
+        actions = {
+            KfIconButton(
+                icon = Icons.Filled.Star,
+                contentDescription = "收藏平台",
+                tint = if (primary.isFavorite) palette.gold else palette.hint,
+                onClick = {
                     runCatching { controller.togglePlatformFavorite(domain) }
                     onToast(if (primary.isFavorite) "已取消常用收藏" else "已加入常用平台")
-                }) {
-                    Icon(
-                        Icons.Filled.Star,
-                        contentDescription = "收藏平台",
-                        tint = if (primary.isFavorite) palette.gold else palette.hint
-                    )
                 }
-                IconButton(onClick = { onAddAccountForPlatform(domain, primary.title) }) {
-                    Icon(Icons.Filled.Add, contentDescription = "添加账号", tint = palette.brand)
-                }
-            }
+            )
+            KfIconButton(
+                icon = Icons.Filled.Add,
+                contentDescription = "添加账号",
+                tint = palette.brand,
+                onClick = { onAddAccountForPlatform(domain, primary.title) }
+            )
         }
+    ) {
+        // Platform header
+        DetailHeader(
+            logo = { PlatformLogoBadge(domain = domain, title = primary.title, size = KfSize.logoLg) },
+            title = primary.title,
+            subtitle = "$domain · ${accounts.size} 个独立加密账号",
+            modifier = Modifier.padding(bottom = KfSpace.s8)
+        )
 
-        // Platform Header
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            PlatformLogoBadge(domain = domain, title = primary.title, size = 56.dp)
-            Column {
-                Text(primary.title, color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "$domain · ${accounts.size} 个独立加密账号",
-                    color = palette.muted,
-                    fontSize = 13.sp
-                )
-            }
-        }
-
-        // Default Account Hero Card (Indigo 21 Gradient)
+        // Default account hero card (brand gradient)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(Color(0xFF4D628B), Color(0xFF3E5176), Color(0xFF2D3B58))
-                    )
-                )
+                .clip(KfShape.lg)
+                .background(palette.brandGradient())
                 .clickable { onOpenAccount(primary) }
-                .padding(18.dp)
+                .padding(KfSpace.s20)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s16)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
+                    Text(
+                        "默认填充账号",
+                        style = KfType.caption.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(KfShape.full)
                             .background(Color.White.copy(alpha = 0.16f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text("默认填充账号", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                            .padding(KfPillPadding)
+                    )
                     if (accounts.size > 1) {
-                        Text(
-                            "切换默认 ›",
-                            color = palette.brandMid,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { showDefaultPicker = true }
-                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(KfShape.sm)
+                                .clickable { showDefaultPicker = true }
+                                .heightIn(min = KfSize.controlSm)
+                                .padding(start = KfSpace.s8),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(KfSpace.s2)
+                        ) {
+                            Text(
+                                "切换默认",
+                                style = KfType.callout.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.brandMid
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = palette.brandMid,
+                                modifier = Modifier.size(KfSize.iconSm)
+                            )
+                        }
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(primary.username, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text("点击查看全部字段、动态验证码与密文版本", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+                    Text(
+                        primary.username,
+                        style = KfType.title,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "点击查看全部字段、动态验证码与密文版本",
+                        style = KfType.callout,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
+                Row(horizontalArrangement = Arrangement.spacedBy(KfLayout.inlineGap)) {
+                    OnBrandButton(
+                        text = "复制密码",
+                        filled = true,
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             SecureClipboardHelper.copySensitive(context, "Keyfold 密码", primary.password)
                             controller.markAccountUsed(primary.id)
                             onToast("已复制默认账号密码（45 秒后清空）")
-                        },
+                        }
+                    )
+                    OnBrandButton(
+                        text = "复制用户名",
+                        filled = false,
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White
-                    ) {
-                        Text(
-                            "复制密码",
-                            color = palette.brandBase,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                    }
-                    Surface(
                         onClick = {
                             SecureClipboardHelper.copySensitive(context, "Keyfold 用户名", primary.username)
                             onToast("已复制用户名")
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            "复制用户名",
-                            color = Color.White,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(vertical = 10.dp),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                    }
+                        }
+                    )
                 }
             }
         }
 
-        // Embedded Live OTP for default account if configured
+        // Embedded live OTP for the default account if configured
         primary.primaryOTPField?.let { otpField ->
             OTPHeroCard(
                 secret = otpField.value,
@@ -662,28 +540,21 @@ fun PlatformAccountsScreen(
         }
 
         if (others.isNotEmpty()) {
-            Text("其他账号（${others.size}）", color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            GroupedCard(contentPadding = 0.dp) {
-                others.forEachIndexed { idx, acc ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenAccount(acc) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(acc.username, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                acc.shortRevisionHex + if (acc.primaryOTPField != null) " · 含 TOTP" else "",
-                                color = palette.muted,
-                                fontSize = 12.sp
-                            )
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+            Column(
+                modifier = Modifier.padding(top = KfLayout.sectionGap - KfLayout.stackGap),
+                verticalArrangement = Arrangement.spacedBy(KfLayout.sectionHeaderGap)
+            ) {
+                KfSectionHeader(title = "其他账号", count = others.size)
+                GroupedCard(contentPadding = KfSpace.s0) {
+                    others.forEachIndexed { idx, acc ->
+                        if (idx > 0) KfInsetDivider()
+                        KfRow(
+                            title = acc.username,
+                            subtitle = acc.shortRevisionHex + if (acc.primaryOTPField != null) " · 含 TOTP" else "",
+                            showsChevron = true,
+                            onClick = { onOpenAccount(acc) }
+                        )
                     }
-                    if (idx < others.lastIndex) HorizontalDivider(color = palette.line, thickness = 0.6.dp)
                 }
             }
         }
@@ -698,7 +569,7 @@ fun PlatformAccountsScreen(
             onDismissRequest = { showDefaultPicker = false },
             title = { Text("选择 ${primary.title} 默认账号") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s8)) {
                     accounts.forEach { acc ->
                         val isDef = acc.id == primary.id
                         Surface(
@@ -707,18 +578,28 @@ fun PlatformAccountsScreen(
                                 showDefaultPicker = false
                                 onToast("已将 ${acc.username} 设为默认账号")
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isDef) palette.wash else palette.card
+                            shape = KfShape.md,
+                            color = if (isDef) palette.tint else palette.tray
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
+                                    .heightIn(min = KfSize.controlLg)
+                                    .padding(horizontal = KfLayout.rowPaddingH),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(KfSpace.s12)
                             ) {
-                                Text(acc.username, color = palette.ink, fontWeight = FontWeight.Medium)
-                                if (isDef) Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand)
+                                Text(
+                                    acc.username,
+                                    style = KfType.body.copy(fontWeight = FontWeight.Medium),
+                                    color = palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isDef) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand, modifier = Modifier.size(KfSize.iconMd))
+                                }
                             }
                         }
                     }
@@ -728,6 +609,52 @@ fun PlatformAccountsScreen(
                 TextButton(onClick = { showDefaultPicker = false }) { Text("关闭") }
             }
         )
+    }
+}
+
+/** Button on the brand gradient: white fill + brand ink, or 16% white + white ink. `controlMd`, `md` radius. */
+@Composable
+private fun OnBrandButton(text: String, filled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val palette = LocalIndigo.current
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = KfSize.controlMd),
+        shape = KfShape.md,
+        color = if (filled) Color.White else Color.White.copy(alpha = 0.16f)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = KfSpace.s12)) {
+            Text(
+                text,
+                style = KfType.callout.copy(fontWeight = FontWeight.SemiBold),
+                color = if (filled) palette.brandBase else Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Detail page header: `logoLg` badge · `largeTitle` name · subtitle. */
+@Composable
+private fun DetailHeader(
+    logo: @Composable () -> Unit,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    subtitleStyle: TextStyle = KfType.callout,
+    subtitleColor: Color = LocalIndigo.current.sub
+) {
+    val palette = LocalIndigo.current
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s16)
+    ) {
+        logo()
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s2)) {
+            Text(title, style = KfType.largeTitle, color = palette.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = subtitleStyle, color = subtitleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -758,169 +685,95 @@ fun AccountDetailScreen(
     val revealedFields = remember(item.id) { mutableStateMapOf<String, Boolean>() }
     var showSecuritySheet by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Navigation bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
-            }
-            Row {
-                IconButton(onClick = {
+    KfPage(
+        onBack = onBack,
+        spacing = KfLayout.stackGap,
+        actions = {
+            KfIconButton(
+                icon = Icons.Filled.Star,
+                contentDescription = "收藏",
+                tint = if (item.isFavorite) palette.gold else palette.hint,
+                onClick = {
                     runCatching { controller.togglePlatformFavorite(item.groupKey) }
                     onToast(if (item.isFavorite) "已取消收藏" else "已加入收藏")
-                }) {
-                    Icon(
-                        Icons.Filled.Star,
-                        contentDescription = "收藏",
-                        tint = if (item.isFavorite) palette.gold else palette.hint
-                    )
                 }
-                IconButton(onClick = { onEditAccount(item) }) {
-                    Icon(Icons.Filled.Edit, contentDescription = "编辑", tint = palette.brand)
-                }
-            }
+            )
+            KfIconButton(
+                icon = Icons.Filled.Edit,
+                contentDescription = "编辑",
+                tint = palette.brand,
+                onClick = { onEditAccount(item) }
+            )
         }
-
-        // Identity Header
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Identity header + multi-account switcher (web logins only)
+        Column(
+            modifier = Modifier.padding(bottom = KfSpace.s8),
+            verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)
         ) {
-            PlatformLogoBadge(domain = item.domain, title = item.title, size = 60.dp, itemKind = kind)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(item.title, color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    if (kind == VaultItemKind.LOGIN) "精确域名匹配 · ${item.domain}" else "${kind.title} · 已与网页自动填充隔离",
-                    color = if (kind == VaultItemKind.LOGIN) palette.muted else palette.brand,
-                    fontFamily = if (kind == VaultItemKind.LOGIN) FontFamily.Monospace else FontFamily.Default,
-                    fontSize = 12.5.sp,
-                    fontWeight = if (kind == VaultItemKind.LOGIN) FontWeight.Normal else FontWeight.Medium
-                )
-            }
-        }
+            DetailHeader(
+                logo = { PlatformLogoBadge(domain = item.domain, title = item.title, size = KfSize.logoLg, itemKind = kind) },
+                title = item.title,
+                subtitle = if (kind == VaultItemKind.LOGIN) "精确域名匹配 · ${item.domain}" else "${kind.title} · 已与网页自动填充隔离",
+                subtitleStyle = if (kind == VaultItemKind.LOGIN) MonoFootnote else KfType.callout.copy(fontWeight = FontWeight.Medium),
+                subtitleColor = if (kind == VaultItemKind.LOGIN) palette.sub else palette.brand
+            )
 
-        // Multi-account switcher pills (Web Logins only)
-        if (kind == VaultItemKind.LOGIN && siblingAccounts.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                siblingAccounts.forEach { acc ->
-                    val current = acc.id == item.id
-                    Surface(
-                        onClick = { if (!current) onSwitchAccount(acc) },
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (current) palette.action else palette.card,
-                        border = BorderStroke(0.75.dp, if (current) palette.action else palette.line)
-                    ) {
-                        Text(
-                            acc.username,
-                            color = if (current) Color.White else palette.ink,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
+            if (kind == VaultItemKind.LOGIN && siblingAccounts.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
+                ) {
+                    siblingAccounts.forEach { acc ->
+                        val current = acc.id == item.id
+                        KfChip(text = acc.username, active = current, onClick = { if (!current) onSwitchAccount(acc) })
                     }
                 }
             }
         }
 
-        // Core Credentials Card (tailored labels per itemKind)
+        // Core credentials card (labels tailored per itemKind)
         val showUserRow = kind == VaultItemKind.LOGIN || item.username.isNotBlank()
         val showSecretRow = kind == VaultItemKind.LOGIN || item.password.isNotBlank()
         if (showUserRow || showSecretRow) {
-            GroupedCard(contentPadding = 0.dp) {
+            GroupedCard(contentPadding = KfSpace.s0) {
                 if (showUserRow) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                SecureClipboardHelper.copySensitive(context, "Keyfold ${kind.usernameLabel}", item.username)
-                                onToast("已复制${kind.usernameLabel}")
-                            }
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(kind.usernameLabel, color = palette.muted, fontSize = 12.sp)
-                            Text(
-                                item.username,
-                                color = palette.ink,
-                                fontFamily = if (kind == VaultItemKind.LOGIN) FontFamily.Default else FontFamily.Monospace,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        Text("复制", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    val copyUser = {
+                        SecureClipboardHelper.copySensitive(context, "Keyfold ${kind.usernameLabel}", item.username)
+                        onToast("已复制${kind.usernameLabel}")
                     }
+                    KfFieldRow(
+                        label = kind.usernameLabel,
+                        value = item.username,
+                        valueStyle = if (kind == VaultItemKind.LOGIN) KfType.body else KfType.code,
+                        onClick = copyUser,
+                        actions = { KfTextButton(text = "复制", onClick = copyUser) }
+                    )
                 }
 
-                if (showUserRow && showSecretRow) {
-                    HorizontalDivider(color = palette.line, thickness = 0.6.dp)
-                }
+                if (showUserRow && showSecretRow) KfInsetDivider()
 
                 if (showSecretRow) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(kind.passwordLabel, color = palette.muted, fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Text(
-                                    if (revealPassword) "隐藏" else "显示",
-                                    color = palette.brand,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clickable { revealPassword = !revealPassword }
-                                )
-                                Text(
-                                    "复制",
-                                    color = palette.brand,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clickable {
-                                        SecureClipboardHelper.copySensitive(context, "Keyfold ${kind.passwordLabel}", item.password)
-                                        controller.markAccountUsed(item.id)
-                                        onToast("已复制到安全剪贴板（45 秒后自动清空）")
-                                    }
-                                )
-                            }
+                    KfFieldRow(
+                        label = kind.passwordLabel,
+                        value = if (revealPassword) item.password else "••••••••••••••••",
+                        valueStyle = KfType.secret,
+                        actions = {
+                            KfTextButton(text = if (revealPassword) "隐藏" else "显示", onClick = { revealPassword = !revealPassword })
+                            KfTextButton(text = "复制", onClick = {
+                                SecureClipboardHelper.copySensitive(context, "Keyfold ${kind.passwordLabel}", item.password)
+                                controller.markAccountUsed(item.id)
+                                onToast("已复制到安全剪贴板（45 秒后自动清空）")
+                            })
                         }
-                        Text(
-                            text = if (revealPassword) item.password else "••••••••••••••••",
-                            color = palette.ink,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    )
                 }
             }
         }
 
-        // Structured Developer Metadata & One-Click Quick Copy (AK/SSH/DB/Note)
+        // Structured developer metadata & one-click quick copy (AK / SSH / DB / Note)
         if (kind != VaultItemKind.LOGIN) {
             DevMetadataDetailCard(
                 item = item,
@@ -932,7 +785,7 @@ fun AccountDetailScreen(
             )
         }
 
-        // Primary live TOTP Hero Card
+        // Primary live TOTP card
         item.primaryOTPField?.let { otp ->
             OTPHeroCard(
                 secret = otp.value,
@@ -944,16 +797,20 @@ fun AccountDetailScreen(
             )
         }
 
-        // Extended 8-Type Custom Field Sections
+        // Extended 8-type custom field sections
         item.sections.forEach { sec ->
             val displayFields = sec.fields.filter { f -> f.id != item.primaryOTPField?.id }
             if (displayFields.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = if (sec.isUngrouped) Modifier else Modifier.padding(top = KfLayout.sectionGap - KfLayout.stackGap),
+                    verticalArrangement = Arrangement.spacedBy(KfLayout.sectionHeaderGap)
+                ) {
                     if (!sec.isUngrouped) {
-                        Text(sec.name, color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        KfSectionHeader(title = sec.name)
                     }
-                    GroupedCard(contentPadding = 0.dp) {
+                    GroupedCard(contentPadding = KfSpace.s0) {
                         displayFields.forEachIndexed { idx, field ->
+                            if (idx > 0) KfInsetDivider()
                             CustomFieldDetailRow(
                                 field = field,
                                 revealed = revealedFields[field.id] == true,
@@ -963,16 +820,13 @@ fun AccountDetailScreen(
                                     onToast("已复制${field.type.copyActionTitle}（45 秒后清空）")
                                 }
                             )
-                            if (idx < displayFields.lastIndex) {
-                                HorizontalDivider(color = palette.line, thickness = 0.6.dp)
-                            }
                         }
                     }
                 }
             }
         }
 
-        // Notes / Encrypted Note Body
+        // Notes / encrypted note body
         if (item.notes.isNotBlank()) {
             GroupedCard {
                 Row(
@@ -980,58 +834,52 @@ fun AccountDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        if (kind == VaultItemKind.SECURE_NOTE) "加密内容" else "备注",
-                        color = palette.muted,
-                        fontSize = 12.sp
-                    )
+                    KfFieldLabel(if (kind == VaultItemKind.SECURE_NOTE) "加密内容" else "备注")
                     if (kind == VaultItemKind.SECURE_NOTE) {
-                        Text(
-                            "复制正文",
-                            color = palette.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                SecureClipboardHelper.copySensitive(context, "Keyfold 加密内容", item.notes)
-                                onToast("已复制加密正文（45 秒后清空）")
-                            }
-                        )
+                        KfTextButton(text = "复制正文", onClick = {
+                            SecureClipboardHelper.copySensitive(context, "Keyfold 加密内容", item.notes)
+                            onToast("已复制加密正文（45 秒后清空）")
+                        })
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(KfLayout.fieldGap))
                 Text(
                     item.notes,
-                    color = palette.ink,
-                    fontFamily = if (kind == VaultItemKind.SECURE_NOTE) FontFamily.Monospace else FontFamily.Default,
-                    fontSize = if (kind == VaultItemKind.SECURE_NOTE) 13.5.sp else 14.5.sp,
-                    lineHeight = 21.sp
+                    style = if (kind == VaultItemKind.SECURE_NOTE) KfType.code else KfType.body,
+                    color = palette.ink
                 )
             }
         }
 
-        // Version & Crypto Verification Footer
+        // Version & crypto verification footer
         Surface(
             onClick = { showSecuritySheet = true },
-            shape = RoundedCornerShape(18.dp),
+            shape = KfShape.md,
             color = palette.wash
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = KfLayout.rowPaddingH, vertical = KfLayout.rowPaddingV),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(KfSpace.s12)
             ) {
-                Column {
-                    Text("版本与加密校验", color = palette.brand, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s2)) {
+                    Text("版本与加密校验", style = KfType.callout.copy(fontWeight = FontWeight.SemiBold), color = palette.brand)
                     Text(
                         "${item.shortRevisionHex} · Gen ${item.keyGeneration} · AES-256-GCM 验签通过",
+                        style = MonoFootnote,
                         color = palette.muted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.brand)
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = palette.brand,
+                    modifier = Modifier.size(KfSize.iconMd)
+                )
             }
         }
     }
@@ -1041,19 +889,19 @@ fun AccountDetailScreen(
             onDismissRequest = { showSecuritySheet = false },
             title = { Text("条目加密与版本详情") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("修订号：${item.shortRevisionHex}", fontFamily = FontFamily.Monospace, fontSize = 12.5.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s8)) {
+                    Text("修订号：${item.shortRevisionHex}", style = MonoFootnote, color = palette.ink)
                     Text(
                         "不可变对象 ID：${item.objectIDHex.take(16)}…${item.objectIDHex.takeLast(8)}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
+                        style = MonoFootnote,
+                        color = palette.ink
                     )
-                    Text("写入设备：${item.authorDeviceName}", fontSize = 13.sp)
-                    Text("密钥代次：Generation ${item.keyGeneration}", fontSize = 13.sp)
+                    Text("写入设备：${item.authorDeviceName}", style = KfType.callout, color = palette.ink)
+                    Text("密钥代次：Generation ${item.keyGeneration}", style = KfType.callout, color = palette.ink)
                     Text(
                         "底层算法：共享 Rust 核心 KFR1 信封 · HKDF-SHA-256 独立条目密钥 + AES-256-GCM AAD 全头认证。",
-                        color = palette.sub,
-                        fontSize = 12.5.sp
+                        style = KfType.footnote,
+                        color = palette.sub
                     )
                 }
             },
@@ -1071,64 +919,35 @@ private fun CustomFieldDetailRow(
     onToggleReveal: () -> Unit,
     onCopy: (String) -> Unit
 ) {
-    val palette = LocalIndigo.current
     if (field.type == ExtraFieldType.OTP && field.value.isNotBlank()) {
-        Box(modifier = Modifier.padding(12.dp)) {
-            OTPHeroCard(secret = field.value, label = field.label.ifBlank { "一次性密码" }, onCopy = onCopy)
+        // Nested inside an `lg` card with 8 padding → inner radius `sm` (≤ 20 − 8).
+        Box(modifier = Modifier.padding(KfSpace.s8)) {
+            OTPHeroCard(secret = field.value, label = field.label.ifBlank { "一次性密码" }, shape = KfShape.sm, onCopy = onCopy)
         }
         return
     }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                field.label.ifBlank { field.type.title },
-                color = palette.muted,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val text = when {
+        field.type.isSecret && !revealed -> "••••••••••"
+        field.type == ExtraFieldType.ADDRESS -> field.displayPreview.ifBlank { "未填写" }
+        else -> field.value.ifBlank { "未填写" }
+    }
+    val copyVal = if (field.type == ExtraFieldType.ADDRESS) field.displayPreview else field.value
+    val hasActions = field.type.isSecret || copyVal.isNotBlank()
+    KfFieldRow(
+        label = field.label.ifBlank { field.type.title },
+        value = text,
+        valueStyle = if (field.type == ExtraFieldType.PASSWORD) KfType.secret else KfType.body,
+        actions = if (!hasActions) null else {
+            {
                 if (field.type.isSecret) {
-                    Text(
-                        if (revealed) "隐藏" else "显示",
-                        color = palette.brand,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable(onClick = onToggleReveal)
-                    )
+                    KfTextButton(text = if (revealed) "隐藏" else "显示", onClick = onToggleReveal)
                 }
-                val copyVal = if (field.type == ExtraFieldType.ADDRESS) field.displayPreview else field.value
                 if (copyVal.isNotBlank()) {
-                    Text(
-                        "复制",
-                        color = palette.brand,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable { onCopy(copyVal) }
-                    )
+                    KfTextButton(text = "复制", onClick = { onCopy(copyVal) })
                 }
             }
         }
-        val text = when {
-            field.type.isSecret && !revealed -> "••••••••••"
-            field.type == ExtraFieldType.ADDRESS -> field.displayPreview.ifBlank { "未填写" }
-            else -> field.value.ifBlank { "未填写" }
-        }
-        Text(
-            text = text,
-            color = palette.ink,
-            fontFamily = if (field.type == ExtraFieldType.PASSWORD) FontFamily.Monospace else FontFamily.Default,
-            fontSize = 14.5.sp
-        )
-    }
+    )
 }
 
 @Composable
@@ -1160,34 +979,31 @@ private fun DevMetadataDetailCard(
         VaultItemKind.LOGIN -> ""
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)) {
         if (snippet != null) {
             Surface(
                 onClick = { onCopy(snippet.first, snippet.second) },
-                shape = RoundedCornerShape(20.dp),
-                color = palette.tint,
-                border = BorderStroke(1.dp, palette.brand.copy(alpha = 0.25f))
+                shape = KfShape.md,
+                color = palette.tint
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(KfLayout.cardPadding),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(KfSpace.s12)
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(snippet.first, color = palette.brand, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+                        Text(snippet.first, style = KfType.body.copy(fontWeight = FontWeight.SemiBold), color = palette.brand)
                         Text(
                             maskedHint,
+                            style = MonoFootnote,
                             color = palette.sub,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("一键复制", color = palette.brand, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    Text("一键复制", style = KfType.callout.copy(fontWeight = FontWeight.SemiBold), color = palette.brand)
                 }
             }
         }
@@ -1229,81 +1045,46 @@ private fun DevMetadataDetailCard(
 
         val hasSshKey = kind == VaultItemKind.SERVER && m.sshPrivateKey.isNotBlank()
         if (rows.isNotEmpty() || hasSshKey) {
-            GroupedCard(contentPadding = 0.dp) {
+            GroupedCard(contentPadding = KfSpace.s0) {
                 rows.forEachIndexed { idx, (label, value, mono) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onCopy(label, value) }
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(label, color = palette.muted, fontSize = 12.sp)
-                            Text(
-                                value,
-                                color = palette.ink,
-                                fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        Text("复制", color = palette.brand, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    if (idx < rows.lastIndex || hasSshKey) {
-                        HorizontalDivider(color = palette.line, thickness = 0.6.dp)
-                    }
+                    if (idx > 0) KfInsetDivider()
+                    KfFieldRow(
+                        label = label,
+                        value = value,
+                        valueStyle = if (mono) KfType.code else KfType.body,
+                        onClick = { onCopy(label, value) },
+                        actions = { KfTextButton(text = "复制", onClick = { onCopy(label, value) }) }
+                    )
                 }
 
                 if (hasSshKey) {
+                    if (rows.isNotEmpty()) KfInsetDivider()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(
+                                start = KfLayout.rowPaddingH,
+                                end = KfSpace.s8,
+                                top = KfLayout.rowPaddingV,
+                                bottom = KfLayout.rowPaddingV
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(KfLayout.fieldGap)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("SSH 私钥 (PEM)", color = palette.muted, fontSize = 12.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Text(
-                                    if (revealSshKey) "隐藏" else "显示",
-                                    color = palette.brand,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clickable { revealSshKey = !revealSshKey }
-                                )
-                                Text(
-                                    "复制私钥",
-                                    color = palette.brand,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clickable { onCopy("SSH 私钥", m.sshPrivateKey) }
-                                )
-                            }
+                            KfFieldLabel("SSH 私钥 (PEM)", modifier = Modifier.weight(1f))
+                            KfTextButton(text = if (revealSshKey) "隐藏" else "显示", onClick = { revealSshKey = !revealSshKey })
+                            KfTextButton(text = "复制私钥", onClick = { onCopy("SSH 私钥", m.sshPrivateKey) })
                         }
                         if (revealSshKey) {
-                            Surface(shape = RoundedCornerShape(12.dp), color = palette.bg) {
-                                Text(
-                                    m.sshPrivateKey,
-                                    color = palette.ink,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp)
-                                )
-                            }
+                            KfCodeBlock(text = m.sshPrivateKey, modifier = Modifier.padding(end = KfSpace.s8))
                         } else {
                             Text(
                                 "••••••••••••••（已加密隐藏）",
-                                color = palette.ink,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.5.sp
+                                style = KfType.code,
+                                color = palette.ink
                             )
                         }
                     }

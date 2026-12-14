@@ -15,36 +15,74 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -63,12 +102,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,129 +124,81 @@ import app.keyfold.android.core.RustCryptoCore
 import app.keyfold.android.core.VaultItemKind
 import kotlinx.coroutines.delay
 
-/**
- * Keyfold · 21 号靛蓝 Design Tokens (parity with `docs/design/ios/tokens.css`).
+/*
+ * Keyfold Design System — Compose components and brand artwork.
+ * Tokens (Indigo21Palette, KfType, KfSpace, KfLayout, KfRadius, KfShape, KfSize, KfElevation, KfMotion)
+ * live in the generated DesignTokens.kt; the rules are in docs/design-system.md.
  */
-data class Indigo21Palette(
-    val isDark: Boolean,
-    val brandBase: Color = Color(0xFF3E5176),
-    val brandRim: Color = Color(0xFF7586A7),
-    val brandShadow: Color = Color(0xFF324260),
-    val brandMid: Color = Color(0xFFB2C2DF),
-    val brandPale: Color = Color(0xFFDBE1EC),
-    val brand: Color,
-    val action: Color,
-    val press: Color,
-    val card: Color,
-    val tint: Color,
-    val wash: Color,
-    val bloom: Color,
-    val wave: Color,
-    val bg: Color,
-    val tray: Color,
-    val line: Color,
-    val ink: Color,
-    val sub: Color,
-    val muted: Color,
-    val hint: Color,
-    val ok: Color,
-    val okBg: Color,
-    val pending: Color,
-    val pendingBg: Color,
-    val danger: Color,
-    val dangerBg: Color,
-    val gold: Color
-)
-
-val LightIndigo21 = Indigo21Palette(
-    isDark = false,
-    brand = Color(0xFF3A4B6D),
-    action = Color(0xFF3E5176),
-    press = Color(0xFF324260),
-    card = Color(0xFFFFFFFD),
-    tint = Color(0xFFD9E0EC),
-    wash = Color(0xFFE9ECF1),
-    bloom = Color(0xFFC8D3E6),
-    wave = Color(0xFF65779A),
-    bg = Color(0xFFF4F5F8),
-    tray = Color(0xFFE9EAEE),
-    line = Color(0xFFE1E3E7),
-    ink = Color(0xFF222C3D),
-    sub = Color(0xFF5B5F5F),
-    muted = Color(0xFF636767),
-    hint = Color(0xFF969C9D),
-    ok = Color(0xFF087567),
-    okBg = Color(0xFFE0F5EF),
-    pending = Color(0xFFA45908),
-    pendingBg = Color(0xFFFFF0D9),
-    danger = Color(0xFFC32B41),
-    dangerBg = Color(0xFFFFEAED),
-    gold = Color(0xFFFFB21B)
-)
-
-val DarkIndigo21 = Indigo21Palette(
-    isDark = true,
-    brand = Color(0xFFBBCAE7),
-    action = Color(0xFF60769D),
-    press = Color(0xFF4F6181),
-    card = Color(0xFF20252D),
-    tint = Color(0xFF333944),
-    wash = Color(0xFF1C222E),
-    bloom = Color(0xFF252F41),
-    wave = Color(0xFF93A3C3),
-    bg = Color(0xFF14171D),
-    tray = Color(0xFF272D36),
-    line = Color(0xFF363D48),
-    ink = Color(0xFFE9ECF0),
-    sub = Color(0xFFB1B8BE),
-    muted = Color(0xFFA0A6AD),
-    hint = Color(0xFF7E898E),
-    ok = Color(0xFF60D6BE),
-    okBg = Color(0xFF113B39),
-    pending = Color(0xFFFFC06A),
-    pendingBg = Color(0xFF402F1E),
-    danger = Color(0xFFFF8994),
-    dangerBg = Color(0xFF48232E),
-    gold = Color(0xFFFFBF44)
-)
 
 val LocalIndigo = staticCompositionLocalOf { LightIndigo21 }
+
+private val KfTypography = Typography(
+    displayLarge = KfType.hero,
+    headlineLarge = KfType.largeTitle,
+    headlineMedium = KfType.title,
+    headlineSmall = KfType.title,
+    titleLarge = KfType.section,
+    titleMedium = KfType.headline,
+    titleSmall = KfType.headline,
+    bodyLarge = KfType.body,
+    bodyMedium = KfType.callout,
+    bodySmall = KfType.footnote,
+    labelLarge = KfType.headline,
+    labelMedium = KfType.caption,
+    labelSmall = KfType.micro
+)
+
+private val KfShapes = Shapes(
+    extraSmall = KfShape.xs,
+    small = KfShape.sm,
+    medium = KfShape.md,
+    large = KfShape.lg,
+    extraLarge = KfShape.xl
+)
 
 @Composable
 fun KeyfoldTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val palette = if (darkTheme) DarkIndigo21 else LightIndigo21
+    val p = if (darkTheme) DarkIndigo21 else LightIndigo21
     val colorScheme = if (darkTheme) {
         darkColorScheme(
-            primary = palette.action,
-            onPrimary = Color.White,
-            background = palette.bg,
-            onBackground = palette.ink,
-            surface = palette.card,
-            onSurface = palette.ink,
-            surfaceVariant = palette.tray,
-            onSurfaceVariant = palette.sub,
-            outline = palette.line,
-            error = palette.danger
+            primary = p.action, onPrimary = p.onAction,
+            primaryContainer = p.tint, onPrimaryContainer = p.brand,
+            secondary = p.brand, onSecondary = p.onAction,
+            secondaryContainer = p.tint, onSecondaryContainer = p.brand,
+            background = p.bg, onBackground = p.ink,
+            surface = p.card, onSurface = p.ink,
+            surfaceVariant = p.tray, onSurfaceVariant = p.sub,
+            surfaceTint = Color.Transparent,
+            surfaceContainerLowest = p.bg, surfaceContainerLow = p.card,
+            surfaceContainer = p.card, surfaceContainerHigh = p.card, surfaceContainerHighest = p.tray,
+            outline = p.lineStrong, outlineVariant = p.line,
+            error = p.danger, onError = p.onAction, errorContainer = p.dangerBg, onErrorContainer = p.danger,
+            inverseSurface = p.inverse, inverseOnSurface = p.onInverse, inversePrimary = p.brand,
+            scrim = p.scrim
         )
     } else {
         lightColorScheme(
-            primary = palette.action,
-            onPrimary = Color.White,
-            background = palette.bg,
-            onBackground = palette.ink,
-            surface = palette.card,
-            onSurface = palette.ink,
-            surfaceVariant = palette.tray,
-            onSurfaceVariant = palette.sub,
-            outline = palette.line,
-            error = palette.danger
+            primary = p.action, onPrimary = p.onAction,
+            primaryContainer = p.tint, onPrimaryContainer = p.brand,
+            secondary = p.brand, onSecondary = p.onAction,
+            secondaryContainer = p.tint, onSecondaryContainer = p.brand,
+            background = p.bg, onBackground = p.ink,
+            surface = p.card, onSurface = p.ink,
+            surfaceVariant = p.tray, onSurfaceVariant = p.sub,
+            surfaceTint = Color.Transparent,
+            surfaceContainerLowest = p.card, surfaceContainerLow = p.card,
+            surfaceContainer = p.card, surfaceContainerHigh = p.card, surfaceContainerHighest = p.tray,
+            outline = p.lineStrong, outlineVariant = p.line,
+            error = p.danger, onError = p.onAction, errorContainer = p.dangerBg, onErrorContainer = p.danger,
+            inverseSurface = p.inverse, inverseOnSurface = p.onInverse, inversePrimary = p.brandMid,
+            scrim = p.scrim
         )
     }
-    CompositionLocalProvider(LocalIndigo provides palette) {
-        MaterialTheme(colorScheme = colorScheme, content = content)
+    CompositionLocalProvider(LocalIndigo provides p) {
+        MaterialTheme(colorScheme = colorScheme, typography = KfTypography, shapes = KfShapes, content = content)
     }
 }
 
@@ -413,11 +410,11 @@ fun KeyfoldCompactMark(size: Dp = 26.dp, monochromeWhite: Boolean = false) {
 fun PlatformLogoBadge(
     domain: String,
     title: String,
-    size: Dp = 44.dp,
+    size: Dp = KfSize.logoMd,
     itemKind: VaultItemKind = VaultItemKind.LOGIN
 ) {
     val palette = LocalIndigo.current
-    val radius = size * 0.295f
+    val radius = KfRadius.logo(size)
 
     if (itemKind != VaultItemKind.LOGIN) {
         val (bgColor, fgColor, badgeLabel) = when (itemKind) {
@@ -432,7 +429,7 @@ fun PlatformLogoBadge(
                 .size(size)
                 .clip(RoundedCornerShape(radius))
                 .background(bgColor)
-                .border(0.75.dp, fgColor.copy(alpha = 0.24f), RoundedCornerShape(radius)),
+                .border(KfSize.hairline, fgColor.copy(alpha = 0.24f), RoundedCornerShape(radius)),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -468,7 +465,7 @@ fun PlatformLogoBadge(
             .clip(RoundedCornerShape(radius))
             .background(if (isBrandCard) Color.White else palette.tint)
             .border(
-                width = if (isBrandCard) 0.75.dp else 0.dp,
+                width = if (isBrandCard) KfSize.hairline else KfSpace.s0,
                 color = if (isBrandCard) Color(0xFF505879).copy(alpha = 0.14f) else Color.Transparent,
                 shape = RoundedCornerShape(radius)
             ),
@@ -578,7 +575,7 @@ fun PlatformLogoBadge(
     }
 }
 
-// MARK: - Unified Indigo 21 Identity Avatars & Capsule
+// MARK: - Identity avatar & capsule
 
 fun glyphIcon(glyph: IdentityGlyph): ImageVector = when (glyph) {
     IdentityGlyph.USER -> Icons.Filled.Person
@@ -589,20 +586,20 @@ fun glyphIcon(glyph: IdentityGlyph): ImageVector = when (glyph) {
 }
 
 @Composable
-fun IdentityAvatar(glyph: IdentityGlyph, size: Dp = 36.dp) {
+fun IdentityAvatar(glyph: IdentityGlyph, size: Dp = KfSize.avatarMd) {
     val palette = LocalIndigo.current
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(palette.tint),
+            .background(Brush.linearGradient(listOf(palette.brandRim, palette.action))),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = glyphIcon(glyph),
             contentDescription = glyph.label,
-            tint = palette.brand,
-            modifier = Modifier.size(size * 0.56f)
+            tint = palette.onAction,
+            modifier = Modifier.size(size * 0.54f)
         )
     }
 }
@@ -615,185 +612,692 @@ fun IdentityCapsuleButton(
     val palette = LocalIndigo.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
+        shape = KfShape.full,
         color = palette.card,
-        border = BorderStroke(0.75.dp, palette.line),
-        shadowElevation = 1.dp
+        border = BorderStroke(KfSize.hairline, palette.line),
+        shadowElevation = if (palette.isDark) KfSpace.s0 else KfElevation.e1
     ) {
         Row(
-            modifier = Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            modifier = Modifier
+                .height(KfSize.controlMd)
+                .padding(start = KfSpace.s6, end = KfSpace.s12),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
         ) {
-            IdentityAvatar(glyph = profile.glyph, size = 24.dp)
+            IdentityAvatar(glyph = profile.glyph, size = KfSize.avatarSm)
             Text(
                 text = profile.displayName,
+                style = KfType.headline,
                 color = palette.ink,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowDown,
                 contentDescription = "切换身份",
-                tint = palette.hint,
-                modifier = Modifier.size(16.dp)
+                tint = palette.muted,
+                modifier = Modifier.size(KfSize.iconMd)
             )
         }
     }
 }
 
-// MARK: - Grouped Card, Primary/Secondary Buttons, Callouts & Inline Honest Sync Link
+// MARK: - Buttons
+
+enum class KfControlSize(val height: Dp) {
+    LARGE(KfSize.controlLg), MEDIUM(KfSize.controlMd), SMALL(KfSize.controlSm);
+
+    val textStyle: TextStyle
+        get() = if (this == SMALL) KfType.callout.copy(fontWeight = FontWeight.SemiBold) else KfType.headline
+
+    val iconSize: Dp
+        get() = if (this == SMALL) KfSize.iconSm else KfSize.iconMd
+}
 
 @Composable
-fun GroupedCard(
-    modifier: Modifier = Modifier,
-    contentPadding: Dp = 16.dp,
-    content: @Composable ColumnScope.() -> Unit
+private fun KfFilledButton(
+    text: String,
+    container: Color,
+    content: Color,
+    enabled: Boolean,
+    modifier: Modifier,
+    icon: ImageVector?,
+    isLoading: Boolean,
+    size: KfControlSize,
+    border: BorderStroke?,
+    fullWidth: Boolean,
+    onClick: () -> Unit
 ) {
-    val palette = LocalIndigo.current
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = palette.card,
-        border = BorderStroke(0.75.dp, palette.line.copy(alpha = 0.7f)),
-        shadowElevation = 1.dp
+        onClick = onClick,
+        enabled = enabled && !isLoading,
+        modifier = modifier
+            .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = size.height)
+            .alpha(if (enabled && !isLoading) 1f else 0.4f),
+        shape = KfShape.md,
+        color = container,
+        contentColor = content,
+        border = border
     ) {
-        Column(modifier = Modifier.padding(contentPadding), content = content)
+        Row(
+            modifier = Modifier.padding(horizontal = if (size == KfControlSize.SMALL) KfSpace.s12 else KfSpace.s16),
+            horizontalArrangement = Arrangement.spacedBy(KfLayout.inlineGap, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(size.iconSize),
+                    color = content,
+                    strokeWidth = KfSpace.s2
+                )
+            } else if (icon != null) {
+                Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(size.iconSize))
+            }
+            Text(text = text, style = size.textStyle, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
+/** Primary action: `action` fill, `headline` label, `md` radius. One per screen. */
 @Composable
 fun IndigoPrimaryButton(
     text: String,
     enabled: Boolean = true,
     isDanger: Boolean = false,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    isLoading: Boolean = false,
+    size: KfControlSize = KfControlSize.LARGE,
+    fullWidth: Boolean = true,
     onClick: () -> Unit
 ) {
     val palette = LocalIndigo.current
-    val bg = when {
-        !enabled -> palette.tint
-        isDanger -> palette.danger
-        else -> palette.action
-    }
-    Surface(
-        onClick = { if (enabled) onClick() },
-        modifier = modifier
-            .fillMaxWidth()
-            .height(52.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = bg
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = text,
-                color = if (enabled) Color.White else palette.muted,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
+    KfFilledButton(
+        text = text,
+        container = if (isDanger) palette.danger else palette.action,
+        content = palette.onAction,
+        enabled = enabled,
+        modifier = modifier,
+        icon = icon,
+        isLoading = isLoading,
+        size = size,
+        border = null,
+        fullWidth = fullWidth,
+        onClick = onClick
+    )
 }
 
+/** Secondary action: `tint` fill + `brand` label; `isCardStyle` = card + hairline on tinted backgrounds. */
 @Composable
 fun IndigoSecondaryButton(
     text: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    isDestructive: Boolean = false,
+    isCardStyle: Boolean = false,
+    size: KfControlSize = KfControlSize.LARGE,
+    fullWidth: Boolean = true,
+    onClick: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    KfFilledButton(
+        text = text,
+        container = when {
+            isDestructive -> palette.dangerBg
+            isCardStyle -> palette.card
+            else -> palette.tint
+        },
+        content = if (isDestructive) palette.danger else palette.brand,
+        enabled = enabled,
+        modifier = modifier,
+        icon = icon,
+        isLoading = false,
+        size = size,
+        border = if (isCardStyle) BorderStroke(KfSize.hairline, palette.line) else null,
+        fullWidth = fullWidth,
+        onClick = onClick
+    )
+}
+
+enum class KfTextTone { BRAND, NEUTRAL, DANGER }
+
+/**
+ * Tertiary / link button: no fill, semibold label. Visual height ≥ `controlSm` (spec §8) so it can sit
+ * inside rows and headers without inflating them; Compose expands the hit area to the 48dp minimum
+ * touch target (ViewConfiguration.minimumTouchTargetSize) automatically.
+ */
+@Composable
+fun KfTextButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    tone: KfTextTone = KfTextTone.BRAND,
+    style: TextStyle = KfType.callout,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    val color = when (tone) {
+        KfTextTone.BRAND -> palette.brand
+        KfTextTone.NEUTRAL -> palette.sub
+        KfTextTone.DANGER -> palette.danger
+    }
+    Row(
+        modifier = modifier
+            .heightIn(min = KfSize.controlSm)
+            .clip(KfShape.sm)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = KfSpace.s8)
+            .alpha(if (enabled) 1f else 0.4f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s4)
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(KfSize.iconSm))
+        Text(text = text, style = style.copy(fontWeight = FontWeight.SemiBold), color = color)
+    }
+}
+
+/** Circular icon button: 44dp visual inside a 48dp touch target. `filled` = the accent action of a top bar. */
+@Composable
+fun KfIconButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    tint: Color? = null,
     onClick: () -> Unit
 ) {
     val palette = LocalIndigo.current
     Surface(
         onClick = onClick,
         modifier = modifier
-            .fillMaxWidth()
-            .height(50.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = palette.card,
-        border = BorderStroke(1.dp, palette.line)
+            .minimumInteractiveComponentSize()
+            .size(KfSize.iconButton),
+        shape = CircleShape,
+        color = if (filled) palette.action else palette.card,
+        border = if (filled) null else BorderStroke(KfSize.hairline, palette.line),
+        shadowElevation = if (palette.isDark) KfSpace.s0 else KfElevation.e1
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = text,
-                color = palette.brand,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (filled) palette.onAction else (tint ?: palette.ink),
+                modifier = Modifier.size(KfSize.iconMd)
             )
         }
     }
 }
 
-enum class CalloutTone { NEUTRAL, OK, PENDING, DANGER }
+/** 32dp circular close button for sheet / dialog headers. */
+@Composable
+fun KfCloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val palette = LocalIndigo.current
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(KfSize.controlSm)
+            .clip(CircleShape)
+            .background(palette.tray)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Filled.Close, contentDescription = "关闭", tint = palette.sub, modifier = Modifier.size(KfSize.iconSm))
+    }
+}
 
+// MARK: - Headers
+
+/** Section header: `section` title + optional count + trailing text action. */
+@Composable
+fun KfSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    count: Int? = null,
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    val palette = LocalIndigo.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
+    ) {
+        Text(title, style = KfType.section, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (count != null) {
+            Text("$count", style = KfType.callout.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"), color = palette.muted)
+        }
+        Spacer(Modifier.weight(1f))
+        if (actionText != null && onAction != null) {
+            KfTextButton(text = actionText, onClick = onAction)
+        }
+    }
+}
+
+/** Sheet / dialog header: `section` title, optional `callout` subtitle, close button. */
+@Composable
+fun KfSheetHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    onClose: (() -> Unit)? = null
+) {
+    val palette = LocalIndigo.current
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+            Text(title, style = KfType.section, color = palette.ink)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = KfType.callout, color = palette.sub)
+        }
+        if (onClose != null) KfCloseButton(onClick = onClose)
+    }
+}
+
+// MARK: - Surfaces
+
+/** Card / grouped list: `card` fill, `lg` radius, hairline border, e1 (none in dark). */
+@Composable
+fun GroupedCard(
+    modifier: Modifier = Modifier,
+    contentPadding: Dp = KfLayout.cardPadding,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val palette = LocalIndigo.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = KfShape.lg,
+        color = palette.card,
+        border = BorderStroke(KfSize.hairline, palette.line),
+        shadowElevation = if (palette.isDark) KfSpace.s0 else KfElevation.e1
+    ) {
+        Column(modifier = Modifier.padding(contentPadding), content = content)
+    }
+}
+
+/** Inset that lines up a divider with the title of a row whose leading icon / logo is [iconSize] wide. */
+fun kfRowInset(iconSize: Dp, gap: Dp = KfSpace.s12): Dp = KfLayout.rowPaddingH + iconSize + gap
+
+/** Hairline divider inset to the text column of a list row. */
+@Composable
+fun KfInsetDivider(leading: Dp = KfLayout.rowPaddingH) {
+    val palette = LocalIndigo.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = leading)
+            .height(KfSize.hairline)
+            .background(palette.line)
+    )
+}
+
+/** Standard list row: leading slot, `headline` title, `callout` subtitle, trailing slot, chevron. */
+@Composable
+fun KfRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    showsChevron: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null
+) {
+    val palette = LocalIndigo.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = KfSize.listRowMin)
+            .padding(horizontal = KfLayout.rowPaddingH, vertical = KfLayout.rowPaddingV),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s12)
+    ) {
+        leading?.invoke()
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s2)) {
+            Text(title, style = KfType.headline, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = KfType.callout, color = palette.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        trailing?.invoke(this)
+        if (showsChevron) {
+            Icon(
+                Icons.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = palette.hint,
+                modifier = Modifier.size(KfSize.iconMd)
+            )
+        }
+    }
+}
+
+// MARK: - Callouts, pills, chips
+
+enum class CalloutTone { BRAND, NEUTRAL, OK, PENDING, DANGER }
+
+private fun CalloutTone.colors(p: Indigo21Palette): Pair<Color, Color> = when (this) {
+    CalloutTone.BRAND -> p.tint to p.brand
+    CalloutTone.NEUTRAL -> p.tray to p.sub
+    CalloutTone.OK -> p.okBg to p.ok
+    CalloutTone.PENDING -> p.pendingBg to p.pending
+    CalloutTone.DANGER -> p.dangerBg to p.danger
+}
+
+/** Inline notice: tone background, `md` radius, `body` semibold title + `callout` body. */
 @Composable
 fun DesignCallout(
     title: String,
     body: String,
-    tone: CalloutTone = CalloutTone.NEUTRAL,
+    tone: CalloutTone = CalloutTone.BRAND,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null
+) {
+    val palette = LocalIndigo.current
+    val (bg, fg) = tone.colors(palette)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(KfShape.md)
+            .background(bg)
+            .padding(KfLayout.cardPadding),
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s12)
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(KfSize.iconMd))
+        Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+            Text(title, style = KfType.body.copy(fontWeight = FontWeight.SemiBold), color = fg)
+            if (body.isNotBlank()) Text(body, style = KfType.callout, color = palette.sub)
+        }
+    }
+}
+
+/** Pill inner padding (spec §8: 4 × 10 on touch). 10 is a component metric, not a spacing-scale step. */
+val KfPillPadding = PaddingValues(horizontal = 10.dp, vertical = KfSpace.s4)
+
+/** Status pill: `caption` semibold on a tone background. */
+@Composable
+fun KfPill(text: String, tone: CalloutTone = CalloutTone.BRAND, modifier: Modifier = Modifier) {
+    val palette = LocalIndigo.current
+    val (bg, fg) = tone.colors(palette)
+    Text(
+        text = text,
+        style = KfType.caption.copy(fontWeight = FontWeight.SemiBold),
+        color = fg,
+        maxLines = 1,
+        modifier = modifier
+            .clip(KfShape.full)
+            .background(bg)
+            .padding(KfPillPadding)
+    )
+}
+
+/** Numeric badge (`micro`) — e.g. sync count on a tab or account count on a tile. */
+@Composable
+fun KfCountBadge(count: Int, modifier: Modifier = Modifier) {
+    val palette = LocalIndigo.current
+    Box(
+        modifier = modifier
+            .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
+            .clip(KfShape.full)
+            .background(palette.action)
+            .padding(horizontal = KfSpace.s4),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("$count", style = KfType.micro.copy(fontFeatureSettings = "tnum"), color = palette.onAction)
+    }
+}
+
+/** Filter chip (`controlSm`): card + hairline idle, `action` fill active. */
+@Composable
+fun KfChip(
+    text: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(KfSize.controlSm),
+        shape = KfShape.full,
+        color = if (active) palette.action else palette.card,
+        border = if (active) null else BorderStroke(KfSize.hairline, palette.line)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = KfSpace.s12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KfSpace.s6)
+        ) {
+            val fg = if (active) palette.onAction else palette.brand
+            if (icon != null) Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(KfSize.iconSm))
+            Text(text, style = KfType.callout.copy(fontWeight = FontWeight.Medium), color = fg, maxLines = 1)
+        }
+    }
+}
+
+// MARK: - Inputs
+
+/** Field label above a control: `footnote` semibold, `muted`. */
+@Composable
+fun KfFieldLabel(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = KfType.footnote.copy(fontWeight = FontWeight.SemiBold), color = LocalIndigo.current.muted, modifier = modifier)
+}
+
+@Composable
+fun kfTextFieldColors(): TextFieldColors {
+    val p = LocalIndigo.current
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = p.ink,
+        unfocusedTextColor = p.ink,
+        disabledTextColor = p.muted,
+        focusedContainerColor = p.card,
+        unfocusedContainerColor = p.card,
+        disabledContainerColor = p.tray,
+        errorContainerColor = p.card,
+        cursorColor = p.action,
+        focusedBorderColor = p.action,
+        unfocusedBorderColor = p.lineStrong,
+        disabledBorderColor = p.line,
+        errorBorderColor = p.danger,
+        focusedLabelColor = p.brand,
+        unfocusedLabelColor = p.muted,
+        disabledLabelColor = p.hint,
+        errorLabelColor = p.danger,
+        focusedPlaceholderColor = p.hint,
+        unfocusedPlaceholderColor = p.hint,
+        focusedTrailingIconColor = p.sub,
+        unfocusedTrailingIconColor = p.sub,
+        focusedLeadingIconColor = p.sub,
+        unfocusedLeadingIconColor = p.sub,
+        focusedSupportingTextColor = p.muted,
+        unfocusedSupportingTextColor = p.muted,
+        errorSupportingTextColor = p.danger
+    )
+}
+
+/** Keyfold text field: Material outlined field with KDS shape (`md`), colours and `body` type. */
+@Composable
+fun KfOutlinedTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    textStyle: TextStyle = KfType.body,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    singleLine: Boolean = false,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    minLines: Int = 1,
+    shape: androidx.compose.ui.graphics.Shape = KfShape.md
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        readOnly = readOnly,
+        textStyle = textStyle,
+        label = label,
+        placeholder = placeholder,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        supportingText = supportingText,
+        isError = isError,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        singleLine = singleLine,
+        maxLines = maxLines,
+        minLines = minLines,
+        shape = shape,
+        colors = kfTextFieldColors()
+    )
+}
+
+/** Search field: `tray` fill, magnifier, clear button, `controlMd` high. */
+@Composable
+fun KfSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalIndigo.current
-    val (bg, fg) = when (tone) {
-        CalloutTone.NEUTRAL -> palette.wash to palette.brand
-        CalloutTone.OK -> palette.okBg to palette.ok
-        CalloutTone.PENDING -> palette.pendingBg to palette.pending
-        CalloutTone.DANGER -> palette.dangerBg to palette.danger
-    }
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = KfType.body.copy(color = palette.ink),
+        cursorBrush = SolidColor(palette.action),
+        modifier = modifier.fillMaxWidth(),
+        decorationBox = { inner ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(KfSize.controlMd)
+                    .clip(KfShape.md)
+                    .background(palette.tray)
+                    .padding(horizontal = KfSpace.s12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
+            ) {
+                Icon(Icons.Filled.Search, contentDescription = null, tint = palette.sub, modifier = Modifier.size(KfSize.iconMd))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (value.isEmpty()) {
+                        Text(placeholder, style = KfType.body, color = palette.hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    inner()
+                }
+                if (value.isNotEmpty()) {
+                    Icon(
+                        Icons.Filled.Clear,
+                        contentDescription = "清除",
+                        tint = palette.hint,
+                        modifier = Modifier
+                            .size(KfSize.iconMd)
+                            .clip(CircleShape)
+                            .clickable { onValueChange("") }
+                    )
+                }
+            }
+        }
+    )
+}
+
+// MARK: - Empty state & code
+
+@Composable
+fun KfEmptyState(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    message: String? = null,
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    val palette = LocalIndigo.current
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(bg)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(vertical = KfSpace.s48),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(KfSpace.s8)
     ) {
-        Text(title, color = fg, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-        Text(body, color = palette.sub, fontSize = 12.5.sp, lineHeight = 18.sp)
+        Icon(icon, contentDescription = null, tint = palette.brand, modifier = Modifier.padding(bottom = KfSpace.s8).size(40.dp))
+        Text(title, style = KfType.section, color = palette.ink, textAlign = TextAlign.Center)
+        if (!message.isNullOrBlank()) {
+            Text(message, style = KfType.callout, color = palette.sub, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 280.dp))
+        }
+        if (actionText != null && onAction != null) {
+            KfTextButton(text = actionText, style = KfType.body, onClick = onAction)
+        }
     }
 }
+
+/** Monospaced block for commands, public keys and IDs. */
+@Composable
+fun KfCodeBlock(text: String, modifier: Modifier = Modifier) {
+    val palette = LocalIndigo.current
+    Text(
+        text = text,
+        style = KfType.code,
+        color = palette.codeInk,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(KfShape.md)
+            .background(palette.codeBg)
+            .padding(horizontal = KfSpace.s16, vertical = KfSpace.s12)
+    )
+}
+
+// MARK: - Honest sync status link
 
 @Composable
 fun InlineSyncStatusLink(state: HonestSyncState, onClick: () -> Unit) {
     val palette = LocalIndigo.current
     val (dotColor, label) = when (state) {
-        is HonestSyncState.LocalOnly -> palette.hint to "仅保存在本机 · 配置同步 ›"
-        is HonestSyncState.Queued -> palette.pending to "有 ${state.count} 项待同步 ›"
-        is HonestSyncState.P2pVerified -> palette.ok to "已与 ${state.peerName} 直连核验 ›"
-        is HonestSyncState.HubUnverified -> palette.pending to "自建中心已同步（未独立核验）›"
-        is HonestSyncState.HubOffline -> palette.pending to "自建中心离线 · 数据安全留在本地 ›"
-        is HonestSyncState.ConcurrentConflict -> palette.danger to "${state.branchCount} 个并发分支冲突待合并 ›"
-        is HonestSyncState.HistoryGapPaused -> palette.danger to "历史缺口 ${state.missingParentShortHex} · 已暂停 ›"
+        is HonestSyncState.LocalOnly -> palette.hint to "仅保存在本机 · 配置同步"
+        is HonestSyncState.Queued -> palette.pending to "有 ${state.count} 项待同步"
+        is HonestSyncState.P2pVerified -> palette.ok to "已与 ${state.peerName} 直连核验"
+        is HonestSyncState.HubUnverified -> palette.pending to "自建中心已同步（未独立核验）"
+        is HonestSyncState.HubOffline -> palette.pending to "自建中心离线 · 数据安全留在本地"
+        is HonestSyncState.ConcurrentConflict -> palette.danger to "${state.branchCount} 个并发分支冲突待合并"
+        is HonestSyncState.HistoryGapPaused -> palette.danger to "历史缺口 ${state.missingParentShortHex} · 已暂停"
     }
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(KfShape.sm)
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = KfSpace.s4),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s6)
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(KfSpace.s8)
                 .clip(CircleShape)
                 .background(dotColor)
         )
-        Text(
-            text = label,
-            color = palette.sub,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
-        )
+        Text(text = label, style = KfType.footnote.copy(fontWeight = FontWeight.Medium), color = palette.sub)
+        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint, modifier = Modifier.size(KfSize.iconSm))
     }
 }
 
-// MARK: - Live Rust RFC 6238 TOTP Hero Card
+// MARK: - Live RFC 6238 TOTP card
 
 @Composable
 fun OTPHeroCard(
     secret: String,
     label: String = "动态验证码",
+    shape: Shape = KfShape.lg,
     onCopy: (String) -> Unit
 ) {
     val palette = LocalIndigo.current
@@ -809,61 +1313,42 @@ fun OTPHeroCard(
     }
     val remaining = totp?.remainingSeconds ?: 30
     val urgent = remaining <= 5
-    val accent = if (urgent) palette.danger else palette.action
+    val accent = if (urgent) palette.danger else palette.brand
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(shape)
             .clickable(enabled = totp != null) { totp?.let { onCopy(it.digits) } },
-        shape = RoundedCornerShape(20.dp),
-        color = palette.wash,
-        border = BorderStroke(0.75.dp, palette.line)
+        shape = shape,
+        color = palette.wash
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(label, color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    text = totp?.formatted ?: "密钥无效",
-                    color = if (urgent) palette.danger else palette.ink,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
-                )
-            }
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawArc(
-                        color = palette.line,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        color = accent,
-                        startAngle = -90f,
-                        sweepAngle = 360f * (remaining / 30f),
-                        useCenter = false,
-                        style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
+        Box {
+            EtchedWavesBackground(modifier = Modifier.matchParentSize(), alpha = 0.05f)
+            Row(
+                modifier = Modifier.padding(KfLayout.cardPadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KfSpace.s16)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s2)) {
+                    Text(label, style = KfType.footnote, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(text = totp?.formatted ?: "密钥无效", style = KfType.otp, color = accent)
                 }
-                Text(
-                    "${remaining}s",
-                    color = accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(KfSize.logoMd)) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                        drawArc(color = accent.copy(alpha = 0.16f), startAngle = -90f, sweepAngle = 360f, useCenter = false, style = stroke)
+                        drawArc(color = accent, startAngle = -90f, sweepAngle = 360f * (remaining / 30f), useCenter = false, style = stroke)
+                    }
+                    Text("$remaining", style = KfType.micro.copy(fontFeatureSettings = "tnum"), color = accent)
+                }
             }
         }
     }
 }
 
-// MARK: - 14-Group Emergency Kit Card (`KF1-...`)
+
+// MARK: - 14-group Emergency Kit card (`KF1-...`)
 
 @Composable
 fun EmergencyKeyCard(
@@ -874,78 +1359,68 @@ fun EmergencyKeyCard(
     val palette = LocalIndigo.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = palette.brandBase,
-        shadowElevation = 4.dp
+        shape = KfShape.lg,
+        color = Color.Transparent,
+        shadowElevation = KfElevation.e2
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Box(
+            modifier = Modifier.background(palette.brandGradient())
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            EtchedWavesBackground(modifier = Modifier.matchParentSize(), alpha = 0.14f)
+            Column(
+                modifier = Modifier.padding(KfSpace.s20),
+                verticalArrangement = Arrangement.spacedBy(KfSpace.s12)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    KeyfoldCompactMark(size = 20.dp, monochromeWhite = true)
-                    Text(
-                        "KEYFOLD 应急卡 · $identityName",
-                        color = Color.White,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Text("KF1", color = palette.brandMid, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-            }
-
-            // Display 14 groups cleanly in 4 rows (4 + 4 + 4 + 2)
-            val rows = groups.chunked(4)
-            rows.forEachIndexed { rIdx, rowGroups ->
-                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
                 ) {
-                    rowGroups.forEachIndexed { cIdx, g ->
-                        val absIdx = rIdx * 4 + cIdx
-                        val isHl = highlightIndex == absIdx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (isHl) Color.White else Color.White.copy(alpha = 0.13f)
+                    KeyfoldCompactMark(size = KfSize.iconLg, monochromeWhite = true)
+                    Text("Keyfold", style = KfType.headline, color = Color.White)
+                    Spacer(Modifier.weight(1f))
+                    Text("离线应急卡", style = KfType.footnote.copy(fontWeight = FontWeight.Medium), color = Color.White.copy(alpha = 0.9f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(identityName, style = KfType.body.copy(fontWeight = FontWeight.SemiBold), color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("KF1 · 256-bit", style = KfType.caption, color = Color.White.copy(alpha = 0.78f))
+                }
+
+                groups.chunked(4).forEachIndexed { rIdx, rowGroups ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)) {
+                        rowGroups.forEachIndexed { cIdx, g ->
+                            val isHl = highlightIndex == rIdx * 4 + cIdx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(KfShape.xs)
+                                    .background(if (isHl) Color.White else Color.White.copy(alpha = 0.12f))
+                                    .padding(vertical = KfSpace.s6),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = g,
+                                    style = KfType.code.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isHl) palette.brandShadow else Color.White,
+                                    maxLines = 1
                                 )
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = g,
-                                color = if (isHl) palette.brandBase else Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            }
                         }
-                    }
-                    repeat(4 - rowGroups.size) {
-                        Spacer(modifier = Modifier.weight(1f))
+                        repeat(4 - rowGroups.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
-            }
 
-            Text(
-                "256-bit Secret Key + 24-bit SHA-256 校验码 · 请离线抄写保管，切勿上传网盘或截图",
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = 11.sp,
-                lineHeight = 16.sp
-            )
+                Text(
+                    "共 ${groups.size} 组 · 含 24 位 SHA-256 校验码 · 请离线抄写保管，切勿上传网盘或截图",
+                    style = KfType.footnote,
+                    color = Color.White.copy(alpha = 0.8f)
+                )
+            }
         }
     }
 }
+
+// MARK: - Sync device vector art (phone ⇄ laptop & 4-bay NAS)
 
 // MARK: - Sync Device Vector Art (Phone ⇄ Laptop & 4-Bay NAS)
 
@@ -1022,13 +1497,13 @@ fun SyncDeviceArt(isNas: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-// MARK: - Floating Pill Bottom Navigation Bar (4 Tabs)
+// MARK: - Floating pill bottom navigation (4 tabs)
 
-enum class AppTab(val label: String, val icon: ImageVector) {
-    VAULT("保险库", Icons.Filled.Lock),
-    SYNC("同步", Icons.Filled.Refresh),
-    AUTOFILL("自动填充", Icons.Filled.Check),
-    SECURITY("身份安全", Icons.Filled.Settings)
+enum class AppTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+    VAULT("保险库", Icons.Outlined.Lock, Icons.Filled.Lock),
+    SYNC("同步", Icons.Outlined.Refresh, Icons.Filled.Refresh),
+    AUTOFILL("自动填充", Icons.Outlined.CheckCircle, Icons.Filled.CheckCircle),
+    SECURITY("身份安全", Icons.Outlined.Settings, Icons.Filled.Settings)
 }
 
 @Composable
@@ -1042,70 +1517,68 @@ fun FloatingPillBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = KfSpace.s16, vertical = KfSpace.s8),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(10.dp, RoundedCornerShape(999.dp), ambientColor = palette.brandBase.copy(alpha = 0.18f)),
-            shape = RoundedCornerShape(999.dp),
+                .height(KfLayout.tabBarHeight),
+            shape = KfShape.full,
             color = palette.card.copy(alpha = 0.96f),
-            border = BorderStroke(0.75.dp, palette.line)
+            border = BorderStroke(KfSize.hairline, palette.line),
+            shadowElevation = KfElevation.e2
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .fillMaxSize()
+                    .padding(KfSpace.s6),
+                horizontalArrangement = Arrangement.spacedBy(KfSpace.s4),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AppTab.entries.forEach { tab ->
                     val selected = tab == selectedTab
-                    Box(
+                    val tint = if (selected) palette.brand else palette.muted
+                    val tabLabel = when (tab) {
+                        AppTab.VAULT -> kfTr("app.allItems")
+                        AppTab.SYNC -> kfTr("win.navSync")
+                        AppTab.AUTOFILL -> kfTr("chrome.tabSite")
+                        AppTab.SECURITY -> kfTr("win.navSecurity")
+                    }
+                    Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(999.dp))
+                            .fillMaxSize()
+                            .clip(KfShape.full)
                             .background(if (selected) palette.tint else Color.Transparent)
-                            .clickable { onSelect(tab) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
+                            .clickable { onSelect(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(KfSpace.s2, Alignment.CenterVertically)
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Box {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
-                                    tint = if (selected) palette.brand else palette.muted,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                if (tab == AppTab.SYNC && syncBadgeCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(palette.danger)
-                                    )
-                                }
-                            }
-                            val tabLabel = when (tab) {
-                                AppTab.VAULT -> kfTr("app.allItems")
-                                AppTab.SYNC -> kfTr("win.navSync")
-                                AppTab.AUTOFILL -> kfTr("chrome.tabSite")
-                                AppTab.SECURITY -> kfTr("win.navSecurity")
-                            }
-                            Text(
-                                text = tabLabel,
-                                color = if (selected) palette.brand else palette.muted,
-                                fontSize = 10.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1
+                        Box {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                contentDescription = tabLabel,
+                                tint = tint,
+                                modifier = Modifier.size(KfSize.iconLg)
                             )
+                            if (tab == AppTab.SYNC && syncBadgeCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(KfSpace.s8)
+                                        .clip(CircleShape)
+                                        .background(palette.danger)
+                                )
+                            }
                         }
+                        Text(
+                            text = tabLabel,
+                            style = KfType.micro,
+                            color = tint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -1113,7 +1586,354 @@ fun FloatingPillBottomBar(
     }
 }
 
-// MARK: - Privacy Shield & Toast Banner
+// MARK: - Supplementary icons
+
+/** Stroke icons ported from design/icons.svg (24 grid, 1.75 stroke, round caps) that Material Icons core lacks. */
+object KfIcons {
+    val Globe: ImageVector by lazy {
+        strokeIcon(
+            "KfGlobe",
+            "M12 3.25a8.75 8.75 0 1 0 0 17.5a8.75 8.75 0 1 0 0-17.5z",
+            "M3.4 12h17.2",
+            "M12 3.3c2.3 2.5 3.5 5.4 3.5 8.7s-1.2 6.2-3.5 8.7c-2.3-2.5-3.5-5.4-3.5-8.7s1.2-6.2 3.5-8.7z"
+        )
+    }
+
+    /** Camera QR scan (`i-scan`). */
+    val Scan: ImageVector by lazy {
+        strokeIcon(
+            "KfScan",
+            "M4 8.5V6.2A2.2 2.2 0 0 1 6.2 4h2.3",
+            "M15.5 4h2.3A2.2 2.2 0 0 1 20 6.2v2.3",
+            "M20 15.5v2.3a2.2 2.2 0 0 1-2.2 2.2h-2.3",
+            "M8.5 20H6.2A2.2 2.2 0 0 1 4 17.8v-2.3",
+            "M7.5 12h9"
+        )
+    }
+
+    /** Clipboard (`i-clipboard`). */
+    val Clipboard: ImageVector by lazy {
+        strokeIcon("KfClipboard", rectPath(5.5f, 4.8f, 13f, 16f, 2.2f), rectPath(9f, 3f, 6f, 3.6f, 1.1f))
+    }
+
+    /** QR code (`i-qr`): reading a QR from the screen / a window. */
+    val Qr: ImageVector by lazy {
+        strokeIcon(
+            "KfQr",
+            rectPath(4f, 4f, 6f, 6f, 1.2f),
+            rectPath(14f, 4f, 6f, 6f, 1.2f),
+            rectPath(4f, 14f, 6f, 6f, 1.2f),
+            "M14 14h2.5v2.5H14z",
+            "M20 14v.01",
+            "M17.5 20H20v-2.5",
+            "M14 20h.01"
+        )
+    }
+}
+
+/** SVG `<rect x y width height rx>` as path data. */
+private fun rectPath(x: Float, y: Float, w: Float, h: Float, r: Float): String =
+    "M${x + r} ${y}h${w - 2 * r}a$r $r 0 0 1 $r ${r}v${h - 2 * r}a$r $r 0 0 1 -$r ${r}h-${w - 2 * r}" +
+        "a$r $r 0 0 1 -$r -${r}v-${h - 2 * r}a$r $r 0 0 1 $r -${r}z"
+
+/** Compact vertical action (icon over `footnote` semibold label) on `tint`, `md` radius — equal-width import actions. */
+@Composable
+fun KfActionTile(text: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val palette = LocalIndigo.current
+    Surface(onClick = onClick, modifier = modifier, shape = KfShape.md, color = palette.tint) {
+        Column(
+            modifier = Modifier.padding(horizontal = KfSpace.s8, vertical = KfSpace.s12),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(KfSpace.s6, Alignment.CenterVertically)
+        ) {
+            Icon(icon, contentDescription = null, tint = palette.brand, modifier = Modifier.size(KfSize.iconMd))
+            Text(
+                text,
+                style = KfType.footnote.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.brand,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun strokeIcon(name: String, vararg paths: String): ImageVector =
+    ImageVector.Builder(
+        name = name,
+        defaultWidth = KfSize.iconLg,
+        defaultHeight = KfSize.iconLg,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        paths.forEach { d ->
+            addPath(
+                pathData = addPathNodes(d),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.75f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+        }
+    }.build()
+
+// MARK: - Segmented control
+
+/** Segmented control (spec §8): `tray` track, `md` radius, 2 inset; selected segment `card` + e1 + brand semibold. */
+@Composable
+fun KfSegmentedControl(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalIndigo.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .heightIn(min = KfSize.controlMd)
+            .clip(KfShape.md)
+            .background(palette.tray)
+            .padding(KfSpace.s2),
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s2)
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Surface(
+                onClick = { onSelect(idx) },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                shape = KfShape.sm,
+                color = if (selected) palette.card else Color.Transparent,
+                shadowElevation = if (selected && !palette.isDark) KfElevation.e1 else KfSpace.s0
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = KfSpace.s8, vertical = KfSpace.s6)
+                ) {
+                    Text(
+                        label,
+                        style = KfType.callout.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                        color = if (selected) palette.brand else palette.sub,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Thin segmented progress / strength meter: [total] capsules, the first [filled] in [activeColor]. */
+@Composable
+fun KfSegmentMeter(total: Int, filled: Int, activeColor: Color, modifier: Modifier = Modifier) {
+    val palette = LocalIndigo.current
+    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KfSpace.s6)) {
+        for (i in 1..total) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(KfSpace.s4)
+                    .clip(KfShape.full)
+                    .background(if (i <= filled) activeColor else palette.line)
+            )
+        }
+    }
+}
+
+// MARK: - Form & detail building blocks
+
+/** Password show / hide toggle for the trailing slot of a text field. */
+@Composable
+fun KfRevealToggle(revealed: Boolean, showLabel: String, hideLabel: String, onToggle: () -> Unit) {
+    KfTextButton(text = if (revealed) hideLabel else showLabel, style = KfType.footnote, onClick = onToggle)
+}
+
+/** Flow-page heading (`title`) with optional `callout` subtitle. */
+@Composable
+fun KfPageTitle(title: String, subtitle: String? = null) {
+    val palette = LocalIndigo.current
+    Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+        Text(title, style = KfType.title, color = palette.ink)
+        if (!subtitle.isNullOrBlank()) Text(subtitle, style = KfType.callout, color = palette.sub)
+    }
+}
+
+/** Inline form error: `footnote` · danger. */
+@Composable
+fun KfErrorText(message: String, modifier: Modifier = Modifier) {
+    Text(message, style = KfType.footnote, color = LocalIndigo.current.danger, modifier = modifier)
+}
+
+/** Card heading block: `headline` title + `callout` description (4 apart). */
+@Composable
+fun KfCardIntro(title: String, body: String? = null) {
+    val palette = LocalIndigo.current
+    Column(verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+        Text(title, style = KfType.headline, color = palette.ink)
+        if (!body.isNullOrBlank()) Text(body, style = KfType.callout, color = palette.sub)
+    }
+}
+
+/**
+ * Read-only field row inside a grouped card: `footnote` semibold label over a value, trailing text actions.
+ * End padding drops to 8 when actions exist so the action label lines up with the 16 content edge.
+ */
+@Composable
+fun KfFieldRow(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueStyle: TextStyle = KfType.body,
+    onClick: (() -> Unit)? = null,
+    actions: (@Composable RowScope.() -> Unit)? = null
+) {
+    val palette = LocalIndigo.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = KfSize.listRowMin)
+            .padding(
+                start = KfLayout.rowPaddingH,
+                end = if (actions != null) KfSpace.s8 else KfLayout.rowPaddingH,
+                top = KfLayout.rowPaddingV,
+                bottom = KfLayout.rowPaddingV
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s8)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KfSpace.s4)) {
+            KfFieldLabel(label)
+            Text(value, style = valueStyle, color = palette.ink)
+        }
+        if (actions != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+        }
+    }
+}
+
+// MARK: - Page scaffolding
+
+/** Brand gradient (`brandBase` → `brandShadow`): emergency kit, default-account hero. Ink on it is white. */
+fun Indigo21Palette.brandGradient(): Brush = Brush.linearGradient(listOf(brandBase, brandShadow))
+
+/** Bottom sheet shape: `xl` on the top corners only (the sheet runs edge-to-edge at the bottom). */
+val KfSheetShape: Shape = RoundedCornerShape(topStart = KfRadius.xl, topEnd = KfRadius.xl)
+
+/** Bottom content inset for tab pages: `tabBarClearance` above the floating tab bar + system navigation bar. */
+@Composable
+fun kfTabBarClearance(): Dp =
+    KfLayout.tabBarClearance + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+/** Bottom content inset for pushed pages (no tab bar). */
+@Composable
+fun kfPageBottomInset(): Dp =
+    KfSpace.s32 + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+/**
+ * One item of a grouped list split across LazyColumn items: paints the `card` fill and the hairline
+ * outline of a single `lg` group; only the first / last segment gets rounded corners.
+ */
+fun Modifier.kfGroupSegment(isFirst: Boolean, isLast: Boolean, fill: Color, line: Color): Modifier {
+    val top = if (isFirst) KfRadius.lg else KfSpace.s0
+    val bottom = if (isLast) KfRadius.lg else KfSpace.s0
+    return this
+        .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
+        .drawBehind {
+            val r = KfRadius.lg.toPx()
+            val stroke = KfSize.hairline.toPx()
+            val y0 = if (isFirst) 0f else -(r + stroke)
+            val y1 = if (isLast) size.height else size.height + r + stroke
+            drawRect(fill)
+            drawRoundRect(
+                color = line,
+                topLeft = Offset(stroke / 2f, y0 + stroke / 2f),
+                size = Size(size.width - stroke, y1 - y0 - stroke),
+                cornerRadius = CornerRadius(r, r),
+                style = Stroke(width = stroke)
+            )
+        }
+}
+
+/** Pushed-page top bar (`toolbarHeight`): back icon button, optional `headline` title, trailing icon actions. */
+@Composable
+fun KfNavBar(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    backContentDescription: String = "返回",
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    val palette = LocalIndigo.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = KfLayout.toolbarHeight),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KfSpace.s4)
+    ) {
+        KfIconButton(icon = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backContentDescription, onClick = onBack)
+        Box(modifier = Modifier.weight(1f).padding(horizontal = KfSpace.s4)) {
+            if (!title.isNullOrBlank()) {
+                Text(title, style = KfType.headline, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        actions()
+    }
+}
+
+/**
+ * Pushed (non-tab) page: `bg`, status-bar / IME safe, vertical scroll, `gutter` margins, capped at
+ * `contentMaxWidth`; a [KfNavBar] when [onBack] is set; [content] stacked with [spacing] (`sectionGap`).
+ */
+@Composable
+fun KfPage(
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+    title: String? = null,
+    backContentDescription: String = "返回",
+    actions: @Composable RowScope.() -> Unit = {},
+    spacing: Dp = KfLayout.sectionGap,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val palette = LocalIndigo.current
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars))
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = KfLayout.gutter)
+            .padding(top = KfSpace.s8, bottom = kfPageBottomInset()),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (onBack != null) {
+            KfNavBar(
+                onBack = onBack,
+                title = title,
+                backContentDescription = backContentDescription,
+                actions = actions,
+                modifier = Modifier.widthIn(max = KfLayout.contentMaxWidth)
+            )
+            Spacer(Modifier.height(KfSpace.s16))
+        }
+        Column(
+            modifier = Modifier
+                .widthIn(max = KfLayout.contentMaxWidth)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+            content = content
+        )
+    }
+}
+
+// MARK: - Privacy shield & toast
 
 @Composable
 fun PrivacyShieldOverlay() {
@@ -1127,30 +1947,32 @@ fun PrivacyShieldOverlay() {
         EtchedWavesBackground(modifier = Modifier.fillMaxSize(), alpha = 0.12f)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(KfSpace.s8)
         ) {
             KeyfoldFoldArtwork(width = 112.dp)
-            Text("Keyfold 已锁定保护", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("退入后台时已清零内存中的根密钥", color = palette.muted, fontSize = 13.sp)
+            Spacer(Modifier.height(KfSpace.s8))
+            Text("Keyfold 已锁定保护", style = KfType.section, color = palette.ink)
+            Text("退入后台时已清零内存中的根密钥", style = KfType.callout, color = palette.muted)
         }
     }
 }
 
+/** Floating toast: `inverse` capsule, `callout` medium, e2. */
 @Composable
 fun DesignToastBanner(message: String, modifier: Modifier = Modifier) {
     val palette = LocalIndigo.current
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = palette.brandBase,
-        shadowElevation = 6.dp
+        modifier = modifier.padding(horizontal = KfLayout.gutter),
+        shape = KfShape.full,
+        color = palette.inverse,
+        shadowElevation = KfElevation.e2
     ) {
         Text(
             text = message,
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+            style = KfType.callout.copy(fontWeight = FontWeight.Medium),
+            color = palette.onInverse,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = KfSpace.s12)
         )
     }
 }

@@ -1,6 +1,5 @@
 package app.keyfold.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,29 +7,31 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,8 +50,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.CreatedIdentityReceipt
 import app.keyfold.android.core.IdentityGlyph
 import app.keyfold.android.core.IdentityProfile
@@ -59,6 +60,28 @@ import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.VaultUiState
 import kotlinx.coroutines.launch
 import java.util.Base64
+
+/** Brand artwork widths on the auth screens (illustration, not layout spacing). */
+private val WelcomeArtWidth = 160.dp
+private val UnlockArtWidth = 128.dp
+
+/** Soft `bloom` wash + etched waves behind the auth screens (top ~40% of the screen). */
+@Composable
+private fun AuthBackdrop(bloomAlpha: Float, wavesAlpha: Float) {
+    val palette = LocalIndigo.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.42f)
+            .background(Brush.verticalGradient(colors = listOf(palette.bloom.copy(alpha = bloomAlpha), palette.bg)))
+    )
+    EtchedWavesBackground(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.34f),
+        alpha = wavesAlpha
+    )
+}
 
 // MARK: - Welcome Screen
 
@@ -74,81 +97,58 @@ fun WelcomeScreen(
             .fillMaxSize()
             .background(palette.bg)
     ) {
-        // Soft indigo hero bloom + etched waves
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(340.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(palette.bloom.copy(alpha = 0.65f), palette.bg)
-                    )
-                )
-        )
-        EtchedWavesBackground(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(280.dp),
-            alpha = 0.14f
-        )
+        AuthBackdrop(bloomAlpha = 0.65f, wavesAlpha = 0.14f)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = KfLayout.gutter),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = KfSpace.s8),
                 horizontalArrangement = Arrangement.End
             ) {
                 KeyfoldLanguagePillButton()
             }
-            Spacer(modifier = Modifier.height(20.dp))
-            KeyfoldFoldArtwork(width = 160.dp)
-            Spacer(modifier = Modifier.height(28.dp))
-            Text(
-                text = kfTr("app.name"),
-                color = palette.ink,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            KeyfoldFoldArtwork(width = WelcomeArtWidth)
+            Spacer(modifier = Modifier.height(KfSpace.s16))
+            Text(text = kfTr("app.name"), style = KfType.hero, color = palette.ink)
+            Spacer(modifier = Modifier.height(KfSpace.s8))
             Text(
                 text = kfTr("app.tagline"),
-                color = palette.brand,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold
+                style = KfType.body,
+                color = palette.sub,
+                textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(KfSpace.s8))
             Text(
                 text = kfTr("auth.welcomeMeta"),
-                color = palette.sub,
-                fontSize = 13.5.sp,
-                lineHeight = 20.sp,
-                textAlign = TextAlign.Center
+                style = KfType.callout,
+                color = palette.muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = KfLayout.authMaxWidth)
             )
 
             Spacer(modifier = Modifier.weight(1f))
 
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.widthIn(max = KfLayout.authMaxWidth),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)
+            ) {
                 IndigoPrimaryButton(text = kfTr("auth.createFirst"), onClick = onCreateIdentity)
                 IndigoSecondaryButton(text = kfTr("auth.receivePairing"), onClick = onReceivePairing)
-                TextButton(
-                    onClick = onRecoverEmergencyKit,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        kfTr("auth.recoverOffline"),
-                        color = palette.brand,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                KfTextButton(text = kfTr("auth.recoverOffline"), onClick = onRecoverEmergencyKit)
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(KfSpace.s24))
         }
     }
 }
@@ -175,80 +175,66 @@ fun UnlockScreen(
             .fillMaxSize()
             .background(palette.bg)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(290.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(palette.bloom.copy(alpha = 0.55f), palette.bg)
-                    )
-                )
-        )
-        EtchedWavesBackground(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(240.dp),
-            alpha = 0.12f
-        )
+        AuthBackdrop(bloomAlpha = 0.55f, wavesAlpha = 0.12f)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars))
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(horizontal = KfLayout.gutter),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = KfSpace.s8),
+                horizontalArrangement = Arrangement.spacedBy(KfSpace.s4, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (profile != null) {
-                    IdentityCapsuleButton(profile = profile, onClick = onOpenIdentityPicker)
-                } else {
-                    Spacer(modifier = Modifier.size(1.dp))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    KeyfoldLanguagePillButton()
-                    TextButton(onClick = onCreateIdentity) {
-                        Icon(Icons.Filled.Add, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp))
-                        Text(kfTr("app.add"), color = palette.brand, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                KfTextButton(text = kfTr("app.add"), icon = Icons.Filled.Add, onClick = onCreateIdentity)
+                KeyfoldLanguagePillButton()
             }
 
-            Spacer(modifier = Modifier.height(34.dp))
-            KeyfoldFoldArtwork(width = 128.dp)
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = profile?.displayName ?: kfTr("app.name"),
-                color = palette.ink,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = kfTr("auth.unlockSubtitle"),
-                color = palette.sub,
-                fontSize = 13.5.sp
-            )
-
-            if (!uiState.lastPairedNotice.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(14.dp))
-                DesignCallout(
-                    title = "X-Wing 抗量子配对已接收",
-                    body = uiState.lastPairedNotice,
-                    tone = CalloutTone.OK
+            Column(
+                modifier = Modifier
+                    .widthIn(max = KfLayout.authMaxWidth)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(modifier = Modifier.height(KfSpace.s32))
+                KeyfoldFoldArtwork(width = UnlockArtWidth)
+                Spacer(modifier = Modifier.height(KfSpace.s16))
+                // Word mark; the active identity's name lives in the capsule below (spec §5.3 auth rhythm).
+                Text(text = kfTr("app.name"), style = KfType.hero, color = palette.ink)
+                Spacer(modifier = Modifier.height(KfSpace.s8))
+                Text(
+                    text = kfTr("auth.unlockSubtitle"),
+                    style = KfType.body,
+                    color = palette.sub,
+                    textAlign = TextAlign.Center
                 )
-            }
 
-            Spacer(modifier = Modifier.height(24.dp))
+                if (!uiState.lastPairedNotice.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(KfSpace.s16))
+                    DesignCallout(
+                        title = "X-Wing 抗量子配对已接收",
+                        body = uiState.lastPairedNotice,
+                        tone = CalloutTone.OK
+                    )
+                }
 
-            GroupedCard(contentPadding = 16.dp) {
-                OutlinedTextField(
+                if (profile != null) {
+                    Spacer(modifier = Modifier.height(KfSpace.s32))
+                    IdentityCapsuleButton(profile = profile, onClick = onOpenIdentityPicker)
+                    Spacer(modifier = Modifier.height(KfSpace.s16))
+                } else {
+                    Spacer(modifier = Modifier.height(KfSpace.s32))
+                }
+
+                KfOutlinedTextField(
                     value = masterPassword,
                     onValueChange = {
                         masterPassword = it
@@ -256,27 +242,26 @@ fun UnlockScreen(
                     },
                     label = { Text(kfTr("auth.masterPassword")) },
                     singleLine = true,
+                    isError = !uiState.lastErrorMessage.isNullOrBlank(),
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
-                        TextButton(onClick = { showPassword = !showPassword }) {
-                            Text(if (showPassword) kfTr("app.hide") else kfTr("app.show"), color = palette.brand, fontSize = 12.sp)
-                        }
+                        KfRevealToggle(
+                            revealed = showPassword,
+                            showLabel = kfTr("app.show"),
+                            hideLabel = kfTr("app.hide"),
+                            onToggle = { showPassword = !showPassword }
+                        )
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 if (!uiState.lastErrorMessage.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = uiState.lastErrorMessage,
-                        color = palette.danger,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Spacer(modifier = Modifier.height(KfLayout.fieldGap))
+                    KfErrorText(uiState.lastErrorMessage, modifier = Modifier.fillMaxWidth())
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(KfSpace.s16))
                 IndigoPrimaryButton(
                     text = if (uiState.isBusy) kfTr("auth.unlocking") else kfTr("auth.unlockBtn"),
                     enabled = !uiState.isBusy && masterPassword.isNotEmpty()
@@ -289,30 +274,27 @@ fun UnlockScreen(
                         }
                     }
                 }
-            }
 
-            if (uiState.isBusy) {
-                Spacer(modifier = Modifier.height(14.dp))
+                if (uiState.isBusy) {
+                    Spacer(modifier = Modifier.height(KfSpace.s12))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KfLayout.inlineGap)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(KfSize.iconSm), strokeWidth = KfSpace.s2, color = palette.brand)
+                        Text("64 MiB Argon2id + AES-256-GCM 离线校验…", style = KfType.footnote, color = palette.muted)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(KfSpace.s16))
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(KfSpace.s8, Alignment.CenterHorizontally)
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.brand)
-                    Text("64 MiB Argon2id + AES-256-GCM 离线校验…", color = palette.muted, fontSize = 12.sp)
+                    KfTextButton(text = kfTr("auth.receivePairing"), style = KfType.footnote, onClick = onReceivePairing)
+                    KfTextButton(text = kfTr("auth.recoverOffline"), style = KfType.footnote, onClick = onRecoverEmergencyKit)
                 }
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                TextButton(onClick = onReceivePairing) {
-                    Text(kfTr("auth.receivePairing"), color = palette.brand, fontSize = 13.sp)
-                }
-                TextButton(onClick = onRecoverEmergencyKit) {
-                    Text(kfTr("auth.recoverOffline"), color = palette.brand, fontSize = 13.sp)
-                }
+                Spacer(modifier = Modifier.height(KfSpace.s24))
             }
         }
     }
@@ -349,94 +331,65 @@ fun CreateIdentityWizardScreen(
         s
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    KfPage(
+        onBack = if (step < 3) {
+            { if (step == 1) onBack() else step-- }
+        } else {
+            null
+        },
+        spacing = KfLayout.formGap
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (step < 3) {
-                IconButton(onClick = { if (step == 1) onBack() else step-- }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
-                }
-            }
-            Column {
-                Text("创建本地身份", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("第 $step / 3 步", color = palette.muted, fontSize = 12.5.sp)
-            }
-        }
-
-        // Step indicator bars
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (i in 1..3) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(if (i <= step) palette.action else palette.line)
-                )
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)) {
+            KfPageTitle(title = "创建本地身份", subtitle = "第 $step / 3 步")
+            KfSegmentMeter(total = 3, filled = step, activeColor = palette.action)
         }
 
         when (step) {
             1 -> {
                 GroupedCard {
-                    Text("身份名称与标识", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "每个身份拥有独立的随机 VaultID、256-bit Secret Key 与隔离密文目录，切换时自动清零前一个身份的根密钥。",
-                        color = palette.sub,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
+                    KfCardIntro(
+                        title = "身份名称与标识",
+                        body = "每个身份拥有独立的随机 VaultID、256-bit Secret Key 与隔离密文目录，切换时自动清零前一个身份的根密钥。"
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    OutlinedTextField(
+                    Spacer(modifier = Modifier.height(KfLayout.formGap))
+                    KfOutlinedTextField(
                         value = name,
                         onValueChange = { name = it; errorMsg = null },
                         label = { Text("例如：个人、工作、家庭") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("选择 21 号靛蓝标识", color = palette.muted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(KfLayout.formGap))
+                    KfFieldLabel("选择 21 号靛蓝标识")
+                    Spacer(modifier = Modifier.height(KfLayout.fieldGap))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(KfSpace.s4)
                     ) {
                         IdentityGlyph.entries.forEach { g ->
                             val selected = g == glyph
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(KfSpace.s6),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .weight(1f)
+                                    .clip(KfShape.md)
                                     .background(if (selected) palette.tint else Color.Transparent)
                                     .clickable { glyph = g }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    .padding(vertical = KfSpace.s8)
                             ) {
-                                IdentityAvatar(glyph = g, size = 38.dp)
-                                Spacer(modifier = Modifier.height(4.dp))
+                                IdentityAvatar(glyph = g, size = KfSize.avatarLg)
                                 Text(
                                     g.label,
-                                    color = if (selected) palette.brand else palette.muted,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    style = KfType.caption.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                                    color = if (selected) palette.brand else palette.sub,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
                 }
-                if (errorMsg != null) {
-                    Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
-                }
+                errorMsg?.let { KfErrorText(it) }
                 IndigoPrimaryButton(
                     text = "下一步：设定主密码",
                     enabled = name.trim().isNotEmpty()
@@ -447,51 +400,36 @@ fun CreateIdentityWizardScreen(
 
             2 -> {
                 GroupedCard {
-                    Text("设定主密码", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "主密码仅在您的脑中保管，与本机 Android Keystore 中的 256-bit Secret Key 共同通过 Argon2id 解包根密钥。",
-                        color = palette.sub,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
+                    KfCardIntro(
+                        title = "设定主密码",
+                        body = "主密码仅在您的脑中保管，与本机 Android Keystore 中的 256-bit Secret Key 共同通过 Argon2id 解包根密钥。"
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    OutlinedTextField(
+                    Spacer(modifier = Modifier.height(KfLayout.formGap))
+                    KfOutlinedTextField(
                         value = password,
                         onValueChange = { password = it; errorMsg = null },
                         label = { Text("主密码（建议 14 位以上或易记词组）") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
-                            TextButton(onClick = { showPassword = !showPassword }) {
-                                Text(if (showPassword) "隐藏" else "显示", color = palette.brand, fontSize = 12.sp)
-                            }
+                            KfRevealToggle(revealed = showPassword, showLabel = "显示", hideLabel = "隐藏") { showPassword = !showPassword }
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    // 4-bar strength meter
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        for (i in 1..4) {
-                            val activeColor = when {
-                                strengthScore <= 1 -> palette.danger
-                                strengthScore == 2 -> palette.pending
-                                else -> palette.ok
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (i <= strengthScore) activeColor else palette.line)
-                            )
+                    Spacer(modifier = Modifier.height(KfSpace.s8))
+                    KfSegmentMeter(
+                        total = 4,
+                        filled = strengthScore,
+                        activeColor = when {
+                            strengthScore <= 1 -> palette.danger
+                            strengthScore == 2 -> palette.pending
+                            else -> palette.ok
                         }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(
+                    )
+                    Spacer(modifier = Modifier.height(KfSpace.s4))
+                    KfTextButton(
+                        text = "使用 Rust CSPRNG 生成易记主密码词组",
+                        modifier = Modifier.offset(x = -KfSpace.s8),
                         onClick = {
                             val gen = RustCryptoCore.generatePassphrase(4)
                             password = gen
@@ -499,11 +437,9 @@ fun CreateIdentityWizardScreen(
                             showPassword = true
                             errorMsg = null
                         }
-                    ) {
-                        Text("使用 Rust CSPRNG 生成易记主密码词组", color = palette.brand, fontSize = 13.sp)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedTextField(
+                    )
+                    Spacer(modifier = Modifier.height(KfSpace.s4))
+                    KfOutlinedTextField(
                         value = confirmPassword,
                         onValueChange = { confirmPassword = it; errorMsg = null },
                         label = { Text("再次确认主密码") },
@@ -513,9 +449,7 @@ fun CreateIdentityWizardScreen(
                     )
                 }
 
-                if (errorMsg != null) {
-                    Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
-                }
+                errorMsg?.let { KfErrorText(it) }
 
                 IndigoPrimaryButton(
                     text = if (isCreating) "正在生成 256-bit 密钥与应急卡…" else "生成离线身份与应急卡",
@@ -553,20 +487,20 @@ fun CreateIdentityWizardScreen(
                     GroupedCard {
                         Text(
                             "离线核对：请输入上方高亮的第 3 组字符（不区分大小写）",
-                            color = palette.ink,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                            style = KfType.headline,
+                            color = palette.ink
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(KfLayout.stackGap))
                         val expectedG3 = rec.emergencyKitGroups.getOrNull(2).orEmpty()
-                        OutlinedTextField(
+                        KfOutlinedTextField(
                             value = verifyGroup3,
                             onValueChange = { verifyGroup3 = it.uppercase(); errorMsg = null },
                             label = { Text("第 3 组（4 位字符）") },
+                            textStyle = KfType.secret,
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(KfSpace.s16))
                         val matched = verifyGroup3.trim().equals(expectedG3, ignoreCase = true)
                         IndigoPrimaryButton(
                             text = "我已离线保管，进入保险库",
@@ -574,9 +508,9 @@ fun CreateIdentityWizardScreen(
                         ) {
                             onFinished()
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = onFinished, modifier = Modifier.fillMaxWidth()) {
-                            Text("稍后再抄写（仍可在「身份安全」查看）", color = palette.muted, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(KfSpace.s8))
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            KfTextButton(text = "稍后再抄写（仍可在「身份安全」查看）", tone = KfTextTone.NEUTRAL, onClick = onFinished)
                         }
                     }
                 }
@@ -593,7 +527,6 @@ fun RecoveryScreen(
     onBack: () -> Unit,
     onRecovered: () -> Unit
 ) {
-    val palette = LocalIndigo.current
     val scope = rememberCoroutineScope()
 
     var mode by remember { mutableIntStateOf(0) } // 0 = Self-Hosted Hub, 1 = Offline KFW1 Base64
@@ -607,120 +540,87 @@ fun RecoveryScreen(
     var busy by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
-            }
-            Text("离线应急卡恢复", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        }
+    KfPage(onBack = onBack, spacing = KfLayout.formGap) {
+        KfPageTitle(title = "离线应急卡恢复")
 
         DesignCallout(
             title = "全设备丢失恢复通道",
             body = "输入 14 组应急卡（KF1-…）与主密码，从自建同步中心或本地备份拉取 115 字节 KFW1 根密钥信封并完全在本地离线解包。",
-            tone = CalloutTone.NEUTRAL
+            tone = CalloutTone.BRAND
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("从自建中心拉取", "离线 KFW1 备份").forEachIndexed { idx, label ->
-                val sel = mode == idx
-                Surface(
-                    onClick = { mode = idx; errorMsg = null },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (sel) palette.action else palette.card,
-                    border = BorderStroke(0.75.dp, palette.line)
-                ) {
-                    Text(
-                        label,
-                        color = if (sel) Color.White else palette.ink,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 10.dp)
+        KfSegmentedControl(
+            options = listOf("从自建中心拉取", "离线 KFW1 备份"),
+            selectedIndex = mode,
+            onSelect = { mode = it; errorMsg = null }
+        )
+
+        GroupedCard {
+            Column(verticalArrangement = Arrangement.spacedBy(KfLayout.formGap)) {
+                KfOutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = { Text("恢复后的身份名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                KfOutlinedTextField(
+                    value = emergencyKit,
+                    onValueChange = { emergencyKit = it; errorMsg = null },
+                    label = { Text("14 组应急卡（KF1-XXXX-…）") },
+                    textStyle = KfType.code,
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                KfOutlinedTextField(
+                    value = masterPassword,
+                    onValueChange = { masterPassword = it; errorMsg = null },
+                    label = { Text("主密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (mode == 0) {
+                    KfOutlinedTextField(
+                        value = hubUrl,
+                        onValueChange = { hubUrl = it },
+                        label = { Text("群晖 / keyfold-syncd 地址") },
+                        textStyle = KfType.code,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    KfOutlinedTextField(
+                        value = spaceId,
+                        onValueChange = { spaceId = it },
+                        label = { Text("空间编号（sp_32位十六进制）") },
+                        textStyle = KfType.code,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    KfOutlinedTextField(
+                        value = authToken,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        onValueChange = { authToken = it },
+                        label = { Text("设备 Bearer 凭证") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    KfOutlinedTextField(
+                        value = wrappedBase64,
+                        onValueChange = { wrappedBase64 = it },
+                        label = { Text("root-key.kfwrap (Base64)") },
+                        textStyle = KfType.code,
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         }
 
-        GroupedCard {
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it },
-                label = { Text("恢复后的身份名称") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = emergencyKit,
-                onValueChange = { emergencyKit = it; errorMsg = null },
-                label = { Text("14 组应急卡（KF1-XXXX-…）") },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = masterPassword,
-                onValueChange = { masterPassword = it; errorMsg = null },
-                label = { Text("主密码") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-            if (mode == 0) {
-                OutlinedTextField(
-                    value = hubUrl,
-                    onValueChange = { hubUrl = it },
-                    label = { Text("群晖 / keyfold-syncd 地址") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = spaceId,
-                    onValueChange = { spaceId = it },
-                    label = { Text("空间编号（sp_32位十六进制）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = authToken,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    onValueChange = { authToken = it },
-                    label = { Text("设备 Bearer 凭证") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                OutlinedTextField(
-                    value = wrappedBase64,
-                    onValueChange = { wrappedBase64 = it },
-                    label = { Text("root-key.kfwrap (Base64)") },
-                    minLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        if (errorMsg != null) {
-            Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
-        }
+        errorMsg?.let { KfErrorText(it) }
 
         IndigoPrimaryButton(
             text = if (busy) "正在离线验证并解包…" else "验证并恢复保险库",
@@ -767,7 +667,6 @@ fun ChangeMasterPasswordScreen(
     onBack: () -> Unit,
     onSuccess: () -> Unit
 ) {
-    val palette = LocalIndigo.current
     val scope = rememberCoroutineScope()
     var currentPw by remember { mutableStateOf("") }
     var newPw by remember { mutableStateOf("") }
@@ -775,57 +674,45 @@ fun ChangeMasterPasswordScreen(
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding()
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
-            }
-            Text("修改主密码", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        }
+    KfPage(onBack = onBack, spacing = KfLayout.formGap) {
+        KfPageTitle(title = "修改主密码")
 
         DesignCallout(
             title = "无缝重封装根密钥",
             body = "修改主密码会使用新的 Argon2id 盐值与 AES-GCM Nonce 重新封装 VaultRootKey（KFW1），无需重新加密全部历史条目，且应急卡 Secret Key 保持不变。",
-            tone = CalloutTone.NEUTRAL
+            tone = CalloutTone.BRAND
         )
 
         GroupedCard {
-            OutlinedTextField(
-                value = currentPw,
-                onValueChange = { currentPw = it; err = null },
-                label = { Text("当前主密码") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = newPw,
-                onValueChange = { newPw = it; err = null },
-                label = { Text("新主密码") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = confirmPw,
-                onValueChange = { confirmPw = it; err = null },
-                label = { Text("确认新主密码") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(KfLayout.formGap)) {
+                KfOutlinedTextField(
+                    value = currentPw,
+                    onValueChange = { currentPw = it; err = null },
+                    label = { Text("当前主密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                KfOutlinedTextField(
+                    value = newPw,
+                    onValueChange = { newPw = it; err = null },
+                    label = { Text("新主密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                KfOutlinedTextField(
+                    value = confirmPw,
+                    onValueChange = { confirmPw = it; err = null },
+                    label = { Text("确认新主密码") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
-        if (err != null) Text(err!!, color = palette.danger, fontSize = 13.sp)
+        err?.let { KfErrorText(it) }
 
         IndigoPrimaryButton(
             text = if (busy) "Argon2id 重新封装中…" else "保存新主密码",
@@ -861,59 +748,44 @@ fun IdentitySwitcherContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(start = KfLayout.gutter, end = KfLayout.gutter, top = KfSpace.s8, bottom = KfSpace.s24)
     ) {
-        Text("本机隔离身份", color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "切换身份时将立即清零上一个身份的根密钥，所有身份数据严格按独立 VaultID 隔离。",
-            color = palette.sub,
-            fontSize = 12.5.sp
+        KfSheetHeader(
+            title = "本机隔离身份",
+            subtitle = "切换身份时将立即清零上一个身份的根密钥，所有身份数据严格按独立 VaultID 隔离。"
         )
+        Spacer(modifier = Modifier.height(KfLayout.formGap))
 
-        profiles.forEach { p ->
-            val selected = p.id == selectedId
-            Surface(
-                onClick = { onSelect(p.id) },
-                shape = RoundedCornerShape(18.dp),
-                color = if (selected) palette.wash else palette.card,
-                border = BorderStroke(if (selected) 1.5.dp else 0.75.dp, if (selected) palette.action else palette.line)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    IdentityAvatar(glyph = p.glyph, size = 40.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(p.displayName, color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "${p.shortSpaceID} · Gen ${p.keyGeneration}",
-                            color = palette.muted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp
-                        )
-                    }
-                    if (selected) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(palette.action),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+        GroupedCard(contentPadding = KfSpace.s0) {
+            profiles.forEachIndexed { idx, p ->
+                val selected = p.id == selectedId
+                if (idx > 0) KfInsetDivider(leading = kfRowInset(KfSize.avatarMd))
+                KfRow(
+                    title = p.displayName,
+                    subtitle = "${p.shortSpaceID} · Gen ${p.keyGeneration}",
+                    onClick = { onSelect(p.id) },
+                    leading = { IdentityAvatar(glyph = p.glyph, size = KfSize.avatarMd) },
+                    trailing = {
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(KfSize.iconLg)
+                                    .clip(CircleShape)
+                                    .background(palette.action),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = palette.onAction, modifier = Modifier.size(KfSize.iconSm))
+                            }
                         }
                     }
-                }
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-        IndigoPrimaryButton(text = "+ 创建新的本地身份", onClick = onCreateNew)
-        IndigoSecondaryButton(text = "用离线应急卡恢复身份", onClick = onRecover)
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(KfSpace.s24))
+        Column(verticalArrangement = Arrangement.spacedBy(KfLayout.stackGap)) {
+            IndigoPrimaryButton(text = "+ 创建新的本地身份", onClick = onCreateNew)
+            IndigoSecondaryButton(text = "用离线应急卡恢复身份", onClick = onRecover)
+        }
     }
 }

@@ -25,53 +25,53 @@ public struct UnlockView: View {
                     Spacer()
                     KeyfoldLanguageMenuButton()
                 }
-                .padding(.top, 8)
+                .padding(.top, KFSpace.s8)
 
-                Spacer(minLength: 16)
+                Spacer(minLength: KFSpace.s16)
 
                 // Brand fold art with subtle etched sky waves
                 ZStack {
                     EtchedWavesView(opacity: 0.075)
                         .frame(height: 220)
-                    KeyfoldFoldArtwork(width: 146)
+                    KeyfoldFoldArtwork(width: 144)
                 }
-                .frame(height: 158)
+                .frame(height: 156)
 
                 Text("Keyfold")
-                    .font(.system(size: 41, weight: .bold))
-                    .tracking(-1.5)
+                    .kfText(.hero)
                     .foregroundStyle(Indigo21.ink)
-                    .padding(.top, 10)
+                    .padding(.top, KFSpace.s16)
 
                 Text(kfTr("app.tagline"))
-                    .font(.system(size: 16))
+                    .kfText(.body)
                     .foregroundStyle(Indigo21.sub)
-                    .padding(.top, 6)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, KFSpace.s8)
 
                 if let active = vault.activeProfile {
                     IdentityCapsuleButton(profile: active) {
                         showIdentitySwitcher = true
                     }
-                    .padding(.top, 44)
-                    .padding(.bottom, 20)
+                    .padding(.top, KFSpace.s32)
+                    .padding(.bottom, KFSpace.s16)
 
-                    // Glass unlock password input (`unlock-input`)
-                    HStack(spacing: 12) {
+                    // Unlock password input (`controlLg`)
+                    HStack(spacing: KFSpace.s12) {
                         Image(systemName: "key")
-                            .font(.system(size: 19, weight: .medium))
+                            .font(.system(size: KFSize.iconMd, weight: .medium))
                             .foregroundStyle(Indigo21.sub)
 
                         Group {
                             if revealPassword {
                                 TextField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
-                                    .font(.system(size: 16, design: .monospaced))
+                                    .font(.kf(.body).monospaced())
                                     #if os(iOS)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     #endif
                             } else {
                                 SecureField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
-                                    .font(.system(size: 18))
+                                    .font(.kf(.body))
                             }
                         }
                         .foregroundStyle(Indigo21.ink)
@@ -83,28 +83,29 @@ public struct UnlockView: View {
                             revealPassword.toggle()
                         } label: {
                             Image(systemName: revealPassword ? "eye.slash" : "eye")
-                                .font(.system(size: 18, weight: .medium))
+                                .font(.system(size: KFSize.iconMd, weight: .medium))
                                 .foregroundStyle(Indigo21.sub)
-                                .frame(width: 36, height: 36)
+                                .frame(width: KFSize.iconButton, height: KFSize.iconButton)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.leading, 19)
-                    .padding(.trailing, 10)
-                    .frame(height: 57)
-                    .background(Indigo21.card.opacity(0.92), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    .padding(.leading, KFSpace.s16)
+                    .padding(.trailing, KFSpace.s4)
+                    .frame(height: KFSize.controlLg)
+                    .background(Indigo21.card, in: RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 19, style: .continuous)
-                            .stroke(Indigo21.line.opacity(0.75), lineWidth: 0.8)
+                        RoundedRectangle(cornerRadius: KFRadius.md, style: .continuous)
+                            .strokeBorder(Indigo21.lineStrong, lineWidth: 1)
                     )
-                    .shadow(color: Color.black.opacity(0.05), radius: 10, y: 3)
+                    .kfShadow(.e1)
 
                     if let err = vault.lastErrorMessage {
                         Text(err)
-                            .font(.system(size: 13.5))
+                            .kfText(.footnote)
                             .foregroundStyle(Indigo21.danger)
                             .multilineTextAlignment(.center)
-                            .padding(.top, 10)
+                            .padding(.top, KFLayout.fieldGap)
                     }
 
                     if vault.biometricQuickUnlockEnabled {
@@ -118,37 +119,47 @@ public struct UnlockView: View {
                                 if ok { masterPassword = "" }
                             }
                         }
-                        .padding(.top, 16)
-                    }
+                        .padding(.top, KFSpace.s16)
 
-                    IndigoPrimaryButton(
-                        kfTr("auth.unlockBtn"),
-                        systemImage: "lock.open",
-                        isLoading: vault.isBusy,
-                        disabled: !vault.hasLocalSecretKey(for: active)
-                    ) {
-                        Task { await performUnlock() }
+                        // Biometry is the primary path; the password button steps down to secondary.
+                        IndigoSecondaryButton(
+                            kfTr("auth.unlockBtn"),
+                            systemImage: "lock.open",
+                            disabled: vault.isBusy || !vault.hasLocalSecretKey(for: active)
+                        ) {
+                            Task { await performUnlock() }
+                        }
+                        .padding(.top, KFSpace.s12)
+                    } else {
+                        IndigoPrimaryButton(
+                            kfTr("auth.unlockBtn"),
+                            systemImage: "lock.open",
+                            isLoading: vault.isBusy,
+                            disabled: !vault.hasLocalSecretKey(for: active)
+                        ) {
+                            Task { await performUnlock() }
+                        }
+                        .padding(.top, KFSpace.s16)
                     }
-                    .padding(.top, vault.biometricQuickUnlockEnabled ? 10 : 16)
                 }
 
-                Button(kfTr("auth.createNew"), action: onAddIdentity)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Indigo21.brand)
-                    .padding(.top, 18)
+                KFTextButton(kfTr("auth.createNew"), action: onAddIdentity)
+                    .padding(.top, KFSpace.s16)
 
-                Spacer(minLength: 24)
+                Spacer(minLength: KFSpace.s24)
 
-                HStack(spacing: 5) {
+                HStack(spacing: KFSpace.s6) {
                     Image(systemName: "lock")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.kf(.footnote, weight: .semibold))
                     Text("仅在本机解锁，主密码不会上传")
-                        .font(.system(size: 13))
+                        .font(.kf(.footnote))
                 }
                 .foregroundStyle(Indigo21.muted)
-                .padding(.bottom, 14)
+                .padding(.bottom, KFSpace.s16)
             }
-            .padding(.horizontal, 30)
+            .padding(.horizontal, KFSpace.s24)
+            .frame(maxWidth: KFLayout.authMaxWidth + KFSpace.s48)
+            .frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $showIdentitySwitcher) {
             IdentitySwitcherSheet(

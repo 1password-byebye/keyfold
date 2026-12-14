@@ -20,13 +20,13 @@ struct SupportLinks: View {
         let site = "https://1password-byebye.github.io/keyfold/"
         if let privacy = URL(string: site + "privacy.html" + anchor),
            let support = URL(string: site + anchor) {
-            HStack(spacing: 22) {
+            HStack(spacing: KFSpace.s24) {
                 Link(titles.privacy, destination: privacy)
                 Link(titles.support, destination: support)
             }
-            .font(.footnote)
+            .font(.kf(.footnote, weight: .medium))
             .tint(Indigo21.brand)
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: KFSize.controlMd)
         }
     }
 }
