@@ -162,7 +162,7 @@
     "message": "Новый мастер-пароль"
   },
   "auth_receivePairing": {
-    "message": "Принять X-Wing сопряжение как новое устройство"
+    "message": "Получить с другого устройства"
   },
   "auth_recoverOffline": {
     "message": "Офлайн-восстановление по 14 группам ключа"
@@ -1010,6 +1010,9 @@
   "sync_conflictsTitle": {
     "message": "Объединение конфликтующих веток"
   },
+  "sync_getRecords": {
+    "message": "Получить записи"
+  },
   "sync_hubBind": {
     "message": "Привязать узел Synology"
   },
@@ -1044,22 +1047,22 @@
     "message": "Прямая синхронизация LAN (KFS1 TCP)"
   },
   "sync_pairConfirmSend": {
-    "message": "2. Отпечаток совпал · Отправить по X-Wing"
+    "message": "Отпечаток совпадает, разрешить синхронизацию"
   },
   "sync_pairFetchOffer": {
-    "message": "1. Получить ключ и 6 групп отпечатка"
+    "message": "Подключиться и сверить отпечаток"
   },
   "sync_pairModalTitle": {
-    "message": "Очное постквантовое сопряжение X-Wing (ML-KEM-768 + X25519)"
+    "message": "Подключение другого устройства"
   },
   "sync_pairStartRecv": {
-    "message": "Открыть окно приёма X-Wing на 3 мин"
+    "message": "Начать приём на 3 минуты"
   },
   "sync_pairTabRecv": {
-    "message": "Принять здесь (новое устройство)"
+    "message": "Получить с другого устройства"
   },
   "sync_pairTabSend": {
-    "message": "Отправить профиль новому устройству"
+    "message": "Синхронизировать с другим устройством"
   },
   "sync_state_conflict": {
     "message": "Конфликт параллельных веток"
@@ -1085,11 +1088,14 @@
   "sync_subtitle": {
     "message": "Прямая синхронизация по LAN (Windows ↔ Mac/iPhone/Android) и узел Synology обмениваются идентичными шифрообъектами .kfobj по протоколу Rust KFS1."
   },
+  "sync_tab": {
+    "message": "Синхр."
+  },
   "sync_title": {
     "message": "Двухканальный центр E2E-синхронизации"
   },
   "sync_xwingPair": {
-    "message": "Сопряжение X-Wing"
+    "message": "Сопряжение устройств"
   },
   "win_chromeInstalled": {
     "message": "✓ Зарегистрировано"

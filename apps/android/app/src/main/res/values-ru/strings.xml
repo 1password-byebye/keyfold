@@ -53,7 +53,7 @@
     <string name="kf_auth_masterPassword">Мастер-пароль</string>
     <string name="kf_auth_masterPasswordPlaceholder">Введите мастер-пароль…</string>
     <string name="kf_auth_newPassword">Новый мастер-пароль</string>
-    <string name="kf_auth_receivePairing">Принять X-Wing сопряжение как новое устройство</string>
+    <string name="kf_auth_receivePairing">Получить с другого устройства</string>
     <string name="kf_auth_recoverOffline">Офлайн-восстановление по 14 группам ключа</string>
     <string name="kf_auth_switchIdentity">Сменить локальный профиль</string>
     <string name="kf_auth_unlockBtn">Разблокировать офлайн</string>
@@ -336,6 +336,7 @@
     <string name="kf_sync_conflictsDemo">Смоделировать конфликт</string>
     <string name="kf_sync_conflictsSub">Конечный автомат истории Rust не допускает тихой перезаписи по времени. Выберите версию для записи слияния с двумя родителями.</string>
     <string name="kf_sync_conflictsTitle">Объединение конфликтующих веток</string>
+    <string name="kf_sync_getRecords">Получить записи</string>
     <string name="kf_sync_hubBind">Привязать узел Synology</string>
     <string name="kf_sync_hubBound">Подключён</string>
     <string name="kf_sync_hubSyncNow">Синхронизировать сейчас</string>
@@ -347,12 +348,12 @@
     <string name="kf_sync_lanListening">Порт :{port}</string>
     <string name="kf_sync_lanSyncNow">Синхронизировать и проверить</string>
     <string name="kf_sync_lanTitle">Прямая синхронизация LAN (KFS1 TCP)</string>
-    <string name="kf_sync_pairConfirmSend">2. Отпечаток совпал · Отправить по X-Wing</string>
-    <string name="kf_sync_pairFetchOffer">1. Получить ключ и 6 групп отпечатка</string>
-    <string name="kf_sync_pairModalTitle">Очное постквантовое сопряжение X-Wing (ML-KEM-768 + X25519)</string>
-    <string name="kf_sync_pairStartRecv">Открыть окно приёма X-Wing на 3 мин</string>
-    <string name="kf_sync_pairTabRecv">Принять здесь (новое устройство)</string>
-    <string name="kf_sync_pairTabSend">Отправить профиль новому устройству</string>
+    <string name="kf_sync_pairConfirmSend">Отпечаток совпадает, разрешить синхронизацию</string>
+    <string name="kf_sync_pairFetchOffer">Подключиться и сверить отпечаток</string>
+    <string name="kf_sync_pairModalTitle">Подключение другого устройства</string>
+    <string name="kf_sync_pairStartRecv">Начать приём на 3 минуты</string>
+    <string name="kf_sync_pairTabRecv">Получить с другого устройства</string>
+    <string name="kf_sync_pairTabSend">Синхронизировать с другим устройством</string>
     <string name="kf_sync_state_conflict">Конфликт параллельных веток</string>
     <string name="kf_sync_state_gap">Пропуск истории · Приостановлено</string>
     <string name="kf_sync_state_hubOffline">Узел офлайн · Данные в безопасности</string>
@@ -361,8 +362,9 @@
     <string name="kf_sync_state_p2pVerified">Проверено P2P</string>
     <string name="kf_sync_state_pending">Ожидают синхр.: {count}</string>
     <string name="kf_sync_subtitle">Прямая синхронизация по LAN (Windows ↔ Mac/iPhone/Android) и узел Synology обмениваются идентичными шифрообъектами .kfobj по протоколу Rust KFS1.</string>
+    <string name="kf_sync_tab">Синхр.</string>
     <string name="kf_sync_title">Двухканальный центр E2E-синхронизации</string>
-    <string name="kf_sync_xwingPair">Сопряжение X-Wing</string>
+    <string name="kf_sync_xwingPair">Сопряжение устройств</string>
     <string name="kf_win_chromeInstalled">✓ Зарегистрировано</string>
     <string name="kf_win_chromeNotInstalled">Не зарегистрировано</string>
     <string name="kf_win_chromePipeConnected">✓ Активных зашифрованных сессий: {count} · SAS {sas}</string>

@@ -50,7 +50,7 @@
 "auth.masterPassword" = "Мастер-пароль";
 "auth.masterPasswordPlaceholder" = "Введите мастер-пароль…";
 "auth.newPassword" = "Новый мастер-пароль";
-"auth.receivePairing" = "Принять X-Wing сопряжение как новое устройство";
+"auth.receivePairing" = "Получить с другого устройства";
 "auth.recoverOffline" = "Офлайн-восстановление по 14 группам ключа";
 "auth.switchIdentity" = "Сменить локальный профиль";
 "auth.unlockBtn" = "Разблокировать офлайн";
@@ -333,6 +333,7 @@
 "sync.conflictsDemo" = "Смоделировать конфликт";
 "sync.conflictsSub" = "Конечный автомат истории Rust не допускает тихой перезаписи по времени. Выберите версию для записи слияния с двумя родителями.";
 "sync.conflictsTitle" = "Объединение конфликтующих веток";
+"sync.getRecords" = "Получить записи";
 "sync.hubBind" = "Привязать узел Synology";
 "sync.hubBound" = "Подключён";
 "sync.hubSyncNow" = "Синхронизировать сейчас";
@@ -344,12 +345,12 @@
 "sync.lanListening" = "Порт :{port}";
 "sync.lanSyncNow" = "Синхронизировать и проверить";
 "sync.lanTitle" = "Прямая синхронизация LAN (KFS1 TCP)";
-"sync.pairConfirmSend" = "2. Отпечаток совпал · Отправить по X-Wing";
-"sync.pairFetchOffer" = "1. Получить ключ и 6 групп отпечатка";
-"sync.pairModalTitle" = "Очное постквантовое сопряжение X-Wing (ML-KEM-768 + X25519)";
-"sync.pairStartRecv" = "Открыть окно приёма X-Wing на 3 мин";
-"sync.pairTabRecv" = "Принять здесь (новое устройство)";
-"sync.pairTabSend" = "Отправить профиль новому устройству";
+"sync.pairConfirmSend" = "Отпечаток совпадает, разрешить синхронизацию";
+"sync.pairFetchOffer" = "Подключиться и сверить отпечаток";
+"sync.pairModalTitle" = "Подключение другого устройства";
+"sync.pairStartRecv" = "Начать приём на 3 минуты";
+"sync.pairTabRecv" = "Получить с другого устройства";
+"sync.pairTabSend" = "Синхронизировать с другим устройством";
 "sync.state.conflict" = "Конфликт параллельных веток";
 "sync.state.gap" = "Пропуск истории · Приостановлено";
 "sync.state.hubOffline" = "Узел офлайн · Данные в безопасности";
@@ -358,8 +359,9 @@
 "sync.state.p2pVerified" = "Проверено P2P";
 "sync.state.pending" = "Ожидают синхр.: {count}";
 "sync.subtitle" = "Прямая синхронизация по LAN (Windows ↔ Mac/iPhone/Android) и узел Synology обмениваются идентичными шифрообъектами .kfobj по протоколу Rust KFS1.";
+"sync.tab" = "Синхр.";
 "sync.title" = "Двухканальный центр E2E-синхронизации";
-"sync.xwingPair" = "Сопряжение X-Wing";
+"sync.xwingPair" = "Сопряжение устройств";
 "win.chromeInstalled" = "✓ Зарегистрировано";
 "win.chromeNotInstalled" = "Не зарегистрировано";
 "win.chromePipeConnected" = "✓ Активных зашифрованных сессий: {count} · SAS {sas}";

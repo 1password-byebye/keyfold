@@ -50,7 +50,7 @@
 "auth.masterPassword" = "マスターパスワード";
 "auth.masterPasswordPlaceholder" = "マスターパスワードを入力…";
 "auth.newPassword" = "新しいマスターパスワード";
-"auth.receivePairing" = "新デバイスとして X-Wing ペアリングを受信";
+"auth.receivePairing" = "ほかのデバイスから受け取る";
 "auth.recoverOffline" = "14 グループ緊急キットでオフライン復元";
 "auth.switchIdentity" = "ローカル ID を切り替え";
 "auth.unlockBtn" = "オフラインでロック解除";
@@ -333,6 +333,7 @@
 "sync.conflictsDemo" = "2 ブランチ競合をシミュレート";
 "sync.conflictsSub" = "Rust 履歴ステートマシンはタイムスタンプによる暗黙上書きを拒否します。採用版を選んで双親マージ暗号文を書き込みます。";
 "sync.conflictsTitle" = "同時編集コンフリクト統合ワークベンチ";
+"sync.getRecords" = "データを取得";
 "sync.hubBind" = "Synology / 自前ハブを接続";
 "sync.hubBound" = "接続済";
 "sync.hubSyncNow" = "今すぐ非同期同期";
@@ -344,12 +345,12 @@
 "sync.lanListening" = "待受 :{port}";
 "sync.lanSyncNow" = "直接同期して検証";
 "sync.lanTitle" = "LAN デバイス直接同期 (KFS1 TCP)";
-"sync.pairConfirmSend" = "2. 指紋一致を確認 · X-Wing 暗号化送信";
-"sync.pairFetchOffer" = "1. 新デバイスの公開鍵と 6 グループ指紋を取得";
-"sync.pairModalTitle" = "対面 X-Wing 耐量子ペアリング (ML-KEM-768 + X25519)";
-"sync.pairStartRecv" = "3 分間の X-Wing 受信ウィンドウを開始";
-"sync.pairTabRecv" = "この端末で受信（新デバイス）";
-"sync.pairTabSend" = "新デバイスへ現在の ID を送信";
+"sync.pairConfirmSend" = "指紋が一致したので同期を許可";
+"sync.pairFetchOffer" = "接続して指紋を確認";
+"sync.pairModalTitle" = "ほかのデバイスと接続";
+"sync.pairStartRecv" = "受信を開始（3 分間有効）";
+"sync.pairTabRecv" = "ほかのデバイスから受け取る";
+"sync.pairTabSend" = "ほかのデバイスに同期";
 "sync.state.conflict" = "同時編集の競合あり";
 "sync.state.gap" = "履歴欠損を検出 · 同期一時停止";
 "sync.state.hubOffline" = "ハブオフライン · ローカル保護済";
@@ -358,8 +359,9 @@
 "sync.state.p2pVerified" = "直接同期・検証済";
 "sync.state.pending" = "{count} 件の未同期変更";
 "sync.subtitle" = "LAN 直接同期（Windows ↔ Mac/iPhone/Android）と Synology 自前ハブは同一の不変 .kfobj 暗号オブジェクトを Rust KFS1 で交換します。";
+"sync.tab" = "同期";
 "sync.title" = "デュアルチャネル E2E 暗号化同期センター";
-"sync.xwingPair" = "X-Wing ペアリング";
+"sync.xwingPair" = "デバイスのペアリング";
 "win.chromeInstalled" = "✓ 登録済";
 "win.chromeNotInstalled" = "未登録";
 "win.chromePipeConnected" = "✓ {count} 件の暗号ブリッジ接続中 · SAS {sas}";

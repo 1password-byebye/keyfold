@@ -50,7 +50,7 @@
 "auth.masterPassword" = "主密碼";
 "auth.masterPasswordPlaceholder" = "輸入主密碼…";
 "auth.newPassword" = "新主密碼";
-"auth.receivePairing" = "作為新裝置接收 X-Wing 配對";
+"auth.receivePairing" = "從其他裝置接收";
 "auth.recoverOffline" = "使用 14 組應急卡離線還原";
 "auth.switchIdentity" = "切換本機身分";
 "auth.unlockBtn" = "離線解鎖保險庫";
@@ -333,6 +333,7 @@
 "sync.conflictsDemo" = "模擬雙分支衝突";
 "sync.conflictsSub" = "Rust 歷史狀態機拒絕按時間戳靜默覆寫；選擇保留版本後寫入帶雙父版本的不可變合併密文。";
 "sync.conflictsTitle" = "並行分支衝突合併工作台";
+"sync.getRecords" = "取回記錄";
 "sync.hubBind" = "綁定群暉 / 自建中心";
 "sync.hubBound" = "已綁定";
 "sync.hubSyncNow" = "立即非同步同步";
@@ -344,12 +345,12 @@
 "sync.lanListening" = "監聽 :{port}";
 "sync.lanSyncNow" = "直連同步並核驗";
 "sync.lanTitle" = "區域網路裝置直連 (KFS1 TCP)";
-"sync.pairConfirmSend" = "2. 指紋一致 · X-Wing 加密發送";
-"sync.pairFetchOffer" = "1. 取得新裝置公鑰與 6 組指紋";
-"sync.pairModalTitle" = "面對面 X-Wing 抗量子配對 (ML-KEM-768 + X25519)";
-"sync.pairStartRecv" = "開啟 3 分鐘 X-Wing 接收視窗";
-"sync.pairTabRecv" = "本機接收（新裝置）";
-"sync.pairTabSend" = "向新裝置發送目前身分";
+"sync.pairConfirmSend" = "指紋一致，允許同步";
+"sync.pairFetchOffer" = "連接並核對指紋";
+"sync.pairModalTitle" = "連接另一台裝置";
+"sync.pairStartRecv" = "開啟接收（3 分鐘內有效）";
+"sync.pairTabRecv" = "從其他裝置接收";
+"sync.pairTabSend" = "同步至其他裝置";
 "sync.state.conflict" = "存在並行分支衝突";
 "sync.state.gap" = "偵測到歷史缺口 · 已暫停同步";
 "sync.state.hubOffline" = "中心離線 · 本機資料安全";
@@ -358,8 +359,9 @@
 "sync.state.p2pVerified" = "已直連核驗";
 "sync.state.pending" = "有 {count} 項待同步";
 "sync.subtitle" = "區域網路直連（Windows ↔ Mac/iPhone/Android）與群暉自建中心交換完全相同的不可變 .kfobj 密文物件（共用 Rust KFS1 協定）。";
+"sync.tab" = "同步";
 "sync.title" = "雙通道端對端加密同步中心";
-"sync.xwingPair" = "X-Wing 配對";
+"sync.xwingPair" = "裝置配對";
 "win.chromeInstalled" = "✓ 已註冊";
 "win.chromeNotInstalled" = "未註冊";
 "win.chromePipeConnected" = "✓ 已建立 {count} 條加密橋接工作階段 · SAS {sas}";

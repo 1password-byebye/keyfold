@@ -162,7 +162,7 @@
     "message": "新主密码"
   },
   "auth_receivePairing": {
-    "message": "作为新设备接收 X-Wing 配对"
+    "message": "从其他设备接收"
   },
   "auth_recoverOffline": {
     "message": "用 14 组应急卡离线恢复"
@@ -1010,6 +1010,9 @@
   "sync_conflictsTitle": {
     "message": "并发分支冲突合并工作台"
   },
+  "sync_getRecords": {
+    "message": "取回记录"
+  },
   "sync_hubBind": {
     "message": "绑定群晖 / 自建中心"
   },
@@ -1044,22 +1047,22 @@
     "message": "局域网设备直连 (KFS1 TCP)"
   },
   "sync_pairConfirmSend": {
-    "message": "2. 指纹一致 · X-Wing 加密发送"
+    "message": "指纹一致，允许同步"
   },
   "sync_pairFetchOffer": {
-    "message": "1. 获取新设备公钥与 6 组指纹"
+    "message": "连接并核对指纹"
   },
   "sync_pairModalTitle": {
-    "message": "面对面 X-Wing 抗量子配对 (ML-KEM-768 + X25519)"
+    "message": "连接另一台设备"
   },
   "sync_pairStartRecv": {
-    "message": "开启 3 分钟 X-Wing 接收窗口"
+    "message": "开启接收（3 分钟内有效）"
   },
   "sync_pairTabRecv": {
-    "message": "本机接收（新设备）"
+    "message": "从其他设备接收"
   },
   "sync_pairTabSend": {
-    "message": "向新设备发送当前身份"
+    "message": "同步到其他设备"
   },
   "sync_state_conflict": {
     "message": "存在并发分支冲突"
@@ -1085,11 +1088,14 @@
   "sync_subtitle": {
     "message": "局域网直连（Windows ↔ Mac/iPhone/Android）与群晖自建中心交换完全相同的不可变 .kfobj 密文对象（共享 Rust KFS1 协议）。"
   },
+  "sync_tab": {
+    "message": "同步"
+  },
   "sync_title": {
     "message": "双通道端到端加密同步中心"
   },
   "sync_xwingPair": {
-    "message": "X-Wing 配对"
+    "message": "设备配对"
   },
   "win_chromeInstalled": {
     "message": "✓ 已注册"

@@ -21,14 +21,6 @@ func localBonjourCrowdAndEndpointReplacement() async throws {
     let pw = "fixture-only-password"
     _ = try await a.createIdentity(displayName: "Shared", glyph: .user, masterPassword: pw, requireBiometry: false)
     let (port, offer, _) = try await b.startReceivingPairing(advertiseBonjour: false)
-    _ = try await a.completeXWingPairingAsSender(offer: offer, code: try #require(b.pairingCode),
-                                                host: "127.0.0.1", port: port)
-    try #require(await b.unlockSelectedIdentity(masterPassword: pw))
-    let profile = try #require(b.activeProfile)
-    let (key, _) = try RustCryptoCore.unwrapRootKey(
-        envelope: storage.loadWrappedRootKey(spaceID: profile.spaceIDString), masterPassword: pw,
-        secretKey: keys.loadSecretKey(forVaultID: profile.vaultID), expectedVaultID: profile.vaultID)
-    let tag = LANIdentity(profile: profile, root: key).tag
     var connection: DNSServiceRef?
     let status = DNSServiceCreateConnection(&connection)
     try #require(status == 0)
@@ -52,12 +44,36 @@ func localBonjourCrowdAndEndpointReplacement() async throws {
         }
         throw LANPeerError.connectionFailed("Timed out waiting for local DNS-SD records")
     }
+    // The temporary pairing advertisement and the identity-scoped sync tag belong in different lists.
+    let waiting = try publish(offer.serviceName, port)
+    let invalidName = "kf-pair-zzzzzzzz"
+    try publish(invalidName, port)
+    browser.startBrowsing()
+    try await waitFor {
+        browser.pairingReceivers.contains { $0.displayName == offer.serviceName }
+            && browser.discoveredPeers.contains { $0.displayName == invalidName }
+    }
+    #expect(!browser.pairingReceivers.contains { $0.displayName == invalidName })
+    #expect(a.recognizedPeers(browser.discoveredPeers).isEmpty)
+    let endpoint = try #require(browser.pairingReceivers.first { $0.displayName == offer.serviceName }?.endpoint)
+    let remote = try await a.fetchPeerPairingOffer(endpoint: endpoint)
+    try #require(remote.offer == offer && remote.fingerprint == b.activePairingFingerprint)
+    _ = try await a.completeXWingPairingAsSender(offer: remote.offer, code: try #require(b.pairingCode),
+                                                endpoint: endpoint)
+    DNSServiceRefDeallocate(waiting)
+    try await waitFor { !browser.pairingReceivers.contains { $0.displayName == offer.serviceName } }
+
+    try #require(await b.unlockSelectedIdentity(masterPassword: pw))
+    let profile = try #require(b.activeProfile)
+    let (key, _) = try RustCryptoCore.unwrapRootKey(
+        envelope: storage.loadWrappedRootKey(spaceID: profile.spaceIDString), masterPassword: pw,
+        secretKey: keys.loadSecretKey(forVaultID: profile.vaultID), expectedVaultID: profile.vaultID)
+    let tag = LANIdentity(profile: profile, root: key).tag
     let prefix = "kf2-" + UUID().uuidString.lowercased().prefix(8)
     for i in 0..<500 {
         try publish(prefix + String(format: "%024x", i), port)
     }
     let registration = try publish(tag, port)
-    browser.startBrowsing()
     try await waitFor {
         browser.discoveredPeers.filter { $0.displayName.hasPrefix(prefix) }.count == 500
             && a.recognizedPeers(browser.discoveredPeers).count == 1

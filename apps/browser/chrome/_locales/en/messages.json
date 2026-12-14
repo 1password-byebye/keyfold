@@ -162,7 +162,7 @@
     "message": "New Master Password"
   },
   "auth_receivePairing": {
-    "message": "Receive X-Wing Pairing as New Device"
+    "message": "Receive from Another Device"
   },
   "auth_recoverOffline": {
     "message": "Recover Offline with 14-Group Emergency Kit"
@@ -1010,6 +1010,9 @@
   "sync_conflictsTitle": {
     "message": "Concurrent Conflict Merge Workbench"
   },
+  "sync_getRecords": {
+    "message": "Get Records"
+  },
   "sync_hubBind": {
     "message": "Bind Synology / Self-Hosted Hub"
   },
@@ -1044,22 +1047,22 @@
     "message": "LAN Direct Peer Sync (KFS1 TCP)"
   },
   "sync_pairConfirmSend": {
-    "message": "2. Fingerprint Matches · Seal & Send via X-Wing"
+    "message": "Fingerprint Matches, Allow Sync"
   },
   "sync_pairFetchOffer": {
-    "message": "1. Fetch Device Public Key & 6-Group Fingerprint"
+    "message": "Connect and Check Fingerprint"
   },
   "sync_pairModalTitle": {
-    "message": "Face-to-Face X-Wing Quantum-Resistant Pairing (ML-KEM-768 + X25519)"
+    "message": "Connect Another Device"
   },
   "sync_pairStartRecv": {
-    "message": "Open 3-Minute X-Wing Receive Window"
+    "message": "Receive for 3 Minutes"
   },
   "sync_pairTabRecv": {
-    "message": "Receive Here (New Device)"
+    "message": "Receive from Another Device"
   },
   "sync_pairTabSend": {
-    "message": "Send Identity to New Device"
+    "message": "Sync to Another Device"
   },
   "sync_state_conflict": {
     "message": "Concurrent Branch Conflict"
@@ -1085,11 +1088,14 @@
   "sync_subtitle": {
     "message": "LAN direct peer sync (Windows ↔ Mac/iPhone/Android) and Synology Hub exchange identical immutable .kfobj ciphertexts over Rust KFS1."
   },
+  "sync_tab": {
+    "message": "Sync"
+  },
   "sync_title": {
     "message": "Dual-Channel E2E Sync Center"
   },
   "sync_xwingPair": {
-    "message": "X-Wing Pairing"
+    "message": "Pair Devices"
   },
   "win_chromeInstalled": {
     "message": "✓ Registered"

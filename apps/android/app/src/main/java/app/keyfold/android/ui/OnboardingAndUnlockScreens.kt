@@ -239,7 +239,7 @@ fun UnlockScreen(
             if (!uiState.lastPairedNotice.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(14.dp))
                 DesignCallout(
-                    title = "X-Wing 抗量子配对已接收",
+                    title = "配对成功",
                     body = uiState.lastPairedNotice,
                     tone = CalloutTone.OK
                 )

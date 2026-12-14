@@ -27,7 +27,7 @@ private sealed class ModalRoute {
     data object CreateIdentity : ModalRoute()
     data object RecoverEmergencyKit : ModalRoute()
     data object ChangeMasterPassword : ModalRoute()
-    data class Pairing(val initialMode: Int) : ModalRoute()
+    data class Pairing(val receiving: Boolean) : ModalRoute()
     data class PlatformAccounts(val domain: String) : ModalRoute()
     data class AccountDetail(val accountId: String, val returnDomain: String? = null) : ModalRoute()
     data class Editor(val mode: AccountEditorMode, val returnDomain: String? = null) : ModalRoute()
@@ -101,7 +101,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                 is ModalRoute.Pairing -> FaceToFacePairingScreen(
                     uiState = uiState,
                     controller = controller,
-                    initialMode = route.initialMode,
+                    receiving = route.receiving,
                     onBack = { modalRoute = ModalRoute.None },
                     onToast = { toastMessage = it }
                 )
@@ -161,7 +161,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                         uiState.profiles.isEmpty() -> WelcomeScreen(
                             onCreateIdentity = { modalRoute = ModalRoute.CreateIdentity },
                             onRecoverEmergencyKit = { modalRoute = ModalRoute.RecoverEmergencyKit },
-                            onReceivePairing = { modalRoute = ModalRoute.Pairing(initialMode = 0) }
+                            onReceivePairing = { modalRoute = ModalRoute.Pairing(receiving = true) }
                         )
 
                         !uiState.isUnlocked -> UnlockScreen(
@@ -170,7 +170,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                             onOpenIdentityPicker = { showIdentitySheet = true },
                             onCreateIdentity = { modalRoute = ModalRoute.CreateIdentity },
                             onRecoverEmergencyKit = { modalRoute = ModalRoute.RecoverEmergencyKit },
-                            onReceivePairing = { modalRoute = ModalRoute.Pairing(initialMode = 0) }
+                            onReceivePairing = { modalRoute = ModalRoute.Pairing(receiving = true) }
                         )
 
                         else -> {
@@ -193,7 +193,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                                     AppTab.SYNC -> SyncHubScreen(
                                         uiState = uiState,
                                         controller = controller,
-                                        onOpenPairing = { modalRoute = ModalRoute.Pairing(initialMode = 1) },
+                                        onOpenPairing = { modalRoute = ModalRoute.Pairing(receiving = it) },
                                         onOpenConflictMerge = { c -> modalRoute = ModalRoute.ConflictMerge(c) },
                                         onToast = { toastMessage = it }
                                     )

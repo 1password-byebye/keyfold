@@ -53,7 +53,7 @@
     <string name="kf_auth_masterPassword">マスターパスワード</string>
     <string name="kf_auth_masterPasswordPlaceholder">マスターパスワードを入力…</string>
     <string name="kf_auth_newPassword">新しいマスターパスワード</string>
-    <string name="kf_auth_receivePairing">新デバイスとして X-Wing ペアリングを受信</string>
+    <string name="kf_auth_receivePairing">ほかのデバイスから受け取る</string>
     <string name="kf_auth_recoverOffline">14 グループ緊急キットでオフライン復元</string>
     <string name="kf_auth_switchIdentity">ローカル ID を切り替え</string>
     <string name="kf_auth_unlockBtn">オフラインでロック解除</string>
@@ -336,6 +336,7 @@
     <string name="kf_sync_conflictsDemo">2 ブランチ競合をシミュレート</string>
     <string name="kf_sync_conflictsSub">Rust 履歴ステートマシンはタイムスタンプによる暗黙上書きを拒否します。採用版を選んで双親マージ暗号文を書き込みます。</string>
     <string name="kf_sync_conflictsTitle">同時編集コンフリクト統合ワークベンチ</string>
+    <string name="kf_sync_getRecords">データを取得</string>
     <string name="kf_sync_hubBind">Synology / 自前ハブを接続</string>
     <string name="kf_sync_hubBound">接続済</string>
     <string name="kf_sync_hubSyncNow">今すぐ非同期同期</string>
@@ -347,12 +348,12 @@
     <string name="kf_sync_lanListening">待受 :{port}</string>
     <string name="kf_sync_lanSyncNow">直接同期して検証</string>
     <string name="kf_sync_lanTitle">LAN デバイス直接同期 (KFS1 TCP)</string>
-    <string name="kf_sync_pairConfirmSend">2. 指紋一致を確認 · X-Wing 暗号化送信</string>
-    <string name="kf_sync_pairFetchOffer">1. 新デバイスの公開鍵と 6 グループ指紋を取得</string>
-    <string name="kf_sync_pairModalTitle">対面 X-Wing 耐量子ペアリング (ML-KEM-768 + X25519)</string>
-    <string name="kf_sync_pairStartRecv">3 分間の X-Wing 受信ウィンドウを開始</string>
-    <string name="kf_sync_pairTabRecv">この端末で受信（新デバイス）</string>
-    <string name="kf_sync_pairTabSend">新デバイスへ現在の ID を送信</string>
+    <string name="kf_sync_pairConfirmSend">指紋が一致したので同期を許可</string>
+    <string name="kf_sync_pairFetchOffer">接続して指紋を確認</string>
+    <string name="kf_sync_pairModalTitle">ほかのデバイスと接続</string>
+    <string name="kf_sync_pairStartRecv">受信を開始（3 分間有効）</string>
+    <string name="kf_sync_pairTabRecv">ほかのデバイスから受け取る</string>
+    <string name="kf_sync_pairTabSend">ほかのデバイスに同期</string>
     <string name="kf_sync_state_conflict">同時編集の競合あり</string>
     <string name="kf_sync_state_gap">履歴欠損を検出 · 同期一時停止</string>
     <string name="kf_sync_state_hubOffline">ハブオフライン · ローカル保護済</string>
@@ -361,8 +362,9 @@
     <string name="kf_sync_state_p2pVerified">直接同期・検証済</string>
     <string name="kf_sync_state_pending">{count} 件の未同期変更</string>
     <string name="kf_sync_subtitle">LAN 直接同期（Windows ↔ Mac/iPhone/Android）と Synology 自前ハブは同一の不変 .kfobj 暗号オブジェクトを Rust KFS1 で交換します。</string>
+    <string name="kf_sync_tab">同期</string>
     <string name="kf_sync_title">デュアルチャネル E2E 暗号化同期センター</string>
-    <string name="kf_sync_xwingPair">X-Wing ペアリング</string>
+    <string name="kf_sync_xwingPair">デバイスのペアリング</string>
     <string name="kf_win_chromeInstalled">✓ 登録済</string>
     <string name="kf_win_chromeNotInstalled">未登録</string>
     <string name="kf_win_chromePipeConnected">✓ {count} 件の暗号ブリッジ接続中 · SAS {sas}</string>

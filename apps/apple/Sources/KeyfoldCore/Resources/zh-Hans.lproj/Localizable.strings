@@ -50,7 +50,7 @@
 "auth.masterPassword" = "主密码";
 "auth.masterPasswordPlaceholder" = "输入主密码…";
 "auth.newPassword" = "新主密码";
-"auth.receivePairing" = "作为新设备接收 X-Wing 配对";
+"auth.receivePairing" = "从其他设备接收";
 "auth.recoverOffline" = "用 14 组应急卡离线恢复";
 "auth.switchIdentity" = "切换本地身份";
 "auth.unlockBtn" = "离线解锁保险库";
@@ -333,6 +333,7 @@
 "sync.conflictsDemo" = "模拟双分支冲突";
 "sync.conflictsSub" = "Rust 历史状态机拒绝按时间戳静默覆盖；选择保留版本后写入带双父版本的不可变合并密文。";
 "sync.conflictsTitle" = "并发分支冲突合并工作台";
+"sync.getRecords" = "取回记录";
 "sync.hubBind" = "绑定群晖 / 自建中心";
 "sync.hubBound" = "已绑定";
 "sync.hubSyncNow" = "立即异步同步";
@@ -344,12 +345,12 @@
 "sync.lanListening" = "监听 :{port}";
 "sync.lanSyncNow" = "直连同步并核验";
 "sync.lanTitle" = "局域网设备直连 (KFS1 TCP)";
-"sync.pairConfirmSend" = "2. 指纹一致 · X-Wing 加密发送";
-"sync.pairFetchOffer" = "1. 获取新设备公钥与 6 组指纹";
-"sync.pairModalTitle" = "面对面 X-Wing 抗量子配对 (ML-KEM-768 + X25519)";
-"sync.pairStartRecv" = "开启 3 分钟 X-Wing 接收窗口";
-"sync.pairTabRecv" = "本机接收（新设备）";
-"sync.pairTabSend" = "向新设备发送当前身份";
+"sync.pairConfirmSend" = "指纹一致，允许同步";
+"sync.pairFetchOffer" = "连接并核对指纹";
+"sync.pairModalTitle" = "连接另一台设备";
+"sync.pairStartRecv" = "开启接收（3 分钟内有效）";
+"sync.pairTabRecv" = "从其他设备接收";
+"sync.pairTabSend" = "同步到其他设备";
 "sync.state.conflict" = "存在并发分支冲突";
 "sync.state.gap" = "检测到历史缺口 · 已暂停同步";
 "sync.state.hubOffline" = "中心离线 · 本机数据安全";
@@ -358,8 +359,9 @@
 "sync.state.p2pVerified" = "已直连核验";
 "sync.state.pending" = "有 {count} 项待同步";
 "sync.subtitle" = "局域网直连（Windows ↔ Mac/iPhone/Android）与群晖自建中心交换完全相同的不可变 .kfobj 密文对象（共享 Rust KFS1 协议）。";
+"sync.tab" = "同步";
 "sync.title" = "双通道端到端加密同步中心";
-"sync.xwingPair" = "X-Wing 配对";
+"sync.xwingPair" = "设备配对";
 "win.chromeInstalled" = "✓ 已注册";
 "win.chromeNotInstalled" = "未注册";
 "win.chromePipeConnected" = "✓ 已建立 {count} 条加密桥接会话 · SAS {sas}";

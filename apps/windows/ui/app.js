@@ -778,6 +778,14 @@ function renderConflictWorkbench(det) {
 }
 
 // MARK: - Dual-Channel Sync Center (LAN KFS1 + Synology Syncd)
+function hasLocalRecords() {
+  return !!(state?.isUnlocked && (state.items?.length || state.conflicts?.length));
+}
+
+function pairingTitle() {
+  return t(hasLocalRecords() ? 'sync.pairTabSend' : 'auth.receivePairing');
+}
+
 function renderSyncCenter(det) {
   const p = state.activeProfile;
   const hub = p?.synologyHub;
@@ -793,15 +801,17 @@ function renderSyncCenter(det) {
             <strong>💻 ${esc(t('sync.lanTitle'))}</strong>
             <span class="pill ok">${esc(t('sync.lanListening', { port: state.lanListeningPort || '—' }))}</span>
           </div>
-          <p style="font-size:12.5px;color:var(--sub);margin:0 0 12px">${esc(t('sync.lanDesc'))}</p>
-          <div class="row-gap">
-            <input id="lanHost" class="input mono" placeholder="192.168.1.10" value="127.0.0.1" />
-            <input id="lanPort" class="input mono" placeholder="${esc(t('dev.port'))}" style="width:96px;flex:none" />
-          </div>
-          <div class="row-gap" style="margin-top:10px">
-            <button id="btnLanSyncNow" class="btn primary" style="flex:1">${esc(t('sync.lanSyncNow'))}</button>
-            <button id="btnOpenPairFromSync" class="btn secondary">${esc(t('sync.xwingPair'))}</button>
-          </div>
+          ${hasLocalRecords() || !p?.trustedPeers?.length ? `
+            <button id="btnOpenPairFromSync" class="btn secondary lg">${esc(pairingTitle())}</button>` : ''}
+          <details style="margin-top:12px" ${p?.trustedPeers?.length ? 'open' : ''}>
+            <summary>${esc(t(hasLocalRecords() ? 'sync.lanSyncNow' : 'sync.getRecords'))}</summary>
+            <p style="font-size:12.5px;color:var(--sub)">${esc(t('sync.lanDesc'))}</p>
+            <div class="row-gap">
+              <input id="lanHost" class="input mono" placeholder="192.168.1.10" />
+              <input id="lanPort" class="input mono" placeholder="${esc(t('dev.port'))}" style="width:96px;flex:none" />
+            </div>
+            <button id="btnLanSyncNow" class="btn primary lg" style="margin-top:10px">${esc(t(hasLocalRecords() ? 'sync.tab' : 'sync.getRecords'))}</button>
+          </details>
         </div>
 
         <div class="card">
@@ -972,7 +982,7 @@ function renderIdentitySecurity(det) {
           <span>›</span>
         </div>
         <div class="card-row" style="cursor:pointer" id="secOpenPair">
-          <div><strong>📡 ${esc(t('sync.pairModalTitle'))}</strong></div>
+          <div><strong>📡 ${esc(pairingTitle())}</strong></div>
           <span>›</span>
         </div>
         <div class="card-row" style="cursor:pointer" id="secNewId">
@@ -1547,51 +1557,25 @@ function openItemEditorModal(existing, prefill = {}) {
 }
 
 function openPairingModal() {
+  if (!hasLocalRecords()) {
+    openReceivePairing();
+    return;
+  }
   let fetched = null;
-  showModal('面对面 X-Wing 抗量子配对 (ML-KEM-768 + X25519)', `
-    <div class="chip-bar">
-      <button id="tabPairRecv" class="chip active">本机接收（新设备）</button>
-      <button id="tabPairSend" class="chip">向新设备发送当前身份</button>
+  showModal(t('sync.pairTabSend'), `
+    <p style="font-size:13px;color:var(--sub)">在另一台设备上开启接收，在这里输入它的局域网 IP 和端口。请当面核对 6 组指纹。</p>
+    <div class="row-gap">
+      <input id="psHost" class="input mono" placeholder="192.168.1.20" />
+      <input id="psPort" class="input mono" placeholder="端口" style="width:100px;flex:none" />
     </div>
-    <div id="pairRecvPane">
-      <p style="font-size:13px;color:var(--sub)">开启 3 分钟一次性 X-Wing 接收窗口后，请在 Mac / iPhone / Android 输入本机 IP 与端口，当面核对 6 组指纹。</p>
-      <div id="pairRecvStatus"></div>
-      <button id="btnStartPairRecv" class="btn primary lg" style="margin-top:10px">开启 3 分钟 X-Wing 接收窗口</button>
+    <button id="btnFetchOffer" class="btn secondary lg" style="margin-top:10px">${esc(t('sync.pairFetchOffer'))}</button>
+    <div id="pairSendVerify" class="hidden" style="margin-top:12px">
+      <div class="callout ok"><strong>确认两台设备的 6 组指纹完全一致</strong><div id="psFp" class="mono" style="font-size:17px;font-weight:800;margin-top:6px"></div></div>
+      <button id="btnConfirmPairSend" class="btn primary lg" style="margin-top:10px">${esc(t('sync.pairConfirmSend'))}</button>
     </div>
-    <div id="pairSendPane" class="hidden">
-      <p style="font-size:13px;color:var(--sub)">输入新设备局域网 IP 和端口，核对 6 组指纹完全一致后发送 DPAPI Secret Key 与 KFW1 根密钥信封（绝不传主密码）。</p>
-      <div class="row-gap">
-        <input id="psHost" class="input mono" placeholder="192.168.1.20" value="127.0.0.1" />
-        <input id="psPort" class="input mono" placeholder="端口" style="width:100px;flex:none" />
-      </div>
-      <button id="btnFetchOffer" class="btn secondary lg" style="margin-top:10px">1. 获取新设备公钥与 6 组指纹</button>
-      <div id="pairSendVerify" class="hidden" style="margin-top:12px">
-        <div class="callout ok"><strong>请当面核对 6 组指纹完全一致：</strong><div id="psFp" class="mono" style="font-size:17px;font-weight:800;margin-top:6px"></div></div>
-        <button id="btnConfirmPairSend" class="btn primary lg" style="margin-top:10px">2. 指纹一致 · X-Wing 加密发送</button>
-      </div>
-      <p id="psErr" class="err-text"></p>
-    </div>
+    <p id="psErr" class="err-text"></p>
   `);
 
-  $('tabPairRecv').addEventListener('click', () => {
-    $('tabPairRecv').classList.add('active'); $('tabPairSend').classList.remove('active');
-    $('pairRecvPane').classList.remove('hidden'); $('pairSendPane').classList.add('hidden');
-  });
-  $('tabPairSend').addEventListener('click', () => {
-    $('tabPairSend').classList.add('active'); $('tabPairRecv').classList.remove('active');
-    $('pairSendPane').classList.remove('hidden'); $('pairRecvPane').classList.add('hidden');
-  });
-  $('btnStartPairRecv').addEventListener('click', async () => {
-    try {
-      const r = await api('/api/sync/pairing/start', {});
-      $('pairRecvStatus').innerHTML = `
-        <div class="callout ok" style="margin-top:10px">
-          <strong>监听端口 :${r.port}（3 分钟单次有效）</strong>
-          <div class="mono" style="font-size:18px;font-weight:800;margin-top:6px">${esc(r.fingerprint)}</div>
-        </div>`;
-      showToast(`X-Wing 接收窗口已开启 (:${r.port})`);
-    } catch (e) { showToast(e.message); }
-  });
   $('btnFetchOffer').addEventListener('click', async () => {
     $('psErr').textContent = '';
     try {
@@ -1606,9 +1590,28 @@ function openPairingModal() {
     try {
       const r = await api('/api/sync/pairing/send', { host: $('psHost').value.trim(), port: Number($('psPort').value.trim()), offer: fetched });
       closeModal();
-      showToast(`✓ 已通过 X-Wing 抗量子通道发送给 ${r.peerName}`);
+      showToast(`✓ 已与 ${r.peerName} 配对，请在那台设备上解锁并取回记录`);
       await refreshAll();
     } catch (e) { $('psErr').textContent = e.message; }
+  });
+}
+
+function openReceivePairing() {
+  showModal(t('auth.receivePairing'), `
+    <p style="font-size:13px;color:var(--sub)">开启接收后，在存有记录的设备上输入本机 IP 和端口，再核对两台设备的 6 组指纹。</p>
+    <div id="pairRecvStatus"></div>
+    <button id="btnStartPairRecv" class="btn primary lg" style="margin-top:10px">${esc(t('sync.pairStartRecv'))}</button>
+  `);
+  $('btnStartPairRecv').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/sync/pairing/start', {});
+      $('pairRecvStatus').innerHTML = `
+        <div class="callout ok" style="margin-top:10px">
+          <strong>监听端口 :${r.port}（3 分钟单次有效）</strong>
+          <div class="mono" style="font-size:18px;font-weight:800;margin-top:6px">${esc(r.fingerprint)}</div>
+        </div>`;
+      showToast(`已开启接收 (:${r.port})`);
+    } catch (e) { showToast(e.message); }
   });
 }
 
@@ -2020,10 +2023,10 @@ async function doLock() {
 
 // MARK: - Global Event Wiring & Keyboard Shortcuts (Ctrl+N, Ctrl+L, Ctrl+Shift+S, Ctrl+F)
 $('btnWelcomeCreate').addEventListener('click', openCreateIdentityModal);
-$('btnWelcomePair').addEventListener('click', openPairingModal);
+$('btnWelcomePair').addEventListener('click', openReceivePairing);
 $('btnWelcomeRecover').addEventListener('click', openRecoveryModal);
 $('btnUnlockCreate').addEventListener('click', openCreateIdentityModal);
-$('btnUnlockPair').addEventListener('click', openPairingModal);
+$('btnUnlockPair').addEventListener('click', openReceivePairing);
 $('btnUnlockRecover').addEventListener('click', openRecoveryModal);
 $('btnToggleUnlockPw').addEventListener('click', () => {
   const inp = $('unlockPassword');
@@ -2063,7 +2066,7 @@ $('sideIdentitySwitch').addEventListener('change', async (e) => {
   await refreshAll();
 });
 $('btnSideCreateId').addEventListener('click', openCreateIdentityModal);
-$('btnSidePair').addEventListener('click', openPairingModal);
+$('btnSidePair').addEventListener('click', openReceivePairing);
 $('sideSyncCard').addEventListener('click', async () => {
   nav = (state?.conflicts?.length > 0) ? 'conflicts' : 'syncCenter';
   await refreshAll();

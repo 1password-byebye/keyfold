@@ -162,7 +162,7 @@
     "message": "新主密碼"
   },
   "auth_receivePairing": {
-    "message": "作為新裝置接收 X-Wing 配對"
+    "message": "從其他裝置接收"
   },
   "auth_recoverOffline": {
     "message": "使用 14 組應急卡離線還原"
@@ -1010,6 +1010,9 @@
   "sync_conflictsTitle": {
     "message": "並行分支衝突合併工作台"
   },
+  "sync_getRecords": {
+    "message": "取回記錄"
+  },
   "sync_hubBind": {
     "message": "綁定群暉 / 自建中心"
   },
@@ -1044,22 +1047,22 @@
     "message": "區域網路裝置直連 (KFS1 TCP)"
   },
   "sync_pairConfirmSend": {
-    "message": "2. 指紋一致 · X-Wing 加密發送"
+    "message": "指紋一致，允許同步"
   },
   "sync_pairFetchOffer": {
-    "message": "1. 取得新裝置公鑰與 6 組指紋"
+    "message": "連接並核對指紋"
   },
   "sync_pairModalTitle": {
-    "message": "面對面 X-Wing 抗量子配對 (ML-KEM-768 + X25519)"
+    "message": "連接另一台裝置"
   },
   "sync_pairStartRecv": {
-    "message": "開啟 3 分鐘 X-Wing 接收視窗"
+    "message": "開啟接收（3 分鐘內有效）"
   },
   "sync_pairTabRecv": {
-    "message": "本機接收（新裝置）"
+    "message": "從其他裝置接收"
   },
   "sync_pairTabSend": {
-    "message": "向新裝置發送目前身分"
+    "message": "同步至其他裝置"
   },
   "sync_state_conflict": {
     "message": "存在並行分支衝突"
@@ -1085,11 +1088,14 @@
   "sync_subtitle": {
     "message": "區域網路直連（Windows ↔ Mac/iPhone/Android）與群暉自建中心交換完全相同的不可變 .kfobj 密文物件（共用 Rust KFS1 協定）。"
   },
+  "sync_tab": {
+    "message": "同步"
+  },
   "sync_title": {
     "message": "雙通道端對端加密同步中心"
   },
   "sync_xwingPair": {
-    "message": "X-Wing 配對"
+    "message": "裝置配對"
   },
   "win_chromeInstalled": {
     "message": "✓ 已註冊"

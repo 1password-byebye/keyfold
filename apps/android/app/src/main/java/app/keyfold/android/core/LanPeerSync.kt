@@ -739,7 +739,7 @@ internal class LanPeerTransport(
         val id = resp.tag
         if (resp.op != "PAIR_OK" || id == null || !LanIdentity.validID(id) ||
             !LanIdentity.verify(resp.proof, linkSecret, "paired/" + offer.sessionNonceBase64 + "/" + id)) {
-            throw LanPeerException("配对确认失败，请在新设备重新开启接收")
+            throw LanPeerException("配对确认失败，请在另一台设备上重新开启接收")
         }
         return id
     }

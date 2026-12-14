@@ -10,7 +10,7 @@ public enum KeyfoldTab: Int, CaseIterable {
     var title: String {
         switch self {
         case .vault: return kfTr("app.allItems")
-        case .sync: return kfTr("sync.lanTitle").components(separatedBy: " ").first ?? kfTr("win.navSync")
+        case .sync: return kfTr("sync.tab")
         case .autofill: return kfTr("chrome.tabSite")
         case .security: return kfTr("win.navSecurity")
         }
@@ -69,9 +69,7 @@ public struct KeyfoldRootView: View {
             .interactiveDismissDisabled()
         }
         .sheet(isPresented: $showImportPairing) {
-            NavigationStack {
-                FaceToFacePairingView(vault: vault)
-            }
+            ReceiveIdentityView(vault: vault)
         }
         .sheet(isPresented: $showImportRecovery) {
             RecoveryView(vault: vault)
@@ -89,6 +87,13 @@ public struct KeyfoldRootView: View {
             .presentationDragIndicator(.visible)
         }
         .environment(\.locale, i18n.effectiveFoundationLocale)
+        .task(id: vault.hasLANPeers) { await vault.prepareForLANSync() }
+        .onChange(of: vault.lastPairedNotice) { _, notice in
+            if notice != nil {
+                showWelcomeOverride = false
+                selectedTab = .sync
+            }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .inactive:
@@ -96,6 +101,10 @@ public struct KeyfoldRootView: View {
                     vault.isPrivacyShieldActive = true
                 }
             case .background:
+                if showImportPairing {
+                    vault.cancelReceivingPairing()
+                    showImportPairing = false
+                }
                 if vault.isUnlocked {
                     vault.lockCurrentSession()
                     vault.isPrivacyShieldActive = true
@@ -110,13 +119,17 @@ public struct KeyfoldRootView: View {
         }
     }
 
+    private func receiveIdentity() {
+        showImportPairing = true
+    }
+
     @ViewBuilder
     private var contentView: some View {
         if vault.profiles.isEmpty || showWelcomeOverride {
             WelcomeView(
                 vault: vault,
                 onCreateNew: { showCreateWizard = true },
-                onStartPairing: { showImportPairing = true },
+                onStartPairing: receiveIdentity,
                 onStartRecovery: { showImportRecovery = true },
                 onGoUnlock: { showWelcomeOverride = false }
             )
@@ -138,7 +151,8 @@ public struct KeyfoldRootView: View {
                     case .sync:
                         SyncHubView(
                             vault: vault,
-                            onAddNewIdentity: { showWelcomeOverride = true }
+                            onAddNewIdentity: { showWelcomeOverride = true },
+                            onReceiveIdentity: receiveIdentity
                         )
                     case .autofill:
                         AutofillPreviewView(

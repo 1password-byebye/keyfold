@@ -63,6 +63,7 @@ public final class VaultController: ObservableObject {
     @Published public var isPrivacyShieldActive: Bool = false
     @Published public private(set) var isSyncing: Bool = false
     @Published public private(set) var lanListeningPort: UInt16?
+    @Published public private(set) var lanServerError: String?
     @Published public private(set) var activePairingOffer: PairingOfferDTO?
     @Published public private(set) var activePairingFingerprint: String?
     @Published public private(set) var lastPairedNotice: String?
@@ -78,6 +79,7 @@ public final class VaultController: ObservableObject {
     private let syncSystemAutoFill: Bool
     private let deviceSigner: DeviceP256Signer?
     private var lanServer: LANPeerSyncServer?
+    private var startingServer: Task<UInt16, Error>?
     private var advertiseLAN = false
     private var pairExpiry: Task<Void, Never>?
     @Published public private(set) var pairingCode: String?
@@ -95,6 +97,7 @@ public final class VaultController: ObservableObject {
     }
 
     public var lanDeviceLabel: String? { lanIdentity.map { String($0.tag.suffix(6)) } }
+    public var hasLANPeers: Bool { lanIdentity?.contacts.isEmpty == false }
 
     public func lanLabel(for peer: TrustedPeer) -> String? {
         guard let tag = lanIdentity?.contacts.first(where: { $0.value.deviceID == peer.deviceIDHex })?.key else { return nil }
@@ -744,14 +747,19 @@ public final class VaultController: ObservableObject {
 
     // MARK: - Stage 3: Real SyncEngine, LAN Direct P2P, X-Wing Pairing & Synology Syncd
 
+    /// Only an unlocked identity with a direct pairing advertises a daily sync service.
+    public func prepareForLANSync() async {
+        guard hasLANPeers else { return }
+        do { try await startLANServer() }
+        catch { lanServerError = error.localizedDescription }
+    }
+
     /// Starts the local-network Bonjour + TCP peer server (`_keyfold._tcp`) so nearby Mac/iPhone
     /// devices can pair via X-Wing HPKE and exchange authenticated `.kfobj` ciphertext directly.
     @discardableResult
     public func startLANServer(port: UInt16? = nil, advertiseBonjour: Bool = true) async throws -> UInt16 {
-        if let existing = lanServer, existing.boundPort > 0 {
-            lanListeningPort = existing.boundPort
-            return existing.boundPort
-        }
+        if let port = lanListeningPort { return port }
+        if let startingServer { return try await startingServer.value }
 
         let deviceName = currentDeviceDisplayName()
         let vaultStorage = try self.storage
@@ -784,7 +792,18 @@ public final class VaultController: ObservableObject {
                     return false
                 }
             },
-            currentHeads: { [weak self] spaceID in self?.cachedHeadsBySpace[spaceID] ?? [] },
+            exchangeCheckpoint: { [weak self] spaceID, peerID, remote in
+                guard let self else { return [] }
+                let local = self.cachedHeadsBySpace[spaceID] ?? []
+                // The peer can initiate the transfer. Publish success on both devices only
+                // after the authenticated checkpoint matches the current unlocked vault.
+                if var profile = self.activeProfile, profile.spaceIDString == spaceID,
+                   profile.missingParentHex == nil, Set(local) == Set(remote) {
+                    Self.recordPeerVerification(&profile, deviceID: peerID)
+                    self.updateProfile(profile)
+                }
+                return local
+            },
             activePairingSession: { [weak self] in self?.currentPairingSession },
             onPairingRejected: { [weak self] session in
                 if self?.currentPairingSession === session { self?.cancelReceivingPairing() }
@@ -799,19 +818,44 @@ public final class VaultController: ObservableObject {
             }
         )
         self.advertiseLAN = advertiseBonjour
-        let advertiseName = advertiseBonjour ? lanServiceName : nil
-        let server = try LANPeerSyncServer(advertiseName: advertiseName, port: port, delegate: delegate)
-        let bound = try await server.start()
+        lanServerError = nil
+        let server = try LANPeerSyncServer(advertiseName: nil, port: port, delegate: delegate)
         self.lanServer = server
-        self.lanListeningPort = bound
-        return bound
+        let task = Task { [self, server] in
+            defer { if lanServer === server { startingServer = nil } }
+            do {
+                let bound = try await server.start { [weak self, weak server] error in
+                    guard let self, let server, self.lanServer === server else { return }
+                    self.stopLANServer()
+                    self.lanServerError = error.localizedDescription
+                }
+                guard lanServer === server else { throw CancellationError() }
+                lanListeningPort = bound
+                refreshAdvertisement()
+                return bound
+            } catch {
+                if lanServer === server { stopLANServer() }
+                throw error
+            }
+        }
+        startingServer = task
+        return try await task.value
     }
 
     public func stopLANServer() {
         cancelReceivingPairing()
         lanServer?.stop()
+        startingServer = nil
         lanServer = nil
         lanListeningPort = nil
+    }
+
+    private static func recordPeerVerification(_ profile: inout IdentityProfile, deviceID: String?) {
+        profile.pendingPeerCount = 0
+        profile.lastPeerVerifiedAt = Date()
+        if let deviceID, let i = profile.trustedPeers.firstIndex(where: { $0.deviceIDHex == deviceID }) {
+            profile.trustedPeers[i].lastVerifiedAt = profile.lastPeerVerifiedAt
+        }
     }
 
     /// Runs the real 5-step `SyncEngine` over ANY `CiphertextTransport` (`LANPeerTransport` or `SynologyHubClient`).
@@ -858,12 +902,7 @@ public final class VaultController: ObservableObject {
             if channel == .peerDirect && !summary.checkpointVerified {
                 updated.lastPeerVerifiedAt = nil
             } else if channel == .peerDirect {
-                updated.pendingPeerCount = 0
-                updated.lastPeerVerifiedAt = Date()
-                if let id = (transport as? LANPeerTransport)?.peerID,
-                   let i = updated.trustedPeers.firstIndex(where: { $0.deviceIDHex == id }) {
-                    updated.trustedPeers[i].lastVerifiedAt = updated.lastPeerVerifiedAt
-                }
+                Self.recordPeerVerification(&updated, deviceID: (transport as? LANPeerTransport)?.peerID)
             } else {
                 updated.pendingHubCount = 0
                 if var hub = updated.synologyHub {
@@ -916,12 +955,13 @@ public final class VaultController: ObservableObject {
 
     /// Receiver side: opens a single-use 3-minute X-Wing HPKE pairing window over LAN.
     public func startReceivingPairing(port: UInt16? = nil, advertiseBonjour: Bool = true) async throws -> (port: UInt16, offer: PairingOfferDTO, fingerprint: String) {
-        let boundPort = try await startLANServer(port: port, advertiseBonjour: advertiseBonjour)
-        let session = try EphemeralPairingSession(receiverDeviceName: currentDeviceDisplayName())
         lastPairedNotice = nil
-        replaceCurrentPairingSession(session)
-
+        lastErrorMessage = nil
+        let boundPort = try await startLANServer(port: port, advertiseBonjour: advertiseBonjour)
+        try Task.checkCancellation()
+        let session = try EphemeralPairingSession(receiverDeviceName: currentDeviceDisplayName())
         let fp = try Self.computePairingOfferFingerprint(offer: session.offer)
+        replaceCurrentPairingSession(session)
         activePairingOffer = session.offer
         activePairingFingerprint = fp
         pairExpiry?.cancel()
@@ -960,6 +1000,9 @@ public final class VaultController: ObservableObject {
             throw LANPeerError.connectionFailed("请先选择或输入对端设备地址")
         }
         let offer = try await transport.fetchPairingOffer()
+        if case let .service(name, _, _, _) = endpoint, name != offer.serviceName {
+            throw LANPeerError.pairingNotActive
+        }
         guard offer.protocolVersion == 2 else { throw LANPeerError.fingerprintMismatch }
         let fp = try Self.computePairingOfferFingerprint(offer: offer)
         return (offer, fp)
@@ -1072,6 +1115,7 @@ public final class VaultController: ObservableObject {
         try persistPairing(profile)
         lockCurrentSession()
         selectedProfileID = profile.id
+        refreshBiometricQuickUnlockFlag()
         lastPairedNotice = "已接收身份「\(profile.displayName)」，请输入主密码解锁"
         return localID
     }

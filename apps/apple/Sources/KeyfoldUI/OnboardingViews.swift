@@ -10,8 +10,6 @@ public struct WelcomeView: View {
     let onStartRecovery: () -> Void
     let onGoUnlock: () -> Void
 
-    @State private var showImportOptions: Bool = false
-
     public init(
         vault: VaultController,
         onCreateNew: @escaping () -> Void,
@@ -67,11 +65,15 @@ public struct WelcomeView: View {
                 Spacer(minLength: 30)
 
                 VStack(spacing: 12) {
-                    IndigoPrimaryButton(kfTr("auth.createFirst"), action: onCreateNew)
+                    IndigoPrimaryButton(kfTr(vault.profiles.isEmpty ? "auth.createFirst" : "auth.createNew"), action: onCreateNew)
 
-                    IndigoSecondaryButton(kfTr("auth.receivePairing")) {
-                        showImportOptions = true
-                    }
+                    IndigoSecondaryButton(kfTr("auth.receivePairing"), action: onStartPairing)
+
+                    Button(kfTr("auth.recoverOffline"), action: onStartRecovery)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Indigo21.brand)
+                        .buttonStyle(.plain)
+                        .frame(minHeight: 40)
 
                     if !vault.profiles.isEmpty {
                         Button(action: onGoUnlock) {
@@ -93,103 +95,6 @@ public struct WelcomeView: View {
             }
             .padding(.horizontal, 30)
         }
-        .sheet(isPresented: $showImportOptions) {
-            ImportOptionsSheet(
-                onPair: {
-                    showImportOptions = false
-                    onStartPairing()
-                },
-                onRecover: {
-                    showImportOptions = false
-                    onStartRecovery()
-                }
-            )
-            .presentationDetents([.height(270)])
-            .presentationDragIndicator(.visible)
-        }
-    }
-}
-
-private struct ImportOptionsSheet: View {
-    let onPair: () -> Void
-    let onRecover: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("导入已有身份")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 34, height: 34)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            GroupedCard {
-                Button(action: onPair) {
-                    HStack(spacing: 12) {
-                        tileIcon("qrcode.viewfinder")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("面对面配对")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                            Text("使用已解锁的旧设备扫码")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(Indigo21.sub)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Indigo21.hint)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
-                }
-                .buttonStyle(.plain)
-
-                InsetDivider(leading: 62)
-
-                Button(action: onRecover) {
-                    HStack(spacing: 12) {
-                        tileIcon("creditcard")
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("从应急卡恢复")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                            Text("准备加密备份和对应的主密码")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(Indigo21.sub)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Indigo21.hint)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
-                }
-                .buttonStyle(.plain)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
-        .background(Indigo21.bg.ignoresSafeArea())
-    }
-
-    private func tileIcon(_ sym: String) -> some View {
-        Image(systemName: sym)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(Indigo21.brand)
-            .frame(width: 34, height: 34)
-            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 }
 
@@ -382,7 +287,7 @@ public struct CreateIdentityWizardView: View {
                 Text("设置主密码")
                     .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(Indigo21.ink)
-                Text("在新设备上恢复保险库时，需要主密码和应急卡中的密钥。")
+                Text("离线恢复保险库时，需要主密码和应急卡中的密钥。")
                     .font(.system(size: 16))
                     .foregroundStyle(Indigo21.sub)
             }

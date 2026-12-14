@@ -53,7 +53,7 @@
     <string name="kf_auth_masterPassword">Master Password</string>
     <string name="kf_auth_masterPasswordPlaceholder">Enter Master Password…</string>
     <string name="kf_auth_newPassword">New Master Password</string>
-    <string name="kf_auth_receivePairing">Receive X-Wing Pairing as New Device</string>
+    <string name="kf_auth_receivePairing">Receive from Another Device</string>
     <string name="kf_auth_recoverOffline">Recover Offline with 14-Group Emergency Kit</string>
     <string name="kf_auth_switchIdentity">Switch Local Identity</string>
     <string name="kf_auth_unlockBtn">Unlock Vault Offline</string>
@@ -336,6 +336,7 @@
     <string name="kf_sync_conflictsDemo">Simulate 2-Branch Conflict</string>
     <string name="kf_sync_conflictsSub">The Rust history state machine refuses silent timestamp overwrites. Pick a branch to write an immutable 2-parent merge record.</string>
     <string name="kf_sync_conflictsTitle">Concurrent Conflict Merge Workbench</string>
+    <string name="kf_sync_getRecords">Get Records</string>
     <string name="kf_sync_hubBind">Bind Synology / Self-Hosted Hub</string>
     <string name="kf_sync_hubBound">Bound</string>
     <string name="kf_sync_hubSyncNow">Sync Hub Now</string>
@@ -347,12 +348,12 @@
     <string name="kf_sync_lanListening">Listening :{port}</string>
     <string name="kf_sync_lanSyncNow">Direct Sync &amp; Verify</string>
     <string name="kf_sync_lanTitle">LAN Direct Peer Sync (KFS1 TCP)</string>
-    <string name="kf_sync_pairConfirmSend">2. Fingerprint Matches · Seal &amp; Send via X-Wing</string>
-    <string name="kf_sync_pairFetchOffer">1. Fetch Device Public Key &amp; 6-Group Fingerprint</string>
-    <string name="kf_sync_pairModalTitle">Face-to-Face X-Wing Quantum-Resistant Pairing (ML-KEM-768 + X25519)</string>
-    <string name="kf_sync_pairStartRecv">Open 3-Minute X-Wing Receive Window</string>
-    <string name="kf_sync_pairTabRecv">Receive Here (New Device)</string>
-    <string name="kf_sync_pairTabSend">Send Identity to New Device</string>
+    <string name="kf_sync_pairConfirmSend">Fingerprint Matches, Allow Sync</string>
+    <string name="kf_sync_pairFetchOffer">Connect and Check Fingerprint</string>
+    <string name="kf_sync_pairModalTitle">Connect Another Device</string>
+    <string name="kf_sync_pairStartRecv">Receive for 3 Minutes</string>
+    <string name="kf_sync_pairTabRecv">Receive from Another Device</string>
+    <string name="kf_sync_pairTabSend">Sync to Another Device</string>
     <string name="kf_sync_state_conflict">Concurrent Branch Conflict</string>
     <string name="kf_sync_state_gap">History Gap Detected · Paused</string>
     <string name="kf_sync_state_hubOffline">Hub Offline · Local Data Safe</string>
@@ -361,8 +362,9 @@
     <string name="kf_sync_state_p2pVerified">Peer Verified</string>
     <string name="kf_sync_state_pending">{count} Pending Sync</string>
     <string name="kf_sync_subtitle">LAN direct peer sync (Windows ↔ Mac/iPhone/Android) and Synology Hub exchange identical immutable .kfobj ciphertexts over Rust KFS1.</string>
+    <string name="kf_sync_tab">Sync</string>
     <string name="kf_sync_title">Dual-Channel E2E Sync Center</string>
-    <string name="kf_sync_xwingPair">X-Wing Pairing</string>
+    <string name="kf_sync_xwingPair">Pair Devices</string>
     <string name="kf_win_chromeInstalled">✓ Registered</string>
     <string name="kf_win_chromeNotInstalled">Not Registered</string>
     <string name="kf_win_chromePipeConnected">✓ {count} encrypted bridge session(s) active · SAS {sas}</string>

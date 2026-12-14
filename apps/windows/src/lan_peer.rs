@@ -362,7 +362,7 @@ impl LanPeerTransport {
         if resp.ok != Some(true) {
             return Err(resp.error.unwrap_or_else(|| "对端拒绝了配对载荷".to_string()));
         }
-        Ok(resp.device_name.unwrap_or_else(|| "新设备".to_string()))
+        Ok(resp.device_name.unwrap_or_else(|| "另一台设备".to_string()))
     }
 }
 

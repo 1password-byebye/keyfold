@@ -43,6 +43,16 @@ public final class BonjourPeerLocator: ObservableObject {
 
     @Published public private(set) var discoveredPeers: [DiscoveredBonjourPeer] = []
     @Published public private(set) var isBrowsing: Bool = false
+    @Published public private(set) var discoveryError: String?
+
+    /// A pairing advertisement is a temporary destination, never a trusted sync peer.
+    public var pairingReceivers: [DiscoveredBonjourPeer] {
+        discoveredPeers.filter { peer in
+            let name = peer.displayName
+            return peer.endpoint != nil && name.hasPrefix("kf-pair-") && name.utf8.count == 16
+                && name.utf8.suffix(8).allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }.sorted { $0.displayName < $1.displayName }
+    }
 
     private var browser: NWBrowser?
 
@@ -75,17 +85,21 @@ public final class BonjourPeerLocator: ObservableObject {
         browser.stateUpdateHandler = { [weak self, weak browser] state in
             Task { @MainActor [weak self, weak browser] in
                 guard let browser, self?.browser === browser else { return }
-                if case .ready = state {
+                switch state {
+                case .ready:
+                    self?.discoveryError = nil
                     self?.isBrowsing = true
-                } else if case .failed = state {
+                case .waiting(let error), .failed(let error):
                     self?.discoveredPeers = []
                     self?.isBrowsing = false
+                    self?.discoveryError = error.localizedDescription
+                default:
+                    break
                 }
             }
         }
         browser.start(queue: .global(qos: .userInitiated))
         self.browser = browser
-        self.isBrowsing = true
     }
 
     public func stopBrowsing() {
@@ -93,6 +107,7 @@ public final class BonjourPeerLocator: ObservableObject {
         browser?.cancel()
         browser = nil
         isBrowsing = false
+        discoveryError = nil
     }
 }
 
@@ -319,7 +334,7 @@ public final class LANPeerSyncServer: @unchecked Sendable {
         public let listObjects: @Sendable (_ spaceID: String, _ after: String?) -> (ids: [String], next: String?)
         public let fetchObject: @Sendable (_ spaceID: String, _ objectID: String) -> Data?
         public let receiveObject: @MainActor @Sendable (_ spaceID: String, _ objectID: String, _ bytes: Data) -> Bool
-        public let currentHeads: @MainActor @Sendable (_ spaceID: String) -> [String]
+        let exchangeCheckpoint: @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ heads: [String]) -> [String]
         public let activePairingSession: @MainActor @Sendable () -> EphemeralPairingSession?
         let onPairingRejected: @MainActor @Sendable (EphemeralPairingSession) -> Void
         public let onPairingReceived: @MainActor @Sendable (_ payload: PairingSecretPayload, _ session: EphemeralPairingSession) -> String?
@@ -330,7 +345,7 @@ public final class LANPeerSyncServer: @unchecked Sendable {
             listObjects: @escaping @Sendable (_ spaceID: String, _ after: String?) -> (ids: [String], next: String?),
             fetchObject: @escaping @Sendable (_ spaceID: String, _ objectID: String) -> Data?,
             receiveObject: @escaping @MainActor @Sendable (_ spaceID: String, _ objectID: String, _ bytes: Data) -> Bool,
-            currentHeads: @escaping @MainActor @Sendable (_ spaceID: String) -> [String],
+            exchangeCheckpoint: @escaping @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ heads: [String]) -> [String],
             activePairingSession: @escaping @MainActor @Sendable () -> EphemeralPairingSession?,
             onPairingRejected: @escaping @MainActor @Sendable (EphemeralPairingSession) -> Void,
             onPairingReceived: @escaping @MainActor @Sendable (_ payload: PairingSecretPayload, _ session: EphemeralPairingSession) -> String?
@@ -340,7 +355,7 @@ public final class LANPeerSyncServer: @unchecked Sendable {
             self.listObjects = listObjects
             self.fetchObject = fetchObject
             self.receiveObject = receiveObject
-            self.currentHeads = currentHeads
+            self.exchangeCheckpoint = exchangeCheckpoint
             self.activePairingSession = activePairingSession
             self.onPairingRejected = onPairingRejected
             self.onPairingReceived = onPairingReceived
@@ -367,7 +382,7 @@ public final class LANPeerSyncServer: @unchecked Sendable {
         self.delegate = delegate
     }
 
-    public func start() async throws -> UInt16 {
+    public func start(onFailure: @escaping @MainActor @Sendable (LANPeerError) -> Void = { _ in }) async throws -> UInt16 {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<UInt16, Error>) in
             let resumed = LockedFlag()
             listener.stateUpdateHandler = { [weak self] state in
@@ -378,9 +393,12 @@ public final class LANPeerSyncServer: @unchecked Sendable {
                     if resumed.trySet() {
                         cont.resume(returning: p)
                     }
-                case .failed(let err):
+                case .waiting(let err), .failed(let err):
+                    let failure = LANPeerError.connectionFailed(err.localizedDescription)
                     if resumed.trySet() {
-                        cont.resume(throwing: LANPeerError.connectionFailed(err.localizedDescription))
+                        cont.resume(throwing: failure)
+                    } else {
+                        Task { @MainActor in onFailure(failure) }
                     }
                 case .cancelled:
                     if resumed.trySet() {
@@ -440,6 +458,11 @@ public final class LANPeerSyncServer: @unchecked Sendable {
               req.objectID.map({ Data(hex64: $0) != nil }) ?? true else {
             throw LANPeerError.fingerprintMismatch
         }
+        if req.op == "CHECKPOINT" {
+            guard let heads = req.heads else { throw LANPeerError.malformedFrame }
+            let local = delegate.exchangeCheckpoint(live.space, link.deviceID, heads)
+            return (FrameEnvelope(op: "CHECKPOINT_OK", ok: true, deviceName: delegate.deviceName(), heads: local), Data())
+        }
         return process(req: req, payload: payload, delegate: delegate)
     }
 
@@ -477,13 +500,6 @@ public final class LANPeerSyncServer: @unchecked Sendable {
             return accepted
                 ? (FrameEnvelope(op: "PUT_OK", ok: true), Data())
                 : (FrameEnvelope(op: "ERR", ok: false, error: "rejected"), Data())
-
-        case "CHECKPOINT":
-            guard let spaceID = req.spaceID else {
-                return (FrameEnvelope(op: "ERR", ok: false, error: "missing_space"), Data())
-            }
-            let heads = delegate.currentHeads(spaceID)
-            return (FrameEnvelope(op: "CHECKPOINT_OK", ok: true, deviceName: delegate.deviceName(), heads: heads), Data())
 
         case "PAIR_INFO":
             guard let session = delegate.activePairingSession() else {

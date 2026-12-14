@@ -53,7 +53,7 @@
     <string name="kf_auth_masterPassword">主密碼</string>
     <string name="kf_auth_masterPasswordPlaceholder">輸入主密碼…</string>
     <string name="kf_auth_newPassword">新主密碼</string>
-    <string name="kf_auth_receivePairing">作為新裝置接收 X-Wing 配對</string>
+    <string name="kf_auth_receivePairing">從其他裝置接收</string>
     <string name="kf_auth_recoverOffline">使用 14 組應急卡離線還原</string>
     <string name="kf_auth_switchIdentity">切換本機身分</string>
     <string name="kf_auth_unlockBtn">離線解鎖保險庫</string>
@@ -336,6 +336,7 @@
     <string name="kf_sync_conflictsDemo">模擬雙分支衝突</string>
     <string name="kf_sync_conflictsSub">Rust 歷史狀態機拒絕按時間戳靜默覆寫；選擇保留版本後寫入帶雙父版本的不可變合併密文。</string>
     <string name="kf_sync_conflictsTitle">並行分支衝突合併工作台</string>
+    <string name="kf_sync_getRecords">取回記錄</string>
     <string name="kf_sync_hubBind">綁定群暉 / 自建中心</string>
     <string name="kf_sync_hubBound">已綁定</string>
     <string name="kf_sync_hubSyncNow">立即非同步同步</string>
@@ -347,12 +348,12 @@
     <string name="kf_sync_lanListening">監聽 :{port}</string>
     <string name="kf_sync_lanSyncNow">直連同步並核驗</string>
     <string name="kf_sync_lanTitle">區域網路裝置直連 (KFS1 TCP)</string>
-    <string name="kf_sync_pairConfirmSend">2. 指紋一致 · X-Wing 加密發送</string>
-    <string name="kf_sync_pairFetchOffer">1. 取得新裝置公鑰與 6 組指紋</string>
-    <string name="kf_sync_pairModalTitle">面對面 X-Wing 抗量子配對 (ML-KEM-768 + X25519)</string>
-    <string name="kf_sync_pairStartRecv">開啟 3 分鐘 X-Wing 接收視窗</string>
-    <string name="kf_sync_pairTabRecv">本機接收（新裝置）</string>
-    <string name="kf_sync_pairTabSend">向新裝置發送目前身分</string>
+    <string name="kf_sync_pairConfirmSend">指紋一致，允許同步</string>
+    <string name="kf_sync_pairFetchOffer">連接並核對指紋</string>
+    <string name="kf_sync_pairModalTitle">連接另一台裝置</string>
+    <string name="kf_sync_pairStartRecv">開啟接收（3 分鐘內有效）</string>
+    <string name="kf_sync_pairTabRecv">從其他裝置接收</string>
+    <string name="kf_sync_pairTabSend">同步至其他裝置</string>
     <string name="kf_sync_state_conflict">存在並行分支衝突</string>
     <string name="kf_sync_state_gap">偵測到歷史缺口 · 已暫停同步</string>
     <string name="kf_sync_state_hubOffline">中心離線 · 本機資料安全</string>
@@ -361,8 +362,9 @@
     <string name="kf_sync_state_p2pVerified">已直連核驗</string>
     <string name="kf_sync_state_pending">有 {count} 項待同步</string>
     <string name="kf_sync_subtitle">區域網路直連（Windows ↔ Mac/iPhone/Android）與群暉自建中心交換完全相同的不可變 .kfobj 密文物件（共用 Rust KFS1 協定）。</string>
+    <string name="kf_sync_tab">同步</string>
     <string name="kf_sync_title">雙通道端對端加密同步中心</string>
-    <string name="kf_sync_xwingPair">X-Wing 配對</string>
+    <string name="kf_sync_xwingPair">裝置配對</string>
     <string name="kf_win_chromeInstalled">✓ 已註冊</string>
     <string name="kf_win_chromeNotInstalled">未註冊</string>
     <string name="kf_win_chromePipeConnected">✓ 已建立 {count} 條加密橋接工作階段 · SAS {sas}</string>

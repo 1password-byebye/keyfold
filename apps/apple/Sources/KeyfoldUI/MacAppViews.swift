@@ -25,7 +25,6 @@ public enum MacSidebarItem: Hashable, Sendable {
 public struct KeyfoldMacRootView: View {
     @ObservedObject var vault: VaultController
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
-    @StateObject private var bonjour = BonjourPeerLocator()
 
     @State private var sidebarSelection: MacSidebarItem? = .allPlatforms
     @State private var selectedDomain: String?
@@ -34,7 +33,8 @@ public struct KeyfoldMacRootView: View {
     @State private var sortOrder: VaultSortOrder = .recent
 
     @State private var showCreateWizard: Bool = false
-    @State private var showPairingSheet: Bool = false
+    @State private var showReceiveIdentity = false
+    @State private var showAuthorizeDevice = false
     @State private var showRecoverySheet: Bool = false
     @State private var showAddLoginSheet: Bool = false
     @State private var addToPlatformTarget: (title: String, domain: String)?
@@ -80,11 +80,11 @@ public struct KeyfoldMacRootView: View {
             )
             .frame(minWidth: 520, minHeight: 620)
         }
-        .sheet(isPresented: $showPairingSheet) {
-            NavigationStack {
-                FaceToFacePairingView(vault: vault)
-            }
-            .frame(minWidth: 500, minHeight: 620)
+        .sheet(isPresented: $showReceiveIdentity) {
+            ReceiveIdentityView(vault: vault)
+        }
+        .sheet(isPresented: $showAuthorizeDevice) {
+            AuthorizeDeviceView(vault: vault)
         }
         .sheet(isPresented: $showRecoverySheet) {
             RecoveryView(vault: vault)
@@ -137,13 +137,17 @@ public struct KeyfoldMacRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacOpenMigration)) { _ in
             if vault.isUnlocked { sidebarSelection = .migration }
         }
-        .onAppear {
-            bonjour.startBrowsing()
-            Task { _ = try? await vault.startLANServer() }
+        .task(id: vault.hasLANPeers) { await vault.prepareForLANSync() }
+        .onChange(of: vault.lastPairedNotice) { _, notice in
+            if notice != nil {
+                unlockPassword = ""
+                sidebarSelection = .syncCenter
+            }
         }
-        .onDisappear {
-            bonjour.stopBrowsing()
-        }
+    }
+
+    private func receiveIdentity() {
+        showReceiveIdentity = true
     }
 
     // MARK: - 1. Desktop Welcome & Unlock Screens
@@ -183,9 +187,7 @@ public struct KeyfoldMacRootView: View {
                     IndigoPrimaryButton(kfTr("auth.createFirst")) {
                         showCreateWizard = true
                     }
-                    IndigoSecondaryButton(kfTr("auth.receivePairing")) {
-                        showPairingSheet = true
-                    }
+                    IndigoSecondaryButton(kfTr("auth.receivePairing"), action: receiveIdentity)
                     Button(kfTr("auth.recoverOffline")) {
                         showRecoverySheet = true
                     }
@@ -241,7 +243,7 @@ public struct KeyfoldMacRootView: View {
                         }
                         Divider()
                         Button("创建新身份…") { showCreateWizard = true }
-                        Button("通过 X-Wing 配对接收新身份…") { showPairingSheet = true }
+                        Button(kfTr("auth.receivePairing"), action: receiveIdentity)
                     } label: {
                         HStack(spacing: 8) {
                             IdentityAvatarView(glyph: active.glyph, size: 26)
@@ -327,7 +329,7 @@ public struct KeyfoldMacRootView: View {
                             Button("创建其他身份") { showCreateWizard = true }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Indigo21.brand)
-                            Button("X-Wing 配对接收") { showPairingSheet = true }
+                            Button(kfTr("auth.receivePairing"), action: receiveIdentity)
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Indigo21.brand)
                             Button("应急卡恢复") { showRecoverySheet = true }
@@ -408,7 +410,7 @@ public struct KeyfoldMacRootView: View {
                 } label: {
                     Label("同步中心", systemImage: "arrow.triangle.2.circlepath")
                 }
-                .help("打开双通道同步中心 (⌘⇧S)")
+                .help("打开同步中心 (⌘⇧S)")
 
                 Button {
                     vault.lockCurrentSession()
@@ -439,7 +441,10 @@ public struct KeyfoldMacRootView: View {
                     }
                     Divider()
                     Button("创建新身份…") { showCreateWizard = true }
-                    Button("配对新设备（X-Wing）…") { showPairingSheet = true }
+                    Button(kfTr("auth.receivePairing"), action: receiveIdentity)
+                    if vault.hasLocalRecords {
+                        Button(kfTr("sync.pairTabSend")) { showAuthorizeDevice = true }
+                    }
                     Divider()
                     Button("立即锁定保险库") { vault.lockCurrentSession() }
                 } label: {
@@ -500,7 +505,7 @@ public struct KeyfoldMacRootView: View {
                 }
 
                 Section("同步与安全") {
-                    Label(kfTr("win.navSyncCenter"), systemImage: "arrow.triangle.2.circlepath")
+                    Label(kfTr("sync.tab"), systemImage: "arrow.triangle.2.circlepath")
                         .tag(MacSidebarItem.syncCenter)
                     Label(kfTr("migrate.navTitle"), systemImage: "square.and.arrow.down.on.square")
                         .tag(MacSidebarItem.migration)
@@ -515,14 +520,6 @@ public struct KeyfoldMacRootView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     InlineSyncStatusLink(state: profile.honestSyncState) {
                         sidebarSelection = profile.hasConflict ? .conflicts : .syncCenter
-                    }
-                    if let port = vault.lanListeningPort {
-                        HStack(spacing: 5) {
-                            Circle().fill(Indigo21.ok).frame(width: 7, height: 7)
-                            Text("LAN 监听中 :\(port)")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(Indigo21.sub)
-                        }
                     }
                 }
                 .padding(12)
@@ -761,10 +758,10 @@ public struct KeyfoldMacRootView: View {
                         .padding(14)
                         InsetDivider()
                         HStack {
-                            Text("本机 LAN 端口").font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
+                            Text("已配对设备").font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
                             Spacer()
-                            Text(vault.lanListeningPort.map { "\($0)" } ?? "未启动")
-                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                            Text("\(profile.trustedPeers.count) 台")
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundStyle(Indigo21.brand)
                         }
                         .padding(.horizontal, 14).frame(height: 44)
@@ -777,8 +774,8 @@ public struct KeyfoldMacRootView: View {
                         .padding(.horizontal, 14).frame(height: 44)
                     }
 
-                    IndigoSecondaryButton("面对面 X-Wing 抗量子配对", systemImage: "qrcode") {
-                        showPairingSheet = true
+                    if let label = vault.lanDeviceLabel, vault.hasLANPeers {
+                        Text("本机标识 " + label).font(.caption.monospaced()).foregroundStyle(Indigo21.sub)
                     }
                 }
             }
@@ -832,8 +829,7 @@ public struct KeyfoldMacRootView: View {
         case .syncCenter:
             MacSyncCenterDetailView(
                 vault: vault,
-                bonjour: bonjour,
-                onOpenPairing: { showPairingSheet = true },
+                onReceiveIdentity: receiveIdentity,
                 onOpenBindHub: { showSynologyBindSheet = true },
                 onToast: showToast
             )
@@ -845,7 +841,7 @@ public struct KeyfoldMacRootView: View {
                 onChangePassword: { showChangePasswordSheet = true },
                 onShowEmergencyKit: { showEmergencyKitSheet = true },
                 onCreateNewIdentity: { showCreateWizard = true },
-                onOpenPairing: { showPairingSheet = true }
+                onOpenPairing: { showAuthorizeDevice = true }
             )
         default:
             if let domain = selectedDomain ?? filteredPlatforms.first?.domain {
@@ -1350,160 +1346,69 @@ private struct MacConflictWorkbenchView: View {
 /// Desktop Dual-Channel Sync Center (Real LAN `KFS1` P2P + Real `keyfold-syncd` / Synology Hub).
 private struct MacSyncCenterDetailView: View {
     @ObservedObject var vault: VaultController
-    @ObservedObject var bonjour: BonjourPeerLocator
-    let onOpenPairing: () -> Void
+    let onReceiveIdentity: () -> Void
     let onOpenBindHub: () -> Void
     let onToast: (String) -> Void
-
-    @State private var peerHost: String = ""
-    @State private var peerPort: String = ""
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("双通道端到端加密同步中心")
+                Text(kfTr("sync.tab"))
                     .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(Indigo21.ink)
-                Text("局域网设备直连与群晖/自建中心交换完全相同的不可变 .kfobj 密文对象（底层由共享 Rust KFS1 协议驱动）。")
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(Indigo21.sub)
 
-                HStack(alignment: .top, spacing: 18) {
-                    // Card 1: LAN Direct Peer Sync
-                    GroupedCard {
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack {
-                                Label("局域网设备直连", systemImage: "laptopcomputer.and.iphone")
-                                    .font(.system(size: 17, weight: .bold))
-                                    .foregroundStyle(Indigo21.ink)
-                                Spacer()
-                                if let p = vault.lanListeningPort {
-                                    Text("监听 :\(p)")
-                                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(Indigo21.ok)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(Indigo21.okBg, in: Capsule())
-                                }
-                            }
+                NearbyDevicesView(vault: vault, onReceiveIdentity: onReceiveIdentity)
 
-                            if let code = vault.lanDeviceLabel { Text("本机标识 " + code).font(.caption.monospaced()) }
-                            let available = vault.recognizedPeers(bonjour.discoveredPeers)
-                            if !available.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("附近已配对的设备").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Indigo21.sub)
-                                    ForEach(available) { peer in
-                                        HStack {
-                                            Text(peer.displayName).font(.system(size: 14, weight: .medium)).foregroundStyle(Indigo21.ink)
-                                            Spacer()
-                                            Button("直连同步") {
-                                                Task {
-                                                    do {
-                                                        let sum = try await vault.syncWithLANPeer(endpoint: peer.endpoint)
-                                                        onToast(sum.checkpointVerified ? "已与 \(peer.displayName) 直连核验（上传 \(sum.uploadedCount) / 下载 \(sum.downloadedCount)）" : "检查点未一致，请重新同步")
-                                                    } catch {
-                                                        onToast(error.localizedDescription)
-                                                    }
-                                                }
-                                            }
-                                            .buttonStyle(.borderedProminent)
-                                            .tint(Indigo21.action)
-                                        }
-                                        .padding(10)
-                                        .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 10))
-                                    }
-                                }
-                            } else {
-                                Text("正在查找已配对设备。请在两端解锁并打开同步页，也可手动填写地址。")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
-                            }
+                // Card 2: Synology / Self-Hosted keyfold-syncd Hub
+                GroupedCard {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Label("群晖 / 自建同步中心", systemImage: "server.rack")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(Indigo21.ink)
 
-                            HStack(spacing: 8) {
-                                TextField("IP 或主机名", text: $peerHost)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 13.5, design: .monospaced))
-                                TextField("端口", text: $peerPort)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 13.5, design: .monospaced))
-                                    .frame(width: 84)
-                                Button("连接同步") {
-                                    let host = peerHost.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    guard !host.isEmpty, let port = UInt16(peerPort.trimmingCharacters(in: .whitespacesAndNewlines)), port > 0 else {
-                                        onToast("请输入地址和有效端口号")
-                                        return
-                                    }
+                        if let hub = vault.activeProfile?.synologyHub, hub.isApprovedByDSM {
+                            DesignCallout(
+                                icon: hub.isSimulatedOffline ? "wifi.slash" : "cloud",
+                                title: hub.isSimulatedOffline ? "中心当前离线 · 本机数据安全" : "群晖已绑定 · 同步后标记为未独立核验",
+                                message: hub.endpointURL,
+                                tone: .pending
+                            )
+
+                            HStack(spacing: 10) {
+                                IndigoPrimaryButton("立即异步同步", systemImage: "arrow.triangle.2.circlepath", isLoading: vault.isSyncing) {
                                     Task {
-                                        do {
-                                            let sum = try await vault.syncWithLANPeer(host: host, port: port)
-                                            onToast(sum.checkpointVerified ? "直连核验完成，上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)" : "检查点未一致，请重新同步")
-                                        } catch {
-                                            onToast(error.localizedDescription)
-                                        }
+                                        await vault.runSynologyAsyncSync()
+                                        onToast("已完成与自建中心的同步交互")
                                     }
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Indigo21.action)
-                            }
-
-                            Divider()
-                            HStack {
-                                Button("面对面 X-Wing 配对…", action: onOpenPairing)
-                                    .buttonStyle(.bordered)
-                                Spacer()
-                                Button("生成双分支冲突测试") {
-                                    vault.triggerConcurrentConflictDemo()
-                                    onToast("已生成真实加密双分支冲突，请切换左侧「版本冲突」查看")
+                                Button("解绑") {
+                                    vault.unbindSynologyHub()
+                                    onToast("已断开与同步中心的绑定（不撤销设备密钥）")
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 12.5))
+                                .buttonStyle(.bordered)
+                            }
+                        } else {
+                            Text("尚未绑定群晖 DSM 或自建 keyfold-syncd 服务。中心只做盲密文存储，绝不接收主密码与 Secret Key。")
+                                .font(.system(size: 13.5))
                                 .foregroundStyle(Indigo21.sub)
+
+                            IndigoPrimaryButton("绑定自建中心 / 群晖", systemImage: "link") {
+                                onOpenBindHub()
                             }
                         }
-                        .padding(18)
                     }
-
-                    // Card 2: Synology / Self-Hosted keyfold-syncd Hub
-                    GroupedCard {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Label("群晖 / 自建同步中心", systemImage: "server.rack")
-                                .font(.system(size: 17, weight: .bold))
-                                .foregroundStyle(Indigo21.ink)
-
-                            if let hub = vault.activeProfile?.synologyHub, hub.isApprovedByDSM {
-                                DesignCallout(
-                                    icon: hub.isSimulatedOffline ? "wifi.slash" : "cloud",
-                                    title: hub.isSimulatedOffline ? "中心当前离线 · 本机数据安全" : "群晖已绑定 · 同步后标记为未独立核验",
-                                    message: hub.endpointURL,
-                                    tone: .pending
-                                )
-
-                                HStack(spacing: 10) {
-                                    IndigoPrimaryButton("立即异步同步", systemImage: "arrow.triangle.2.circlepath", isLoading: vault.isSyncing) {
-                                        Task {
-                                            await vault.runSynologyAsyncSync()
-                                            onToast("已完成与自建中心的同步交互")
-                                        }
-                                    }
-                                    Button("解绑") {
-                                        vault.unbindSynologyHub()
-                                        onToast("已断开与同步中心的绑定（不撤销设备密钥）")
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-                            } else {
-                                Text("尚未绑定群晖 DSM 或自建 keyfold-syncd 服务。中心只做盲密文存储，绝不接收主密码与 Secret Key。")
-                                    .font(.system(size: 13.5))
-                                    .foregroundStyle(Indigo21.sub)
-
-                                IndigoPrimaryButton("绑定自建中心 / 群晖", systemImage: "link") {
-                                    onOpenBindHub()
-                                }
-                            }
-                        }
-                        .padding(18)
-                    }
+                    .padding(18)
                 }
+
+                #if DEBUG
+                if vault.hasLocalRecords {
+                    Button("生成双分支冲突测试") {
+                        vault.triggerConcurrentConflictDemo()
+                        onToast("已生成双分支冲突，请切换到「版本冲突」查看")
+                    }
+                    .buttonStyle(.plain).font(.caption).foregroundStyle(Indigo21.sub)
+                }
+                #endif
 
                 // Live Sync Activity Log
                 if !vault.syncActivityLog.isEmpty {
@@ -1558,8 +1463,10 @@ private struct MacIdentitySecurityDetailView: View {
                         actionRow("\(kfTr("auth.changePassword")) · \(kfTr("auth.changePasswordSub"))", icon: "key", action: onChangePassword)
                         InsetDivider()
                         actionRow(kfTr("auth.emergencyKit"), icon: "creditcard", action: onShowEmergencyKit)
-                        InsetDivider()
-                        actionRow(kfTr("sync.pairModalTitle"), icon: "qrcode", action: onOpenPairing)
+                        if vault.hasLocalRecords {
+                            InsetDivider()
+                            actionRow(kfTr("sync.pairTabSend"), icon: "square.and.arrow.up", action: onOpenPairing)
+                        }
                         InsetDivider()
                         actionRow(kfTr("auth.createNew"), icon: "person.badge.plus", action: onCreateNewIdentity)
                     }
@@ -1646,7 +1553,7 @@ private struct MacEmergencyKitSheet: View {
                 DesignCallout(
                     icon: "exclamationmark.triangle",
                     title: "请纸质抄录并与主密码分开保管",
-                    message: "切勿截图存入云相册。换新设备离线恢复时需要这 14 组字符 + 主密码。",
+                    message: "离线恢复需要这 14 组字符和主密码。请勿将截图存入云相册。",
                     tone: .pending
                 )
             } else {

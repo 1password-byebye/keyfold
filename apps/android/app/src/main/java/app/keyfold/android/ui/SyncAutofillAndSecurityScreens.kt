@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,7 +73,7 @@ import kotlinx.coroutines.launch
 fun SyncHubScreen(
     uiState: VaultUiState,
     controller: VaultController,
-    onOpenPairing: () -> Unit,
+    onOpenPairing: (receiving: Boolean) -> Unit,
     onOpenConflictMerge: (ConflictBranch) -> Unit,
     onToast: (String) -> Unit
 ) {
@@ -82,6 +83,8 @@ fun SyncHubScreen(
     val candidates by controller.nsdLocator.discoveredPeers.collectAsState()
     val discoveredPeers = controller.recognizedPeers(candidates)
     val allowed = controller.pairedServiceNames()
+    val hasRecords = uiState.items.isNotEmpty() || uiState.conflicts.isNotEmpty()
+    var manualConnection by remember { mutableStateOf(false) }
     val isBrowsing by controller.nsdLocator.isBrowsing.collectAsState()
 
     var manualHost by remember { mutableStateOf("") }
@@ -206,8 +209,8 @@ fun SyncHubScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("局域网直连同步（推荐）", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text("mDNS (_keyfold._tcp) + Rust KFS1 协议帧", color = palette.muted, fontSize = 12.sp)
+                        Text("局域网", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(if (allowed.isEmpty()) "两台设备需连接同一局域网" else "自动查找已配对的设备", color = palette.muted, fontSize = 12.sp)
                     }
                     SyncDeviceArt(isNas = false)
                 }
@@ -222,7 +225,7 @@ fun SyncHubScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (port != null) "本机监听端口：TCP $port（可被 Mac / iPhone 发现）" else "局域网直连监听未开启",
+                        if (port != null) "本机端口 $port" else "局域网直连未开启",
                         color = if (port != null) palette.ok else palette.sub,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium
@@ -272,55 +275,72 @@ fun SyncHubScreen(
                                     Text(peer.displayName, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                     Text("${peer.host}:${peer.port}", color = palette.muted, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
                                 }
-                                Text("直连同步", color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(kfTr(if (hasRecords) "sync.tab" else "sync.getRecords"), color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                     }
                 } else {
                     Text(
-                        if (isBrowsing) "正在查找已配对设备。也可以手动输入 IP 与端口。" else "手动填写局域网对端 IP 与端口直连：",
+                        when {
+                            allowed.isEmpty() && !hasRecords -> "本机还没有记录。请先开启接收，再在存有记录的设备上选择本机代号。"
+                            allowed.isEmpty() -> "在另一台设备上选择「从其他设备接收」，然后在本机选择它显示的代号。"
+                            isBrowsing -> "正在查找已配对设备，请在另一台设备上解锁同一身份。"
+                            else -> "没有发现已配对的设备，请检查本地网络权限。"
+                        },
                         color = palette.muted,
                         fontSize = 12.sp
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = manualHost,
-                        onValueChange = { manualHost = it },
-                        label = { Text("对端 IP") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1.4f)
-                    )
-                    OutlinedTextField(
-                        value = manualPort,
-                        onValueChange = { manualPort = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("端口") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.8f)
-                    )
+                if (allowed.isNotEmpty()) {
+                    TextButton(onClick = { manualConnection = !manualConnection }) {
+                        Text(if (manualConnection) "收起手动连接" else "找不到设备？手动连接")
+                    }
                 }
+                if (allowed.isNotEmpty() && manualConnection) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = manualHost,
+                            onValueChange = { manualHost = it },
+                            label = { Text("对端 IP") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.4f)
+                        )
+                        OutlinedTextField(
+                            value = manualPort,
+                            onValueChange = { manualPort = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("端口") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IndigoPrimaryButton(
-                        text = if (uiState.isSyncing) "同步中…" else "局域网直连同步",
-                        enabled = !uiState.isSyncing && manualHost.isNotBlank() && (manualPort.toIntOrNull() ?: 0) in 1..65535,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        val p = manualPort.toIntOrNull() ?: return@IndigoPrimaryButton
-                        scope.launch {
-                            runCatching {
-                                val summary = controller.syncWithLANPeer(manualHost.trim(), p)
-                                onToast(if (summary.checkpointVerified) "直连已核验 ↑${summary.uploadedCount} ↓${summary.downloadedCount}" else "检查点未一致，请重新同步")
-                            }.onFailure { onToast("直连失败：${it.message}") }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        IndigoPrimaryButton(
+                            text = if (uiState.isSyncing) "同步中…" else "局域网直连同步",
+                            enabled = !uiState.isSyncing && manualHost.isNotBlank() && (manualPort.toIntOrNull() ?: 0) in 1..65535,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            val p = manualPort.toIntOrNull() ?: return@IndigoPrimaryButton
+                            scope.launch {
+                                runCatching {
+                                    val summary = controller.syncWithLANPeer(manualHost.trim(), p)
+                                    onToast(if (summary.checkpointVerified) "直连已核验 ↑${summary.uploadedCount} ↓${summary.downloadedCount}" else "检查点未一致，请重新同步")
+                                }.onFailure { onToast("直连失败：${it.message}") }
+                            }
                         }
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                IndigoSecondaryButton(text = "当面配对新设备（X-Wing 抗量子通道）", onClick = onOpenPairing)
+                if (hasRecords || allowed.isEmpty()) {
+                    IndigoSecondaryButton(
+                        text = kfTr(if (hasRecords) "sync.pairTabSend" else "auth.receivePairing"),
+                        onClick = { onOpenPairing(!hasRecords) }
+                    )
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 TextButton(
                     onClick = {
@@ -470,19 +490,19 @@ fun SyncHubScreen(
 fun FaceToFacePairingScreen(
     uiState: VaultUiState,
     controller: VaultController,
-    initialMode: Int = 0, // 0 = Receiver (new device), 1 = Sender (existing unlocked device)
+    receiving: Boolean,
     onBack: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val palette = LocalIndigo.current
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableIntStateOf(initialMode) }
+    var manualPairing by remember { mutableStateOf(false) }
     var targetHost by remember { mutableStateOf("") }
     var targetPort by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     val nearby by controller.nsdLocator.discoveredPeers.collectAsState()
-    DisposableEffect(mode) {
-        if (mode != 0) controller.nsdLocator.startBrowsing(pairing = true)
+    DisposableEffect(receiving) {
+        if (!receiving) controller.nsdLocator.startBrowsing(pairing = true)
         onDispose {
             controller.nsdLocator.stopBrowsing()
             controller.cancelReceivingPairing()
@@ -492,6 +512,21 @@ fun FaceToFacePairingScreen(
     var fetchedFingerprint by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var openedReceiver by remember { mutableStateOf(false) }
+
+    fun startReceiving() {
+        errorMsg = null
+        runCatching { controller.startReceivingPairing() }
+            .onSuccess { openedReceiver = true }
+            .onFailure { errorMsg = it.message }
+    }
+
+    LaunchedEffect(receiving) {
+        if (receiving) startReceiving()
+    }
+    LaunchedEffect(uiState.lastPairedNotice, openedReceiver) {
+        if (openedReceiver && uiState.lastPairedNotice != null) onBack()
+    }
 
     Column(
         modifier = Modifier
@@ -510,42 +545,20 @@ fun FaceToFacePairingScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
             }
             Column {
-                Text("当面配对（X-Wing HPKE）", color = palette.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text("ML-KEM-768 + X25519 混合抗量子加密 · 一次性 3 分钟会话", color = palette.muted, fontSize = 11.5.sp)
+                Text(kfTr(if (receiving) "auth.receivePairing" else "sync.pairTabSend"), color = palette.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text("请将两台设备连接到同一局域网", color = palette.muted, fontSize = 11.5.sp)
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("本机作为新设备（接收）", "向新设备发送当前身份").forEachIndexed { idx, label ->
-                val sel = mode == idx
-                Surface(
-                    onClick = { mode = idx; errorMsg = null; code = ""; fetchedOffer = null; fetchedFingerprint = null },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (sel) palette.action else palette.card,
-                    border = BorderStroke(0.75.dp, palette.line)
-                ) {
-                    Text(
-                        label,
-                        color = if (sel) Color.White else palette.ink,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 10.dp)
-                    )
-                }
-            }
-        }
-
-        if (mode == 0) {
+        if (receiving) {
             // Receiver Side
             val fp = uiState.activePairingFingerprint
             val port = uiState.lanListeningPort
             GroupedCard {
-                Text("新设备接收端", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("在本机接收", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "请在旧设备选择本机代号，核对 6 组安全指纹后输入下方配对码。",
+                    "请在存有记录的设备上选择本机代号，确认 6 组指纹一致后，在那台设备上输入配对码。",
                     color = palette.sub,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
@@ -565,7 +578,7 @@ fun FaceToFacePairingScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("6 组双向核对指纹（必须与发送端逐字一致）", color = palette.brandMid, fontSize = 12.sp)
+                            Text("确认两台设备上的 6 组指纹完全一致", color = palette.brandMid, fontSize = 12.sp)
                             Text(
                                 fp,
                                 color = Color.White,
@@ -578,23 +591,20 @@ fun FaceToFacePairingScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(12.dp))
-                    IndigoSecondaryButton(text = "取消接收并立即擦除临时私钥") {
+                    IndigoSecondaryButton(text = "取消接收") {
                         controller.cancelReceivingPairing()
-                        onToast("已擦除 X-Wing 临时私钥")
+                        onBack()
                     }
                 } else {
-                    IndigoPrimaryButton(text = "开启 3 分钟 X-Wing 接收窗口") {
-                        runCatching {
-                            val (p, _, _) = controller.startReceivingPairing()
-                            onToast("X-Wing 接收窗口已开启（端口 $p）")
-                        }.onFailure { errorMsg = it.message }
-                    }
+                    IndigoPrimaryButton(text = "重新开启接收") { startReceiving() }
                 }
             }
         } else {
             // Sender Side
             nearby.filter { it.id.startsWith("kf-pair-") }.forEach { peer ->
-                IndigoSecondaryButton(text = "选择设备 " + peer.id.takeLast(8)) {
+                val selected = !manualPairing && targetHost == peer.host && targetPort == peer.port.toString()
+                IndigoSecondaryButton(text = (if (selected) "已选择 " else "设备代号 ") + peer.id.takeLast(8)) {
+                    manualPairing = false
                     targetHost = peer.host
                     targetPort = peer.port.toString()
                     fetchedOffer = null
@@ -602,33 +612,45 @@ fun FaceToFacePairingScreen(
                 }
             }
             GroupedCard {
-                Text("旧设备发送端（需先解锁）", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("选择要同步的设备", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "选择新设备的代号，核对 6 组指纹并输入配对码。Secret Key、密钥信封和配对密钥会加密发送，主密码留在本机。",
+                    "在另一台设备上选择「从其他设备接收」。选择它显示的代号，核对 6 组指纹，再输入配对码。",
                     color = palette.sub,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = targetHost,
-                        onValueChange = { targetHost = it.trim(); fetchedOffer = null; code = "" },
-                        label = { Text("接收端 IP") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1.4f)
-                    )
-                    OutlinedTextField(
-                        value = targetPort,
-                        onValueChange = { targetPort = it.filter { ch -> ch.isDigit() }; fetchedOffer = null; code = "" },
-                        label = { Text("端口") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.8f)
-                    )
+                TextButton(onClick = {
+                    manualPairing = !manualPairing
+                    targetHost = ""
+                    targetPort = ""
+                    code = ""
+                    fetchedOffer = null
+                    fetchedFingerprint = null
+                }) {
+                    Text(if (manualPairing) "收起手动连接" else "找不到设备？手动连接")
+                }
+                if (manualPairing) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = targetHost,
+                            onValueChange = { targetHost = it.trim(); fetchedOffer = null; code = "" },
+                            label = { Text("接收端 IP") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.4f)
+                        )
+                        OutlinedTextField(
+                            value = targetPort,
+                            onValueChange = { targetPort = it.filter { ch -> ch.isDigit() }; fetchedOffer = null; code = "" },
+                            label = { Text("端口") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.8f)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                IndigoSecondaryButton(text = if (busy) "连接中…" else "1. 获取新设备 X-Wing 公钥与核对指纹") {
+                IndigoSecondaryButton(text = if (busy) "连接中…" else kfTr("sync.pairFetchOffer")) {
                     val p = targetPort.toIntOrNull()
                     if (p == null || p !in 1..65535 || targetHost.isBlank()) {
                         errorMsg = "请选择设备或输入地址和有效端口号"
@@ -676,13 +698,13 @@ fun FaceToFacePairingScreen(
                     OutlinedTextField(
                         value = code,
                         onValueChange = { code = it.filter { ch -> ch in '0'..'9' }.take(8) },
-                        label = { Text("新设备显示的 8 位配对码") },
+                        label = { Text("另一台设备上的 8 位配对码") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IndigoPrimaryButton(
-                            text = "指纹一致，加密发送",
+                            text = kfTr("sync.pairConfirmSend"),
                             enabled = !busy && uiState.isUnlocked && code.length == 8,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -695,7 +717,7 @@ fun FaceToFacePairingScreen(
                                     code = ""
                                     fetchedOffer = null
                                     fetchedFingerprint = null
-                                    onToast("已通过 X-Wing 抗量子通道成功配对 $peerName")
+                                    onToast("已与 $peerName 配对，请在那台设备上解锁并取回记录")
                                     onBack()
                                 } catch (e: Exception) {
                                     errorMsg = e.message ?: "配对发送失败"

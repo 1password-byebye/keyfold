@@ -4,6 +4,39 @@ import Testing
 @testable import KeyfoldCore
 
 @MainActor
+@Test func lanDiscoveryFollowsPairingAndUnlockState() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let source = VaultController(keychain: InMemoryKeychainStore(),
+                                storage: try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("source")))
+    let receiver = VaultController(keychain: InMemoryKeychainStore(),
+                                  storage: try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("receiver")))
+    defer { source.stopLANServer(); receiver.stopLANServer() }
+    let pw = "fixture-only-passphrase"
+    _ = try await source.createIdentity(displayName: "Main", glyph: .user, masterPassword: pw, requireBiometry: false)
+    #expect(!source.hasLANPeers)
+    await source.prepareForLANSync()
+    #expect(source.lanListeningPort == nil)
+
+    let (port, offer, _) = try await receiver.startReceivingPairing(advertiseBonjour: false)
+    let code = try #require(receiver.pairingCode)
+    #expect(!receiver.hasLANPeers)
+    #expect(receiver.activePairingOffer == offer)
+    _ = try await source.completeXWingPairingAsSender(offer: offer, code: code, host: "127.0.0.1", port: port)
+    #expect(receiver.activePairingOffer == nil && receiver.pairingCode == nil)
+    #expect(!receiver.isUnlocked && !receiver.hasLANPeers)
+    #expect(source.hasLANPeers)
+    #expect(await receiver.unlockSelectedIdentity(masterPassword: pw))
+    #expect(receiver.hasLANPeers)
+    receiver.lockCurrentSession()
+    #expect(!receiver.hasLANPeers)
+    _ = try await receiver.startReceivingPairing(advertiseBonjour: false)
+    #expect(receiver.lastPairedNotice == nil)
+    receiver.cancelReceivingPairing()
+    #expect(receiver.pairingCode == nil && receiver.activePairingOffer == nil)
+}
+
+@MainActor
 @Test func unrelatedVaultCannotReceiveObjectsOrBecomeTrusted() async throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }

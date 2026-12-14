@@ -162,7 +162,7 @@
     "message": "新しいマスターパスワード"
   },
   "auth_receivePairing": {
-    "message": "新デバイスとして X-Wing ペアリングを受信"
+    "message": "ほかのデバイスから受け取る"
   },
   "auth_recoverOffline": {
     "message": "14 グループ緊急キットでオフライン復元"
@@ -1010,6 +1010,9 @@
   "sync_conflictsTitle": {
     "message": "同時編集コンフリクト統合ワークベンチ"
   },
+  "sync_getRecords": {
+    "message": "データを取得"
+  },
   "sync_hubBind": {
     "message": "Synology / 自前ハブを接続"
   },
@@ -1044,22 +1047,22 @@
     "message": "LAN デバイス直接同期 (KFS1 TCP)"
   },
   "sync_pairConfirmSend": {
-    "message": "2. 指紋一致を確認 · X-Wing 暗号化送信"
+    "message": "指紋が一致したので同期を許可"
   },
   "sync_pairFetchOffer": {
-    "message": "1. 新デバイスの公開鍵と 6 グループ指紋を取得"
+    "message": "接続して指紋を確認"
   },
   "sync_pairModalTitle": {
-    "message": "対面 X-Wing 耐量子ペアリング (ML-KEM-768 + X25519)"
+    "message": "ほかのデバイスと接続"
   },
   "sync_pairStartRecv": {
-    "message": "3 分間の X-Wing 受信ウィンドウを開始"
+    "message": "受信を開始（3 分間有効）"
   },
   "sync_pairTabRecv": {
-    "message": "この端末で受信（新デバイス）"
+    "message": "ほかのデバイスから受け取る"
   },
   "sync_pairTabSend": {
-    "message": "新デバイスへ現在の ID を送信"
+    "message": "ほかのデバイスに同期"
   },
   "sync_state_conflict": {
     "message": "同時編集の競合あり"
@@ -1085,11 +1088,14 @@
   "sync_subtitle": {
     "message": "LAN 直接同期（Windows ↔ Mac/iPhone/Android）と Synology 自前ハブは同一の不変 .kfobj 暗号オブジェクトを Rust KFS1 で交換します。"
   },
+  "sync_tab": {
+    "message": "同期"
+  },
   "sync_title": {
     "message": "デュアルチャネル E2E 暗号化同期センター"
   },
   "sync_xwingPair": {
-    "message": "X-Wing ペアリング"
+    "message": "デバイスのペアリング"
   },
   "win_chromeInstalled": {
     "message": "✓ 登録済"

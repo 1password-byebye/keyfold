@@ -1,17 +1,16 @@
 import KeyfoldCore
 import SwiftUI
-import Network
 
-/// Sync Overview Tab matching `docs/design/ios/flows.js` (`screens.sync`) with Indigo 21
-/// tilted device artwork (`SyncDeviceArtView`), P2P Direct, Face-to-Face Pairing, and Synology Hub flows.
+/// Direct LAN discovery and optional hub sync for the selected identity.
 public struct SyncHubView: View {
     @ObservedObject var vault: VaultController
     let onAddNewIdentity: () -> Void
-
-    @StateObject private var bonjour = BonjourPeerLocator()
+    let onReceiveIdentity: () -> Void
     @State private var showIdentitySwitcher: Bool = false
+    @State private var showConflictConfirmation = false
 
-    public init(vault: VaultController, onAddNewIdentity: @escaping () -> Void) {
+    public init(vault: VaultController, onAddNewIdentity: @escaping () -> Void, onReceiveIdentity: @escaping () -> Void) {
+        self.onReceiveIdentity = onReceiveIdentity
         self.vault = vault
         self.onAddNewIdentity = onAddNewIdentity
     }
@@ -33,7 +32,7 @@ public struct SyncHubView: View {
                         }
                         .padding(.top, 4)
 
-                        Text("同步")
+                        Text(kfTr("sync.tab"))
                             .font(.system(size: 34, weight: .bold))
                             .tracking(-0.9)
                             .foregroundStyle(Indigo21.ink)
@@ -41,32 +40,13 @@ public struct SyncHubView: View {
                             .padding(.bottom, 8)
 
                         if let profile = vault.activeProfile {
-                            SyncDeviceArtView(isServerTarget: profile.trustedPeers.isEmpty && profile.synologyHub != nil)
-                                .frame(maxWidth: .infinity)
-                                .padding(.bottom, 6)
-
                             statusCallout(for: profile)
+                                .padding(.top, 8)
 
-                            Text("同步方式")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                                .padding(.top, 22)
-                                .padding(.bottom, 12)
+                            NearbyDevicesView(vault: vault, onReceiveIdentity: onReceiveIdentity)
+                                .padding(.vertical, 16)
 
                             GroupedCard {
-                                NavigationLink {
-                                    PeerDirectSyncView(vault: vault, bonjour: bonjour)
-                                } label: {
-                                    syncRow(
-                                        icon: "laptopcomputer",
-                                        title: "设备直连",
-                                        subtitle: profile.trustedPeers.isEmpty ? "暂无已配对设备" : "已配对 \(profile.trustedPeers.count) 台设备"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-
-                                InsetDivider(leading: 62)
-
                                 NavigationLink {
                                     if profile.synologyHub?.isApprovedByDSM == true {
                                         SynologySyncView(vault: vault)
@@ -93,7 +73,7 @@ public struct SyncHubView: View {
 
                             if profile.missingParentHex != nil {
                                 NavigationLink {
-                                    HistoryGapDetailView(vault: vault, bonjour: bonjour)
+                                    HistoryGapDetailView(vault: vault)
                                 } label: {
                                     Text("查看详情")
                                         .font(.system(size: 17, weight: .semibold))
@@ -115,21 +95,30 @@ public struct SyncHubView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .padding(.top, 18)
-                            } else {
-                                NavigationLink {
-                                    FaceToFacePairingView(vault: vault)
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "plus")
-                                        Text("配对新设备")
+                            }
+
+                            if vault.hasLocalRecords {
+                                DisclosureGroup("同步摘要") {
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text("本机待发送 \(profile.pendingPeerCount) 个版本 · 未合并冲突 \(vault.conflicts.count) 处")
+                                        Text(profile.lastPeerVerifiedAt == nil ? "尚未直连核验" : "上次直连核验通过")
+                                        ForEach(vault.syncActivityLog, id: \.self) { line in
+                                            Text(line).font(.caption.monospaced())
+                                        }
+                                        #if DEBUG
+                                        Button("生成双分支冲突测试", role: .destructive) {
+                                            showConflictConfirmation = true
+                                        }
+                                        .confirmationDialog("在当前身份中写入测试冲突？", isPresented: $showConflictConfirmation) {
+                                            Button("生成冲突", role: .destructive) { vault.triggerConcurrentConflictDemo() }
+                                        }
+                                        #endif
                                     }
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                                    .frame(maxWidth: .infinity, minHeight: 54)
-                                    .background(Indigo21.tint, in: Capsule())
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .font(.subheadline).foregroundStyle(Indigo21.sub)
+                                    .padding(.top, 10)
                                 }
-                                .buttonStyle(.plain)
-                                .padding(.top, 18)
+                                .padding(.top, 20)
                             }
                         }
                     }
@@ -184,7 +173,11 @@ public struct SyncHubView: View {
         case .p2pVerified(let peer, _):
             DesignCallout(icon: "checkmark.shield", title: "已与 \(peer) 直连核验", message: "上次直连时，两台设备的版本记录一致。", tone: .ok)
         case .localOnly:
-            DesignCallout(icon: "iphone", title: "仅保存在本机", message: "可随时配对附近的设备，或绑定自建中心。", tone: .neutral)
+            if vault.hasLANPeers {
+                DesignCallout(icon: "checkmark.shield", title: "已配对，等待首次同步", message: "选择下方已配对的设备，取回记录。", tone: .brand)
+            } else if vault.hasLocalRecords {
+                DesignCallout(icon: "iphone", title: "仅保存在本机", message: "可随时配对附近的设备，或绑定自建中心。", tone: .neutral)
+            }
         case .queued:
             DesignCallout(icon: "arrow.triangle.2.circlepath", title: "本机有更改待同步", message: "请连接可信设备，或将更改上传到群晖。", tone: .pending)
         case .hubOffline:
@@ -193,566 +186,6 @@ public struct SyncHubView: View {
             DesignCallout(icon: "exclamationmark.triangle", title: "历史记录不完整 · 同步已暂停", message: "保留本机副本。请先与可信设备核对缺失的版本。", tone: .danger)
         case .concurrentConflict:
             DesignCallout(icon: "exclamationmark.triangle", title: "存在冲突 · 两个版本均已保留", message: "两台设备都修改了同一条记录，需手动合并。", tone: .danger)
-        }
-    }
-}
-
-public struct PeerDirectSyncView: View {
-    @ObservedObject var vault: VaultController
-    @ObservedObject var bonjour: BonjourPeerLocator
-    @Environment(\.dismiss) private var dismiss
-    @State private var showPeerOptions: Bool = false
-    @State private var manualHost: String = ""
-    @State private var manualPort: String = ""
-    @State private var statusBanner: String?
-
-    public init(vault: VaultController, bonjour: BonjourPeerLocator) {
-        self.vault = vault
-        self.bonjour = bonjour
-    }
-
-    public var body: some View {
-        ZStack(alignment: .bottom) {
-            Indigo21.bg.ignoresSafeArea()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
-                        Spacer()
-                        Text("设备直连").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        Spacer()
-                        IndigoRoundButton(systemImage: "ellipsis") { showPeerOptions = true }
-                    }
-                    .padding(.top, 6)
-
-                    SyncDeviceArtView(isServerTarget: false)
-                        .frame(maxWidth: .infinity)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("附近的设备").font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
-                        Text("请在两台设备上打开 Keyfold 并连接同一局域网。底层使用 Rust KFS1 帧协议传输同一份不可变密文。")
-                            .font(.system(size: 15.5))
-                            .foregroundStyle(Indigo21.sub)
-                    }
-
-                    if let port = vault.lanListeningPort {
-                        DesignCallout(
-                            icon: "antenna.radiowaves.left.and.right",
-                            title: "本机直连服务已就绪（端口 \(port)）",
-                            message: "双方解锁并打开同步页后，会自动识别已配对设备。",
-                            tone: .ok
-                        )
-                    }
-
-                    if let code = vault.lanDeviceLabel { Text("本机标识 " + code).font(.caption.monospaced()) }
-                    if let profile = vault.activeProfile {
-                        let available = vault.recognizedPeers(bonjour.discoveredPeers)
-                        if !available.isEmpty {
-                            Text("附近已配对的设备").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                            GroupedCard {
-                                ForEach(Array(available.enumerated()), id: \.element.id) { idx, peer in
-                                    if idx > 0 { InsetDivider(leading: 60) }
-                                    Button {
-                                        Task {
-                                            do {
-                                                let sum = try await vault.syncWithLANPeer(
-                                                    endpoint: peer.endpoint
-                                                )
-                                                showBanner(sum.checkpointVerified ? "直连核验通过，上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)" : "检查点未一致，请重新同步")
-                                            } catch {
-                                                showBanner(error.localizedDescription)
-                                            }
-                                        }
-                                    } label: {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: "laptopcomputer")
-                                                .foregroundStyle(Indigo21.brand)
-                                                .frame(width: 34, height: 34)
-                                                .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11))
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(peer.displayName).font(.system(size: 16, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                                                Text("Bonjour 在线 · 点击立即直连核验").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "arrow.triangle.2.circlepath")
-                                                .foregroundStyle(Indigo21.brand)
-                                        }
-                                        .padding(.horizontal, 16).frame(minHeight: 60)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-
-                        Text("手动指定局域网地址直连").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        GroupedCard {
-                            HStack(spacing: 10) {
-                                TextField("IP 或主机名 (如 127.0.0.1)", text: $manualHost)
-                                    .font(.system(size: 15, design: .monospaced))
-                                    #if os(iOS)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    #endif
-                                Divider().frame(height: 22)
-                                TextField("端口", text: $manualPort)
-                                    .font(.system(size: 15, design: .monospaced))
-                                    .frame(width: 76)
-                                    #if os(iOS)
-                                    .keyboardType(.numberPad)
-                                    #endif
-                            }
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 54)
-                        }
-
-                        Text("同步摘要").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        GroupedCard {
-                            kvRow("本机待发送", "\(profile.pendingPeerCount) 个版本")
-                            InsetDivider()
-                            kvRow("未合并冲突", "\(vault.conflicts.count) 处")
-                            InsetDivider()
-                            kvRow("上次直连", profile.lastPeerVerifiedAt != nil ? "已核验" : "尚未直连")
-                        }
-
-                        if !vault.syncActivityLog.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(vault.syncActivityLog, id: \.self) { line in
-                                    Text(line).font(.system(size: 12, design: .monospaced)).foregroundStyle(Indigo21.sub)
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 16))
-                        }
-
-                        IndigoPrimaryButton("开始直连同步", systemImage: "arrow.triangle.2.circlepath", isLoading: vault.isSyncing) {
-                            Task {
-                                if let p = UInt16(manualPort.trimmingCharacters(in: .whitespacesAndNewlines)),
-                                   !manualHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    do {
-                                        let sum = try await vault.syncWithLANPeer(
-                                            host: manualHost.trimmingCharacters(in: .whitespacesAndNewlines),
-                                            port: p
-                                        )
-                                        showBanner(sum.checkpointVerified ? "直连核验通过，上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)" : "检查点未一致，请重新同步")
-                                    } catch {
-                                        showBanner(error.localizedDescription)
-                                    }
-                                } else if available.count == 1, let firstPeer = available.first {
-                                    do {
-                                        let sum = try await vault.syncWithLANPeer(
-                                            endpoint: firstPeer.endpoint
-                                        )
-                                        showBanner(sum.checkpointVerified ? "直连核验通过，上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)" : "检查点未一致，请重新同步")
-                                    } catch {
-                                        showBanner(error.localizedDescription)
-                                    }
-                                } else {
-                                    showBanner("请选择一台已配对的设备，或填写对端地址和端口")
-                                }
-                            }
-                        }
-                        .padding(.top, 8)
-
-                        NavigationLink {
-                            FaceToFacePairingView(vault: vault)
-                        } label: {
-                            Text("面对面配对新设备（X-Wing 抗量子）")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.brand)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, Indigo21.gutter)
-                .padding(.bottom, 110)
-            }
-
-            if let statusBanner {
-                DesignToastBanner(statusBanner).padding(.bottom, 92)
-            }
-        }
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
-        .onAppear {
-            bonjour.startBrowsing()
-            Task { _ = try? await vault.startLANServer() }
-        }
-        .onDisappear { bonjour.stopBrowsing() }
-        .confirmationDialog("设备直连情景", isPresented: $showPeerOptions, titleVisibility: .visible) {
-            Button("生成真实双分支加密冲突（用于验收合并）", role: .destructive) {
-                vault.triggerConcurrentConflictDemo()
-                showBanner("已写入真实双分支密文冲突，请在冲突详情中合并")
-            }
-            Button("取消", role: .cancel) {}
-        }
-    }
-
-    private func kvRow(_ k: String, _ v: String) -> some View {
-        HStack {
-            Text(k).font(.system(size: 15)).foregroundStyle(Indigo21.sub)
-            Spacer()
-            Text(v).font(.system(size: 15)).foregroundStyle(Indigo21.ink)
-        }
-        .padding(.horizontal, 16).frame(minHeight: 54)
-    }
-
-    private func showBanner(_ msg: String) {
-        withAnimation { statusBanner = msg }
-        Task {
-            try? await Task.sleep(for: .seconds(3.0))
-            withAnimation { if statusBanner == msg { statusBanner = nil } }
-        }
-    }
-}
-
-/// Face-to-Face Pairing with REAL Rust X-Wing HPKE (`ML-KEM-768 + X25519`) over LAN `KFS1` wire frames.
-public struct FaceToFacePairingView: View {
-    @ObservedObject var vault: VaultController
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var senderMode: Bool = false
-    @State private var stage: PairingStage = .setup
-    @State private var targetHost: String = ""
-    @State private var targetPort: String = ""
-    @StateObject private var pairingBrowser = BonjourPeerLocator()
-    @State private var selectedEndpoint: NWEndpoint?
-    @State private var confirmationCode = ""
-    @State private var fetchedOffer: PairingOfferDTO?
-    @State private var sessionFingerprint: String = "正在生成 X-Wing 会话指纹…"
-    @State private var statusMessage: String?
-    @State private var isBusy: Bool = false
-
-    private enum PairingStage {
-        case setup, fingerprint, mismatch
-    }
-
-    public init(vault: VaultController) {
-        self.vault = vault
-    }
-
-    public var body: some View {
-        ZStack(alignment: .bottom) {
-            Indigo21.bg.ignoresSafeArea()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack {
-                        IndigoRoundButton(systemImage: "chevron.left") {
-                            if stage == .setup { dismiss() } else { stage = .setup }
-                        }
-                        Spacer()
-                        Text(stage == .setup ? "面对面配对" : "确认配对")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(Indigo21.ink)
-                        Spacer()
-                        Color.clear.frame(width: 44, height: 44)
-                    }
-                    .padding(.top, 6)
-
-                    if stage == .setup {
-                        setupStageView
-                    } else if stage == .fingerprint {
-                        fingerprintStageView
-                    } else {
-                        mismatchStageView
-                    }
-                }
-                .padding(.horizontal, Indigo21.gutter)
-                .padding(.bottom, 108)
-            }
-
-            if let statusMessage {
-                DesignToastBanner(statusMessage).padding(.bottom, 92)
-            }
-        }
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
-        .onAppear {
-            pairingBrowser.startBrowsing()
-            senderMode = vault.isUnlocked
-            if !senderMode {
-                Task { await openReceiverWindow() }
-            }
-        }
-        .onDisappear {
-            pairingBrowser.stopBrowsing()
-            vault.cancelReceivingPairing()
-        }
-    }
-
-    private var setupStageView: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 0) {
-                segBtn("新设备（等待接收）", active: !senderMode) {
-                    senderMode = false
-                    Task { await openReceiverWindow() }
-                }
-                segBtn("旧设备（发送身份）", active: senderMode) {
-                    senderMode = true
-                    vault.cancelReceivingPairing()
-                }
-            }
-            .padding(3)
-            .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-
-            if !senderMode {
-                VStack(spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 25, style: .continuous)
-                            .fill(.white)
-                            .shadow(color: Color.black.opacity(0.06), radius: 12, y: 4)
-                        Image(systemName: "antenna.radiowaves.left.and.right")
-                            .resizable()
-                            .scaledToFit()
-                            .foregroundStyle(Color(hex: "#121E40"))
-                            .padding(22)
-                    }
-                    .frame(width: 196, height: 196)
-
-                    Text("等待旧设备连接配对")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(Indigo21.ink)
-
-                    if let port = vault.lanListeningPort {
-                        GroupedCard {
-                            HStack {
-                                Text("本机接收端口").font(.system(size: 14.5)).foregroundStyle(Indigo21.sub)
-                                Spacer()
-                                Text("\(port)").font(.system(size: 16, weight: .bold, design: .monospaced)).foregroundStyle(Indigo21.brand)
-                            }
-                            .padding(.horizontal, 16).frame(minHeight: 50)
-                        }
-                    }
-
-                    if let offer = vault.activePairingOffer, let code = vault.pairingCode {
-                        Text("设备代号 " + String(offer.serviceName.suffix(8))).monospaced()
-                        Text("一次性配对码 " + code).font(.title3.bold()).monospacedDigit().privacySensitive()
-                        Text("仅在自己的旧设备上输入。配对码 3 分钟内有效。").font(.caption)
-                    }
-                    if vault.activePairingOffer == nil && vault.lastPairedNotice == nil {
-                        Button("重新生成配对码") { Task { await openReceiverWindow() } }
-                    }
-                    Text(formatFingerprint(vault.activePairingFingerprint ?? ""))
-                        .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                        .lineSpacing(8)
-                        .foregroundStyle(Indigo21.brand)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 18)
-                        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-                    if let notice = vault.lastPairedNotice {
-                        DesignCallout(icon: "checkmark.shield", title: "已收到配对身份", message: notice, tone: .ok)
-                        IndigoPrimaryButton("前往输入主密码解锁") { dismiss() }
-                    } else {
-                        Text("旧设备连接后会显示相同 6 组 X-Wing 会话指纹，核对一致后密钥才会经后量子 HPKE 发来。")
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(Indigo21.sub)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("按新设备显示的代号选择，核对指纹后输入配对码。也可手动填写地址。")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Indigo21.sub)
-                    ForEach(pairingBrowser.discoveredPeers.filter { $0.displayName.hasPrefix("kf-pair-") && $0.displayName.count == 16 }) { peer in
-                        Button("连接设备 " + String(peer.displayName.suffix(8))) {
-                            Task { await fetchRemoteOffer(endpoint: peer.endpoint) }
-                        }.disabled(isBusy || !vault.isUnlocked)
-                    }
-
-                    GroupedCard {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("新设备 IP / 主机名").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                            TextField("127.0.0.1 或局域网 IP", text: $targetHost)
-                                .font(.system(size: 16, design: .monospaced))
-                                #if os(iOS)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                #endif
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                        InsetDivider()
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("新设备配对端口").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                            TextField("例如 54321", text: $targetPort)
-                                .font(.system(size: 16, design: .monospaced))
-                                #if os(iOS)
-                                .keyboardType(.numberPad)
-                                #endif
-                        }
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                    }
-
-                    DesignCallout(
-                        icon: "checkmark.shield",
-                        title: "单次 X-Wing HPKE 封装",
-                        message: "加密传输当前身份的 Secret Key、密钥信封和两台设备的配对密钥。主密码留在本机。",
-                        tone: .brand
-                    )
-
-                    IndigoPrimaryButton("连接并核对会话指纹", isLoading: isBusy, disabled: targetHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (UInt16(targetPort) ?? 0) == 0 || !vault.isUnlocked) {
-                        Task { await fetchRemoteOffer() }
-                    }
-                }
-            }
-        }
-    }
-
-    private var fingerprintStageView: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            SyncDeviceArtView(isServerTarget: false).frame(maxWidth: .infinity)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("核对会话指纹").font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
-                Text("请对照「\(fetchedOffer?.receiverDeviceName ?? "新设备")」屏幕，逐组核对全部 6 组字符。")
-                    .font(.system(size: 16)).foregroundStyle(Indigo21.sub)
-            }
-
-            Text(formatFingerprint(sessionFingerprint))
-                .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                .lineSpacing(10)
-                .foregroundStyle(Indigo21.brand)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 22)
-                .padding(.horizontal, 16)
-                .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .shadow(color: Color.black.opacity(0.04), radius: 10, y: 2)
-
-            Text("确认后将以 X-Wing (ML-KEM-768 + X25519) 封装发送，新设备仍需本机输入主密码才能解锁。")
-                .font(.system(size: 14))
-                .foregroundStyle(Indigo21.sub)
-
-            SecureField("新设备上显示的 8 位配对码", text: $confirmationCode)
-                .textFieldStyle(.roundedBorder)
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-            IndigoPrimaryButton("全部一致，发送配对密钥", isLoading: isBusy, disabled: confirmationCode.count != 8) {
-                Task { await sendEncryptedPairing() }
-            }
-
-            Button("不一致，停止配对") {
-                fetchedOffer = nil
-                stage = .mismatch
-            }
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(Indigo21.danger)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var mismatchStageView: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                Circle().fill(Indigo21.dangerBg)
-                Image(systemName: "nosign")
-                    .font(.system(size: 38, weight: .semibold))
-                    .foregroundStyle(Indigo21.danger)
-            }
-            .frame(width: 80, height: 80)
-            .padding(.top, 56)
-
-            Text("配对已暂停")
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(Indigo21.ink)
-
-            Text("会话指纹不一致，未向新设备发送任何密钥，临时 X-Wing 会话已作废。原设备离线访问不受影响。")
-                .font(.system(size: 15.5))
-                .foregroundStyle(Indigo21.sub)
-                .multilineTextAlignment(.center)
-
-            IndigoPrimaryButton("重新配对") {
-                stage = .setup
-            }
-            .padding(.top, 24)
-        }
-    }
-
-    private func segBtn(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13.5, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? Indigo21.ink : Indigo21.sub)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .background(active ? Indigo21.card : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func openReceiverWindow() async {
-        do {
-            let res = try await vault.startReceivingPairing()
-            sessionFingerprint = res.fingerprint
-        } catch {
-            showToast(error.localizedDescription)
-        }
-    }
-
-    private func fetchRemoteOffer(endpoint: NWEndpoint? = nil) async {
-        let port = UInt16(targetPort.trimmingCharacters(in: .whitespacesAndNewlines))
-        selectedEndpoint = endpoint
-        confirmationCode = ""
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let res = try await vault.fetchPeerPairingOffer(
-                endpoint: endpoint,
-                host: targetHost.trimmingCharacters(in: .whitespacesAndNewlines),
-                port: port
-            )
-            fetchedOffer = res.offer
-            sessionFingerprint = res.fingerprint
-            stage = .fingerprint
-        } catch {
-            showToast(error.localizedDescription)
-        }
-    }
-
-    private func sendEncryptedPairing() async {
-        guard let offer = fetchedOffer else { return }
-        let port = UInt16(targetPort.trimmingCharacters(in: .whitespacesAndNewlines))
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            let peerName = try await vault.completeXWingPairingAsSender(
-                offer: offer, code: confirmationCode, endpoint: selectedEndpoint,
-                host: targetHost.trimmingCharacters(in: .whitespacesAndNewlines),
-                port: port
-            )
-            confirmationCode = ""
-            showToast("已完成与「\(peerName)」的 X-Wing 配对")
-            try? await Task.sleep(for: .seconds(0.8))
-            dismiss()
-        } catch {
-            confirmationCode = ""
-            stage = .setup
-            showToast(error.localizedDescription)
-        }
-    }
-
-    private func formatFingerprint(_ fp: String) -> String {
-        let parts = fp.components(separatedBy: " · ")
-        if parts.count == 6 {
-            return "\(parts[0])  \(parts[1])  \(parts[2])\n\(parts[3])  \(parts[4])  \(parts[5])"
-        }
-        return fp
-    }
-
-    private func showToast(_ msg: String) {
-        withAnimation { statusMessage = msg }
-        Task {
-            try? await Task.sleep(for: .seconds(2.8))
-            withAnimation { if statusMessage == msg { statusMessage = nil } }
         }
     }
 }
@@ -1012,7 +445,6 @@ public struct SynologySyncView: View {
 
 public struct HistoryGapDetailView: View {
     @ObservedObject var vault: VaultController
-    @ObservedObject var bonjour: BonjourPeerLocator
     @Environment(\.dismiss) private var dismiss
 
     public var body: some View {
@@ -1052,12 +484,10 @@ public struct HistoryGapDetailView: View {
                     Text("请与另一台可信设备直连，核对并补齐缺少的记录后再继续同步。")
                         .font(.system(size: 14)).foregroundStyle(Indigo21.sub)
 
-                    NavigationLink {
-                        PeerDirectSyncView(vault: vault, bonjour: bonjour)
-                    } label: {
+                    Button { dismiss() } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "laptopcomputer")
-                            Text("前往设备直连")
+                            Text("返回同步并选择设备")
                         }
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
@@ -1257,20 +687,22 @@ public struct TrustedDevicesView: View {
 
                 Spacer()
 
-                NavigationLink {
-                    FaceToFacePairingView(vault: vault)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus")
-                        Text("配对新设备")
+                if vault.hasLocalRecords {
+                    NavigationLink {
+                        AuthorizeDeviceView(vault: vault)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.and.arrow.up")
+                            Text(kfTr("sync.pairTabSend"))
+                        }
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(Indigo21.action, in: Capsule())
                     }
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(Indigo21.action, in: Capsule())
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 108)
                 }
-                .buttonStyle(.plain)
-                .padding(.bottom, 108)
             }
             .padding(.horizontal, Indigo21.gutter)
         }
