@@ -1,5 +1,6 @@
 import KeyfoldCore
 import SwiftUI
+import Network
 
 /// Sync Overview Tab matching `docs/design/ios/flows.js` (`screens.sync`) with Indigo 21
 /// tilted device artwork (`SyncDeviceArtView`), P2P Direct, Face-to-Face Pairing, and Synology Hub flows.
@@ -59,7 +60,7 @@ public struct SyncHubView: View {
                                     syncRow(
                                         icon: "laptopcomputer",
                                         title: "设备直连",
-                                        subtitle: profile.trustedPeers.isEmpty ? "暂无已配对设备" : "\(profile.trustedPeers[0].name) · 同一局域网"
+                                        subtitle: profile.trustedPeers.isEmpty ? "暂无已配对设备" : "已配对 \(profile.trustedPeers.count) 台设备"
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -180,8 +181,8 @@ public struct SyncHubView: View {
         switch profile.honestSyncState {
         case .hubUnverified:
             DesignCallout(icon: "cloud", title: "群晖已同步 · 未独立核验", message: "与另一台可信设备直连，核对是否缺少更改。", tone: .pending)
-        case .p2pVerified:
-            DesignCallout(icon: "checkmark.shield", title: "已与 Mac 直连核验", message: "刚刚已与 MacBook Pro 核对双方的版本记录。", tone: .ok)
+        case .p2pVerified(let peer, _):
+            DesignCallout(icon: "checkmark.shield", title: "已与 \(peer) 直连核验", message: "上次直连时，两台设备的版本记录一致。", tone: .ok)
         case .localOnly:
             DesignCallout(icon: "iphone", title: "仅保存在本机", message: "可随时配对附近的设备，或绑定自建中心。", tone: .neutral)
         case .queued:
@@ -201,7 +202,7 @@ public struct PeerDirectSyncView: View {
     @ObservedObject var bonjour: BonjourPeerLocator
     @Environment(\.dismiss) private var dismiss
     @State private var showPeerOptions: Bool = false
-    @State private var manualHost: String = "127.0.0.1"
+    @State private var manualHost: String = ""
     @State private var manualPort: String = ""
     @State private var statusBanner: String?
 
@@ -239,25 +240,26 @@ public struct PeerDirectSyncView: View {
                         DesignCallout(
                             icon: "antenna.radiowaves.left.and.right",
                             title: "本机直连服务已就绪（端口 \(port)）",
-                            message: "局域网 Bonjour (_keyfold._tcp) 已广播，另一台 Mac/iPhone 可直接连接同步。",
+                            message: "双方解锁并打开同步页后，会自动识别已配对设备。",
                             tone: .ok
                         )
                     }
 
+                    if let code = vault.lanDeviceLabel { Text("本机标识 " + code).font(.caption.monospaced()) }
                     if let profile = vault.activeProfile {
-                        if !bonjour.discoveredPeers.isEmpty {
-                            Text("局域网发现的设备").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
+                        let available = vault.recognizedPeers(bonjour.discoveredPeers)
+                        if !available.isEmpty {
+                            Text("附近已配对的设备").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
                             GroupedCard {
-                                ForEach(Array(bonjour.discoveredPeers.enumerated()), id: \.element.id) { idx, peer in
+                                ForEach(Array(available.enumerated()), id: \.element.id) { idx, peer in
                                     if idx > 0 { InsetDivider(leading: 60) }
                                     Button {
                                         Task {
                                             do {
                                                 let sum = try await vault.syncWithLANPeer(
-                                                    endpoint: peer.endpoint,
-                                                    peerDisplayName: peer.displayName
+                                                    endpoint: peer.endpoint
                                                 )
-                                                showBanner("直连同步完成：上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)")
+                                                showBanner(sum.checkpointVerified ? "直连核验通过，上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)" : "检查点未一致，请重新同步")
                                             } catch {
                                                 showBanner(error.localizedDescription)
                                             }
@@ -334,22 +336,21 @@ public struct PeerDirectSyncView: View {
                                             host: manualHost.trimmingCharacters(in: .whitespacesAndNewlines),
                                             port: p
                                         )
-                                        showBanner("直连同步完成：上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)")
+                                        showBanner(sum.checkpointVerified ? "直连核验通过，上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)" : "检查点未一致，请重新同步")
                                     } catch {
                                         showBanner(error.localizedDescription)
                                     }
-                                } else if let firstPeer = bonjour.discoveredPeers.first {
+                                } else if available.count == 1, let firstPeer = available.first {
                                     do {
                                         let sum = try await vault.syncWithLANPeer(
-                                            endpoint: firstPeer.endpoint,
-                                            peerDisplayName: firstPeer.displayName
+                                            endpoint: firstPeer.endpoint
                                         )
-                                        showBanner("直连同步完成：上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)")
+                                        showBanner(sum.checkpointVerified ? "直连核验通过，上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)" : "检查点未一致，请重新同步")
                                     } catch {
                                         showBanner(error.localizedDescription)
                                     }
                                 } else {
-                                    showBanner("请先发现附近设备或填写对端局域网端口")
+                                    showBanner("请选择一台已配对的设备，或填写对端地址和端口")
                                 }
                             }
                         }
@@ -416,8 +417,11 @@ public struct FaceToFacePairingView: View {
 
     @State private var senderMode: Bool = false
     @State private var stage: PairingStage = .setup
-    @State private var targetHost: String = "127.0.0.1"
+    @State private var targetHost: String = ""
     @State private var targetPort: String = ""
+    @StateObject private var pairingBrowser = BonjourPeerLocator()
+    @State private var selectedEndpoint: NWEndpoint?
+    @State private var confirmationCode = ""
     @State private var fetchedOffer: PairingOfferDTO?
     @State private var sessionFingerprint: String = "正在生成 X-Wing 会话指纹…"
     @State private var statusMessage: String?
@@ -470,12 +474,14 @@ public struct FaceToFacePairingView: View {
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .onAppear {
+            pairingBrowser.startBrowsing()
             senderMode = vault.isUnlocked
             if !senderMode {
                 Task { await openReceiverWindow() }
             }
         }
         .onDisappear {
+            pairingBrowser.stopBrowsing()
             vault.cancelReceivingPairing()
         }
     }
@@ -501,7 +507,7 @@ public struct FaceToFacePairingView: View {
                         RoundedRectangle(cornerRadius: 25, style: .continuous)
                             .fill(.white)
                             .shadow(color: Color.black.opacity(0.06), radius: 12, y: 4)
-                        Image(systemName: "qrcode")
+                        Image(systemName: "antenna.radiowaves.left.and.right")
                             .resizable()
                             .scaledToFit()
                             .foregroundStyle(Color(hex: "#121E40"))
@@ -524,7 +530,15 @@ public struct FaceToFacePairingView: View {
                         }
                     }
 
-                    Text(formatFingerprint(vault.activePairingFingerprint ?? sessionFingerprint))
+                    if let offer = vault.activePairingOffer, let code = vault.pairingCode {
+                        Text("设备代号 " + String(offer.serviceName.suffix(8))).monospaced()
+                        Text("一次性配对码 " + code).font(.title3.bold()).monospacedDigit().privacySensitive()
+                        Text("仅在自己的旧设备上输入。配对码 3 分钟内有效。").font(.caption)
+                    }
+                    if vault.activePairingOffer == nil && vault.lastPairedNotice == nil {
+                        Button("重新生成配对码") { Task { await openReceiverWindow() } }
+                    }
+                    Text(formatFingerprint(vault.activePairingFingerprint ?? ""))
                         .font(.system(size: 20, weight: .semibold, design: .monospaced))
                         .lineSpacing(8)
                         .foregroundStyle(Indigo21.brand)
@@ -545,9 +559,14 @@ public struct FaceToFacePairingView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("输入新设备的局域网地址与接收端口，拉取其一次性 X-Wing 公钥并核对 6 组会话指纹。")
+                    Text("按新设备显示的代号选择，核对指纹后输入配对码。也可手动填写地址。")
                         .font(.system(size: 15))
                         .foregroundStyle(Indigo21.sub)
+                    ForEach(pairingBrowser.discoveredPeers.filter { $0.displayName.hasPrefix("kf-pair-") && $0.displayName.count == 16 }) { peer in
+                        Button("连接设备 " + String(peer.displayName.suffix(8))) {
+                            Task { await fetchRemoteOffer(endpoint: peer.endpoint) }
+                        }.disabled(isBusy || !vault.isUnlocked)
+                    }
 
                     GroupedCard {
                         VStack(alignment: .leading, spacing: 4) {
@@ -575,11 +594,11 @@ public struct FaceToFacePairingView: View {
                     DesignCallout(
                         icon: "checkmark.shield",
                         title: "单次 X-Wing HPKE 封装",
-                        message: "仅传输当前身份的 Secret Key 与密文 KFW1 包，绝不发送主密码。",
+                        message: "加密传输当前身份的 Secret Key、密钥信封和两台设备的配对密钥。主密码留在本机。",
                         tone: .brand
                     )
 
-                    IndigoPrimaryButton("连接并核对会话指纹", isLoading: isBusy, disabled: UInt16(targetPort) == nil || !vault.isUnlocked) {
+                    IndigoPrimaryButton("连接并核对会话指纹", isLoading: isBusy, disabled: targetHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (UInt16(targetPort) ?? 0) == 0 || !vault.isUnlocked) {
                         Task { await fetchRemoteOffer() }
                     }
                 }
@@ -612,7 +631,12 @@ public struct FaceToFacePairingView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(Indigo21.sub)
 
-            IndigoPrimaryButton("全部一致，发送配对密钥", isLoading: isBusy) {
+            SecureField("新设备上显示的 8 位配对码", text: $confirmationCode)
+                .textFieldStyle(.roundedBorder)
+                #if os(iOS)
+                .keyboardType(.numberPad)
+                #endif
+            IndigoPrimaryButton("全部一致，发送配对密钥", isLoading: isBusy, disabled: confirmationCode.count != 8) {
                 Task { await sendEncryptedPairing() }
             }
 
@@ -674,12 +698,15 @@ public struct FaceToFacePairingView: View {
         }
     }
 
-    private func fetchRemoteOffer() async {
-        guard let port = UInt16(targetPort.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+    private func fetchRemoteOffer(endpoint: NWEndpoint? = nil) async {
+        let port = UInt16(targetPort.trimmingCharacters(in: .whitespacesAndNewlines))
+        selectedEndpoint = endpoint
+        confirmationCode = ""
         isBusy = true
         defer { isBusy = false }
         do {
             let res = try await vault.fetchPeerPairingOffer(
+                endpoint: endpoint,
                 host: targetHost.trimmingCharacters(in: .whitespacesAndNewlines),
                 port: port
             )
@@ -692,20 +719,23 @@ public struct FaceToFacePairingView: View {
     }
 
     private func sendEncryptedPairing() async {
-        guard let offer = fetchedOffer,
-              let port = UInt16(targetPort.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        guard let offer = fetchedOffer else { return }
+        let port = UInt16(targetPort.trimmingCharacters(in: .whitespacesAndNewlines))
         isBusy = true
         defer { isBusy = false }
         do {
             let peerName = try await vault.completeXWingPairingAsSender(
-                offer: offer,
+                offer: offer, code: confirmationCode, endpoint: selectedEndpoint,
                 host: targetHost.trimmingCharacters(in: .whitespacesAndNewlines),
                 port: port
             )
+            confirmationCode = ""
             showToast("已完成与「\(peerName)」的 X-Wing 配对")
             try? await Task.sleep(for: .seconds(0.8))
             dismiss()
         } catch {
+            confirmationCode = ""
+            stage = .setup
             showToast(error.localizedDescription)
         }
     }
@@ -1215,7 +1245,7 @@ public struct TrustedDevicesView: View {
                             HStack {
                                 Text(peer.name).font(.system(size: 15)).foregroundStyle(Indigo21.sub)
                                 Spacer()
-                                Text("已配对").font(.system(size: 15)).foregroundStyle(Indigo21.ink)
+                                Text(vault.lanLabel(for: peer) ?? "未配对").font(.system(size: 15, design: .monospaced)).foregroundStyle(Indigo21.ink)
                             }
                             .padding(.horizontal, 16).frame(minHeight: 54)
                         }

@@ -130,6 +130,7 @@ public final class EncryptedVaultStorage: Sendable {
     private struct LocalSettings: Codable {
         let hub: SynologyHubConfig?
         let defaults: [String: UUID]
+        let links: [String: Data]?
     }
 
     // A separate device-local key, never the paired Secret Key or vault root key.
@@ -150,7 +151,10 @@ public final class EncryptedVaultStorage: Sendable {
             if profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty || profile.conflictItemTitle != nil {
                 migrate = true
             }
-            guard let sealed = profile.sealedLocalSettings else { continue }
+            guard let sealed = profile.sealedLocalSettings else {
+                profiles[i].lanLinks = nil
+                continue
+            }
             var key = try keys.loadSecretKey(forVaultID: Self.settingsKeyID(profile))
             defer { key.resetBytes(in: 0..<key.count) }
             let opened = try RustCryptoCore.openItemRecord(
@@ -160,6 +164,7 @@ public final class EncryptedVaultStorage: Sendable {
             let settings = try decoder.decode(LocalSettings.self, from: opened.plaintext)
             profiles[i].synologyHub = settings.hub
             profiles[i].defaultAccountIDs = settings.defaults
+            profiles[i].lanLinks = settings.links
             profiles[i].sealedLocalSettings = nil
         }
         // Only replace the legacy catalog once all profiles can be read and sealed.
@@ -172,7 +177,7 @@ public final class EncryptedVaultStorage: Sendable {
         let catalog = try profiles.map { profile in
             var entry = profile
             entry.conflictItemTitle = nil // Reconstructed from authenticated objects on unlock.
-            guard profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty else { return entry }
+            guard profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty || profile.lanLinks != nil else { return entry }
             let account = Self.settingsKeyID(profile)
             var key: Data
             do {
@@ -182,12 +187,13 @@ public final class EncryptedVaultStorage: Sendable {
                 try keys.saveSecretKey(key, forVaultID: account, requireBiometry: false)
             }
             defer { key.resetBytes(in: 0..<key.count) }
-            let settings = LocalSettings(hub: profile.synologyHub, defaults: profile.defaultAccountIDs)
+            let settings = LocalSettings(hub: profile.synologyHub, defaults: profile.defaultAccountIDs, links: profile.lanLinks)
             entry.sealedLocalSettings = try RustCryptoCore.sealItemRecord(
                 rootKey: key, vaultID: profile.vaultID, generation: profile.keyGeneration,
                 revisionID: RustCryptoCore.generateRootKey(), authorDeviceID: profile.localDeviceID,
                 plaintext: encoder.encode(settings)
             ).sealedBytes
+            entry.lanLinks = nil
             entry.synologyHub = nil
             entry.defaultAccountIDs = [:]
             return entry

@@ -45,23 +45,17 @@ public struct TrustedPeer: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public var name: String
     public var deviceIDHex: String
-    public var p256Fingerprint: String
-    public var mldsa65Fingerprint: String
     public var lastVerifiedAt: Date?
 
     public init(
         id: UUID = UUID(),
         name: String,
         deviceIDHex: String,
-        p256Fingerprint: String,
-        mldsa65Fingerprint: String,
         lastVerifiedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
         self.deviceIDHex = deviceIDHex
-        self.p256Fingerprint = p256Fingerprint
-        self.mldsa65Fingerprint = mldsa65Fingerprint
         self.lastVerifiedAt = lastVerifiedAt
     }
 }
@@ -209,7 +203,8 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
     public var missingParentHex: String?
     /// Per exact domain default account ID (`domain -> LoginItem.id`).
     public var defaultAccountIDs: [String: UUID]
-    // Present only in the on-disk catalog, never sent to a peer.
+    // Only persisted inside sealedLocalSettings. One random secret per pairing.
+    var lanLinks: [String: Data]?
     var sealedLocalSettings: Data?
 
     public init(
@@ -275,7 +270,7 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
         if totalQueueCount > 0 && (!trustedPeers.isEmpty || synologyHub?.isApprovedByDSM == true) {
             return .queued(count: totalQueueCount)
         }
-        if let peer = trustedPeers.first, let verifiedAt = lastPeerVerifiedAt {
+        if let verifiedAt = lastPeerVerifiedAt, let peer = trustedPeers.first(where: { $0.lastVerifiedAt == verifiedAt }) {
             if let hub = synologyHub, let hubAt = hub.lastSyncedAt, hubAt > verifiedAt {
                 return .hubUnverified(endpointHost: hub.hostDisplay, pendingUploads: pendingHubCount, lastSyncAt: hubAt)
             }

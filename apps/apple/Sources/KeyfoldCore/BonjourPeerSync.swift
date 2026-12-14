@@ -55,7 +55,7 @@ public final class BonjourPeerLocator: ObservableObject {
         params.includePeerToPeer = true
 
         let browser = NWBrowser(for: descriptor, using: params)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
             let mapped: [DiscoveredBonjourPeer] = results.compactMap { result in
                 if case let .service(name, type, _, _) = result.endpoint {
                     return DiscoveredBonjourPeer(
@@ -67,15 +67,18 @@ public final class BonjourPeerLocator: ObservableObject {
                 }
                 return nil
             }
-            Task { @MainActor [weak self] in
+            Task { @MainActor [weak self, weak browser] in
+                guard let browser, self?.browser === browser else { return }
                 self?.discoveredPeers = mapped
             }
         }
-        browser.stateUpdateHandler = { [weak self] state in
-            Task { @MainActor [weak self] in
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            Task { @MainActor [weak self, weak browser] in
+                guard let browser, self?.browser === browser else { return }
                 if case .ready = state {
                     self?.isBrowsing = true
                 } else if case .failed = state {
+                    self?.discoveredPeers = []
                     self?.isBrowsing = false
                 }
             }
@@ -86,6 +89,7 @@ public final class BonjourPeerLocator: ObservableObject {
     }
 
     public func stopBrowsing() {
+        discoveredPeers = []
         browser?.cancel()
         browser = nil
         isBrowsing = false
@@ -95,12 +99,15 @@ public final class BonjourPeerLocator: ObservableObject {
 // MARK: - X-Wing Pairing Payloads & Framing
 
 public struct PairingOfferDTO: Codable, Sendable, Equatable {
+    public let protocolVersion: Int
     public let receiverDeviceName: String
-    public let receiverDeviceIDHex: String
     public let xwingPublicKeyBase64: String // 1216 bytes
     public let sessionNonceBase64: String   // 16 bytes
     public let expiresAtUnix: UInt64
 
+    public var serviceName: String {
+        "kf-pair-" + (sessionNonce ?? Data()).prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
     public var xwingPublicKey: Data? { Data(base64Encoded: xwingPublicKeyBase64) }
     public var sessionNonce: Data? { Data(base64Encoded: sessionNonceBase64) }
 }
@@ -113,6 +120,7 @@ public struct PairingSecretPayload: Codable, Sendable, Equatable {
     public let keyGeneration: UInt32
     public let secretKey: Data       // 32 bytes
     public let wrappedRootKey: Data  // 115 bytes KFW1
+    public let linkSecret: Data
     public let senderDeviceName: String
     public let senderDeviceIDHex: String
 }
@@ -123,15 +131,17 @@ public final class EphemeralPairingSession: @unchecked Sendable {
     private var seed: [UInt8]
     private var consumed: Bool = false
     public let offer: PairingOfferDTO
+    public let code: String
 
-    public init(receiverDeviceName: String, receiverDeviceIDHex: String, ttlSeconds: UInt64 = 180) throws {
+    public init(receiverDeviceName: String, ttlSeconds: UInt64 = 180) throws {
         let kp = try RustCryptoCore.generateXWingKeyPair()
         let nonce = try RustCryptoCore.generateVaultID()
         let expires = UInt64(Date().timeIntervalSince1970) + ttlSeconds
+        self.code = String(format: "%08d", Int.random(in: 0..<100_000_000))
         self.seed = [UInt8](kp.seed)
         self.offer = PairingOfferDTO(
+            protocolVersion: 2,
             receiverDeviceName: receiverDeviceName,
-            receiverDeviceIDHex: receiverDeviceIDHex,
             xwingPublicKeyBase64: kp.publicKey.base64EncodedString(),
             sessionNonceBase64: nonce.base64EncodedString(),
             expiresAtUnix: expires
@@ -153,7 +163,10 @@ public final class EphemeralPairingSession: @unchecked Sendable {
             return copy
         }()
 
-        let info = Data("keyfold/v0/pair-lan".utf8)
+        guard let nonce = offer.sessionNonce, aad == (try RustCryptoCore.buildPairingAAD(sessionNonce: nonce)) else {
+            throw LANPeerError.fingerprintMismatch
+        }
+        let info = Data(("keyfold/v2/pair-lan/" + code).utf8)
         let plaintext = try RustCryptoCore.openXWingHPKE(
             recipientSeed: seedData,
             encapsulatedKey: encapsulatedKey,
@@ -196,13 +209,16 @@ public enum LANPeerError: LocalizedError, Equatable, Sendable {
         case .frameTooLarge: return "消息体积超过 4 MiB 安全上限"
         case .remoteError(let msg): return "对端拒绝请求：\(msg)"
         case .pairingNotActive: return "对端尚未开启当面配对接收窗口"
-        case .fingerprintMismatch: return "安全指纹核对不一致，已中止配对"
+        case .fingerprintMismatch: return "设备身份校验未通过，请确认双方已配对并已解锁"
         }
     }
 }
 
 private struct FrameEnvelope: Codable, Sendable {
     var op: String
+    var tag: String?
+    var nonce: String?
+    var proof: String?
     var spaceID: String?
     var objectID: String?
     var cursor: String?
@@ -270,7 +286,7 @@ private enum FrameCodec {
         }
     }
 
-    static func receiveFrame(over connection: NWConnection) async throws -> (FrameEnvelope, Data) {
+    static func receiveBody(over connection: NWConnection, limit: Int) async throws -> Data {
         let lenBytes = try await receiveExact(4, over: connection)
         let base = lenBytes.startIndex
         let totalLen = Int(
@@ -279,45 +295,59 @@ private enum FrameCodec {
             | (UInt32(lenBytes[base + 2]) << 8)
             | UInt32(lenBytes[base + 3])
         )
-        guard totalLen >= 4, totalLen <= maxFrameBytes else { throw LANPeerError.frameTooLarge }
-        let body = try await receiveExact(totalLen, over: connection)
-        return try decode(body)
+        guard totalLen >= 4, totalLen <= limit else { throw LANPeerError.frameTooLarge }
+        return try await receiveExact(totalLen, over: connection)
+    }
+
+    static func receiveFrame(over connection: NWConnection) async throws -> (FrameEnvelope, Data) {
+        try decode(await receiveBody(over: connection, limit: 32_768))
+    }
+    static func receiveSecure(over connection: NWConnection, channel: LANChannel, reply: Bool) async throws -> (FrameEnvelope, Data) {
+        let sealed = try await receiveBody(over: connection, limit: maxFrameBytes + 28)
+        return try decode(channel.open(sealed, reply: reply))
     }
 }
 
 // MARK: - Real LAN Peer Sync Server (`NWListener` advertising `_keyfold._tcp`)
 
-/// Local-network direct peer server implementing the framed Keyfold v0 ciphertext exchange
+/// Local-network direct peer server implementing authenticated LAN v2 ciphertext exchange
 /// AND ephemeral X-Wing HPKE face-to-face pairing receiver.
 public final class LANPeerSyncServer: @unchecked Sendable {
     public struct Delegate: Sendable {
+        let identity: @MainActor @Sendable () -> LANIdentity?
         public let deviceName: @Sendable () -> String
         public let listObjects: @Sendable (_ spaceID: String, _ after: String?) -> (ids: [String], next: String?)
         public let fetchObject: @Sendable (_ spaceID: String, _ objectID: String) -> Data?
-        public let receiveObject: @Sendable (_ spaceID: String, _ objectID: String, _ bytes: Data) -> Bool
-        public let currentHeads: @Sendable (_ spaceID: String) -> [String]
-        public let activePairingSession: @Sendable () -> EphemeralPairingSession?
-        public let onPairingReceived: @Sendable (_ payload: PairingSecretPayload) async -> Bool
+        public let receiveObject: @MainActor @Sendable (_ spaceID: String, _ objectID: String, _ bytes: Data) -> Bool
+        public let currentHeads: @MainActor @Sendable (_ spaceID: String) -> [String]
+        public let activePairingSession: @MainActor @Sendable () -> EphemeralPairingSession?
+        let onPairingRejected: @MainActor @Sendable (EphemeralPairingSession) -> Void
+        public let onPairingReceived: @MainActor @Sendable (_ payload: PairingSecretPayload, _ session: EphemeralPairingSession) -> String?
 
-        public init(
+        init(
+            identity: @escaping @MainActor @Sendable () -> LANIdentity?,
             deviceName: @escaping @Sendable () -> String,
             listObjects: @escaping @Sendable (_ spaceID: String, _ after: String?) -> (ids: [String], next: String?),
             fetchObject: @escaping @Sendable (_ spaceID: String, _ objectID: String) -> Data?,
-            receiveObject: @escaping @Sendable (_ spaceID: String, _ objectID: String, _ bytes: Data) -> Bool,
-            currentHeads: @escaping @Sendable (_ spaceID: String) -> [String],
-            activePairingSession: @escaping @Sendable () -> EphemeralPairingSession?,
-            onPairingReceived: @escaping @Sendable (_ payload: PairingSecretPayload) async -> Bool
+            receiveObject: @escaping @MainActor @Sendable (_ spaceID: String, _ objectID: String, _ bytes: Data) -> Bool,
+            currentHeads: @escaping @MainActor @Sendable (_ spaceID: String) -> [String],
+            activePairingSession: @escaping @MainActor @Sendable () -> EphemeralPairingSession?,
+            onPairingRejected: @escaping @MainActor @Sendable (EphemeralPairingSession) -> Void,
+            onPairingReceived: @escaping @MainActor @Sendable (_ payload: PairingSecretPayload, _ session: EphemeralPairingSession) -> String?
         ) {
+            self.identity = identity
             self.deviceName = deviceName
             self.listObjects = listObjects
             self.fetchObject = fetchObject
             self.receiveObject = receiveObject
             self.currentHeads = currentHeads
             self.activePairingSession = activePairingSession
+            self.onPairingRejected = onPairingRejected
             self.onPairingReceived = onPairingReceived
         }
     }
 
+    private let slots = DispatchSemaphore(value: 16)
     private let listener: NWListener
     private let delegate: Delegate
     private let queue = DispatchQueue(label: "app.keyfold.lan-sync-server", qos: .userInitiated)
@@ -371,26 +401,54 @@ public final class LANPeerSyncServer: @unchecked Sendable {
         listener.cancel()
     }
 
+    func advertise(_ name: String?) {
+        listener.service = name.map { NWListener.Service(name: $0, type: BonjourPeerLocator.serviceType) }
+    }
+
     private func handleIncoming(_ conn: NWConnection) {
+        guard slots.wait(timeout: .now()) == .success else { conn.cancel(); return }
         conn.start(queue: queue)
-        Task { [delegate] in
-            defer { conn.cancel() }
+        queue.asyncAfter(deadline: .now() + 15) { [weak conn] in conn?.cancel() }
+        Task { [delegate, slots] in
+            defer { conn.cancel(); slots.signal() }
             do {
-                let (req, payload) = try await FrameCodec.receiveFrame(over: conn)
-                let (respEnv, respPayload) = await Self.process(req: req, payload: payload, delegate: delegate)
-                let encoded = try FrameCodec.encode(header: respEnv, payload: respPayload)
-                try await FrameCodec.send(encoded, over: conn)
-            } catch {
-                // Connection closed or malformed frame: fail closed cleanly.
-            }
+                let (hello, payload) = try await FrameCodec.receiveFrame(over: conn)
+                if hello.op == "PAIR_INFO" || hello.op == "PAIR_SUBMIT" {
+                    let (env, body) = await Self.process(req: hello, payload: payload, delegate: delegate)
+                    try await FrameCodec.send(FrameCodec.encode(header: env, payload: body), over: conn)
+                    return
+                }
+                guard hello.op == "HELLO2", let tag = hello.tag, let c = hello.nonce,
+                      let identity = await delegate.identity(), let link = identity.contacts[tag] else { return }
+                let s = try RustCryptoCore.generateRootKey().base64EncodedString()
+                let channel = try LANChannel(link: link, client: tag, server: identity.tag, challenge: c, response: s)
+                let ack = FrameEnvelope(op: "HELLO2_OK", tag: identity.tag, nonce: s, proof: channel.proof)
+                try await FrameCodec.send(FrameCodec.encode(header: ack), over: conn)
+                let (req, body) = try await FrameCodec.receiveSecure(over: conn, channel: channel, reply: false)
+                let (env, result) = try await Self.authorized(req, body, tag, link, delegate)
+                let frame = try FrameCodec.encode(header: env, payload: result)
+                try await FrameCodec.send(channel.seal(frame, reply: true), over: conn)
+            } catch { /* Unauthenticated requests never reach storage. */ }
         }
     }
 
+    @MainActor private static func authorized(
+        _ req: FrameEnvelope, _ payload: Data, _ tag: String, _ link: LANIdentity.Link, _ delegate: Delegate
+    ) throws -> (FrameEnvelope, Data) {
+        guard let live = delegate.identity(), live.contacts[tag] == link, req.spaceID == live.space,
+              ["LIST", "FETCH", "PUT", "CHECKPOINT"].contains(req.op),
+              req.objectID.map({ Data(hex64: $0) != nil }) ?? true else {
+            throw LANPeerError.fingerprintMismatch
+        }
+        return process(req: req, payload: payload, delegate: delegate)
+    }
+
+    @MainActor
     private static func process(
         req: FrameEnvelope,
         payload: Data,
         delegate: Delegate
-    ) async -> (FrameEnvelope, Data) {
+    ) -> (FrameEnvelope, Data) {
         switch req.op {
         case "LIST":
             guard let spaceID = req.spaceID else {
@@ -443,12 +501,15 @@ public final class LANPeerSyncServer: @unchecked Sendable {
             }
             do {
                 let opened = try session.openOnce(encapsulatedKey: encKey, aad: aad, ciphertext: payload)
-                let ok = await delegate.onPairingReceived(opened)
-                return ok
-                    ? (FrameEnvelope(op: "PAIR_OK", ok: true, deviceName: delegate.deviceName()), Data())
-                    : (FrameEnvelope(op: "ERR", ok: false, error: "import_failed"), Data())
+                guard let deviceID = delegate.onPairingReceived(opened, session) else {
+                    delegate.onPairingRejected(session)
+                    return (FrameEnvelope(op: "ERR", ok: false, error: "import_failed"), Data())
+                }
+                let proof = LANIdentity.mac(opened.linkSecret, "paired/" + session.offer.sessionNonceBase64 + "/" + deviceID)
+                return (FrameEnvelope(op: "PAIR_OK", tag: deviceID, proof: proof.base64EncodedString(), ok: true), Data())
             } catch {
-                return (FrameEnvelope(op: "ERR", ok: false, error: "\(error)"), Data())
+                delegate.onPairingRejected(session)
+                return (FrameEnvelope(op: "ERR", ok: false, error: "pairing_rejected"), Data())
             }
 
         default:
@@ -463,13 +524,26 @@ public final class LANPeerSyncServer: @unchecked Sendable {
 public final class LANPeerTransport: CiphertextTransport, Sendable {
     public let endpoint: NWEndpoint
     public let spaceID: String
+    private let current: (@MainActor @Sendable () -> LANIdentity?)?
+    private let pin = PeerPin()
+    var peerID: String? { pin.deviceID }
+
+    init(endpoint: NWEndpoint, spaceID: String, expectedDevice: String?,
+         current: @escaping @MainActor @Sendable () -> LANIdentity?) {
+        self.endpoint = endpoint
+        self.spaceID = spaceID
+        self.current = current
+        if let expectedDevice { _ = pin.accept(expectedDevice) }
+    }
 
     public init(endpoint: NWEndpoint, spaceID: String) {
+        self.current = nil
         self.endpoint = endpoint
         self.spaceID = spaceID
     }
 
     public init(host: String, port: UInt16, spaceID: String) {
+        self.current = nil
         let nwPort = NWEndpoint.Port(rawValue: port) ?? .http
         self.endpoint = .hostPort(host: NWEndpoint.Host(host), port: nwPort)
         self.spaceID = spaceID
@@ -481,6 +555,8 @@ public final class LANPeerTransport: CiphertextTransport, Sendable {
         let conn = NWConnection(to: endpoint, using: params)
         let queue = DispatchQueue(label: "app.keyfold.lan-sync-client", qos: .userInitiated)
 
+        defer { conn.cancel() }
+        queue.asyncAfter(deadline: .now() + 12) { [weak conn] in conn?.cancel() }
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             let resumed = LockedFlag()
             conn.stateUpdateHandler = { state in
@@ -499,11 +575,28 @@ public final class LANPeerTransport: CiphertextTransport, Sendable {
             }
             conn.start(queue: queue)
         }
-        defer { conn.cancel() }
 
         let encoded = try FrameCodec.encode(header: env, payload: payload)
-        try await FrameCodec.send(encoded, over: conn)
-        let (respEnv, respPayload) = try await FrameCodec.receiveFrame(over: conn)
+        let (respEnv, respPayload): (FrameEnvelope, Data)
+        if let current {
+            guard let identity = await current(), identity.space == spaceID else { throw SyncEngineError.locked }
+            let nonce = try RustCryptoCore.generateRootKey().base64EncodedString()
+            let hello = FrameEnvelope(op: "HELLO2", tag: identity.tag, nonce: nonce)
+            try await FrameCodec.send(FrameCodec.encode(header: hello), over: conn)
+            let (ack, _) = try await FrameCodec.receiveFrame(over: conn)
+            guard ack.op == "HELLO2_OK", let tag = ack.tag, let s = ack.nonce,
+                  let link = identity.contacts[tag] else { throw LANPeerError.fingerprintMismatch }
+            let channel = try LANChannel(link: link, client: identity.tag, server: tag, challenge: nonce, response: s)
+            guard channel.verify(ack.proof), pin.accept(link.deviceID),
+                  await current()?.contacts[tag] == link else { throw LANPeerError.fingerprintMismatch }
+            try await FrameCodec.send(channel.seal(encoded, reply: false), over: conn)
+            (respEnv, respPayload) = try await FrameCodec.receiveSecure(over: conn, channel: channel, reply: true)
+            guard respEnv.op == env.op + "_OK" else { throw LANPeerError.malformedFrame }
+        } else {
+            guard env.op == "PAIR_INFO" || env.op == "PAIR_SUBMIT" else { throw LANPeerError.fingerprintMismatch }
+            try await FrameCodec.send(encoded, over: conn)
+            (respEnv, respPayload) = try await FrameCodec.receiveFrame(over: conn)
+        }
         if respEnv.ok != true {
             throw LANPeerError.remoteError(respEnv.error ?? "unknown")
         }
@@ -550,7 +643,7 @@ public final class LANPeerTransport: CiphertextTransport, Sendable {
     public func submitPairingPayload(
         encapsulatedKey: Data,
         aad: Data,
-        ciphertext: Data
+        ciphertext: Data, linkSecret: Data, offer: PairingOfferDTO
     ) async throws -> String {
         let (resp, _) = try await request(
             FrameEnvelope(
@@ -560,7 +653,10 @@ public final class LANPeerTransport: CiphertextTransport, Sendable {
             ),
             payload: ciphertext
         )
-        return resp.deviceName ?? "新设备"
+        guard resp.op == "PAIR_OK", let id = resp.tag, LANIdentity.validID(id),
+              LANIdentity.verified(resp.proof, key: linkSecret, label: "paired/" + offer.sessionNonceBase64 + "/" + id)
+        else { throw LANPeerError.fingerprintMismatch }
+        return id
     }
 }
 
@@ -589,5 +685,17 @@ private extension Data {
             idx = next
         }
         self = out
+    }
+}
+
+private final class PeerPin: @unchecked Sendable {
+    private let lock = NSLock()
+    private var id: String?
+    var deviceID: String? { lock.withLock { id } }
+    func accept(_ remote: String) -> Bool {
+        lock.withLock {
+            if id == nil { id = remote }
+            return id == remote
+        }
     }
 }

@@ -53,8 +53,8 @@ public struct CreatedIdentityReceipt: Sendable {
 @MainActor
 public final class VaultController: ObservableObject {
     @Published public private(set) var profiles: [IdentityProfile] = []
-    @Published public var selectedProfileID: UUID?
-    @Published public private(set) var isUnlocked: Bool = false
+    @Published public private(set) var selectedProfileID: UUID?
+    @Published public private(set) var isUnlocked: Bool = false { didSet { refreshAdvertisement() } }
     @Published public private(set) var isBusy: Bool = false
     @Published public private(set) var items: [LoginItem] = []
     @Published public private(set) var conflicts: [ConflictBranch] = []
@@ -78,10 +78,39 @@ public final class VaultController: ObservableObject {
     private let syncSystemAutoFill: Bool
     private let deviceSigner: DeviceP256Signer?
     private var lanServer: LANPeerSyncServer?
-    private let pairingLock = NSLock()
-    private nonisolated(unsafe) var currentPairingSession: EphemeralPairingSession?
-    private let headsLock = NSLock()
-    private nonisolated(unsafe) var cachedHeadsBySpace: [String: [String]] = [:]
+    private var advertiseLAN = false
+    private var pairExpiry: Task<Void, Never>?
+    @Published public private(set) var pairingCode: String?
+    private var lanIdentity: LANIdentity? {
+        guard isUnlocked, let profile = activeProfile, let box = activeRootKey else { return nil }
+        return box.withBytes { LANIdentity(profile: profile, root: $0) }
+    }
+    private var lanServiceName: String? {
+        if let offer = activePairingOffer { return offer.serviceName }
+        guard let identity = lanIdentity, !identity.contacts.isEmpty else { return nil }
+        return identity.tag
+    }
+    private func refreshAdvertisement() {
+        if advertiseLAN { lanServer?.advertise(lanServiceName) }
+    }
+
+    public var lanDeviceLabel: String? { lanIdentity.map { String($0.tag.suffix(6)) } }
+
+    public func lanLabel(for peer: TrustedPeer) -> String? {
+        guard let tag = lanIdentity?.contacts.first(where: { $0.value.deviceID == peer.deviceIDHex })?.key else { return nil }
+        return String(tag.suffix(6))
+    }
+
+    public func recognizedPeers(_ candidates: [DiscoveredBonjourPeer]) -> [DiscoveredBonjourPeer] {
+        guard let identity = lanIdentity else { return [] }
+        return candidates.compactMap { peer in
+            guard let link = identity.contacts[peer.displayName], peer.endpoint != nil else { return nil }
+            let name = link.name + " · " + peer.displayName.suffix(6)
+            return DiscoveredBonjourPeer(id: link.deviceID, displayName: name, endpoint: peer.endpoint)
+        }
+    }
+    private var currentPairingSession: EphemeralPairingSession?
+    private var cachedHeadsBySpace: [String: [String]] = [:]
 
     public init(
         keychain: any SecretKeyStore = AppleKeychainStore(),
@@ -526,6 +555,7 @@ public final class VaultController: ObservableObject {
     }
 
     public func lockCurrentSession() {
+        cancelReceivingPairing()
         activeRootKey?.wipe()
         activeRootKey = nil
         items.removeAll(keepingCapacity: false)
@@ -709,9 +739,7 @@ public final class VaultController: ObservableObject {
     }
 
     private func updateCachedHeads(_ heads: [String], for spaceID: String) {
-        headsLock.lock()
         cachedHeadsBySpace[spaceID] = heads
-        headsLock.unlock()
     }
 
     // MARK: - Stage 3: Real SyncEngine, LAN Direct P2P, X-Wing Pairing & Synology Syncd
@@ -729,6 +757,7 @@ public final class VaultController: ObservableObject {
         let vaultStorage = try self.storage
 
         let delegate = LANPeerSyncServer.Delegate(
+            identity: { [weak self] in self?.lanIdentity },
             deviceName: { deviceName },
             listObjects: { spaceID, after in
                 let allIDs = (try? vaultStorage.listSealedObjectIDs(spaceID: spaceID)) ?? []
@@ -742,42 +771,35 @@ public final class VaultController: ObservableObject {
             },
             receiveObject: { [weak self] spaceID, objectID, bytes in
                 do {
-                    try vaultStorage.saveSealedObject(bytes, objectIDHex: objectID, spaceID: spaceID)
-                    Task { @MainActor [weak self] in
-                        try? self?.refreshReconstructedStateIfUnlocked()
+                    guard let self, let box = self.activeRootKey, let p = self.activeProfile, self.isUnlocked,
+                          p.spaceIDString == spaceID else { return false }
+                    _ = try box.withBytes { root in
+                        try RustCryptoCore.openItemRecord(rootKey: root, expectedVaultID: p.vaultID,
+                                                         expectedGeneration: p.keyGeneration, sealedBytes: bytes)
                     }
+                    try vaultStorage.saveSealedObject(bytes, objectIDHex: objectID, spaceID: spaceID)
+                    try self.refreshReconstructedStateIfUnlocked()
                     return true
                 } catch {
                     return false
                 }
             },
-            currentHeads: { [weak self] spaceID in
-                guard let self else { return [] }
-                self.headsLock.lock()
-                defer { self.headsLock.unlock() }
-                return self.cachedHeadsBySpace[spaceID] ?? []
+            currentHeads: { [weak self] spaceID in self?.cachedHeadsBySpace[spaceID] ?? [] },
+            activePairingSession: { [weak self] in self?.currentPairingSession },
+            onPairingRejected: { [weak self] session in
+                if self?.currentPairingSession === session { self?.cancelReceivingPairing() }
             },
-            activePairingSession: { [weak self] in
-                guard let self else { return nil }
-                self.pairingLock.lock()
-                defer { self.pairingLock.unlock() }
-                return self.currentPairingSession
-            },
-            onPairingReceived: { [weak self] payload in
-                guard let self else { return false }
-                return await MainActor.run {
-                    do {
-                        try self.importPairedPayload(payload)
-                        return true
-                    } catch {
-                        self.lastErrorMessage = "接收配对身份失败：\(error.localizedDescription)"
-                        return false
-                    }
+            onPairingReceived: { [weak self] payload, session in
+                guard let self, self.currentPairingSession === session else { return nil }
+                do { return try self.importPairedPayload(payload) }
+                catch {
+                    self.lastErrorMessage = "接收配对身份失败：\(error.localizedDescription)"
+                    return nil
                 }
             }
         )
-
-        let advertiseName = advertiseBonjour ? "\(deviceName) · Keyfold" : nil
+        self.advertiseLAN = advertiseBonjour
+        let advertiseName = advertiseBonjour ? lanServiceName : nil
         let server = try LANPeerSyncServer(advertiseName: advertiseName, port: port, delegate: delegate)
         let bound = try await server.start()
         self.lanServer = server
@@ -786,6 +808,7 @@ public final class VaultController: ObservableObject {
     }
 
     public func stopLANServer() {
+        cancelReceivingPairing()
         lanServer?.stop()
         lanServer = nil
         lanListeningPort = nil
@@ -796,7 +819,6 @@ public final class VaultController: ObservableObject {
     public func syncWithTransport(
         _ transport: any CiphertextTransport,
         channel: SyncChannelKind,
-        peerName: String? = nil,
         checkpointVerifier: (@Sendable ([String]) async throws -> Bool)? = nil
     ) async throws -> SyncRunSummary {
         guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
@@ -838,17 +860,9 @@ public final class VaultController: ObservableObject {
             } else if channel == .peerDirect {
                 updated.pendingPeerCount = 0
                 updated.lastPeerVerifiedAt = Date()
-                let resolvedPeerName = peerName ?? updated.trustedPeers.first?.name ?? "局域网设备"
-                if let idx = updated.trustedPeers.firstIndex(where: { $0.name == resolvedPeerName }) {
-                    updated.trustedPeers[idx].lastVerifiedAt = updated.lastPeerVerifiedAt
-                } else {
-                    updated.trustedPeers.append(TrustedPeer(
-                        name: resolvedPeerName,
-                        deviceIDHex: "dev_\(UUID().uuidString.prefix(8).lowercased())",
-                        p256Fingerprint: deviceSigner?.shortFingerprint ?? "P256:verified",
-                        mldsa65Fingerprint: "MLDSA65:verified",
-                        lastVerifiedAt: updated.lastPeerVerifiedAt
-                    ))
+                if let id = (transport as? LANPeerTransport)?.peerID,
+                   let i = updated.trustedPeers.firstIndex(where: { $0.deviceIDHex == id }) {
+                    updated.trustedPeers[i].lastVerifiedAt = updated.lastPeerVerifiedAt
                 }
             } else {
                 updated.pendingHubCount = 0
@@ -868,73 +882,67 @@ public final class VaultController: ObservableObject {
     public func syncWithLANPeer(
         endpoint: NWEndpoint? = nil,
         host: String? = nil,
-        port: UInt16? = nil,
-        peerDisplayName: String? = nil
+        port: UInt16? = nil
     ) async throws -> SyncRunSummary {
-        guard let profile = activeProfile else { throw SyncEngineError.locked }
-        let transport: LANPeerTransport
+        guard let identity = lanIdentity, let root = activeRootKey else { throw SyncEngineError.locked }
+        guard !identity.contacts.isEmpty else { throw LANPeerError.connectionFailed("请先完成面对面配对") }
+        let address: NWEndpoint
+        var target: String?
         if let endpoint {
-            transport = LANPeerTransport(endpoint: endpoint, spaceID: profile.spaceIDString)
-        } else if let host, let port {
-            transport = LANPeerTransport(host: host, port: port, spaceID: profile.spaceIDString)
-        } else {
-            throw LANPeerError.connectionFailed("未选择局域网设备或未填写地址端口")
-        }
-
-        let summary = try await syncWithTransport(
-            transport,
-            channel: .peerDirect,
-            peerName: peerDisplayName,
-            checkpointVerifier: { localHeads in
-                let remote = try await transport.exchangeCheckpoint(localHeads: localHeads)
-                return Set(localHeads) == Set(remote.remoteHeads)
+            address = endpoint
+            if case let .service(name, _, _, _) = endpoint {
+                guard let contact = identity.contacts[name] else { throw LANPeerError.fingerprintMismatch }
+                target = contact.deviceID
             }
-        )
-        if let remoteInfo = try? await transport.exchangeCheckpoint(localHeads: []),
-           !remoteInfo.deviceName.isEmpty,
-           var p = activeProfile,
-           !p.trustedPeers.isEmpty {
-            p.trustedPeers[0].name = remoteInfo.deviceName
-            updateProfile(p)
+        } else if let host, let port, port > 0, let p = NWEndpoint.Port(rawValue: port) {
+            address = .hostPort(host: NWEndpoint.Host(host), port: p)
+        } else { throw LANPeerError.connectionFailed("请选择已配对设备") }
+        let transport = LANPeerTransport(endpoint: address, spaceID: identity.space, expectedDevice: target) { [weak self] in
+            guard let self, self.activeRootKey === root else { return nil }
+            return self.lanIdentity
         }
-        return summary
+        return try await syncWithTransport(transport, channel: .peerDirect, checkpointVerifier: { localHeads in
+            let remote = try await transport.exchangeCheckpoint(localHeads: localHeads)
+            return Set(localHeads) == Set(remote.remoteHeads)
+        })
     }
 
     // MARK: - Real Face-to-Face X-Wing HPKE Pairing
 
     private func replaceCurrentPairingSession(_ session: EphemeralPairingSession?) {
-        pairingLock.lock()
         currentPairingSession?.cancel()
         currentPairingSession = session
-        pairingLock.unlock()
     }
 
     /// Receiver side: opens a single-use 3-minute X-Wing HPKE pairing window over LAN.
     public func startReceivingPairing(port: UInt16? = nil, advertiseBonjour: Bool = true) async throws -> (port: UInt16, offer: PairingOfferDTO, fingerprint: String) {
         let boundPort = try await startLANServer(port: port, advertiseBonjour: advertiseBonjour)
-        let rawDevID: Data
-        if let existing = activeProfile?.localDeviceID {
-            rawDevID = existing
-        } else {
-            rawDevID = try RustCryptoCore.generateVaultID()
-        }
-        let devID = rawDevID.map { String(format: "%02x", $0) }.joined()
-        let session = try EphemeralPairingSession(
-            receiverDeviceName: currentDeviceDisplayName(),
-            receiverDeviceIDHex: devID
-        )
+        let session = try EphemeralPairingSession(receiverDeviceName: currentDeviceDisplayName())
+        lastPairedNotice = nil
         replaceCurrentPairingSession(session)
 
         let fp = try Self.computePairingOfferFingerprint(offer: session.offer)
         activePairingOffer = session.offer
         activePairingFingerprint = fp
+        pairExpiry?.cancel()
+        pairExpiry = Task { @MainActor [weak self, weak session] in
+            do { try await Task.sleep(for: .seconds(180)) } catch { return }
+            guard let self, let session, self.currentPairingSession === session else { return }
+            self.cancelReceivingPairing()
+        }
+        pairingCode = session.code
+        refreshAdvertisement()
         return (boundPort, session.offer, fp)
     }
 
     public func cancelReceivingPairing() {
+        pairExpiry?.cancel()
+        pairExpiry = nil
         replaceCurrentPairingSession(nil)
         activePairingOffer = nil
         activePairingFingerprint = nil
+        pairingCode = nil
+        refreshAdvertisement()
     }
 
     /// Sender side step 1: fetches the receiver's ephemeral X-Wing public key & computes the 6-group fingerprint.
@@ -952,6 +960,7 @@ public final class VaultController: ObservableObject {
             throw LANPeerError.connectionFailed("请先选择或输入对端设备地址")
         }
         let offer = try await transport.fetchPairingOffer()
+        guard offer.protocolVersion == 2 else { throw LANPeerError.fingerprintMismatch }
         let fp = try Self.computePairingOfferFingerprint(offer: offer)
         return (offer, fp)
     }
@@ -961,11 +970,15 @@ public final class VaultController: ObservableObject {
     @discardableResult
     public func completeXWingPairingAsSender(
         offer: PairingOfferDTO,
+        code: String,
         endpoint: NWEndpoint? = nil,
         host: String? = nil,
         port: UInt16? = nil
     ) async throws -> String {
-        guard isUnlocked, var profile = activeProfile else { throw VaultActionError.locked }
+        guard isUnlocked, let profile = activeProfile, let box = activeRootKey else { throw VaultActionError.locked }
+        guard offer.protocolVersion == 2, code.utf8.count == 8, code.utf8.allSatisfy({ (48...57).contains($0) }),
+              offer.expiresAtUnix >= UInt64(Date().timeIntervalSince1970) else { throw LANPeerError.fingerprintMismatch }
+        let linkSecret = try RustCryptoCore.generateRootKey()
         guard let recipientPK = offer.xwingPublicKey, let sessionNonce = offer.sessionNonce else {
             throw KeyfoldCryptoError.malformedEncoding
         }
@@ -981,11 +994,12 @@ public final class VaultController: ObservableObject {
             keyGeneration: profile.keyGeneration,
             secretKey: secretKey,
             wrappedRootKey: wrappedRoot,
+            linkSecret: linkSecret,
             senderDeviceName: currentDeviceDisplayName(),
             senderDeviceIDHex: senderDevHex
         )
         let plaintext = try JSONEncoder().encode(payload)
-        let info = Data("keyfold/v0/pair-lan".utf8)
+        let info = Data(("keyfold/v2/pair-lan/" + code).utf8)
         let aad = try RustCryptoCore.buildPairingAAD(sessionNonce: sessionNonce)
         let (encKey, ct) = try RustCryptoCore.sealXWingHPKE(
             recipientPublicKey: recipientPK,
@@ -1003,69 +1017,63 @@ public final class VaultController: ObservableObject {
             throw LANPeerError.connectionFailed("未指定配对目标地址")
         }
 
-        let peerName = try await transport.submitPairingPayload(
-            encapsulatedKey: encKey,
-            aad: aad,
-            ciphertext: ct
+        let remoteID = try await transport.submitPairingPayload(
+            encapsulatedKey: encKey, aad: aad, ciphertext: ct, linkSecret: linkSecret, offer: offer
         )
-
-        let trusted = TrustedPeer(
-            name: peerName,
-            deviceIDHex: offer.receiverDeviceIDHex,
-            p256Fingerprint: deviceSigner?.shortFingerprint ?? "P256:paired",
-            mldsa65Fingerprint: "XWING+MLDSA65",
-            lastVerifiedAt: Date()
-        )
-        if !profile.trustedPeers.contains(where: { $0.deviceIDHex == trusted.deviceIDHex }) {
-            profile.trustedPeers.append(trusted)
+        guard activeRootKey === box, var latest = activeProfile, latest.id == profile.id, remoteID != senderDevHex else {
+            throw LANPeerError.fingerprintMismatch
         }
-        profile.pendingPeerCount = max(1, items.count)
-        updateProfile(profile)
-        return peerName
+        Self.bind(&latest, remoteID: remoteID, name: offer.receiverDeviceName, secret: linkSecret)
+        latest.pendingPeerCount = max(1, items.count)
+        try persistPairing(latest)
+        refreshAdvertisement()
+        return offer.receiverDeviceName
     }
 
-    /// Receiver side completion: stores Secret Key in local Keychain + `root-key.kfwrap` on disk.
-    /// Keeps the imported identity LOCKED so the user must verify with their Master Password.
-    public func importPairedPayload(_ payload: PairingSecretPayload) throws {
-        if let catalogError { throw catalogError }
-        try keychain.saveSecretKey(payload.secretKey, forVaultID: payload.vaultID, requireBiometry: true)
-        let localDevID = try RustCryptoCore.generateVaultID()
-        let glyph = IdentityGlyph(rawValue: payload.glyphRaw) ?? .user
-        let peer = TrustedPeer(
-            name: payload.senderDeviceName,
-            deviceIDHex: payload.senderDeviceIDHex,
-            p256Fingerprint: "P256:paired",
-            mldsa65Fingerprint: "XWING+MLDSA65",
-            lastVerifiedAt: Date()
-        )
+    private static func bind(_ profile: inout IdentityProfile, remoteID: String, name: String, secret: Data) {
+        var links = profile.lanLinks ?? [:]
+        links[remoteID] = secret
+        profile.lanLinks = links
+        profile.trustedPeers.removeAll { $0.deviceIDHex == remoteID }
+        profile.trustedPeers.append(TrustedPeer(name: name, deviceIDHex: remoteID))
+        profile.lastPeerVerifiedAt = nil
+    }
 
-        let profile: IdentityProfile
-        if var existing = profiles.first(where: { $0.vaultID == payload.vaultID }) {
-            if !existing.trustedPeers.contains(where: { $0.deviceIDHex == peer.deviceIDHex }) {
-                existing.trustedPeers.append(peer)
-            }
+    private func persistPairing(_ profile: IdentityProfile) throws {
+        var next = profiles
+        if let index = next.firstIndex(where: { $0.id == profile.id }) { next[index] = profile }
+        else { next.append(profile) }
+        try storage.saveProfiles(next, using: keychain)
+        profiles = next
+    }
+
+    private func importPairedPayload(_ payload: PairingSecretPayload) throws -> String {
+        if let catalogError { throw catalogError }
+        guard payload.vaultID.count == 16, payload.secretKey.count == 32, payload.linkSecret.count == 32,
+              payload.wrappedRootKey.count == 115, payload.wrappedRootKey.starts(with: Data("KFW1".utf8)),
+              LANIdentity.validID(payload.senderDeviceIDHex), payload.keyGeneration > 0 else {
+            throw LANPeerError.malformedFrame
+        }
+        var profile: IdentityProfile
+        if let existing = profiles.first(where: { $0.vaultID == payload.vaultID }) {
+            guard try keychain.loadSecretKey(forVaultID: existing.vaultID) == payload.secretKey,
+                  existing.keyGeneration == payload.keyGeneration else { throw LANPeerError.fingerprintMismatch }
             profile = existing
         } else {
-            var uniqueName = payload.displayName
-            if profiles.contains(where: { $0.displayName == uniqueName }) {
-                uniqueName = "\(payload.displayName) (配对)"
-            }
-            profile = IdentityProfile(
-                vaultID: payload.vaultID,
-                displayName: uniqueName,
-                glyph: glyph,
-                keyGeneration: payload.keyGeneration,
-                localDeviceID: localDevID,
-                trustedPeers: [peer]
-            )
-            profiles.append(profile)
+            profile = IdentityProfile(vaultID: payload.vaultID, displayName: payload.displayName,
+                glyph: IdentityGlyph(rawValue: payload.glyphRaw) ?? .user, keyGeneration: payload.keyGeneration,
+                localDeviceID: try RustCryptoCore.generateVaultID())
+            try keychain.saveSecretKey(payload.secretKey, forVaultID: payload.vaultID, requireBiometry: true)
+            try storage.saveWrappedRootKey(payload.wrappedRootKey, spaceID: profile.spaceIDString)
         }
-
-        try storage.saveWrappedRootKey(payload.wrappedRootKey, spaceID: profile.spaceIDString)
-        try storage.saveProfiles(profiles, using: keychain)
+        let localID = profile.localDeviceID.map { String(format: "%02x", $0) }.joined()
+        guard localID != payload.senderDeviceIDHex else { throw LANPeerError.fingerprintMismatch }
+        Self.bind(&profile, remoteID: payload.senderDeviceIDHex, name: payload.senderDeviceName, secret: payload.linkSecret)
+        try persistPairing(profile)
+        lockCurrentSession()
         selectedProfileID = profile.id
-        lastPairedNotice = "已通过 X-Wing 抗量子通道接收身份「\(profile.displayName)」，请输入主密码解锁"
-        cancelReceivingPairing()
+        lastPairedNotice = "已接收身份「\(profile.displayName)」，请输入主密码解锁"
+        return localID
     }
 
     public static func computePairingOfferFingerprint(offer: PairingOfferDTO) throws -> String {
@@ -1213,43 +1221,6 @@ public final class VaultController: ObservableObject {
     }
 
     // MARK: - Compatible UI & Demo / Diagnostic Helpers
-
-    public func pairDemoMacPeerIfNeeded() {
-        guard var profile = activeProfile else { return }
-        if profile.trustedPeers.isEmpty {
-            let peer = TrustedPeer(
-                name: currentDeviceDisplayName() == "Mac" ? "iPhone" : "MacBook Pro",
-                deviceIDHex: "dev_9f2a7e1c",
-                p256Fingerprint: "P256:9f2a…7e1c",
-                mldsa65Fingerprint: "MLDSA65:4b81…d03a",
-                lastVerifiedAt: nil
-            )
-            profile.trustedPeers.append(peer)
-            profile.pendingPeerCount = max(1, items.count)
-            updateProfile(profile)
-        }
-    }
-
-    public func runForegroundPeerDirectSync() async {
-        guard var profile = activeProfile else { return }
-        pairDemoMacPeerIfNeeded()
-        profile = activeProfile ?? profile
-
-        syncActivityLog = [
-            "[1/4] Bonjour 定位完成 → 建立局域网加密会话",
-            "[2/4] 交换对象摘要清单：跳过已确认的不可变密文对象",
-            "[3/4] 传输 \(max(1, profile.pendingPeerCount)) 个新对象 → P-256 + ML-DSA-65 双签名校验通过",
-            "[4/4] ✓ 检查点核对一致，状态已升级为「已与对端直连核验」"
-        ]
-        profile.pendingPeerCount = 0
-        profile.hasConflict = !conflicts.isEmpty
-        profile.missingParentHex = nil
-        profile.lastPeerVerifiedAt = Date()
-        if !profile.trustedPeers.isEmpty {
-            profile.trustedPeers[0].lastVerifiedAt = profile.lastPeerVerifiedAt
-        }
-        updateProfile(profile)
-    }
 
     /// Generates a REAL cryptographic two-branch concurrent conflict on the first account
     /// (two diverging AES-256-GCM child revisions sharing the same parent revision) so users

@@ -32,8 +32,6 @@ data class TrustedPeer(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val deviceIDHex: String,
-    val p256Fingerprint: String,
-    val mldsa65Fingerprint: String,
     val lastVerifiedAtMs: Long? = null
 )
 
@@ -72,6 +70,7 @@ data class IdentityProfile(
     val conflictItemTitle: String? = null,
     val missingParentHex: String? = null,
     val defaultAccountIDs: Map<String, String> = emptyMap(),
+    @Transient internal val lanLinks: Map<String, String>? = null,
     internal val sealedLocalSettings: String? = null
 ) {
     val vaultID: ByteArray get() = Base64.getDecoder().decode(vaultIDBase64)
@@ -98,7 +97,7 @@ data class IdentityProfile(
             if (totalQueueCount > 0 && (trustedPeers.isNotEmpty() || synologyHub?.isApprovedByDSM == true)) {
                 return HonestSyncState.Queued(totalQueueCount)
             }
-            val peer = trustedPeers.firstOrNull()
+            val peer = trustedPeers.firstOrNull { it.lastVerifiedAtMs == lastPeerVerifiedAtMs }
             if (peer != null && lastPeerVerifiedAtMs != null) {
                 val hub = synologyHub
                 if (hub != null && hub.lastSyncedAtMs != null && hub.lastSyncedAtMs > lastPeerVerifiedAtMs) {

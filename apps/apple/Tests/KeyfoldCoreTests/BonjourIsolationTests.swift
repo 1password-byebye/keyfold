@@ -1,0 +1,99 @@
+#if os(macOS)
+import Foundation
+import Testing
+import dnssd
+@testable import KeyfoldCore
+
+// Use a local-only DNS-SD namespace so a load test never advertises hundreds of
+// synthetic devices to other people on the developer's network.
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KEYFOLD_LAN_TEST_DISCOVERY"] == "1"))
+func localBonjourCrowdAndEndpointReplacement() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let keys = InMemoryKeychainStore()
+    let storage = try EncryptedVaultStorage(rootDirectory: root.appendingPathComponent("server"))
+    let a = VaultController(keychain: InMemoryKeychainStore(),
+                            storage: try EncryptedVaultStorage(rootDirectory: root.appendingPathComponent("client")))
+    let b = VaultController(keychain: keys, storage: storage)
+    let browser = BonjourPeerLocator()
+    defer { browser.stopBrowsing(); a.stopLANServer(); b.stopLANServer() }
+    let pw = "fixture-only-password"
+    _ = try await a.createIdentity(displayName: "Shared", glyph: .user, masterPassword: pw, requireBiometry: false)
+    let (port, offer, _) = try await b.startReceivingPairing(advertiseBonjour: false)
+    _ = try await a.completeXWingPairingAsSender(offer: offer, code: try #require(b.pairingCode),
+                                                host: "127.0.0.1", port: port)
+    try #require(await b.unlockSelectedIdentity(masterPassword: pw))
+    let profile = try #require(b.activeProfile)
+    let (key, _) = try RustCryptoCore.unwrapRootKey(
+        envelope: storage.loadWrappedRootKey(spaceID: profile.spaceIDString), masterPassword: pw,
+        secretKey: keys.loadSecretKey(forVaultID: profile.vaultID), expectedVaultID: profile.vaultID)
+    let tag = LANIdentity(profile: profile, root: key).tag
+    var connection: DNSServiceRef?
+    let status = DNSServiceCreateConnection(&connection)
+    try #require(status == 0)
+    let shared = try #require(connection)
+    defer { DNSServiceRefDeallocate(shared) }
+    let attached = DNSServiceSetDispatchQueue(shared, DispatchQueue.main)
+    try #require(attached == 0)
+    @discardableResult
+    func publish(_ name: String, _ port: UInt16) throws -> DNSServiceRef {
+        var child: DNSServiceRef? = shared
+        let result = DNSServiceRegister(&child, DNSServiceFlags(kDNSServiceFlagsShareConnection),
+            kDNSServiceInterfaceIndexLocalOnly, name, "_keyfold._tcp", "local.", nil,
+            port.bigEndian, 0, nil, nil, nil)
+        try #require(result == 0)
+        return try #require(child)
+    }
+    func waitFor(_ ready: () -> Bool) async throws {
+        for _ in 0..<150 {
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw LANPeerError.connectionFailed("Timed out waiting for local DNS-SD records")
+    }
+    let prefix = "kf2-" + UUID().uuidString.lowercased().prefix(8)
+    for i in 0..<500 {
+        try publish(prefix + String(format: "%024x", i), port)
+    }
+    let registration = try publish(tag, port)
+    browser.startBrowsing()
+    try await waitFor {
+        browser.discoveredPeers.filter { $0.displayName.hasPrefix(prefix) }.count == 500
+            && a.recognizedPeers(browser.discoveredPeers).count == 1
+    }
+    let first = try #require(a.recognizedPeers(browser.discoveredPeers).first?.endpoint)
+    _ = try a.saveLoginItem(title: "One", domain: "one.test", username: "user", password: "fixture")
+    let initial = try await a.syncWithLANPeer(endpoint: first)
+    try #require(initial.checkpointVerified && initial.uploadedCount == 1)
+    DNSServiceRefDeallocate(registration)
+    b.stopLANServer()
+    try await waitFor { a.recognizedPeers(browser.discoveredPeers).isEmpty }
+    // An unrelated device can publish a copied service name. Even a third device
+    // paired with A for this same vault must not be accepted in place of B.
+    let c = VaultController(keychain: InMemoryKeychainStore(),
+                            storage: try EncryptedVaultStorage(rootDirectory: root.appendingPathComponent("other")))
+    defer { c.stopLANServer() }
+    let (portC, offerC, _) = try await c.startReceivingPairing(advertiseBonjour: false)
+    _ = try await a.completeXWingPairingAsSender(offer: offerC, code: try #require(c.pairingCode),
+                                                host: "127.0.0.1", port: portC)
+    try #require(await c.unlockSelectedIdentity(masterPassword: pw))
+    let wrong = try publish(tag, portC)
+    try await waitFor { a.recognizedPeers(browser.discoveredPeers).count == 1 }
+    let stale = try #require(a.recognizedPeers(browser.discoveredPeers).first?.endpoint)
+    let rejected = try? await a.syncWithLANPeer(endpoint: stale)
+    #expect(rejected == nil)
+    #expect(c.items.isEmpty)
+    DNSServiceRefDeallocate(wrong)
+    try await waitFor { a.recognizedPeers(browser.discoveredPeers).isEmpty }
+    let next = try await b.startLANServer(advertiseBonjour: false)
+    try #require(next != port)
+    try publish(tag, next)
+    try await waitFor { a.recognizedPeers(browser.discoveredPeers).count == 1 }
+    let second = try #require(a.recognizedPeers(browser.discoveredPeers).first?.endpoint)
+    _ = try a.saveLoginItem(title: "Two", domain: "two.test", username: "user", password: "fixture")
+    let final = try await a.syncWithLANPeer(endpoint: second)
+    #expect(final.checkpointVerified && final.uploadedCount == 1)
+    #expect(b.items.count == 2)
+}
+#endif

@@ -477,7 +477,7 @@ import Testing
     //    seals Secret Key + KFW1 via X-Wing HPKE, and transfers it over KFS1 wire frames.
     let (offer, senderFP) = try await deviceA.fetchPeerPairingOffer(host: "127.0.0.1", port: portB)
     #expect(senderFP == receiverFP)
-    _ = try await deviceA.completeXWingPairingAsSender(offer: offer, host: "127.0.0.1", port: portB)
+    _ = try await deviceA.completeXWingPairingAsSender(offer: offer, code: try #require(deviceB.pairingCode), host: "127.0.0.1", port: portB)
 
     // 4. Device B now holds the paired profile LOCKED; must enter Master Password to unlock!
     #expect(deviceB.profiles.count == 1)

@@ -1355,7 +1355,7 @@ private struct MacSyncCenterDetailView: View {
     let onOpenBindHub: () -> Void
     let onToast: (String) -> Void
 
-    @State private var peerHost: String = "127.0.0.1"
+    @State private var peerHost: String = ""
     @State private var peerPort: String = ""
 
     var body: some View {
@@ -1387,18 +1387,20 @@ private struct MacSyncCenterDetailView: View {
                                 }
                             }
 
-                            if !bonjour.discoveredPeers.isEmpty {
+                            if let code = vault.lanDeviceLabel { Text("本机标识 " + code).font(.caption.monospaced()) }
+                            let available = vault.recognizedPeers(bonjour.discoveredPeers)
+                            if !available.isEmpty {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text("Bonjour 发现的设备").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Indigo21.sub)
-                                    ForEach(bonjour.discoveredPeers) { peer in
+                                    Text("附近已配对的设备").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Indigo21.sub)
+                                    ForEach(available) { peer in
                                         HStack {
                                             Text(peer.displayName).font(.system(size: 14, weight: .medium)).foregroundStyle(Indigo21.ink)
                                             Spacer()
                                             Button("直连同步") {
                                                 Task {
                                                     do {
-                                                        let sum = try await vault.syncWithLANPeer(endpoint: peer.endpoint, peerDisplayName: peer.displayName)
-                                                        onToast("已与 \(peer.displayName) 直连核验（上传 \(sum.uploadedCount) / 下载 \(sum.downloadedCount)）")
+                                                        let sum = try await vault.syncWithLANPeer(endpoint: peer.endpoint)
+                                                        onToast(sum.checkpointVerified ? "已与 \(peer.displayName) 直连核验（上传 \(sum.uploadedCount) / 下载 \(sum.downloadedCount)）" : "检查点未一致，请重新同步")
                                                     } catch {
                                                         onToast(error.localizedDescription)
                                                     }
@@ -1412,13 +1414,13 @@ private struct MacSyncCenterDetailView: View {
                                     }
                                 }
                             } else {
-                                Text("正在局域网扫描 _keyfold._tcp … 也可直接填写对端 IP 与端口发起直连。")
+                                Text("正在查找已配对设备。请在两端解锁并打开同步页，也可手动填写地址。")
                                     .font(.system(size: 13))
                                     .foregroundStyle(Indigo21.sub)
                             }
 
                             HStack(spacing: 8) {
-                                TextField("127.0.0.1", text: $peerHost)
+                                TextField("IP 或主机名", text: $peerHost)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.system(size: 13.5, design: .monospaced))
                                 TextField("端口", text: $peerPort)
@@ -1426,14 +1428,15 @@ private struct MacSyncCenterDetailView: View {
                                     .font(.system(size: 13.5, design: .monospaced))
                                     .frame(width: 84)
                                 Button("连接同步") {
-                                    guard let port = UInt16(peerPort.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-                                        onToast("请输入有效端口号")
+                                    let host = peerHost.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !host.isEmpty, let port = UInt16(peerPort.trimmingCharacters(in: .whitespacesAndNewlines)), port > 0 else {
+                                        onToast("请输入地址和有效端口号")
                                         return
                                     }
                                     Task {
                                         do {
-                                            let sum = try await vault.syncWithLANPeer(host: peerHost, port: port)
-                                            onToast("直连核验完成：上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)")
+                                            let sum = try await vault.syncWithLANPeer(host: host, port: port)
+                                            onToast(sum.checkpointVerified ? "直连核验完成，上传 \(sum.uploadedCount)，下载 \(sum.downloadedCount)" : "检查点未一致，请重新同步")
                                         } catch {
                                             onToast(error.localizedDescription)
                                         }
@@ -1584,7 +1587,7 @@ private struct MacIdentitySecurityDetailView: View {
                                     .font(.system(size: 14.5, weight: .medium))
                                     .foregroundStyle(Indigo21.ink)
                                 Spacer()
-                                Text(peer.mldsa65Fingerprint)
+                                Text(vault.lanLabel(for: peer) ?? "未配对")
                                     .font(.system(size: 12, design: .monospaced))
                                     .foregroundStyle(Indigo21.sub)
                             }

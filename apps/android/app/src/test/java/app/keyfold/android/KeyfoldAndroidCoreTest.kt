@@ -324,7 +324,7 @@ class KeyfoldAndroidCoreTest {
             // Mutual 6-group verification fingerprint MUST match byte-for-byte
             assertEquals(receiverFp, senderFp)
 
-            val peerName = devA.completeXWingPairingAsSender(fetchedOffer, "127.0.0.1", portB)
+            val peerName = devA.completeXWingPairingAsSender(fetchedOffer, "127.0.0.1", portB, devB.uiState.value.pairingCode!!)
             assertEquals("MacBook Pro", peerName)
 
             // Device B now holds the paired profile locked until Master Password is entered
@@ -333,7 +333,7 @@ class KeyfoldAndroidCoreTest {
 
             // 2. Real TCP KFS1 Ciphertext Sync: Device A starts server, Device B pulls
             val portA = devA.startLANServer(port = 0, advertiseNsd = false)
-            val sync1 = devB.syncWithLANPeer("127.0.0.1", portA, "Pixel 9 Pro")
+            val sync1 = devB.syncWithLANPeer("127.0.0.1", portA)
             assertEquals(1, sync1.downloadedCount)
             assertEquals(0, sync1.conflictCount)
             assertEquals("v1-initial-password", devB.uiState.value.items.first().password)
@@ -356,7 +356,7 @@ class KeyfoldAndroidCoreTest {
             )
 
             // Sync Device B <-> Device A over TCP -> BOTH diverging encrypted revisions preserved!
-            val syncConflict = devB.syncWithLANPeer("127.0.0.1", portA, "Pixel 9 Pro")
+            val syncConflict = devB.syncWithLANPeer("127.0.0.1", portA)
             assertEquals(1, syncConflict.conflictCount)
             assertEquals(1, devB.uiState.value.conflicts.size)
             assertTrue(devB.activeProfile?.honestSyncState is HonestSyncState.ConcurrentConflict)
@@ -376,7 +376,7 @@ class KeyfoldAndroidCoreTest {
             assertTrue(devB.uiState.value.conflicts.isEmpty())
 
             // 5. Sync merged record back to Device A -> BOTH devices converge cleanly to SingleHead!
-            val syncConverge = devB.syncWithLANPeer("127.0.0.1", portA, "Pixel 9 Pro")
+            val syncConverge = devB.syncWithLANPeer("127.0.0.1", portA)
             assertEquals(0, syncConverge.conflictCount)
             // Re-sync from A side to confirm convergence
             assertEquals("v3-merged-final", devA.uiState.value.items.first().password)

@@ -1,0 +1,85 @@
+import Foundation
+import Network
+import Testing
+@testable import KeyfoldCore
+
+@MainActor
+@Test func unrelatedVaultCannotReceiveObjectsOrBecomeTrusted() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let sa = try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("a"))
+    let sb = try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("b"))
+    let a = VaultController(keychain: InMemoryKeychainStore(), storage: sa)
+    let b = VaultController(keychain: InMemoryKeychainStore(), storage: sb)
+    defer { b.stopLANServer() }
+    for v in [a, b] {
+        _ = try await v.createIdentity(displayName: "Same", glyph: .user, masterPassword: "same-test-phrase", requireBiometry: false)
+    }
+    _ = try a.saveLoginItem(title: "QA", domain: "qa.test", username: "user", password: "fixture")
+    let port = try await b.startLANServer(advertiseBonjour: false)
+    let space = try #require(a.activeProfile?.spaceIDString)
+    let sent = try? await a.syncWithLANPeer(host: "127.0.0.1", port: port)
+    #expect(sent == nil)
+    #expect(!FileManager.default.fileExists(atPath: sb.rootDirectory.appendingPathComponent("spaces/" + space).path))
+    #expect(a.activeProfile?.trustedPeers.isEmpty == true)
+    #expect(b.items.isEmpty)
+}
+
+@MainActor
+@Test func pairedPeersAreBoundToOneUnlockedIdentity() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let keys = InMemoryKeychainStore()
+    let sa = try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("a"))
+    let sb = try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("b"))
+    let a = VaultController(keychain: InMemoryKeychainStore(), storage: sa)
+    var b = VaultController(keychain: keys, storage: sb)
+    defer { a.stopLANServer(); b.stopLANServer() }
+    let pw = "fixture-master-local"
+    _ = try await a.createIdentity(displayName: "A", glyph: .user, masterPassword: pw, requireBiometry: false)
+    let (port, first, _) = try await b.startReceivingPairing(advertiseBonjour: false)
+    let wrong = b.pairingCode == "00000000" ? "11111111" : "00000000"
+    let failed = try? await a.completeXWingPairingAsSender(offer: first, code: wrong, host: "127.0.0.1", port: port)
+    #expect(failed == nil)
+    #expect(b.profiles.isEmpty && a.activeProfile?.trustedPeers.isEmpty == true)
+    let (_, offer, _) = try await b.startReceivingPairing(advertiseBonjour: false)
+    _ = try await a.completeXWingPairingAsSender(offer: offer, code: try #require(b.pairingCode), host: "127.0.0.1", port: port)
+    let secret = try #require(b.activeProfile?.lanLinks?.values.first)
+    let disk = try Data(contentsOf: sb.rootDirectory.appendingPathComponent("profiles.json"))
+    #expect(disk.range(of: secret.base64EncodedData()) == nil)
+    let locked = try? await a.syncWithLANPeer(host: "127.0.0.1", port: port)
+    #expect(locked == nil)
+    b.stopLANServer()
+    b = VaultController(keychain: keys, storage: sb)
+    #expect(await b.unlockSelectedIdentity(masterPassword: pw))
+    let port2 = try await b.startLANServer(advertiseBonjour: false)
+    let hostPort = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port2)!)
+    let candidates = (0..<500).map { i in
+        DiscoveredBonjourPeer(id: String(i), displayName: String(format: "kf2-%032x", i), endpoint: hostPort)
+    }
+    #expect(a.recognizedPeers(candidates).isEmpty)
+    let good = try await a.syncWithLANPeer(host: "127.0.0.1", port: port2)
+    #expect(good.checkpointVerified)
+    _ = try await b.createIdentity(displayName: "Other", glyph: .user, masterPassword: pw, requireBiometry: false)
+    _ = try a.saveLoginItem(title: "QA", domain: "qa.test", username: "user", password: "fixture")
+    let wrongVault = try? await a.syncWithLANPeer(host: "127.0.0.1", port: port2)
+    #expect(wrongVault == nil)
+    #expect(b.items.isEmpty)
+    #expect(try sb.listSealedObjectIDs(spaceID: a.activeProfile!.spaceIDString).isEmpty)
+}
+
+@Test func lanChannelAuthenticatesDirectionAndFreshChallenges() throws {
+    let link = LANIdentity.Link(deviceID: "test", name: "same", key: Data(repeating: 1, count: 32))
+    let n = Data(repeating: 2, count: 32).base64EncodedString()
+    let c = try LANChannel(link: link, client: "a", server: "b", challenge: n, response: n)
+    let other = try LANChannel(link: link, client: "a", server: "b", challenge: n,
+                               response: Data(repeating: 3, count: 32).base64EncodedString())
+    #expect(!other.verify(c.proof))
+    var data = try c.seal(Data(repeating: 7, count: 24), reply: false)
+    let body = Data(data.dropFirst(4))
+    #expect(try c.open(body, reply: false).count == 20)
+    #expect(throws: (any Error).self) { try other.open(body, reply: false) }
+    #expect(throws: (any Error).self) { try c.open(body, reply: true) }
+    data[data.count - 1] ^= 1
+    #expect(throws: (any Error).self) { try c.open(Data(data.dropFirst(4)), reply: false) }
+}

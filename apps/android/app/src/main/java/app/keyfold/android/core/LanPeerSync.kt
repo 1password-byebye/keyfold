@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -59,114 +58,120 @@ class NsdPeerLocator(private val context: Context?) {
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private val peersById = linkedMapOf<String, DiscoveredLanPeer>()
 
+    private val watches = mutableMapOf<String, () -> Unit>()
+    private var epoch = 0L
+
     @Synchronized
-    fun startBrowsing() {
+    fun startBrowsing(allowed: Set<String> = emptySet(), pairing: Boolean = false) {
         stopBrowsing()
         val ctx = context ?: return
         val manager = ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
         nsdManager = manager
-
+        val run = epoch
         val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {
-                _isBrowsing.value = true
-            }
-
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (!serviceInfo.serviceType.contains("_keyfold._tcp")) return
-                resolvePeer(manager, serviceInfo)
-            }
-
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+            override fun onDiscoveryStarted(regType: String) = Unit
+            override fun onServiceFound(service: NsdServiceInfo) {
                 synchronized(this@NsdPeerLocator) {
-                    peersById.remove(serviceInfo.serviceName)
-                    _discoveredPeers.value = peersById.values.toList()
+                    val id = service.serviceName
+                    if (run != epoch || service.serviceType.trim('.') != SERVICE_TYPE.trim('.') || id in watches) return
+                    // Discard unrelated broadcasts before allocating resolution requests.
+                    if (pairing) {
+                        if (!id.matches(Regex("kf-pair-[a-f0-9]{8}")) || watches.size >= 32) return
+                    } else if (id !in allowed) return
+                    watch(manager, service, run)
                 }
             }
-
-            override fun onDiscoveryStopped(serviceType: String) {
-                _isBrowsing.value = false
-            }
-
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                _isBrowsing.value = false
-                try {
-                    manager.stopServiceDiscovery(this)
-                } catch (_: Exception) {
+            override fun onServiceLost(service: NsdServiceInfo) {
+                synchronized(this@NsdPeerLocator) {
+                    if (run != epoch) return
+                    watches.remove(service.serviceName)?.invoke()
+                    forget(service.serviceName)
                 }
             }
-
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                _isBrowsing.value = false
+            override fun onDiscoveryStopped(serviceType: String) = ended()
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = ended()
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = ended()
+            private fun ended() {
+                synchronized(this@NsdPeerLocator) { if (run == epoch) stopBrowsing() }
             }
         }
         discoveryListener = listener
-        try {
+        runCatching {
             manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
             _isBrowsing.value = true
-        } catch (_: Exception) {
-            _isBrowsing.value = false
-        }
+        }.onFailure { stopBrowsing() }
+    }
+
+    private fun forget(id: String) {
+        peersById.remove(id)
+        _discoveredPeers.value = peersById.values.toList()
     }
 
     @Suppress("DEPRECATION")
-    private fun resolvePeer(manager: NsdManager, serviceInfo: NsdServiceInfo) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                manager.registerServiceInfoCallback(
-                    serviceInfo,
-                    { r -> Thread(r).start() },
-                    object : NsdManager.ServiceInfoCallback {
-                        override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {}
-                        override fun onServiceUpdated(updated: NsdServiceInfo) {
-                            val addr = updated.hostAddresses.firstOrNull()?.hostAddress ?: return
-                            if (updated.port <= 0) return
-                            recordResolved(updated.serviceName, addr, updated.port, updated.serviceType)
-                            try {
-                                manager.unregisterServiceInfoCallback(this)
-                            } catch (_: Exception) {
-                            }
-                        }
-
-                        override fun onServiceLost() {}
-                        override fun onServiceInfoCallbackUnregistered() {}
-                    }
-                )
+    private fun watch(manager: NsdManager, service: NsdServiceInfo, run: Long) {
+        val id = service.serviceName
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var live = true
+        fun update(peer: NsdServiceInfo?) = synchronized(this) {
+            if (run != epoch || !live) return@synchronized
+            val addr = if (Build.VERSION.SDK_INT >= 34) {
+                peer?.hostAddresses?.sortedBy { it.address.size }?.firstOrNull()?.hostAddress
+            } else peer?.host?.hostAddress
+            if (peer == null || addr == null || peer.port !in 1..65535 || peer.serviceName != id) {
+                forget(id)
             } else {
-                manager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
-                    override fun onServiceResolved(resolved: NsdServiceInfo) {
-                        val addr = resolved.host?.hostAddress ?: return
-                        if (resolved.port <= 0) return
-                        recordResolved(resolved.serviceName, addr, resolved.port, resolved.serviceType)
+                peersById[id] = DiscoveredLanPeer(id, id, addr, peer.port, peer.serviceType)
+                _discoveredPeers.value = peersById.values.toList()
+            }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                val callback = object : NsdManager.ServiceInfoCallback {
+                    override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) = update(null)
+                    override fun onServiceUpdated(info: NsdServiceInfo) = update(info)
+                    override fun onServiceLost() = update(null)
+                    override fun onServiceInfoCallbackUnregistered() = update(null)
+                }
+                watches[id] = {
+                    live = false
+                    runCatching { manager.unregisterServiceInfoCallback(callback) }
+                }
+                manager.registerServiceInfoCallback(service, { handler.post(it) }, callback)
+            } else {
+                // Older NSD returns a snapshot. Re-resolve while visible, including after DHCP changes.
+                val poll = object : Runnable, NsdManager.ResolveListener {
+                    override fun run() {
+                        synchronized(this@NsdPeerLocator) {
+                            if (!live || epoch != run) return
+                            runCatching { manager.resolveService(service, this) }.onFailure { schedule(null) }
+                        }
                     }
-                })
+                    fun schedule(result: NsdServiceInfo?) {
+                        update(result)
+                        synchronized(this@NsdPeerLocator) {
+                            if (live && epoch == run) handler.postDelayed(this, if (result == null) 2000L else 12000L)
+                        }
+                    }
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = schedule(null)
+                    override fun onServiceResolved(info: NsdServiceInfo) = schedule(info)
+                }
+                watches[id] = { live = false; handler.removeCallbacks(poll) }
+                handler.post(poll)
             }
         } catch (_: Exception) {
+            watches.remove(id)?.invoke()
+            forget(id)
         }
-    }
-
-    @Synchronized
-    private fun recordResolved(name: String, host: String, port: Int, type: String) {
-        peersById[name] = DiscoveredLanPeer(
-            id = name,
-            displayName = name,
-            host = host,
-            port = port,
-            serviceType = type
-        )
-        _discoveredPeers.value = peersById.values.toList()
     }
 
     @Synchronized
     fun stopBrowsing() {
-        val manager = nsdManager
-        val listener = discoveryListener
-        if (manager != null && listener != null) {
-            try {
-                manager.stopServiceDiscovery(listener)
-            } catch (_: Exception) {
-            }
-        }
+        epoch++
+        watches.values.forEach { it() }
+        watches.clear()
+        peersById.clear()
+        _discoveredPeers.value = emptyList()
+        discoveryListener?.let { runCatching { nsdManager?.stopServiceDiscovery(it) } }
         discoveryListener = null
         _isBrowsing.value = false
     }
@@ -175,12 +180,13 @@ class NsdPeerLocator(private val context: Context?) {
 // MARK: - Cross-Platform X-Wing Pairing Payloads (Wire-compatible with iOS / macOS)
 
 data class PairingOfferDTO(
+    val protocolVersion: Int,
     val receiverDeviceName: String,
-    val receiverDeviceIDHex: String,
     val xwingPublicKeyBase64: String, // 1216 bytes
     val sessionNonceBase64: String,   // 16 bytes
     val expiresAtUnix: Long
 ) {
+    val serviceName: String get() = "kf-pair-" + (sessionNonce ?: byteArrayOf()).take(4).toByteArray().toHexLower()
     val xwingPublicKey: ByteArray?
         get() = runCatching { Base64.getDecoder().decode(xwingPublicKeyBase64) }.getOrNull()
     val sessionNonce: ByteArray?
@@ -198,6 +204,7 @@ data class PairingSecretPayload(
     val keyGeneration: Int,
     val secretKey: String,        // Base64 of 32-byte SecretKey
     val wrappedRootKey: String,   // Base64 of 115-byte KFW1 envelope
+    val linkSecret: String,
     val senderDeviceName: String,
     val senderDeviceIDHex: String
 ) {
@@ -213,6 +220,7 @@ data class PairingSecretPayload(
             keyGeneration: Int,
             secretKey: ByteArray,
             wrappedRootKey: ByteArray,
+            linkSecret: ByteArray,
             senderDeviceName: String,
             senderDeviceIDHex: String
         ): PairingSecretPayload {
@@ -224,6 +232,7 @@ data class PairingSecretPayload(
                 keyGeneration = keyGeneration,
                 secretKey = enc.encodeToString(secretKey),
                 wrappedRootKey = enc.encodeToString(wrappedRootKey),
+                linkSecret = enc.encodeToString(linkSecret),
                 senderDeviceName = senderDeviceName,
                 senderDeviceIDHex = senderDeviceIDHex
             )
@@ -236,13 +245,13 @@ data class PairingSecretPayload(
  */
 class EphemeralPairingSession(
     receiverDeviceName: String,
-    receiverDeviceIDHex: String,
     ttlSeconds: Long = 180L
 ) {
     private val lock = Any()
     private var seed: ByteArray?
     private var consumed: Boolean = false
     val offer: PairingOfferDTO
+    val code = java.security.SecureRandom().nextInt(100_000_000).toString().padStart(8, '0')
 
     init {
         val kp = RustCryptoCore.generateXWingKeyPair()
@@ -252,8 +261,8 @@ class EphemeralPairingSession(
         Arrays.fill(kp.seed, 0)
         val enc = Base64.getEncoder()
         offer = PairingOfferDTO(
+            protocolVersion = 2,
             receiverDeviceName = receiverDeviceName,
-            receiverDeviceIDHex = receiverDeviceIDHex,
             xwingPublicKeyBase64 = enc.encodeToString(kp.publicKey),
             sessionNonceBase64 = enc.encodeToString(nonce),
             expiresAtUnix = expires
@@ -276,10 +285,11 @@ class EphemeralPairingSession(
         }
 
         val plaintext = try {
+            require(aad.contentEquals(RustCryptoCore.buildPairingAad(offer.sessionNonce!!)))
             RustCryptoCore.openXWingHPKE(
                 recipientSeed = seedCopy,
                 encapsulatedKey = encapsulatedKey,
-                info = "keyfold/v0/pair-lan".toByteArray(Charsets.UTF_8),
+                info = ("keyfold/v2/pair-lan/" + code).toByteArray(Charsets.UTF_8),
                 aad = aad,
                 ciphertext = ciphertext
             )
@@ -312,6 +322,9 @@ class LanPeerException(message: String) : Exception(message)
 // Wire-compatible frame envelope (matches Apple `BonjourPeerSync.swift` exact field names).
 private data class FrameEnvelope(
     val op: String,
+    val tag: String? = null,
+    val nonce: String? = null,
+    val proof: String? = null,
     val spaceID: String? = null,
     val objectID: String? = null,
     val cursor: String? = null,
@@ -360,16 +373,21 @@ private object LanFrameCodec {
         out.flush()
     }
 
-    fun receiveFrame(input: DataInputStream): Pair<FrameEnvelope, ByteArray> {
+    fun receiveFrame(input: DataInputStream) = decode(receiveBody(input, 32_768))
+
+    fun receiveSecure(input: DataInputStream, channel: LanChannel, reply: Boolean) =
+        decode(channel.open(receiveBody(input, MAX_FRAME_BYTES + 28), reply))
+
+    private fun receiveBody(input: DataInputStream, limit: Int): ByteArray {
         val lenBytes = ByteArray(4)
         input.readFully(lenBytes)
         val totalLen = ByteBuffer.wrap(lenBytes).order(ByteOrder.BIG_ENDIAN).int
-        if (totalLen < 4 || totalLen > MAX_FRAME_BYTES) {
+        if (totalLen < 4 || totalLen > limit) {
             throw LanPeerException("协议帧长度超出 4 MiB 安全上限 ($totalLen)")
         }
         val body = ByteArray(totalLen)
         input.readFully(body)
-        return decode(body)
+        return body
     }
 }
 
@@ -377,23 +395,27 @@ private object LanFrameCodec {
  * Real LAN direct peer server implementing framed Rust `KFS1` ciphertext exchange
  * AND ephemeral X-Wing HPKE face-to-face pairing receiver over TCP + optional Android NSD.
  */
-class LanPeerSyncServer(
+internal class LanPeerSyncServer(
     private val context: Context?,
     private val advertiseName: String?,
     private val requestedPort: Int = 0,
     private val delegate: Delegate
 ) {
     interface Delegate {
+        val sessionLock: Any
+        fun identity(): LanIdentity?
         fun deviceName(): String
         fun listObjects(spaceId: String, after: String?): ObjectPage
         fun fetchObject(spaceId: String, objectId: String): ByteArray?
         fun receiveObject(spaceId: String, objectId: String, bytes: ByteArray): Boolean
         fun currentHeads(spaceId: String): List<String>
         fun activePairingSession(): EphemeralPairingSession?
-        suspend fun onPairingReceived(payload: PairingSecretPayload): Boolean
+        fun onPairingRejected(session: EphemeralPairingSession)
+        fun onPairingReceived(payload: PairingSecretPayload, session: EphemeralPairingSession): String?
     }
 
     private val running = AtomicBoolean(false)
+    private val slots = java.util.concurrent.Semaphore(16)
     private var serverSocket: ServerSocket? = null
     private var acceptScope: CoroutineScope? = null
     private var nsdManager: NsdManager? = null
@@ -418,7 +440,9 @@ class LanPeerSyncServer(
             while (running.get() && !ss.isClosed) {
                 try {
                     val client = ss.accept()
-                    launch { handleClient(client) }
+                    if (slots.tryAcquire()) {
+                        launch { try { handleClient(client) } finally { slots.release() } }
+                    } else client.close()
                 } catch (_: Exception) {
                     if (!running.get()) break
                 }
@@ -429,6 +453,17 @@ class LanPeerSyncServer(
             registerNsd(context, advertiseName, boundPort)
         }
         return boundPort
+    }
+
+    private var advertised: String? = advertiseName
+
+    @Synchronized fun advertise(name: String?) {
+        val ctx = context ?: return
+        if (!running.get() || advertised == name) return
+        advertised = name
+        registrationListener?.let { runCatching { nsdManager?.unregisterService(it) } }
+        registrationListener = null
+        if (name != null) registerNsd(ctx, name, boundPort)
     }
 
     private fun registerNsd(ctx: Context, name: String, port: Int) {
@@ -477,16 +512,37 @@ class LanPeerSyncServer(
                 s.soTimeout = 15_000
                 val input = DataInputStream(s.getInputStream())
                 val output = DataOutputStream(s.getOutputStream())
-                val (req, payload) = LanFrameCodec.receiveFrame(input)
-                val (respEnv, respPayload) = runBlocking { process(req, payload) }
-                LanFrameCodec.sendFrame(output, respEnv, respPayload)
+                val (hello, data) = LanFrameCodec.receiveFrame(input)
+                if (hello.op == "PAIR_INFO" || hello.op == "PAIR_SUBMIT") {
+                    val (env, body) = process(hello, data)
+                    LanFrameCodec.sendFrame(output, env, body)
+                    return
+                }
+                if (hello.op != "HELLO2") return
+                val tag = hello.tag ?: return
+                val c = hello.nonce ?: return
+                val identity = delegate.identity() ?: return
+                val link = identity.contacts[tag] ?: return
+                val nonce = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey())
+                val channel = LanChannel(link, tag, identity.tag, c, nonce)
+                LanFrameCodec.sendFrame(output, FrameEnvelope("HELLO2_OK", tag = identity.tag, nonce = nonce, proof = channel.proof))
+                val (req, body) = LanFrameCodec.receiveSecure(input, channel, false)
+                val (env, result) = synchronized(delegate.sessionLock) {
+                    val current = delegate.identity() ?: return
+                    if (req.spaceID != current.space || current.contacts[tag]?.key?.contentEquals(link.key) != true) return
+                    if (req.op !in setOf("LIST", "FETCH", "PUT", "CHECKPOINT")) return
+                    if (req.objectID != null && (req.objectID.length != 64 || req.objectID.hexToBytesOrNull() == null)) return
+                    process(req, body)
+                }
+                output.write(channel.seal(LanFrameCodec.encode(env, result), true))
+                output.flush()
             } catch (_: Exception) {
                 // Fail closed cleanly on malformed frames or disconnects.
             }
         }
     }
 
-    private suspend fun process(req: FrameEnvelope, payload: ByteArray): Pair<FrameEnvelope, ByteArray> {
+    private fun process(req: FrameEnvelope, payload: ByteArray): Pair<FrameEnvelope, ByteArray> {
         return when (req.op) {
             "LIST" -> {
                 val spaceId = req.spaceID
@@ -553,14 +609,14 @@ class LanPeerSyncServer(
                     val encKey = Base64.getDecoder().decode(encB64)
                     val aad = Base64.getDecoder().decode(aadB64)
                     val opened = session.openOnce(encKey, aad, payload)
-                    val imported = delegate.onPairingReceived(opened)
-                    if (imported) {
-                        FrameEnvelope(op = "PAIR_OK", ok = true, deviceName = delegate.deviceName()) to ByteArray(0)
-                    } else {
-                        FrameEnvelope(op = "ERR", ok = false, error = "import_failed") to ByteArray(0)
-                    }
+                    val id = delegate.onPairingReceived(opened, session) ?: throw LanPeerException("pair_failed")
+                    val proof = LanIdentity.mac(Base64.getDecoder().decode(opened.linkSecret),
+                        "paired/" + session.offer.sessionNonceBase64 + "/" + id)
+                    FrameEnvelope(op = "PAIR_OK", tag = id, proof = Base64.getEncoder().encodeToString(proof),
+                        ok = true) to ByteArray(0)
                 } catch (e: Exception) {
-                    FrameEnvelope(op = "ERR", ok = false, error = e.message ?: "pair_failed") to ByteArray(0)
+                    delegate.onPairingRejected(session)
+                    FrameEnvelope(op = "ERR", ok = false, error = "pair_failed") to ByteArray(0)
                 }
             }
 
@@ -573,11 +629,16 @@ class LanPeerSyncServer(
  * Direct LAN client implementing `CiphertextTransport` AND X-Wing HPKE pairing
  * over TCP using shared Rust `KFS1` wire frames.
  */
-class LanPeerTransport(
+internal class LanPeerTransport(
     val host: String,
     val port: Int,
-    val spaceId: String
+    val spaceId: String,
+    expectedPeer: String? = null,
+    private val current: (() -> LanIdentity?)? = null
 ) : CiphertextTransport {
+    @Volatile var peerID: String? = expectedPeer
+        private set
+
 
     private suspend fun request(
         env: FrameEnvelope,
@@ -589,8 +650,29 @@ class LanPeerTransport(
             socket.soTimeout = 15_000
             val out = DataOutputStream(socket.getOutputStream())
             val input = DataInputStream(socket.getInputStream())
-            LanFrameCodec.sendFrame(out, env, payload)
-            val (resp, respPayload) = LanFrameCodec.receiveFrame(input)
+            val (resp, respPayload) = if (current != null) {
+                val identity = current.invoke() ?: throw LanPeerException("请先解锁")
+                require(identity.space == spaceId)
+                val c = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey())
+                LanFrameCodec.sendFrame(out, FrameEnvelope("HELLO2", tag = identity.tag, nonce = c))
+                val ack = LanFrameCodec.receiveFrame(input).first
+                if (ack.op != "HELLO2_OK") throw LanPeerException("无法核验对端，请确认双方已解锁并完成配对")
+                val tag = ack.tag ?: throw LanPeerException("设备未配对")
+                val link = identity.contacts[tag] ?: throw LanPeerException("设备未配对")
+                val channel = LanChannel(link, identity.tag, tag, c, requireNotNull(ack.nonce))
+                if (!channel.verify(ack.proof) || (peerID != null && peerID != link.deviceID) ||
+                    current.invoke()?.contacts?.get(tag)?.key?.contentEquals(link.key) != true) {
+                    throw LanPeerException("设备身份校验失败，已停止同步")
+                }
+                peerID = link.deviceID
+                out.write(channel.seal(LanFrameCodec.encode(env, payload), false))
+                out.flush()
+                LanFrameCodec.receiveSecure(input, channel, true).also { require(it.first.op == env.op + "_OK") }
+            } else {
+                require(env.op == "PAIR_INFO" || env.op == "PAIR_SUBMIT")
+                LanFrameCodec.sendFrame(out, env, payload)
+                LanFrameCodec.receiveFrame(input)
+            }
             if (resp.ok != true) {
                 throw LanPeerException("对端拒绝请求：${resp.error ?: "unknown"}")
             }
@@ -643,7 +725,7 @@ class LanPeerTransport(
     suspend fun submitPairingPayload(
         encapsulatedKey: ByteArray,
         aad: ByteArray,
-        ciphertext: ByteArray
+        ciphertext: ByteArray, linkSecret: ByteArray, offer: PairingOfferDTO
     ): String {
         val enc = Base64.getEncoder()
         val (resp, _) = request(
@@ -654,6 +736,11 @@ class LanPeerTransport(
             ),
             payload = ciphertext
         )
-        return resp.deviceName ?: "新设备"
+        val id = resp.tag
+        if (resp.op != "PAIR_OK" || id == null || !LanIdentity.validID(id) ||
+            !LanIdentity.verify(resp.proof, linkSecret, "paired/" + offer.sessionNonceBase64 + "/" + id)) {
+            throw LanPeerException("配对确认失败，请在新设备重新开启接收")
+        }
+        return id
     }
 }

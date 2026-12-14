@@ -4,6 +4,10 @@ import android.content.Context
 import android.os.Build
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +31,7 @@ data class VaultUiState(
     val lanListeningPort: Int? = null,
     val activePairingOffer: PairingOfferDTO? = null,
     val activePairingFingerprint: String? = null,
+    val pairingCode: String? = null,
     val lastPairedNotice: String? = null
 ) {
     val activeProfile: IdentityProfile?
@@ -50,9 +55,35 @@ class VaultController(
     val nsdLocator: NsdPeerLocator = NsdPeerLocator(appContext)
 
     private var catalogError: Exception? = null
-    private var activeRootKey: MutableSecretBox? = null
+    @Volatile private var activeRootKey: MutableSecretBox? = null
+
+    @Synchronized private fun lanIdentity(): LanIdentity? {
+        val state = _uiState.value
+        val profile = state.activeProfile ?: return null
+        if (!state.isUnlocked) return null
+        return activeRootKey?.withBytes { LanIdentity(profile, it) }
+    }
+
+    private fun advertisement(): String? =
+        _uiState.value.activePairingOffer?.serviceName ?: lanIdentity()?.takeIf { it.contacts.isNotEmpty() }?.tag
+
+    fun lanDeviceLabel(): String? = lanIdentity()?.tag?.takeLast(6)
+
+    fun lanLabel(peer: TrustedPeer): String? =
+        lanIdentity()?.contacts?.entries?.firstOrNull { it.value.deviceID == peer.deviceIDHex }?.key?.takeLast(6)
+
+    fun pairedServiceNames(): Set<String> = lanIdentity()?.contacts?.keys.orEmpty()
+
+    fun recognizedPeers(candidates: List<DiscoveredLanPeer>): List<DiscoveredLanPeer> {
+        val identity = lanIdentity() ?: return emptyList()
+        return candidates.mapNotNull { p ->
+            val link = identity.contacts[p.id] ?: return@mapNotNull null
+            p.copy(displayName = link.name + " · " + p.id.takeLast(6))
+        }
+    }
     private var lanServer: LanPeerSyncServer? = null
 
+    private var expiry: Job? = null
     private val pairingLock = Any()
     private var currentPairingSession: EphemeralPairingSession? = null
 
@@ -299,6 +330,7 @@ class VaultController(
                     isBusy = false
                 )
             }
+            lanServer?.advertise(advertisement())
 
             val groups = formattedSk.split("-").drop(1)
             return CreatedIdentityReceipt(profile, formattedSk, groups)
@@ -420,6 +452,7 @@ class VaultController(
                     isBusy = false
                 )
             }
+            lanServer?.advertise(advertisement())
             true
         } catch (e: KeyfoldCryptoException) {
             val msg = if (e.code == KF_ERR_AUTH_FAILED) {
@@ -446,9 +479,10 @@ class VaultController(
         _uiState.update { it.copy(selectedProfileId = profileId, lastErrorMessage = null) }
     }
 
-    fun lockCurrentSession() {
+    @Synchronized fun lockCurrentSession() {
         activeRootKey?.wipe()
         activeRootKey = null
+        cancelReceivingPairing()
         _uiState.update {
             it.copy(
                 items = emptyList(),
@@ -682,6 +716,8 @@ class VaultController(
         }
         val deviceName = currentDeviceDisplayName()
         val delegate = object : LanPeerSyncServer.Delegate {
+            override fun identity(): LanIdentity? = lanIdentity()
+            override val sessionLock: Any get() = this@VaultController
             override fun deviceName(): String = deviceName
 
             override fun listObjects(spaceId: String, after: String?): ObjectPage {
@@ -695,15 +731,19 @@ class VaultController(
             override fun fetchObject(spaceId: String, objectId: String): ByteArray? =
                 storage.loadSealedObject(objectId, spaceId)
 
-            override fun receiveObject(spaceId: String, objectId: String, bytes: ByteArray): Boolean {
-                return try {
-                    storage.saveSealedObject(bytes, objectId, spaceId)
-                    runCatching { refreshReconstructedStateIfUnlocked() }
-                    true
-                } catch (_: Exception) {
-                    false
+            override fun receiveObject(spaceId: String, objectId: String, bytes: ByteArray): Boolean =
+                synchronized(this@VaultController) {
+                    val state = _uiState.value
+                    val p = state.activeProfile ?: return false
+                    val box = activeRootKey ?: return false
+                    if (!state.isUnlocked || p.spaceIDString != spaceId) return false
+                    try {
+                        box.withBytes { RustCryptoCore.openItemRecord(it, p.vaultID, p.keyGeneration, bytes) }
+                        storage.saveSealedObject(bytes, objectId, spaceId)
+                        refreshReconstructedStateIfUnlocked()
+                        true
+                    } catch (_: Exception) { false }
                 }
-            }
 
             override fun currentHeads(spaceId: String): List<String> = synchronized(headsLock) {
                 cachedHeadsBySpace[spaceId] ?: emptyList()
@@ -713,20 +753,22 @@ class VaultController(
                 currentPairingSession
             }
 
-            override suspend fun onPairingReceived(payload: PairingSecretPayload): Boolean {
-                return try {
-                    importPairedPayload(payload)
-                    true
-                } catch (e: Exception) {
-                    _uiState.update { it.copy(lastErrorMessage = "接收配对身份失败：${e.message}") }
-                    false
+            override fun onPairingRejected(session: EphemeralPairingSession) {
+                synchronized(this@VaultController) {
+                    if (synchronized(pairingLock) { currentPairingSession === session }) cancelReceivingPairing()
                 }
             }
+
+            override fun onPairingReceived(payload: PairingSecretPayload, session: EphemeralPairingSession): String? =
+                synchronized(this@VaultController) {
+                    if (synchronized(pairingLock) { currentPairingSession !== session }) return null
+                    runCatching { importPairedPayload(payload) }.getOrNull()
+                }
         }
 
         val server = LanPeerSyncServer(
             context = if (advertiseNsd) appContext else null,
-            advertiseName = if (advertiseNsd) "$deviceName · Keyfold" else null,
+            advertiseName = if (advertiseNsd) advertisement() else null,
             requestedPort = port,
             delegate = delegate
         )
@@ -737,6 +779,7 @@ class VaultController(
     }
 
     fun stopLANServer() {
+        cancelReceivingPairing()
         lanServer?.stop()
         lanServer = null
         _uiState.update { it.copy(lanListeningPort = null) }
@@ -745,7 +788,6 @@ class VaultController(
     suspend fun syncWithTransport(
         transport: CiphertextTransport,
         channel: SyncChannelKind,
-        peerName: String? = null,
         checkpointVerifier: (suspend (List<String>) -> Boolean)? = null
     ): SyncRunSummary {
         val rootBox = activeRootKey
@@ -787,26 +829,10 @@ class VaultController(
                 if (channel == SyncChannelKind.PEER_DIRECT && !summary.checkpointVerified) {
                     updated = updated.copy(lastPeerVerifiedAtMs = null)
                 } else if (channel == SyncChannelKind.PEER_DIRECT) {
-                    val resolvedName = peerName ?: updated.trustedPeers.firstOrNull()?.name ?: "局域网设备"
-                    val peers = updated.trustedPeers.toMutableList()
-                    val existingIdx = peers.indexOfFirst { it.name == resolvedName }
-                    if (existingIdx >= 0) {
-                        peers[existingIdx] = peers[existingIdx].copy(lastVerifiedAtMs = now)
-                    } else {
-                        peers.add(
-                            TrustedPeer(
-                                name = resolvedName,
-                                deviceIDHex = "dev_${UUID.randomUUID().toString().take(8)}",
-                                p256Fingerprint = "P256:verified",
-                                mldsa65Fingerprint = "MLDSA65:verified",
-                                lastVerifiedAtMs = now
-                            )
-                        )
-                    }
+                    val id = (transport as? LanPeerTransport)?.peerID
                     updated = updated.copy(
-                        pendingPeerCount = 0,
-                        lastPeerVerifiedAtMs = now,
-                        trustedPeers = peers
+                        pendingPeerCount = 0, lastPeerVerifiedAtMs = now,
+                        trustedPeers = updated.trustedPeers.map { if (it.deviceIDHex == id) it.copy(lastVerifiedAtMs = now) else it }
                     )
                 } else {
                     val hub = updated.synologyHub?.copy(lastSyncedAtMs = now, isSimulatedOffline = false)
@@ -829,28 +855,22 @@ class VaultController(
         }
     }
 
-    suspend fun syncWithLANPeer(host: String, port: Int, peerDisplayName: String? = null): SyncRunSummary {
-        val profile = activeProfile ?: throw VaultActionException(VaultActionException.Kind.LOCKED, "请先解锁身份")
-        val transport = LanPeerTransport(host = host.trim(), port = port, spaceId = profile.spaceIDString)
-        val summary = syncWithTransport(
-            transport = transport,
-            channel = SyncChannelKind.PEER_DIRECT,
-            peerName = peerDisplayName,
-            checkpointVerifier = { localHeads ->
-                val (_, remoteHeads) = transport.exchangeCheckpoint(localHeads)
-                localHeads.toSet() == remoteHeads.toSet()
-            }
-        )
-        runCatching {
-            val (remoteName, _) = transport.exchangeCheckpoint(emptyList())
-            val p = activeProfile
-            if (remoteName.isNotBlank() && p != null && p.trustedPeers.isNotEmpty()) {
-                val peers = p.trustedPeers.toMutableList()
-                peers[0] = peers[0].copy(name = remoteName)
-                updateProfile(p.copy(trustedPeers = peers))
-            }
+    suspend fun syncWithLANPeer(
+        host: String, port: Int, serviceName: String? = null
+    ): SyncRunSummary {
+        val box = activeRootKey ?: throw LanPeerException("请先解锁")
+        val identity = lanIdentity() ?: throw LanPeerException("请先解锁")
+        if (identity.contacts.isEmpty()) throw LanPeerException("请先完成面对面配对")
+        val expected = serviceName?.let {
+            identity.contacts[it]?.deviceID ?: throw LanPeerException("这台设备未配对")
         }
-        return summary
+        val transport = LanPeerTransport(host.trim(), port, identity.space, expected) {
+            if (activeRootKey === box) lanIdentity() else null
+        }
+        return syncWithTransport(transport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { heads ->
+            val (_, remote) = transport.exchangeCheckpoint(heads)
+            heads.toSet() == remote.toSet()
+        })
     }
 
     // MARK: - Face-to-Face X-Wing HPKE Pairing
@@ -862,39 +882,51 @@ class VaultController(
         }
     }
 
-    fun startReceivingPairing(port: Int = 0, advertiseNsd: Boolean = true): Triple<Int, PairingOfferDTO, String> {
+    @Synchronized fun startReceivingPairing(port: Int = 0, advertiseNsd: Boolean = true): Triple<Int, PairingOfferDTO, String> {
         val boundPort = startLANServer(port = port, advertiseNsd = advertiseNsd)
-        val rawDevId = activeProfile?.localDeviceID ?: RustCryptoCore.generateVaultID()
-        val session = EphemeralPairingSession(
-            receiverDeviceName = currentDeviceDisplayName(),
-            receiverDeviceIDHex = rawDevId.toHexLower()
-        )
+        val session = EphemeralPairingSession(receiverDeviceName = currentDeviceDisplayName())
+        expiry?.cancel()
+        expiry = CoroutineScope(Dispatchers.Default).launch {
+            delay(180_000)
+            synchronized(this@VaultController) {
+                if (synchronized(pairingLock) { currentPairingSession === session }) cancelReceivingPairing()
+            }
+        }
         replacePairingSession(session)
         val fp = computePairingOfferFingerprint(session.offer)
         _uiState.update {
             it.copy(
-                activePairingOffer = session.offer,
-                activePairingFingerprint = fp
+                activePairingOffer = session.offer, lastPairedNotice = null,
+                activePairingFingerprint = fp, pairingCode = session.code
             )
         }
+        lanServer?.advertise(advertisement())
         return Triple(boundPort, session.offer, fp)
     }
 
-    fun cancelReceivingPairing() {
+    @Synchronized fun cancelReceivingPairing() {
+        expiry?.cancel()
+        expiry = null
         replacePairingSession(null)
         _uiState.update {
-            it.copy(activePairingOffer = null, activePairingFingerprint = null)
+            it.copy(activePairingOffer = null, activePairingFingerprint = null, pairingCode = null)
         }
+        lanServer?.advertise(advertisement())
     }
 
     suspend fun fetchPeerPairingOffer(host: String, port: Int): Pair<PairingOfferDTO, String> {
         val transport = LanPeerTransport(host.trim(), port, activeProfile?.spaceIDString ?: "")
         val offer = transport.fetchPairingOffer()
+        require(offer.protocolVersion == 2)
         val fp = computePairingOfferFingerprint(offer)
         return offer to fp
     }
 
-    suspend fun completeXWingPairingAsSender(offer: PairingOfferDTO, host: String, port: Int): String {
+    suspend fun completeXWingPairingAsSender(offer: PairingOfferDTO, host: String, port: Int, code: String): String {
+        require(offer.protocolVersion == 2 && code.matches(Regex("[0-9]{8}")) &&
+            offer.expiresAtUnix >= System.currentTimeMillis() / 1000)
+        val box = activeRootKey ?: throw LanPeerException("请先解锁")
+        val linkSecret = RustCryptoCore.generateRootKey()
         val profile = activeProfile
         if (!_uiState.value.isUnlocked || profile == null) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "请先解锁要配对的身份")
@@ -912,6 +944,7 @@ class VaultController(
                 keyGeneration = profile.keyGeneration,
                 secretKey = secretKey,
                 wrappedRootKey = wrappedRoot,
+                linkSecret = linkSecret,
                 senderDeviceName = currentDeviceDisplayName(),
                 senderDeviceIDHex = profile.localDeviceID.toHexLower()
             )
@@ -924,7 +957,7 @@ class VaultController(
         val sealed = try {
             RustCryptoCore.sealXWingHPKE(
                 recipientPublicKey = recipientPk,
-                info = "keyfold/v0/pair-lan".toByteArray(Charsets.UTF_8),
+                info = ("keyfold/v2/pair-lan/" + code).toByteArray(Charsets.UTF_8),
                 aad = aad,
                 plaintext = plaintext
             )
@@ -933,84 +966,65 @@ class VaultController(
         }
 
         val transport = LanPeerTransport(host.trim(), port, profile.spaceIDString)
-        val peerName = transport.submitPairingPayload(sealed.encapsulatedKey, aad, sealed.ciphertext)
-
-        val trusted = TrustedPeer(
-            name = peerName,
-            deviceIDHex = offer.receiverDeviceIDHex,
-            p256Fingerprint = "P256:paired",
-            mldsa65Fingerprint = "XWING+MLDSA65",
-            lastVerifiedAtMs = System.currentTimeMillis()
-        )
-        val peers = profile.trustedPeers.toMutableList()
-        if (peers.none { it.deviceIDHex == trusted.deviceIDHex }) peers.add(trusted)
-        updateProfile(
-            profile.copy(
-                trustedPeers = peers,
-                pendingPeerCount = maxOf(1, _uiState.value.items.size)
-            )
-        )
-        return peerName
+        val remote = transport.submitPairingPayload(sealed.encapsulatedKey, aad, sealed.ciphertext, linkSecret, offer)
+        synchronized(this) {
+            val current = activeProfile ?: throw LanPeerException("身份已切换")
+            require(box === activeRootKey && current.id == profile.id && remote != current.localDeviceID.toHexLower())
+            val paired = bind(current, remote, offer.receiverDeviceName, payload.linkSecret)
+            persistPairing(paired.copy(pendingPeerCount = maxOf(1, _uiState.value.items.size)))
+            lanServer?.advertise(advertisement())
+        }
+        return offer.receiverDeviceName
     }
 
-    fun importPairedPayload(payload: PairingSecretPayload) {
+    private fun bind(p: IdentityProfile, remote: String, name: String, seed: String): IdentityProfile {
+        val peer = TrustedPeer(name = name, deviceIDHex = remote)
+        return p.copy(trustedPeers = p.trustedPeers.filterNot { it.deviceIDHex == remote } + peer,
+            lanLinks = p.lanLinks.orEmpty() + (remote to seed), lastPeerVerifiedAtMs = null)
+    }
+
+    private fun persistPairing(profile: IdentityProfile) {
+        val profiles = _uiState.value.profiles.toMutableList()
+        val i = profiles.indexOfFirst { it.id == profile.id }
+        if (i < 0) profiles.add(profile) else profiles[i] = profile
+        storage.saveProfiles(profiles, secretStore)
+        _uiState.update { it.copy(profiles = profiles) }
+    }
+
+    private fun importPairedPayload(payload: PairingSecretPayload): String {
         catalogError?.let { throw it }
         val vaultId = payload.vaultIDBytes
-        val secretKey = payload.secretKeyBytes
-        val wrappedRoot = payload.wrappedRootKeyBytes
-        try {
-            secretStore.saveSecretKey(secretKey, vaultId)
-        } finally {
-            Arrays.fill(secretKey, 0)
-        }
-
-        val localDevId = RustCryptoCore.generateVaultID()
-        val peer = TrustedPeer(
-            name = payload.senderDeviceName,
-            deviceIDHex = payload.senderDeviceIDHex,
-            p256Fingerprint = "P256:paired",
-            mldsa65Fingerprint = "XWING+MLDSA65",
-            lastVerifiedAtMs = System.currentTimeMillis()
-        )
-
-        val existingList = _uiState.value.profiles.toMutableList()
-        val existingIdx = existingList.indexOfFirst { it.vaultID.contentEquals(vaultId) }
-        val targetProfile = if (existingIdx >= 0) {
-            val ex = existingList[existingIdx]
-            val peers = if (ex.trustedPeers.none { it.deviceIDHex == peer.deviceIDHex }) {
-                ex.trustedPeers + peer
-            } else ex.trustedPeers
-            val updated = ex.copy(trustedPeers = peers)
-            existingList[existingIdx] = updated
-            updated
-        } else {
-            var uniqueName = payload.displayName
-            if (existingList.any { it.displayName == uniqueName }) {
-                uniqueName = "${payload.displayName} (配对)"
+        val secret = payload.secretKeyBytes
+        val wrap = payload.wrappedRootKeyBytes
+        val enc = Base64.getEncoder()
+        val profile = try {
+            require(vaultId.size == 16 && secret.size == 32 && Base64.getDecoder().decode(payload.linkSecret).size == 32 &&
+                wrap.size == 115 && wrap.copyOf(4).contentEquals("KFW1".toByteArray()) &&
+                LanIdentity.validID(payload.senderDeviceIDHex) && payload.keyGeneration > 0)
+            val existing = _uiState.value.profiles.firstOrNull { it.vaultID.contentEquals(vaultId) }
+            if (existing != null) {
+                val original = secretStore.loadSecretKey(vaultId)
+                try {
+                    require(existing.keyGeneration == payload.keyGeneration && java.security.MessageDigest.isEqual(original, secret))
+                } finally { original.fill(0) }
+                existing
+            } else {
+                val created = IdentityProfile(
+                    vaultIDBase64 = enc.encodeToString(vaultId), displayName = payload.displayName,
+                    glyph = IdentityGlyph.fromRaw(payload.glyphRaw), keyGeneration = payload.keyGeneration,
+                    localDeviceIDBase64 = enc.encodeToString(RustCryptoCore.generateVaultID())
+                )
+                secretStore.saveSecretKey(secret, vaultId)
+                storage.saveWrappedRootKey(wrap, created.spaceIDString)
+                created
             }
-            val enc = Base64.getEncoder()
-            val created = IdentityProfile(
-                vaultIDBase64 = enc.encodeToString(vaultId),
-                displayName = uniqueName,
-                glyph = IdentityGlyph.fromRaw(payload.glyphRaw),
-                keyGeneration = payload.keyGeneration,
-                localDeviceIDBase64 = enc.encodeToString(localDevId),
-                trustedPeers = listOf(peer)
-            )
-            existingList.add(created)
-            created
-        }
-
-        storage.saveWrappedRootKey(wrappedRoot, targetProfile.spaceIDString)
-        storage.saveProfiles(existingList, secretStore)
-        cancelReceivingPairing()
-        _uiState.update {
-            it.copy(
-                profiles = existingList,
-                selectedProfileId = targetProfile.id,
-                lastPairedNotice = "已通过 X-Wing 抗量子通道接收身份「${targetProfile.displayName}」，请输入主密码解锁"
-            )
-        }
+        } finally { secret.fill(0) }
+        val local = profile.localDeviceID.toHexLower()
+        require(local != payload.senderDeviceIDHex)
+        persistPairing(bind(profile, payload.senderDeviceIDHex, payload.senderDeviceName, payload.linkSecret))
+        lockCurrentSession()
+        _uiState.update { it.copy(selectedProfileId = profile.id, lastPairedNotice = "已接收配对身份，请输入主密码解锁") }
+        return local
     }
 
     // MARK: - Explicit 2-Parent Conflict Merge (`PreserveBranches -> SingleHead`)
@@ -1222,6 +1236,7 @@ class VaultController(
                     isBusy = false
                 )
             }
+            lanServer?.advertise(advertisement())
             refreshReconstructedStateIfUnlocked()
             return profile
         } catch (e: Exception) {
