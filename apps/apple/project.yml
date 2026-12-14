@@ -13,6 +13,11 @@ options:
     macOS: "15.0"
   xcodeVersion: "16.0"
 
+settings:
+  base:
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
 packages:
   KeyfoldApple:
     path: .
@@ -23,6 +28,8 @@ targets:
     platform: iOS
     sources:
       - path: KeyfoldiOS/App
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         DEVELOPMENT_TEAM: K92KF5CD2Z
@@ -48,6 +55,8 @@ targets:
     platform: iOS
     sources:
       - path: KeyfoldiOS/AutoFillExtension
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         DEVELOPMENT_TEAM: K92KF5CD2Z
@@ -74,6 +83,8 @@ targets:
     platform: macOS
     sources:
       - path: KeyfoldMac/App
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         DEVELOPMENT_TEAM: K92KF5CD2Z
@@ -98,6 +109,8 @@ targets:
     platform: macOS
     sources:
       - path: KeyfoldMac/AutoFillExtension
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         DEVELOPMENT_TEAM: K92KF5CD2Z

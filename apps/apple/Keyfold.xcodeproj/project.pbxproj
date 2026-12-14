@@ -7,11 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		039ACB3266984780209A6559 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 27C998BDDFB6C40808A35B1D /* PrivacyInfo.xcprivacy */; };
 		087ABEE456349EA0DFC83D56 /* KeyfoldiOSAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0C5BBED5A6F6E6A7C0E41495 /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = 247F9E3C80A7C0455885A7FE /* KeyfoldUI */; };
+		0D69AB2457F2D5D3520CE442 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C110245424C433E321009DA1 /* Assets.xcassets */; };
 		1E860C257C76BA41EB38DDA5 /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = 5DA67261055F7B0028AE4E05 /* KeyfoldTransport */; };
 		2865CB07C0B43C27E5423069 /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = DA1E001E6791EE5FC6CB85AF /* KeyfoldTransport */; };
 		2F00A86804532E91C7B9C394 /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = C8098851C74F57611FFF3DCA /* KeyfoldUI */; };
+		32F6701EA69E86B0FBC95AE2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 27C998BDDFB6C40808A35B1D /* PrivacyInfo.xcprivacy */; };
 		330C89D88BED1C7BF2F66B6E /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = EBA0995BD73FC3383F465BC6 /* KeyfoldUI */; };
 		35F27434F913C50D10E8F8EE /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = 827868D13D53364B65986363 /* KeyfoldCore */; };
 		495486C4D643A639E2209F11 /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = DCA7A06CCF2319CCB8DF2864 /* KeyfoldUI */; };
@@ -19,11 +22,14 @@
 		4F87237D556BBCE329DBF467 /* KeyfoldiOSKeychainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6B05ABB189225C143FDEEE2 /* KeyfoldiOSKeychainTests.swift */; };
 		5645C16553A8DE8445F13B57 /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0ADEA741D8BC9AFBEE1EE4F2 /* KeyfoldCore */; };
 		5BA9BCB7F1EADDEABF55BDBE /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = 45256BC0A5EC3FDB2D0527D4 /* KeyfoldTransport */; };
+		69ED9E1FFDF5532B577FABFB /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 27C998BDDFB6C40808A35B1D /* PrivacyInfo.xcprivacy */; };
 		6FB79A098BFB9AE756B22B33 /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3DC12A3DD0FAEB0732B67C7A /* KeyfoldCore */; };
 		72CEBEF806796C90CA0CBF9A /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = 98927FFF45E72DC2B1EC3AEF /* KeyfoldTransport */; };
+		76A5A8950F420147D61B5F19 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5D46A06B40D2F87DC3880F6E /* Assets.xcassets */; };
 		968AE4B7432CB1083DA6549D /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = C531AC9B1CD17D7EE2D23090 /* KeyfoldCore */; };
 		A1CCA7AEEC9B56799680E26B /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1BDAB7845A3EDCFB5D75472 /* CredentialProviderViewController.swift */; };
 		A63A51BA813ED9012075451D /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 948EB505D569373CC7AF8413 /* CredentialProviderViewController.swift */; };
+		B39C26F0D864E6A0A3ACD7C7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 27C998BDDFB6C40808A35B1D /* PrivacyInfo.xcprivacy */; };
 		B96CFD4C22788B8C64BECDA8 /* KeyfoldCore in Frameworks */ = {isa = PBXBuildFile; productRef = E890D91513DF0272913B77C4 /* KeyfoldCore */; };
 		EA17713981D53C16B7610CD6 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 2CBAB94A5707D969B27800E6 /* InfoPlist.strings */; };
 		F34966270BE40619D23261D1 /* KeyfoldMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ADE57F792F601277323BCB1 /* KeyfoldMacApp.swift */; };
@@ -83,6 +89,7 @@
 /* Begin PBXFileReference section */
 		049EDCEBD2E5CC810A16E521 /* KeyfoldMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeyfoldMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1BA598E87BF5DB9FFD1F7FCC /* KeyfoldiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldiOSApp.swift; sourceTree = "<group>"; };
+		27C998BDDFB6C40808A35B1D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3BEB20D843069471A9F29B52 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		40BC098761A2745652C79583 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KeyfoldiOSAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -91,6 +98,7 @@
 		52104884F67652D772711324 /* KeyfoldiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KeyfoldiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		58172E33546E4389E302795F /* apple */ = {isa = PBXFileReference; lastKnownFileType = folder; name = apple; path = .; sourceTree = SOURCE_ROOT; };
 		5936F081E12169E9F33FEF2C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		5D46A06B40D2F87DC3880F6E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		689954FF7DA51D6612B29BFE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6ADE57F792F601277323BCB1 /* KeyfoldMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldMacApp.swift; sourceTree = "<group>"; };
 		6F254C03803F5E5205BE1862 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -102,6 +110,7 @@
 		BB3FACC27AA348CAE8E05280 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		BCF40B76E0076872BFF33BA0 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		BF084CAD98541FE52164A47C /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		C110245424C433E321009DA1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C233A50134F269A403ABC993 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		CBE45372880FCA044E8CCEE6 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		E073C68C74BA824BB4FBAF4C /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -184,6 +193,7 @@
 		4F212A78347E05E576D40C8B /* App */ = {
 			isa = PBXGroup;
 			children = (
+				C110245424C433E321009DA1 /* Assets.xcassets */,
 				5936F081E12169E9F33FEF2C /* Info.plist */,
 				FEA3C47970C2248F73D4CC4B /* KeyfoldiOS.entitlements */,
 				1BA598E87BF5DB9FFD1F7FCC /* KeyfoldiOSApp.swift */,
@@ -196,6 +206,7 @@
 		5A763A2F07635F6C0B014CF8 = {
 			isa = PBXGroup;
 			children = (
+				27C998BDDFB6C40808A35B1D /* PrivacyInfo.xcprivacy */,
 				4F212A78347E05E576D40C8B /* App */,
 				C08530ABD40D69C87D53157A /* App */,
 				716E655FEC210008844316C8 /* AutoFillExtension */,
@@ -243,6 +254,7 @@
 		C08530ABD40D69C87D53157A /* App */ = {
 			isa = PBXGroup;
 			children = (
+				5D46A06B40D2F87DC3880F6E /* Assets.xcassets */,
 				689954FF7DA51D6612B29BFE /* Info.plist */,
 				EC4606D0B51E752A5E6F5B89 /* KeyfoldMac.entitlements */,
 				6ADE57F792F601277323BCB1 /* KeyfoldMacApp.swift */,
@@ -308,6 +320,7 @@
 			buildConfigurationList = A52678B580DBDC6618A4FCDD /* Build configuration list for PBXNativeTarget "KeyfoldiOSAutoFill" */;
 			buildPhases = (
 				821B5260CBA66B3B1E51CB5C /* Sources */,
+				295F37943EB0172824CBBB02 /* Resources */,
 				B8F47208D6A6C97AB3F2294B /* Frameworks */,
 			);
 			buildRules = (
@@ -329,6 +342,7 @@
 			buildConfigurationList = 97C39432DE49A271F5183A48 /* Build configuration list for PBXNativeTarget "KeyfoldMacAutoFill" */;
 			buildPhases = (
 				229C6F37DDDE1D2A86ABFA92 /* Sources */,
+				8CC63E796279213D773F7F63 /* Resources */,
 				ADAFBFF6C161737FE4F2BB7D /* Frameworks */,
 			);
 			buildRules = (
@@ -426,11 +440,29 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		295F37943EB0172824CBBB02 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B39C26F0D864E6A0A3ACD7C7 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		315B1D0242E1DFBE44196F98 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0D69AB2457F2D5D3520CE442 /* Assets.xcassets in Resources */,
 				4A2F76F4F8BC07793C1B4242 /* InfoPlist.strings in Resources */,
+				32F6701EA69E86B0FBC95AE2 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8CC63E796279213D773F7F63 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				039ACB3266984780209A6559 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -438,7 +470,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				76A5A8950F420147D61B5F19 /* Assets.xcassets in Resources */,
 				EA17713981D53C16B7610CD6 /* InfoPlist.strings in Resources */,
+				69ED9E1FFDF5532B577FABFB /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -632,6 +666,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -651,6 +686,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -824,6 +860,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -837,6 +874,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

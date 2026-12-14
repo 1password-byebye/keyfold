@@ -123,6 +123,8 @@ public struct IdentitySettingsView: View {
                                 .buttonStyle(.plain)
                             }
 
+                            SupportLinks().padding(.top, 12)
+
                             IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock") {
                                 vault.lockCurrentSession()
                             }

@@ -195,6 +195,7 @@ public struct KeyfoldMacRootView: View {
                     .padding(.top, 6)
                 }
                 .frame(maxWidth: 380)
+                SupportLinks().padding(.top, 12)
             }
             .padding(40)
         }
@@ -1559,6 +1560,8 @@ private struct MacIdentitySecurityDetailView: View {
                         InsetDivider()
                         actionRow(kfTr("auth.createNew"), icon: "person.badge.plus", action: onCreateNewIdentity)
                     }
+
+                    SupportLinks()
 
                     Text(kfTr("win.trustedDevices", ["count": "\(profile.trustedPeers.count + 1)"]))
                         .font(.system(size: 17, weight: .semibold))
