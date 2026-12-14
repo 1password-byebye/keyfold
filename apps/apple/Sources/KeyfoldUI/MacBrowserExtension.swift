@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import CryptoKit
 import KeyfoldCore
 import SwiftUI
 
@@ -29,6 +30,16 @@ enum MacExtensionBrowser: String, CaseIterable {
               let app = NSWorkspace.shared.urlForApplication(toOpen: web),
               let bundleID = Bundle(url: app)?.bundleIdentifier else { return .safari }
         return allCases.first { $0.bundleID == bundleID } ?? .safari
+    }
+
+    var supportFolder: String {
+        switch self {
+        case .chrome: "Google/Chrome"
+        case .edge: "Microsoft Edge"
+        case .brave: "BraveSoftware/Brave-Browser"
+        case .chromium: "Chromium"
+        case .safari: ""
+        }
     }
 
     var extensionsPage: String {
@@ -66,6 +77,7 @@ struct MacBrowserList: View {
 }
 
 private struct ExtensionDistribution: Decodable {
+    let unpackedKey: String
     let chromeWebStoreId: String?
     let edgeAddonsId: String?
 
@@ -86,11 +98,71 @@ private struct ExtensionDistribution: Decodable {
     }
 }
 
+// Generate the exact same ID as Chromium for the bundled public key.
+public enum MacExtensionRegistration {
+    private static func extensionID(_ browser: MacExtensionBrowser) throws -> String {
+        guard let config = ExtensionDistribution.bundled else { throw URLError(.fileDoesNotExist) }
+        if let listing = try config.listing(for: browser) { return listing.lastPathComponent }
+        guard let key = Data(base64Encoded: config.unpackedKey), !key.isEmpty else { throw URLError(.badURL) }
+        let alphabet = Array("abcdefghijklmnop")
+        return String(SHA256.hash(data: key).prefix(16).flatMap { byte in
+            [alphabet[Int(byte >> 4)], alphabet[Int(byte & 15)]]
+        })
+    }
+
+    public static func accepts(_ origin: String) -> Bool {
+        [.chrome, .edge, .brave, .chromium].contains { (browser: MacExtensionBrowser) in
+            guard let id = try? extensionID(browser) else { return false }
+            return origin == "chrome-extension://\(id)/"
+        }
+    }
+
+    // Use the macOS folder picker to get a one-time sandbox grant. No script,
+    // admin privileges, broad entitlement or retained security bookmark.
+    @MainActor static func install(_ browser: MacExtensionBrowser) async throws -> Bool {
+        guard browser != .safari, let executable = Bundle.main.executableURL,
+              let home = getpwuid(getuid())?.pointee.pw_dir else { throw URLError(.fileDoesNotExist) }
+        let id = try extensionID(browser)
+        let root = URL(fileURLWithPath: String(cString: home), isDirectory: true)
+            .appending(path: "Library/Application Support/").appending(path: browser.supportFolder)
+        let folder = "NativeMessagingHosts"
+        let target = root.appending(path: folder, directoryHint: .isDirectory)
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.allowsMultipleSelection = false
+        picker.directoryURL = root
+        picker.prompt = kfTr("bridge.selectFolder")
+        picker.message = kfTr("bridge.folderHint", ["folder": browser.supportFolder])
+        guard await picker.begin() == .OK, let url = picker.url else { return false }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let selected = url.standardizedFileURL.path
+        guard selected == root.standardizedFileURL.path || selected == target.standardizedFileURL.path else {
+            throw URLError(.noPermissionsToReadFile)
+        }
+        let directory = selected == root.standardizedFileURL.path ? url.appending(path: folder) : url
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
+        else { throw URLError(.noPermissionsToReadFile) }
+        let manifest: [String: Any] = [
+            "name": "app.keyfold.native_host", "description": "Keyfold", "type": "stdio",
+            "path": executable.path, "allowed_origins": ["chrome-extension://\(id)/"]
+        ]
+        try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .withoutEscapingSlashes])
+            .write(to: directory.appending(path: "app.keyfold.native_host.json"), options: .atomic)
+        return true
+    }
+}
+
 struct MacBrowserExtensionView: View {
     @ObservedObject var vault: VaultController
     let browser: MacExtensionBrowser
     let onToast: (String) -> Void
     @State private var showFallback = false
+    @State private var preparing = false
+    @State private var confirmForget = false
+    @ObservedObject private var bridge = MacBrowserBridge.shared
 
     var body: some View {
         ScrollView {
@@ -104,6 +176,17 @@ struct MacBrowserExtensionView: View {
                 } else {
                     Text(kfTr("extension.macLocal")).foregroundStyle(Indigo21.sub)
                     installer
+                    Toggle(kfTr("win.chromeShareTitle"), isOn: $bridge.enabled)
+                    Text(kfTr(!bridge.available ? "extension.registerFailed" :
+                        (bridge.connected ? "chrome.channelDesktop" : "win.chromePipeWaiting")))
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button(kfTr("bridge.forget")) { confirmForget = true }
+                        .confirmationDialog(kfTr("bridge.forgetConfirm"), isPresented: $confirmForget, titleVisibility: .visible) {
+                            Button(kfTr("bridge.forget"), role: .destructive) {
+                                do { try bridge.forget() }
+                                catch { onToast(kfTr("extension.registerFailed")) }
+                            }
+                        }
                 }
             }
             .frame(maxWidth: 700, alignment: .leading)
@@ -146,6 +229,16 @@ struct MacBrowserExtensionView: View {
                     systemImage: "arrow.up.forward.app"
                 ) {
                     Task {
+                        guard !preparing else { return }
+                        preparing = true
+                        defer { preparing = false }
+                        do {
+                            guard bridge.available else { throw URLError(.cannotConnectToHost) }
+                            guard try await MacExtensionRegistration.install(browser) else { return }
+                        } catch {
+                            onToast(kfTr("extension.registerFailed"))
+                            return
+                        }
                         if let app = browser.application {
                             // An external chrome:// URL can be silently dropped by the browser.
                             let guide = folder?.deletingLastPathComponent().appending(path: "setup/index.html")
@@ -155,6 +248,7 @@ struct MacBrowserExtensionView: View {
                         showFallback = true
                     }
                 }
+                .disabled(preparing)
                 if showFallback || browser.application == nil {
                     Text(kfTr("extension.openManually", ["browser": browser.rawValue]))
                     copyRow(page.absoluteString, title: kfTr("extension.copyPage"))

@@ -1,5 +1,6 @@
 //! Keyfold for Windows — Local-first post-quantum password manager library & desktop shell.
 
+mod browser_access;
 pub mod chrome_bridge;
 pub mod desktop_server;
 mod extension;

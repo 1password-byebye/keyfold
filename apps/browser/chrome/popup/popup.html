@@ -31,52 +31,27 @@
 
   <div id="toast" role="status" class="toast hidden"></div>
 
-  <!-- Locked / Create Identity View -->
-  <main id="lockedView" class="view hidden">
+  <main id="lockedView" class="view hidden" aria-live="polite">
     <div class="hero">
-      <img src="../icons/icon128.png" alt="Keyfold" class="hero-icon" />
-      <h1 id="lockedTitle" data-i18n="auth.unlockTitle">解锁 Keyfold</h1>
-      <p id="lockedSub" data-i18n="chrome.unlockHint">输入主密码，访问已保存的账号</p>
+      <img src="../icons/icon128.png" alt="" class="hero-icon" />
+      <h1 id="lockedTitle"></h1>
+      <p id="lockedSub"></p>
     </div>
-
-    <!-- Existing Identity Unlock Form -->
-    <section id="unlockFormCard" class="card hidden">
-      <label class="field-label" data-i18n="auth.activeIdentity">当前身份</label>
-      <select id="identitySelect" class="input"></select>
-      <label class="field-label" style="margin-top:10px" data-i18n="auth.masterPassword">主密码</label>
-      <input id="unlockPassword" type="password" class="input" data-i18n-placeholder="auth.masterPasswordPlaceholder" placeholder="输入主密码…" autocomplete="current-password" />
-      <p id="unlockErr" class="err-text"></p>
-      <button id="btnUnlock" class="btn primary" style="margin-top:10px" data-i18n="auth.unlockBtn">解锁保险库</button>
-      <button id="btnShowCreate" class="btn link" style="margin-top:6px" data-i18n="auth.createNew">创建新身份</button>
-    </section>
-
-    <!-- Create First / New Identity Form -->
-    <section id="createFormCard" class="card hidden">
-      <div class="card-title" data-i18n="auth.createNew">创建新身份</div>
-      <label class="field-label">身份名称</label>
-      <input id="createName" type="text" class="input" placeholder="例如：个人、工作" value="个人" />
-      <label class="field-label" style="margin-top:10px">设定主密码</label>
-      <input id="createPassword" type="password" class="input" placeholder="建议 14 位以上或易记词组" autocomplete="new-password" />
-      <label class="field-label" style="margin-top:10px">确认主密码</label>
-      <input id="createPasswordConfirm" type="password" class="input" placeholder="再次输入主密码" autocomplete="new-password" />
-      <p id="createErr" class="err-text"></p>
-      <button id="btnCreateIdentity" class="btn primary" style="margin-top:10px">创建身份</button>
-      <button id="btnBackUnlock" class="btn link hidden" style="margin-top:6px">返回解锁已有身份</button>
-    </section>
-
-    <!-- One-time Emergency Kit Notice (when created via Rust Native Host) -->
-    <section id="kitCard" class="card hidden">
-      <div class="card-title" data-i18n="auth.emergencyKitTitle">请抄下应急卡上的 14 组字符</div>
-      <p class="muted-sm" data-i18n="auth.emergencyKitSub">请抄在纸上，和主密码分开保管。不要截图或上传到云端。</p>
-      <div id="kitCode" class="code-box"></div>
-      <button id="btnKitDone" data-i18n="auth.emergencyKitSaved" class="btn primary" style="margin-top:10px">已抄好，进入保险库</button>
-    </section>
+    <div class="card connect-card">
+      <div id="pairCode" class="hidden" aria-live="polite"></div>
+      <p id="connectHelp"></p>
+      <button id="btnConnect" class="btn primary" data-i18n="chrome.reconnectNative">重新连接</button>
+      <a id="getDesktop" class="btn link hidden" target="_blank" rel="noopener noreferrer"
+         href="https://github.com/1password-byebye/keyfold" data-i18n="bridge.getDesktop">获取桌面版</a>
+    </div>
+    <p class="local-note" data-i18n="bridge.local">仅在这台电脑上连接，通信全程加密。</p>
   </main>
 
   <!-- Unlocked Main View -->
   <main id="unlockedView" class="view hidden">
     <!-- Tab 1: Current Site -->
     <section id="tabSite" class="tab-panel">
+      <button id="showMigration" class="btn secondary hidden" data-i18n="bridge.migrate"></button>
       <div id="siteStatusCard"></div>
       <input id="siteSearch" type="search" class="input hidden" data-i18n-placeholder="app.search" autocomplete="off" />
       <div id="siteAccountsList"></div>
@@ -137,11 +112,15 @@
           <button id="btnReconnectNative" class="btn secondary" data-i18n="chrome.reconnectNative">重新连接</button>
         </div>
       </div>
-      <div id="installHostCard" class="card">
-        <div class="card-title" data-i18n="chrome.installTitle">安装桌面连接组件</div>
-        <div id="installCmdBox" class="code-box" style="margin-top:8px"></div>
-        <button id="btnCopyInstallCmd" class="btn secondary" style="margin-top:8px" data-i18n="chrome.copyInstallCmd">复制安装命令</button>
-      </div>
+      <details id="migrationCard" class="card hidden">
+        <summary data-i18n="bridge.migrate"></summary>
+        <p id="migrationHint"></p>
+        <select id="legacyIdentity" class="input"></select>
+        <input id="legacyPassword" type="password" class="input" autocomplete="off"
+               data-i18n-placeholder="bridge.oldPassword" />
+        <button id="btnMigrate" class="btn primary" data-i18n="bridge.copy"></button>
+        <p id="migrationResult" role="status"></p>
+      </details>
       <div class="card">
         <div class="row-between">
           <span class="field-label" style="margin:0" data-i18n="chrome.autoLock">空闲自动锁定</span>

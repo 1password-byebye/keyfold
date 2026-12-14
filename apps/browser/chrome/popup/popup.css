@@ -355,3 +355,17 @@ svg {
 }
 
 .hidden { display: none !important; }
+
+#lockedView { padding: 24px; }
+#lockedView .hero { margin: 12px 0 22px; }
+#lockedView h1 { margin: 16px auto 8px; }
+#lockedView p, #migrationCard p { font-size: 13px; line-height: 1.55; }
+.connect-card { text-align: center; padding: 18px; }
+#connectHelp { margin: 0 0 16px; color: var(--sub); }
+#pairCode { margin-bottom: 10px; font-size: 29px; letter-spacing: .14em; font-weight: 650;
+  color: var(--brand-dark); font-variant-numeric: tabular-nums; }
+#getDesktop { display: block; margin-top: 8px; text-decoration: none; }
+#lockedView .local-note { text-align: center; color: var(--muted); font-size: 11.5px; }
+#showMigration { margin-bottom: 14px; }
+#migrationCard summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+#migrationCard input, #migrationCard select { margin-bottom: 10px; }

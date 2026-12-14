@@ -204,7 +204,6 @@ function filteredGroups() {
 
 function render() {
   if (!state) return;
-  clearInterval(connectionTimer);
   if (!state.isUnlocked) {
     extensionSetup = null;
     extensionError = '';
@@ -392,7 +391,6 @@ function renderMiddleColumn() {
 
 function renderDetailColumn() {
   clearInterval(totpTimer);
-  clearInterval(connectionTimer);
   const det = $('detailColumn');
 
   if (nav === 'conflicts') { renderConflictWorkbench(det); return; }
@@ -866,7 +864,7 @@ let selectedBrowser = null;
 let extensionSetup = null;
 let extensionError = '';
 let installing = false;
-let connectionTimer = null;
+let checkingConnection = false;
 
 function renderConnection(cb) {
   const connected = cb.shareSessionWithBrowser && cb.activeConnections > 0;
@@ -884,11 +882,35 @@ function renderConnection(cb) {
 }
 
 async function updateConnection() {
-  if (nav !== 'chromeBridge' || !state?.isUnlocked || document.hidden) return;
+  if (checkingConnection || !state?.isUnlocked || document.hidden) return;
+  checkingConnection = true;
   const cb = state.chromeBridge;
   try {
     const status = await api('/api/chrome/connections');
-    if (state?.chromeBridge !== cb || nav !== 'chromeBridge') return;
+    if (state?.chromeBridge !== cb) return;
+    if (status.locked) {
+      closeModal();
+      await refreshAll();
+      return;
+    }
+    const pending = status.pending;
+    if ($('allowBrowser') && !pending) closeModal();
+    if (pending && $('modalBackdrop').classList.contains('hidden')) {
+      const { request, code, browser } = pending;
+      let decided = false;
+      const decide = (allow) => {
+        if (decided) return;
+        decided = true;
+        api('/api/chrome/decide', { request, allow }).catch(() => showToast(t('bridge.expired')));
+      };
+      showModal(t('bridge.allowTitle', { browser }),
+        `<p>${esc(t('bridge.compare'))}</p><h2 style="text-align:center;letter-spacing:4px">${esc(code)}</h2>
+          <div class="row-between"><button id="denyBrowser" class="btn secondary">${esc(t('bridge.deny'))}</button>
+          <button id="allowBrowser" class="btn primary">${esc(t('bridge.allow'))}</button></div>`);
+      modalCleanup = () => decide(false);
+      $('allowBrowser').onclick = () => { decide(true); closeModal(); };
+      $('denyBrowser').onclick = closeModal;
+    }
     if (status.activeConnections > cb.activeConnections && $('extensionSteps')) {
       $('extensionSteps').open = false;
     }
@@ -896,8 +918,12 @@ async function updateConnection() {
     renderConnection(cb);
   } catch (e) {
     if ($('extensionConnection')) $('extensionConnection').textContent = e.message;
+  } finally {
+    checkingConnection = false;
   }
 }
+setInterval(updateConnection, 1200);
+document.addEventListener('visibilitychange', updateConnection);
 
 function renderBrowserList(mid) {
   mid.innerHTML = `
@@ -977,6 +1003,7 @@ function renderChromeBridgePanel(det) {
             role="switch" aria-checked="${cb.shareSessionWithBrowser}" aria-label="${esc(t('win.chromeShareTitle'))}"></button>
         </div>
         <div id="extensionConnection" role="status"></div>
+        <button class="btn secondary sm" id="forgetBrowsers">${esc(t('bridge.forget'))}</button>
       </section>
       <details class="card" id="extensionAdvanced" ${advanced ? 'open' : ''}>
         <summary>${esc(t('win.chromeRegTitle'))}</summary>
@@ -997,7 +1024,6 @@ function renderChromeBridgePanel(det) {
     </div>`;
 
   renderConnection(cb);
-  connectionTimer = setInterval(updateConnection, 2500);
   $('btnInstallExtension')?.addEventListener('click', async () => {
     if (installing) return;
     installing = true;
@@ -1030,6 +1056,11 @@ function renderChromeBridgePanel(det) {
   copyButton('copyExtensionPage', opt?.page);
   copyButton('copyExtensionPath', setup?.directory);
 
+  $('forgetBrowsers').onclick = async () => {
+    if (!confirm(t('bridge.forgetConfirm'))) return;
+    await api('/api/chrome/forget', {});
+    await refreshAll();
+  };
   $('btnToggleChromeShare').addEventListener('click', async () => {
     try {
       await api('/api/chrome/share-session', { enabled: !cb.shareSessionWithBrowser });

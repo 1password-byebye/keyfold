@@ -266,6 +266,129 @@
   "autofill_unlockWithBiometry": {
     "message": "Face ID / Touch ID で解除"
   },
+  "bridge_allow": {
+    "message": "許可"
+  },
+  "bridge_allowTitle": {
+    "message": "{browser} にパスワードの使用を許可しますか？"
+  },
+  "bridge_auto": {
+    "message": "準備ができると自動接続します。"
+  },
+  "bridge_compare": {
+    "message": "自分で接続を開始し、両方の数字が一致した場合のみ「許可」を選んでください。"
+  },
+  "bridge_copied": {
+    "message": "コピー {copied} 件、重複 {skipped} 件、失敗 {failed} 件。"
+  },
+  "bridge_copy": {
+    "message": "デスクトップにコピー"
+  },
+  "bridge_copying": {
+    "message": "コピー中…"
+  },
+  "bridge_denied": {
+    "message": "接続が許可されませんでした"
+  },
+  "bridge_deniedHint": {
+    "message": "リクエストが拒否されたか期限切れです。もう一度お試しください。"
+  },
+  "bridge_deny": {
+    "message": "拒否"
+  },
+  "bridge_disabled": {
+    "message": "共有がオフです"
+  },
+  "bridge_disabledHint": {
+    "message": "デスクトップ版の「ブラウザ拡張機能」でロック解除状態の共有をオンにしてください。"
+  },
+  "bridge_expired": {
+    "message": "リクエストが失効しました。再接続してください。"
+  },
+  "bridge_folderHint": {
+    "message": "{folder} またはその中の NativeMessagingHosts フォルダを選択してください。Keyfold の接続設定だけを書き込みます。"
+  },
+  "bridge_forget": {
+    "message": "全ブラウザの許可を取り消す"
+  },
+  "bridge_forgetConfirm": {
+    "message": "すべてのブラウザで再度許可が必要になります。続けますか？"
+  },
+  "bridge_getDesktop": {
+    "message": "デスクトップ版を入手"
+  },
+  "bridge_guide": {
+    "message": "ツールバーの Keyfold を選び、パソコンで数字を確認して接続を許可します。"
+  },
+  "bridge_local": {
+    "message": "このパソコン内だけで暗号化して通信します。"
+  },
+  "bridge_locked": {
+    "message": "パソコンでロック解除"
+  },
+  "bridge_lockedHint": {
+    "message": "デスクトップ版 Keyfold のロックを解除するとパスワードを使えます。"
+  },
+  "bridge_migrate": {
+    "message": "ブラウザに保存済みのデータを読み込む"
+  },
+  "bridge_migrateHint": {
+    "message": "このパソコンの「{name}」にコピーします。重複はスキップし、ブラウザの元データは残します。"
+  },
+  "bridge_missing": {
+    "message": "パソコンの Keyfold に接続"
+  },
+  "bridge_missingHint": {
+    "message": "まずデスクトップ版 Keyfold をインストールして開いてください。"
+  },
+  "bridge_notConnected": {
+    "message": "接続待ち"
+  },
+  "bridge_offline": {
+    "message": "パソコンで Keyfold を開く"
+  },
+  "bridge_offlineHint": {
+    "message": "保存したパスワードを使うにはデスクトップ版を起動してください。"
+  },
+  "bridge_oldPassword": {
+    "message": "以前のブラウザ保管庫のパスワード"
+  },
+  "bridge_openPopup": {
+    "message": "ブラウザのツールバーで Keyfold を選択して接続してください。"
+  },
+  "bridge_pair": {
+    "message": "ブラウザを接続"
+  },
+  "bridge_pairHint": {
+    "message": "パソコンで接続リクエストを確認してください。"
+  },
+  "bridge_pending": {
+    "message": "パソコンで確認"
+  },
+  "bridge_pendingHint": {
+    "message": "デスクトップ版 Keyfold を開いてリクエストを確認してください。"
+  },
+  "bridge_request": {
+    "message": "再度リクエスト"
+  },
+  "bridge_revoked": {
+    "message": "再度許可が必要です"
+  },
+  "bridge_revokedHint": {
+    "message": "以前の許可は無効です。再接続してください。"
+  },
+  "bridge_selectFolder": {
+    "message": "接続設定を保存"
+  },
+  "bridge_setup": {
+    "message": "デスクトップ版の「ブラウザ拡張機能」でこのブラウザを選び、案内に従ってください。"
+  },
+  "bridge_unverified": {
+    "message": "接続を確認できません"
+  },
+  "bridge_unverifiedHint": {
+    "message": "デスクトップ版と拡張機能を更新してやり直してください。"
+  },
   "chrome_accountCount": {
     "message": "{count} 件"
   },
@@ -306,7 +429,7 @@
     "message": "ログイン情報を入力しました"
   },
   "chrome_content_lockedHint": {
-    "message": "Keyfold はロック中です · ツールバーアイコンから解除してください"
+    "message": "パソコンで Keyfold のロックを解除してください。"
   },
   "chrome_content_noAccounts": {
     "message": "このサイトに保存済みのログインはありません"
@@ -540,7 +663,7 @@
     "message": "先に Keyfold をロック解除してください。"
   },
   "extension_macLocal": {
-    "message": "この拡張機能は通常、ブラウザ専用の保管庫を使います。Mac の保管庫から入力するには Safari を選択してください。"
+    "message": "インストール後、ブラウザのツールバーで Keyfold を選択し、Mac で接続を許可してください。以降は Mac でのロック解除だけで使えます。"
   },
   "extension_macSystem": {
     "message": "Safari ではシステムの自動入力を有効にし、Keyfold を選ぶだけで Mac の保管庫を使用できます。追加の拡張機能は不要です。"

@@ -110,6 +110,7 @@ struct VaultState {
     active_pairing: Option<Arc<EphemeralPairingSession>>,
     last_paired_notice: Option<String>,
     last_objects_digest: [u8; 32],
+    browser_access: crate::browser_access::BrowserAccess,
     share_session_with_browser: bool,
     active_chrome_connections: usize,
     last_chrome_sas: Option<String>,
@@ -154,7 +155,8 @@ impl VaultController {
                 active_pairing: None,
                 last_paired_notice: None,
                 last_objects_digest: [0u8; 32],
-                share_session_with_browser: true,
+                browser_access: Default::default(),
+                share_session_with_browser: !vault_dir.join("disable-browser-sharing").exists(),
                 active_chrome_connections: 0,
                 last_chrome_sas: None,
             }),
@@ -251,6 +253,13 @@ impl VaultController {
 
     pub fn set_share_session_with_browser(&self, enabled: bool) -> Result<ChromeBridgeStatus, String> {
         let mut st = self.lock_state()?;
+        let flag = self.storage.root_dir().join("disable-browser-sharing");
+        if !enabled {
+            crate::storage::atomic_write(&flag, b"disabled")?;
+            st.browser_access.cancel();
+        } else if flag.exists() {
+            std::fs::remove_file(flag).map_err(|e| e.to_string())?;
+        }
         st.share_session_with_browser = enabled;
         Ok(self.build_chrome_bridge_status(&st))
     }
@@ -262,9 +271,63 @@ impl VaultController {
             .unwrap_or(false)
     }
 
-    pub(crate) fn browser_connection_status(&self) -> Result<(usize, Option<String>), String> {
+    pub(crate) fn browser_status(&self) -> Result<serde_json::Value, String> {
         let st = self.lock_state()?;
-        Ok((st.active_chrome_connections, st.last_chrome_sas.clone()))
+        if st.active_root_key.is_none() { return Err("vault_locked".into()); }
+        Ok(serde_json::json!({
+            "locked": false, "activeIdentityId": st.selected_profile_id,
+            "identityName": active_profile_from(&st).map(|p| &p.display_name),
+            "itemCount": st.items.len(), "desktopBridge": true,
+            "desktopDeviceName": self.device_name,
+        }))
+    }
+
+    pub fn browser_connection_status(&self) -> Result<serde_json::Value, String> {
+        let st = self.lock_state()?;
+        Ok(serde_json::json!({
+            "activeConnections": st.active_chrome_connections,
+            "lastSasCode": st.last_chrome_sas,
+            "locked": st.active_root_key.is_none(),
+            "pending": st.browser_access.prompt(),
+        }))
+    }
+
+    pub fn decide_browser(&self, request: &str, allow: bool) -> Result<(), String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() || !st.share_session_with_browser {
+            return Err("vault_locked".into());
+        }
+        st.browser_access.decide(self.storage.root_dir(), request, allow)
+    }
+
+    pub fn forget_browsers(&self) -> Result<(), String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() { return Err("vault_locked".into()); }
+        st.browser_access.forget(self.storage.root_dir())
+    }
+
+    pub(crate) fn connect_browser(&self, connection: &mut crate::browser_access::Connection,
+        session: &keyfold_native_host::tunnel::TunnelSession, req: &serde_json::Value)
+        -> Result<serde_json::Value, String> {
+        let mut st = self.lock_state()?;
+        if !st.share_session_with_browser { return Ok(serde_json::json!({"state":"disabled"})); }
+        if st.active_root_key.is_none() { return Ok(serde_json::json!({"state":"locked"})); }
+        st.browser_access.connect(self.storage.root_dir(), connection, session, req)
+    }
+
+    pub(crate) fn check_browser(&self, connection: &crate::browser_access::Connection) -> Result<(), String> {
+        let st = self.lock_state()?;
+        if !st.share_session_with_browser || !st.browser_access.allows(connection) {
+            return Err("approval_required".into());
+        }
+        if st.active_root_key.is_none() { return Err("vault_locked".into()); }
+        Ok(())
+    }
+
+    pub(crate) fn disconnect_browser(&self, connection: &crate::browser_access::Connection) {
+        if let Ok(mut st) = self.state.lock() {
+            st.browser_access.disconnect(connection);
+        }
     }
 
     pub(crate) fn install_extension(
@@ -478,6 +541,7 @@ impl VaultController {
         if st.selected_profile_id.as_deref() == Some(profile_id) && st.active_root_key.is_some() {
             return Ok(());
         }
+        st.browser_access.cancel();
         // Strictly lock & zeroize root key and wipe all decrypted items in RAM!
         st.active_root_key = None;
         st.items.clear();
@@ -488,6 +552,7 @@ impl VaultController {
 
     pub fn lock_current_session(&self) {
         if let Ok(mut st) = self.state.lock() {
+            st.browser_access.cancel();
             st.active_root_key = None; // Zeroized on drop by VaultRootKey!
             st.items.clear();
             st.conflicts.clear();

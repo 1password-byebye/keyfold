@@ -3,18 +3,13 @@
  *
  * Security boundaries:
  * 1. Sole trusted authority for tab origin / exact domain verification (`sender.tab.url`, `sender.url`).
- * 2. Prefers OS-isolated Native Messaging over our `KFNM1` (ECDH P-256 + HKDF-SHA-256 + AES-256-GCM)
- *    encrypted tunnel to the shared Rust `keyfold-native-host`; falls back cleanly to zero-plaintext
- *    `LocalEncryptedVault` when the native host is not yet installed.
- * 3. NEVER sends passwords on domain queries — only on explicit user-gesture fill requests matching exact domain.
- * 4. Automatic idle vault lock via `chrome.alarms` wiping all in-memory keys and decrypted records.
+ * 2. The extension only serves requests from a paired desktop session. Never
+ *    silently switch vaults on disconnect, timeout, lock or an authorization error.
  */
-
-import { Kfnm1TunnelClient } from './shared/kfnm1.js';
-import { LocalEncryptedVault } from './shared/local_vault.js';
+import { DesktopLink } from './shared/desktop_link.js';
 import { validateOriginAndDomain } from './shared/security.js';
 
-const NATIVE_HOST_NAME = 'app.keyfold.native_host';
+const desktop = new DesktopLink();
 const AUTO_LOCK_ALARM = 'keyfold_auto_lock';
 const SETTINGS_KEY = 'keyfold_ext_settings_v1';
 
@@ -28,12 +23,6 @@ const chromeStorageAdapter = {
   }
 };
 
-const localVault = new LocalEncryptedVault(chromeStorageAdapter);
-
-let nativePort = null;
-let nativeTunnel = null;
-let backendMode = 'local'; // 'native_kfnm1' | 'local'
-let nativeLastError = null;
 let autoLockMinutes = 5;
 
 // A short-lived hint for the next sign-in step, never a saved credential or an
@@ -60,85 +49,28 @@ async function touchActivityAlarm() {
   await chrome.alarms.create(AUTO_LOCK_ALARM, { delayInMinutes: autoLockMinutes });
 }
 
-async function tryConnectNativeHost() {
-  if (nativeTunnel && nativeTunnel.connected) {
-    backendMode = 'native_kfnm1';
-    return true;
-  }
-  try {
-    const port = chrome.runtime.connectNative(NATIVE_HOST_NAME);
-    const tunnel = new Kfnm1TunnelClient((frame) => port.postMessage(frame));
-    port.onMessage.addListener((msg) => tunnel.onHostFrame(msg));
-    port.onDisconnect.addListener(() => {
-      const err = chrome.runtime.lastError?.message || 'disconnected';
-      nativeLastError = err;
-      tunnel.onDisconnect(err);
-      if (nativeTunnel === tunnel) {
-        nativeTunnel = null;
-        nativePort = null;
-        backendMode = 'local';
-      }
-    });
-
-    await tunnel.handshake();
-    nativePort = port;
-    nativeTunnel = tunnel;
-    backendMode = 'native_kfnm1';
-    nativeLastError = null;
-    return true;
-  } catch (e) {
-    nativeLastError = e?.message || 'native_host_unavailable';
-    if (nativePort) {
-      try {
-        nativePort.disconnect();
-      } catch {}
-    }
-    nativePort = null;
-    nativeTunnel = null;
-    backendMode = 'local';
-    return false;
-  }
-}
+let approvalTimer;
+let activeIdentity;
+let viewToken;
 
 async function callBackend(op, params = {}) {
-  if (op === 'lock') recentChoices.clear();
-  if (backendMode === 'native_kfnm1' && nativeTunnel?.connected) {
-    try {
-      return await nativeTunnel.call(op, params);
-    } catch (e) {
-      if (e.message === 'tunnel_not_connected' || e.message === 'native_host_disconnected') {
-        backendMode = 'local';
-      } else {
-        throw e;
-      }
+  if (op === 'status') {
+    const status = await desktop.status(params);
+    // A popup closes as soon as the user switches to the desktop. Finish
+    // enrollment on the same tunnel even when the popup is no longer visible.
+    clearTimeout(approvalTimer);
+    if (status.state === 'pending') {
+      approvalTimer = setTimeout(() => callBackend('status').catch(() => {}), 1200);
     }
+    if (status.locked || status.activeIdentityId !== activeIdentity) {
+      recentChoices.clear();
+      activeIdentity = status.locked ? null : status.activeIdentityId;
+      viewToken = activeIdentity ? crypto.randomUUID() : null;
+    }
+    return status;
   }
-
-  switch (op) {
-    case 'status':
-      return localVault.status();
-    case 'lock':
-      localVault.lock();
-      return { locked: true };
-    case 'create_identity':
-      return localVault.createIdentity(params);
-    case 'unlock':
-      return localVault.unlock(params);
-    case 'query_domain':
-      return localVault.queryDomain(params.domain);
-    case 'list_items':
-      return localVault.listItems(params.query || '', params.itemKind || '');
-    case 'get_credentials':
-      return localVault.getCredentials(params.itemId, params.expectedDomain || null);
-    case 'check_capture':
-      return localVault.checkCapture(params);
-    case 'save_item':
-      return localVault.saveItem(params);
-    case 'generate_password':
-      return localVault.generatePassword(params);
-    default:
-      throw new Error('unknown_op');
-  }
+  if (op === 'lock') recentChoices.clear();
+  return desktop.call(op, params);
 }
 
 async function updateTabBadge(tabId, tabUrl) {
@@ -190,11 +122,7 @@ async function popupSite(tab) {
 
 async function connectOnStartup() {
   await loadSettings();
-  if (await tryConnectNativeHost()) {
-    // The host attaches to the desktop on its first RPC. Report the real
-    // connection to the installer without waiting for the popup to be opened.
-    await callBackend('status').catch(() => {});
-  }
+  await callBackend('status');
 }
 
 chrome.runtime.onInstalled.addListener(connectOnStartup);
@@ -231,13 +159,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 async function handleMessage(msg, sender) {
   await loadSettings();
-  const isFromContentScript = Boolean(sender.tab);
+  const popup = sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('popup/popup.html');
+  const isFromContentScript = !popup && Boolean(sender.tab);
+  if (msg.type.startsWith('POPUP_') && !popup) throw new Error('popup_only');
+  if (isFromContentScript && sender.frameId !== 0) throw new Error('tab_context_required');
 
   switch (msg?.type) {
     // --- Content Script Messages (STRICT origin authority from `sender.tab.url` & `sender.url`) ---
     case 'CONTENT_SITE': {
       if (!isFromContentScript || sender.frameId !== 0) throw new Error('tab_context_required');
       return validateOriginAndDomain(sender.tab.url, sender.url);
+    }
+    case 'CONTENT_SESSION': {
+      if (!isFromContentScript) throw new Error('tab_context_required');
+      const st = await callBackend('status');
+      return { active: !st.locked && viewToken === msg.viewToken };
     }
     case 'CONTENT_QUERY_DOMAIN': {
       if (!isFromContentScript) throw new Error('tab_context_required');
@@ -248,13 +184,13 @@ async function handleMessage(msg, sender) {
       const st = await callBackend('status');
       if (st.locked) {
         recentChoices.clear();
-        return { locked: true, blocked: false, domain: originCheck.domain, accounts: [] };
+        return { locked: true, state: st.state, blocked: false, domain: originCheck.domain, accounts: [] };
       }
       const res = await callBackend('query_domain', { domain: originCheck.domain });
       const accounts = res.accounts || [];
       const previousId = recentChoice(sender.tab.id, originCheck.origin);
       return {
-        locked: false, blocked: false, domain: originCheck.domain, accounts,
+        locked: false, blocked: false, domain: originCheck.domain, accounts, viewToken,
         previousId: accounts.some((account) => account.id === previousId) ? previousId : null
       };
     }
@@ -266,7 +202,8 @@ async function handleMessage(msg, sender) {
       if (!originCheck.ok) throw new Error(originCheck.reason);
       const creds = await callBackend('get_credentials', {
         itemId: msg.itemId,
-        expectedDomain: originCheck.domain
+        expectedDomain: originCheck.domain,
+        fields: ['username', 'password', 'totpCode'].filter((f) => Array.isArray(msg.fields) && msg.fields.includes(f))
       });
       await touchActivityAlarm();
       // Only release the fields present on this step to the content script.
@@ -304,7 +241,7 @@ async function handleMessage(msg, sender) {
         username: msg.username || '',
         password: msg.password || ''
       });
-      return { ...res, domain: originCheck.domain };
+      return { ...res, domain: originCheck.domain, viewToken };
     }
 
     case 'CONTENT_SAVE_CAPTURED': {
@@ -312,8 +249,10 @@ async function handleMessage(msg, sender) {
       if (msg.userGesture !== true) throw new Error('user_gesture_required');
       const originCheck = validateOriginAndDomain(sender.tab.url, sender.url);
       if (!originCheck.ok) throw new Error(originCheck.reason);
+      if (!viewToken || msg.viewToken !== viewToken) throw new Error('vault_locked');
       const saved = await callBackend('save_item', {
         existingId: msg.existingId || undefined,
+        capture: true,
         itemKind: 'login',
         title: msg.title || originCheck.domain,
         domain: originCheck.domain,
@@ -326,12 +265,12 @@ async function handleMessage(msg, sender) {
     }
 
     // --- Extension Popup Messages (Extension-origin only; reject content scripts!) ---
+    case 'POPUP_POLL':
     case 'POPUP_STATUS': {
-      if (isFromContentScript) throw new Error('popup_only');
-      if (backendMode !== 'native_kfnm1') {
-        await tryConnectNativeHost();
-      }
-      const st = await callBackend('status');
+      const st = await callBackend('status', {
+        request: Boolean(msg.request), retry: Boolean(msg.retry), reset: Boolean(msg.reset)
+      });
+      if (st.locked || msg.type === 'POPUP_POLL') return st;
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       const site = await popupSite(tab);
       let siteAccounts = [];
@@ -341,36 +280,11 @@ async function handleMessage(msg, sender) {
       }
       return {
         ...st,
-        backendMode,
-        sasCode: nativeTunnel?.sasCode || null,
-        nativeLastError,
         autoLockMinutes,
         activeTabId: tab?.id || null,
         activeSite: site,
         siteAccounts
       };
-    }
-
-    case 'POPUP_RECONNECT_NATIVE': {
-      if (isFromContentScript) throw new Error('popup_only');
-      const ok = await tryConnectNativeHost();
-      return { connected: ok, backendMode, sasCode: nativeTunnel?.sasCode || null, error: nativeLastError };
-    }
-
-    case 'POPUP_CREATE_IDENTITY': {
-      if (isFromContentScript) throw new Error('popup_only');
-      const res = await callBackend('create_identity', msg);
-      await touchActivityAlarm();
-      await refreshActiveTabBadge();
-      return res;
-    }
-
-    case 'POPUP_UNLOCK': {
-      if (isFromContentScript) throw new Error('popup_only');
-      const res = await callBackend('unlock', msg);
-      await touchActivityAlarm();
-      await refreshActiveTabBadge();
-      return res;
     }
 
     case 'POPUP_LOCK': {
@@ -392,11 +306,23 @@ async function handleMessage(msg, sender) {
 
     case 'POPUP_GET_CREDENTIALS': {
       if (isFromContentScript) throw new Error('popup_only');
-      await touchActivityAlarm();
+      if (!msg.otpOnly) await touchActivityAlarm();
       return callBackend('get_credentials', {
         itemId: msg.itemId,
-        expectedDomain: msg.expectedDomain || undefined
+        expectedDomain: msg.expectedDomain || undefined,
+        fields: msg.expectedDomain ? ['password'] : undefined,
+        purpose: msg.otpOnly ? 'otp' : 'detail'
       });
+    }
+
+    case 'POPUP_MIGRATE': {
+      if (!msg.migrationTarget) throw new Error('missing_target');
+      const { itemKind, title, domain, username, password, notes, totpSecret, devMeta } = msg.item;
+      await callBackend('save_item', {
+        itemKind, title, domain, username, password, notes, totpSecret, devMeta,
+        migrationTarget: msg.migrationTarget
+      });
+      return { saved: true };
     }
 
     case 'POPUP_SAVE_ITEM': {

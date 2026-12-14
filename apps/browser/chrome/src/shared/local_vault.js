@@ -1,9 +1,8 @@
 /**
  * Zero-Plaintext Browser-Local Encrypted Vault (Web Crypto PBKDF2-SHA-256 600k + AES-256-GCM).
  *
- * Used automatically when `keyfold-native-host` is not yet installed so users can
- * test & use the extension out of the box with ZERO plaintext ever written to `chrome.storage.local`.
- * Decrypted root keys and items live strictly in volatile Service Worker memory and clear on lock.
+ * Legacy browser format, opened only for an explicit read-only import.
+ * The writer is retained for compatibility fixtures, never used for live logins.
  */
 
 import {
@@ -147,6 +146,30 @@ export class LocalEncryptedVault {
       })),
       itemCount: this._items.length
     };
+  }
+
+  // Read-only legacy import. Never send the old wrapping password to the desktop.
+  async copyToDesktop({ identityId, masterPassword }, save) {
+    let copied = 0;
+    let skipped = 0;
+    try {
+      await this.unlock({ identityId, masterPassword });
+      const store = await this._loadStore();
+      const profile = store.profiles.find((p) => p.id === identityId);
+      const total = Object.keys(store.spaces[profile.spaceId] || {}).length;
+      for (const item of this._items) {
+        try {
+          await save(item);
+          copied++;
+        } catch (e) {
+          if (e.message === 'duplicate') skipped++;
+          if (['identity_changed', 'vault_locked', 'approval_required'].includes(e.message)) break;
+        }
+      }
+      return { copied, skipped, failed: total - copied - skipped };
+    } finally {
+      this.lock();
+    }
   }
 
   async createIdentity({ displayName, glyph = 'user', masterPassword }) {

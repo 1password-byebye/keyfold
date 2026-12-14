@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# For the Rust desktop preview. Use the in-app installer for the native Swift Mac app.
 # Build and install the Keyfold Rust Native Messaging Host (`app.keyfold.native_host`)
 # for Chrome / Chromium / Brave / Arc / Edge on macOS & Linux.
 #

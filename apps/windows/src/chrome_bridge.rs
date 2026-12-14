@@ -14,7 +14,7 @@ use keyfold_native_host::MAX_NATIVE_MESSAGE_BYTES;
 use keyfold_native_host::tunnel::TunnelSession;
 use serde_json::{Value, json};
 
-use crate::models::{DevCredentialMeta, IdentityGlyph, VaultItemKind};
+use crate::models::{DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, VaultItemKind};
 use crate::vault::{SaveItemInput, VaultController};
 
 pub struct ChromeBridgeServerHandle {
@@ -101,23 +101,24 @@ fn start_windows_pipe_loop(
     };
 
     fn wide_nul(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     let wide_name = wide_nul(&pipe_name);
-    let create_pipe = move || {
-        unsafe {
-            CreateNamedPipeW(
-                wide_name.as_ptr(),
-                PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
-                65_536,
-                65_536,
-                0,
-                ptr::null(),
-            )
-        }
+    let create_pipe = move || unsafe {
+        CreateNamedPipeW(
+            wide_name.as_ptr(),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            65_536,
+            65_536,
+            0,
+            ptr::null(),
+        )
     };
 
     // Pre-create initial instance synchronously so callers know the pipe is live immediately.
@@ -137,7 +138,9 @@ fn start_windows_pipe_loop(
                 r != 0 || GetLastError() == ERROR_PIPE_CONNECTED
             };
             if !running.load(Ordering::SeqCst) {
-                unsafe { let _ = CloseHandle(handle); }
+                unsafe {
+                    let _ = CloseHandle(handle);
+                }
                 break;
             }
             if connected {
@@ -147,7 +150,9 @@ fn start_windows_pipe_loop(
                     let _ = serve_kfnm1_stream(file, v);
                 });
             } else {
-                unsafe { let _ = CloseHandle(handle); }
+                unsafe {
+                    let _ = CloseHandle(handle);
+                }
             }
 
             handle = unsafe {
@@ -203,9 +208,13 @@ fn start_unix_socket_loop(
     Ok(())
 }
 
-fn serve_kfnm1_stream<S: Read + Write>(mut stream: S, vault: Arc<VaultController>) -> Result<(), String> {
+fn serve_kfnm1_stream<S: Read + Write>(
+    mut stream: S,
+    vault: Arc<VaultController>,
+) -> Result<(), String> {
     let mut session: Option<TunnelSession> = None;
     let mut counted = false;
+    let mut connection = crate::browser_access::Connection::default();
 
     while let Ok(Some(raw)) = read_le_frame(&mut stream) {
         let Ok(msg) = serde_json::from_slice::<Value>(&raw) else {
@@ -214,7 +223,7 @@ fn serve_kfnm1_stream<S: Read + Write>(mut stream: S, vault: Arc<VaultController
         };
         let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("");
         match msg_type {
-            "hello" => {
+            "hello" if session.is_none() => {
                 let Some(client_epk) = msg.get("client_epk_b64").and_then(Value::as_str) else {
                     let _ = write_le_frame(&mut stream, &error_frame("missing_client_epk"));
                     break;
@@ -225,10 +234,6 @@ fn serve_kfnm1_stream<S: Read + Write>(mut stream: S, vault: Arc<VaultController
                 };
                 match TunnelSession::accept_handshake(client_epk, client_nonce) {
                     Ok(hs) => {
-                        if !counted {
-                            vault.note_chrome_bridge_connected(&hs.sas_code);
-                            counted = true;
-                        }
                         let resp = json!({
                             "v": 1,
                             "type": "hello_ok",
@@ -269,7 +274,22 @@ fn serve_kfnm1_stream<S: Read + Write>(mut stream: S, vault: Arc<VaultController
                     }
                 };
                 let inner_reply = match serde_json::from_slice::<Value>(&pt) {
-                    Ok(req) => dispatch_bridge_rpc(&vault, &req, sess.sas_code()),
+                    Ok(req) => {
+                        let reply = dispatch_bridge_rpc(&vault, &req, sess, &mut connection);
+                        let ready =
+                            reply.pointer("/data/state").and_then(Value::as_str) == Some("ready");
+                        if !counted && ready {
+                            vault.note_chrome_bridge_connected(sess.sas_code());
+                            counted = true;
+                        } else if counted
+                            && req.get("op").and_then(Value::as_str) == Some("connect")
+                            && !ready
+                        {
+                            vault.note_chrome_bridge_disconnected();
+                            counted = false;
+                        }
+                        reply
+                    }
                     Err(_) => json!({ "ok": false, "error": "invalid_inner_json" }),
                 };
                 let Ok(reply_bytes) = serde_json::to_vec(&inner_reply) else {
@@ -296,88 +316,40 @@ fn serve_kfnm1_stream<S: Read + Write>(mut stream: S, vault: Arc<VaultController
         }
     }
 
+    vault.disconnect_browser(&connection);
     if counted {
         vault.note_chrome_bridge_disconnected();
     }
     Ok(())
 }
 
-fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value {
+fn dispatch_bridge_rpc(
+    vault: &VaultController,
+    req: &Value,
+    session: &TunnelSession,
+    connection: &mut crate::browser_access::Connection,
+) -> Value {
     let req_id = req.get("id").and_then(Value::as_str).unwrap_or("");
-    if !vault.is_browser_session_sharing_enabled() {
-        return json!({
-            "id": req_id,
-            "ok": false,
-            "error": "desktop_bridge_disabled",
-        });
-    }
-
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
-    let res: Result<Value, String> = match op {
-        "status" => vault.snapshot().map(|snap| {
-            let identities: Vec<Value> = snap
-                .profiles
-                .iter()
-                .map(|p| {
-                    json!({
-                        "id": p.id,
-                        "displayName": p.display_name,
-                        "glyph": p.glyph.as_str(),
-                        "spaceId": p.space_id(),
-                        "keyGeneration": p.key_generation,
-                    })
-                })
-                .collect();
-            json!({
-                "locked": !snap.is_unlocked,
-                "vaultDir": snap.vault_dir,
-                "activeIdentityId": snap.selected_profile_id,
-                "identities": identities,
-                "itemCount": snap.items.len(),
-                "sasCode": sas,
-                "desktopBridge": true,
-                "desktopDeviceName": snap.device_name,
-                "cipherSuite": "Windows Desktop Pipe + KFNM1 (ECDH-P256 + AES-256-GCM)",
-            })
-        }),
+    let res = if op == "connect" {
+        vault.connect_browser(connection, session, req)
+    } else {
+        vault
+            .check_browser(connection)
+            .and_then(|_| dispatch_authorized(vault, req, op))
+    };
+    match res {
+        Ok(data) => json!({ "id": req_id, "ok": true, "data": data }),
+        Err(err) => json!({ "id": req_id, "ok": false, "error": err }),
+    }
+}
+
+fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result<Value, String> {
+    match op {
+        "status" => vault.browser_status(),
         "lock" => {
             vault.lock_current_session();
             Ok(json!({ "locked": true }))
-        }
-        "create_identity" => {
-            let name = req.get("displayName").and_then(Value::as_str).unwrap_or("");
-            let glyph = IdentityGlyph::from_raw(req.get("glyph").and_then(Value::as_str).unwrap_or("user"));
-            let pw = req.get("masterPassword").and_then(Value::as_str).unwrap_or("");
-            vault.create_identity(name, glyph, pw).map(|r| {
-                json!({
-                    "profile": {
-                        "id": r.profile.id,
-                        "displayName": r.profile.display_name,
-                        "glyph": r.profile.glyph.as_str(),
-                        "spaceId": r.profile.space_id(),
-                        "keyGeneration": r.profile.key_generation,
-                    },
-                    "emergencyKit": r.emergency_kit_string,
-                })
-            })
-        }
-        "unlock" => {
-            let id = req.get("identityId").and_then(Value::as_str);
-            let pw = req.get("masterPassword").and_then(Value::as_str).unwrap_or("");
-            vault.unlock_selected_identity(id, pw).map(|p| {
-                let count = vault.snapshot().map(|s| s.items.len()).unwrap_or(0);
-                json!({
-                    "unlocked": true,
-                    "profile": {
-                        "id": p.id,
-                        "displayName": p.display_name,
-                        "glyph": p.glyph.as_str(),
-                        "spaceId": p.space_id(),
-                        "keyGeneration": p.key_generation,
-                    },
-                    "itemCount": count,
-                })
-            })
         }
         "query_domain" => match vault.snapshot() {
             Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
@@ -419,7 +391,11 @@ fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value
             Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
             Ok(_) => {
                 let query = req.get("query").and_then(Value::as_str).unwrap_or("");
-                let kf_raw = req.get("itemKind").and_then(Value::as_str).unwrap_or("").trim();
+                let kf_raw = req
+                    .get("itemKind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
                 let kf = if kf_raw.is_empty() || kf_raw == "all" {
                     None
                 } else {
@@ -429,7 +405,6 @@ fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value
                 let mut out = Vec::new();
                 for g in groups {
                     for acc in g.accounts {
-                        let meta_map = acc.dev_meta.to_string_map(false);
                         out.push(json!({
                             "id": acc.id,
                             "itemKind": acc.item_kind.as_str(),
@@ -437,7 +412,6 @@ fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value
                             "domain": acc.domain,
                             "username": acc.username,
                             "subtitle": acc.subtitle_text(),
-                            "devMeta": meta_map,
                             "hasTotp": acc.primary_totp_secret().is_some(),
                             "isDefault": false,
                             "updatedAtMs": acc.updated_at_ms,
@@ -448,48 +422,63 @@ fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value
             }
             Err(e) => Err(e),
         },
-        "get_credentials" => match vault.snapshot() {
-            Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
-            Ok(s) => {
-                let item_id = req.get("itemId").and_then(Value::as_str).unwrap_or("");
-                let expected = req.get("expectedDomain").and_then(Value::as_str);
-                match s.items.into_iter().find(|i| i.id == item_id) {
-                    None => Err("item_not_found".to_string()),
-                    Some(item) => {
-                        if let Some(exp) = expected {
-                            let clean = exp.trim().to_ascii_lowercase();
-                            if item.item_kind != VaultItemKind::Login || item.domain != clean {
-                                return json!({
-                                    "id": req_id,
-                                    "ok": false,
-                                    "error": "domain_mismatch_blocked",
-                                });
-                            }
-                        }
-                        vault.mark_account_used(&item.id);
-                        let (totp_code, totp_rem) = item
-                            .primary_totp_secret()
-                            .and_then(|sec| VaultController::compute_live_totp(&sec).ok())
-                            .map(|(digits, _, rem)| (Value::String(digits), rem))
-                            .unwrap_or((Value::Null, 0));
-                        Ok(json!({
-                            "id": item.id,
-                            "itemKind": item.item_kind.as_str(),
-                            "title": item.title,
-                            "domain": item.domain,
-                            "username": item.username,
-                            "password": item.password,
-                            "notes": item.notes,
-                            "devMeta": item.dev_meta.to_string_map(true),
-                            "totpCode": totp_code,
-                            "totpRemaining": totp_rem,
-                            "hasTotp": item.primary_totp_secret().is_some(),
-                        }))
-                    }
+        "get_credentials" => {
+            let item = vault
+                .snapshot()?
+                .items
+                .into_iter()
+                .find(|i| i.id == req["itemId"])
+                .ok_or("item_not_found")?;
+            let expected = req["expectedDomain"].as_str();
+            if let Some(domain) = expected
+                && (item.item_kind != VaultItemKind::Login
+                    || item.domain != domain
+                    || domain.is_empty())
+            {
+                return Err("domain_mismatch_blocked".into());
+            }
+            let detail = expected.is_none() && req["purpose"] == "detail";
+            let otp_only = expected.is_none() && req["purpose"] == "otp";
+            if expected.is_none() && !detail && !otp_only {
+                return Err("missing_purpose".into());
+            }
+            let wants = |name: &str| {
+                req["fields"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|f| f == name))
+            };
+            let mut result = if detail {
+                json!({"id":item.id, "itemKind":item.item_kind.as_str(),
+                       "title":item.title, "domain":item.domain, "notes":item.notes,
+                       "devMeta":item.dev_meta.to_string_map(true),
+                       "hasTotp":item.primary_totp_secret().is_some()})
+            } else {
+                json!({})
+            };
+            let fields = result.as_object_mut().ok_or("invalid_fields")?;
+            if detail || (!otp_only && wants("username")) {
+                fields.insert("username".into(), json!(item.username));
+            }
+            if detail || (!otp_only && wants("password")) {
+                fields.insert("password".into(), json!(item.password));
+            }
+            if detail || otp_only || wants("totpCode") {
+                let code = item
+                    .primary_totp_secret()
+                    .and_then(|secret| VaultController::compute_live_totp(&secret).ok());
+                fields.insert("totpCode".into(), json!(code.as_ref().map(|c| &c.0)));
+                if expected.is_none() {
+                    fields.insert("totpRemaining".into(), json!(code.map(|c| c.2)));
                 }
             }
-            Err(e) => Err(e),
-        },
+            if fields.is_empty() {
+                return Err("missing_fields".into());
+            }
+            if !otp_only {
+                vault.mark_account_used(&item.id);
+            }
+            Ok(result)
+        }
         "check_capture" => match vault.snapshot() {
             Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
             Ok(_) => {
@@ -499,7 +488,11 @@ fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value
                     .unwrap_or("")
                     .trim()
                     .to_ascii_lowercase();
-                let user = req.get("username").and_then(Value::as_str).unwrap_or("").trim();
+                let user = req
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
                 let pw = req.get("password").and_then(Value::as_str).unwrap_or("");
                 if user.is_empty() || pw.is_empty() {
                     Ok(json!({ "action": "ignore" }))
@@ -533,17 +526,102 @@ fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value
                     }
                 }
             }
+            let snap = vault.snapshot()?;
+            if let Some(target) = req["migrationTarget"].as_str() {
+                if snap.selected_profile_id.as_deref() != Some(target)
+                    || !req["existingId"].is_null()
+                {
+                    return Err("identity_changed".into());
+                }
+                if snap.items.iter().any(|item| {
+                    item.item_kind.as_str() == req["itemKind"]
+                        && item.domain == req["domain"]
+                        && item.username == req["username"]
+                        && (item.item_kind == VaultItemKind::Login || item.title == req["title"])
+                }) {
+                    return Err("duplicate".into());
+                }
+            }
+            let old = req["existingId"]
+                .as_str()
+                .map(|id| {
+                    snap.items
+                        .iter()
+                        .find(|i| i.id == id)
+                        .ok_or("item_not_found")
+                })
+                .transpose()?;
+            if req["capture"] == true
+                && old.is_some_and(|i| {
+                    i.item_kind != VaultItemKind::Login
+                        || i.domain != req["domain"]
+                        || i.username != req["username"]
+                })
+            {
+                return Err("domain_mismatch_blocked".into());
+            }
+            let mut sections = old.map(|i| i.sections.clone()).unwrap_or_default();
+            if let Some(otp) = req["totpSecret"].as_str().filter(|s| !s.is_empty()) {
+                if let Some(field) = sections
+                    .iter_mut()
+                    .flat_map(|s| &mut s.fields)
+                    .find(|f| f.field_type == ExtraFieldType::Otp)
+                {
+                    field.value = otp.into();
+                } else {
+                    let id = || uuid::Uuid::new_v4().to_string();
+                    sections.push(FieldSection {
+                        id: id(),
+                        name: String::new(),
+                        fields: vec![ExtraField {
+                            id: id(),
+                            field_type: ExtraFieldType::Otp,
+                            label: "OTP".into(),
+                            value: otp.into(),
+                            region: String::new(),
+                            postal: String::new(),
+                        }],
+                    });
+                }
+            }
             let input = SaveItemInput {
-                existing_id: req.get("existingId").and_then(Value::as_str).map(String::from),
+                existing_id: req
+                    .get("existingId")
+                    .and_then(Value::as_str)
+                    .map(String::from),
                 item_kind: VaultItemKind::from_raw(req.get("itemKind").and_then(Value::as_str)),
-                title: req.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
-                domain: req.get("domain").and_then(Value::as_str).unwrap_or("").to_string(),
-                username: req.get("username").and_then(Value::as_str).unwrap_or("").to_string(),
-                password: req.get("password").and_then(Value::as_str).unwrap_or("").to_string(),
-                totp_secret: req.get("totpSecret").and_then(Value::as_str).unwrap_or("").to_string(),
-                notes: req.get("notes").and_then(Value::as_str).unwrap_or("").to_string(),
+                title: req
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                domain: req
+                    .get("domain")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                username: req
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                password: req
+                    .get("password")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                totp_secret: req
+                    .get("totpSecret")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                notes: req["notes"]
+                    .as_str()
+                    .or_else(|| old.map(|i| i.notes.as_str()))
+                    .unwrap_or_default()
+                    .to_string(),
                 dev_meta: DevCredentialMeta::from_string_map(&dm_map),
-                sections: None,
+                sections: Some(sections),
             };
             vault.save_item(input).map(|saved| {
                 json!({
@@ -555,7 +633,6 @@ fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value
                         "domain": saved.domain,
                         "username": saved.username,
                         "subtitle": saved.subtitle_text(),
-                        "devMeta": saved.dev_meta.to_string_map(false),
                         "hasTotp": saved.primary_totp_secret().is_some(),
                         "updatedAtMs": saved.updated_at_ms,
                     }
@@ -574,11 +651,6 @@ fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value
                 .map(|pw| json!({ "password": pw }))
         }
         _ => Err("unknown_op".to_string()),
-    };
-
-    match res {
-        Ok(data) => json!({ "id": req_id, "ok": true, "data": data }),
-        Err(err) => json!({ "id": req_id, "ok": false, "error": err }),
     }
 }
 

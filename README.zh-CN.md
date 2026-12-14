@@ -31,7 +31,7 @@ Keyfold 是一款**本地优先（Local-First）、零云账号、端到端加�
 | **macOS**（`apps/apple/KeyfoldMac`） | 原生三栏桌面端、5 类凭据、TOTP（剪贴板文图 + 交互式截屏扫码）、局域网与群晖同步、**1Password 一键迁移（`.1pux` / `.csv` / `op` CLI 零落盘直连）** | Apple Keychain（`ThisDeviceOnly`）+ 零明文 `.kfobj` 本地存储 |
 | **Android**（`apps/android`） | Jetpack Compose 原生客户端、Rust JNI 核心（`arm64-v8a` / `x86_64`）、5 类凭据、TOTP（Camera2 + ZXing 扫码 / 剪贴板文图 / MediaProjection 屏幕窗口扫码）、局域网与群晖同步 | Android Keystore 硬件 AES-256-GCM 封装 + `FLAG_SECURE` 防截屏 + `allowBackup=false` |
 | **Windows**（`apps/windows`） | 原生 Rust 桌面端、加固本地 UI 服务（一次性引导令牌、`HttpOnly` Cookie、CSRF、严格 Host/CSP）、TOTP 剪贴板文本与 DIB 位图识别、**Chrome 命名管道加密桥接（`KFNM1`）**、**1Password 一键迁移** | Windows DPAPI（`CryptProtectData`，`KFDP1`）+ OS 隔离命名管道（零 localhost 端口暴露给浏览器） |
-| **Chrome / Edge MV3**（`apps/browser/chrome`） | 严格精确 HTTPS 域名自动填充（阻断明文 HTTP、Punycode 同形异义与跨源 iframe）、Closed Shadow DOM 隔离 UI、智能保存/更新捕获、TOTP 剪贴板与当前标签页扫码、独立 Web Crypto 零明文回退 | 原生消息 stdio + **`KFNM1`（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM）**加密隧道与 6 位 SAS 核对码 |
+| **Chrome / Edge MV3**（`apps/browser/chrome`） | 严格精确 HTTPS 域名自动填充（阻断明文 HTTP、Punycode 同形异义与跨源 iframe）、Closed Shadow DOM 隔离 UI、智能保存/更新捕获、TOTP 剪贴板与当前标签页扫码、本机桌面授权与旧库导入 | 原生消息 stdio + **`KFNM1`（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM）**加密隧道与 6 位 SAS 核对码 |
 | **群晖 DSM 7.x / 自建中心**（`server/syncd`、`deploy/synology`） | Protocol v0 只追加盲密文同步中心 + 群晖 DSM 7.x 原生 `.spk` 套件与 Docker Compose | 仅存储匿名 `sp_...` 空间与不可变 `.kfobj` 密文，绝不接触主密码、Secret Key 与根密钥 |
 
 全端原生支持 **5 种语言**（`English`、`简体中文`、`繁體中文`、`日本語`、`Русский`）及「跟随系统」，由统一权威词库（[`locales/`](locales/)）同步生成。

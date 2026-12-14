@@ -19,6 +19,7 @@ indexing_slicing = "warn"
 [dependencies]
 base64ct = { version = "1.8", features = ["alloc"] }
 getrandom = "0.4"
+hmac = "0.13"
 keyfold-crypto = { path = "../../core/crypto" }
 keyfold-migration = { path = "../../core/migration" }
 keyfold-native-host = { path = "../../core/native-host" }

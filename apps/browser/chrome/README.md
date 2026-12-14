@@ -9,26 +9,23 @@ Keyfold Chrome 扩展支持多账号选择、分步登录、6 位 TOTP 填写、
 - 在同一标签页、同一来源的后续密码页或验证码页，扩展会优先显示上一步选择的账号。这个提示只在后台内存里保留账号 ID 和来源，有效期最多两分钟，不改变默认账号。切换标签页不会带入另一个标签页的选择。
 - 验证码页只列出配置了 TOTP 的账号。点击后实时取码，不会自动写入剪贴板。优先使用标准的 `autocomplete="one-time-code"` 或明确的 OTP/TOTP 字段。遇到无法识别的控件，可打开工具栏中的账号详情手动复制。
 
-## 通讯与隔离安全架构
+## 连接桌面端
 
-1. **Chrome ↔ 本地 Rust 核心端到端加密隧道（`KFNM1`）**：
-   - 使用 Chrome 原生 `Native Messaging` 匿名标准输入/输出管道连接本地零 `unsafe` Rust 宿主进程（[`core/native-host`](../../../core/native-host/)），**绝不在 `localhost` 开放任何 HTTP/WebSocket 端口**，彻底杜绝 DNS Rebinding 与本机恶意进程探测。
-   - 在 OS 管道之上额外建立 **Ephemeral ECDH P-256 + HKDF-SHA-256 + AES-256-GCM** 双向加密隧道（前向保密），双向独立计算 6 位会话核对码（SAS），并在每帧 AES-GCM AAD 中绑定**严格单调递增 64-bit 序号**（重放、乱序或篡改立即熔断隧道并自动锁定保险库）。
-   - 直接复用共享 Rust 核心 `keyfold-crypto`（64 MiB `Argon2id`、`KFW1`、`KFR1`、`RFC 6238 TOTP`、`CSPRNG`）与 `keyfold-sync` 历史状态机，零明文磁盘格式与 macOS / iOS / Android / 群晖同步中心完全互通。
-2. **源站权威校验与防钓鱼**：
-   - 内容脚本永远不具备域名裁决权；Background Service Worker 直接从 Chrome 可信的 `sender.tab.url` 与 `sender.url` 校验源站。
-   - 按完整域名匹配 HTTPS 页面。仅为本地开发允许 `http://127.0.0.1` 和 `http://localhost`，这两个主机名分别匹配。扩展不会向跨源 iframe 填写凭据。
-3. **Closed Shadow DOM 与防脚本劫持**：
-   - 输入框旁的图标、顶部账号栏与保存提示均渲染在 `attachShadow({ mode: 'closed' })` 中。填写后，目标网页可读取表单中的值。
-   - **禁止页面加载静默自动填充**；内容脚本列表仅接收非敏感元数据，实际密码与 TOTP 仅在校验 `event.isTrusted === true` 真实用户点击后下发并填充。
-4. **即装即用的零明文本地加密回退**：
-   - 未安装 Native Host 时自动启用 Web Crypto（`PBKDF2-SHA-256` 600,000 轮 + `AES-256-GCM`）浏览器本地零明文模式，解密状态仅存内存并支持定时空闲自动锁定。
+1. 在同一台电脑上打开并解锁 Keyfold。进入 **浏览器扩展**，选择 Chrome、Edge、Brave 或 Chromium，点 **开始安装**。Windows 会为选中的浏览器配置连接。Mac 会请你选择该浏览器的设置文件夹，用于写入 Keyfold 的连接配置。Safari 可直接使用系统自动填充。
+2. 按内置指南打开浏览器扩展页，开启开发者模式，拖入桌面端选中的 **Keyfold** 文件夹。升级时保留原扩展，更新后在扩展管理页点重新加载。请勿从搜索结果安装同名扩展。
+3. 点击浏览器工具栏的 Keyfold，核对插件与桌面端的六位数字。只有在你主动发起连接且两边相同时，才在桌面端点 **允许**。请求两分钟后失效，不需要在插件中输入电脑的主密码。
+4. 保持桌面端运行。以后同一个浏览器配置可自动重连。锁定桌面端、退出应用或关闭共享都会停止访问。在桌面端的 **浏览器扩展** 中可以取消全部授权。
 
-## 从桌面端安装
+### 导入原浏览器记录
 
-- **Windows** 解锁后打开 **浏览器扩展**，选择浏览器并点击 **开始安装**。桌面端会准备内置扩展，为所选浏览器注册连接组件，并打开离线指南和选中扩展文件夹的资源管理器窗口。参见 [Windows 安装步骤](../../windows/README.md#安装浏览器扩展)。
-- **macOS** 在侧栏选择 **浏览器扩展**。Safari 可直接启用系统自动填充。Chrome、Edge、Brave 和 Chromium 可打开内置安装指南，访达会选中应用包内的扩展文件夹。此扩展默认使用独立的浏览器保险库，无法直接读取 Mac 应用的钥匙串。
-- 未发布到商店时，按指南打开浏览器扩展页，开启开发者模式并拖入选中的 **Keyfold** 文件夹。若浏览器禁用开发者模式，需等待商店版本或联系设备管理员。不要通过搜索同名产品安装扩展。
+如果旧版曾在浏览器中建立独立保险库，请保留原浏览器配置、扩展和扩展 ID。解锁要导入的桌面身份并连接后，点击 **导入这个浏览器以前保存的记录**，选择旧身份，输入旧浏览器保险库的主密码。这个密码只在导入页面使用。导入会保留原件，跳过重复项，报告成功、重复和失败数量。关闭插件弹窗会中断导入，重新操作可以跳过已导入的记录。请先核对桌面记录，再考虑卸载旧扩展。
+
+## 本机通信和数据范围
+
+- 浏览器通过 [Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) 启动连接程序。Windows 使用本机命名管道，Mac 使用应用沙盒内的 Unix 套接字。连接程序只转发消息，无法解密保险库。浏览器连接无需云端或本地 HTTP 服务。
+- 插件与桌面端建立 KFNM1 会话，使用临时 P-256 密钥、HKDF-SHA-256 和 AES-256-GCM。两个方向使用独立密钥和递增序号。首次获准后，桌面端在 Windows DPAPI 或 Mac 钥匙串中保存配对密钥，插件在当前浏览器配置中保存不可导出的 CryptoKey。重连时双方用 HMAC 验证新会话，配对密钥不能用于解锁保险库。
+- 页面只获取当前域名的候选账号信息。用户点击填充并通过域名检查后，桌面端仅返回当前步骤请求的用户名、密码或即时验证码。查看详情是插件弹窗中的单独操作。填入网页后，目标网页能读取这些字段。
+- 连接中断时停止取用密码，写入操作不会在另一份保险库重试。原浏览器独立库仅作为用户主动导入的来源。
 
 ## 商店发布配置
 
@@ -42,20 +39,11 @@ Keyfold Chrome 扩展支持多账号选择、分步登录、6 位 TOTP 填写、
 
 商店模式会跳过开发者模式和本地目录步骤。Windows 会按商店 ID 配置所选浏览器的 Native Messaging 白名单。浏览器仍会要求用户确认，请勿将本地副本的 ID 当成商店 ID。不同 ID 对应的浏览器独立库彼此隔离，切换前应妥善保留原数据。
 
-## 开发者从源码加载与手动注册
+## 开发者安装
 
-1. 打开 Chrome 访问 `chrome://extensions/`，开启右上角 **开发者模式**。
-2. 点击 **加载已解压的扩展程序**，选择目录 `apps/browser/chrome/`，记下生成的 32 位扩展 ID。
-3. （推荐）安装本地 Rust `keyfold-native-host`，与桌面端共享加密保险库并启用 `KFNM1` 隧道：
-   - macOS / Linux：
-     ```bash
-     ./scripts/install-chrome-native-host.sh <你的32位Chrome扩展ID>
-     ```
-   - Windows (PowerShell)：
-     ```powershell
-     .\scripts\install-chrome-native-host.ps1 <你的32位Chrome扩展ID>
-     ```
-4. 回到 `chrome://extensions/` 点击刷新扩展即可看到顶栏显示 `🔐 Rust Native Host · KFNM1`。
+Mac 请使用 Xcode 构建 KeyfoldMac，并从应用内安装随包提供的扩展。连接程序使用同一应用可执行文件的独立进程，启动时校验扩展来源。移动应用后需重新配置连接。仓库里的 Rust 宿主安装脚本适用于 Windows 客户端及其开发预览版，无法连接到 Swift 版 Mac 客户端。
+
+Windows 开发者可以从源码加载扩展，并通过桌面端高级设置注册对应的扩展 ID。若将来改用商店版，旧浏览器数据应先通过原扩展导入桌面端。
 
 ## 扩展权限最小化说明（Manifest V3）
 
@@ -66,7 +54,7 @@ Keyfold Chrome 扩展支持多账号选择、分步登录、6 位 TOTP 填写、
 
 ## 本地登录回归测试
 
-在 macOS 上从仓库根目录运行。测试会构建 Windows 桌面端的 macOS 预览版，并加载它释放的扩展与 Native Messaging 组件。需要可用的 `sandbox-exec`、Rust 和 Node.js 22 或更新版本。
+在 macOS 上从仓库根目录运行。测试会构建 Windows 桌面端的 macOS 预览版，并加载它释放的扩展与 Native Messaging 组件。测试覆盖首次拒绝、确认、自动重连、锁定和关闭桌面端。需要可用的 `sandbox-exec`、Rust 和 Node.js 22 或更新版本。
 
 ```sh
 cargo build --manifest-path core/Cargo.toml -p keyfold-native-host --release --locked
@@ -77,3 +65,16 @@ NODE_PATH="$PWD/dist/verification/extension/node_modules" node apps/browser/chro
 ```
 
 测试在随机回环端口启动临时登录服务，为同一站点创建三个虚构账号。服务端独立计算当前 TOTP，按顺序校验每页提交。覆盖同页、两种两页流程、三页流程、未配置 TOTP、过期重试、账号切换、标签页隔离、域名不符和锁库。脚本会等待真实的换码周期，结束后清理浏览器配置、测试保险库和服务。可设置 `KEYFOLD_TEST_SCREENSHOTS` 指定截图输出目录。
+
+### Mac 原生端回归
+
+在仓库根目录使用同一份 Playwright 安装。此测试专用的未签名构建使用临时目录、测试钥匙串替身和随机测试保险库。它会启动真实的 Chromium、随包扩展和 Mac 连接进程，测试授权、重连、旧库导入、填充和撤销授权。系统文件夹选择器与实际钥匙串权限仍需在签名版本上手动确认。
+
+```sh
+xcodebuild -project apps/apple/Keyfold.xcodeproj -scheme KeyfoldMac -configuration Debug \
+  -destination 'platform=macOS,arch=arm64' -derivedDataPath "$PWD/dist/verification/mac" \
+  CODE_SIGNING_ALLOWED=NO build
+KEYFOLD_TEST_MAC_APP="$PWD/dist/verification/mac/Build/Products/Debug/KeyfoldMac.app" \
+  NODE_PATH="$PWD/dist/verification/extension/node_modules" \
+  swift test --package-path apps/apple --filter macBrowser
+```

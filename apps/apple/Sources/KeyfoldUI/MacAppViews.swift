@@ -45,6 +45,8 @@ public struct KeyfoldMacRootView: View {
     @State private var showEmergencyKitSheet: Bool = false
     @State private var showSynologyBindSheet: Bool = false
     @State private var toastMessage: String?
+    @ObservedObject private var browserBridge = MacBrowserBridge.shared
+    @State private var browserPrompt: MacBrowserBridge.Prompt?
 
     public init(vault: VaultController) {
         self.vault = vault
@@ -70,6 +72,22 @@ public struct KeyfoldMacRootView: View {
         }
         .background(Indigo21.bg)
         .environment(\.locale, i18n.effectiveFoundationLocale)
+        .onAppear { browserBridge.start(vault) }
+        .onChange(of: vault.isUnlocked) { _, unlocked in
+            if !unlocked { browserBridge.invalidate() }
+        }
+        .onReceive(browserBridge.$pending) { browserPrompt = $0 }
+        .alert(item: $browserPrompt) { prompt in
+            Alert(title: Text(kfTr("bridge.allowTitle", ["browser": prompt.browser])),
+                  message: Text(prompt.code + "\n\n" + kfTr("bridge.compare")),
+                  primaryButton: .cancel(Text(kfTr("bridge.deny"))) {
+                      try? browserBridge.decide(prompt, allow: false)
+                  },
+                  secondaryButton: .default(Text(kfTr("bridge.allow"))) {
+                      do { try browserBridge.decide(prompt, allow: true) }
+                      catch { showToast(kfTr("extension.registerFailed")) }
+                  })
+        }
         .sheet(isPresented: $showCreateWizard) {
             CreateIdentityWizardView(
                 vault: vault,

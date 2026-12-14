@@ -2,11 +2,11 @@
  * Real Cross-Language E2E Interoperability & Security Test Suite for Keyfold Chrome Extension:
  *   Chrome Web Crypto JS (`kfnm1.js`, `security.js`, `local_vault.js`)
  *     <== Native Messaging 4-byte LE stdio + ECDH P-256 + HKDF-SHA-256 + AES-256-GCM ==>
- *   Compiled Rust `core/target/release/keyfold-native-host` (`keyfold-crypto` + `keyfold-sync`)
+ *   Compiled Rust `core/target/release/examples/legacy_vault` (`keyfold-crypto` + `keyfold-sync`)
  */
 
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,7 +28,10 @@ import { decodeQrFromGray } from '../src/shared/qr_decoder.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../..');
-const nativeHostBin = path.join(repoRoot, 'core/target/release/keyfold-native-host');
+// Explicit test-only legacy fixture. The installed host is now a relay.
+execFileSync('cargo', ['build', '--locked', '--release', '--manifest-path', path.join(repoRoot, 'core/Cargo.toml'),
+  '-p', 'keyfold-native-host', '--example', 'legacy_vault']);
+const nativeHostBin = path.join(repoRoot, 'core/target/release/examples/legacy_vault');
 
 function walkFiles(dir) {
   const out = [];

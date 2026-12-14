@@ -1,13 +1,4 @@
-//! Per-user local IPC client (`KFNM1` ECDH P-256 + HKDF-SHA-256 + AES-256-GCM) connecting
-//! `keyfold-native-host` to a running Keyfold Desktop App (Windows Named Pipe on Windows;
-//! chmod-0600 Unix domain socket on macOS/Linux).
-//!
-//! Security properties:
-//! - ZERO localhost TCP/HTTP ports opened or contacted.
-//! - Mutual ephemeral ECDH P-256 handshake + monotonic sequence counters on every frame.
-//! - Fail-closed: if the desktop app closes, rejects sharing, or auth fails, tears down
-//!   cleanly and allows `NativeHostServer` to fall back to standalone `%LOCALAPPDATA%\Keyfold`.
-
+//! Opaque local transport. Only the desktop and the extension see the plaintext.
 use std::env;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -15,8 +6,6 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::MAX_NATIVE_MESSAGE_BYTES;
-use crate::json::{JsonValue, jstr, obj, parse_json};
-use crate::tunnel::{PendingClientHandshake, TunnelClient};
 
 fn vault_dir_short_hash(vault_dir: &Path) -> String {
     let digest = Sha256::digest(vault_dir.to_string_lossy().as_bytes());
@@ -125,66 +114,16 @@ impl Write for IpcStream {
 }
 
 #[derive(Debug)]
-pub struct DesktopBridgeClient {
-    stream: IpcStream,
-    tunnel: TunnelClient,
-}
+pub struct DesktopRelay(IpcStream);
 
-impl DesktopBridgeClient {
-    /// Attempts to connect to the local Keyfold Desktop App IPC pipe and establish `KFNM1`.
+impl DesktopRelay {
     pub fn connect(endpoint: &str) -> Result<Self, &'static str> {
-        let mut stream = open_stream(endpoint)?;
-        let pending = PendingClientHandshake::initiate()?;
-
-        let hello = obj(vec![
-            ("v", JsonValue::Number(1)),
-            ("type", jstr("hello")),
-            ("client_epk_b64", jstr(pending.client_epk_b64.clone())),
-            ("client_nonce_b64", jstr(pending.client_nonce_b64.clone())),
-        ]);
-        write_frame(&mut stream, hello.to_json_string().as_bytes())?;
-
-        let raw_reply = read_frame(&mut stream)?;
-        let reply_text = std::str::from_utf8(&raw_reply).map_err(|_| "invalid_utf8")?;
-        let reply = parse_json(reply_text).ok_or("malformed_hello_reply")?;
-        if reply.get_str("type") != Some("hello_ok") {
-            return Err("desktop_bridge_rejected");
-        }
-        let host_epk = reply.get_str("host_epk_b64").ok_or("missing_host_epk")?;
-        let host_nonce = reply.get_str("host_nonce_b64").ok_or("missing_host_nonce")?;
-        let tunnel = pending.finish(host_epk, host_nonce)?;
-
-        Ok(Self { stream, tunnel })
+        Ok(Self(open_stream(endpoint)?))
     }
 
-    pub fn sas_code(&self) -> &str {
-        self.tunnel.sas_code()
-    }
-
-    /// Sends one encrypted RPC JSON request over the `KFNM1` pipe and decrypts the response.
-    pub fn call_rpc(&mut self, req: &JsonValue) -> Result<JsonValue, &'static str> {
-        let env = self.tunnel.seal_to_host(req.to_json_string().as_bytes())?;
-        let wire = obj(vec![
-            ("v", JsonValue::Number(1)),
-            ("type", jstr("enc")),
-            ("seq", JsonValue::Number(env.seq as i64)),
-            ("iv_b64", jstr(env.iv_b64)),
-            ("ct_b64", jstr(env.ct_b64)),
-        ]);
-        write_frame(&mut self.stream, wire.to_json_string().as_bytes())?;
-
-        let raw = read_frame(&mut self.stream)?;
-        let text = std::str::from_utf8(&raw).map_err(|_| "invalid_utf8")?;
-        let frame = parse_json(text).ok_or("malformed_enc_reply")?;
-        if frame.get_str("type") != Some("enc") {
-            return Err("desktop_bridge_error_frame");
-        }
-        let seq = frame.get_u64("seq").ok_or("missing_seq")?;
-        let iv_b64 = frame.get_str("iv_b64").ok_or("missing_iv")?;
-        let ct_b64 = frame.get_str("ct_b64").ok_or("missing_ct")?;
-        let pt = self.tunnel.open_from_host(seq, iv_b64, ct_b64)?;
-        let inner_text = std::str::from_utf8(&pt).map_err(|_| "invalid_inner_utf8")?;
-        parse_json(inner_text).ok_or("invalid_inner_json")
+    pub fn forward(&mut self, frame: &str) -> Result<String, &'static str> {
+        write_frame(&mut self.0, frame.as_bytes())?;
+        String::from_utf8(read_frame(&mut self.0)?).map_err(|_| "invalid_utf8")
     }
 }
 

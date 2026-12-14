@@ -1,0 +1,188 @@
+#if os(macOS)
+import Combine
+import CryptoKit
+import Foundation
+import Security
+
+// Pairing keys are local to the Mac. They do not unlock the vault or sync.
+protocol BrowserGrantStore {
+    func read(_ client: String) throws -> SymmetricKey?
+    func add(_ key: SymmetricKey, for client: String) throws
+    func forget() throws
+}
+
+private struct MacBrowserGrants: BrowserGrantStore {
+    private var base: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecUseDataProtectionKeychain as String: true,
+         kSecAttrService as String: "app.keyfold.browser-grant.v1"]
+    }
+
+    func read(_ client: String) throws -> SymmetricKey? {
+        var query = base
+        query[kSecAttrAccount as String] = client
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data, data.count == 32
+        else { throw BrowserError.grant_failed }
+        return SymmetricKey(data: data)
+    }
+
+    func add(_ key: SymmetricKey, for client: String) throws {
+        var query = base
+        query[kSecAttrAccount as String] = client
+        query[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw BrowserError.grant_failed }
+    }
+
+    func forget() throws {
+        let status = SecItemDelete(base as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw BrowserError.grant_failed }
+    }
+}
+
+@MainActor
+public final class MacBrowserBridge: ObservableObject {
+    public static let shared = MacBrowserBridge(grants: MacBrowserGrants())
+    public struct Prompt: Identifiable {
+        public let id: UUID
+        public let code: String
+        public let browser: String
+        fileprivate let client: String
+        fileprivate let expires: ContinuousClock.Instant
+    }
+
+    private struct Connection {
+        var tunnel: BrowserTunnel
+        var requested = false
+        var authorized = false
+    }
+
+    @Published public private(set) var pending: Prompt?
+    @Published public private(set) var connected = false
+    @Published public private(set) var available = false
+    @Published public var enabled = !UserDefaults.standard.bool(forKey: "disable-browser-sharing") {
+        didSet {
+            UserDefaults.standard.set(!enabled, forKey: "disable-browser-sharing")
+            if !enabled { invalidate() }
+        }
+    }
+    private var connections: [UUID: Connection] = [:]
+    private weak var vault: VaultController?
+    private let grants: any BrowserGrantStore
+
+    init(grants: any BrowserGrantStore) { self.grants = grants }
+
+    public func start(_ vault: VaultController) {
+        guard !available else { return }
+        do {
+            try start(vault, at: BrowserSocket.path)
+        } catch { available = false }
+    }
+
+    func start(_ vault: VaultController, at path: String) throws {
+        self.vault = vault
+        try BrowserSocket.listenForConnections(at: path, bridge: self)
+        available = true
+    }
+
+    public nonisolated static func runNativeHost() {
+        BrowserSocket.relay(input: .standardInput, output: .standardOutput, path: BrowserSocket.path)
+    }
+
+    public func decide(_ prompt: Prompt, allow: Bool) throws {
+        guard pending?.id == prompt.id else { return }
+        defer { pending = nil }
+        guard allow, enabled, vault?.isUnlocked == true, let session = connections[prompt.id],
+              prompt.expires > .now else { return }
+        try grants.add(session.tunnel.pairingKey, for: prompt.client)
+    }
+
+    public func forget() throws {
+        invalidate()
+        try grants.forget()
+    }
+
+    public func invalidate() {
+        pending = nil
+        for id in connections.keys { connections[id]?.authorized = false }
+        connected = false
+    }
+
+    func disconnect(_ id: UUID) {
+        connections.removeValue(forKey: id)
+        if pending?.id == id { pending = nil }
+        updateConnected()
+    }
+
+    private func updateConnected() {
+        let active = connections.values.contains(where: \.authorized)
+        if active != connected { connected = active }
+    }
+
+    func receive(_ data: Data, from id: UUID) throws -> Data {
+        guard let frame = try JSONSerialization.jsonObject(with: data) as? BrowserJSON
+        else { throw BrowserError.invalid_frame }
+        guard var session = connections[id] else {
+            let tunnel = try BrowserTunnel(hello: frame)
+            connections[id] = Connection(tunnel: tunnel)
+            return try JSONSerialization.data(withJSONObject: tunnel.reply)
+        }
+        let request = try session.tunnel.open(frame)
+        var result: BrowserJSON = ["id": request.string("id")]
+        do {
+            guard let vault else { throw BrowserError.vault_locked }
+            if request.string("op") == "connect" {
+                session.authorized = false
+                result["data"] = try connect(&session, id, request)
+            } else {
+                guard enabled && session.authorized else { throw BrowserError.approval_required }
+                result["data"] = try vault.browserRequest(request)
+            }
+            result["ok"] = true
+        } catch {
+            result["ok"] = false
+            result["error"] = (error as? BrowserError ?? .save_failed).rawValue
+        }
+        let response = try session.tunnel.seal(result)
+        connections[id] = session
+        updateConnected()
+        return response
+    }
+
+    private func connect(_ session: inout Connection, _ id: UUID, _ request: BrowserJSON) throws -> BrowserJSON {
+        guard enabled else { return ["state": "disabled"] }
+        guard vault?.isUnlocked == true else { return ["state": "locked"] }
+        let client = request.string("clientId"), browser = request.string("browser")
+        guard client.utf8.count == 32, client.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+              ["Chrome", "Edge", "Brave", "Chromium"].contains(browser),
+              let proof = Data(base64Encoded: request.string("proof"))
+        else { throw BrowserError.invalid_client }
+        let saved = try grants.read(client)
+        let key = saved ?? session.tunnel.pairingKey
+        func message(_ role: String) -> Data {
+            Data("keyfold/browser/v1/\(role)/\(client)/\(browser)/".utf8) + session.tunnel.binding
+        }
+        guard HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: message("extension"), using: key)
+        else { return ["state": "revoked"] }
+        if saved != nil {
+            let tag = HMAC<SHA256>.authenticationCode(for: message("desktop"), using: key)
+            session.authorized = true
+            return ["state": "ready", "proof": Data(tag).base64EncodedString()]
+        }
+        if session.requested { return ["state": pending?.id == id ? "pending" : "denied"] }
+        guard pending == nil, request["request"] as? Bool == true else { return ["state": "pair"] }
+        session.requested = true
+        pending = Prompt(id: id, code: session.tunnel.code, browser: browser, client: client,
+                         expires: .now.advanced(by: .seconds(120)))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(120))
+            if self?.pending?.id == id { self?.pending = nil }
+        }
+        return ["state": "pending"]
+    }
+}
+#endif

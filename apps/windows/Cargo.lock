@@ -634,6 +634,7 @@ dependencies = [
  "base64ct",
  "embed-resource",
  "getrandom 0.4.4",
+ "hmac",
  "keyfold-crypto",
  "keyfold-migration",
  "keyfold-native-host",

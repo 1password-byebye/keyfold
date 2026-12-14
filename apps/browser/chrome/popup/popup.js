@@ -159,37 +159,43 @@ async function copySecret(text, label) {
   showToast(`✓ ${t('app.copied', { label })}`);
 }
 
-async function refreshState() {
+let refreshing = false;
+let legacyVault;
+let legacyIdentities = [];
+
+async function refreshState(options = {}) {
+  if (refreshing) return;
+  refreshing = true;
   try {
-    appState = await sendBg({ type: 'POPUP_STATUS' });
-    render();
-  } catch (e) {
-    showToast(`状态加载失败：${e.message}`);
+    let next = await sendBg({ type: options.poll ? 'POPUP_POLL' : 'POPUP_STATUS', ...options });
+    if (options.poll && next.state === appState?.state && next.sasCode === appState?.sasCode
+        && next.activeIdentityId === appState?.activeIdentityId) return;
+    if (options.poll && !next.locked) next = await sendBg({ type: 'POPUP_STATUS' });
+    if (appState?.activeIdentityId !== next.activeIdentityId) closeSheet();
+    appState = next;
+    if (!next.locked && !legacyVault) {
+      const { LocalEncryptedVault } = await import('../src/shared/local_vault.js');
+      legacyVault = new LocalEncryptedVault({ get: async (key) => (await chrome.storage.local.get(key))[key] });
+      legacyIdentities = (await legacyVault.status()).identities;
+      $('legacyIdentity').replaceChildren(...legacyIdentities.map((id) => new Option(id.displayName, id.id)));
+    }
+  } catch {
+    appState = { locked: true, state: 'offline' };
+  } finally {
+    refreshing = false;
   }
+  render();
 }
 
 function render() {
   if (!appState) return;
-  const isNative = appState.backendMode === 'native_kfnm1';
-  const isDesktopBridge = Boolean(appState.desktopBridge);
-  const isWindows = /Windows/i.test(navigator.userAgent || '');
-
   const channel = $('channelPill');
-  const sas = isDesktopBridge ? appState.desktopSasCode : appState.sasCode;
-  channel.textContent = isNative
-    ? `${t(isDesktopBridge ? 'chrome.channelDesktop' : 'chrome.channelNative')} · ${sas || '—'}`
-    : t('chrome.channelLocal');
-  channel.title = isNative ? `${appState.desktopDeviceName || t('chrome.channelNative')} · ${t(isDesktopBridge ? 'chrome.desktopCode' : 'chrome.connectorCode')} ${sas || '—'}` : channel.textContent;
-  channel.classList.toggle('connected', isNative);
+  channel.textContent = t(appState.locked ? 'bridge.notConnected' : 'chrome.channelDesktop');
+  channel.classList.toggle('connected', !appState.locked);
   $('btnAddTop').title = t('app.add');
   $('btnLockTop').title = t('app.lock');
   $('topLangSelect').parentElement.title = t('lang.label');
 
-  $('installHostCard').classList.toggle('hidden', isNative);
-  const extId = chrome.runtime.id || '<CHROME_EXTENSION_ID>';
-  $('installCmdBox').textContent = isWindows
-    ? `.\\scripts\\install-chrome-native-host.ps1 ${extId}`
-    : `./scripts/install-chrome-native-host.sh ${extId}`;
   $('autoLockSelect').value = String(appState.autoLockMinutes || 5);
 
   if (appState.locked) {
@@ -205,27 +211,35 @@ function render() {
     $('bottomNav').classList.add('hidden');
     $('lockedView').classList.remove('hidden');
 
-    const ids = appState.identities || [];
-    if (ids.length === 0) {
-      $('lockedTitle').textContent = t('app.name');
-      $('lockedSub').textContent = t('auth.createFirst');
-      $('unlockFormCard').classList.add('hidden');
-      $('createFormCard').classList.remove('hidden');
-      $('btnBackUnlock').classList.add('hidden');
-    } else {
-      $('lockedTitle').textContent = t('auth.unlockTitle');
-      $('lockedSub').textContent = t('chrome.unlockHint');
-      $('identitySelect').innerHTML = ids
-        .map((p) => `<option value="${esc(p.id)}" ${p.id === appState.activeIdentityId ? 'selected' : ''}>${esc(p.displayName)} (${esc((p.spaceId || '').slice(0, 10))}…)</option>`)
-        .join('');
-      if ($('kitCard').classList.contains('hidden') && $('createFormCard').classList.contains('hidden')) {
-        $('unlockFormCard').classList.remove('hidden');
-      }
-      $('btnBackUnlock').classList.remove('hidden');
-    }
+    for (const el of $('editorForm').querySelectorAll('input, textarea')) el.value = '';
+    $('legacyPassword').value = '';
+    $('vaultSearch').value = '';
+    $('migrationResult').textContent = '';
+    $('migrationHint').textContent = '';
+    $('bridgeDetails').replaceChildren();
+    $('sheetTitle').textContent = '';
+    $('edErr').textContent = '';
+    $('toast').classList.add('hidden');
+    const state = appState.state;
+    const code = state === 'pending' && appState.sasCode;
+    $('lockedTitle').textContent = t('bridge.' + state);
+    $('lockedSub').textContent = t('bridge.' + state + 'Hint');
+    $('pairCode').classList.toggle('hidden', !code);
+    $('pairCode').textContent = code || '';
+    const manual = ['denied', 'revoked', 'pair'].includes(state);
+    $('connectHelp').classList.toggle('hidden', manual);
+    $('connectHelp').textContent = t(code ? 'bridge.compare' :
+      ['missing', 'unverified'].includes(state) ? 'bridge.setup' : 'bridge.auto');
+    $('btnConnect').classList.toggle('hidden', Boolean(code));
+    $('getDesktop').classList.toggle('hidden', state !== 'missing');
+    $('btnConnect').textContent = t(manual
+      ? 'bridge.request' : 'chrome.reconnectNative');
     return;
   }
 
+  $('migrationCard').classList.toggle('hidden', !legacyIdentities.length);
+  $('showMigration').classList.toggle('hidden', !legacyIdentities.length);
+  $('migrationHint').textContent = t('bridge.migrateHint', { name: appState.identityName });
   // Unlocked view
   $('lockedView').classList.add('hidden');
   $('btnAddTop').classList.remove('hidden');
@@ -384,6 +398,7 @@ async function openDetail(itemId) {
   clearInterval(totpTimer);
   try {
     const creds = await sendBg({ type: 'POPUP_GET_CREDENTIALS', itemId });
+    if (appState?.locked) return;
     const kind = creds.itemKind || 'login';
     const km = kindMeta(kind);
     const m = creds.devMeta || {};
@@ -576,7 +591,7 @@ async function openDetail(itemId) {
     if (creds.hasTotp) {
       totpTimer = setInterval(async () => {
         try {
-          const fresh = await sendBg({ type: 'POPUP_GET_CREDENTIALS', itemId });
+          const fresh = await sendBg({ type: 'POPUP_GET_CREDENTIALS', itemId, otpOnly: true });
           creds.totpCode = fresh.totpCode;
           creds.totpRemaining = fresh.totpRemaining;
           const dEl = $('dtTotpDigits');
@@ -673,6 +688,7 @@ async function runGenerator() {
       includeSymbols: $('genSymbols').checked,
       wordCount: Number($('genWordsRange').value)
     });
+    if (appState?.locked) return;
     $('genPreview').textContent = res.password;
     $('genLenVal').textContent = t('gen.length', { count: $('genLenRange').value });
     $('genWordsVal').textContent = t('gen.words', { count: $('genWordsRange').value });
@@ -682,13 +698,10 @@ async function runGenerator() {
 }
 
 function renderSecurityTab() {
-  const isNative = appState.backendMode === 'native_kfnm1';
-  const isDesktopBridge = Boolean(appState.desktopBridge);
   const rows = [
-    [t('chrome.connectionMode'), t(isDesktopBridge ? 'chrome.channelDesktop' : isNative ? 'chrome.channelNative' : 'chrome.channelLocal')],
-    [t('chrome.deviceName'), isDesktopBridge && appState.desktopDeviceName],
-    [t('chrome.connectorCode'), isNative && appState.sasCode],
-    [t('chrome.desktopCode'), isDesktopBridge && appState.desktopSasCode]
+    [t('chrome.connectionMode'), t('chrome.channelDesktop')],
+    [t('chrome.deviceName'), appState.desktopDeviceName],
+    [t('chrome.desktopCode'), appState.sasCode]
   ];
   $('bridgeDetails').innerHTML = rows.filter(([, value]) => value)
     .map(([key, value]) => `<div class="spec-row"><span>${esc(key)}</span><strong>${esc(value)}</strong></div>`).join('');
@@ -718,78 +731,34 @@ document.querySelectorAll('.nav-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
-$('btnUnlock').addEventListener('click', async () => {
-  $('unlockErr').textContent = '';
-  const pw = $('unlockPassword').value;
-  const id = $('identitySelect').value;
-  if (!pw) {
-    $('unlockErr').textContent = t('auth.masterPasswordPlaceholder');
-    return;
-  }
-  $('btnUnlock').disabled = true;
-  $('btnUnlock').textContent = t('auth.unlocking');
+$('btnConnect').onclick = () => refreshState({
+  request: true, retry: true, reset: appState.state === 'revoked'
+});
+
+$('showMigration').onclick = () => {
+  switchTab('Security');
+  $('migrationCard').open = true;
+  $('migrationCard').scrollIntoView();
+};
+$('btnMigrate').onclick = async () => {
+  const migrationTarget = appState?.activeIdentityId;
+  if (!migrationTarget || appState.locked) return;
+  const identityId = $('legacyIdentity').value;
+  const masterPassword = $('legacyPassword').value;
+  $('legacyPassword').value = '';
+  $('btnMigrate').disabled = true;
+  $('migrationResult').textContent = t('bridge.copying');
   try {
-    await sendBg({ type: 'POPUP_UNLOCK', identityId: id, masterPassword: pw });
-    $('unlockPassword').value = '';
+    const result = await legacyVault.copyToDesktop({ identityId, masterPassword }, (item) =>
+      sendBg({ type: 'POPUP_MIGRATE', migrationTarget, item }));
+    $('migrationResult').textContent = t('bridge.copied', result);
     await refreshState();
-  } catch (e) {
-    $('unlockErr').textContent = e.message === 'auth_failed' ? t('auth.errWrongPw') : `${e.message}`;
+  } catch {
+    $('migrationResult').textContent = t('auth.errWrongPw');
   } finally {
-    $('btnUnlock').disabled = false;
-    $('btnUnlock').textContent = t('auth.unlockBtn');
+    $('btnMigrate').disabled = false;
   }
-});
-
-$('unlockPassword').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') $('btnUnlock').click();
-});
-
-$('btnShowCreate').addEventListener('click', () => {
-  $('unlockFormCard').classList.add('hidden');
-  $('createFormCard').classList.remove('hidden');
-});
-
-$('btnBackUnlock').addEventListener('click', () => {
-  $('createFormCard').classList.add('hidden');
-  $('unlockFormCard').classList.remove('hidden');
-});
-
-$('btnCreateIdentity').addEventListener('click', async () => {
-  $('createErr').textContent = '';
-  const name = $('createName').value.trim();
-  const pw = $('createPassword').value;
-  const cf = $('createPasswordConfirm').value;
-  if (!name || !pw) {
-    $('createErr').textContent = t('auth.errEmptyNameOrPw');
-    return;
-  }
-  if (pw !== cf) {
-    $('createErr').textContent = t('auth.errPwMismatch');
-    return;
-  }
-  $('btnCreateIdentity').disabled = true;
-  try {
-    const res = await sendBg({ type: 'POPUP_CREATE_IDENTITY', displayName: name, glyph: 'user', masterPassword: pw });
-    $('createPassword').value = '';
-    $('createPasswordConfirm').value = '';
-    if (res.emergencyKit) {
-      $('createFormCard').classList.add('hidden');
-      $('kitCode').textContent = res.emergencyKit;
-      $('kitCard').classList.remove('hidden');
-    } else {
-      await refreshState();
-    }
-  } catch (e) {
-    $('createErr').textContent = `创建失败：${e.message}`;
-  } finally {
-    $('btnCreateIdentity').disabled = false;
-  }
-});
-
-$('btnKitDone').addEventListener('click', async () => {
-  $('kitCard').classList.add('hidden');
-  await refreshState();
-});
+};
 
 const doLock = async () => {
   await sendBg({ type: 'POPUP_LOCK' });
@@ -1054,13 +1023,7 @@ $('genWordsRange').addEventListener('input', () => {
 $('btnRegenerate').addEventListener('click', runGenerator);
 $('btnCopyGen').addEventListener('click', () => copySecret($('genPreview').textContent, '生成的密码'));
 
-$('btnReconnectNative').addEventListener('click', async () => {
-  const res = await sendBg({ type: 'POPUP_RECONNECT_NATIVE' });
-  showToast(res.connected ? `${t('chrome.channelNative')} · ${t('chrome.connectorCode')} ${res.sasCode}` : t('chrome.reconnectFallback'));
-  await refreshState();
-});
-
-$('btnCopyInstallCmd').addEventListener('click', () => copySecret($('installCmdBox').textContent, '安装命令'));
+$('btnReconnectNative').onclick = () => refreshState({ retry: true });
 
 $('autoLockSelect').addEventListener('change', async () => {
   await sendBg({ type: 'POPUP_SET_AUTO_LOCK', minutes: Number($('autoLockSelect').value) });
@@ -1072,5 +1035,6 @@ $('autoLockSelect').addEventListener('change', async () => {
   onLocaleChange(() => {
     if (appState) render();
   });
-  await refreshState();
+  await refreshState({ request: true });
+  setInterval(() => refreshState({ poll: true, request: appState?.state !== 'denied' }), 1000);
 })();

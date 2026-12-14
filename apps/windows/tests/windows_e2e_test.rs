@@ -643,7 +643,7 @@ fn test_extension_installer_requires_ui_auth_unlock_and_a_known_browser() {
     vault.note_chrome_bridge_connected("123 456");
     let status = http_request(ui.port, "GET", "/api/chrome/connections", None, &auth, None);
     let status: Value = serde_json::from_str(&status.body).unwrap();
-    assert_eq!(status["data"], json!({"activeConnections": 1, "lastSasCode":"123 456"}));
+    assert_eq!(status["data"], json!({"activeConnections": 1, "lastSasCode":"123 456", "locked":false, "pending":null}));
 }
 
 #[test]
@@ -880,6 +880,13 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
         )
         .unwrap();
 
+    use hmac::{Hmac, KeyInit, Mac};
+    let client = "a".repeat(32);
+    let mut proof = Hmac::<sha2::Sha256>::new_from_slice(chrome_tunnel.pairing_key()).unwrap();
+    proof.update(format!("keyfold/browser/v1/extension/{client}/Chrome/").as_bytes());
+    proof.update(chrome_tunnel.binding());
+    let auth = json!({"op":"connect", "request":true, "clientId":client, "browser":"Chrome",
+                      "proof":Base64::encode_string(&proof.finalize().into_bytes())});
     let mut call_chrome = |req: Value| -> Value {
         let env = chrome_tunnel
             .seal_to_host(req.to_string().as_bytes())
@@ -900,13 +907,31 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
         serde_json::from_slice(&pt).unwrap()
     };
 
-    // A. Status: Chrome is INSTANTLY unlocked via Windows Desktop encrypted pipe!
+    assert_eq!(call_chrome(json!({"op":"status"}))["error"], "approval_required");
+    assert_eq!(call_chrome(auth.clone())["data"]["state"], "pending");
+    assert_eq!(call_chrome(json!({"op":"query_domain", "domain":"github.com"}))["error"], "approval_required");
+    let status = desktop.browser_connection_status().unwrap();
+    let pending = &status["pending"];
+    assert_eq!(pending["code"], hello_reply["sas_code"]);
+    assert!(desktop.decide_browser("expired", true).is_err());
+    desktop.decide_browser(pending["request"].as_str().unwrap(), true).unwrap();
+    assert_eq!(call_chrome(auth.clone())["data"]["state"], "ready");
+    assert_eq!(call_chrome(json!({"op":"unlock"}))["error"], "unknown_op");
+    assert_eq!(call_chrome(json!({"op":"create_identity"}))["error"], "unknown_op");
     let st = call_chrome(json!({ "id": "1", "op": "status" }));
     assert_eq!(st["ok"], true);
     assert_eq!(st["data"]["locked"], false);
     assert_eq!(st["data"]["desktopBridge"], true);
-    assert!(st["data"]["desktopSasCode"].as_str().unwrap().contains(' '));
     assert_eq!(st["data"]["itemCount"], 3);
+    let user = call_chrome(json!({"op":"get_credentials", "itemId":gh.id,
+        "expectedDomain":"github.com", "fields":["username"]}));
+    assert_eq!(user["data"], json!({"username":"win_dev@example.com"}));
+
+    let mut invalid = auth.clone();
+    invalid["proof"] = json!(Base64::encode_string(&[0; 32]));
+    assert_eq!(call_chrome(invalid)["data"]["state"], "revoked");
+    assert_eq!(call_chrome(json!({"op":"status"}))["error"], "approval_required");
+    assert_eq!(call_chrome(auth.clone())["data"]["state"], "ready");
 
     // B. Autofill query_domain: GitHub returned; Aliyun AK/SK STRICTLY BLOCKED from web autofill!
     let q_gh = call_chrome(json!({ "id": "2", "op": "query_domain", "domain": "github.com" }));
@@ -924,7 +949,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
 
     // C. Explicit get_credentials for GitHub returns password + live 6-digit Rust TOTP!
     let creds = call_chrome(json!({
-        "id": "5", "op": "get_credentials", "itemId": gh.id, "expectedDomain": "github.com"
+        "id": "5", "op": "get_credentials", "itemId": gh.id, "expectedDomain": "github.com", "fields":["password","totpCode"]
     }));
     assert_eq!(creds["ok"], true);
     assert_eq!(creds["data"]["password"], "GitHubDesktopSecret!99");
@@ -935,7 +960,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
     assert_eq!(list_srv["data"]["items"].as_array().unwrap().len(), 1);
     assert!(list_srv["data"]["items"][0]["devMeta"]["sshPrivateKey"].is_null());
 
-    let full_srv = call_chrome(json!({ "id": "7", "op": "get_credentials", "itemId": srv.id }));
+    let full_srv = call_chrome(json!({ "id": "7", "op": "get_credentials", "itemId": srv.id, "purpose":"detail" }));
     assert_eq!(full_srv["data"]["devMeta"]["sshPrivateKey"], ssh_pem);
 
     // E. Save a new password captured from Chrome -> IMMEDIATELY appears in Windows Desktop App!
@@ -956,8 +981,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
     // F. Disable desktop session sharing -> Chrome MUST fail-closed (no longer inherits unlocked session!)
     desktop.set_share_session_with_browser(false).unwrap();
     let after_disable = call_chrome(json!({ "id": "9", "op": "status" }));
-    assert_eq!(after_disable["ok"], true);
-    assert_eq!(after_disable["data"]["locked"], true);
+    assert_eq!(after_disable["error"], "approval_required");
 
     // G. Re-enable sharing & then lock Windows Desktop App -> Chrome IMMEDIATELY sees locked state!
     desktop.set_share_session_with_browser(true).unwrap();
@@ -969,6 +993,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
     let after_lock = call_chrome(json!({ "id": "11", "op": "query_domain", "domain": "github.com" }));
     assert_eq!(after_lock["ok"], false);
     assert_eq!(after_lock["error"], "vault_locked");
+    assert_eq!(call_chrome(auth)["data"]["state"], "locked");
 }
 
 #[test]

@@ -724,11 +724,12 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                 .map(|()| json!({ "unbound": true })),
         ),
         ("GET", "/api/chrome/installer") => api_result(crate::extension::options()),
-        ("GET", "/api/chrome/connections") => api_result(
-            state.vault.browser_connection_status().map(|(count, sas)| {
-                json!({ "activeConnections": count, "lastSasCode": sas })
-            }),
-        ),
+        ("GET", "/api/chrome/connections") => api_result(state.vault.browser_connection_status()),
+        ("POST", "/api/chrome/decide") => match parse_json::<BrowserDecision>(req) {
+            Ok(body) => api_result(state.vault.decide_browser(&body.request, body.allow)),
+            Err(r) => r,
+        },
+        ("POST", "/api/chrome/forget") => api_result(state.vault.forget_browsers()),
         ("POST", "/api/chrome/install") => match parse_json::<ChromeInstallReq>(req) {
             Ok(body) => api_result(state.vault.install_extension(body.browser)),
             Err(r) => r,
@@ -1095,4 +1096,10 @@ struct ChromeInstallReq {
 struct ChromeRegisterReq {
     extension_id: String,
     custom_binary: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct BrowserDecision {
+    request: String,
+    allow: bool,
 }

@@ -45,6 +45,8 @@ pub struct TunnelSession {
     host_to_ext_key: Zeroizing<[u8; 32]>,
     next_c2h_seq: u64,
     next_h2c_seq: u64,
+    binding: [u8; 32],
+    pairing_key: Zeroizing<[u8; 32]>,
     sas_code: String,
 }
 
@@ -101,9 +103,20 @@ impl TunnelSession {
                 host_to_ext_key: derived.host_to_ext,
                 next_c2h_seq: 1,
                 next_h2c_seq: 1,
+                binding: derived.binding,
+                pairing_key: derived.pairing_key,
                 sas_code: derived.sas_code,
             },
         })
+    }
+
+    pub fn binding(&self) -> &[u8; 32] {
+        &self.binding
+    }
+
+    /// Domain-separated pairing material, only retained with explicit consent.
+    pub fn pairing_key(&self) -> &[u8; 32] {
+        &self.pairing_key
     }
 
     pub fn sas_code(&self) -> &str {
@@ -166,8 +179,7 @@ impl TunnelSession {
     }
 }
 
-/// Client-side pending `KFNM1` ECDH P-256 handshake state (used by `keyfold-native-host`
-/// to establish an E2E encrypted pipe session with the running Keyfold Windows Desktop App).
+/// Client half of KFNM1 for conformance tests. Production clients use Web Crypto.
 pub struct PendingClientHandshake {
     secret: EphemeralSecret,
     client_epk_bytes: Vec<u8>,
@@ -229,6 +241,8 @@ impl PendingClientHandshake {
             host_to_ext_key: derived.host_to_ext,
             next_c2h_seq: 1,
             next_h2c_seq: 1,
+            binding: derived.binding,
+            pairing_key: derived.pairing_key,
             sas_code: derived.sas_code,
         })
     }
@@ -240,6 +254,8 @@ pub struct TunnelClient {
     host_to_ext_key: Zeroizing<[u8; 32]>,
     next_c2h_seq: u64,
     next_h2c_seq: u64,
+    binding: [u8; 32],
+    pairing_key: Zeroizing<[u8; 32]>,
     sas_code: String,
 }
 
@@ -254,6 +270,15 @@ impl std::fmt::Debug for TunnelClient {
 }
 
 impl TunnelClient {
+    pub fn binding(&self) -> &[u8; 32] {
+        &self.binding
+    }
+
+    /// Domain-separated pairing material, only retained with explicit consent.
+    pub fn pairing_key(&self) -> &[u8; 32] {
+        &self.pairing_key
+    }
+
     pub fn sas_code(&self) -> &str {
         &self.sas_code
     }
@@ -311,6 +336,8 @@ pub fn build_aad(dir: &[u8; 3], seq: u64) -> [u8; 18] {
 }
 
 pub struct DerivedSessionKeys {
+    binding: [u8; 32],
+    pairing_key: Zeroizing<[u8; 32]>,
     pub ext_to_host: Zeroizing<[u8; 32]>,
     pub host_to_ext: Zeroizing<[u8; 32]>,
     pub sas_code: String,
@@ -352,9 +379,14 @@ pub fn derive_session_material(
     hk.expand(INFO_SAS_CODE, &mut sas_raw)
         .map_err(|_| "hkdf_failed")?;
 
+    let mut pairing_key = Zeroizing::new([0u8; 32]);
+    hk.expand(b"keyfold/kfnm1/browser-pairing-v1", pairing_key.as_mut())
+        .map_err(|_| "hkdf_failed")?;
     let num = u32::from_be_bytes(sas_raw) % 1_000_000;
     let sas_code = format!("{:03} {:03}", num / 1000, num % 1000);
     Ok(DerivedSessionKeys {
+        binding: transcript_salt,
+        pairing_key,
         ext_to_host: c2h,
         host_to_ext: h2c,
         sas_code,

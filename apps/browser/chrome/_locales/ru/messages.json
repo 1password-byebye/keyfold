@@ -266,6 +266,129 @@
   "autofill_unlockWithBiometry": {
     "message": "Разблокировать по Face ID / Touch ID"
   },
+  "bridge_allow": {
+    "message": "Разрешить"
+  },
+  "bridge_allowTitle": {
+    "message": "Разрешить {browser} использовать ваши пароли?"
+  },
+  "bridge_auto": {
+    "message": "Подключение произойдёт автоматически."
+  },
+  "bridge_compare": {
+    "message": "Нажмите «Разрешить», только если вы начали подключение и оба кода совпадают."
+  },
+  "bridge_copied": {
+    "message": "Скопировано {copied}, пропущено дубликатов {skipped}, ошибок {failed}."
+  },
+  "bridge_copy": {
+    "message": "Копировать на компьютер"
+  },
+  "bridge_copying": {
+    "message": "Копирование…"
+  },
+  "bridge_denied": {
+    "message": "Доступ не предоставлен"
+  },
+  "bridge_deniedHint": {
+    "message": "Запрос отклонён или истёк. Можно повторить попытку."
+  },
+  "bridge_deny": {
+    "message": "Отклонить"
+  },
+  "bridge_disabled": {
+    "message": "Общий доступ отключён"
+  },
+  "bridge_disabledHint": {
+    "message": "В разделе расширений на компьютере включите общий доступ для браузера."
+  },
+  "bridge_expired": {
+    "message": "Время ожидания истекло. Подключитесь снова."
+  },
+  "bridge_folderHint": {
+    "message": "Выберите папку {folder} или вложенную папку NativeMessagingHosts. Keyfold запишет только свои настройки подключения."
+  },
+  "bridge_forget": {
+    "message": "Отозвать доступ всех браузеров"
+  },
+  "bridge_forgetConfirm": {
+    "message": "Всем браузерам снова потребуется ваше разрешение. Продолжить?"
+  },
+  "bridge_getDesktop": {
+    "message": "Получить Keyfold для компьютера"
+  },
+  "bridge_guide": {
+    "message": "Нажмите Keyfold на панели браузера. Сверьте коды и разрешите подключение на компьютере."
+  },
+  "bridge_local": {
+    "message": "Зашифрованное соединение только на этом компьютере."
+  },
+  "bridge_locked": {
+    "message": "Разблокируйте на компьютере"
+  },
+  "bridge_lockedHint": {
+    "message": "Разблокируйте приложение Keyfold для доступа к паролям."
+  },
+  "bridge_migrate": {
+    "message": "Импортировать прежние записи Keyfold из браузера"
+  },
+  "bridge_migrateHint": {
+    "message": "Копирование в «{name}» на компьютере. Дубликаты пропускаются, оригиналы остаются в браузере."
+  },
+  "bridge_missing": {
+    "message": "Подключите Keyfold на компьютере"
+  },
+  "bridge_missingHint": {
+    "message": "Сначала установите и откройте приложение Keyfold."
+  },
+  "bridge_notConnected": {
+    "message": "Ожидание подключения"
+  },
+  "bridge_offline": {
+    "message": "Откройте Keyfold на компьютере"
+  },
+  "bridge_offlineHint": {
+    "message": "Чтобы использовать сохранённые пароли, запустите приложение."
+  },
+  "bridge_oldPassword": {
+    "message": "Пароль старого хранилища браузера"
+  },
+  "bridge_openPopup": {
+    "message": "Для подключения нажмите Keyfold на панели браузера."
+  },
+  "bridge_pair": {
+    "message": "Подключение браузера"
+  },
+  "bridge_pairHint": {
+    "message": "Проверьте запрос на компьютере."
+  },
+  "bridge_pending": {
+    "message": "Подтвердите на компьютере"
+  },
+  "bridge_pendingHint": {
+    "message": "Откройте приложение Keyfold и проверьте запрос."
+  },
+  "bridge_request": {
+    "message": "Запросить доступ снова"
+  },
+  "bridge_revoked": {
+    "message": "Требуется новое разрешение"
+  },
+  "bridge_revokedHint": {
+    "message": "Прежнее разрешение недействительно. Подключитесь снова."
+  },
+  "bridge_selectFolder": {
+    "message": "Сохранить настройки"
+  },
+  "bridge_setup": {
+    "message": "В приложении откройте «Расширения браузера», выберите этот браузер и следуйте инструкциям."
+  },
+  "bridge_unverified": {
+    "message": "Не удалось проверить подключение"
+  },
+  "bridge_unverifiedHint": {
+    "message": "Обновите Keyfold и расширение и повторите попытку."
+  },
   "chrome_accountCount": {
     "message": "Аккаунты · {count}"
   },
@@ -306,7 +429,7 @@
     "message": "Данные для входа заполнены"
   },
   "chrome_content_lockedHint": {
-    "message": "Keyfold заблокирован · Нажмите значок расширения для входа"
+    "message": "Разблокируйте Keyfold на компьютере."
   },
   "chrome_content_noAccounts": {
     "message": "Нет сохранённых аккаунтов для этого сайта"
@@ -540,7 +663,7 @@
     "message": "Сначала разблокируйте Keyfold."
   },
   "extension_macLocal": {
-    "message": "По умолчанию расширение использует отдельное хранилище браузера. Для заполнения паролей из хранилища Mac выберите Safari."
+    "message": "После установки нажмите Keyfold на панели браузера и разрешите подключение на Mac. Затем достаточно разблокировать Keyfold на Mac."
   },
   "extension_macSystem": {
     "message": "Для доступа к паролям Mac в Safari включите системное автозаполнение и выберите Keyfold. Отдельное расширение не требуется."

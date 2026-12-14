@@ -266,6 +266,129 @@
   "autofill_unlockWithBiometry": {
     "message": "Unlock with Face ID / Touch ID"
   },
+  "bridge_allow": {
+    "message": "Allow"
+  },
+  "bridge_allowTitle": {
+    "message": "Allow {browser} to use your passwords?"
+  },
+  "bridge_auto": {
+    "message": "Keyfold will connect automatically when ready."
+  },
+  "bridge_compare": {
+    "message": "Choose Allow only if you started this connection and both codes match."
+  },
+  "bridge_copied": {
+    "message": "Copied {copied}, skipped {skipped} duplicates, failed {failed}."
+  },
+  "bridge_copy": {
+    "message": "Copy to desktop"
+  },
+  "bridge_copying": {
+    "message": "Copying…"
+  },
+  "bridge_denied": {
+    "message": "Connection not approved"
+  },
+  "bridge_deniedHint": {
+    "message": "The request was declined or expired. You can try again."
+  },
+  "bridge_deny": {
+    "message": "Deny"
+  },
+  "bridge_disabled": {
+    "message": "Sharing is off"
+  },
+  "bridge_disabledHint": {
+    "message": "In Browser Extensions on your computer, enable sharing with the extension."
+  },
+  "bridge_expired": {
+    "message": "Request expired. Connect again."
+  },
+  "bridge_folderHint": {
+    "message": "Choose {folder} or its NativeMessagingHosts folder. Keyfold only writes its own connection settings."
+  },
+  "bridge_forget": {
+    "message": "Revoke all browser access"
+  },
+  "bridge_forgetConfirm": {
+    "message": "All browsers will need your approval again. Continue?"
+  },
+  "bridge_getDesktop": {
+    "message": "Get Keyfold for desktop"
+  },
+  "bridge_guide": {
+    "message": "Select Keyfold in the toolbar. Compare the codes and allow the connection on your computer."
+  },
+  "bridge_local": {
+    "message": "Encrypted connection on this computer only."
+  },
+  "bridge_locked": {
+    "message": "Unlock on your computer"
+  },
+  "bridge_lockedHint": {
+    "message": "Unlock the Keyfold desktop app to use your passwords."
+  },
+  "bridge_migrate": {
+    "message": "Import older Keyfold records from this browser"
+  },
+  "bridge_migrateHint": {
+    "message": "Copy to “{name}” on this computer. Duplicates are skipped and originals stay in this browser."
+  },
+  "bridge_missing": {
+    "message": "Connect to Keyfold on this computer"
+  },
+  "bridge_missingHint": {
+    "message": "Install and open the Keyfold desktop app to get started."
+  },
+  "bridge_notConnected": {
+    "message": "Waiting for desktop"
+  },
+  "bridge_offline": {
+    "message": "Open Keyfold on your computer"
+  },
+  "bridge_offlineHint": {
+    "message": "Keep the desktop app running to use your saved passwords."
+  },
+  "bridge_oldPassword": {
+    "message": "Old browser vault password"
+  },
+  "bridge_openPopup": {
+    "message": "Select Keyfold in the browser toolbar to connect."
+  },
+  "bridge_pair": {
+    "message": "Connect browser"
+  },
+  "bridge_pairHint": {
+    "message": "Check your computer for a connection request."
+  },
+  "bridge_pending": {
+    "message": "Confirm on your computer"
+  },
+  "bridge_pendingHint": {
+    "message": "Open the Keyfold desktop app to review the request."
+  },
+  "bridge_request": {
+    "message": "Request access again"
+  },
+  "bridge_revoked": {
+    "message": "Approval needed again"
+  },
+  "bridge_revokedHint": {
+    "message": "The previous approval is no longer valid. Connect again."
+  },
+  "bridge_selectFolder": {
+    "message": "Save connection settings"
+  },
+  "bridge_setup": {
+    "message": "Open Browser Extensions in the desktop app, select this browser and follow the setup steps."
+  },
+  "bridge_unverified": {
+    "message": "Couldn’t verify the connection"
+  },
+  "bridge_unverifiedHint": {
+    "message": "Update both Keyfold and its extension, then try again."
+  },
   "chrome_accountCount": {
     "message": "Accounts · {count}"
   },
@@ -306,7 +429,7 @@
     "message": "Sign-in details filled"
   },
   "chrome_content_lockedHint": {
-    "message": "Keyfold is locked · Click the toolbar icon to unlock"
+    "message": "Keyfold is locked. Unlock it on your computer."
   },
   "chrome_content_noAccounts": {
     "message": "No saved login accounts for this site"
@@ -540,7 +663,7 @@
     "message": "Unlock Keyfold first."
   },
   "extension_macLocal": {
-    "message": "This extension uses a separate browser vault by default. Choose Safari to fill passwords from your Mac vault."
+    "message": "After installation, select Keyfold in the browser toolbar and approve the connection on your Mac. Then just unlock on your Mac."
   },
   "extension_macSystem": {
     "message": "Use your Mac vault in Safari. Enable system AutoFill and select Keyfold. No separate extension is required."

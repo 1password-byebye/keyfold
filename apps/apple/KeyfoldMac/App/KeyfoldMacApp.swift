@@ -2,7 +2,20 @@ import KeyfoldCore
 import KeyfoldUI
 import SwiftUI
 
+// Chromium starts this executable with the extension origin as argv[1].
+// Enter relay mode before creating the SwiftUI app or opening any vault.
 @main
+enum KeyfoldLauncher {
+    @MainActor static func main() {
+        if let origin = CommandLine.arguments.dropFirst().first, origin.hasPrefix("chrome-extension://") {
+            guard MacExtensionRegistration.accepts(origin) else { return }
+            MacBrowserBridge.runNativeHost()
+            return
+        }
+        KeyfoldMacApp.main()
+    }
+}
+
 struct KeyfoldMacApp: App {
     @StateObject private var vault = VaultController()
 

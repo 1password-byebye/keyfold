@@ -235,7 +235,41 @@ try {
     env, channel: 'chromium', headless: true, locale: 'zh-CN', viewport: { width: 940, height: 740 },
     args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext]
   });
+  const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  let popup = await ctx.newPage();
+  popup.setDefaultTimeout(9500);
+  popup.on('pageerror', (e) => console.error('Popup error:', e.message));
+  const popupUrl = new URL('popup/popup.html', worker.url()).href.replace('/src/popup/', '/popup/');
+  await popup.goto(popupUrl);
+  await popup.locator('#pairCode').waitFor({ state: 'visible' });
+  await app.waitForSelector('#denyBrowser');
+  assert((await app.locator('#modalBody').innerText()).includes(await popup.locator('#pairCode').innerText()));
+  if (out) await popup.screenshot({ path: path.join(out, 'pair.png'), clip:{x:0,y:0,width:392,height:496} });
+  await app.click('#denyBrowser');
+  await popup.waitForSelector('#btnConnect:visible');
+  assert.equal(await popup.locator('#unlockedView').isVisible(), false);
+  await popup.click('#btnConnect');
+  await app.waitForSelector('#allowBrowser');
+  await popup.close(); // Switching to the real desktop closes an action popup.
+  await app.click('#allowBrowser');
   await app.waitForSelector('#extensionConnection.ok');
+  popup = await ctx.newPage();
+  popup.setDefaultTimeout(9500);
+  await popup.goto(popupUrl);
+  await popup.waitForSelector('#unlockedView:visible');
+  await app.evaluate(() => api('/api/chrome/forget', {}));
+  await popup.waitForSelector('#lockedView:visible');
+  assert.match(await popup.innerText('#lockedTitle'), /重新授权|Approval needed/);
+  await popup.click('#btnConnect');
+  await app.click('#allowBrowser');
+  await popup.waitForSelector('#unlockedView:visible');
+  await popup.click('[data-tab=Security]');
+  await popup.click('#btnReconnectNative');
+  await sleep(1400);
+  assert.equal(await popup.locator('#unlockedView').isVisible(), true);
+  assert.equal(await app.locator('#allowBrowser').isVisible(), false);
+  await popup.close();
+  console.log('PASS no access before approval, rejection, approval, automatic reconnect');
   console.log('Connected to the bundled desktop host. Test server', site);
   const page = ctx.pages()[0];
   page.setDefaultTimeout(6000);
@@ -319,9 +353,25 @@ try {
     assert(await page.locator('input').evaluateAll((els) => els.every((el) => !el.value)));
   }
   await checkUnavailable(site.replace('127.0.0.1', 'localhost'), /暂无已保存登录账号|No saved login accounts/);
+  await start([['username', 'password']]);
+  await page.locator('#login input').first().click();
+  const showsAccounts = async () => (await cdp.send('Accessibility.getFullAXTree')).nodes
+    .some((node) => node.name?.value?.includes('@keyfold.test'));
+  await until(showsAccounts, 'Expected an open account picker');
   await app.evaluate(() => api('/api/identities/lock', {}));
+  await until(async () => !await showsAccounts(), 'Lock did not clear the open picker');
   await checkUnavailable(site, /已锁定|is locked/);
-  console.log('PASS different hostname and locked vault do not offer an account');
+  console.log('PASS different hostname, open picker on lock, and locked vault do not offer an account');
+  const locked = await ctx.newPage();
+  await locked.goto(popupUrl);
+  await locked.waitForSelector('#lockedView:visible');
+  assert.equal(await locked.locator('input:visible').count(), 0);
+  if (out) await locked.screenshot({ path: path.join(out, 'locked.png'), clip: { x: 0, y: 0, width: 392, height: 496 } });
+  desktop.kill();
+  await until(async () => /打开电脑上的|Open Keyfold/.test(await locked.innerText('#lockedTitle')),
+    'Closing desktop did not switch to the offline screen');
+  assert.equal(await locked.locator('input:visible').count(), 0);
+  if (out) await locked.screenshot({ path: path.join(out, 'offline.png'), clip: { x: 0, y: 0, width: 392, height: 496 } });
 } finally {
   await ctx?.close();
   await admin?.close();

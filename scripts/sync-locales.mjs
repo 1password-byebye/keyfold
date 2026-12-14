@@ -178,7 +178,7 @@ outputs.set(
 );
 
 // The local file:// guide cannot fetch the extension's JSON catalogs.
-const guideKeys = ['win.chromeTitle', 'extension.newTab', 'extension.developer', 'extension.drag',
+const guideKeys = ['bridge.guide', 'win.chromeTitle', 'extension.newTab', 'extension.developer', 'extension.drag',
   'extension.fallback', 'extension.fallbackMac', 'extension.copyPage', 'extension.copyPath', 'app.copied'];
 const guideStrings = Object.fromEntries(LOCALES.map(({ id }) => [
   id, Object.fromEntries(guideKeys.map((key) => [key, catalogs[id][key]]))

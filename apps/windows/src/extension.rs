@@ -156,6 +156,7 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "popup/popup.js",
     "src/background.js",
     "src/content.js",
+    "src/shared/desktop_link.js",
     "src/shared/i18n.js",
     "src/shared/kfnm1.js",
     "src/shared/local_vault.js",

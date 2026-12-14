@@ -1,0 +1,94 @@
+#if os(macOS)
+import CryptoKit
+import Foundation
+import Testing
+@testable import KeyfoldCore
+
+private final class TestGrants: BrowserGrantStore {
+    var entries: [String: SymmetricKey] = [:]
+    func read(_ client: String) -> SymmetricKey? { entries[client] }
+    func add(_ key: SymmetricKey, for client: String) { entries[client] = key }
+    func forget() { entries.removeAll() }
+}
+
+@MainActor
+@Test func macBrowserRestrictsFillAndPreservesFields() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let vault = VaultController(keychain: InMemoryKeychainStore(),
+                                storage: try EncryptedVaultStorage(rootDirectory: base))
+    let profile = try await vault.createIdentity(displayName: "Fixture", glyph: .user,
+        masterPassword: "temporary-browser-test", requireBiometry: false).profile
+    let otp = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    let item = try vault.saveLoginItem(title: "Test", domain: "example.test", username: "alice",
+        password: "old", notes: "private", sections: [FieldSection(fields: [ExtraField(type: .otp, label: "OTP", value: otp)])])
+    let id = item.id.uuidString
+    var get: BrowserJSON = ["op": "get_credentials", "expectedDomain": "example.test",
+                            "itemId": id, "fields": ["username"]]
+    let fields = try vault.browserRequest(get)
+    #expect(fields as? [String: String] == ["username": "alice"])
+    get["fields"] = ["totpCode"]
+    let code = try vault.browserRequest(get)
+    #expect(code.count == 1 && code.string("totpCode").count == 6)
+    get["expectedDomain"] = "other.test"
+    #expect(throws: BrowserError.domain_mismatch_blocked) { try vault.browserRequest(get) }
+    var update: BrowserJSON = ["op": "save_item", "itemKind": "login", "domain": "example.test",
+        "username": "alice", "password": "changed", "title": "Test", "existingId": id, "capture": true]
+    _ = try vault.browserRequest(update)
+    let saved = try #require(vault.items.first)
+    #expect(saved.password == "changed" && saved.notes == "private" && saved.primaryOTPField?.value == otp)
+    update["existingId"] = nil
+    update["migrationTarget"] = UUID().uuidString
+    #expect(throws: BrowserError.identity_changed) { try vault.browserRequest(update) }
+    update["migrationTarget"] = profile.id.uuidString
+    #expect(throws: BrowserError.duplicate) { try vault.browserRequest(update) }
+    #expect(throws: BrowserError.unknown_op) { try vault.browserRequest(["op": "unlock"]) }
+    vault.lockCurrentSession()
+    #expect(throws: BrowserError.vault_locked) { try vault.browserRequest(get) }
+}
+
+// Optional cross-process test. Only run with the unsigned test build and an
+// isolated HOME. The production keychain and browser profiles are never used.
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KEYFOLD_TEST_MAC_APP"] != nil))
+func macBrowserChromiumRoundTrip() async throws {
+    let home = URL(fileURLWithPath: "/tmp/kfb-" + UUID().uuidString.prefix(8))
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let vault = VaultController(keychain: InMemoryKeychainStore(), storage:
+        try EncryptedVaultStorage(rootDirectory: home.appendingPathComponent("vault")))
+    _ = try await vault.createIdentity(displayName: "Test", glyph: .user,
+        masterPassword: "temporary-browser-test", requireBiometry: false)
+    _ = try vault.saveLoginItem(title: "Mac fixture", domain: "127.0.0.1", username: "alice@keyfold.test",
+        password: "local-test-only")
+    let grants = TestGrants()
+    let bridge = MacBrowserBridge(grants: grants)
+    try bridge.start(vault, at: home.appendingPathComponent("Library/Caches/kf-browser.sock").path)
+    let test = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../browser/chrome/tests/e2e_macos_test.mjs").standardizedFileURL
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["node", test.path, home.path]
+    try process.run()
+    defer { if process.isRunning { process.terminate() } }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(45))
+    let approval = home.appendingPathComponent("approval")
+    var revoked = false
+    while process.isRunning && ContinuousClock.now < deadline {
+        if let prompt = bridge.pending, let code = try? String(contentsOf: approval, encoding: .utf8) {
+            try #require(prompt.code == code)
+            try bridge.decide(prompt, allow: true)
+            try FileManager.default.removeItem(at: approval)
+        }
+        if !revoked && FileManager.default.fileExists(atPath: home.appendingPathComponent("forget").path) {
+            try bridge.forget()
+            revoked = true
+        }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(!process.isRunning)
+    #expect(process.terminationStatus == 0)
+    #expect(revoked && grants.entries.isEmpty)
+    #expect(vault.items.contains { $0.username == "migrated" && $0.primaryOTPField != nil })
+}
+#endif

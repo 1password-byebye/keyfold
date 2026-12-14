@@ -302,6 +302,31 @@
   let activeInput = null;
   let popoverOpen = false;
   let pickerRequest = 0;
+  let sessionTimer;
+  function closeSaveBanner() {
+    saveBannerEl.classList.add('hidden');
+    saveBannerEl.replaceChildren();
+  }
+
+  // Only watch while a password suggestion or an unsaved login is visible.
+  function watchSession(viewToken) {
+    clearTimeout(sessionTimer);
+    if (!viewToken) return;
+    sessionTimer = setTimeout(async () => {
+      if (!popoverOpen && saveBannerEl.classList.contains('hidden')) return;
+      const reply = await sendBg({ type: 'CONTENT_SESSION', viewToken });
+      if (reply.data?.active) watchSession(viewToken);
+      else {
+        closePopover();
+        closeSaveBanner();
+      }
+    }, 1000);
+  }
+  window.addEventListener('pagehide', () => {
+    clearTimeout(sessionTimer);
+    closePopover();
+    closeSaveBanner();
+  });
 
   function positionBadgeForInput(input) {
     if (!input || !isVisibleInput(input)) {
@@ -405,11 +430,14 @@
       <span class="kf-pop-domain">${escHtml(data.domain || '')}</span>${closeButton}
     </div>`;
     if (!resp.ok || data.blocked || data.locked) {
-      const message = data.locked ? tr('chrome_content_lockedHint', 'Keyfold 已锁定') : data.message || resp.error;
+      const message = data.locked ? (data.state === 'locked'
+        ? tr('chrome_content_lockedHint', '请在电脑上解锁 Keyfold')
+        : tr('bridge_openPopup', '请点击工具栏中的 Keyfold 连接电脑')) : data.message || resp.error;
       popoverEl.innerHTML = `${head}<div class="kf-empty ${data.locked ? '' : 'danger'}">${escHtml(message)}</div>`;
       return;
     }
 
+    watchSession(data.viewToken);
     const continuing = data.previousId && (otpOnly || !findPairedUsernameInput(input));
     const suggested = continuing ? accounts.find((acc) => acc.id === data.previousId) : accounts[0];
     const fillLabel = escHtml(otpOnly ? tr('autofill_fillOtp', '填充验证码') : tr('chrome_fillNow', '填写'));
@@ -582,9 +610,10 @@
 
   // --- 1Password-style Smart Save / Update Password Capture ---
 
-  let lastCapturedSig = '';
+  let lastCaptureTime = -Infinity;
 
-  function showSaveBanner({ action, existingId, title, domain, username, password }) {
+  function showSaveBanner({ action, existingId, title, domain, username, password, viewToken }) {
+    watchSession(viewToken);
     ensureHostMounted();
     const isUpdate = action === 'update';
     const defaultTitle = title || (document.title ? document.title.split(/[-|·]/)[0].trim().slice(0, 40) : domain);
@@ -616,7 +645,7 @@
 
     saveBannerEl.querySelector('#kf-cap-dismiss')?.addEventListener('click', (ev) => {
       if (!ev.isTrusted) return;
-      saveBannerEl.classList.add('hidden');
+      closeSaveBanner();
     });
 
     saveBannerEl.querySelector('#kf-cap-save')?.addEventListener('click', async (ev) => {
@@ -624,14 +653,14 @@
       const newTitle = saveBannerEl.querySelector('#kf-cap-title')?.value?.trim() || domain;
       const newUser = saveBannerEl.querySelector('#kf-cap-user')?.value?.trim() || username;
       const res = await sendBg({
-        type: 'CONTENT_SAVE_CAPTURED',
+        type: 'CONTENT_SAVE_CAPTURED', viewToken,
         userGesture: true,
         existingId: existingId || null,
         title: newTitle,
         username: newUser,
         password
       });
-      saveBannerEl.classList.add('hidden');
+      closeSaveBanner();
       if (res.ok) {
         showToast(isUpdate ? `✓ 已加密更新 ${newTitle} 密码` : `✓ 已加密保存 ${newTitle} 至 Keyfold`);
       } else {
@@ -644,9 +673,9 @@
     const cleanUser = String(username || '').trim();
     const cleanPwd = String(password || '');
     if (!cleanPwd || cleanPwd.length < 2) return;
-    const sig = `${cleanUser}\u0000${cleanPwd}`;
-    if (sig === lastCapturedSig) return;
-    lastCapturedSig = sig;
+    // Deduplicate click and submit without retaining the submitted password.
+    if (performance.now() - lastCaptureTime < 350) return;
+    lastCaptureTime = performance.now();
 
     const resp = await sendBg({
       type: 'CONTENT_FORM_SUBMIT',
@@ -656,7 +685,7 @@
     if (!resp.ok || !resp.data) return;
     if (resp.data.action === 'new' || resp.data.action === 'update') {
       showSaveBanner({
-        action: resp.data.action,
+        action: resp.data.action, viewToken: resp.data.viewToken,
         existingId: resp.data.existingId,
         title: resp.data.title,
         domain: resp.data.domain,

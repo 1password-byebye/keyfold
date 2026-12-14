@@ -40,6 +40,9 @@ export class Kfnm1TunnelClient {
     this._h2cKey = null;
     this._nextC2hSeq = 1n;
     this._nextH2cSeq = 1n;
+    this.pairingKey?.fill(0);
+    this.pairingKey = null;
+    this.binding = null;
     this.sasCode = null;
     this.connected = false;
     this._pendingResolve = null;
@@ -61,6 +64,9 @@ export class Kfnm1TunnelClient {
     this.connected = false;
     this._c2hKey = null;
     this._h2cKey = null;
+    this.pairingKey?.fill(0);
+    this.pairingKey = null;
+    this.binding = null;
     this.sasCode = null;
     const reject = this._pendingReject;
     this._pendingResolve = null;
@@ -160,6 +166,11 @@ export class Kfnm1TunnelClient {
       ['decrypt']
     );
 
+    this.binding = transcriptSalt;
+    this.pairingKey = new Uint8Array(await crypto.subtle.deriveBits(
+      { name: 'HKDF', hash: 'SHA-256', salt: transcriptSalt, info: encoder.encode('keyfold/kfnm1/browser-pairing-v1') },
+      hkdfBaseKey, 256
+    ));
     const sasRaw = new Uint8Array(
       await crypto.subtle.deriveBits(
         { name: 'HKDF', hash: 'SHA-256', salt: transcriptSalt, info: INFO_SAS_CODE },
@@ -199,7 +210,7 @@ export class Kfnm1TunnelClient {
 
     const seq = this._nextC2hSeq;
     const reqId = `r_${seq.toString()}`;
-    const plaintext = encoder.encode(JSON.stringify({ id: reqId, op, ...params }));
+    const plaintext = encoder.encode(JSON.stringify({ ...params, id: reqId, op }));
     const iv = randomBytes(12);
     const aad = buildKfnm1Aad('C2H', seq);
 
@@ -252,6 +263,7 @@ export class Kfnm1TunnelClient {
 
     const decoded = JSON.parse(decoder.decode(opened));
     opened.fill(0);
+    if (decoded.id !== reqId) throw new Error('unexpected_reply');
     if (!decoded.ok) {
       throw new Error(decoded.error || 'rpc_failed');
     }

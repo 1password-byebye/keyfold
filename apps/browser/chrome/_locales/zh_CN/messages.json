@@ -266,6 +266,129 @@
   "autofill_unlockWithBiometry": {
     "message": "使用 Face ID / Touch ID 快速解锁"
   },
+  "bridge_allow": {
+    "message": "允许"
+  },
+  "bridge_allowTitle": {
+    "message": "允许 {browser} 使用你的密码吗？"
+  },
+  "bridge_auto": {
+    "message": "完成后会自动连接。"
+  },
+  "bridge_compare": {
+    "message": "请核对两边的数字。只有在你发起连接且数字相同时，才点「允许」。"
+  },
+  "bridge_copied": {
+    "message": "已复制 {copied} 条，重复 {skipped} 条，失败 {failed} 条。"
+  },
+  "bridge_copy": {
+    "message": "复制到桌面端"
+  },
+  "bridge_copying": {
+    "message": "正在复制…"
+  },
+  "bridge_denied": {
+    "message": "连接未获允许"
+  },
+  "bridge_deniedHint": {
+    "message": "请求已被拒绝或已过期，可重新申请。"
+  },
+  "bridge_deny": {
+    "message": "拒绝"
+  },
+  "bridge_disabled": {
+    "message": "桌面端已关闭共享"
+  },
+  "bridge_disabledHint": {
+    "message": "前往桌面端的「浏览器扩展」，开启「与扩展共享解锁状态」。"
+  },
+  "bridge_expired": {
+    "message": "连接请求已失效，请重新连接。"
+  },
+  "bridge_folderHint": {
+    "message": "请选择 {folder} 文件夹或其中的 NativeMessagingHosts 文件夹。Keyfold 只会写入自己的连接设置。"
+  },
+  "bridge_forget": {
+    "message": "取消所有浏览器授权"
+  },
+  "bridge_forgetConfirm": {
+    "message": "所有浏览器都要重新获得你的允许才能使用密码。继续吗？"
+  },
+  "bridge_getDesktop": {
+    "message": "获取 Keyfold 桌面版"
+  },
+  "bridge_guide": {
+    "message": "点击工具栏中的 Keyfold，在电脑上核对数字并允许连接。"
+  },
+  "bridge_local": {
+    "message": "仅在这台电脑上连接，通信全程加密。"
+  },
+  "bridge_locked": {
+    "message": "请在电脑上解锁"
+  },
+  "bridge_lockedHint": {
+    "message": "在桌面端解锁 Keyfold，就能使用已有的密码。"
+  },
+  "bridge_migrate": {
+    "message": "导入这个浏览器以前保存的记录"
+  },
+  "bridge_migrateHint": {
+    "message": "复制到电脑上的「{name}」。跳过重复记录，保留浏览器中的原件。"
+  },
+  "bridge_missing": {
+    "message": "连接到电脑上的 Keyfold"
+  },
+  "bridge_missingHint": {
+    "message": "还没找到桌面端。请先安装并打开 Keyfold。"
+  },
+  "bridge_notConnected": {
+    "message": "等待连接"
+  },
+  "bridge_offline": {
+    "message": "打开电脑上的 Keyfold"
+  },
+  "bridge_offlineHint": {
+    "message": "打开桌面端即可继续使用已保存的密码。"
+  },
+  "bridge_oldPassword": {
+    "message": "原浏览器保险库的主密码"
+  },
+  "bridge_openPopup": {
+    "message": "请点击工具栏中的 Keyfold 连接电脑"
+  },
+  "bridge_pair": {
+    "message": "连接浏览器"
+  },
+  "bridge_pairHint": {
+    "message": "请在电脑上确认连接请求。"
+  },
+  "bridge_pending": {
+    "message": "请在电脑上确认"
+  },
+  "bridge_pendingHint": {
+    "message": "打开 Keyfold 桌面端，查看连接请求。"
+  },
+  "bridge_request": {
+    "message": "再次请求连接"
+  },
+  "bridge_revoked": {
+    "message": "需要重新授权"
+  },
+  "bridge_revokedHint": {
+    "message": "之前的授权已失效，请重新连接。"
+  },
+  "bridge_selectFolder": {
+    "message": "允许写入连接设置"
+  },
+  "bridge_setup": {
+    "message": "在桌面端打开「浏览器扩展」，选择这个浏览器，按提示完成安装。"
+  },
+  "bridge_unverified": {
+    "message": "无法确认连接"
+  },
+  "bridge_unverifiedHint": {
+    "message": "请更新桌面端和扩展后重试。"
+  },
   "chrome_accountCount": {
     "message": "{count} 个账号"
   },
@@ -306,7 +429,7 @@
     "message": "已填写当前登录信息"
   },
   "chrome_content_lockedHint": {
-    "message": "Keyfold 已锁定 · 请点击浏览器工具栏图标解锁"
+    "message": "Keyfold 已锁定，请在电脑上解锁"
   },
   "chrome_content_noAccounts": {
     "message": "当前站点暂无已保存登录账号"
@@ -540,7 +663,7 @@
     "message": "请先解锁 Keyfold。"
   },
   "extension_macLocal": {
-    "message": "此扩展默认使用浏览器独立保险库，不会自动读取 Mac 保险库。要使用 Mac 中的密码，请选择 Safari。"
+    "message": "安装后，点击浏览器工具栏中的 Keyfold，在 Mac 上确认连接。之后只需在 Mac 上解锁一次。"
   },
   "extension_macSystem": {
     "message": "Safari 可直接使用 Mac 保险库中的密码。开启系统自动填充后，选择 Keyfold 即可，无需另装插件。"
