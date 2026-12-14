@@ -1,0 +1,474 @@
+package app.keyfold.android
+
+import app.keyfold.android.core.CiphertextTransport
+import app.keyfold.android.core.EncryptedVaultStorage
+import app.keyfold.android.core.ExtraField
+import app.keyfold.android.core.ExtraFieldType
+import app.keyfold.android.core.FieldSection
+import app.keyfold.android.core.HonestSyncState
+import app.keyfold.android.core.IdentityGlyph
+import app.keyfold.android.core.InMemorySecretStore
+import app.keyfold.android.core.KF_ERR_AUTH_FAILED
+import app.keyfold.android.core.KF_ERR_INVALID_SECRET_KEY
+import app.keyfold.android.core.KF_ERR_SCOPE_MISMATCH
+import app.keyfold.android.core.KeyfoldCryptoException
+import app.keyfold.android.core.ObjectPage
+import app.keyfold.android.core.RustCryptoCore
+import app.keyfold.android.core.SealedObject
+import app.keyfold.android.core.SyncChannelKind
+import app.keyfold.android.core.SynologyHubClient
+import app.keyfold.android.core.SynologyNetworkSafety
+import app.keyfold.android.core.TransportException
+import app.keyfold.android.core.VaultActionException
+import app.keyfold.android.core.VaultController
+import app.keyfold.android.core.toHexLower
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.Base64
+
+class KeyfoldAndroidCoreTest {
+
+    private fun newTempDir(prefix: String): File =
+        Files.createTempDirectory(prefix).toFile().apply { deleteOnExit() }
+
+    @Test
+    fun testRustCryptoCorePrimitivesAndRFC6238Totp() {
+        val sk = RustCryptoCore.generateSecretKey()
+        assertEquals(32, sk.size)
+
+        val formatted = RustCryptoCore.formatSecretKey(sk)
+        assertTrue(formatted.startsWith("KF1-"))
+        val groups = formatted.split("-").drop(1)
+        assertEquals(14, groups.size)
+        assertArrayEquals(sk, RustCryptoCore.parseSecretKey(formatted))
+
+        // Corrupted checksum must be rejected by Rust core
+        val tampered = formatted.dropLast(1) + if (formatted.endsWith("A")) "B" else "A"
+        try {
+            RustCryptoCore.parseSecretKey(tampered)
+            fail("Expected corrupted Emergency Kit checksum to fail")
+        } catch (e: KeyfoldCryptoException) {
+            assertEquals(KF_ERR_INVALID_SECRET_KEY, e.code)
+        }
+
+        // KFW1 Argon2id + AES-256-GCM wrap / unwrap
+        val rk = RustCryptoCore.generateRootKey()
+        val vid = RustCryptoCore.generateVaultID()
+        val wrapped = RustCryptoCore.wrapRootKey(
+            rootKey = rk,
+            masterPassword = "correct-horse-battery-staple",
+            secretKey = sk,
+            vaultId = vid,
+            generation = 1
+        )
+        assertEquals(115, wrapped.size)
+        assertEquals("KFW1", String(wrapped.copyOfRange(0, 4), Charsets.US_ASCII))
+
+        val unwrapped = RustCryptoCore.unwrapRootKey(wrapped, "correct-horse-battery-staple", sk, vid)
+        assertArrayEquals(rk, unwrapped.rootKey)
+        assertEquals(1, unwrapped.generation)
+
+        try {
+            RustCryptoCore.unwrapRootKey(wrapped, "wrong-password", sk, vid)
+            fail("Expected wrong password to fail authentication")
+        } catch (e: KeyfoldCryptoException) {
+            assertEquals(KF_ERR_AUTH_FAILED, e.code)
+        }
+
+        val otherVid = RustCryptoCore.generateVaultID()
+        try {
+            RustCryptoCore.unwrapRootKey(wrapped, "correct-horse-battery-staple", sk, otherVid)
+            fail("Expected mismatched VaultId to fail scope check")
+        } catch (e: KeyfoldCryptoException) {
+            assertEquals(KF_ERR_SCOPE_MISMATCH, e.code)
+        }
+
+        // RFC 6238 SHA-1 test vector ("12345678901234567890" Base32 = GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ, t=59 -> 287082)
+        val totp = RustCryptoCore.computeTotp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", timestampSeconds = 59L)
+        assertEquals("287082", totp.digits)
+
+        val pw = RustCryptoCore.generatePassword(24, true)
+        assertEquals(24, pw.length)
+        val phrase = RustCryptoCore.generatePassphrase(4)
+        // Format: word1-word2-word3-word4-1234! (4 words + 1 unbiased digit+symbol suffix)
+        assertEquals(5, phrase.split("-").size)
+    }
+
+    @Test
+    fun testWireFramingXWingHpkeAndMlDsa65() {
+        // Canonical KFS1 wire framing from shared Rust core/sync::wire
+        val header = """{"op":"LIST","spaceID":"sp_deadbeef"}""".toByteArray(Charsets.UTF_8)
+        val payload = "opaque-ciphertext-bytes".toByteArray(Charsets.UTF_8)
+        val framed = RustCryptoCore.encodeWireFrame(header, payload)
+        assertEquals("KFS1", String(framed.copyOfRange(4, 8), Charsets.US_ASCII))
+
+        // Strip 4-byte length prefix and decode body via Rust core
+        val body = framed.copyOfRange(4, framed.size)
+        val decoded = RustCryptoCore.decodeWireFrame(body)
+        assertArrayEquals(header, decoded.headerJson)
+        assertArrayEquals(payload, decoded.payload)
+
+        // Corrupted KFS1 magic must fail closed
+        val badBody = body.copyOf().apply { this[0] = 'X'.code.toByte() }
+        try {
+            RustCryptoCore.decodeWireFrame(badBody)
+            fail("Expected invalid KFS1 magic to throw")
+        } catch (_: KeyfoldCryptoException) {
+        }
+
+        // X-Wing HPKE (ML-KEM-768 + X25519)
+        val xwing = RustCryptoCore.generateXWingKeyPair()
+        assertEquals(32, xwing.seed.size)
+        assertEquals(1216, xwing.publicKey.size)
+        val nonce = RustCryptoCore.generateVaultID()
+        val aad = RustCryptoCore.buildPairingAad(nonce)
+        val info = "keyfold/v0/pair-lan".toByteArray(Charsets.UTF_8)
+        val secretMsg = "secret-key-transfer".toByteArray(Charsets.UTF_8)
+
+        val sealed = RustCryptoCore.sealXWingHPKE(xwing.publicKey, info, aad, secretMsg)
+        assertEquals(1120, sealed.encapsulatedKey.size)
+        val opened = RustCryptoCore.openXWingHPKE(xwing.seed, sealed.encapsulatedKey, info, aad, sealed.ciphertext)
+        assertArrayEquals(secretMsg, opened)
+
+        // Tampered AAD must fail
+        val badAad = aad.copyOf().apply { this[0] = (this[0].toInt() xor 0xFF).toByte() }
+        try {
+            RustCryptoCore.openXWingHPKE(xwing.seed, sealed.encapsulatedKey, info, badAad, sealed.ciphertext)
+            fail("Expected tampered AAD to fail X-Wing HPKE open")
+        } catch (e: KeyfoldCryptoException) {
+            assertEquals(KF_ERR_AUTH_FAILED, e.code)
+        }
+
+        // FIPS 204 ML-DSA-65 dual-signature component
+        val dsa = RustCryptoCore.generateMlDsa65KeyPair()
+        assertEquals(32, dsa.seed.size)
+        assertEquals(1952, dsa.publicKey.size)
+        val ctx = "keyfold/v0/checkpoint".toByteArray(Charsets.UTF_8)
+        val msg = "checkpoint-digest".toByteArray(Charsets.UTF_8)
+        val sig = RustCryptoCore.signMlDsa65(dsa.seed, ctx, msg)
+        assertEquals(3309, sig.size)
+        assertTrue(RustCryptoCore.verifyMlDsa65(dsa.publicKey, ctx, msg, sig))
+        assertFalse(RustCryptoCore.verifyMlDsa65(dsa.publicKey, ctx, "tampered".toByteArray(), sig))
+    }
+
+    @Test
+    fun testMultiIdentityIsolationZeroPlaintextDiskAndPasswordRotation() = runBlocking {
+        val dir = newTempDir("kf_android_isolation")
+        val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")
+
+        val p1 = controller.createIdentity("个人", IdentityGlyph.USER, "personal-master-pw-1").profile
+        val secretTitle = "GitHub Enterprise Vault"
+        val secretUser = "alice.secret@example.org"
+        val secretPass = "UltraSecretPass!9988"
+        val secretOtp = "JBSWY3DPEHPK3PXP"
+        val secretAnswer = "GoldenRetriever2026"
+
+        controller.saveLoginItem(
+            title = secretTitle,
+            domain = "github.com",
+            username = secretUser,
+            password = secretPass,
+            notes = "ConfidentialRecoveryNote7744",
+            sections = listOf(
+                FieldSection(
+                    name = "安全校验",
+                    fields = listOf(
+                        ExtraField(type = ExtraFieldType.OTP, label = "2FA", value = secretOtp),
+                        ExtraField(type = ExtraFieldType.QUESTION, label = "宠物名字", value = secretAnswer)
+                    )
+                )
+            )
+        )
+
+        // Create second isolated identity (locks first automatically)
+        val p2 = controller.createIdentity("工作", IdentityGlyph.WORK, "work-master-pw-2").profile
+        assertEquals(0, controller.uiState.value.items.size)
+        controller.saveLoginItem(
+            title = "Corp SSO",
+            domain = "sso.corp.internal",
+            username = "bob@corp.internal",
+            password = "WorkOnlyPassword#42"
+        )
+
+        // Switch back to Personal -> must lock immediately & wipe Work items
+        controller.switchIdentity(p1.id)
+        assertFalse(controller.uiState.value.isUnlocked)
+        assertTrue(controller.uiState.value.items.isEmpty())
+
+        // Wrong password fails; correct password restores Personal items cleanly
+        assertFalse(controller.unlockSelectedIdentity("work-master-pw-2"))
+        assertTrue(controller.unlockSelectedIdentity("personal-master-pw-1"))
+        assertEquals(1, controller.uiState.value.items.size)
+        assertEquals(secretPass, controller.uiState.value.items.first().password)
+
+        // Rotate Master Password
+        controller.changeMasterPassword("personal-master-pw-1", "rotated-new-master-pw-9")
+        controller.lockCurrentSession()
+        assertFalse(controller.unlockSelectedIdentity("personal-master-pw-1"))
+        assertTrue(controller.unlockSelectedIdentity("rotated-new-master-pw-9"))
+        assertEquals(secretPass, controller.uiState.value.items.first().password)
+
+        // Scan EVERY SINGLE FILE on disk: ZERO plaintext secrets allowed!
+        val forbidden = listOf(
+            secretTitle, secretUser, secretPass, secretOtp, secretAnswer,
+            "ConfidentialRecoveryNote7744", "WorkOnlyPassword#42", "bob@corp.internal", "github.com"
+        )
+        dir.walkTopDown().filter { it.isFile }.forEach { file ->
+            val rawText = String(file.readBytes(), Charsets.ISO_8859_1)
+            for (needle in forbidden) {
+                assertFalse("Plaintext '$needle' leaked in ${file.name}!", rawText.contains(needle))
+            }
+        }
+        assertNotNull(p2)
+    }
+
+    @Test
+    fun testMultiAccountExactDomainAndAll8CustomFieldTypes() = runBlocking {
+        val dir = newTempDir("kf_android_multi_account")
+        val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")
+        controller.createIdentity("个人", IdentityGlyph.USER, "multi-pw-123")
+
+        val allEightFields = listOf(
+            ExtraField(type = ExtraFieldType.QUESTION, label = "出生地", value = "Hangzhou"),
+            ExtraField(type = ExtraFieldType.PASSWORD, label = "独立恢复口令", value = "Recovery#8877"),
+            ExtraField(type = ExtraFieldType.OTP, label = "TOTP", value = "JBSWY3DPEHPK3PXP"),
+            ExtraField(type = ExtraFieldType.TEXT, label = "工号", value = "KF-0042"),
+            ExtraField(type = ExtraFieldType.URL, label = "后台入口", value = "https://admin.github.com"),
+            ExtraField(type = ExtraFieldType.EMAIL, label = "备用邮箱", value = "backup@example.com"),
+            ExtraField(type = ExtraFieldType.TEL, label = "绑定手机", value = "+86 13800138000"),
+            ExtraField(type = ExtraFieldType.ADDRESS, label = "账单地址", value = "西湖大道 1 号", region = "浙江省杭州市", postal = "310000")
+        )
+
+        val acc1 = controller.saveLoginItem(
+            title = "GitHub",
+            domain = "github.com",
+            username = "dev@example.com",
+            password = "pw1",
+            sections = listOf(
+                FieldSection(name = "", fields = allEightFields.take(3)),
+                FieldSection(name = "扩展资料", fields = allEightFields.drop(3))
+            )
+        )
+        val acc2 = controller.saveLoginItem(
+            title = "GitHub",
+            domain = "github.com",
+            username = "ops@example.com",
+            password = "pw2"
+        )
+
+        // Duplicate username on exact same domain must be rejected
+        try {
+            controller.saveLoginItem(title = "GitHub", domain = "github.com", username = "dev@example.com", password = "pw3")
+            fail("Expected duplicate username to throw")
+        } catch (e: VaultActionException) {
+            assertEquals(VaultActionException.Kind.DUPLICATE_USERNAME, e.kind)
+        }
+
+        // Invalid domain must be rejected
+        try {
+            controller.saveLoginItem(title = "Bad", domain = "https://github.com/login", username = "x", password = "y")
+            fail("Expected URL instead of exact domain to throw")
+        } catch (e: VaultActionException) {
+            assertEquals(VaultActionException.Kind.INVALID_DOMAIN, e.kind)
+        }
+
+        // Switch default account and toggle platform favorite (tests fresh revisionId in RustSyncHistory)
+        controller.setDefaultAccount(acc2.id, "github.com")
+        assertEquals(acc2.id, controller.accounts("github.com").first().id)
+
+        controller.togglePlatformFavorite("github.com")
+        assertEquals(1, controller.favoritePlatforms().size)
+
+        // Lock & re-unlock -> all 8 field types & both sections decrypt intact
+        controller.lockCurrentSession()
+        assertTrue(controller.unlockSelectedIdentity("multi-pw-123"))
+        val restored = controller.accounts("github.com").first { it.id == acc1.id }
+        val flattened = restored.sections.flatMap { it.fields }
+        assertEquals(8, flattened.size)
+        assertEquals("浙江省杭州市 西湖大道 1 号 310000", flattened.first { it.type == ExtraFieldType.ADDRESS }.displayPreview)
+        assertEquals("扩展资料", restored.sections[1].name)
+    }
+
+    @Test
+    fun testRealTcpLanXWingPairingSyncConflictAndTwoParentMerge() = runBlocking {
+        val dirA = newTempDir("kf_android_devA")
+        val dirB = newTempDir("kf_android_devB")
+        val devA = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dirA), deviceDisplayNameOverride = "Pixel 9 Pro")
+        val devB = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dirB), deviceDisplayNameOverride = "MacBook Pro")
+
+        val masterPw = "pair-and-sync-master-2026"
+        devA.createIdentity("个人", IdentityGlyph.USER, masterPw)
+        val initial = devA.saveLoginItem(
+            title = "Cloudflare",
+            domain = "cloudflare.com",
+            username = "admin@example.com",
+            password = "v1-initial-password"
+        )
+
+        // 1. Real TCP X-Wing HPKE Face-to-Face Pairing (Device B receives, Device A sends)
+        val (portB, _, receiverFp) = devB.startReceivingPairing(port = 0, advertiseNsd = false)
+        try {
+            val (fetchedOffer, senderFp) = devA.fetchPeerPairingOffer("127.0.0.1", portB)
+            // Mutual 6-group verification fingerprint MUST match byte-for-byte
+            assertEquals(receiverFp, senderFp)
+
+            val peerName = devA.completeXWingPairingAsSender(fetchedOffer, "127.0.0.1", portB)
+            assertEquals("MacBook Pro", peerName)
+
+            // Device B now holds the paired profile locked until Master Password is entered
+            assertFalse(devB.uiState.value.isUnlocked)
+            assertTrue(devB.unlockSelectedIdentity(masterPw))
+
+            // 2. Real TCP KFS1 Ciphertext Sync: Device A starts server, Device B pulls
+            val portA = devA.startLANServer(port = 0, advertiseNsd = false)
+            val sync1 = devB.syncWithLANPeer("127.0.0.1", portA, "Pixel 9 Pro")
+            assertEquals(1, sync1.downloadedCount)
+            assertEquals(0, sync1.conflictCount)
+            assertEquals("v1-initial-password", devB.uiState.value.items.first().password)
+            assertTrue(devB.activeProfile?.honestSyncState is HonestSyncState.P2pVerified)
+
+            // 3. Concurrent Offline Edits on BOTH devices -> Rust core/sync PreserveBranches!
+            devA.saveLoginItem(
+                existingId = initial.id,
+                title = "Cloudflare",
+                domain = "cloudflare.com",
+                username = "admin@example.com",
+                password = "v2-from-android"
+            )
+            devB.saveLoginItem(
+                existingId = initial.id,
+                title = "Cloudflare",
+                domain = "cloudflare.com",
+                username = "admin@example.com",
+                password = "v2-from-mac"
+            )
+
+            // Sync Device B <-> Device A over TCP -> BOTH diverging encrypted revisions preserved!
+            val syncConflict = devB.syncWithLANPeer("127.0.0.1", portA, "Pixel 9 Pro")
+            assertEquals(1, syncConflict.conflictCount)
+            assertEquals(1, devB.uiState.value.conflicts.size)
+            assertTrue(devB.activeProfile?.honestSyncState is HonestSyncState.ConcurrentConflict)
+
+            // 4. Explicit 2-Parent Merge on Device B -> collapses PreserveBranches to SingleHead
+            val conflict = devB.uiState.value.conflicts.first()
+            assertEquals(2, conflict.branches.size)
+            devB.resolveConflict(
+                itemId = conflict.id,
+                title = "Cloudflare",
+                domain = "cloudflare.com",
+                username = "admin@example.com",
+                password = "v3-merged-final",
+                notes = "Merged from Android + Mac",
+                sections = conflict.branches.first().sections
+            )
+            assertTrue(devB.uiState.value.conflicts.isEmpty())
+
+            // 5. Sync merged record back to Device A -> BOTH devices converge cleanly to SingleHead!
+            val syncConverge = devB.syncWithLANPeer("127.0.0.1", portA, "Pixel 9 Pro")
+            assertEquals(0, syncConverge.conflictCount)
+            // Re-sync from A side to confirm convergence
+            assertEquals("v3-merged-final", devA.uiState.value.items.first().password)
+            assertTrue(devA.uiState.value.conflicts.isEmpty())
+            assertEquals("v3-merged-final", devB.uiState.value.items.first().password)
+        } finally {
+            devA.stopLANServer()
+            devB.stopLANServer()
+        }
+    }
+
+    @Test
+    fun testHonestHubSyncMissingParentPauseAndOfflineEmergencyKitRecovery() = runBlocking {
+        // Network safety classifier
+        assertEquals(SynologyNetworkSafety.PRIVATE_OR_VPN, SynologyHubClient.evaluateNetworkSafety("https://nas.home.arpa:8443"))
+        assertEquals(SynologyNetworkSafety.PRIVATE_OR_VPN, SynologyHubClient.evaluateNetworkSafety("http://127.0.0.1:8443"))
+        assertEquals(SynologyNetworkSafety.PRIVATE_OR_VPN, SynologyHubClient.evaluateNetworkSafety("http://10.0.2.2:8443"))
+        assertEquals(SynologyNetworkSafety.INVALID_URL, SynologyHubClient.evaluateNetworkSafety("http://192.168.1.50:8443"))
+        assertEquals(SynologyNetworkSafety.PUBLIC_EXPOSURE_WARNING, SynologyHubClient.evaluateNetworkSafety("https://vault.public-example.com"))
+
+        val dir = newTempDir("kf_android_hub_and_recovery")
+        val storage = EncryptedVaultStorage(dir)
+        val controller = VaultController(InMemorySecretStore(), storage, deviceDisplayNameOverride = "Pixel 9")
+        val receipt = controller.createIdentity("家庭", IdentityGlyph.HOUSE, "family-master-pw")
+        val item = controller.saveLoginItem(
+            title = "Notion",
+            domain = "notion.so",
+            username = "home@example.com",
+            password = "notion-secret-pw"
+        )
+
+        // In-memory blind ciphertext hub
+        val blindHubObjects = linkedMapOf<String, ByteArray>()
+        val hubTransport = object : CiphertextTransport {
+            override suspend fun list(afterCursor: String?): ObjectPage =
+                ObjectPage(blindHubObjects.keys.sorted(), null)
+
+            override suspend fun put(obj: SealedObject) {
+                blindHubObjects[obj.idHex] = obj.bytes
+            }
+
+            override suspend fun fetch(objectIdHex: String, limit: Int): ByteArray =
+                blindHubObjects[objectIdHex] ?: throw TransportException("missing")
+        }
+
+        controller.initiateSynologyBinding("https://nas.home.arpa:8443")
+        controller.approveSynologyBinding()
+        val hubSummary = controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
+        assertEquals(1, hubSummary.uploadedCount)
+        assertNull(hubSummary.missingParentHex)
+        // Honest status MUST be HubUnverified, NEVER P2pVerified!
+        assertTrue(controller.activeProfile?.honestSyncState is HonestSyncState.HubUnverified)
+
+        // Simulate MissingParent attack / gap from untrusted hub:
+        // Inject an encrypted child referencing a nonexistent parent revision ID
+        val orphanRev = RustCryptoCore.generateRootKey()
+        val missingParentRev = RustCryptoCore.generateRootKey()
+        val wrapped = storage.loadWrappedRootKey(receipt.profile.spaceIDString)
+        val sk = RustCryptoCore.parseSecretKey(receipt.emergencyKitString)
+        val unwrapped = RustCryptoCore.unwrapRootKey(wrapped, "family-master-pw", sk, receipt.profile.vaultID)
+        val orphanJson = com.google.gson.Gson().toJson(
+            item.copy(revisionIDBase64 = Base64.getEncoder().encodeToString(orphanRev), password = "orphan-pw")
+        ).toByteArray(Charsets.UTF_8)
+        val orphanSealed = RustCryptoCore.sealItemRecord(
+            rootKey = unwrapped.rootKey,
+            vaultId = receipt.profile.vaultID,
+            generation = 1,
+            revisionId = orphanRev,
+            parents = listOf(missingParentRev),
+            authorDeviceId = receipt.profile.localDeviceID,
+            plaintext = orphanJson
+        )
+        blindHubObjects[orphanSealed.objectIdHex] = orphanSealed.sealedBytes
+
+        val gapSummary = controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
+        assertNotNull(gapSummary.missingParentHex)
+        assertEquals(0, gapSummary.downloadedCount)
+        assertTrue(controller.activeProfile?.honestSyncState is HonestSyncState.HistoryGapPaused)
+        // Local verified password must NOT be overwritten
+        assertEquals("notion-secret-pw", controller.uiState.value.items.first().password)
+
+        // Remove bad orphan and verify Offline Emergency Kit (`KF1-...`) Recovery onto a brand-new phone!
+        blindHubObjects.remove(orphanSealed.objectIdHex)
+        val freshDir = newTempDir("kf_android_fresh_recovery")
+        val freshPhone = VaultController(InMemorySecretStore(), EncryptedVaultStorage(freshDir), deviceDisplayNameOverride = "New Pixel")
+        freshPhone.recoverIdentity(
+            displayName = "恢复的家庭库",
+            glyph = IdentityGlyph.HOUSE,
+            emergencyKit = receipt.emergencyKitString,
+            masterPassword = "family-master-pw",
+            wrappedRootKeyEnvelope = wrapped
+        )
+        assertTrue(freshPhone.uiState.value.isUnlocked)
+        val recoveredSync = freshPhone.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
+        assertEquals(1, recoveredSync.downloadedCount)
+        assertEquals("notion-secret-pw", freshPhone.uiState.value.items.first().password)
+    }
+}

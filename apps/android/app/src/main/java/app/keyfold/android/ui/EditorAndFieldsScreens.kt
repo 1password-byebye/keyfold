@@ -1,0 +1,709 @@
+package app.keyfold.android.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.keyfold.android.core.ExtraField
+import app.keyfold.android.core.ExtraFieldType
+import app.keyfold.android.core.FieldSection
+import app.keyfold.android.core.LoginItem
+import app.keyfold.android.core.RustCryptoCore
+import app.keyfold.android.core.VaultController
+
+sealed class AccountEditorMode {
+    data object NewLogin : AccountEditorMode()
+    data class AddToPlatform(val domain: String, val platformTitle: String) : AccountEditorMode()
+    data class EditAccount(val item: LoginItem) : AccountEditorMode()
+}
+
+@Composable
+fun AddOrEditAccountScreen(
+    mode: AccountEditorMode,
+    controller: VaultController,
+    onBack: () -> Unit,
+    onSaved: (LoginItem) -> Unit
+) {
+    val palette = LocalIndigo.current
+    val initialItem = (mode as? AccountEditorMode.EditAccount)?.item
+
+    var title by remember {
+        mutableStateOf(
+            when (mode) {
+                is AccountEditorMode.EditAccount -> mode.item.title
+                is AccountEditorMode.AddToPlatform -> mode.platformTitle
+                AccountEditorMode.NewLogin -> ""
+            }
+        )
+    }
+    var domain by remember {
+        mutableStateOf(
+            when (mode) {
+                is AccountEditorMode.EditAccount -> mode.item.domain
+                is AccountEditorMode.AddToPlatform -> mode.domain
+                AccountEditorMode.NewLogin -> ""
+            }
+        )
+    }
+    var username by remember { mutableStateOf(initialItem?.username ?: "") }
+    var password by remember { mutableStateOf(initialItem?.password ?: "") }
+    var notes by remember { mutableStateOf(initialItem?.notes ?: "") }
+    var sections by remember {
+        mutableStateOf(
+            initialItem?.sections?.takeIf { it.isNotEmpty() }
+                ?: listOf(FieldSection(name = "", fields = emptyList()))
+        )
+    }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    var showGenerator by remember { mutableStateOf(false) }
+    var showTypePicker by remember { mutableStateOf(false) }
+    var editingFieldTarget by remember { mutableStateOf<Pair<String, ExtraField>?>(null) } // sectionId to field
+    var showAddGroupDialog by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<FieldSection?>(null) }
+
+    val domainLocked = mode is AccountEditorMode.AddToPlatform
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "取消", tint = palette.ink)
+                }
+                Text(
+                    when (mode) {
+                        is AccountEditorMode.NewLogin -> "新增登录"
+                        is AccountEditorMode.AddToPlatform -> "添加 ${mode.platformTitle} 账号"
+                        is AccountEditorMode.EditAccount -> "编辑账号"
+                    },
+                    color = palette.ink,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Core Credentials Card
+        GroupedCard {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it; errorMsg = null },
+                label = { Text("平台名称（如 GitHub、Google）") },
+                enabled = !domainLocked,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = domain,
+                onValueChange = { domain = it.lowercase(); errorMsg = null },
+                label = { Text("精确匹配域名（如 github.com）") },
+                enabled = !domainLocked,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it; errorMsg = null },
+                label = { Text("用户名 / 邮箱") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it; errorMsg = null },
+                label = { Text("密码") },
+                singleLine = true,
+                trailingIcon = {
+                    TextButton(onClick = { showGenerator = true }) {
+                        Text("生成", color = palette.brand, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // Custom Fields & Sections (8 types)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("扩展字段与分组（8 类）", color = palette.muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { showAddGroupDialog = true }) {
+                    Text("+ 分组", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(onClick = { showTypePicker = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = palette.brand)
+                    Text("字段", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        sections.forEach { sec ->
+            if (!sec.isUngrouped || sec.fields.isNotEmpty()) {
+                GroupedCard(contentPadding = 14.dp) {
+                    if (!sec.isUngrouped) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(sec.name, color = palette.brand, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { editingGroup = sec }) {
+                                Text("管理分组", color = palette.muted, fontSize = 12.sp)
+                            }
+                        }
+                        HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                    }
+                    if (sec.fields.isEmpty()) {
+                        Text("暂无字段，点击右上角「+ 字段」添加", color = palette.hint, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
+                    } else {
+                        sec.fields.forEachIndexed { idx, field ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { editingFieldTarget = sec.id to field }
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "${field.type.title} · ${field.label.ifBlank { field.type.defaultLabel.ifBlank { "未命名" } }}",
+                                        color = palette.muted,
+                                        fontSize = 11.5.sp
+                                    )
+                                    Text(
+                                        field.displayPreview.ifBlank { "未填写" },
+                                        color = palette.ink,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Text("编辑", color = palette.brand, fontSize = 12.5.sp)
+                            }
+                            if (idx < sec.fields.lastIndex) HorizontalDivider(color = palette.line, thickness = 0.5.dp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Notes
+        GroupedCard {
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("安全备注（随条目一同 AES-256-GCM 加密）") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (errorMsg != null) {
+            Text(errorMsg!!, color = palette.danger, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+
+        IndigoPrimaryButton(text = "加密保存到本机保险库") {
+            try {
+                val saved = controller.saveLoginItem(
+                    existingId = initialItem?.id,
+                    title = title,
+                    domain = domain,
+                    username = username,
+                    password = password,
+                    notes = notes,
+                    sections = sections
+                )
+                onSaved(saved)
+            } catch (e: Exception) {
+                errorMsg = e.message ?: "保存失败"
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    // 1. Rust CSPRNG Password / Passphrase Generator Dialog
+    if (showGenerator) {
+        PasswordGeneratorDialog(
+            onDismiss = { showGenerator = false },
+            onUse = { generated ->
+                password = generated
+                showGenerator = false
+            }
+        )
+    }
+
+    // 2. 8-Type Custom Field Picker (2-Column Grid)
+    if (showTypePicker) {
+        FieldTypePickerDialog(
+            onDismiss = { showTypePicker = false },
+            onPick = { type ->
+                showTypePicker = false
+                val targetSectionId = sections.first().id
+                editingFieldTarget = targetSectionId to ExtraField(
+                    type = type,
+                    label = type.defaultLabel
+                )
+            }
+        )
+    }
+
+    // 3. Custom Field Editor Dialog
+    editingFieldTarget?.let { (sectionId, field) ->
+        CustomFieldEditorDialog(
+            field = field,
+            sections = sections,
+            initialSectionId = sectionId,
+            onDismiss = { editingFieldTarget = null },
+            onSave = { targetSecId, updatedField ->
+                sections = sections.map { sec ->
+                    val removed = sec.fields.filterNot { it.id == updatedField.id }
+                    if (sec.id == targetSecId) {
+                        val existingIdx = sec.fields.indexOfFirst { it.id == updatedField.id }
+                        val nextFields = if (existingIdx >= 0) {
+                            sec.fields.toMutableList().apply { this[existingIdx] = updatedField }
+                        } else {
+                            removed + updatedField
+                        }
+                        sec.copy(fields = nextFields)
+                    } else {
+                        sec.copy(fields = removed)
+                    }
+                }
+                editingFieldTarget = null
+            },
+            onDelete = { fieldId ->
+                sections = sections.map { sec -> sec.copy(fields = sec.fields.filterNot { it.id == fieldId }) }
+                editingFieldTarget = null
+            }
+        )
+    }
+
+    // 4. Add / Rename / Delete Section Group Dialog
+    if (showAddGroupDialog || editingGroup != null) {
+        GroupEditorDialog(
+            existing = editingGroup,
+            onDismiss = {
+                showAddGroupDialog = false
+                editingGroup = null
+            },
+            onSave = { newName ->
+                val clean = newName.trim()
+                if (clean.isNotEmpty()) {
+                    val eg = editingGroup
+                    sections = if (eg != null) {
+                        sections.map { if (it.id == eg.id) it.copy(name = clean) else it }
+                    } else {
+                        sections + FieldSection(name = clean, fields = emptyList())
+                    }
+                }
+                showAddGroupDialog = false
+                editingGroup = null
+            },
+            onDelete = { secId ->
+                val target = sections.firstOrNull { it.id == secId }
+                if (target != null && !target.isUngrouped) {
+                    val movedFields = target.fields
+                    val remaining = sections.filterNot { it.id == secId }
+                    sections = remaining.mapIndexed { idx, s ->
+                        if (idx == 0) s.copy(fields = s.fields + movedFields) else s
+                    }
+                }
+                editingGroup = null
+            }
+        )
+    }
+}
+
+@Composable
+fun PasswordGeneratorDialog(
+    onDismiss: () -> Unit,
+    onUse: (String) -> Unit
+) {
+    val palette = LocalIndigo.current
+    var mode by remember { mutableIntStateOf(0) } // 0 = random chars, 1 = passphrase
+    var length by remember { mutableFloatStateOf(22f) }
+    var includeSymbols by remember { mutableStateOf(true) }
+    var wordCount by remember { mutableFloatStateOf(4f) }
+    var preview by remember { mutableStateOf(RustCryptoCore.generatePassword(22, true)) }
+
+    fun regenerate() {
+        preview = if (mode == 0) {
+            RustCryptoCore.generatePassword(length.toInt(), includeSymbols)
+        } else {
+            RustCryptoCore.generatePassphrase(wordCount.toInt())
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rust CSPRNG 密码生成器") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("随机字符", "易记词组").forEachIndexed { idx, label ->
+                        val sel = mode == idx
+                        Surface(
+                            onClick = { mode = idx; regenerate() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (sel) palette.action else palette.wash
+                        ) {
+                            Text(
+                                label,
+                                color = if (sel) Color.White else palette.ink,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.wash
+                ) {
+                    Text(
+                        preview,
+                        color = palette.ink,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    )
+                }
+
+                if (mode == 0) {
+                    Text("长度：${length.toInt()} 位", color = palette.sub, fontSize = 13.sp)
+                    Slider(
+                        value = length,
+                        onValueChange = { length = it; regenerate() },
+                        valueRange = 12f..40f
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("包含特殊符号", color = palette.ink, fontSize = 14.sp)
+                        Switch(checked = includeSymbols, onCheckedChange = { includeSymbols = it; regenerate() })
+                    }
+                } else {
+                    Text("词组数量：${wordCount.toInt()} 个单词", color = palette.sub, fontSize = 13.sp)
+                    Slider(
+                        value = wordCount,
+                        onValueChange = { wordCount = it; regenerate() },
+                        valueRange = 4f..8f,
+                        steps = 3
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onUse(preview) }) { Text("填入密码", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { regenerate() }) { Text("换一个") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
+}
+
+@Composable
+private fun FieldTypePickerDialog(
+    onDismiss: () -> Unit,
+    onPick: (ExtraFieldType) -> Unit
+) {
+    val palette = LocalIndigo.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择自定义字段类型（8 类）") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ExtraFieldType.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { t ->
+                            Surface(
+                                onClick = { onPick(t) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                color = palette.wash,
+                                border = BorderStroke(0.75.dp, palette.line)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(t.title, color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (t.isSecret) "默认隐藏敏感项" else "标准加密字段",
+                                        color = palette.muted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@Composable
+private fun CustomFieldEditorDialog(
+    field: ExtraField,
+    sections: List<FieldSection>,
+    initialSectionId: String,
+    onDismiss: () -> Unit,
+    onSave: (String, ExtraField) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    val palette = LocalIndigo.current
+    var label by remember { mutableStateOf(field.label) }
+    var value by remember { mutableStateOf(field.value) }
+    var region by remember { mutableStateOf(field.region) }
+    var postal by remember { mutableStateOf(field.postal) }
+    var targetSectionId by remember { mutableStateOf(initialSectionId) }
+
+    val otpPreview = remember(field.type, value) {
+        if (field.type == ExtraFieldType.OTP && value.isNotBlank()) {
+            runCatching { RustCryptoCore.computeTotp(value) }.getOrNull()
+        } else null
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("编辑${field.type.title}")
+                IconButton(onClick = { onDelete(field.id) }) {
+                    Icon(Icons.Filled.Delete, contentDescription = "删除字段", tint = palette.danger)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = {
+                        Text(if (field.type == ExtraFieldType.QUESTION) "安全问题内容" else "字段名称")
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (field.type == ExtraFieldType.ADDRESS) {
+                    OutlinedTextField(
+                        value = region,
+                        onValueChange = { region = it },
+                        label = { Text("省 / 市 / 区") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { value = it },
+                        label = { Text("详细街道地址") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = postal,
+                        onValueChange = { postal = it },
+                        label = { Text("邮政编码") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { value = it },
+                        label = {
+                            Text(
+                                when (field.type) {
+                                    ExtraFieldType.QUESTION -> "答案（默认隐藏，可随机生成防社工）"
+                                    ExtraFieldType.OTP -> "Base32 密钥（如 JBSWY3DPEHPK3PXP）"
+                                    else -> "字段内容"
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (field.type == ExtraFieldType.PASSWORD || field.type == ExtraFieldType.QUESTION) {
+                    TextButton(onClick = { value = RustCryptoCore.generatePassword(18, false) }) {
+                        Text("用 Rust CSPRNG 生成随机高强度内容", color = palette.brand, fontSize = 12.5.sp)
+                    }
+                }
+
+                if (field.type == ExtraFieldType.OTP && value.isNotBlank()) {
+                    Text(
+                        if (otpPreview != null) "✓ Base32 有效 · 当前验证码 ${otpPreview.formatted}"
+                        else "✗ Base32 密钥格式无效",
+                        color = if (otpPreview != null) palette.ok else palette.danger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                if (sections.size > 1) {
+                    Text("所属分组", color = palette.muted, fontSize = 12.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        sections.forEach { sec ->
+                            val sel = sec.id == targetSectionId
+                            Surface(
+                                onClick = { targetSectionId = sec.id },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sel) palette.tint else palette.wash
+                            ) {
+                                Text(
+                                    if (sec.isUngrouped) "未分组（默认）" else sec.name,
+                                    color = if (sel) palette.brand else palette.ink,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    targetSectionId,
+                    field.copy(
+                        label = label.trim(),
+                        value = value.trim(),
+                        region = region.trim(),
+                        postal = postal.trim()
+                    )
+                )
+            }) { Text("保存字段", fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@Composable
+private fun GroupEditorDialog(
+    existing: FieldSection?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    val palette = LocalIndigo.current
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "新建字段分组" else "管理字段分组") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("分组名称（如：安全验证、公司信息）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (existing != null && !existing.isUngrouped) {
+                    TextButton(onClick = { onDelete(existing.id) }) {
+                        Text("删除分组（字段自动保留至未分组）", color = palette.danger, fontSize = 12.5.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name) }, enabled = name.trim().isNotEmpty()) {
+                Text("保存", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}

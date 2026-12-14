@@ -1,0 +1,908 @@
+package app.keyfold.android.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.keyfold.android.core.CreatedIdentityReceipt
+import app.keyfold.android.core.IdentityGlyph
+import app.keyfold.android.core.IdentityProfile
+import app.keyfold.android.core.RustCryptoCore
+import app.keyfold.android.core.VaultController
+import app.keyfold.android.core.VaultUiState
+import kotlinx.coroutines.launch
+import java.util.Base64
+
+// MARK: - Welcome Screen
+
+@Composable
+fun WelcomeScreen(
+    onCreateIdentity: () -> Unit,
+    onRecoverEmergencyKit: () -> Unit,
+    onReceivePairing: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+    ) {
+        // Soft indigo hero bloom + etched waves
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(palette.bloom.copy(alpha = 0.65f), palette.bg)
+                    )
+                )
+        )
+        EtchedWavesBackground(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp),
+            alpha = 0.14f
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(44.dp))
+            KeyfoldFoldArtwork(width = 160.dp)
+            Spacer(modifier = Modifier.height(28.dp))
+            Text(
+                text = "Keyfold",
+                color = palette.ink,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "所有钥匙，一处收纳。",
+                color = palette.brand,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "无云账号、零明文落盘的本地端到端加密密码管理器。\n共享 Rust 密码学核心 · Argon2id + AES-256-GCM + X-Wing 抗量子配对。",
+                color = palette.sub,
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                IndigoPrimaryButton(text = "创建第一个本地身份", onClick = onCreateIdentity)
+                IndigoSecondaryButton(text = "用新设备当面配对接收（X-Wing）", onClick = onReceivePairing)
+                TextButton(
+                    onClick = onRecoverEmergencyKit,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "已有离线应急卡？恢复保险库 ›",
+                        color = palette.brand,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+// MARK: - Multi-Identity Unlock Screen
+
+@Composable
+fun UnlockScreen(
+    uiState: VaultUiState,
+    controller: VaultController,
+    onOpenIdentityPicker: () -> Unit,
+    onCreateIdentity: () -> Unit,
+    onRecoverEmergencyKit: () -> Unit,
+    onReceivePairing: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    val scope = rememberCoroutineScope()
+    val profile = uiState.activeProfile
+    var masterPassword by remember(profile?.id) { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(290.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(palette.bloom.copy(alpha = 0.55f), palette.bg)
+                    )
+                )
+        )
+        EtchedWavesBackground(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp),
+            alpha = 0.12f
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (profile != null) {
+                    IdentityCapsuleButton(profile = profile, onClick = onOpenIdentityPicker)
+                } else {
+                    Spacer(modifier = Modifier.size(1.dp))
+                }
+                TextButton(onClick = onCreateIdentity) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp))
+                    Text("新身份", color = palette.brand, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(34.dp))
+            KeyfoldFoldArtwork(width = 128.dp)
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Text(
+                text = profile?.displayName ?: "Keyfold",
+                color = palette.ink,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "输入主密码以在本机离线解包根密钥",
+                color = palette.sub,
+                fontSize = 13.5.sp
+            )
+
+            if (!uiState.lastPairedNotice.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                DesignCallout(
+                    title = "X-Wing 抗量子配对已接收",
+                    body = uiState.lastPairedNotice,
+                    tone = CalloutTone.OK
+                )
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            GroupedCard(contentPadding = 16.dp) {
+                OutlinedTextField(
+                    value = masterPassword,
+                    onValueChange = {
+                        masterPassword = it
+                        controller.clearError()
+                    },
+                    label = { Text("主密码") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        TextButton(onClick = { showPassword = !showPassword }) {
+                            Text(if (showPassword) "隐藏" else "显示", color = palette.brand, fontSize = 12.sp)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (!uiState.lastErrorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = uiState.lastErrorMessage,
+                        color = palette.danger,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                IndigoPrimaryButton(
+                    text = if (uiState.isBusy) "Argon2id 本地解包中…" else "离线解锁保险库",
+                    enabled = !uiState.isBusy && masterPassword.isNotEmpty()
+                ) {
+                    scope.launch {
+                        val ok = controller.unlockSelectedIdentity(masterPassword)
+                        if (ok) {
+                            masterPassword = ""
+                            controller.clearPairedNotice()
+                        }
+                    }
+                }
+            }
+
+            if (uiState.isBusy) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.brand)
+                    Text("64 MiB Argon2id + AES-256-GCM 离线校验…", color = palette.muted, fontSize = 12.sp)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                TextButton(onClick = onReceivePairing) {
+                    Text("接收其他设备配对", color = palette.brand, fontSize = 13.5.sp)
+                }
+                TextButton(onClick = onRecoverEmergencyKit) {
+                    Text("离线应急卡恢复", color = palette.brand, fontSize = 13.5.sp)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 3-Step Create Identity Wizard
+
+@Composable
+fun CreateIdentityWizardScreen(
+    controller: VaultController,
+    onBack: () -> Unit,
+    onFinished: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    val scope = rememberCoroutineScope()
+
+    var step by remember { mutableIntStateOf(1) }
+    var name by remember { mutableStateOf("") }
+    var glyph by remember { mutableStateOf(IdentityGlyph.USER) }
+    var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var isCreating by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var receipt by remember { mutableStateOf<CreatedIdentityReceipt?>(null) }
+    var verifyGroup3 by remember { mutableStateOf("") }
+
+    val strengthScore = remember(password) {
+        var s = 0
+        if (password.length >= 10) s++
+        if (password.length >= 16) s++
+        if (password.any { it.isDigit() } && password.any { it.isLetter() }) s++
+        if (password.any { !it.isLetterOrDigit() } || password.count { it == '-' } >= 2) s++
+        s
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (step < 3) {
+                IconButton(onClick = { if (step == 1) onBack() else step-- }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+                }
+            }
+            Column {
+                Text("创建本地身份", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("第 $step / 3 步", color = palette.muted, fontSize = 12.5.sp)
+            }
+        }
+
+        // Step indicator bars
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (i in 1..3) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(if (i <= step) palette.action else palette.line)
+                )
+            }
+        }
+
+        when (step) {
+            1 -> {
+                GroupedCard {
+                    Text("身份名称与标识", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "每个身份拥有独立的随机 VaultID、256-bit Secret Key 与隔离密文目录，切换时自动清零前一个身份的根密钥。",
+                        color = palette.sub,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it; errorMsg = null },
+                        label = { Text("例如：个人、工作、家庭") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("选择 21 号靛蓝标识", color = palette.muted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        IdentityGlyph.entries.forEach { g ->
+                            val selected = g == glyph
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) palette.tint else Color.Transparent)
+                                    .clickable { glyph = g }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                IdentityAvatar(glyph = g, size = 38.dp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    g.label,
+                                    color = if (selected) palette.brand else palette.muted,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                }
+                if (errorMsg != null) {
+                    Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
+                }
+                IndigoPrimaryButton(
+                    text = "下一步：设定主密码",
+                    enabled = name.trim().isNotEmpty()
+                ) {
+                    step = 2
+                }
+            }
+
+            2 -> {
+                GroupedCard {
+                    Text("设定主密码", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "主密码仅在您的脑中保管，与本机 Android Keystore 中的 256-bit Secret Key 共同通过 Argon2id 解包根密钥。",
+                        color = palette.sub,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; errorMsg = null },
+                        label = { Text("主密码（建议 14 位以上或易记词组）") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            TextButton(onClick = { showPassword = !showPassword }) {
+                                Text(if (showPassword) "隐藏" else "显示", color = palette.brand, fontSize = 12.sp)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    // 4-bar strength meter
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (i in 1..4) {
+                            val activeColor = when {
+                                strengthScore <= 1 -> palette.danger
+                                strengthScore == 2 -> palette.pending
+                                else -> palette.ok
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(if (i <= strengthScore) activeColor else palette.line)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        onClick = {
+                            val gen = RustCryptoCore.generatePassphrase(4)
+                            password = gen
+                            confirmPassword = gen
+                            showPassword = true
+                            errorMsg = null
+                        }
+                    ) {
+                        Text("使用 Rust CSPRNG 生成易记主密码词组", color = palette.brand, fontSize = 13.sp)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it; errorMsg = null },
+                        label = { Text("再次确认主密码") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (errorMsg != null) {
+                    Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
+                }
+
+                IndigoPrimaryButton(
+                    text = if (isCreating) "正在生成 256-bit 密钥与应急卡…" else "生成离线身份与应急卡",
+                    enabled = !isCreating && password.isNotEmpty() && password == confirmPassword
+                ) {
+                    isCreating = true
+                    errorMsg = null
+                    scope.launch {
+                        try {
+                            val created = controller.createIdentity(name.trim(), glyph, password)
+                            receipt = created
+                            step = 3
+                        } catch (e: Exception) {
+                            errorMsg = e.message ?: "创建身份失败"
+                        } finally {
+                            isCreating = false
+                        }
+                    }
+                }
+            }
+
+            3 -> {
+                val rec = receipt
+                if (rec != null) {
+                    EmergencyKeyCard(
+                        identityName = rec.profile.displayName,
+                        groups = rec.emergencyKitGroups,
+                        highlightIndex = 2 // Group 3 verification
+                    )
+                    DesignCallout(
+                        title = "请立即抄写 14 组离线应急卡",
+                        body = "本机 Android Keystore 已使用硬件密钥安全保存 Secret Key。若日后更换或遗失全部设备，需同时使用「主密码 + 此应急卡」才能离线恢复数据。",
+                        tone = CalloutTone.PENDING
+                    )
+                    GroupedCard {
+                        Text(
+                            "离线核对：请输入上方高亮的第 3 组字符（不区分大小写）",
+                            color = palette.ink,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val expectedG3 = rec.emergencyKitGroups.getOrNull(2).orEmpty()
+                        OutlinedTextField(
+                            value = verifyGroup3,
+                            onValueChange = { verifyGroup3 = it.uppercase(); errorMsg = null },
+                            label = { Text("第 3 组（4 位字符）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        val matched = verifyGroup3.trim().equals(expectedG3, ignoreCase = true)
+                        IndigoPrimaryButton(
+                            text = "我已离线保管，进入保险库",
+                            enabled = matched
+                        ) {
+                            onFinished()
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = onFinished, modifier = Modifier.fillMaxWidth()) {
+                            Text("稍后再抄写（仍可在「身份安全」查看）", color = palette.muted, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Offline Emergency Kit Recovery Screen (`KF1-...` + Master Password + KFW1 or Hub)
+
+@Composable
+fun RecoveryScreen(
+    controller: VaultController,
+    onBack: () -> Unit,
+    onRecovered: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    val scope = rememberCoroutineScope()
+
+    var mode by remember { mutableIntStateOf(0) } // 0 = Self-Hosted Hub, 1 = Offline KFW1 Base64
+    var displayName by remember { mutableStateOf("个人") }
+    var emergencyKit by remember { mutableStateOf("") }
+    var masterPassword by remember { mutableStateOf("") }
+    var hubUrl by remember { mutableStateOf("https://nas.home.arpa:8443") }
+    var spaceId by remember { mutableStateOf("") }
+    var authToken by remember { mutableStateOf("") }
+    var wrappedBase64 by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+            }
+            Text("离线应急卡恢复", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+
+        DesignCallout(
+            title = "全设备丢失恢复通道",
+            body = "输入 14 组应急卡（KF1-…）与主密码，从自建同步中心或本地备份拉取 115 字节 KFW1 根密钥信封并完全在本地离线解包。",
+            tone = CalloutTone.NEUTRAL
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("从自建中心拉取", "离线 KFW1 备份").forEachIndexed { idx, label ->
+                val sel = mode == idx
+                Surface(
+                    onClick = { mode = idx; errorMsg = null },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (sel) palette.action else palette.card,
+                    border = BorderStroke(0.75.dp, palette.line)
+                ) {
+                    Text(
+                        label,
+                        color = if (sel) Color.White else palette.ink,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                }
+            }
+        }
+
+        GroupedCard {
+            OutlinedTextField(
+                value = displayName,
+                onValueChange = { displayName = it },
+                label = { Text("恢复后的身份名称") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = emergencyKit,
+                onValueChange = { emergencyKit = it; errorMsg = null },
+                label = { Text("14 组应急卡（KF1-XXXX-…）") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = masterPassword,
+                onValueChange = { masterPassword = it; errorMsg = null },
+                label = { Text("主密码") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+            if (mode == 0) {
+                OutlinedTextField(
+                    value = hubUrl,
+                    onValueChange = { hubUrl = it },
+                    label = { Text("群晖 / keyfold-syncd 地址") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = spaceId,
+                    onValueChange = { spaceId = it },
+                    label = { Text("空间编号（sp_32位十六进制）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = authToken,
+                    onValueChange = { authToken = it },
+                    label = { Text("设备 Bearer 凭证") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                OutlinedTextField(
+                    value = wrappedBase64,
+                    onValueChange = { wrappedBase64 = it },
+                    label = { Text("root-key.kfwrap (Base64)") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        if (errorMsg != null) {
+            Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
+        }
+
+        IndigoPrimaryButton(
+            text = if (busy) "正在离线验证并解包…" else "验证并恢复保险库",
+            enabled = !busy && emergencyKit.isNotBlank() && masterPassword.isNotEmpty()
+        ) {
+            busy = true
+            errorMsg = null
+            scope.launch {
+                try {
+                    if (mode == 0) {
+                        controller.recoverIdentityFromHub(
+                            displayName = displayName.ifBlank { "恢复身份" },
+                            emergencyKit = emergencyKit.trim(),
+                            masterPassword = masterPassword,
+                            spaceId = spaceId.trim(),
+                            endpointUrl = hubUrl.trim(),
+                            authToken = authToken.trim()
+                        )
+                    } else {
+                        val bytes = Base64.getDecoder().decode(wrappedBase64.trim())
+                        controller.recoverIdentity(
+                            displayName = displayName.ifBlank { "恢复身份" },
+                            emergencyKit = emergencyKit.trim(),
+                            masterPassword = masterPassword,
+                            wrappedRootKeyEnvelope = bytes
+                        )
+                    }
+                    onRecovered()
+                } catch (e: Exception) {
+                    errorMsg = e.message ?: "恢复失败：请核对主密码与 24 位校验码"
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Change Master Password Screen
+
+@Composable
+fun ChangeMasterPasswordScreen(
+    controller: VaultController,
+    onBack: () -> Unit,
+    onSuccess: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    val scope = rememberCoroutineScope()
+    var currentPw by remember { mutableStateOf("") }
+    var newPw by remember { mutableStateOf("") }
+    var confirmPw by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding()
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+            }
+            Text("修改主密码", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+
+        DesignCallout(
+            title = "无缝重封装根密钥",
+            body = "修改主密码会使用新的 Argon2id 盐值与 AES-GCM Nonce 重新封装 VaultRootKey（KFW1），无需重新加密全部历史条目，且应急卡 Secret Key 保持不变。",
+            tone = CalloutTone.NEUTRAL
+        )
+
+        GroupedCard {
+            OutlinedTextField(
+                value = currentPw,
+                onValueChange = { currentPw = it; err = null },
+                label = { Text("当前主密码") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = newPw,
+                onValueChange = { newPw = it; err = null },
+                label = { Text("新主密码") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = confirmPw,
+                onValueChange = { confirmPw = it; err = null },
+                label = { Text("确认新主密码") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (err != null) Text(err!!, color = palette.danger, fontSize = 13.sp)
+
+        IndigoPrimaryButton(
+            text = if (busy) "Argon2id 重新封装中…" else "保存新主密码",
+            enabled = !busy && currentPw.isNotEmpty() && newPw.isNotEmpty() && newPw == confirmPw
+        ) {
+            busy = true
+            err = null
+            scope.launch {
+                try {
+                    controller.changeMasterPassword(currentPw, newPw)
+                    onSuccess()
+                } catch (e: Exception) {
+                    err = e.message ?: "修改主密码失败"
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Multi-Identity Switcher Sheet
+
+@Composable
+fun IdentitySwitcherContent(
+    profiles: List<IdentityProfile>,
+    selectedId: String?,
+    onSelect: (String) -> Unit,
+    onCreateNew: () -> Unit,
+    onRecover: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("本机隔离身份", color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "切换身份时将立即清零上一个身份的根密钥，所有身份数据严格按独立 VaultID 隔离。",
+            color = palette.sub,
+            fontSize = 12.5.sp
+        )
+
+        profiles.forEach { p ->
+            val selected = p.id == selectedId
+            Surface(
+                onClick = { onSelect(p.id) },
+                shape = RoundedCornerShape(18.dp),
+                color = if (selected) palette.wash else palette.card,
+                border = BorderStroke(if (selected) 1.5.dp else 0.75.dp, if (selected) palette.action else palette.line)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    IdentityAvatar(glyph = p.glyph, size = 40.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(p.displayName, color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${p.shortSpaceID} · Gen ${p.keyGeneration}",
+                            color = palette.muted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(palette.action),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        IndigoPrimaryButton(text = "+ 创建新的本地身份", onClick = onCreateNew)
+        IndigoSecondaryButton(text = "用离线应急卡恢复身份", onClick = onRecover)
+        Spacer(modifier = Modifier.height(14.dp))
+    }
+}

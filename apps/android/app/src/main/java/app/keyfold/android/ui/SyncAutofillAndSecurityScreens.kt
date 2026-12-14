@@ -1,0 +1,1119 @@
+package app.keyfold.android.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.keyfold.android.core.ConflictBranch
+import app.keyfold.android.core.HonestSyncState
+import app.keyfold.android.core.PairingOfferDTO
+import app.keyfold.android.core.SynologyHubClient
+import app.keyfold.android.core.SynologyNetworkSafety
+import app.keyfold.android.core.VaultController
+import app.keyfold.android.core.VaultUiState
+import kotlinx.coroutines.launch
+
+// MARK: - Sync Hub Screen (Dual-Channel Honest Sync: LAN KFS1 Direct + Synology/Syncd v0)
+
+@Composable
+fun SyncHubScreen(
+    uiState: VaultUiState,
+    controller: VaultController,
+    onOpenPairing: () -> Unit,
+    onOpenConflictMerge: (ConflictBranch) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val palette = LocalIndigo.current
+    val scope = rememberCoroutineScope()
+    val profile = uiState.activeProfile
+    val discoveredPeers by controller.nsdLocator.discoveredPeers.collectAsState()
+    val isBrowsing by controller.nsdLocator.isBrowsing.collectAsState()
+
+    var manualHost by remember { mutableStateOf("192.168.1.10") }
+    var manualPort by remember { mutableStateOf("") }
+    var hubUrl by remember(profile?.synologyHub?.endpointURL) {
+        mutableStateOf(profile?.synologyHub?.endpointURL ?: "https://nas.home.arpa:8443")
+    }
+    var hubToken by remember(profile?.synologyHub?.authToken) {
+        mutableStateOf(profile?.synologyHub?.authToken ?: "keyfold-dev-token")
+    }
+    var healthStatus by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        controller.nsdLocator.startBrowsing()
+        onDispose { controller.nsdLocator.stopBrowsing() }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 110.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("端到端同步", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "同一套底层 Rust KFS1 / Protocol v0 协议，零明文传输，诚实展示验证状态。",
+                    color = palette.sub,
+                    fontSize = 13.sp
+                )
+            }
+        }
+
+        // Honest Sync State Summary
+        if (profile != null) {
+            item {
+                val tone = when (profile.honestSyncState) {
+                    is HonestSyncState.P2pVerified -> CalloutTone.OK
+                    is HonestSyncState.ConcurrentConflict, is HonestSyncState.HistoryGapPaused -> CalloutTone.DANGER
+                    is HonestSyncState.HubUnverified, is HonestSyncState.HubOffline, is HonestSyncState.Queued -> CalloutTone.PENDING
+                    is HonestSyncState.LocalOnly -> CalloutTone.NEUTRAL
+                }
+                val (title, body) = when (val st = profile.honestSyncState) {
+                    is HonestSyncState.LocalOnly -> "仅保存在本机" to "尚未配对其他设备或绑定自建同步中心。你的密文保险库完全离线保存在本机。"
+                    is HonestSyncState.Queued -> "有 ${st.count} 个密文对象待同步" to "本地已生成内容寻址的不可变 .kfobj 密文对象，随时可通过局域网或自建中心增量同步。"
+                    is HonestSyncState.P2pVerified -> "已与 ${st.peerName} 直连核验" to "最新修订头已与可信设备点对点核对一致（P-256 + ML-DSA-65 / KFS1）。"
+                    is HonestSyncState.HubUnverified -> "自建中心已同步（未独立核验）" to "已与 ${st.endpointHost} 完成盲密文交换。由于自建中心不可信，Keyfold 诚实标注为「未独立核验」，建议定期局域网直连核对。"
+                    is HonestSyncState.HubOffline -> "自建中心暂时离线" to "无法连接 ${st.endpointHost}，但所有本地数据完整可用，恢复连接后自动幂等补传。"
+                    is HonestSyncState.ConcurrentConflict -> "发现 ${st.branchCount} 处并发分支冲突" to "Rust core/sync 检测到多设备离线编辑，已保留全部密文分支，请下方手动双父合并。"
+                    is HonestSyncState.HistoryGapPaused -> "历史缺口 ${st.missingParentShortHex} · 已暂停" to "远端缺少前序父版本，为防止静默回滚或省略攻击，Keyfold 已拒绝覆盖本机副本。"
+                }
+                DesignCallout(title = title, body = body, tone = tone)
+            }
+        }
+
+        // Active Conflicts Card
+        if (uiState.conflicts.isNotEmpty()) {
+            item {
+                GroupedCard {
+                    Text("待手动合并的并发冲突（PreserveBranches）", color = palette.danger, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    uiState.conflicts.forEach { conflict ->
+                        Surface(
+                            onClick = { onOpenConflictMerge(conflict) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.dangerBg
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text("${conflict.itemTitle} (${conflict.domain})", color = palette.ink, fontWeight = FontWeight.Bold)
+                                    Text("${conflict.branches.size} 个并行密文版本 · 点击对比并双父合并", color = palette.danger, fontSize = 12.sp)
+                                }
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.danger)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // History Gap Action
+        if (profile?.missingParentHex != null) {
+            item {
+                GroupedCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Warning, contentDescription = null, tint = palette.danger)
+                        Text("历史缺口防护已触发 (${profile.missingParentHex})", color = palette.danger, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "请先与持有完整历史的可信设备（Mac / iPhone）执行一次局域网直连补全父对象，或在测试完成后解除该演示标记。",
+                        color = palette.sub,
+                        fontSize = 12.5.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    IndigoSecondaryButton(text = "清除演示历史缺口状态") {
+                        controller.clearHistoryGapDemo()
+                        onToast("已清除历史缺口状态")
+                    }
+                }
+            }
+        }
+
+        // Channel 1: LAN Direct Peer Sync (`_keyfold._tcp` + Rust `KFS1`)
+        item {
+            GroupedCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("局域网直连同步（推荐）", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text("mDNS (_keyfold._tcp) + Rust KFS1 协议帧", color = palette.muted, fontSize = 12.sp)
+                    }
+                    SyncDeviceArt(isNas = false)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // LAN TCP listener status
+                val port = uiState.lanListeningPort
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (port != null) "本机监听端口：TCP $port（可被 Mac / iPhone 发现）" else "局域网直连监听未开启",
+                        color = if (port != null) palette.ok else palette.sub,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    TextButton(onClick = {
+                        if (port != null) {
+                            controller.stopLANServer()
+                            onToast("已停止局域网监听")
+                        } else {
+                            runCatching {
+                                val p = controller.startLANServer()
+                                onToast("已开启局域网监听端口 $p")
+                            }.onFailure { onToast("启动失败：${it.message}") }
+                        }
+                    }) {
+                        Text(if (port != null) "停止" else "开启监听", color = palette.brand, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // Live NSD discovered peers
+                if (discoveredPeers.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("发现附近 Keyfold 设备（NSD）：", color = palette.muted, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    discoveredPeers.forEach { peer ->
+                        Surface(
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        val s = controller.syncWithLANPeer(peer.host, peer.port, peer.displayName)
+                                        onToast("直连完成：上传 ${s.uploadedCount} / 下载 ${s.downloadedCount}")
+                                    }.onFailure { onToast("直连失败：${it.message}") }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = palette.wash
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(peer.displayName, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text("${peer.host}:${peer.port}", color = palette.muted, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
+                                }
+                                Text("直连同步", color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                } else {
+                    Text(
+                        if (isBrowsing) "正在扫描局域网 _keyfold._tcp 设备，或手动填写 IP 与端口直连：" else "手动填写局域网对端 IP 与端口直连：",
+                        color = palette.muted,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = manualHost,
+                        onValueChange = { manualHost = it },
+                        label = { Text("对端 IP") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = manualPort,
+                        onValueChange = { manualPort = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("端口") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IndigoPrimaryButton(
+                        text = if (uiState.isSyncing) "同步中…" else "局域网直连同步",
+                        enabled = !uiState.isSyncing && manualHost.isNotBlank() && manualPort.toIntOrNull() != null,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val p = manualPort.toIntOrNull() ?: return@IndigoPrimaryButton
+                        scope.launch {
+                            runCatching {
+                                val summary = controller.syncWithLANPeer(manualHost.trim(), p)
+                                onToast("直连同步完成：↑${summary.uploadedCount} ↓${summary.downloadedCount}")
+                            }.onFailure { onToast("直连失败：${it.message}") }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                IndigoSecondaryButton(text = "当面配对新设备（X-Wing 抗量子通道）", onClick = onOpenPairing)
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(
+                    onClick = {
+                        controller.triggerConcurrentConflictDemo()
+                        onToast("已构造真实双分支加密冲突，请点击上方卡片合并")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("诊断工具：构造真实双分支并发冲突（验证 PreserveBranches）", color = palette.muted, fontSize = 12.sp)
+                }
+            }
+        }
+
+        // Channel 2: Synology DSM / Self-Hosted `keyfold-syncd` (Protocol v0)
+        item {
+            val safety = SynologyHubClient.evaluateNetworkSafety(hubUrl)
+            GroupedCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("群晖 / 自建盲密文中心", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text("Protocol v0 · 服务端永远只存 SHA-256 盲密文", color = palette.muted, fontSize = 12.sp)
+                    }
+                    SyncDeviceArt(isNas = true)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = hubUrl,
+                    onValueChange = { hubUrl = it; healthStatus = null },
+                    label = { Text("HTTPS 内网 / VPN 地址（或本机 http://10.0.2.2:8443）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val (safetyText, safetyColor) = when (safety) {
+                    SynologyNetworkSafety.PRIVATE_OR_VPN -> "✓ 私有内网 / VPN / 本地回环地址（安全建议通过）" to palette.ok
+                    SynologyNetworkSafety.PUBLIC_EXPOSURE_WARNING -> "⚠ 检测到公网域名，强烈建议改用 Tailscale / WireGuard 内网访问" to palette.pending
+                    SynologyNetworkSafety.INVALID_URL -> "✗ 远程地址必须使用 HTTPS（明文 HTTP 仅允许回环测试）" to palette.danger
+                }
+                Text(safetyText, color = safetyColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = hubToken,
+                    onValueChange = { hubToken = it },
+                    label = { Text("独立设备 Bearer 凭证（非主密码）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (healthStatus != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(healthStatus!!, color = palette.brand, fontSize = 12.sp)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                val hub = profile?.synologyHub
+                if (hub == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IndigoSecondaryButton(
+                            text = "检测 /v0/health",
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            scope.launch {
+                                val ok = runCatching {
+                                    SynologyHubClient(hubUrl, profile?.spaceIDString ?: "sp_check", { hubToken }).checkHealth()
+                                }.getOrDefault(false)
+                                healthStatus = if (ok) "✓ /v0/health 200 OK · 自建中心在线" else "✗ 无法连接到 /v0/health"
+                            }
+                        }
+                        IndigoPrimaryButton(
+                            text = "绑定同步中心",
+                            enabled = safety != SynologyNetworkSafety.INVALID_URL,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            controller.initiateSynologyBinding(hubUrl, hubToken)
+                            controller.approveSynologyBinding()
+                            onToast("已绑定自建同步中心，可立即上传盲密文")
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IndigoPrimaryButton(
+                            text = if (uiState.isSyncing) "同步中…" else "立即盲密文同步",
+                            enabled = !uiState.isSyncing,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            scope.launch {
+                                controller.runSynologyAsyncSync()
+                                onToast("自建中心同步流程已执行，请查看下方日志")
+                            }
+                        }
+                        IndigoSecondaryButton(
+                            text = "解绑",
+                            modifier = Modifier.weight(0.55f)
+                        ) {
+                            controller.unbindSynologyHub()
+                            onToast("已解绑自建同步中心（本机数据不受影响）")
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TextButton(onClick = { controller.toggleSynologyOfflineDemo() }) {
+                            Text("模拟离线容错", color = palette.muted, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { controller.triggerHistoryGapDemo() }) {
+                            Text("模拟历史缺口阻断", color = palette.muted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sync Audit Log
+        if (uiState.syncActivityLog.isNotEmpty()) {
+            item {
+                GroupedCard {
+                    Text("最近一次同步审计日志", color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    uiState.syncActivityLog.forEach { line ->
+                        Text(
+                            line,
+                            color = palette.sub,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Face-to-Face X-Wing HPKE Pairing Screen
+
+@Composable
+fun FaceToFacePairingScreen(
+    uiState: VaultUiState,
+    controller: VaultController,
+    initialMode: Int = 0, // 0 = Receiver (new device), 1 = Sender (existing unlocked device)
+    onBack: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val palette = LocalIndigo.current
+    val scope = rememberCoroutineScope()
+    var mode by remember { mutableIntStateOf(initialMode) }
+    var targetHost by remember { mutableStateOf("192.168.1.10") }
+    var targetPort by remember { mutableStateOf("") }
+    var fetchedOffer by remember { mutableStateOf<PairingOfferDTO?>(null) }
+    var fetchedFingerprint by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = {
+                controller.cancelReceivingPairing()
+                onBack()
+            }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+            }
+            Column {
+                Text("当面配对（X-Wing HPKE）", color = palette.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text("ML-KEM-768 + X25519 混合抗量子加密 · 一次性 3 分钟会话", color = palette.muted, fontSize = 11.5.sp)
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("本机作为新设备（接收）", "向新设备发送当前身份").forEachIndexed { idx, label ->
+                val sel = mode == idx
+                Surface(
+                    onClick = { mode = idx; errorMsg = null },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (sel) palette.action else palette.card,
+                    border = BorderStroke(0.75.dp, palette.line)
+                ) {
+                    Text(
+                        label,
+                        color = if (sel) Color.White else palette.ink,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                }
+            }
+        }
+
+        if (mode == 0) {
+            // Receiver Side
+            val fp = uiState.activePairingFingerprint
+            val port = uiState.lanListeningPort
+            GroupedCard {
+                Text("新设备接收端", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "开启一次性 X-Wing 接收窗口后，请在已有设备（Mac / iPhone / 另一台 Android）输入本机局域网 IP 与端口，并面对面核对 6 组安全指纹。",
+                    color = palette.sub,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                if (fp != null && port != null) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = palette.brandBase
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("6 组双向核对指纹（必须与发送端逐字一致）", color = palette.brandMid, fontSize = 12.sp)
+                            Text(
+                                fp,
+                                color = Color.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text("正在监听局域网 TCP 端口：$port（单次有效，3 分钟过期）", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    IndigoSecondaryButton(text = "取消接收并立即擦除临时私钥") {
+                        controller.cancelReceivingPairing()
+                        onToast("已擦除 X-Wing 临时私钥")
+                    }
+                } else {
+                    IndigoPrimaryButton(text = "开启 3 分钟 X-Wing 接收窗口") {
+                        runCatching {
+                            val (p, _, _) = controller.startReceivingPairing()
+                            onToast("X-Wing 接收窗口已开启（端口 $p）")
+                        }.onFailure { errorMsg = it.message }
+                    }
+                }
+            }
+        } else {
+            // Sender Side
+            GroupedCard {
+                Text("旧设备发送端（需先解锁）", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "仅当面核对 6 组指纹完全一致后，才使用对端 X-Wing 公钥封装本身份的 256-bit Secret Key 与 KFW1 根密钥信封（不传主密码）。",
+                    color = palette.sub,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = targetHost,
+                        onValueChange = { targetHost = it },
+                        label = { Text("接收端 IP") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = targetPort,
+                        onValueChange = { targetPort = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("端口") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                IndigoSecondaryButton(text = if (busy) "连接中…" else "1. 获取新设备 X-Wing 公钥与核对指纹") {
+                    val p = targetPort.toIntOrNull()
+                    if (p == null) {
+                        errorMsg = "请输入有效端口号"
+                        return@IndigoSecondaryButton
+                    }
+                    busy = true
+                    errorMsg = null
+                    scope.launch {
+                        try {
+                            val (offer, fp) = controller.fetchPeerPairingOffer(targetHost, p)
+                            fetchedOffer = offer
+                            fetchedFingerprint = fp
+                        } catch (e: Exception) {
+                            errorMsg = e.message ?: "获取配对信息失败"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+
+                val offer = fetchedOffer
+                val fp = fetchedFingerprint
+                if (offer != null && fp != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Surface(shape = RoundedCornerShape(16.dp), color = palette.wash) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("对端设备：${offer.receiverDeviceName}", color = palette.ink, fontWeight = FontWeight.Bold)
+                            Text(
+                                fp,
+                                color = palette.brand,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IndigoPrimaryButton(
+                            text = "指纹一致，加密发送",
+                            enabled = !busy && uiState.isUnlocked,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            val p = targetPort.toIntOrNull() ?: return@IndigoPrimaryButton
+                            busy = true
+                            errorMsg = null
+                            scope.launch {
+                                try {
+                                    val peerName = controller.completeXWingPairingAsSender(offer, targetHost, p)
+                                    fetchedOffer = null
+                                    fetchedFingerprint = null
+                                    onToast("已通过 X-Wing 抗量子通道成功配对 $peerName")
+                                    onBack()
+                                } catch (e: Exception) {
+                                    errorMsg = e.message ?: "配对发送失败"
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                        IndigoSecondaryButton(
+                            text = "指纹不一致",
+                            modifier = Modifier.weight(0.65f)
+                        ) {
+                            fetchedOffer = null
+                            fetchedFingerprint = null
+                            errorMsg = "安全指纹核对不一致，已中止本次配对"
+                        }
+                    }
+                }
+            }
+        }
+
+        if (errorMsg != null) {
+            Text(errorMsg!!, color = palette.danger, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+// MARK: - Real 2-Parent Conflict Merge Screen
+
+@Composable
+fun ConflictMergeScreen(
+    conflict: ConflictBranch,
+    controller: VaultController,
+    onBack: () -> Unit,
+    onMerged: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    val branchA = conflict.branches[0]
+    val branchB = conflict.branches[1]
+    var selectedBase by remember { mutableIntStateOf(0) }
+    var mergedPassword by remember(selectedBase) {
+        mutableStateOf(if (selectedBase == 0) branchA.password else branchB.password)
+    }
+    var mergedNotes by remember(selectedBase) {
+        mutableStateOf(if (selectedBase == 0) branchA.notes else branchB.notes)
+    }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+            }
+            Column {
+                Text("手动双父合并冲突", color = palette.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text("${conflict.itemTitle} · ${conflict.domain}", color = palette.muted, fontSize = 12.5.sp)
+            }
+        }
+
+        DesignCallout(
+            title = "零静默覆盖原则（Rust core/sync PreserveBranches）",
+            body = "系统保留了两个并行密文分支。下方选择要保留的基准版本并可微调最终值，保存后将写入一条包含两个父修订号（parents = [A, B]）的加密合并记录。",
+            tone = CalloutTone.PENDING
+        )
+
+        listOf(branchA, branchB).forEachIndexed { idx, branch ->
+            val sel = selectedBase == idx
+            Surface(
+                onClick = { selectedBase = idx },
+                shape = RoundedCornerShape(18.dp),
+                color = if (sel) palette.wash else palette.card,
+                border = BorderStroke(if (sel) 1.6.dp else 0.75.dp, if (sel) palette.action else palette.line)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "分支 ${if (idx == 0) "A" else "B"} · ${branch.authorDeviceName}",
+                            color = palette.brand,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp
+                        )
+                        Text(branch.shortRevisionHex, color = palette.muted, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
+                    }
+                    Text("密码：${branch.password}", color = palette.ink, fontFamily = FontFamily.Monospace, fontSize = 13.5.sp)
+                    if (branch.notes.isNotBlank()) {
+                        Text("备注：${branch.notes}", color = palette.sub, fontSize = 12.5.sp)
+                    }
+                }
+            }
+        }
+
+        GroupedCard {
+            Text("合并后的最终内容", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = mergedPassword,
+                onValueChange = { mergedPassword = it },
+                label = { Text("合并后的密码") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = mergedNotes,
+                onValueChange = { mergedNotes = it },
+                label = { Text("合并后的备注") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (errorMsg != null) Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
+
+        val chosen = if (selectedBase == 0) branchA else branchB
+        IndigoPrimaryButton(text = "写入双父合并版本（SingleHead）") {
+            try {
+                controller.resolveConflict(
+                    itemId = conflict.id,
+                    title = chosen.title,
+                    domain = chosen.domain,
+                    username = chosen.username,
+                    password = mergedPassword,
+                    notes = mergedNotes,
+                    sections = chosen.sections
+                )
+                onMerged()
+            } catch (e: Exception) {
+                errorMsg = e.message ?: "合并失败"
+            }
+        }
+    }
+}
+
+// MARK: - Autofill Exact-Domain Match & Phishing Lookalike Preview Screen
+
+@Composable
+fun AutofillPreviewScreen(
+    uiState: VaultUiState,
+    controller: VaultController,
+    onToast: (String) -> Unit
+) {
+    val palette = LocalIndigo.current
+    val context = LocalContext.current
+    var testDomain by remember { mutableStateOf(uiState.items.firstOrNull()?.domain ?: "github.com") }
+    val cleanTest = testDomain.trim().lowercase()
+    val hasNonAscii = cleanTest.any { it.code > 127 }
+    val validFormat = VaultController.isValidExactDomain(cleanTest) && !hasNonAscii
+    val matchedAccounts = remember(uiState.items, cleanTest, validFormat) {
+        if (validFormat) controller.accounts(cleanTest) else emptyList()
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 110.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("精确域名自动填充", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "严格全等域名匹配，零模糊子域匹配，零网络图标泄露，自动拦截同形字钓鱼网站。",
+                    color = palette.sub,
+                    fontSize = 13.sp
+                )
+            }
+        }
+
+        item {
+            GroupedCard {
+                Text("实时域名安全模拟校验", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = testDomain,
+                    onValueChange = { testDomain = it },
+                    label = { Text("输入目标页面域名") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("github.com", "githuЬ.com", "github.com.evil.net").forEach { sample ->
+                        Surface(
+                            onClick = { testDomain = sample },
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.wash
+                        ) {
+                            Text(
+                                sample,
+                                color = palette.brand,
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            when {
+                hasNonAscii -> DesignCallout(
+                    title = "已阻断：检测到非 ASCII 同形字钓鱼域名",
+                    body = "目标域名「$cleanTest」包含非标准 ASCII 字符（IDN Homograph 攻击特征），Keyfold 拒绝自动填充任何密码。",
+                    tone = CalloutTone.DANGER
+                )
+
+                !validFormat -> DesignCallout(
+                    title = "域名格式无效，禁止填充",
+                    body = "仅对标准精确域名执行匹配，拒绝 IP、含路径 URL 或异常主机名。",
+                    tone = CalloutTone.DANGER
+                )
+
+                matchedAccounts.isEmpty() -> DesignCallout(
+                    title = "零模糊匹配 · 未找到 $cleanTest 的凭据",
+                    body = "Keyfold 绝不会把父域、兄弟子域或相似域名（例如 github.com.evil.net）的密码填充到当前站点。",
+                    tone = CalloutTone.NEUTRAL
+                )
+
+                else -> GroupedCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = palette.ok)
+                        Text(
+                            "精确匹配通过 · 找到 ${matchedAccounts.size} 个可用账号",
+                            color = palette.ok,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    matchedAccounts.forEachIndexed { idx, acc ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    SecureClipboardHelper.copySensitive(context, "Keyfold 密码", acc.password)
+                                    onToast("已安全复制 ${acc.username} 的密码（45 秒后清空）")
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    acc.username + if (idx == 0) "（默认）" else "",
+                                    color = palette.ink,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(acc.domain, color = palette.muted, fontSize = 12.sp)
+                            }
+                            Text("安全填入", color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        if (idx < matchedAccounts.lastIndex) HorizontalDivider(color = palette.line, thickness = 0.5.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Identity & Security Screen
+
+@Composable
+fun IdentitySecurityScreen(
+    uiState: VaultUiState,
+    controller: VaultController,
+    onOpenIdentityPicker: () -> Unit,
+    onChangeMasterPassword: () -> Unit,
+    onLockNow: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val palette = LocalIndigo.current
+    val context = LocalContext.current
+    val profile = uiState.activeProfile ?: return
+    var showEmergencyKit by remember { mutableStateOf(false) }
+    var emergencyGroups by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bg)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 110.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Text("身份与安全", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        }
+
+        // Active Identity Card
+        item {
+            GroupedCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    IdentityAvatar(glyph = profile.glyph, size = 50.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(profile.displayName, color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "空间 ID：${profile.shortSpaceID} · Gen ${profile.keyGeneration}",
+                            color = palette.muted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp
+                        )
+                    }
+                    TextButton(onClick = onOpenIdentityPicker) {
+                        Text("切换", color = palette.brand, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    onClick = {
+                        SecureClipboardHelper.copySensitive(context, "Keyfold Space ID", profile.spaceIDString)
+                        onToast("已复制完整空间 ID（${profile.spaceIDString}）")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = palette.wash
+                ) {
+                    Text(
+                        "完整空间编号：${profile.spaceIDString}（点击复制）",
+                        color = palette.sub,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp)
+                    )
+                }
+            }
+        }
+
+        // Hardware & Crypto Protection Summary
+        item {
+            GroupedCard {
+                Text("Android 本机防护状态", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(10.dp))
+                val hasKey = controller.hasLocalSecretKey(profile)
+                SecuritySpecRow("Secret Key 存储", if (hasKey) "Android Keystore AES-256-GCM 硬件封装" else "缺失（需应急卡恢复）", if (hasKey) palette.ok else palette.danger)
+                HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
+                SecuritySpecRow("防截屏与后台遮罩", "FLAG_SECURE + 退入后台立即清零根密钥", palette.ok)
+                HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
+                SecuritySpecRow("云端备份排除", "allowBackup=false · 零明文落盘", palette.ok)
+                HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
+                SecuritySpecRow("共享密码核心", "Rust core/crypto + core/sync (JNI)", palette.brand)
+            }
+        }
+
+        // Security Actions
+        item {
+            GroupedCard(contentPadding = 0.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onChangeMasterPassword() }
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("修改主密码", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("使用全新 Argon2id 盐值重封装 KFW1 根密钥", color = palette.muted, fontSize = 12.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                }
+                HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            runCatching {
+                                emergencyGroups = controller.loadEmergencyKitGroupsForActiveProfile()
+                                showEmergencyKit = true
+                            }.onFailure { onToast("读取应急卡失败：${it.message}") }
+                        }
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("查看 14 组离线应急卡（KF1-…）", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("256-bit Secret Key + 24-bit 校验码", color = palette.muted, fontSize = 12.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                }
+            }
+        }
+
+        // Trusted Peers
+        item {
+            GroupedCard {
+                Text("已授权可信设备（${profile.trustedPeers.size}）", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(8.dp))
+                if (profile.trustedPeers.isEmpty()) {
+                    Text("尚未配对其他设备，可前往「同步」标签使用 X-Wing 抗量子通道当面配对。", color = palette.muted, fontSize = 13.sp)
+                } else {
+                    profile.trustedPeers.forEachIndexed { idx, peer ->
+                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                            Text(peer.name, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+                            Text(
+                                "${peer.deviceIDHex} · ${peer.mldsa65Fingerprint}",
+                                color = palette.muted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        if (idx < profile.trustedPeers.lastIndex) HorizontalDivider(color = palette.line, thickness = 0.5.dp)
+                    }
+                }
+            }
+        }
+
+        item {
+            IndigoPrimaryButton(text = "立即锁定并清零内存根密钥", isDanger = true, onClick = onLockNow)
+        }
+    }
+
+    if (showEmergencyKit) {
+        AlertDialog(
+            onDismissRequest = { showEmergencyKit = false },
+            title = { Text("离线应急卡（请勿截图）") },
+            text = {
+                EmergencyKeyCard(identityName = profile.displayName, groups = emergencyGroups)
+            },
+            confirmButton = {
+                TextButton(onClick = { showEmergencyKit = false }) { Text("关闭", fontWeight = FontWeight.Bold) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SecuritySpecRow(title: String, value: String, valueColor: Color) {
+    val palette = LocalIndigo.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = palette.sub, fontSize = 13.sp)
+        Text(value, color = valueColor, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+    }
+}

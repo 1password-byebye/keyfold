@@ -1,0 +1,275 @@
+package app.keyfold.android.core
+
+import java.net.URI
+import java.util.Arrays
+import java.util.Base64
+import java.util.UUID
+
+sealed class HonestSyncState {
+    data object LocalOnly : HonestSyncState()
+    data class Queued(val count: Int) : HonestSyncState()
+    data class P2pVerified(val peerName: String, val verifiedAtMs: Long) : HonestSyncState()
+    data class HubUnverified(val endpointHost: String, val pendingUploads: Int, val lastSyncAtMs: Long?) : HonestSyncState()
+    data class HubOffline(val endpointHost: String, val pendingUploads: Int) : HonestSyncState()
+    data class ConcurrentConflict(val branchCount: Int, val itemTitle: String) : HonestSyncState()
+    data class HistoryGapPaused(val missingParentShortHex: String) : HonestSyncState()
+}
+
+enum class IdentityGlyph(val label: String, val raw: String) {
+    USER("个人", "user"),
+    WORK("工作", "work"),
+    HOUSE("家庭", "house"),
+    SHIELD("盾牌", "shield"),
+    STAR("星标", "star");
+
+    companion object {
+        fun fromRaw(raw: String): IdentityGlyph = entries.firstOrNull { it.raw == raw } ?: USER
+    }
+}
+
+data class TrustedPeer(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val deviceIDHex: String,
+    val p256Fingerprint: String,
+    val mldsa65Fingerprint: String,
+    val lastVerifiedAtMs: Long? = null
+)
+
+data class SynologyHubConfig(
+    val endpointURL: String,
+    val tlsFingerprint: String,
+    val deviceAuthPublicKeyFingerprint: String,
+    val authToken: String = "keyfold-dev-token",
+    val isApprovedByDSM: Boolean = false,
+    val isSimulatedOffline: Boolean = false,
+    val lastSyncedAtMs: Long? = null
+) {
+    val hostDisplay: String
+        get() = try {
+            val u = URI(endpointURL)
+            if (u.port > 0) "${u.host}:${u.port}" else (u.host ?: endpointURL)
+        } catch (_: Exception) {
+            endpointURL
+        }
+}
+
+data class IdentityProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val vaultIDBase64: String,
+    val displayName: String,
+    val glyph: IdentityGlyph = IdentityGlyph.USER,
+    val keyGeneration: Int = 1,
+    val localDeviceIDBase64: String,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val trustedPeers: List<TrustedPeer> = emptyList(),
+    val synologyHub: SynologyHubConfig? = null,
+    val lastPeerVerifiedAtMs: Long? = null,
+    val pendingPeerCount: Int = 0,
+    val pendingHubCount: Int = 0,
+    val hasConflict: Boolean = false,
+    val conflictItemTitle: String? = null,
+    val missingParentHex: String? = null,
+    val defaultAccountIDs: Map<String, String> = emptyMap()
+) {
+    val vaultID: ByteArray get() = Base64.getDecoder().decode(vaultIDBase64)
+    val localDeviceID: ByteArray get() = Base64.getDecoder().decode(localDeviceIDBase64)
+    val spaceIDString: String get() = "sp_" + vaultID.toHexLower()
+    val shortSpaceID: String
+        get() {
+            val full = spaceIDString
+            return if (full.length > 14) "${full.take(9)}…${full.takeLast(4)}" else full
+        }
+    val totalQueueCount: Int get() = maxOf(pendingPeerCount, pendingHubCount)
+
+    val honestSyncState: HonestSyncState
+        get() {
+            missingParentHex?.let { return HonestSyncState.HistoryGapPaused(it) }
+            if (hasConflict) {
+                return HonestSyncState.ConcurrentConflict(2, conflictItemTitle ?: "账号")
+            }
+            synologyHub?.let { hub ->
+                if (hub.isApprovedByDSM && hub.isSimulatedOffline) {
+                    return HonestSyncState.HubOffline(hub.hostDisplay, pendingHubCount)
+                }
+            }
+            if (totalQueueCount > 0 && (trustedPeers.isNotEmpty() || synologyHub?.isApprovedByDSM == true)) {
+                return HonestSyncState.Queued(totalQueueCount)
+            }
+            val peer = trustedPeers.firstOrNull()
+            if (peer != null && lastPeerVerifiedAtMs != null) {
+                val hub = synologyHub
+                if (hub != null && hub.lastSyncedAtMs != null && hub.lastSyncedAtMs > lastPeerVerifiedAtMs) {
+                    return HonestSyncState.HubUnverified(hub.hostDisplay, pendingHubCount, hub.lastSyncedAtMs)
+                }
+                return HonestSyncState.P2pVerified(peer.name, lastPeerVerifiedAtMs)
+            }
+            synologyHub?.let { hub ->
+                if (hub.isApprovedByDSM) {
+                    return HonestSyncState.HubUnverified(hub.hostDisplay, pendingHubCount, hub.lastSyncedAtMs)
+                }
+            }
+            return HonestSyncState.LocalOnly
+        }
+}
+
+enum class ExtraFieldType(val title: String, val isSecret: Boolean) {
+    QUESTION("安全问题", true),
+    PASSWORD("密码", true),
+    OTP("一次性密码", false),
+    TEXT("文本", false),
+    URL("网址 (URL)", false),
+    EMAIL("电子邮件", false),
+    TEL("电话", false),
+    ADDRESS("地址", false);
+
+    val defaultLabel: String
+        get() = when (this) {
+            QUESTION -> ""
+            URL -> "网址"
+            else -> title
+        }
+
+    val copyActionTitle: String
+        get() = if (this == QUESTION) "答案" else title
+}
+
+data class ExtraField(
+    val id: String = UUID.randomUUID().toString(),
+    val type: ExtraFieldType,
+    val label: String,
+    val value: String = "",
+    val region: String = "",
+    val postal: String = ""
+) {
+    val displayPreview: String
+        get() = when {
+            type.isSecret -> "••••••••••"
+            type == ExtraFieldType.OTP -> if (value.isBlank()) "未设置" else "已设置"
+            type == ExtraFieldType.ADDRESS -> listOf(region, value, postal)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+            else -> value
+        }
+}
+
+data class FieldSection(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "",
+    val fields: List<ExtraField> = emptyList()
+) {
+    val isUngrouped: Boolean get() = name.trim().isEmpty()
+}
+
+data class LoginItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val domain: String,
+    val username: String,
+    val password: String,
+    val notes: String = "",
+    val isFavorite: Boolean = false,
+    val sections: List<FieldSection> = listOf(FieldSection(name = "", fields = emptyList())),
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val lastUsedAtMs: Long = System.currentTimeMillis(),
+    val revisionIDBase64: String,
+    val objectIDHex: String = "",
+    val authorDeviceName: String = "Android",
+    val keyGeneration: Int = 1,
+    val dualSignatureVerified: Boolean = true
+) {
+    val revisionID: ByteArray get() = Base64.getDecoder().decode(revisionIDBase64)
+    val shortRevisionHex: String get() = "rev_" + revisionID.take(4).toByteArray().toHexLower()
+
+    val primaryOTPField: ExtraField?
+        get() = sections.flatMap { it.fields }.firstOrNull { it.type == ExtraFieldType.OTP && it.value.isNotBlank() }
+
+    val hasExtendedFields: Boolean
+        get() = sections.any { sec -> !sec.isUngrouped || sec.fields.any { it.type != ExtraFieldType.OTP } }
+}
+
+data class PlatformGroup(
+    val domain: String,
+    val accounts: List<LoginItem>
+) {
+    val primaryAccount: LoginItem get() = accounts.first()
+    val title: String get() = primaryAccount.title
+    val isFavorite: Boolean get() = accounts.any { it.isFavorite }
+    val isMultiAccount: Boolean get() = accounts.size > 1
+    val mostRecentUseMs: Long get() = accounts.maxOfOrNull { it.lastUsedAtMs } ?: primaryAccount.updatedAtMs
+}
+
+data class ConflictBranch(
+    val id: String,
+    val itemTitle: String,
+    val domain: String,
+    val branches: List<LoginItem>
+)
+
+enum class SyncChannelKind { PEER_DIRECT, SYNOLOGY_HUB }
+
+data class SyncRunSummary(
+    val channel: SyncChannelKind,
+    val uploadedCount: Int,
+    val downloadedCount: Int,
+    val skippedCount: Int,
+    val conflictCount: Int,
+    val missingParentHex: String?,
+    val checkpointVerified: Boolean,
+    val logLines: List<String>
+)
+
+data class SyncPersistenceState(
+    val uploadedPeerObjectIDs: MutableSet<String> = mutableSetOf(),
+    val uploadedHubObjectIDs: MutableSet<String> = mutableSetOf(),
+    val lastVerifiedHeadHexes: List<String> = emptyList()
+)
+
+enum class VaultSortOrder(val label: String, val shortLabel: String) {
+    RECENT("最近使用", "最近使用"),
+    ALPHABETICAL("按名称排列", "名称")
+}
+
+class VaultActionException(val kind: Kind, override val message: String) : Exception(message) {
+    enum class Kind {
+        LOCKED,
+        EMPTY_REQUIRED_FIELDS,
+        INVALID_DOMAIN,
+        DUPLICATE_USERNAME,
+        DUPLICATE_IDENTITY_NAME,
+        WRONG_CURRENT_PASSWORD
+    }
+}
+
+data class CreatedIdentityReceipt(
+    val profile: IdentityProfile,
+    val emergencyKitString: String,
+    val emergencyKitGroups: List<String>
+)
+
+/**
+ * Holds sensitive key bytes strictly in memory and zeroes them explicitly on lock/wipe.
+ */
+class MutableSecretBox(initial: ByteArray) {
+    private val lock = Any()
+    private var bytes: ByteArray? = initial.copyOf()
+
+    fun <T> withBytes(block: (ByteArray) -> T): T {
+        val copy = synchronized(lock) {
+            bytes?.copyOf() ?: throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定")
+        }
+        return try {
+            block(copy)
+        } finally {
+            Arrays.fill(copy, 0)
+        }
+    }
+
+    fun wipe() {
+        synchronized(lock) {
+            bytes?.let { Arrays.fill(it, 0) }
+            bytes = null
+        }
+    }
+}

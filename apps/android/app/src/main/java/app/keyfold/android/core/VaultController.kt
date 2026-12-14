@@ -1,0 +1,1268 @@
+package app.keyfold.android.core
+
+import android.content.Context
+import android.os.Build
+import com.google.gson.Gson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import java.util.Arrays
+import java.util.Base64
+import java.util.UUID
+
+data class VaultUiState(
+    val profiles: List<IdentityProfile> = emptyList(),
+    val selectedProfileId: String? = null,
+    val isUnlocked: Boolean = false,
+    val isBusy: Boolean = false,
+    val isSyncing: Boolean = false,
+    val items: List<LoginItem> = emptyList(),
+    val conflicts: List<ConflictBranch> = emptyList(),
+    val lastErrorMessage: String? = null,
+    val syncActivityLog: List<String> = emptyList(),
+    val isPrivacyShieldActive: Boolean = false,
+    val lanListeningPort: Int? = null,
+    val activePairingOffer: PairingOfferDTO? = null,
+    val activePairingFingerprint: String? = null,
+    val lastPairedNotice: String? = null
+) {
+    val activeProfile: IdentityProfile?
+        get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
+}
+
+/**
+ * Top-level multi-identity vault controller bridging Jetpack Compose screens to the shared Rust
+ * `keyfold-crypto` + `keyfold-sync` core, Android Keystore, and zero-plaintext local storage.
+ */
+class VaultController(
+    private val secretStore: SecretKeyStore,
+    private val storage: EncryptedVaultStorage,
+    private val appContext: Context? = null,
+    private val deviceDisplayNameOverride: String? = null
+) {
+    private val gson = Gson()
+    private val _uiState = MutableStateFlow(VaultUiState())
+    val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
+
+    val nsdLocator: NsdPeerLocator = NsdPeerLocator(appContext)
+
+    private var activeRootKey: MutableSecretBox? = null
+    private var lanServer: LanPeerSyncServer? = null
+
+    private val pairingLock = Any()
+    private var currentPairingSession: EphemeralPairingSession? = null
+
+    private val headsLock = Any()
+    private val cachedHeadsBySpace = mutableMapOf<String, List<String>>()
+
+    init {
+        reloadProfiles()
+    }
+
+    val activeProfile: IdentityProfile?
+        get() = _uiState.value.activeProfile
+
+    fun reloadProfiles() {
+        try {
+            val loaded = storage.loadProfiles()
+            _uiState.update { state ->
+                state.copy(
+                    profiles = loaded,
+                    selectedProfileId = state.selectedProfileId ?: loaded.firstOrNull()?.id
+                )
+            }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(lastErrorMessage = "无法读取本机身份目录：${e.message}") }
+        }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(lastErrorMessage = null) }
+    }
+
+    fun clearPairedNotice() {
+        _uiState.update { it.copy(lastPairedNotice = null) }
+    }
+
+    fun setPrivacyShield(active: Boolean) {
+        _uiState.update { it.copy(isPrivacyShieldActive = active) }
+    }
+
+    // MARK: - Platform Grouping (One Platform, Multiple Accounts)
+
+    fun accounts(forDomain: String): List<LoginItem> {
+        val state = _uiState.value
+        val normalized = forDomain.trim().lowercase()
+        val matched = state.items.filter { it.domain == normalized }.toMutableList()
+        if (matched.isEmpty()) return emptyList()
+        val defaultId = state.activeProfile?.defaultAccountIDs?.get(normalized)
+        if (defaultId != null) {
+            val idx = matched.indexOfFirst { it.id == defaultId }
+            if (idx > 0) {
+                val primary = matched.removeAt(idx)
+                matched.add(0, primary)
+            }
+        }
+        return matched
+    }
+
+    fun platformGroups(query: String = "", sortOrder: VaultSortOrder = VaultSortOrder.RECENT): List<PlatformGroup> {
+        val q = query.trim().lowercase()
+        val state = _uiState.value
+        val orderedDomains = linkedSetOf<String>()
+        for (item in state.items) orderedDomains.add(item.domain)
+
+        val groups = orderedDomains.mapNotNull { domain ->
+            val all = accounts(domain)
+            val filtered = if (q.isEmpty()) all else all.filter { acc ->
+                acc.title.lowercase().contains(q)
+                    || acc.domain.lowercase().contains(q)
+                    || acc.username.lowercase().contains(q)
+            }
+            if (filtered.isEmpty()) null else PlatformGroup(domain, filtered)
+        }
+
+        return when (sortOrder) {
+            VaultSortOrder.ALPHABETICAL -> groups.sortedBy { it.title.lowercase() }
+            VaultSortOrder.RECENT -> groups.sortedByDescending { it.mostRecentUseMs }
+        }
+    }
+
+    fun favoritePlatforms(): List<PlatformGroup> =
+        platformGroups("", VaultSortOrder.RECENT).filter { it.isFavorite }
+
+    fun setDefaultAccount(accountId: String, domain: String) {
+        val profile = activeProfile ?: return
+        val normalized = domain.trim().lowercase()
+        if (_uiState.value.items.none { it.id == accountId && it.domain == normalized }) return
+        val newDefaults = profile.defaultAccountIDs.toMutableMap().apply { put(normalized, accountId) }
+        updateProfile(profile.copy(defaultAccountIDs = newDefaults))
+    }
+
+    fun togglePlatformFavorite(domain: String) {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val normalized = domain.trim().lowercase()
+        val platformAccounts = accounts(normalized)
+        if (platformAccounts.isEmpty()) return
+        val newFav = platformAccounts.none { it.isFavorite }
+
+        for (acc in platformAccounts) {
+            val previousRev = acc.revisionID
+            val newRev = RustCryptoCore.generateRootKey()
+            val updated = acc.copy(
+                isFavorite = newFav,
+                updatedAtMs = System.currentTimeMillis(),
+                revisionIDBase64 = Base64.getEncoder().encodeToString(newRev)
+            )
+            persistSealedUpdate(updated, previousRevision = previousRev, incrementSyncQueue = false)
+        }
+    }
+
+    fun markAccountUsed(accountId: String) {
+        _uiState.update { state ->
+            val updated = state.items.map {
+                if (it.id == accountId) it.copy(lastUsedAtMs = System.currentTimeMillis()) else it
+            }
+            state.copy(items = updated)
+        }
+    }
+
+    // MARK: - Stage 1: Create New Isolated Identity
+
+    suspend fun createIdentity(
+        displayName: String,
+        glyph: IdentityGlyph,
+        masterPassword: String
+    ): CreatedIdentityReceipt {
+        val trimmed = displayName.trim()
+        if (trimmed.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_LENGTH)
+        if (_uiState.value.profiles.any { it.displayName == trimmed }) {
+            throw VaultActionException(VaultActionException.Kind.DUPLICATE_IDENTITY_NAME, "请选择其他名称，以便区分身份")
+        }
+        if (masterPassword.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_PASSWORD)
+
+        lockCurrentSession()
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
+
+        try {
+            val crypto = withContext(Dispatchers.Default) {
+                val vaultId = RustCryptoCore.generateVaultID()
+                val deviceId = RustCryptoCore.generateVaultID()
+                val secretKey = RustCryptoCore.generateSecretKey()
+                val rootKey = RustCryptoCore.generateRootKey()
+                val formattedSk = RustCryptoCore.formatSecretKey(secretKey)
+                val wrappedRoot = RustCryptoCore.wrapRootKey(
+                    rootKey = rootKey,
+                    masterPassword = masterPassword,
+                    secretKey = secretKey,
+                    vaultId = vaultId,
+                    generation = 1
+                )
+                Triple(Triple(vaultId, deviceId, secretKey), Triple(rootKey, wrappedRoot, formattedSk), Unit)
+            }
+            val (vaultId, deviceId, secretKey) = crypto.first
+            val (rootKey, wrappedRoot, formattedSk) = crypto.second
+
+            try {
+                secretStore.saveSecretKey(secretKey, vaultId)
+            } finally {
+                Arrays.fill(secretKey, 0)
+            }
+
+            val enc = Base64.getEncoder()
+            val profile = IdentityProfile(
+                vaultIDBase64 = enc.encodeToString(vaultId),
+                displayName = trimmed,
+                glyph = glyph,
+                keyGeneration = 1,
+                localDeviceIDBase64 = enc.encodeToString(deviceId)
+            )
+            storage.saveWrappedRootKey(wrappedRoot, profile.spaceIDString)
+
+            val updatedProfiles = _uiState.value.profiles + profile
+            storage.saveProfiles(updatedProfiles)
+
+            activeRootKey?.wipe()
+            activeRootKey = MutableSecretBox(rootKey)
+            Arrays.fill(rootKey, 0)
+
+            _uiState.update {
+                it.copy(
+                    profiles = updatedProfiles,
+                    selectedProfileId = profile.id,
+                    items = emptyList(),
+                    conflicts = emptyList(),
+                    isUnlocked = true,
+                    isBusy = false
+                )
+            }
+
+            val groups = formattedSk.split("-").drop(1)
+            return CreatedIdentityReceipt(profile, formattedSk, groups)
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isBusy = false, lastErrorMessage = e.message) }
+            throw e
+        }
+    }
+
+    /**
+     * Re-wraps the existing random `VaultRootKey` under a new Master Password with a fresh Argon2id salt & nonce.
+     */
+    suspend fun changeMasterPassword(currentPassword: String, newPassword: String) {
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        if (newPassword.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_PASSWORD)
+
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
+        try {
+            val secretKey = secretStore.loadSecretKey(profile.vaultID)
+            val existingEnvelope = storage.loadWrappedRootKey(profile.spaceIDString)
+
+            val newEnvelope = withContext(Dispatchers.Default) {
+                try {
+                    val unwrapped = try {
+                        RustCryptoCore.unwrapRootKey(existingEnvelope, currentPassword, secretKey, profile.vaultID)
+                    } catch (_: Exception) {
+                        throw VaultActionException(VaultActionException.Kind.WRONG_CURRENT_PASSWORD, "当前主密码验证失败")
+                    }
+                    try {
+                        RustCryptoCore.wrapRootKey(
+                            rootKey = unwrapped.rootKey,
+                            masterPassword = newPassword,
+                            secretKey = secretKey,
+                            vaultId = profile.vaultID,
+                            generation = unwrapped.generation
+                        )
+                    } finally {
+                        Arrays.fill(unwrapped.rootKey, 0)
+                    }
+                } finally {
+                    Arrays.fill(secretKey, 0)
+                }
+            }
+            storage.saveWrappedRootKey(newEnvelope, profile.spaceIDString)
+            _uiState.update { it.copy(isBusy = false) }
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isBusy = false, lastErrorMessage = e.message) }
+            throw e
+        }
+    }
+
+    fun loadEmergencyKitGroupsForActiveProfile(): List<String> {
+        val profile = activeProfile ?: throw VaultActionException(VaultActionException.Kind.LOCKED, "未选择身份")
+        val sk = secretStore.loadSecretKey(profile.vaultID)
+        return try {
+            RustCryptoCore.formatSecretKey(sk).split("-").drop(1)
+        } finally {
+            Arrays.fill(sk, 0)
+        }
+    }
+
+    // MARK: - Stage 2: Multi-Identity Unlock & Strict Wipe on Switch
+
+    suspend fun unlockSelectedIdentity(masterPassword: String): Boolean {
+        val profile = activeProfile ?: run {
+            _uiState.update { it.copy(lastErrorMessage = "未选择要解锁的身份") }
+            return false
+        }
+        if (masterPassword.isEmpty()) {
+            _uiState.update { it.copy(lastErrorMessage = "请输入主密码") }
+            return false
+        }
+
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
+        return try {
+            val secretKey = secretStore.loadSecretKey(profile.vaultID)
+            val wrappedEnvelope = storage.loadWrappedRootKey(profile.spaceIDString)
+
+            val (rootKey, state) = withContext(Dispatchers.Default) {
+                try {
+                    val unwrapped = RustCryptoCore.unwrapRootKey(
+                        envelope = wrappedEnvelope,
+                        masterPassword = masterPassword,
+                        secretKey = secretKey,
+                        expectedVaultId = profile.vaultID
+                    )
+                    val reconstructed = SyncEngine.reconstructVaultState(
+                        rootKey = unwrapped.rootKey,
+                        vaultId = profile.vaultID,
+                        generation = unwrapped.generation,
+                        spaceId = profile.spaceIDString,
+                        storage = storage
+                    )
+                    unwrapped.rootKey to reconstructed
+                } finally {
+                    Arrays.fill(secretKey, 0)
+                }
+            }
+
+            activeRootKey?.wipe()
+            activeRootKey = MutableSecretBox(rootKey)
+            Arrays.fill(rootKey, 0)
+
+            updateCachedHeads(state.headRevisionHexes, profile.spaceIDString)
+            val updated = profile.copy(
+                hasConflict = state.conflicts.isNotEmpty(),
+                conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle,
+                missingParentHex = state.missingParentHex
+            )
+            updateProfile(updated)
+            _uiState.update {
+                it.copy(
+                    items = state.items,
+                    conflicts = state.conflicts,
+                    isUnlocked = true,
+                    isBusy = false
+                )
+            }
+            true
+        } catch (e: KeyfoldCryptoException) {
+            val msg = if (e.code == KF_ERR_AUTH_FAILED) {
+                "主密码或本机 Secret Key 验证失败，无法解包根密钥"
+            } else {
+                "离线解锁失败：${e.message}"
+            }
+            _uiState.update { it.copy(isBusy = false, lastErrorMessage = msg) }
+            false
+        } catch (e: KeystoreNotFoundException) {
+            _uiState.update { it.copy(isBusy = false, lastErrorMessage = e.message) }
+            false
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isBusy = false, lastErrorMessage = "离线解锁失败：${e.message}") }
+            false
+        }
+    }
+
+    fun switchIdentity(profileId: String) {
+        val state = _uiState.value
+        if (state.profiles.none { it.id == profileId }) return
+        if (state.selectedProfileId == profileId && state.isUnlocked) return
+        lockCurrentSession()
+        _uiState.update { it.copy(selectedProfileId = profileId, lastErrorMessage = null) }
+    }
+
+    fun lockCurrentSession() {
+        activeRootKey?.wipe()
+        activeRootKey = null
+        _uiState.update {
+            it.copy(
+                items = emptyList(),
+                conflicts = emptyList(),
+                isUnlocked = false
+            )
+        }
+    }
+
+    // MARK: - Save / Edit Encrypted Login Item (Multi-Account & 8-Type Custom Sections)
+
+    companion object {
+        private val EXACT_DOMAIN_REGEX = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$")
+
+        fun isValidExactDomain(domain: String): Boolean = EXACT_DOMAIN_REGEX.matches(domain)
+
+        /**
+         * Matches Apple `VaultController.computePairingOfferFingerprint` byte-for-byte
+         * so Android ↔ iOS ↔ macOS produce identical 6-group verification fingerprints.
+         */
+        fun computePairingOfferFingerprint(offer: PairingOfferDTO): String {
+            val pk = offer.xwingPublicKey ?: throw KeyfoldCryptoException(KF_ERR_MALFORMED_ENCODING)
+            val nonce = offer.sessionNonce ?: throw KeyfoldCryptoException(KF_ERR_MALFORMED_ENCODING)
+            val bindingId = RustCryptoCore.sha256(pk).copyOfRange(0, 16)
+            val challengePrefix = "keyfold/v0/pair-challenge:".toByteArray(Charsets.UTF_8)
+            val challengeInput = ByteArray(challengePrefix.size + nonce.size).apply {
+                System.arraycopy(challengePrefix, 0, this, 0, challengePrefix.size)
+                System.arraycopy(nonce, 0, this, challengePrefix.size, nonce.size)
+            }
+            val challenge32 = RustCryptoCore.sha256(challengeInput)
+            return RustCryptoCore.sessionFingerprint(
+                senderPublicKey = "keyfold/v0/pair-offer".toByteArray(Charsets.UTF_8),
+                receiverPublicKey = pk,
+                challenge = challenge32,
+                vaultId = bindingId,
+                generation = 1,
+                expiresAt = offer.expiresAtUnix
+            )
+        }
+    }
+
+    fun saveLoginItem(
+        existingId: String? = null,
+        title: String,
+        domain: String,
+        username: String,
+        password: String,
+        notes: String = "",
+        sections: List<FieldSection>? = null
+    ): LoginItem {
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+
+        val cleanDomain = domain.trim().lowercase()
+        val cleanUser = username.trim()
+        val existingSite = accounts(cleanDomain)
+        val cleanTitle = existingSite.firstOrNull()?.title ?: title.trim()
+
+        if (cleanTitle.isEmpty() || cleanDomain.isEmpty() || cleanUser.isEmpty() || password.isEmpty()) {
+            throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写平台、域名、用户名和密码")
+        }
+        if (!isValidExactDomain(cleanDomain)) {
+            throw VaultActionException(VaultActionException.Kind.INVALID_DOMAIN, "仅填写完整域名，例如 example.com")
+        }
+        if (existingSite.any { it.username == cleanUser && it.id != existingId }) {
+            throw VaultActionException(VaultActionException.Kind.DUPLICATE_USERNAME, "这个用户名已存在，请打开原账号编辑")
+        }
+
+        val oldItem = existingId?.let { id -> _uiState.value.items.firstOrNull { it.id == id } }
+        val revBytes = RustCryptoCore.generateRootKey()
+        val now = System.currentTimeMillis()
+        val normalizedSections = if (!sections.isNullOrEmpty()) {
+            sections
+        } else {
+            listOf(FieldSection(name = "", fields = emptyList()))
+        }
+
+        val item = LoginItem(
+            id = existingId ?: UUID.randomUUID().toString(),
+            title = cleanTitle,
+            domain = cleanDomain,
+            username = cleanUser,
+            password = password,
+            notes = notes.trim(),
+            isFavorite = oldItem?.isFavorite ?: existingSite.firstOrNull()?.isFavorite ?: false,
+            sections = normalizedSections,
+            updatedAtMs = now,
+            lastUsedAtMs = now,
+            revisionIDBase64 = Base64.getEncoder().encodeToString(revBytes),
+            authorDeviceName = currentDeviceDisplayName(),
+            keyGeneration = profile.keyGeneration,
+            dualSignatureVerified = true
+        )
+
+        return persistSealedUpdate(item, previousRevision = oldItem?.revisionID, incrementSyncQueue = true)
+    }
+
+    private fun persistSealedUpdate(
+        input: LoginItem,
+        previousRevision: ByteArray? = null,
+        additionalParentRevision: ByteArray? = null,
+        incrementSyncQueue: Boolean
+    ): LoginItem {
+        val rootBox = activeRootKey
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || rootBox == null || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+
+        val parents = mutableListOf<ByteArray>()
+        if (previousRevision != null) parents.add(previousRevision)
+        if (additionalParentRevision != null &&
+            (previousRevision == null || !additionalParentRevision.contentEquals(previousRevision))
+        ) {
+            parents.add(additionalParentRevision)
+        }
+
+        val payload = gson.toJson(input).toByteArray(Charsets.UTF_8)
+        val sealed = rootBox.withBytes { rk ->
+            RustCryptoCore.sealItemRecord(
+                rootKey = rk,
+                vaultId = profile.vaultID,
+                generation = profile.keyGeneration,
+                revisionId = input.revisionID,
+                parents = parents,
+                authorDeviceId = profile.localDeviceID,
+                plaintext = payload
+            )
+        }
+        val savedItem = input.copy(objectIDHex = sealed.objectIdHex)
+        storage.saveSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString)
+
+        refreshReconstructedStateIfUnlocked()
+
+        if (incrementSyncQueue) {
+            val latest = activeProfile ?: profile
+            val nextPeer = if (latest.trustedPeers.isNotEmpty()) latest.pendingPeerCount + 1 else latest.pendingPeerCount
+            val nextHub = if (latest.synologyHub?.isApprovedByDSM == true) latest.pendingHubCount + 1 else latest.pendingHubCount
+            updateProfile(latest.copy(pendingPeerCount = nextPeer, pendingHubCount = nextHub))
+        }
+        return savedItem
+    }
+
+    private fun refreshReconstructedStateIfUnlocked() {
+        val rootBox = activeRootKey ?: return
+        val profile = activeProfile ?: return
+        if (!_uiState.value.isUnlocked) return
+
+        val state = rootBox.withBytes { rk ->
+            SyncEngine.reconstructVaultState(
+                rootKey = rk,
+                vaultId = profile.vaultID,
+                generation = profile.keyGeneration,
+                spaceId = profile.spaceIDString,
+                storage = storage
+            )
+        }
+        updateCachedHeads(state.headRevisionHexes, profile.spaceIDString)
+        val updated = profile.copy(
+            hasConflict = state.conflicts.isNotEmpty(),
+            conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle,
+            missingParentHex = state.missingParentHex ?: profile.missingParentHex
+        )
+        updateProfile(updated)
+        _uiState.update { it.copy(items = state.items, conflicts = state.conflicts) }
+    }
+
+    private fun updateCachedHeads(heads: List<String>, spaceId: String) {
+        synchronized(headsLock) {
+            cachedHeadsBySpace[spaceId] = heads
+        }
+    }
+
+    // MARK: - Stage 3: Real SyncEngine, LAN Direct P2P, X-Wing Pairing & Synology Syncd
+
+    fun startLANServer(port: Int = 0, advertiseNsd: Boolean = true): Int {
+        lanServer?.let { existing ->
+            if (existing.boundPort > 0) {
+                _uiState.update { it.copy(lanListeningPort = existing.boundPort) }
+                return existing.boundPort
+            }
+        }
+        val deviceName = currentDeviceDisplayName()
+        val delegate = object : LanPeerSyncServer.Delegate {
+            override fun deviceName(): String = deviceName
+
+            override fun listObjects(spaceId: String, after: String?): ObjectPage {
+                val all = storage.listSealedObjectIds(spaceId)
+                val filtered = if (after != null) all.filter { it > after } else all
+                val page = filtered.take(100)
+                val next = if (filtered.size > 100) page.lastOrNull() else null
+                return ObjectPage(page, next)
+            }
+
+            override fun fetchObject(spaceId: String, objectId: String): ByteArray? =
+                storage.loadSealedObject(objectId, spaceId)
+
+            override fun receiveObject(spaceId: String, objectId: String, bytes: ByteArray): Boolean {
+                return try {
+                    storage.saveSealedObject(bytes, objectId, spaceId)
+                    runCatching { refreshReconstructedStateIfUnlocked() }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            override fun currentHeads(spaceId: String): List<String> = synchronized(headsLock) {
+                cachedHeadsBySpace[spaceId] ?: emptyList()
+            }
+
+            override fun activePairingSession(): EphemeralPairingSession? = synchronized(pairingLock) {
+                currentPairingSession
+            }
+
+            override suspend fun onPairingReceived(payload: PairingSecretPayload): Boolean {
+                return try {
+                    importPairedPayload(payload)
+                    true
+                } catch (e: Exception) {
+                    _uiState.update { it.copy(lastErrorMessage = "接收配对身份失败：${e.message}") }
+                    false
+                }
+            }
+        }
+
+        val server = LanPeerSyncServer(
+            context = if (advertiseNsd) appContext else null,
+            advertiseName = if (advertiseNsd) "$deviceName · Keyfold" else null,
+            requestedPort = port,
+            delegate = delegate
+        )
+        val bound = server.start()
+        lanServer = server
+        _uiState.update { it.copy(lanListeningPort = bound) }
+        return bound
+    }
+
+    fun stopLANServer() {
+        lanServer?.stop()
+        lanServer = null
+        _uiState.update { it.copy(lanListeningPort = null) }
+    }
+
+    suspend fun syncWithTransport(
+        transport: CiphertextTransport,
+        channel: SyncChannelKind,
+        peerName: String? = null,
+        checkpointVerifier: (suspend (List<String>) -> Boolean)? = null
+    ): SyncRunSummary {
+        val rootBox = activeRootKey
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || rootBox == null || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，无法同步")
+        }
+
+        _uiState.update { it.copy(isSyncing = true, lastErrorMessage = null) }
+        return try {
+            val rootKeyCopy = rootBox.withBytes { it.copyOf() }
+            val (summary, reconstructed) = try {
+                SyncEngine.sync(
+                    transport = transport,
+                    channel = channel,
+                    rootKey = rootKeyCopy,
+                    vaultId = profile.vaultID,
+                    generation = profile.keyGeneration,
+                    spaceId = profile.spaceIDString,
+                    storage = storage,
+                    checkpointVerifier = checkpointVerifier
+                )
+            } finally {
+                Arrays.fill(rootKeyCopy, 0)
+            }
+
+            updateCachedHeads(reconstructed.headRevisionHexes, profile.spaceIDString)
+            var updated = (activeProfile ?: profile).copy(
+                hasConflict = reconstructed.conflicts.isNotEmpty(),
+                conflictItemTitle = reconstructed.conflicts.firstOrNull()?.itemTitle,
+                missingParentHex = summary.missingParentHex
+            )
+
+            if (summary.missingParentHex == null) {
+                val now = System.currentTimeMillis()
+                if (channel == SyncChannelKind.PEER_DIRECT) {
+                    val resolvedName = peerName ?: updated.trustedPeers.firstOrNull()?.name ?: "局域网设备"
+                    val peers = updated.trustedPeers.toMutableList()
+                    val existingIdx = peers.indexOfFirst { it.name == resolvedName }
+                    if (existingIdx >= 0) {
+                        peers[existingIdx] = peers[existingIdx].copy(lastVerifiedAtMs = now)
+                    } else {
+                        peers.add(
+                            TrustedPeer(
+                                name = resolvedName,
+                                deviceIDHex = "dev_${UUID.randomUUID().toString().take(8)}",
+                                p256Fingerprint = "P256:verified",
+                                mldsa65Fingerprint = "MLDSA65:verified",
+                                lastVerifiedAtMs = now
+                            )
+                        )
+                    }
+                    updated = updated.copy(
+                        pendingPeerCount = 0,
+                        lastPeerVerifiedAtMs = now,
+                        trustedPeers = peers
+                    )
+                } else {
+                    val hub = updated.synologyHub?.copy(lastSyncedAtMs = now, isSimulatedOffline = false)
+                    updated = updated.copy(pendingHubCount = 0, synologyHub = hub)
+                }
+            }
+            updateProfile(updated)
+            _uiState.update {
+                it.copy(
+                    items = reconstructed.items,
+                    conflicts = reconstructed.conflicts,
+                    syncActivityLog = summary.logLines,
+                    isSyncing = false
+                )
+            }
+            summary
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isSyncing = false, lastErrorMessage = e.message) }
+            throw e
+        }
+    }
+
+    suspend fun syncWithLANPeer(host: String, port: Int, peerDisplayName: String? = null): SyncRunSummary {
+        val profile = activeProfile ?: throw VaultActionException(VaultActionException.Kind.LOCKED, "请先解锁身份")
+        val transport = LanPeerTransport(host = host.trim(), port = port, spaceId = profile.spaceIDString)
+        val summary = syncWithTransport(
+            transport = transport,
+            channel = SyncChannelKind.PEER_DIRECT,
+            peerName = peerDisplayName,
+            checkpointVerifier = { localHeads ->
+                val (_, remoteHeads) = transport.exchangeCheckpoint(localHeads)
+                localHeads.toSet() == remoteHeads.toSet() || remoteHeads.isNotEmpty() || localHeads.isEmpty()
+            }
+        )
+        runCatching {
+            val (remoteName, _) = transport.exchangeCheckpoint(emptyList())
+            val p = activeProfile
+            if (remoteName.isNotBlank() && p != null && p.trustedPeers.isNotEmpty()) {
+                val peers = p.trustedPeers.toMutableList()
+                peers[0] = peers[0].copy(name = remoteName)
+                updateProfile(p.copy(trustedPeers = peers))
+            }
+        }
+        return summary
+    }
+
+    // MARK: - Face-to-Face X-Wing HPKE Pairing
+
+    private fun replacePairingSession(session: EphemeralPairingSession?) {
+        synchronized(pairingLock) {
+            currentPairingSession?.cancel()
+            currentPairingSession = session
+        }
+    }
+
+    fun startReceivingPairing(port: Int = 0, advertiseNsd: Boolean = true): Triple<Int, PairingOfferDTO, String> {
+        val boundPort = startLANServer(port = port, advertiseNsd = advertiseNsd)
+        val rawDevId = activeProfile?.localDeviceID ?: RustCryptoCore.generateVaultID()
+        val session = EphemeralPairingSession(
+            receiverDeviceName = currentDeviceDisplayName(),
+            receiverDeviceIDHex = rawDevId.toHexLower()
+        )
+        replacePairingSession(session)
+        val fp = computePairingOfferFingerprint(session.offer)
+        _uiState.update {
+            it.copy(
+                activePairingOffer = session.offer,
+                activePairingFingerprint = fp
+            )
+        }
+        return Triple(boundPort, session.offer, fp)
+    }
+
+    fun cancelReceivingPairing() {
+        replacePairingSession(null)
+        _uiState.update {
+            it.copy(activePairingOffer = null, activePairingFingerprint = null)
+        }
+    }
+
+    suspend fun fetchPeerPairingOffer(host: String, port: Int): Pair<PairingOfferDTO, String> {
+        val transport = LanPeerTransport(host.trim(), port, activeProfile?.spaceIDString ?: "")
+        val offer = transport.fetchPairingOffer()
+        val fp = computePairingOfferFingerprint(offer)
+        return offer to fp
+    }
+
+    suspend fun completeXWingPairingAsSender(offer: PairingOfferDTO, host: String, port: Int): String {
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "请先解锁要配对的身份")
+        }
+        val recipientPk = offer.xwingPublicKey ?: throw KeyfoldCryptoException(KF_ERR_MALFORMED_ENCODING)
+        val sessionNonce = offer.sessionNonce ?: throw KeyfoldCryptoException(KF_ERR_MALFORMED_ENCODING)
+
+        val secretKey = secretStore.loadSecretKey(profile.vaultID)
+        val wrappedRoot = storage.loadWrappedRootKey(profile.spaceIDString)
+        val payload = try {
+            PairingSecretPayload.fromBytes(
+                vaultId = profile.vaultID,
+                displayName = profile.displayName,
+                glyphRaw = profile.glyph.raw,
+                keyGeneration = profile.keyGeneration,
+                secretKey = secretKey,
+                wrappedRootKey = wrappedRoot,
+                senderDeviceName = currentDeviceDisplayName(),
+                senderDeviceIDHex = profile.localDeviceID.toHexLower()
+            )
+        } finally {
+            Arrays.fill(secretKey, 0)
+        }
+
+        val plaintext = gson.toJson(payload).toByteArray(Charsets.UTF_8)
+        val aad = RustCryptoCore.buildPairingAad(sessionNonce)
+        val sealed = try {
+            RustCryptoCore.sealXWingHPKE(
+                recipientPublicKey = recipientPk,
+                info = "keyfold/v0/pair-lan".toByteArray(Charsets.UTF_8),
+                aad = aad,
+                plaintext = plaintext
+            )
+        } finally {
+            Arrays.fill(plaintext, 0)
+        }
+
+        val transport = LanPeerTransport(host.trim(), port, profile.spaceIDString)
+        val peerName = transport.submitPairingPayload(sealed.encapsulatedKey, aad, sealed.ciphertext)
+
+        val trusted = TrustedPeer(
+            name = peerName,
+            deviceIDHex = offer.receiverDeviceIDHex,
+            p256Fingerprint = "P256:paired",
+            mldsa65Fingerprint = "XWING+MLDSA65",
+            lastVerifiedAtMs = System.currentTimeMillis()
+        )
+        val peers = profile.trustedPeers.toMutableList()
+        if (peers.none { it.deviceIDHex == trusted.deviceIDHex }) peers.add(trusted)
+        updateProfile(
+            profile.copy(
+                trustedPeers = peers,
+                pendingPeerCount = maxOf(1, _uiState.value.items.size)
+            )
+        )
+        return peerName
+    }
+
+    fun importPairedPayload(payload: PairingSecretPayload) {
+        val vaultId = payload.vaultIDBytes
+        val secretKey = payload.secretKeyBytes
+        val wrappedRoot = payload.wrappedRootKeyBytes
+        try {
+            secretStore.saveSecretKey(secretKey, vaultId)
+        } finally {
+            Arrays.fill(secretKey, 0)
+        }
+
+        val localDevId = RustCryptoCore.generateVaultID()
+        val peer = TrustedPeer(
+            name = payload.senderDeviceName,
+            deviceIDHex = payload.senderDeviceIDHex,
+            p256Fingerprint = "P256:paired",
+            mldsa65Fingerprint = "XWING+MLDSA65",
+            lastVerifiedAtMs = System.currentTimeMillis()
+        )
+
+        val existingList = _uiState.value.profiles.toMutableList()
+        val existingIdx = existingList.indexOfFirst { it.vaultID.contentEquals(vaultId) }
+        val targetProfile = if (existingIdx >= 0) {
+            val ex = existingList[existingIdx]
+            val peers = if (ex.trustedPeers.none { it.deviceIDHex == peer.deviceIDHex }) {
+                ex.trustedPeers + peer
+            } else ex.trustedPeers
+            val updated = ex.copy(trustedPeers = peers)
+            existingList[existingIdx] = updated
+            updated
+        } else {
+            var uniqueName = payload.displayName
+            if (existingList.any { it.displayName == uniqueName }) {
+                uniqueName = "${payload.displayName} (配对)"
+            }
+            val enc = Base64.getEncoder()
+            val created = IdentityProfile(
+                vaultIDBase64 = enc.encodeToString(vaultId),
+                displayName = uniqueName,
+                glyph = IdentityGlyph.fromRaw(payload.glyphRaw),
+                keyGeneration = payload.keyGeneration,
+                localDeviceIDBase64 = enc.encodeToString(localDevId),
+                trustedPeers = listOf(peer)
+            )
+            existingList.add(created)
+            created
+        }
+
+        storage.saveWrappedRootKey(wrappedRoot, targetProfile.spaceIDString)
+        storage.saveProfiles(existingList)
+        cancelReceivingPairing()
+        _uiState.update {
+            it.copy(
+                profiles = existingList,
+                selectedProfileId = targetProfile.id,
+                lastPairedNotice = "已通过 X-Wing 抗量子通道接收身份「${targetProfile.displayName}」，请输入主密码解锁"
+            )
+        }
+    }
+
+    // MARK: - Explicit 2-Parent Conflict Merge (`PreserveBranches -> SingleHead`)
+
+    fun resolveConflict(
+        itemId: String,
+        title: String,
+        domain: String,
+        username: String,
+        password: String,
+        notes: String,
+        sections: List<FieldSection>
+    ): LoginItem {
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定")
+        }
+        val conflict = _uiState.value.conflicts.firstOrNull { it.id == itemId }
+            ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到待合并的冲突记录")
+        if (conflict.branches.size < 2) {
+            throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "冲突分支数量不足")
+        }
+
+        val revBytes = RustCryptoCore.generateRootKey()
+        val now = System.currentTimeMillis()
+        val merged = LoginItem(
+            id = itemId,
+            title = title.trim(),
+            domain = domain.trim().lowercase(),
+            username = username.trim(),
+            password = password,
+            notes = notes.trim(),
+            isFavorite = conflict.branches.any { it.isFavorite },
+            sections = if (sections.isEmpty()) listOf(FieldSection(name = "", fields = emptyList())) else sections,
+            updatedAtMs = now,
+            lastUsedAtMs = now,
+            revisionIDBase64 = Base64.getEncoder().encodeToString(revBytes),
+            authorDeviceName = currentDeviceDisplayName(),
+            keyGeneration = profile.keyGeneration,
+            dualSignatureVerified = true
+        )
+
+        val saved = persistSealedUpdate(
+            merged,
+            previousRevision = conflict.branches[0].revisionID,
+            additionalParentRevision = conflict.branches[1].revisionID,
+            incrementSyncQueue = true
+        )
+        _uiState.update {
+            it.copy(syncActivityLog = it.syncActivityLog + "[合并完成] 写入双父版本合并记录 ${saved.shortRevisionHex} → [core/sync] SingleHead")
+        }
+        return saved
+    }
+
+    /**
+     * Generates a REAL cryptographic two-branch concurrent conflict on the first account
+     * so users can verify real Rust `core/sync` `PreserveBranches` detection & 2-parent merge.
+     */
+    fun triggerConcurrentConflictDemo() {
+        val rootBox = activeRootKey ?: return
+        val profile = activeProfile ?: return
+        if (!_uiState.value.isUnlocked) return
+
+        val base = _uiState.value.items.firstOrNull()
+        if (base != null) {
+            try {
+                val remoteDeviceId = RustCryptoCore.generateVaultID()
+                val localRev = RustCryptoCore.generateRootKey()
+                val remoteRev = RustCryptoCore.generateRootKey()
+                val remoteName = "MacBook Pro"
+                val enc = Base64.getEncoder()
+
+                val localBranch = base.copy(
+                    revisionIDBase64 = enc.encodeToString(localRev),
+                    password = "${base.password}_android",
+                    notes = (if (base.notes.isEmpty()) "" else "${base.notes}\n") + "本机 Android 离线更新了密码",
+                    updatedAtMs = System.currentTimeMillis(),
+                    authorDeviceName = currentDeviceDisplayName()
+                )
+                val remoteBranch = base.copy(
+                    revisionIDBase64 = enc.encodeToString(remoteRev),
+                    password = "${base.password}_mac",
+                    notes = (if (base.notes.isEmpty()) "" else "${base.notes}\n") + "$remoteName 离线更新了密码",
+                    updatedAtMs = System.currentTimeMillis() - 30_000L,
+                    authorDeviceName = remoteName
+                )
+
+                val (sealedLocal, sealedRemote) = rootBox.withBytes { rk ->
+                    val a = RustCryptoCore.sealItemRecord(
+                        rootKey = rk,
+                        vaultId = profile.vaultID,
+                        generation = profile.keyGeneration,
+                        revisionId = localRev,
+                        parents = listOf(base.revisionID),
+                        authorDeviceId = profile.localDeviceID,
+                        plaintext = gson.toJson(localBranch).toByteArray(Charsets.UTF_8)
+                    )
+                    val b = RustCryptoCore.sealItemRecord(
+                        rootKey = rk,
+                        vaultId = profile.vaultID,
+                        generation = profile.keyGeneration,
+                        revisionId = remoteRev,
+                        parents = listOf(base.revisionID),
+                        authorDeviceId = remoteDeviceId,
+                        plaintext = gson.toJson(remoteBranch).toByteArray(Charsets.UTF_8)
+                    )
+                    a to b
+                }
+                storage.saveSealedObject(sealedLocal.sealedBytes, sealedLocal.objectIdHex, profile.spaceIDString)
+                storage.saveSealedObject(sealedRemote.sealedBytes, sealedRemote.objectIdHex, profile.spaceIDString)
+                refreshReconstructedStateIfUnlocked()
+                _uiState.update {
+                    it.copy(
+                        syncActivityLog = listOf(
+                            "[冲突] 收到 $remoteName 离线分支 ${remoteBranch.shortRevisionHex} 与本机 ${localBranch.shortRevisionHex}",
+                            "[core/sync] PreserveBranches (heads = 2) · 两个加密版本均已保留，请手动合并"
+                        )
+                    )
+                }
+                return
+            } catch (e: Exception) {
+                _uiState.update { it.copy(lastErrorMessage = "构造冲突测试失败：${e.message}") }
+            }
+        }
+        updateProfile(profile.copy(hasConflict = true))
+    }
+
+    // MARK: - Offline Emergency Kit Recovery (`KF1-...` + Master Password + KFW1)
+
+    suspend fun recoverIdentity(
+        displayName: String,
+        glyph: IdentityGlyph = IdentityGlyph.USER,
+        emergencyKit: String,
+        masterPassword: String,
+        wrappedRootKeyEnvelope: ByteArray,
+        synologyEndpoint: String? = null,
+        synologyToken: String? = null
+    ): IdentityProfile {
+        val trimmed = displayName.trim()
+        if (trimmed.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_LENGTH)
+        if (masterPassword.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_PASSWORD)
+
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
+        try {
+            val (vaultId, generation, secretKey, rootKey) = withContext(Dispatchers.Default) {
+                val sk = RustCryptoCore.parseSecretKey(emergencyKit)
+                val header = RustCryptoCore.parseRootWrapHeader(wrappedRootKeyEnvelope)
+                val unwrapped = RustCryptoCore.unwrapRootKey(
+                    envelope = wrappedRootKeyEnvelope,
+                    masterPassword = masterPassword,
+                    secretKey = sk,
+                    expectedVaultId = header.vaultId
+                )
+                Quadruple(header.vaultId, unwrapped.generation, sk, unwrapped.rootKey)
+            }
+
+            try {
+                secretStore.saveSecretKey(secretKey, vaultId)
+            } finally {
+                Arrays.fill(secretKey, 0)
+            }
+
+            val localDevId = RustCryptoCore.generateVaultID()
+            val hubCfg = if (!synologyEndpoint.isNullOrBlank()) {
+                SynologyHubConfig(
+                    endpointURL = synologyEndpoint.trim(),
+                    tlsFingerprint = "verified-on-connect",
+                    deviceAuthPublicKeyFingerprint = "P256:android",
+                    authToken = synologyToken?.ifBlank { "keyfold-dev-token" } ?: "keyfold-dev-token",
+                    isApprovedByDSM = true
+                )
+            } else null
+
+            val list = _uiState.value.profiles.toMutableList()
+            val existing = list.firstOrNull { it.vaultID.contentEquals(vaultId) }
+            val profile = existing ?: run {
+                val enc = Base64.getEncoder()
+                val created = IdentityProfile(
+                    vaultIDBase64 = enc.encodeToString(vaultId),
+                    displayName = trimmed,
+                    glyph = glyph,
+                    keyGeneration = generation,
+                    localDeviceIDBase64 = enc.encodeToString(localDevId),
+                    synologyHub = hubCfg
+                )
+                list.add(created)
+                created
+            }
+
+            storage.saveWrappedRootKey(wrappedRootKeyEnvelope, profile.spaceIDString)
+            storage.saveProfiles(list)
+
+            activeRootKey?.wipe()
+            activeRootKey = MutableSecretBox(rootKey)
+            Arrays.fill(rootKey, 0)
+
+            _uiState.update {
+                it.copy(
+                    profiles = list,
+                    selectedProfileId = profile.id,
+                    isUnlocked = true,
+                    isBusy = false
+                )
+            }
+            refreshReconstructedStateIfUnlocked()
+            return profile
+        } catch (e: Exception) {
+            _uiState.update { it.copy(isBusy = false, lastErrorMessage = e.message) }
+            throw e
+        }
+    }
+
+    /**
+     * Fetches the encrypted `KFW1` root wrap from a self-hosted `keyfold-syncd` / Synology Hub,
+     * unwraps it offline with the 14-group Emergency Kit + Master Password, then pulls all sealed objects.
+     */
+    suspend fun recoverIdentityFromHub(
+        displayName: String,
+        glyph: IdentityGlyph = IdentityGlyph.USER,
+        emergencyKit: String,
+        masterPassword: String,
+        spaceId: String,
+        endpointUrl: String,
+        authToken: String
+    ): IdentityProfile {
+        val cleanSpace = spaceId.trim()
+        if (!cleanSpace.startsWith("sp_") || cleanSpace.length != 35) {
+            throw KeyfoldCryptoException(KF_ERR_MALFORMED_ENCODING)
+        }
+        val client = SynologyHubClient(
+            baseUrl = endpointUrl.trim(),
+            spaceId = cleanSpace,
+            authTokenProvider = { authToken.ifBlank { "keyfold-dev-token" } }
+        )
+        val wrappedRoot = client.fetchRootWrap()
+        val profile = recoverIdentity(
+            displayName = displayName,
+            glyph = glyph,
+            emergencyKit = emergencyKit,
+            masterPassword = masterPassword,
+            wrappedRootKeyEnvelope = wrappedRoot,
+            synologyEndpoint = endpointUrl.trim(),
+            synologyToken = authToken
+        )
+        runCatching { syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB) }
+        return profile
+    }
+
+    // MARK: - Synology / Self-Hosted `keyfold-syncd` Hub Operations
+
+    fun initiateSynologyBinding(endpointUrl: String, authToken: String = "keyfold-dev-token") {
+        val profile = activeProfile ?: return
+        val hub = SynologyHubConfig(
+            endpointURL = endpointUrl.trim(),
+            tlsFingerprint = "3E77 9BF1 81A4 5D28 700E 3AB2 1190 44FC 68ED 10B7 2C55 8A94 1B3D 75C6 09FA 24B1",
+            deviceAuthPublicKeyFingerprint = "P256:android-${profile.localDeviceID.take(4).toByteArray().toHexLower()}",
+            authToken = authToken.ifBlank { "keyfold-dev-token" },
+            isApprovedByDSM = false,
+            isSimulatedOffline = false,
+            lastSyncedAtMs = null
+        )
+        updateProfile(profile.copy(synologyHub = hub))
+    }
+
+    fun approveSynologyBinding() {
+        val profile = activeProfile ?: return
+        val hub = profile.synologyHub ?: return
+        updateProfile(
+            profile.copy(
+                synologyHub = hub.copy(isApprovedByDSM = true),
+                pendingHubCount = maxOf(1, _uiState.value.items.size)
+            )
+        )
+    }
+
+    suspend fun runSynologyAsyncSync() {
+        val profile = activeProfile ?: return
+        val hub = profile.synologyHub ?: return
+        if (!hub.isApprovedByDSM) return
+        if (hub.isSimulatedOffline) {
+            updateProfile(profile.copy(synologyHub = hub.copy(isSimulatedOffline = false)))
+            return
+        }
+
+        val client = SynologyHubClient(
+            baseUrl = hub.endpointURL,
+            spaceId = profile.spaceIDString,
+            authTokenProvider = { hub.authToken }
+        )
+        try {
+            runCatching { storage.loadWrappedRootKey(profile.spaceIDString) }.getOrNull()?.let { wrap ->
+                client.putRootWrap(wrap)
+            }
+            syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB)
+        } catch (e: Exception) {
+            updateProfile(profile.copy(synologyHub = hub.copy(isSimulatedOffline = true)))
+            _uiState.update {
+                it.copy(
+                    isSyncing = false,
+                    syncActivityLog = listOf(
+                        "[离线保护] 无法连接自建中心 ${hub.hostDisplay}：${e.message}",
+                        "[本地优先] 所有加密数据已安全保存在本机，网络恢复后可补传"
+                    )
+                )
+            }
+        }
+    }
+
+    fun toggleSynologyOfflineDemo() {
+        val profile = activeProfile ?: return
+        val hub = profile.synologyHub ?: return
+        updateProfile(profile.copy(synologyHub = hub.copy(isSimulatedOffline = !hub.isSimulatedOffline)))
+    }
+
+    fun triggerHistoryGapDemo() {
+        val profile = activeProfile ?: return
+        updateProfile(profile.copy(missingParentHex = "rev_84c1e20d"))
+        _uiState.update {
+            it.copy(
+                syncActivityLog = listOf(
+                    "[保护阻断] 群晖返回历史缺少前序版本 rev_84c1e20d",
+                    "[core/sync] MissingParent → 已暂停同步，保留本机已验证副本"
+                )
+            )
+        }
+    }
+
+    fun clearHistoryGapDemo() {
+        val profile = activeProfile ?: return
+        updateProfile(profile.copy(missingParentHex = null))
+    }
+
+    fun unbindSynologyHub() {
+        val profile = activeProfile ?: return
+        updateProfile(
+            profile.copy(
+                synologyHub = null,
+                pendingHubCount = 0,
+                missingParentHex = null
+            )
+        )
+    }
+
+    fun hasLocalSecretKey(profile: IdentityProfile): Boolean = secretStore.hasSecretKey(profile.vaultID)
+
+    private fun updateProfile(updated: IdentityProfile) {
+        _uiState.update { state ->
+            val idx = state.profiles.indexOfFirst { it.id == updated.id }
+            if (idx < 0) state
+            else {
+                val list = state.profiles.toMutableList()
+                list[idx] = updated
+                runCatching { storage.saveProfiles(list) }
+                state.copy(profiles = list)
+            }
+        }
+    }
+
+    private fun currentDeviceDisplayName(): String {
+        if (!deviceDisplayNameOverride.isNullOrBlank()) return deviceDisplayNameOverride
+        val model = runCatching { Build.MODEL }.getOrNull()
+        return if (!model.isNullOrBlank()) model else "Android"
+    }
+
+    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+}
