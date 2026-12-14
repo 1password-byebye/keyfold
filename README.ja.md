@@ -1,6 +1,6 @@
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · **日本語** · [Русский](README.ru.md)
 
-# Keyfold
+# <img src="brand/keyfold.svg" alt="" width="40" height="40" align="absmiddle"> Keyfold
 
 > **All your keys. One fold.**
 > **すべての鍵を、ひとつに折りたたむ。**

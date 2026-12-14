@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyfold · 品牌标志与应用图标</title>
+<link rel="icon" type="image/svg+xml">
+<style>
+* { box-sizing:border-box }
+body {
+  --page:#f8f9fc; --ink:#0d1b38; --muted:#51627d; --line:#dae1ec; --panel:white;
+  --hero:linear-gradient(118deg,#fff 10%,#f1f6ff 58%,#e3edff);
+  margin:0; color:var(--ink); background:var(--page);
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+}
+body.dark {
+  --page:#0a1120; --ink:#f5f8ff; --muted:#adc0db; --line:#2d3c56; --panel:#152039;
+  --hero:linear-gradient(118deg,#0d1b38,#142e57 70%,#204376); color-scheme:dark;
+}
+main { max-width:1184px; padding:0 32px 36px; margin:auto }
+header,h1,footer,a,button,.colors,.chip { display:flex; align-items:center }
+header,footer,.colors { justify-content:space-between }
+header { height:84px }
+h1 { font-size:17px; letter-spacing:.04em; font-weight:630; gap:14px; margin:0 }
+h1 span { font-size:14px; font-weight:500; color:var(--muted); padding-left:14px; border-left:1px solid var(--line) }
+button,a { font:inherit; gap:6px; cursor:pointer; text-decoration:none; color:inherit }
+button { background:var(--panel); border:1px solid var(--line); padding:8px 14px; border-radius:28px; font-weight:550 }
+a { color:var(--muted); font-size:13px; padding:6px 0 6px 6px; font-weight:520 }
+button:hover,a:hover { color:#3b80fc }
+svg { fill:none; width:17px; height:17px; stroke:currentColor; stroke-width:1.75; stroke-linejoin:round; stroke-linecap:round }
+section { border-radius:22px; overflow:hidden; border:1px solid var(--line); background:var(--panel) }
+.stage { display:grid; place-items:center; height:210px }
+.stage img { display:block; max-width:100% }
+.hero { position:relative; isolation:isolate; background:var(--hero) }
+.hero:before {
+  content:""; position:absolute; z-index:-1; right:-32%; top:-62%; width:68%; aspect-ratio:1;
+  background:var(--ink); opacity:.032; transform:rotate(-16deg);
+  -webkit-mask:var(--mark) center / contain no-repeat;
+  mask:var(--mark) center / contain no-repeat;
+}
+.hero .stage { height:clamp(245px,26vw,325px); padding:36px 26px 0 }
+.hero img { width:min(55%,550px); height:auto }
+footer { min-height:55px; padding:0 22px; font-weight:600; gap:8px }
+.grid { display:grid; grid-template-columns:1fr 1fr 1.45fr; gap:18px; margin:18px 0 28px }
+.grid footer { border-top:1px solid var(--line) }
+.app { background:linear-gradient(135deg,#233e69,#0d1b38) }
+.app img { filter:drop-shadow(0 12px 16px #05152b55) }
+.clear { background:repeating-conic-gradient(#eff3fa 0 25%,#fafcff 0 50%) 0 / 24px 24px }
+.sizes { display:flex; justify-content:center; gap:clamp(14px,2.15vw,27px); align-items:center }
+.sizes div { height:102px; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:18px }
+.sizes img { margin-block:auto; filter:drop-shadow(0 3px 5px #0d1b3812) }
+.sizes small, code { font:12px ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--muted) }
+.colors { gap:15px; padding:0 5px }
+.chip { gap:12px; font-weight:550 }
+.chip:before { content:""; display:block; width:34px; height:34px; border-radius:50%; background:var(--color); border:1px solid #899bb331 }
+code { letter-spacing:.04em }
+.dark .moon,body:not(.dark) .sun { display:none }
+@media(max-width:930px){
+  main{padding-inline:20px}.grid{grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}.grid section:last-child{grid-column:1/-1}
+  .sizes{height:150px;gap:6vw}.hero img{width:72%}.chip{gap:8px}.chip:before{width:27px;height:27px}
+}
+@media(max-width:730px){
+  .colors{display:grid;grid-template-columns:1fr 1fr;gap:20px}code{display:block;font-size:11px}
+  .chip{font-size:13px}.chip:before{width:30px;height:30px}
+}
+@media(max-width:530px){
+  main{padding-inline:14px}header{height:68px}h1{font-size:15px;gap:9px}h1 span{font-size:12px;padding-left:9px}
+  button{font-size:12px;padding:7px 10px}.stage{height:150px}.stage img[width="128"]{width:88px}
+  .hero .stage{padding:35px 22px 0;height:167px}.hero img{width:88%}.hero:before{width:92%;top:-27%;right:-55%}
+  .sizes{height:150px;gap:5vw}footer{font-size:13px;padding:0 12px;min-height:46px}a{font-size:12px;gap:3px}
+  section{border-radius:16px}.grid{margin-bottom:22px}
+}
+@media(max-width:370px){h1 span{display:none}.sizes{gap:4vw}.grid footer{padding:0 9px}.grid a svg{display:none}}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0"><symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3"/></symbol></svg>
+<main>
+  <header>
+    <h1>品牌标志与图标<span>冰瓷白</span></h1>
+    <button type="button">
+      <svg class="moon" viewBox="0 0 24 24"><path d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/></svg>
+      <span>深色预览</span>
+    </button>
+  </header>
+  <section class="hero">
+    <div class="stage"><img data-file="keyfold-horizontal.svg" alt="Keyfold"></div>
+    <footer>横版标志<a href="keyfold-horizontal.svg" download="keyfold-horizontal.svg" aria-label="下载横版标志 SVG"><svg><use href="#download"/></svg>下载 SVG</a></footer>
+  </section>
+  <div class="grid">
+    <section>
+      <div class="stage app"><img data-file="keyfold.svg" width="128" alt="冰瓷白应用图标"></div>
+      <footer>应用图标<a href="keyfold.svg" download="keyfold.svg" aria-label="下载应用图标 SVG"><svg><use href="#download"/></svg>SVG</a></footer>
+    </section>
+    <section>
+      <div class="stage clear"><img data-file="keyfold-mark.svg" width="128" alt="透明底指纹锁孔"></div>
+      <footer>透明底标志<a href="keyfold-mark.svg" download="keyfold-mark.svg" aria-label="下载透明底标志 SVG"><svg><use href="#download"/></svg>SVG</a></footer>
+    </section>
+    <section>
+      <div class="stage sizes">
+        <div><img data-file="keyfold.svg" width="64" alt=""><small>64</small></div>
+        <div><img data-file="keyfold.svg" width="48" alt=""><small>48</small></div>
+        <div><img data-file="keyfold.svg" width="32" alt=""><small>32</small></div>
+        <div><img data-file="keyfold-small.svg" width="24" alt=""><small>24</small></div>
+        <div><img data-file="keyfold-small.svg" width="16" alt=""><small>16</small></div>
+      </div>
+      <footer>实际尺寸 · px<a href="keyfold-small.svg" download="keyfold-small.svg" aria-label="下载小图版 SVG"><svg><use href="#download"/></svg>小图版 SVG</a></footer>
+    </section>
+  </div>
+  <div class="colors">
+    <div class="chip" style="--color:#0d1b38">字标 <code>#0D1B38</code></div>
+    <div class="chip" style="--color:#1b3459">指纹 <code>#1B3459</code></div>
+    <div class="chip" style="--color:#1865fa">锁孔 <code>#1865FA</code></div>
+    <div class="chip" style="--color:#f2f6ff">底色 <code>#F2F6FF</code></div>
+  </div>
+</main>
+<!-- Generated SVGs -->
+<script type="image/svg+xml" data-svg="keyfold.svg"><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold</title>
+  <desc id="description">三圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="
+        M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22
+        M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182
+        M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71
+        M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206
+        M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5
+        M86 212C94 199 108 192 124 192"/>
+    <path id="keyhole" d="M114.55 140.66A23 23 0 1 1 141.45 140.66C139.7 141.92 139.15 143.06 139.75 145.06L147.6 165.9C148.6 169.04 147.2 171 143.6 171H112.4C108.8 171 107.4 169.04 108.4 165.9L116.25 145.06C116.85 143.06 116.3 141.92 114.55 140.66Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="12.5" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity="0.16" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity="0.20" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+</svg>
+</script>
+<script type="image/svg+xml" data-svg="keyfold-small.svg"><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold</title>
+  <desc id="description">两圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="
+        M37.55 146A100 100 0 0 0 40 124A88 88 0 0 1 196.39 68.62
+        M213.39 102.71A88 88 0 0 1 216 124A184 184 0 0 1 203.76 190
+        M54.89 191A133 133 0 0 0 73 124A55 55 0 0 1 183 124A151 151 0 0 1 150.17 218
+        M87 214C96 202 106 198 118 198"/>
+    <path id="keyhole" d="M114.3 143.42A28 28 0 1 1 141.7 143.42C139.95 144.4 139.4 145.82 140 147.82L148.6 168.9C149.6 172.04 148.2 174 144.6 174H111.4C107.8 174 106.4 172.04 107.4 168.9L116 147.82C116.6 145.82 116.05 144.4 114.3 143.42Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="19.5" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity="0.10" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity="0.13" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="19.5" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="19.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+</svg>
+</script>
+<script type="image/svg+xml" data-svg="keyfold-mark.svg"><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold</title>
+  <desc id="description">三圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <path id="print" d="
+        M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22
+        M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182
+        M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71
+        M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206
+        M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5
+        M86 212C94 199 108 192 124 192"/>
+    <path id="keyhole" d="M114.55 140.66A23 23 0 1 1 141.45 140.66C139.7 141.92 139.15 143.06 139.75 145.06L147.6 165.9C148.6 169.04 147.2 171 143.6 171H112.4C108.8 171 107.4 169.04 108.4 165.9L116.25 145.06C116.85 143.06 116.3 141.92 114.55 140.66Z"/>
+  </defs>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+</svg>
+</script>
+<script type="image/svg+xml" data-svg="keyfold-horizontal.svg"><svg xmlns="http://www.w3.org/2000/svg" width="980" height="256" viewBox="0 0 980 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold</title>
+  <desc id="description">三圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="
+        M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22
+        M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182
+        M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71
+        M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206
+        M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5
+        M86 212C94 199 108 192 124 192"/>
+    <path id="keyhole" d="M114.55 140.66A23 23 0 1 1 141.45 140.66C139.7 141.92 139.15 143.06 139.75 145.06L147.6 165.9C148.6 169.04 147.2 171 143.6 171H112.4C108.8 171 107.4 169.04 108.4 165.9L116.25 145.06C116.85 143.06 116.3 141.92 114.55 140.66Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="12.5" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity="0.16" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity="0.20" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+  <g transform="translate(312 45) scale(1.08)" fill="#0d1b38" fill-rule="evenodd">
+    <path d="M0 12H25V70L76 12H107L59 66L110 138H79L42 84L25 103V138H0Z"/>
+    <path d="M198 97H130C131 112 140 121 154 121C164 121 171 117 174 110H197C192 129 176 140 153 140C124 140 105 120 105 91C105 61 124 41 152 41C180 41 198 60 198 89ZM130 81H173C172 68 164 60 152 60C140 60 132 68 130 81Z"/>
+    <path d="M199 43H226L249 112H250L272 43H298L262 142C254 165 243 174 220 174C216 174 212 174 208 173V154C211 154 214 154 217 154C226 154 232 151 235 143L237 138Z"/>
+    <path d="M316 138V63H302V43H316V37C316 15 328 4 351 4C356 4 361 4 365 5V25C362 24 358 24 355 24C345 24 341 28 341 38V43H363V63H341V138Z"/>
+    <path d="M415 41C444 41 463 61 463 90.5C463 120 444 140 415 140C386 140 367 120 367 90.5C367 61 386 41 415 41ZM415 61C401 61 392 72 392 90.5C392 109 401 120 415 120C429 120 438 109 438 90.5C438 72 429 61 415 61Z"/>
+    <path d="M477 6H502V138H477Z"/>
+    <path d="M590 6H615V138H591V124H590C584 134 573 140 559 140C534 140 516 121 516 90.5C516 60 534 41 559 41C573 41 583 46 589 56H590ZM566 62C551 62 542 73 542 90.5C542 108 551 119 566 119C581 119 590 108 590 90.5C590 73 581 62 566 62Z"/>
+  </g>
+</svg>
+</script>
+<script type="image/svg+xml" data-svg="keyfold-horizontal-dark.svg"><svg xmlns="http://www.w3.org/2000/svg" width="980" height="256" viewBox="0 0 980 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold</title>
+  <desc id="description">三圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="
+        M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22
+        M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182
+        M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71
+        M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206
+        M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5
+        M86 212C94 199 108 192 124 192"/>
+    <path id="keyhole" d="M114.55 140.66A23 23 0 1 1 141.45 140.66C139.7 141.92 139.15 143.06 139.75 145.06L147.6 165.9C148.6 169.04 147.2 171 143.6 171H112.4C108.8 171 107.4 169.04 108.4 165.9L116.25 145.06C116.85 143.06 116.3 141.92 114.55 140.66Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="12.5" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity="0.16" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity="0.20" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+  <g transform="translate(312 45) scale(1.08)" fill="#ffffff" fill-rule="evenodd">
+    <path d="M0 12H25V70L76 12H107L59 66L110 138H79L42 84L25 103V138H0Z"/>
+    <path d="M198 97H130C131 112 140 121 154 121C164 121 171 117 174 110H197C192 129 176 140 153 140C124 140 105 120 105 91C105 61 124 41 152 41C180 41 198 60 198 89ZM130 81H173C172 68 164 60 152 60C140 60 132 68 130 81Z"/>
+    <path d="M199 43H226L249 112H250L272 43H298L262 142C254 165 243 174 220 174C216 174 212 174 208 173V154C211 154 214 154 217 154C226 154 232 151 235 143L237 138Z"/>
+    <path d="M316 138V63H302V43H316V37C316 15 328 4 351 4C356 4 361 4 365 5V25C362 24 358 24 355 24C345 24 341 28 341 38V43H363V63H341V138Z"/>
+    <path d="M415 41C444 41 463 61 463 90.5C463 120 444 140 415 140C386 140 367 120 367 90.5C367 61 386 41 415 41ZM415 61C401 61 392 72 392 90.5C392 109 401 120 415 120C429 120 438 109 438 90.5C438 72 429 61 415 61Z"/>
+    <path d="M477 6H502V138H477Z"/>
+    <path d="M590 6H615V138H591V124H590C584 134 573 140 559 140C534 140 516 121 516 90.5C516 60 534 41 559 41C573 41 583 46 589 56H590ZM566 62C551 62 542 73 542 90.5C542 108 551 119 566 119C581 119 590 108 590 90.5C590 73 581 62 566 62Z"/>
+  </g>
+</svg>
+</script>
+<!-- End SVGs -->
+<script>
+const assets = new Map(Array.from(document.querySelectorAll('script[data-svg]'), element => [
+  element.dataset.svg, 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(element.textContent)
+]))
+document.querySelector('link[rel=icon]').href = assets.get('keyfold-small.svg')
+document.body.style.setProperty('--mark', 'url("' + assets.get('keyfold-mark.svg') + '")')
+for (const image of document.images) image.src = assets.get(image.dataset.file)
+for (const link of document.querySelectorAll('a[download]')) link.href = assets.get(link.download)
+const button = document.querySelector('button')
+const logo = document.querySelector('.hero img')
+const download = document.querySelector('.hero a')
+button.onclick = () => {
+  const enabled = document.body.classList.toggle('dark')
+  button.querySelector('span').textContent = enabled ? '浅色预览' : '深色预览'
+  download.download = enabled ? 'keyfold-horizontal-dark.svg' : 'keyfold-horizontal.svg'
+  logo.src = download.href = assets.get(download.download)
+}
+</script>
+</body>
+</html>

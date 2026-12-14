@@ -119,6 +119,7 @@ pub fn render_dsm_console_html(admin_enabled: bool, is_private_client: bool) -> 
         r#"<div class="alert danger"><strong>⚠️ 公网暴露提醒：</strong>检测到来自非内网 IP 的访问。强烈建议仅通过家庭局域网、WireGuard 或 Tailscale 访问群晖同步中心，避免直接暴露端口至公网。</div>"#
     };
 
+    let brand_icon = include_str!("keyfold.svg");
     let admin_flag = if admin_enabled { "true" } else { "false" };
 
     format!(
@@ -188,14 +189,7 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
 <header class="top">
   <div class="top-inner">
     <div class="brand">
-      <svg width="34" height="34" viewBox="0 0 108 108" fill="none">
-        <rect width="108" height="108" rx="24" fill="#324260"/>
-        <path d="M54 56 L82 70 L54 84 L26 70 Z" fill="#DCE2ED"/>
-        <path d="M54 43 L82 57 L54 71 L26 57 Z" fill="#B2C2DF"/>
-        <path d="M54 30 L82 44 L54 58 L26 44 Z" fill="#60769D"/>
-        <circle cx="54" cy="42" r="4.5" fill="#FFFDF8"/>
-        <path d="M51.5 45 L56.5 45 L58 51.5 L50 51.5 Z" fill="#FFFDF8"/>
-      </svg>
+      {brand_icon}
       <div>
         <h1>Keyfold Sync · 群晖盲密文同步中心</h1>
         <small>Synology DSM 7.x 原生套件 · Protocol v0 · Rust 零 unsafe 架构</small>

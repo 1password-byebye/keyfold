@@ -40,7 +40,7 @@ public struct WelcomeView: View {
                 ZStack {
                     EtchedWavesView(opacity: 0.075)
                         .frame(height: 220)
-                    KeyfoldFoldArtwork(width: 148)
+                    KeyfoldBrandIcon(width: 148)
                 }
                 .frame(height: 158)
 

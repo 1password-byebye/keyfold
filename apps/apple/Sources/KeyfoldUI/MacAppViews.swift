@@ -166,7 +166,7 @@ public struct KeyfoldMacRootView: View {
                 Spacer()
             }
             VStack(spacing: 0) {
-                KeyfoldFoldArtwork(width: 146)
+                KeyfoldBrandIcon(width: 146)
                     .padding(.bottom, 16)
 
                 Text(kfTr("app.name"))
@@ -220,7 +220,7 @@ public struct KeyfoldMacRootView: View {
                 Spacer()
             }
             VStack(spacing: 0) {
-                KeyfoldFoldArtwork(width: 136)
+                KeyfoldBrandIcon(width: 136)
                     .padding(.bottom, 14)
 
                 Text(kfTr("app.name"))
@@ -868,7 +868,7 @@ public struct KeyfoldMacRootView: View {
                 )
             } else {
                 VStack(spacing: 14) {
-                    KeyfoldFoldArtwork(width: 96)
+                    KeyfoldBrandIcon(width: 96)
                     Text("选择一个平台查看或管理账号")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Indigo21.sub)

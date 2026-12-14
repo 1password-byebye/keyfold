@@ -7,7 +7,7 @@
 - `Frameworks/KeyfoldCoreFFI.xcframework`：由 [scripts/build-apple-core.sh](../../scripts/build-apple-core.sh) 编译的跨架构 Rust 静态库（`macos-arm64`、`ios-arm64`、`ios-arm64-simulator`）。
 - `Sources/KeyfoldTransport/`：密文传输接口 `CiphertextTransport`、长度与 SHA-256 摘要校验。
 - `Sources/KeyfoldCore/`：Swift 6 薄适配与安全封装层，包含 `RustCryptoCore`（Argon2id / HKDF / AES-256-GCM / X-Wing HPKE / ML-DSA-65 / `KFS1` 帧协议编解码 / 密码生成 / TOTP）、`RustSyncHistory`、`SyncEngine`（5 步端到端认证同步、并发冲突保留与双父合并、`MissingParent` 暂停保护）、`LANPeerSyncServer` / `LANPeerTransport`（Bonjour `_keyfold._tcp` + `Network.framework`）、`SynologyHubClient`、`AppleKeychainStore`、`DeviceP256Signer`、`EncryptedVaultStorage` 与多身份控制器 `VaultController`。
-- `Sources/KeyfoldUI/`：采用 **Indigo 21（21 号靛蓝）**视觉体系、三层等距折纸锁孔徽标与原色本地平台图标构建的双平台 SwiftUI 界面，同时提供 iOS 移动端壳（`KeyfoldRootView` + 底部浮动磨砂底栏）、macOS 原生三栏桌面壳（`KeyfoldMacRootView` + 并排双父冲突合并工作台 + 双通道同步中心 + 45 秒临时剪贴板自动清空）与双端 AutoFill 扩展界面（`AutoFillProviderView`）。
+- `Sources/KeyfoldUI/`：采用 **Indigo 21（21 号靛蓝）**视觉体系、[冰瓷白指纹锁孔徽标](../../brand/)与原色本地平台图标构建的双平台 SwiftUI 界面，同时提供 iOS 移动端壳（`KeyfoldRootView` + 底部浮动磨砂底栏）、macOS 原生三栏桌面壳（`KeyfoldMacRootView` + 并排双父冲突合并工作台 + 双通道同步中心 + 45 秒临时剪贴板自动清空）与双端 AutoFill 扩展界面（`AutoFillProviderView`）。
 - `Keyfold.xcodeproj`（由 `project.yml` 通过 `xcodegen` 生成）：统一 Apple 双端工程，内置 `KeyfoldiOS`（含真钥匙串测试 `KeyfoldiOSTests`）与 `KeyfoldMac` 两个 Target，在 Xcode 顶部直接切换 Scheme 即可在 iOS 与 macOS 间一键运行调试。
 - `KeyfoldiOS/App/`：iPhone / iPad 入口与权限配置。
 - `KeyfoldMac/App/`：macOS 原生三栏桌面端入口与权限配置（支持快捷键 `⌘N` / `⌘L` / `⌘⇧S` 与局域网直连监听）。

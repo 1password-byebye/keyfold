@@ -679,6 +679,16 @@ fn test_hardened_desktop_ui_server_bootstrap_csrf_and_api_roundtrip() {
     );
     assert!(r_boot.body.contains(&srv.csrf_token));
 
+    for path in ["/keyfold.svg", "/keyfold-small.svg"] {
+        assert!(r_boot.body.contains(path));
+        let icon = http_request(srv.port, "GET", path, None, &[], None);
+        assert_eq!(icon.status, 200);
+        assert_eq!(icon.headers["content-type"], "image/svg+xml");
+        assert!(icon.body.starts_with("<svg"));
+        let denied = http_request(srv.port, "GET", path, Some("invalid.test"), &[], None);
+        assert_eq!(denied.status, 403);
+    }
+
     // 4. Replaying single-use bootstrap token MUST fail 401!
     let r_replay = http_request(srv.port, "GET", boot_path, None, &[], None);
     assert_eq!(r_replay.status, 401);

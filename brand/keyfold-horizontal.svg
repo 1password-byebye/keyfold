@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="256" viewBox="0 0 980 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold</title>
+  <desc id="description">三圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="
+        M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22
+        M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182
+        M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71
+        M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206
+        M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5
+        M86 212C94 199 108 192 124 192"/>
+    <path id="keyhole" d="M114.55 140.66A23 23 0 1 1 141.45 140.66C139.7 141.92 139.15 143.06 139.75 145.06L147.6 165.9C148.6 169.04 147.2 171 143.6 171H112.4C108.8 171 107.4 169.04 108.4 165.9L116.25 145.06C116.85 143.06 116.3 141.92 114.55 140.66Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="12.5" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity="0.16" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity="0.20" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+  <g transform="translate(312 45) scale(1.08)" fill="#0d1b38" fill-rule="evenodd">
+    <path d="M0 12H25V70L76 12H107L59 66L110 138H79L42 84L25 103V138H0Z"/>
+    <path d="M198 97H130C131 112 140 121 154 121C164 121 171 117 174 110H197C192 129 176 140 153 140C124 140 105 120 105 91C105 61 124 41 152 41C180 41 198 60 198 89ZM130 81H173C172 68 164 60 152 60C140 60 132 68 130 81Z"/>
+    <path d="M199 43H226L249 112H250L272 43H298L262 142C254 165 243 174 220 174C216 174 212 174 208 173V154C211 154 214 154 217 154C226 154 232 151 235 143L237 138Z"/>
+    <path d="M316 138V63H302V43H316V37C316 15 328 4 351 4C356 4 361 4 365 5V25C362 24 358 24 355 24C345 24 341 28 341 38V43H363V63H341V138Z"/>
+    <path d="M415 41C444 41 463 61 463 90.5C463 120 444 140 415 140C386 140 367 120 367 90.5C367 61 386 41 415 41ZM415 61C401 61 392 72 392 90.5C392 109 401 120 415 120C429 120 438 109 438 90.5C438 72 429 61 415 61Z"/>
+    <path d="M477 6H502V138H477Z"/>
+    <path d="M590 6H615V138H591V124H590C584 134 573 140 559 140C534 140 516 121 516 90.5C516 60 534 41 559 41C573 41 583 46 589 56H590ZM566 62C551 62 542 73 542 90.5C542 108 551 119 566 119C581 119 590 108 590 90.5C590 73 581 62 566 62Z"/>
+  </g>
+</svg>

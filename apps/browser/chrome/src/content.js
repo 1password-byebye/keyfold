@@ -134,14 +134,18 @@
   uiHost.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
   const shadow = uiHost.attachShadow({ mode: 'closed' });
 
-  const KEYHOLE_SVG = `<svg width="16" height="16" viewBox="0 0 108 108" fill="none">
-    <rect width="108" height="108" rx="26" fill="#3E5176"/>
-    <path d="M54 56 L82 70 L54 84 L26 70 Z" fill="#DCE2ED"/>
-    <path d="M54 43 L82 57 L54 71 L26 57 Z" fill="#B2C2DF"/>
-    <path d="M54 30 L82 44 L54 58 L26 44 Z" fill="#60769D"/>
-    <circle cx="54" cy="42" r="5" fill="#FFFDF8"/>
-    <path d="M51 45 L57 45 L58.5 52 L49.5 52 Z" fill="#FFFDF8"/>
+  // Brand SVGs from scripts/generate-icons.mjs
+  const SMALL_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 256 256" aria-hidden="true">
+    <path fill="#E5EEFF" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <path fill="none" stroke="#1B3459" stroke-width="19.5" stroke-linecap="round" d="M37.55 146A100 100 0 0 0 40 124A88 88 0 0 1 196.39 68.62 M213.39 102.71A88 88 0 0 1 216 124A184 184 0 0 1 203.76 190 M54.89 191A133 133 0 0 0 73 124A55 55 0 0 1 183 124A151 151 0 0 1 150.17 218 M87 214C96 202 106 198 118 198"/>
+    <path fill="#1865FA" d="M114.3 143.42A28 28 0 1 1 141.7 143.42C139.95 144.4 139.4 145.82 140 147.82L148.6 168.9C149.6 172.04 148.2 174 144.6 174H111.4C107.8 174 106.4 172.04 107.4 168.9L116 147.82C116.6 145.82 116.05 144.4 114.3 143.42Z"/>
   </svg>`;
+  const BRAND_ICON_SVG = `<svg width="34" height="34" viewBox="0 0 256 256" aria-hidden="true">
+    <path fill="#E5EEFF" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <path fill="none" stroke="#1B3459" stroke-width="12.5" stroke-linecap="round" d="M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22 M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182 M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71 M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206 M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5 M86 212C94 199 108 192 124 192"/>
+    <path fill="#1865FA" d="M114.55 140.66A23 23 0 1 1 141.45 140.66C139.7 141.92 139.15 143.06 139.75 145.06L147.6 165.9C148.6 169.04 147.2 171 143.6 171H112.4C108.8 171 107.4 169.04 108.4 165.9L116.25 145.06C116.85 143.06 116.3 141.92 114.55 140.66Z"/>
+  </svg>`;
+  // End brand SVGs
 
   const styleEl = document.createElement('style');
   styleEl.textContent = `
@@ -158,6 +162,7 @@
       padding: 0;
       transition: transform 0.12s ease, box-shadow 0.12s ease;
     }
+    .kf-badge > svg { width: 100%; height: 100%; }
     .kf-badge:hover { transform: scale(1.06); box-shadow: 0 4px 10px rgba(62,81,118,0.28); }
     .kf-popover {
       position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
@@ -263,7 +268,7 @@
   badgeBtn.type = 'button';
   badgeBtn.title = 'Keyfold';
   badgeBtn.setAttribute('aria-expanded', 'false');
-  badgeBtn.innerHTML = KEYHOLE_SVG;
+  badgeBtn.innerHTML = SMALL_ICON_SVG;
   shadow.appendChild(badgeBtn);
 
   const popoverEl = document.createElement('div');
@@ -396,7 +401,7 @@
     popoverOpen = true;
 
     const head = `<div class="kf-pop-head">
-      <div class="kf-pop-head-left">${KEYHOLE_SVG}Keyfold</div>
+      <div class="kf-pop-head-left">${SMALL_ICON_SVG}Keyfold</div>
       <span class="kf-pop-domain">${escHtml(data.domain || '')}</span>${closeButton}
     </div>`;
     if (!resp.ok || data.blocked || data.locked) {
@@ -413,7 +418,7 @@
       const count = tr('chrome_accountCount', '', { count: accounts.length });
       popoverEl.innerHTML = `<div class="kf-strip">
         <button type="button" class="kf-switch" aria-expanded="false">
-          ${KEYHOLE_SVG}
+          ${BRAND_ICON_SVG}
           <span class="kf-account"><bdi>${name}</bdi>
             <small>${escHtml(data.domain)}${accounts.length > 1 ? ' · ' + escHtml(count) : ''}</small>
           </span>
@@ -586,7 +591,7 @@
 
     saveBannerEl.innerHTML = `
       <div class="kf-pop-head">
-        <div class="kf-pop-head-left">${KEYHOLE_SVG}<span>${escHtml(tr('chrome_content_savePromptTitle', isUpdate ? '更新 Keyfold 密码' : '保存到 Keyfold？'))}</span></div>
+        <div class="kf-pop-head-left">${SMALL_ICON_SVG}<span>${escHtml(tr('chrome_content_savePromptTitle', isUpdate ? '更新 Keyfold 密码' : '保存到 Keyfold？'))}</span></div>
         <span class="kf-pop-domain">${escHtml(domain)}</span>
       </div>
       <div class="kf-save-body">

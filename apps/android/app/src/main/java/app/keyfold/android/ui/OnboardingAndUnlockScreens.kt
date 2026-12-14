@@ -106,7 +106,7 @@ fun WelcomeScreen(
                 KeyfoldLanguagePillButton()
             }
             Spacer(modifier = Modifier.height(20.dp))
-            KeyfoldFoldArtwork(width = 160.dp)
+            KeyfoldBrandIcon(width = 160.dp)
             Spacer(modifier = Modifier.height(28.dp))
             Text(
                 text = kfTr("app.name"),
@@ -220,7 +220,7 @@ fun UnlockScreen(
             }
 
             Spacer(modifier = Modifier.height(34.dp))
-            KeyfoldFoldArtwork(width = 128.dp)
+            KeyfoldBrandIcon(width = 128.dp)
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(

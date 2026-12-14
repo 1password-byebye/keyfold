@@ -5,21 +5,6 @@ const CSRF = document.querySelector('meta[name="kf-csrf"]')?.getAttribute('conte
 const $ = (id) => document.getElementById(id);
 const t = (key, params) => (window.KeyfoldI18n ? window.KeyfoldI18n.t(key, params) : key);
 
-const FOLD_SVG = `<svg width="118" height="112" viewBox="0 0 300 286" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <ellipse cx="150" cy="243" rx="81" ry="13" fill="#2F425F" fill-opacity="0.18"/>
-  <path d="M133 123Q150 113 167 123L257 175Q278 187 257 200L167 252Q150 262 133 252L43 200Q22 187 43 175Z" fill="#DCE2ED" stroke="#FFFFFF" stroke-width="2"/>
-  <path d="M133 76Q150 66 167 76L257 128Q278 140 257 153L167 205Q150 215 133 205L43 153Q22 140 43 128Z" fill="#9FB1D1" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
-  <path d="M133 29Q150 19 167 29L257 81Q278 93 257 106L167 158Q150 168 133 158L43 106Q22 93 43 81Z" fill="url(#kfTop)" stroke="rgba(255,255,255,0.45)" stroke-width="1.6"/>
-  <path d="M134 96C112 88 114 72 131 65C146 58 168 61 178 71C186 79 182 90 166 96L178 117Q180 122 173 122L127 122Q120 122 122 117Z" fill="#FFFFFD"/>
-  <defs><linearGradient id="kfTop" x1="80" y1="20" x2="220" y2="165" gradientUnits="userSpaceOnUse"><stop stop-color="#637598"/><stop offset="0.55" stop-color="#3E5176"/><stop offset="1" stop-color="#2F3F5E"/></linearGradient></defs>
-</svg>`;
-
-const COMPACT_MARK = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <polygon points="12,11 21,16 12,21 3,16" fill="#DBE1EC"/>
-  <polygon points="12,7 21,12 12,17 3,12" fill="#B2C2DF"/>
-  <polygon points="12,3 21,8 12,13 3,8" fill="#3E5176"/>
-</svg>`;
-
 const GLYPH_EMOJI = { user: '👤', work: '💼', house: '🏠', shield: '🛡️', star: '⭐' };
 const KIND_KEYS = ['login', 'apiCredential', 'server', 'database', 'secureNote'];
 function kindMeta(kind) {
@@ -224,9 +209,6 @@ function render() {
     extensionSetup = null;
     extensionError = '';
   }
-  $('welcomeArt').innerHTML = FOLD_SVG;
-  $('unlockArt').innerHTML = FOLD_SVG;
-  $('tbMark').innerHTML = COMPACT_MARK;
 
   if (!state.profiles || state.profiles.length === 0) {
     $('welcomeScreen').classList.remove('hidden');
@@ -426,7 +408,7 @@ function renderDetailColumn() {
   const groups = filteredGroups();
   const group = groups.find((g) => g.domain === selectedGroupKey) || groups[0];
   if (!group) {
-    det.innerHTML = `<div class="empty-state">${FOLD_SVG}<strong>选择或新增一条加密凭据</strong><span>支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记</span></div>`;
+    det.innerHTML = `<div class="empty-state"><img src="/keyfold.svg" width="112" height="112" alt=""><strong>选择或新增一条加密凭据</strong><span>支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记</span></div>`;
     return;
   }
 

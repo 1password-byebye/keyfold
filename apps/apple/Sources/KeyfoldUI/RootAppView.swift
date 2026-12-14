@@ -222,7 +222,7 @@ private struct PrivacyShieldScreen: View {
 
             VStack(spacing: 10) {
                 Spacer()
-                KeyfoldFoldArtwork(width: 126)
+                KeyfoldBrandIcon(width: 126)
                 Text("Keyfold")
                     .font(.system(size: 32, weight: .bold))
                     .tracking(-1.0)

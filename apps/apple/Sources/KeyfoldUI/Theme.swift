@@ -1,3 +1,4 @@
+import ImageIO
 import KeyfoldCore
 import SwiftUI
 #if canImport(UIKit)
@@ -95,9 +96,9 @@ private extension NSColor {
 }
 #endif
 
-// MARK: - Brand Artwork (`docs/design/ios/assets/fold.svg` & `mark.svg`)
+// MARK: - Keyfold brand
 
-/// Subtle curved fine wave lines echoing the folds in the keyhole mark (`art.js`).
+/// Subtle etched lines behind the brand artwork.
 public struct EtchedWavesView: View {
     public let opacity: Double
 
@@ -125,8 +126,49 @@ public struct EtchedWavesView: View {
     }
 }
 
-/// 3-layer isometric folded keyhole artwork matching `assets/fold.svg`.
-public struct KeyfoldFoldArtwork: View {
+/// The full-color tile and the white knockout share the same two optical sizes.
+public struct KeyfoldCompactMark: View {
+    public let size: CGFloat
+    public let monochromeWhite: Bool
+
+    // SwiftPM bundles these PNGs as files. SwiftUI's named image lookup can
+    // return an empty image for package resources outside an asset catalog.
+    private static func load(_ name: String) -> Image {
+        guard let url = Bundle.module.url(forResource: name, withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            assertionFailure("Missing Keyfold artwork: \(name)")
+            return Image(systemName: "lock.fill")
+        }
+        return Image(decorative: image, scale: 1)
+    }
+
+    private static let icon = load("keyfold_icon")
+    private static let smallIcon = load("keyfold_icon_small")
+    private static let mark = load("keyfold_mark")
+    private static let smallMark = load("keyfold_mark_small")
+
+    public init(size: CGFloat = 26, monochromeWhite: Bool = false) {
+        self.size = size
+        self.monochromeWhite = monochromeWhite
+    }
+
+    private var artwork: Image {
+        if monochromeWhite { return size <= 24 ? Self.smallMark : Self.mark }
+        return size <= 24 ? Self.smallIcon : Self.icon
+    }
+
+    public var body: some View {
+        artwork
+            .renderingMode(monochromeWhite ? .template : .original)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(.white)
+    }
+}
+
+public struct KeyfoldBrandIcon: View {
     public let width: CGFloat
 
     public init(width: CGFloat = 148) {
@@ -134,184 +176,8 @@ public struct KeyfoldFoldArtwork: View {
     }
 
     public var body: some View {
-        Canvas { context, size in
-            let sx = size.width / 300.0
-            let sy = size.height / 286.0
-
-            func diamondFace(dy: CGFloat) -> Path {
-                var p = Path()
-                p.move(to: CGPoint(x: 133 * sx, y: (16 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 167 * sx, y: (16 + dy) * sy), control: CGPoint(x: 150 * sx, y: (6 + dy) * sy))
-                p.addLine(to: CGPoint(x: 257 * sx, y: (68 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 257 * sx, y: (93 + dy) * sy), control: CGPoint(x: 278 * sx, y: (80 + dy) * sy))
-                p.addLine(to: CGPoint(x: 167 * sx, y: (145 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 133 * sx, y: (145 + dy) * sy), control: CGPoint(x: 150 * sx, y: (155 + dy) * sy))
-                p.addLine(to: CGPoint(x: 43 * sx, y: (93 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 43 * sx, y: (68 + dy) * sy), control: CGPoint(x: 22 * sx, y: (80 + dy) * sy))
-                p.closeSubpath()
-                return p
-            }
-
-            func diamondSide(dy: CGFloat) -> Path {
-                var p = Path()
-                p.move(to: CGPoint(x: 32.5 * sx, y: (80.5 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 43 * sx, y: (93 + dy) * sy), control: CGPoint(x: 32.5 * sx, y: (87 + dy) * sy))
-                p.addLine(to: CGPoint(x: 133 * sx, y: (145 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 167 * sx, y: (145 + dy) * sy), control: CGPoint(x: 150 * sx, y: (155 + dy) * sy))
-                p.addLine(to: CGPoint(x: 257 * sx, y: (93 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 267.5 * sx, y: (80.5 + dy) * sy), control: CGPoint(x: 267.5 * sx, y: (86 + dy) * sy))
-                p.addLine(to: CGPoint(x: 267.5 * sx, y: (91 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 257 * sx, y: (104 + dy) * sy), control: CGPoint(x: 267.5 * sx, y: (98 + dy) * sy))
-                p.addLine(to: CGPoint(x: 167 * sx, y: (156 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 133 * sx, y: (156 + dy) * sy), control: CGPoint(x: 150 * sx, y: (166 + dy) * sy))
-                p.addLine(to: CGPoint(x: 43 * sx, y: (104 + dy) * sy))
-                p.addQuadCurve(to: CGPoint(x: 32.5 * sx, y: (91 + dy) * sy), control: CGPoint(x: 32.5 * sx, y: (98 + dy) * sy))
-                p.closeSubpath()
-                return p
-            }
-
-            // Ground shadow
-            let shadowOval = Path(ellipseIn: CGRect(x: 69 * sx, y: 230 * sy, width: 162 * sx, height: 26 * sy))
-            context.fill(shadowOval, with: .color(Color(hex: "#2F425F").opacity(0.18)))
-
-            // Bottom layer (porcelain)
-            context.fill(diamondSide(dy: 107), with: .color(Color(hex: "#9EAFCD")))
-            context.fill(
-                diamondFace(dy: 107),
-                with: .linearGradient(
-                    Gradient(colors: [Color(hex: "#FFFDF8"), Color(hex: "#DCE2ED")]),
-                    startPoint: CGPoint(x: 40 * sx, y: 120 * sy),
-                    endPoint: CGPoint(x: 220 * sx, y: 260 * sy)
-                )
-            )
-            context.stroke(diamondFace(dy: 107), with: .color(.white.opacity(0.85)), lineWidth: 1.5)
-
-            // Middle layer (ice indigo)
-            context.fill(diamondSide(dy: 60), with: .color(Color(hex: "#798BAC")))
-            context.fill(
-                diamondFace(dy: 60),
-                with: .linearGradient(
-                    Gradient(colors: [Color(hex: "#B2C2DF"), Color(hex: "#899ABA")]),
-                    startPoint: CGPoint(x: 40 * sx, y: 70 * sy),
-                    endPoint: CGPoint(x: 220 * sx, y: 210 * sy)
-                )
-            )
-            context.stroke(diamondFace(dy: 60), with: .color(.white.opacity(0.45)), lineWidth: 1.4)
-
-            // Top layer (Indigo 21)
-            context.fill(
-                diamondSide(dy: 13),
-                with: .linearGradient(
-                    Gradient(colors: [Color(hex: "#3E5176"), Color(hex: "#2F425F"), Color(hex: "#384B6D")]),
-                    startPoint: CGPoint(x: 32 * sx, y: 100 * sy),
-                    endPoint: CGPoint(x: 268 * sx, y: 100 * sy)
-                )
-            )
-            context.fill(
-                diamondFace(dy: 13),
-                with: .linearGradient(
-                    Gradient(colors: [Color(hex: "#637598"), Color(hex: "#3E5176"), Color(hex: "#394C6F")]),
-                    startPoint: CGPoint(x: 80 * sx, y: 20 * sy),
-                    endPoint: CGPoint(x: 220 * sx, y: 165 * sy)
-                )
-            )
-            context.stroke(diamondFace(dy: 13), with: .color(.white.opacity(0.42)), lineWidth: 1.4)
-
-            // White keyhole on top face
-            var key = Path()
-            let dy: CGFloat = 13
-            key.move(to: CGPoint(x: 134 * sx, y: (83 + dy) * sy))
-            key.addCurve(
-                to: CGPoint(x: 131 * sx, y: (52 + dy) * sy),
-                control1: CGPoint(x: 112 * sx, y: (75 + dy) * sy),
-                control2: CGPoint(x: 114 * sx, y: (59 + dy) * sy)
-            )
-            key.addCurve(
-                to: CGPoint(x: 178 * sx, y: (58 + dy) * sy),
-                control1: CGPoint(x: 146 * sx, y: (45 + dy) * sy),
-                control2: CGPoint(x: 168 * sx, y: (48 + dy) * sy)
-            )
-            key.addCurve(
-                to: CGPoint(x: 166 * sx, y: (83 + dy) * sy),
-                control1: CGPoint(x: 186 * sx, y: (66 + dy) * sy),
-                control2: CGPoint(x: 182 * sx, y: (77 + dy) * sy)
-            )
-            key.addLine(to: CGPoint(x: 178 * sx, y: (104 + dy) * sy))
-            key.addQuadCurve(to: CGPoint(x: 173 * sx, y: (109 + dy) * sy), control: CGPoint(x: 180 * sx, y: (109 + dy) * sy))
-            key.addLine(to: CGPoint(x: 127 * sx, y: (109 + dy) * sy))
-            key.addQuadCurve(to: CGPoint(x: 122 * sx, y: (104 + dy) * sy), control: CGPoint(x: 120 * sx, y: (109 + dy) * sy))
-            key.closeSubpath()
-
-            var keyShadow = key
-            keyShadow = keyShadow.applying(CGAffineTransform(translationX: 0, y: 2.5 * sy))
-            context.fill(keyShadow, with: .color(Color(hex: "#55688B")))
-            context.fill(key, with: .color(Color(hex: "#FFFDF8")))
-        }
-        .frame(width: width, height: width * (286.0 / 300.0))
-        .shadow(color: Indigo21.brandBase.opacity(0.16), radius: 14, y: 10)
-    }
-}
-
-/// Compact 3-layer brand mark (`assets/mark.svg`) for sheets, emergency card, and sync art.
-public struct KeyfoldCompactMark: View {
-    public let size: CGFloat
-    public let monochromeWhite: Bool
-
-    public init(size: CGFloat = 26, monochromeWhite: Bool = false) {
-        self.size = size
-        self.monochromeWhite = monochromeWhite
-    }
-
-    public var body: some View {
-        Canvas { context, sz in
-            let s = sz.width / 40.0
-            func chevronBand(y: CGFloat) -> Path {
-                var p = Path()
-                p.move(to: CGPoint(x: 3 * s, y: y * s))
-                p.addLine(to: CGPoint(x: 20 * s, y: (y + 9.5) * s))
-                p.addLine(to: CGPoint(x: 37 * s, y: y * s))
-                p.addLine(to: CGPoint(x: 37 * s, y: (y + 3.2) * s))
-                p.addLine(to: CGPoint(x: 20 * s, y: (y + 12.7) * s))
-                p.addLine(to: CGPoint(x: 3 * s, y: (y + 3.2) * s))
-                p.closeSubpath()
-                return p
-            }
-
-            context.fill(chevronBand(y: 24), with: .color(monochromeWhite ? .white.opacity(0.65) : Color(hex: "#A3ABBD")))
-            context.fill(chevronBand(y: 17), with: .color(monochromeWhite ? .white.opacity(0.82) : Color(hex: "#6C7A97")))
-
-            var top = Path()
-            top.move(to: CGPoint(x: 20 * s, y: 2 * s))
-            top.addLine(to: CGPoint(x: 37 * s, y: 12 * s))
-            top.addLine(to: CGPoint(x: 20 * s, y: 22 * s))
-            top.addLine(to: CGPoint(x: 3 * s, y: 12 * s))
-            top.closeSubpath()
-            if monochromeWhite {
-                context.fill(top, with: .color(.white))
-            } else {
-                context.fill(
-                    top,
-                    with: .linearGradient(
-                        Gradient(colors: [Color(hex: "#808DA5"), Color(hex: "#3C4F72")]),
-                        startPoint: .zero,
-                        endPoint: CGPoint(x: 20 * s, y: 24 * s)
-                    )
-                )
-            }
-
-            // Keyhole dot
-            let head = Path(ellipseIn: CGRect(x: 16.5 * s, y: 8.5 * s, width: 7 * s, height: 4.5 * s))
-            var stem = Path()
-            stem.move(to: CGPoint(x: 18 * s, y: 12 * s))
-            stem.addLine(to: CGPoint(x: 22 * s, y: 12 * s))
-            stem.addLine(to: CGPoint(x: 23.5 * s, y: 15.8 * s))
-            stem.addLine(to: CGPoint(x: 16.5 * s, y: 15.8 * s))
-            stem.closeSubpath()
-            let keyColor: Color = monochromeWhite ? Indigo21.brandBase : .white
-            context.fill(head, with: .color(keyColor))
-            context.fill(stem, with: .color(keyColor))
-        }
-        .frame(width: size, height: size)
+        KeyfoldCompactMark(size: width)
+            .shadow(color: Indigo21.brandBase.opacity(0.16), radius: width * 0.065, y: width * 0.045)
     }
 }
 

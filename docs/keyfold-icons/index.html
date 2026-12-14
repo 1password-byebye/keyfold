@@ -1,0 +1,760 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keyfold · 图标提案</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f4f5f7;
+      --surface: #fff;
+      --ink: #151923;
+      --muted: #69717f;
+      --line: #151e3310;
+      --soft: #edeff3;
+      --toggle: #e8eaef;
+      --current: #fff;
+      --heart: #dd375c;
+      --shadow: #101b3306;
+      --stage: #f1f3f7;
+      --size: clamp(132px, min(14vw, 21svh), 206px);
+      --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+      font: 14px/1.45 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --paper: #101114;
+      --surface: #1c1e23;
+      --ink: #f6f7fb;
+      --muted: #a2a8b6;
+      --line: #e4ecff12;
+      --soft: #2a2d35;
+      --toggle: #212328;
+      --current: #3a3e48;
+      --heart: #ff6d87;
+      --shadow: #0001;
+      --stage: #13151c;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--paper); }
+    button, a { color: inherit; font: inherit; cursor: pointer; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+    button { border: 0; background: transparent; padding: 0; }
+    button:disabled { cursor: default; }
+    :focus-visible { outline: 3px solid #5b8eff; outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    img, svg { display: block; }
+    .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .ui { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .page {
+      width: min(91vw, 1296px);
+      min-height: min(100svh, 1100px);
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+    }
+    header { display: grid; align-items: center; grid-template-columns: 1fr auto 1fr; gap: 12px; padding: clamp(22px, 3.5svh, 42px) 0; }
+    h1 { display: flex; align-items: center; margin: 0; font-size: 25px; letter-spacing: -.055em; font-weight: 720; }
+    h1 svg { width: 34px; height: 34px; margin-right: 9px; }
+    h1 span { font-size: 15px; line-height: 18px; font-weight: 500; color: var(--muted); border-left: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); margin-left: 16px; padding-left: 16px; letter-spacing: .025em; }
+    .switch, .actions, .switch button, .actions button, .round, .save, .code, .download { display: flex; align-items: center; justify-content: center; }
+    .switch { background: var(--toggle); border-radius: 13px; padding: 4px; gap: 2px; }
+    .switch button, .actions button { color: var(--muted); font-size: 13px; font-weight: 550; gap: 7px; padding: 0 16px; border-radius: 10px; height: 34px; white-space: nowrap; }
+    .switch button:hover, .actions button:hover:enabled { color: var(--ink); }
+    .switch button[aria-pressed="true"] { color: var(--ink); background: var(--current); box-shadow: 0 1px 4px #101c3621; }
+    .switch svg { width: 16px; height: 16px; }
+    .actions { gap: 14px; justify-content: end; }
+    .actions button { height: 38px; padding: 0 10px; color: var(--ink); }
+    .actions #filter { gap: 6px; font-variant-numeric: tabular-nums; }
+    .actions #filter:disabled { color: var(--muted); }
+    .actions #filter[aria-pressed="true"] { color: var(--heart); background: color-mix(in srgb, var(--heart) 10%, transparent); }
+    #filter[aria-pressed="true"] svg, .save[aria-pressed="true"] svg { fill: currentColor; }
+    .actions #theme { background: var(--surface); border-radius: 50%; padding: 0; width: 38px; border: 1px solid var(--line); }
+    #theme .sun, [data-theme="dark"] #theme .moon { display: none; }
+    [data-theme="dark"] #theme .sun { display: block; }
+    #board {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(3,minmax(0,1fr));
+      grid-auto-rows: 1fr;
+      gap: clamp(14px, 1.5vw, 22px);
+    }
+    @media (min-width: 886px) {
+      #board:is([data-count="1"], [data-count="2"], [data-count="3"]) {
+        --size: clamp(180px, min(20vw, 34svh), 320px);
+        grid-template-rows: minmax(min-content, 66svh);
+        align-content: center;
+        justify-content: center;
+      }
+      #board[data-count="1"] { grid-template-columns: minmax(0, 660px); }
+      #board:is([data-count="2"], [data-count="4"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .design {
+      display: flex;
+      position: relative;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--surface);
+      box-shadow: 0 2px 4px var(--shadow);
+      transition: box-shadow .22s, border-color .22s;
+      min-width: 0;
+    }
+    .open {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      align-items: stretch;
+      min-width: 0;
+      padding: 0 24px 21px;
+      border-radius: inherit;
+    }
+    .preview { flex: 1; display: flex; align-items: center; justify-content: center; min-height: calc(var(--size) + 72px); padding: 14px 0 4px; }
+    .art {
+      width: var(--size);
+      height: var(--size);
+      filter: drop-shadow(0 calc(var(--size) * .055) calc(var(--size) * .058) var(--glow)) drop-shadow(0 2px 2px #10182815);
+      transition: transform .3s cubic-bezier(.24,.83,.39,1);
+    }
+    .label { display: flex; align-items: center; gap: 11px; line-height: 26px; white-space: nowrap; }
+    .code {
+      font: 600 13px/1 ui-monospace, "SFMono-Regular", monospace;
+      width: 25px; height: 25px;
+      border-radius: 7px; background: var(--soft); color: var(--muted);
+    }
+    .cn { font-size: 17px; font-weight: 600; letter-spacing: .01em; }
+    .en { color: var(--muted); font-weight: 450; font-size: 13px; }
+    .save {
+      width: 42px; height: 42px;
+      border-radius: 50%;
+      color: var(--muted);
+      transition: color .2s, background-color .2s;
+    }
+    .design .save { position: absolute; right: 15px; bottom: 13px; }
+    .save[aria-pressed="true"] { color: var(--heart); }
+    .save .ui { width: 21px; height: 21px; }
+    .zoom { position: absolute; inset: 20px 20px auto auto; color: var(--muted); opacity: 0; transition: opacity .2s; }
+    @media (hover:hover) {
+      .design:hover { box-shadow: 0 8px 22px #15244b0c; border-color: color-mix(in srgb, var(--ink) 12%, transparent); }
+      .open:hover .art { transform: scale(1.04) translateY(-2px); }
+      .open:hover .zoom { opacity: 1; }
+      .save:hover { background: color-mix(in srgb, var(--heart) 9%, transparent); color: var(--heart); }
+      .actions #theme:hover { box-shadow: 0 1px 6px #17254414; }
+    }
+    .pair, .sizes { display: flex; width: 100%; align-items: end; justify-content: space-evenly; }
+    .sample { display: flex; flex-direction: column; align-items: center; gap: 18px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .pair .sample { flex: 1; min-width: 0; }
+    .pair img { width: min(76%, 13svh, 140px); height: auto; aspect-ratio: 1; filter: drop-shadow(0 5px 6px #06153e1f); }
+    .pair .old { border-radius: 22.5%; }
+    footer { padding: clamp(18px, 2.7svh, 30px) 4px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+    footer span { display: flex; align-items: center; gap: 7px; }
+    footer .ui { width: 15px; height: 15px; }
+    footer .motto { font-weight: 500; letter-spacing: .01em; font-size: 13px; }
+  </style>
+  <style>
+    body:has(dialog[open]) { overflow: hidden; }
+    dialog {
+      color: var(--ink);
+      background: var(--surface);
+      border: none;
+      border-radius: 28px;
+      width: min(900px, 94vw);
+      max-width: none;
+      padding: 0;
+      overscroll-behavior: contain;
+      box-shadow: 0 30px 90px #070e2270;
+    }
+    dialog::backdrop { background: #0a102265; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+    .detail { display: grid; grid-template-columns: 1.07fr 1fr; }
+    .showcase { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 36px 16px 32px; background: var(--stage); }
+    .hero { flex: 1; display: flex; align-items: center; justify-content: center; padding-bottom: 28px; }
+    .hero .art { --size: min(29vw, 298px); }
+    .thumbs { display: flex; gap: 8px; }
+    .thumbs button { border-radius: 14px; padding: 4px; border: 2px solid transparent; }
+    .thumbs button[aria-pressed="true"] { border-color: var(--ink); }
+    .thumbs img { width: clamp(32px, 4vw, 40px); }
+    .info { display: flex; flex-direction: column; padding: 40px 36px 34px; }
+    .info .label { font-size: 14px; gap: 9px; color: var(--muted); font-weight: 500; }
+    .info h2 { font-size: 32px; letter-spacing: -.03em; margin: 16px 0 8px; line-height: 1.24; }
+    .info p { font-size: 15px; line-height: 1.75; color: var(--muted); margin: 0 0 24px; min-height: 3.5em; text-wrap: pretty; }
+    .round { width: 34px; height: 34px; border-radius: 50%; color: var(--muted); background: var(--soft); }
+    .round:hover { color: var(--ink); }
+    #close { position: absolute; right: 18px; top: 18px; }
+    .screen {
+      background: radial-gradient(ellipse 98% 245% at 112% -36%, #afdfff, #4f80bd 45%, transparent 45.8%),
+                  radial-gradient(ellipse 125% 160% at 79% -49%, #284274, #405a9c 68%, transparent 68.9%),
+                  linear-gradient(155deg, #84afe5, #596caf 42%, #243865 82%);
+      border-radius: 18px;
+      margin: auto 0 26px;
+      padding: 23px 8px 19px;
+      display: flex;
+      justify-content: space-around;
+    }
+    .app { display: flex; align-items: center; flex: 1; flex-direction: column; gap: 7px; color: white; text-shadow: 0 1px 4px #0d1e46ab; font: 500 11px/1.2 var(--sans); }
+    .app svg, .app img { width: min(6vw, 56px); aspect-ratio: 1; filter: drop-shadow(0 2px 3px #16215336); }
+    .cta { display: flex; gap: 12px; }
+    .cta .save { height: 48px; width: 48px; border: 1px solid var(--line); border-radius: 14px; }
+    .download { flex: 1; background: var(--ink); color: var(--surface); border-radius: 14px; font-size: 15px; font-weight: 550; gap: 9px; }
+    .download:hover { opacity: .9; }
+    @media (max-width: 1070px) {
+      .page { width: 94vw; }
+      .open { padding: 0 16px 17px; }
+      .design .save { right: 8px; bottom: 9px; }
+      .label { gap: 8px; }
+      .en { font-size: 12px; }
+      .preview { min-height: calc(var(--size) + 62px); }
+      .switch button { padding: 0 12px; }
+      .sizes { justify-content: space-between; }
+    }
+    @media (max-width: 885px) {
+      :root { --size: clamp(128px, 21vw, 166px); }
+      .page { width: 92vw; }
+      header { grid-template-columns: 1fr auto; gap: 18px; padding: 22px 0 18px; }
+      .switch { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
+      .switch button { padding: 0 24px; }
+      #board { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      #board[data-count="1"] { grid-template-columns: 1fr; }
+      .info { padding: 32px 24px 24px; }
+      .thumbs { gap: 3px; }
+      .sizes { justify-content: space-evenly; }
+    }
+    @media (max-width: 700px) {
+      .detail { grid-template-columns: 1fr; }
+      dialog { width: min(430px, 94vw); max-height: 95svh; border-radius: 22px; }
+      .showcase { padding: 32px 12px 18px; }
+      .hero { padding: 4px 0 26px; }
+      .hero .art { --size: clamp(124px, 24svh, 214px); }
+      .thumbs button { padding: 3px; border-radius: 12px; }
+      .thumbs img { width: min(10vw, 36px); }
+      .info { padding: 20px 22px 22px; }
+      .info h2 { font-size: 25px; margin: 12px 0 6px; }
+      .info p { margin-bottom: 16px; font-size: 14px; min-height: 0; }
+      .app svg, .app img { width: min(13vw, 52px); }
+      .screen { margin-bottom: 18px; padding: 16px 6px 14px; }
+      #close { top: 12px; right: 12px; background: var(--surface); }
+      .en, footer .motto { display: none; }
+      .sizes { justify-content: space-between; }
+    }
+    @media (max-width: 580px) {
+      :root { --size: min(26vw, 126px); }
+      .page { width: calc(100% - 28px); }
+      header { padding: 17px 2px; gap: 15px; }
+      h1 { font-size: 21px; }
+      h1 svg { width: 28px; height: 28px; margin-right: 6px; }
+      h1 span { margin-left: 10px; padding-left: 10px; font-size: 13px; }
+      .actions { gap: 4px; }
+      .actions #filter { padding: 0 6px; }
+      #filter span { display: none; }
+      .switch { justify-self: stretch; }
+      .switch button { flex: 1; padding: 0 4px; gap: 5px; }
+      #board { gap: 10px; }
+      .design { border-radius: 18px; }
+      .preview { padding: 6px 0 0; min-height: calc(var(--size) + 51px); }
+      .open { padding: 0 12px 12px; }
+      .design .save { bottom: 4px; right: 2px; }
+      .save .ui { width: 18px; height: 18px; }
+      .cn { font-size: 14px; }
+      .code { width: 21px; height: 21px; font-size: 12px; border-radius: 6px; }
+      .label { gap: 6px; }
+      .sample { gap: 9px; font-size: 11px; }
+      #board:not([data-mode="all"]) { grid-template-columns: 1fr; }
+      #board:not([data-mode="all"]) .preview { min-height: 160px; }
+      .pair img { width: min(70%, 98px); }
+      .sizes { justify-content: space-evenly; }
+      footer { justify-content: center; font-size: 11px; }
+    }
+    @media (max-width: 350px) {
+      .switch button { font-size: 12px; }
+      .actions #filter { gap: 3px; }
+      .open { padding-inline: 9px; }
+      .design .save { right: 0; width: 34px; }
+      .cn { font-size: 13px; }
+      .label { gap: 4px; }
+    }
+    .color-link { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+    .color-study .code { width: 2.35em; }
+    .color-study .info h2 { margin: 14px 0 7px; font-size: 27px; }
+    .color-study .info p { min-height: 3.5em; margin-bottom: 14px; }
+    .editor { display: flex; gap: 14px; margin: 0 0 22px; justify-content: space-between; }
+    .channel { display: grid; gap: 7px; color: var(--muted); font-size: 12px; }
+    .stops { display: flex; gap: 5px; }
+    .stops input {
+      -webkit-appearance: none; appearance: none; margin: 0; padding: 0; cursor: pointer;
+      background: var(--color); border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+      border-radius: 50%; width: clamp(24px, 3vw, 30px); height: clamp(24px, 3vw, 30px);
+    }
+    .stops input::-webkit-color-swatch-wrapper { opacity: 0; }
+    .stops input::-moz-color-swatch { opacity: 0; }
+    .stops input:hover { outline: 2px solid var(--muted); outline-offset: 1px; }
+    #reset { margin-left: auto; font-size: 12px; font-weight: 550; color: var(--ink); }
+    #reset:disabled { color: var(--muted); opacity: .6; }
+    .color-study .info .label { padding-right: 30px; }
+    .color-study .screen { margin-bottom: 20px; }
+    .color-study .thumbs { flex-wrap: wrap; justify-content: center; }
+    @media (min-width: 886px) and (max-width: 985px) {
+      .color-study .design .en { display: none; }
+    }
+    @media (max-width: 700px) {
+      .color-study .info .label { padding-right: 0; }
+      .color-study .info h2 { font-size: 22px; margin-top: 8px; }
+      .color-study .hero .art { --size: clamp(108px, 21svh, 205px); }
+      .color-study .editor { margin-bottom: 15px; gap: 6px; }
+      .stops { gap: 3px; }
+      .stops input { width: clamp(22px, 7.5vw, 30px); height: clamp(22px, 7.5vw, 30px); }
+      .color-study .screen { margin-bottom: 14px; }
+      .color-study .info p { margin-bottom: 10px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="heart" viewBox="0 0 24 24">
+      <path d="M12 20.5S2.4 15 2.4 8.9A5.2 5.2 0 0 1 12 6a5.2 5.2 0 0 1 9.6 2.9c0 6.1-9.6 11.6-9.6 11.6Z"/>
+    </symbol>
+    <symbol id="grid" viewBox="0 0 24 24">
+      <rect x="3" y="3" width="7" height="7" rx="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.7"/>
+      <rect x="3" y="14" width="7" height="7" rx="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.7"/>
+    </symbol>
+    <symbol id="compare" viewBox="0 0 24 24">
+      <path d="M12 2v20M8 5H5a2 2 0 0 0-2 2v10q0 2 2 2h3M16 5h3q2 0 2 2v10q0 2-2 2h-3"/>
+    </symbol>
+    <symbol id="sizes" viewBox="0 0 24 24">
+      <path d="M3 9V5q0-2 2-2h14q2 0 2 2v14q0 2-2 2h-4"/>
+      <rect x="3" y="13" width="8" height="8" rx="2"/>
+    </symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-6 6M4 14v6h6m-6 0 6-6"/></symbol>
+    <symbol id="arrow-down" viewBox="0 0 24 24">
+      <path d="M12 3v12m-5-5 5 5 5-5M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3"/>
+    </symbol>
+  </svg>
+  <div class="page">
+    <header>
+      <h1>
+        <svg viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
+          <path fill-rule="evenodd" d="M16 2Q18 1 20 2L34 9Q36 10 34 11L20 18Q18 19 16 18L2 11Q0 10 2 9ZM16.6 10A3 2.1 0 1 1 19.4 10L21.4 12.8H14.6Z"/>
+          <path d="M2 15.3L16 22.3Q18 23.3 20 22.3L34 15.3V19L20 26Q18 27 16 26L2 19ZM2 23L16 30Q18 31 20 30L34 23V26.7L20 33.7Q18 34.7 16 33.7L2 26.7Z"/>
+        </svg>
+        Keyfold<span>图标提案</span>
+      </h1>
+      <div class="switch" role="group" aria-label="预览方式">
+        <button data-mode="all" aria-pressed="true"><svg class="ui" aria-hidden="true"><use href="#grid"/></svg>总览</button>
+        <button data-mode="compare" aria-pressed="false"><svg class="ui" aria-hidden="true"><use href="#compare"/></svg>原版对比</button>
+        <button data-mode="sizes" aria-pressed="false"><svg class="ui" aria-hidden="true"><use href="#sizes"/></svg>实际尺寸</button>
+      </div>
+      <div class="actions">
+        <button id="filter" aria-pressed="false" title="只看收藏" aria-label="只看收藏" disabled>
+          <svg class="ui" aria-hidden="true"><use href="#heart"/></svg><span>收藏</span><output>0</output>
+        </button>
+        <button id="theme" title="切换到深色背景" aria-label="切换到深色背景">
+          <svg class="ui moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.3A9.2 9.2 0 0 1 9.7 3.2a9 9 0 1 0 11.1 11.1Z"/></svg>
+          <svg class="ui sun" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+    <main aria-label="Keyfold 图标方案" id="board" data-mode="all"></main>
+    <footer>
+      <span><svg class="ui" aria-hidden="true"><use href="#expand"/></svg>点击图标查看桌面效果和 SVG 源稿</span>
+      <span class="motto" lang="en">All your keys. One fold.</span>
+    </footer>
+  </div>
+
+  <template id="card">
+    <article class="design">
+      <button class="open" aria-haspopup="dialog">
+        <svg class="zoom ui" aria-hidden="true"><use href="#expand"/></svg>
+        <span class="preview"></span>
+        <span class="label"><span class="code"></span><span class="cn"></span><span class="en" lang="en"></span></span>
+      </button>
+      <button class="save" aria-pressed="false"><svg class="ui" aria-hidden="true"><use href="#heart"/></svg></button>
+    </article>
+  </template>
+  <dialog id="viewer" aria-labelledby="title">
+    <div class="detail">
+      <div class="showcase">
+        <div class="hero"><img class="art" alt=""></div>
+        <div class="thumbs" role="group" aria-label="切换方案"></div>
+      </div>
+      <div class="info">
+        <button class="round" id="close" aria-label="关闭预览" autofocus>
+          <svg class="ui" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
+        </button>
+        <div class="label"><span class="code"></span><span lang="en" id="english"></span>
+          <button id="reset" hidden>还原配色</button>
+        </div>
+        <h2 id="title"></h2>
+        <p id="description"></p>
+        <div class="editor" hidden>
+          <div class="channel">底色<div class="stops"></div></div>
+          <div class="channel">指纹<div class="stops"></div></div>
+          <div class="channel">锁孔<div class="stops"></div></div>
+        </div>
+        <div class="screen" role="img" aria-label="在手机主屏幕上与其他应用一起显示时的效果">
+          <span class="app">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <defs><linearGradient id="blue" x2="0" y2="1"><stop stop-color="#1274f8"/><stop offset="1" stop-color="#5ad8ff"/></linearGradient></defs>
+              <rect width="64" height="64" rx="15" fill="url(#blue)"/>
+              <rect x="10" y="16" width="44" height="32" rx="5" fill="white"/>
+              <path d="M9 20L29 35Q32 37 35 35L55 20M9 44L24 32M55 44L40 32" stroke="#3eaafd" stroke-width="2" fill="none"/>
+            </svg>
+            邮件
+          </span>
+          <span class="app"><img id="home-icon" alt="">Keyfold</span>
+          <span class="app">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#101115"/>
+              <circle cx="32" cy="32" r="27" fill="white" stroke="#bbb" stroke-width=".8"/>
+              <circle cx="32" cy="32" r="23.8" fill="none" stroke="#343741" stroke-dasharray=".9 11.56" stroke-width="3"/>
+              <path d="M22 21L32 32L48 22" fill="none" stroke="black" stroke-width="3" stroke-linecap="round"/>
+              <path d="M36 25L20 53" stroke="#f56c02" stroke-width="1.4"/>
+              <circle cx="32" cy="32" r="2.5" fill="#f56c02"/>
+            </svg>
+            时钟
+          </span>
+          <span class="app">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="white"/>
+              <path d="M0 18V15Q0 0 15 0H49Q64 0 64 15V18Z" fill="#ffcd34"/>
+              <path d="M0 23H64M0 35H64M0 47H64" stroke="#ced1d8"/>
+              <path d="M0 18H64" stroke="#ce9612" stroke-width="1.4" stroke-dasharray="1 2"/>
+            </svg>
+            备忘录
+          </span>
+        </div>
+        <div class="cta">
+          <a class="download"><svg class="ui" aria-hidden="true"><use href="#arrow-down"/></svg>下载 SVG</a>
+          <button class="save" aria-pressed="false"><svg class="ui" aria-hidden="true"><use href="#heart"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+  <!-- Keep the editable F master inline. Reading sibling files via fetch is restricted on file://. -->
+  <script id="seal" type="image/svg+xml">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold · 指印</title>
+  <desc id="description">珊瑚红底色上，三圈指纹围住了中央的锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ff8661"/>
+      <stop offset=".36" stop-color="#ff4340"/>
+      <stop offset=".75" stop-color="#e61a42"/>
+      <stop offset="1" stop-color="#b4053a"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#fff3e4"/>
+      <stop offset=".45" stop-color="#fff"/>
+      <stop offset="1" stop-color="#ffe3dc"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="M38 132V121A90 90 0 0 1 207.9 79.58 M217.3 109.8Q222 148 193 193 M48 175Q61 144 61 121A67 67 0 0 1 164 64.49 M184 84.22Q195 101 195 121Q195 165 161 213 M66 198Q84 156 84 121A44 44 0 0 1 172 121Q172 163 130 221 M87 211Q99 192 122 192"/>
+    <path id="keyhole" d="M116 139.44A22 22 0 1 1 140 139.44L148.5 165Q150 170 144 170H112Q106 170 107.5 165Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="14.25" stroke-linecap="round" fill="#8a0029" stroke="#8a0029" opacity=".26" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#a30629" opacity=".32" filter="url(#relief)">
+    <use href="#print" stroke="#a30629" stroke-width="14.25" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="14.25" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#fff"/>
+</svg>
+  </script>
+  <script>
+    // Image URLs are relative to this file, so the board works over file://.
+    const previousIcon = 'previous.png'
+    const designs = [
+      {
+        id: 'A', name: '折盾', en: 'Folded Shield', src: 'a-folded-shield.svg', shadow: '#0c346231',
+        text: '两条折带交叠成盾牌，在正中留出锁孔。即使缩到浏览器工具栏的大小，也能看清这两个轮廓。'
+      },
+      {
+        id: 'B', name: 'K 锁', en: 'K Lock', src: 'b-k-lock.svg', shadow: '#174fff3b',
+        text: '锁梁扣住 K 的两端，右侧一笔像纸带一样折回。蓝底上的白色 K 让人一眼认出 Keyfold 的首字母。'
+      },
+      {
+        id: 'C', name: '叠藏', en: 'Layer Vault', src: 'c-layer-vault.svg', shadow: '#354e8c29',
+        text: '保留原图的三层叠片和靛蓝色，加上一道闭合的锁梁。熟悉旧图标的用户还能认出那三层折角。'
+      },
+      {
+        id: 'D', name: '金钥', en: 'Ribbon Key', src: 'd-ribbon-key.svg', shadow: '#090f2736',
+        text: '金色折带绕成六角形匙柄，再折成两道钥齿。深色底衬出明亮的对角线，在一排图标里也很醒目。'
+      },
+      {
+        id: 'E', name: '夜枭', en: 'Night Owl', src: 'e-watch-owl.svg', shadow: '#008d7540',
+        text: '锁梁藏在猫头鹰的两只耳朵之间，双翼在下方收成盾尖。像一位守夜人，替你看管钥匙。'
+      },
+      {
+        id: 'F', name: '指印', en: 'Touch Seal', src: 'f-touch-seal.svg', shadow: '#da18343b',
+        text: '让指纹绕着锁孔展开，呼应亲手解锁的动作。珊瑚红容易从一排蓝色应用中跳出来。'
+      }
+    ]
+    const $ = selector => document.querySelector(selector)
+    const params = new URLSearchParams(location.search)
+    const colorStudy = params.has('f') || (!params.has('all') && document.body.dataset.view === 'f')
+    const original = colorStudy ? designs.find(icon => icon.id === 'F').src : previousIcon
+    const palettes = [
+      {
+        id: 'F1', name: '极夜青', en: 'Polar Night', file: 'f1-polar-night.svg',
+        colors: '375477 152f4b 0a1b37 040d22 e4ffff 78f9e1 11c5c8 ffffff', shade: '021434 030a1e',
+        text: '海军蓝衬出冰青色的指纹。把最亮的白色留给锁孔，缩小后视线依然落在中心。'
+      },
+      {
+        id: 'F2', name: '钴蓝', en: 'Cobalt', file: 'f2-cobalt.svg',
+        colors: '639aff 2364fc 263cd9 17178f ffffff ffffff d2ecff ffffff', shade: '0926a8 092ba2',
+        text: '白色指纹落在明亮的蓝色上，底部渐变为深靛蓝。适合想保留 Keyfold 蓝色印象的方向。'
+      },
+      {
+        id: 'F3', name: '薄荷绿', en: 'Mint', file: 'f3-mint.svg',
+        colors: 'adffdf 54e6c7 20c7ab 11a790 143147 11283e 06202a 112339', shade: '06876c 4dd2a2',
+        text: '薄荷绿作底，指纹和锁孔都换成深墨色。在深色桌面上，整块绿色轮廓很醒目。'
+      },
+      {
+        id: 'F4', name: '冰瓷白', en: 'Porcelain', file: 'f4-porcelain.svg',
+        colors: 'ffffff f2f6ff dce8fc b6ccef 53678d 1b3459 0d1b38 1865fa', shade: '6992c6 8fa5c3',
+        text: '沿用 Keyfold 的浅底和靛蓝，只把中心锁孔提亮成钴蓝，像白瓷上的一枚蓝色印记。'
+      },
+      {
+        id: 'F5', name: '曜石金', en: 'Obsidian Gold', file: 'f5-obsidian.svg',
+        colors: '3c3b40 1e1f25 111117 07070c fff4c5 f4ca76 e39536 fff2b3', shade: '0d0800 080300',
+        text: '暖金色纹路由浅到深，配上接近黑色的底，像保险柜上的金属刻纹。'
+      },
+      {
+        id: 'F6', name: '极光紫', en: 'Aurora', file: 'f6-aurora.svg',
+        colors: '43307b 291854 140c32 0a0c1b 8df6ff c3baff d071ff ffffff', shade: '191448 061239',
+        text: '从冰蓝过渡到紫色，让白色锁孔从指纹里显出来。适合喜欢深色背景和多彩纹路的方向。'
+      }
+    ]
+    const icons = colorStudy ? palettes : designs
+    const board = $('#board')
+    const viewer = $('#viewer')
+    const filter = $('#filter')
+    const theme = $('#theme')
+    const sourceLink = $('.download')
+    const reset = $('#reset')
+    const channels = []
+    const storageKey = colorStudy ? 'keyfold-f-colors-v1' : 'keyfold-icon-board-v1'
+    const chosen = new Set()
+    let active = 0
+    let onlySaved = false
+    let prefs = {}
+    try {
+      prefs = JSON.parse(localStorage.getItem(storageKey)) || {}
+      if (prefs.dark) setTheme(true)
+      icons.forEach(({id}) => { if (prefs.saved?.includes(id)) chosen.add(id) })
+    } catch { /* The board also works without local storage. */ }
+
+    if (colorStudy) {
+      document.title = 'Keyfold · F 指印配色'
+      document.body.classList.add('color-study')
+      $('h1 span').textContent = 'F 指印配色'
+      $('#board').setAttribute('aria-label', 'F 指印配色')
+      $('button[data-mode="compare"]').lastChild.textContent = '原色对比'
+      $('footer span').lastChild.textContent = '点击图标调整底色、指纹和锁孔颜色'
+      $('.motto').innerHTML = '<a class="color-link" href="?all">查看 A–F 全部方案</a>'
+      reset.hidden = $('.editor').hidden = false
+      const doc = new DOMParser().parseFromString($('#seal').textContent, 'image/svg+xml')
+      const colors = [...doc.querySelectorAll('#bg stop, #porcelain stop'), doc.querySelector('svg > use:last-child')]
+      const recolor = icon => {
+        doc.querySelector('title').textContent = 'Keyfold · 指印 · ' + icon.name
+        doc.querySelector('desc').textContent = '三圈指纹围住了中央的锁孔。'
+        colors.forEach((node, i) => node.setAttribute(node.localName === 'stop' ? 'stop-color' : 'fill', icon.swatches[i]))
+        doc.querySelectorAll('g').forEach((layer, i) => {
+          const shade = '#' + icon.shade.split(' ')[i]
+          layer.setAttribute('fill', shade)
+          const stroke = layer.hasAttribute('stroke') ? layer : layer.querySelector('[stroke]')
+          stroke.setAttribute('stroke', shade)
+        })
+        const xml = new XMLSerializer().serializeToString(doc.documentElement)
+        icon.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml)
+        icon.shadow = icon.swatches[2] + '3b'
+      }
+      icons.forEach(icon => {
+        icon.defaults = icon.colors.split(' ').map(hex => '#' + hex)
+        const custom = prefs.colors?.[icon.id]
+        icon.swatches = Array.isArray(custom) && custom.length === colors.length &&
+          custom.every(hex => /^#[0-9a-f]{6}$/.test(hex)) ? custom : [...icon.defaults]
+        recolor(icon)
+      })
+      const applyColors = () => {
+        const icon = icons[active]
+        recolor(icon)
+        const card = board.children[active]
+        card.style.setProperty('--glow', icon.shadow)
+        card.querySelector('.preview').innerHTML = preview(icon, board.dataset.mode)
+        $('.thumbs').children[active].querySelector('img').src = icon.src
+        show(active)
+      }
+      document.querySelectorAll('.stops').forEach((group, i) => {
+        const count = [4, 3, 1][i]
+        for (let j = 0; j < count; j++) {
+          const index = channels.length
+          const input = document.createElement('input')
+          input.type = 'color'
+          input.setAttribute('aria-label', group.parentNode.firstChild.textContent + (count === 1 ? '' : '色标 ' + (j + 1)))
+          input.oninput = () => {
+            icons[active].swatches[index] = input.value
+            applyColors()
+          }
+          input.onchange = persist
+          group.append(input)
+          channels.push(input)
+        }
+      })
+      reset.onclick = () => {
+        icons[active].swatches = [...icons[active].defaults]
+        applyColors()
+        persist()
+      }
+    }
+    // A local SVG link can open instead of downloading under file:// origin rules.
+    const localFiles = location.protocol === 'file:' && !icons[0].src.startsWith('data:')
+    if (localFiles) {
+      sourceLink.target = '_blank'
+      sourceLink.rel = 'noopener'
+      sourceLink.innerHTML = '<svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4 10 14M9 5H6q-2 0-2 2v11q0 2 2 2h11q2 0 2-2v-3"/></svg>打开 SVG'
+    }
+    function setTheme(dark) {
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      theme.title = dark ? '切换到浅色背景' : '切换到深色背景'
+      theme.setAttribute('aria-label', theme.title)
+    }
+    function persist() {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({
+          saved: [...chosen], dark: document.documentElement.dataset.theme === 'dark',
+          colors: colorStudy ? Object.fromEntries(icons.map(icon => [icon.id, icon.swatches])) : undefined
+        }))
+      } catch { /* Some browsers restrict storage for file URLs. */ }
+    }
+
+    function preview(icon, mode) {
+      if (mode === 'compare') {
+        return '<span class="pair">' +
+          '<span class="sample"><img class="old" src="' + original + '" alt="">' + (colorStudy ? '原色 · 珊瑚红' : '原版') + '</span>' +
+          '<span class="sample"><img src="' + icon.src + '" alt="">方案 ' + icon.id + '</span></span>'
+      }
+      if (mode === 'sizes') {
+        const samples = [64, 48, 32, 24, 16].map(size =>
+          '<span class="sample"><img src="' + icon.src + '" width="' + size + '" height="' + size + '" alt="">' + size + ' px</span>')
+        return '<span class="sizes">' + samples.join('') + '</span>'
+      }
+      return '<img class="art" src="' + icon.src + '" alt="">'
+    }
+    function labelSave(button, icon) {
+      const saved = chosen.has(icon.id)
+      button.setAttribute('aria-pressed', saved)
+      button.title = (saved ? '取消收藏' : '收藏') + ' ' + icon.name
+      button.setAttribute('aria-label', button.title)
+    }
+    function refresh() {
+      if (!chosen.size) onlySaved = false
+      filter.disabled = !chosen.size
+      filter.setAttribute('aria-pressed', onlySaved)
+      filter.title = onlySaved ? '显示全部' : '只看收藏'
+      filter.setAttribute('aria-label', filter.title)
+      filter.querySelector('output').textContent = chosen.size
+      board.dataset.count = onlySaved ? chosen.size : icons.length
+      icons.forEach((icon, i) => {
+        const card = board.children[i]
+        card.hidden = onlySaved && !chosen.has(icon.id)
+        labelSave(card.querySelector('.save'), icon)
+      })
+      labelSave($('#viewer .save'), icons[active])
+    }
+    function toggleFavorite(icon) {
+      if (chosen.has(icon.id)) chosen.delete(icon.id)
+      else chosen.add(icon.id)
+      refresh()
+      persist()
+    }
+    function show(index) {
+      active = (index + icons.length) % icons.length
+      const icon = icons[active]
+      viewer.style.setProperty('--glow', icon.shadow)
+      $('.info .code').textContent = icon.id
+      $('#english').textContent = icon.en
+      $('#title').textContent = icon.name
+      $('#description').textContent = icon.text
+      if (icon.id === 'F') {
+        const link = document.createElement('a')
+        link.className = 'color-link'
+        link.href = '?f'
+        link.textContent = '查看六款配色 →'
+        $('#description').append(' ', link)
+      }
+      if (colorStudy) {
+        const changed = icon.swatches.some((hex, i) => hex !== icon.defaults[i])
+        reset.disabled = !changed
+        if (changed) $('#description').textContent = '已调整配色。下载 SVG 可保存当前颜色。'
+        channels.forEach((input, i) => {
+          input.value = input.title = icon.swatches[i]
+          input.style.setProperty('--color', input.value)
+        })
+      }
+      $('.hero img').src = $('#home-icon').src = icon.src
+      $('.hero img').alt = 'Keyfold · ' + icon.name
+      sourceLink.href = icon.src
+      if (!localFiles) sourceLink.download = 'keyfold-' + (icon.file || icon.src)
+      labelSave($('#viewer .save'), icon)
+      document.querySelectorAll('.thumbs button').forEach((thumb, i) => thumb.setAttribute('aria-pressed', i === active))
+      if (!viewer.open) viewer.showModal()
+    }
+
+    icons.forEach((icon, i) => {
+      const card = $('#card').content.firstElementChild.cloneNode(true)
+      card.style.setProperty('--glow', icon.shadow)
+      card.querySelector('.code').textContent = icon.id
+      card.querySelector('.cn').textContent = icon.name
+      card.querySelector('.en').textContent = icon.en
+      card.querySelector('.preview').innerHTML = preview(icon, 'all')
+      card.querySelector('.open').onclick = () => show(i)
+      card.querySelector('.save').onclick = () => toggleFavorite(icon)
+      board.append(card)
+
+      const thumb = document.createElement('button')
+      thumb.innerHTML = '<img src="' + icon.src + '" alt="' + icon.id + ' ' + icon.name + '">'
+      thumb.onclick = () => show(i)
+      $('.thumbs').append(thumb)
+    })
+    refresh()
+    const modes = document.querySelectorAll('.switch button')
+    modes.forEach(button => {
+      button.onclick = () => {
+        modes.forEach(item => item.setAttribute('aria-pressed', item === button))
+        board.dataset.mode = button.dataset.mode
+        icons.forEach((icon, i) => {
+          board.children[i].querySelector('.preview').innerHTML = preview(icon, button.dataset.mode)
+        })
+      }
+    })
+    filter.onclick = () => { onlySaved = !onlySaved; refresh() }
+    theme.onclick = () => { setTheme(document.documentElement.dataset.theme !== 'dark'); persist() }
+    $('#viewer .save').onclick = () => toggleFavorite(icons[active])
+    $('#close').onclick = () => viewer.close()
+    viewer.onclick = e => { if (e.target === viewer) viewer.close() }
+    viewer.onkeydown = e => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault()
+        show(active + (e.key === 'ArrowRight' ? 1 : -1))
+      }
+    }
+  </script>
+</body>
+</html>

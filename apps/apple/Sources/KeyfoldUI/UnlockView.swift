@@ -29,11 +29,11 @@ public struct UnlockView: View {
 
                 Spacer(minLength: 16)
 
-                // Brand fold art with subtle etched sky waves
+                // Brand icon with subtle etched sky waves
                 ZStack {
                     EtchedWavesView(opacity: 0.075)
                         .frame(height: 220)
-                    KeyfoldFoldArtwork(width: 146)
+                    KeyfoldBrandIcon(width: 146)
                 }
                 .frame(height: 158)
 

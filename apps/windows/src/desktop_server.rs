@@ -37,6 +37,8 @@ const INDEX_HTML: &str = include_str!("../ui/index.html");
 const STYLES_CSS: &str = include_str!("../ui/styles.css");
 const I18N_JS: &str = include_str!("../ui/i18n.js");
 const APP_JS: &str = include_str!("../ui/app.js");
+const BRAND_ICON: &str = include_str!("../../../brand/keyfold.svg");
+const SMALL_ICON: &str = include_str!("../../../brand/keyfold-small.svg");
 
 const LOCALE_ZH_HANS: &str = include_str!("../ui/locales/zh-Hans.json");
 const LOCALE_ZH_HANT: &str = include_str!("../ui/locales/zh-Hant.json");
@@ -461,6 +463,17 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
     // Static UI assets (still guarded by strict Host verification!)
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") => return serve_index(req, state),
+        ("GET", path @ ("/keyfold.svg" | "/keyfold-small.svg")) => {
+            if !verify_host(&req.headers, state) {
+                return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
+            }
+            let icon = if path == "/keyfold.svg" {
+                BRAND_ICON
+            } else {
+                SMALL_ICON
+            };
+            return HttpResponse::text(200, "OK", "image/svg+xml", icon);
+        }
         ("GET", "/styles.css") => {
             if !verify_host(&req.headers, state) {
                 return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold · 金钥</title>
+  <desc id="description">金色折带环成六角匙柄，沿对角线折回两道钥齿。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <radialGradient id="bg" cx=".26" cy="0" r="1.15">
+      <stop stop-color="#41434b"/>
+      <stop offset=".48" stop-color="#1e202b"/>
+      <stop offset="1" stop-color="#080910"/>
+    </radialGradient>
+    <linearGradient id="blade" gradientUnits="userSpaceOnUse" x1="118" y1="122" x2="143" y2="222">
+      <stop stop-color="#cd5200"/>
+      <stop offset=".28" stop-color="#ffab08"/>
+      <stop offset=".74" stop-color="#ffda2d"/>
+      <stop offset="1" stop-color="#ffed6a"/>
+    </linearGradient>
+    <linearGradient id="loop" gradientUnits="userSpaceOnUse" x1="183" y1="39" x2="127" y2="117">
+      <stop stop-color="#ffec75"/>
+      <stop offset=".41" stop-color="#ffcc32"/>
+      <stop offset=".82" stop-color="#ff7e08"/>
+      <stop offset="1" stop-color="#ce4b00"/>
+    </linearGradient>
+    <linearGradient id="bend" gradientUnits="userSpaceOnUse" x1="94" y1="93" x2="140" y2="146">
+      <stop stop-color="#ffe742"/>
+      <stop offset=".35" stop-color="#ffca12"/>
+      <stop offset="1" stop-color="#ff8000"/>
+    </linearGradient>
+    <linearGradient id="bow" gradientUnits="userSpaceOnUse" x1="95" y1="23" x2="82" y2="112">
+      <stop stop-color="#fff493"/>
+      <stop offset=".48" stop-color="#ffcf39"/>
+      <stop offset="1" stop-color="#ff960a"/>
+    </linearGradient>
+    <path id="key" fill-rule="evenodd" d="M121 15Q128 11 135 15L179 40Q186 44 186 52V96Q186 107 176 113L150 128V153.4L168 163.8Q170 165 170 167.5V178Q170 181 167 181H150V194H164Q167 194 167 197V209Q167 212 164 212H150V218L133 229Q128 232 123 229L108 220Q106 219 106 216V128L80 113Q70 107 70 96V52Q70 44 77 40Z M128 45L102 60V90L128 105L154 90V60Z"/>
+    <clipPath id="outline"><use href="#key" clip-rule="evenodd"/></clipPath>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(-1 2) rotate(45 128 128)">
+    <use href="#key" transform="translate(4 4)" fill="#00000a" opacity=".64" filter="url(#blur)"/>
+    <g clip-path="url(#outline)">
+      <path fill="url(#loop)" d="M60 7H195V233H60Z"/>
+      <path fill="url(#blade)" d="M106 117L150 128L177 151V235H96V145Z"/>
+      <path fill="url(#bend)" d="M70 71.5L159.1 122.94L150 128V153.4L70 107.25Z"/>
+      <path fill="url(#bow)" d="M66 128V8H169L158 27.7L102 60V128Z"/>
+      <path fill="none" stroke="#fffbd0" stroke-width="1.15" stroke-opacity=".46" d="M102 60L158 27.7M102 90L160 123.46"/>
+      <use href="#key" fill="none" stroke="#fff3a6" stroke-width="1.6" opacity=".56"/>
+    </g>
+  </g>
+</svg>

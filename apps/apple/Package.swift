@@ -33,6 +33,9 @@ let package = Package(
             dependencies: [
                 "KeyfoldCore",
                 "KeyfoldTransport",
+            ],
+            resources: [
+                .process("Resources"),
             ]
         ),
         .testTarget(

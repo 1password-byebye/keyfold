@@ -42,4 +42,6 @@
 .\dist\windows\keyfold-windows.exe
 ```
 
+构建会把 [Keyfold 多尺寸图标](keyfold.ico) 嵌入主程序。在 Windows 上使用 Windows SDK 的资源编译器。交叉编译 GNU 目标时，请安装对应架构的 MinGW `windres`，也可通过 `RC` 指定资源编译器。若在 Apple Silicon 上使用 LLVM 构建 x64 版本，需为 `llvm-windres` 指定 `--target=pe-x86-64`。
+
 单独运行 `cargo build` 时不会自动编译连接组件。可将 `keyfold-native-host.exe` 放在主程序旁，或在构建时将 `KEYFOLD_BUNDLED_HOST` 指向对应架构的组件文件。上架后的切换方式见[扩展发布配置](../browser/chrome/README.md#商店发布配置)。

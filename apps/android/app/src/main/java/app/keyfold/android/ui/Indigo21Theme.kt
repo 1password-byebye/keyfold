@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.PersistableBundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,18 +61,20 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.keyfold.android.R
 import app.keyfold.android.core.HonestSyncState
 import app.keyfold.android.core.IdentityGlyph
 import app.keyfold.android.core.IdentityProfile
@@ -241,7 +244,7 @@ object SecureClipboardHelper {
     }
 }
 
-// MARK: - Brand Artwork (Etched Waves & 3-Layer Isometric Keyhole)
+// MARK: - Keyfold brand
 
 @Composable
 fun EtchedWavesBackground(modifier: Modifier = Modifier, alpha: Float = 0.09f) {
@@ -265,146 +268,31 @@ fun EtchedWavesBackground(modifier: Modifier = Modifier, alpha: Float = 0.09f) {
 }
 
 @Composable
-fun KeyfoldFoldArtwork(width: Dp = 148.dp, modifier: Modifier = Modifier) {
-    val height = width * (286f / 300f)
-    Canvas(modifier = modifier.size(width = width, height = height)) {
-        val sx = size.width / 300f
-        val sy = size.height / 286f
-
-        fun diamondFace(dy: Float): Path = Path().apply {
-            moveTo(133f * sx, (16f + dy) * sy)
-            quadraticTo(150f * sx, (6f + dy) * sy, 167f * sx, (16f + dy) * sy)
-            lineTo(257f * sx, (68f + dy) * sy)
-            quadraticTo(278f * sx, (80f + dy) * sy, 257f * sx, (93f + dy) * sy)
-            lineTo(167f * sx, (145f + dy) * sy)
-            quadraticTo(150f * sx, (155f + dy) * sy, 133f * sx, (145f + dy) * sy)
-            lineTo(43f * sx, (93f + dy) * sy)
-            quadraticTo(22f * sx, (80f + dy) * sy, 43f * sx, (68f + dy) * sy)
-            close()
-        }
-
-        fun diamondSide(dy: Float): Path = Path().apply {
-            moveTo(32.5f * sx, (80.5f + dy) * sy)
-            quadraticTo(32.5f * sx, (87f + dy) * sy, 43f * sx, (93f + dy) * sy)
-            lineTo(133f * sx, (145f + dy) * sy)
-            quadraticTo(150f * sx, (155f + dy) * sy, 167f * sx, (145f + dy) * sy)
-            lineTo(257f * sx, (93f + dy) * sy)
-            quadraticTo(267.5f * sx, (86f + dy) * sy, 267.5f * sx, (80.5f + dy) * sy)
-            lineTo(267.5f * sx, (91f + dy) * sy)
-            quadraticTo(267.5f * sx, (98f + dy) * sy, 257f * sx, (104f + dy) * sy)
-            lineTo(167f * sx, (156f + dy) * sy)
-            quadraticTo(150f * sx, (166f + dy) * sy, 133f * sx, (156f + dy) * sy)
-            lineTo(43f * sx, (104f + dy) * sy)
-            quadraticTo(32.5f * sx, (98f + dy) * sy, 32.5f * sx, (91f + dy) * sy)
-            close()
-        }
-
-        // Ground shadow
-        drawOval(
-            color = Color(0xFF2F425F).copy(alpha = 0.18f),
-            topLeft = Offset(69f * sx, 230f * sy),
-            size = Size(162f * sx, 26f * sy)
-        )
-
-        // Bottom layer (porcelain)
-        drawPath(diamondSide(107f), color = Color(0xFF9EAFCD))
-        drawPath(
-            diamondFace(107f),
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFFFFFDF8), Color(0xFFDCE2ED)),
-                start = Offset(40f * sx, 120f * sy),
-                end = Offset(220f * sx, 260f * sy)
-            )
-        )
-        drawPath(diamondFace(107f), color = Color.White.copy(alpha = 0.85f), style = Stroke(width = 1.6f))
-
-        // Middle layer (ice indigo)
-        drawPath(diamondSide(60f), color = Color(0xFF798BAC))
-        drawPath(
-            diamondFace(60f),
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFFB2C2DF), Color(0xFF899ABA)),
-                start = Offset(40f * sx, 70f * sy),
-                end = Offset(220f * sx, 210f * sy)
-            )
-        )
-        drawPath(diamondFace(60f), color = Color.White.copy(alpha = 0.45f), style = Stroke(width = 1.4f))
-
-        // Top layer (Indigo 21)
-        drawPath(
-            diamondSide(13f),
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color(0xFF3E5176), Color(0xFF2F425F), Color(0xFF384B6D)),
-                startX = 32f * sx,
-                endX = 268f * sx
-            )
-        )
-        drawPath(
-            diamondFace(13f),
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF637598), Color(0xFF3E5176), Color(0xFF394C6F)),
-                start = Offset(80f * sx, 20f * sy),
-                end = Offset(220f * sx, 165f * sy)
-            )
-        )
-        drawPath(diamondFace(13f), color = Color.White.copy(alpha = 0.42f), style = Stroke(width = 1.4f))
-
-        // Keyhole on top face
-        val dy = 13f
-        fun keyholePath(offsetY: Float): Path = Path().apply {
-            moveTo(134f * sx, (83f + dy + offsetY) * sy)
-            cubicTo(
-                112f * sx, (75f + dy + offsetY) * sy,
-                114f * sx, (59f + dy + offsetY) * sy,
-                131f * sx, (52f + dy + offsetY) * sy
-            )
-            cubicTo(
-                146f * sx, (45f + dy + offsetY) * sy,
-                168f * sx, (48f + dy + offsetY) * sy,
-                178f * sx, (58f + dy + offsetY) * sy
-            )
-            cubicTo(
-                186f * sx, (66f + dy + offsetY) * sy,
-                182f * sx, (77f + dy + offsetY) * sy,
-                166f * sx, (83f + dy + offsetY) * sy
-            )
-            lineTo(178f * sx, (104f + dy + offsetY) * sy)
-            quadraticTo(180f * sx, (109f + dy + offsetY) * sy, 173f * sx, (109f + dy + offsetY) * sy)
-            lineTo(127f * sx, (109f + dy + offsetY) * sy)
-            quadraticTo(120f * sx, (109f + dy + offsetY) * sy, 122f * sx, (104f + dy + offsetY) * sy)
-            close()
-        }
-        drawPath(keyholePath(2.5f), color = Color(0xFF55688B))
-        drawPath(keyholePath(0f), color = Color(0xFFFFFDF8))
-    }
+fun KeyfoldBrandIcon(width: Dp = 148.dp, modifier: Modifier = Modifier) {
+    KeyfoldCompactMark(
+        size = width,
+        modifier = modifier.shadow(width * 0.06f, RoundedCornerShape(22), clip = false)
+    )
 }
 
 @Composable
-fun KeyfoldCompactMark(size: Dp = 26.dp, monochromeWhite: Boolean = false) {
-    val palette = LocalIndigo.current
-    Canvas(modifier = Modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        fun diamond(yOffset: Float, color: Color) {
-            val p = Path().apply {
-                moveTo(w * 0.50f, h * (0.08f + yOffset))
-                lineTo(w * 0.90f, h * (0.30f + yOffset))
-                lineTo(w * 0.50f, h * (0.52f + yOffset))
-                lineTo(w * 0.10f, h * (0.30f + yOffset))
-                close()
-            }
-            drawPath(p, color = color)
-        }
-        if (monochromeWhite) {
-            diamond(0.36f, Color.White.copy(alpha = 0.35f))
-            diamond(0.18f, Color.White.copy(alpha = 0.62f))
-            diamond(0.0f, Color.White)
-        } else {
-            diamond(0.36f, palette.brandPale)
-            diamond(0.18f, palette.brandMid)
-            diamond(0.0f, palette.brandBase)
-        }
+fun KeyfoldCompactMark(
+    size: Dp = 26.dp,
+    monochromeWhite: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val resource = when {
+        monochromeWhite && size <= 24.dp -> R.drawable.keyfold_mark_small
+        monochromeWhite -> R.drawable.keyfold_mark
+        size <= 24.dp -> R.drawable.keyfold_icon_small
+        else -> R.drawable.keyfold_icon
     }
+    Image(
+        painter = painterResource(resource),
+        contentDescription = null,
+        modifier = modifier.size(size),
+        colorFilter = if (monochromeWhite) ColorFilter.tint(Color.White) else null
+    )
 }
 
 // MARK: - Local Offline Brand Logos (Zero Remote Favicon Fetching)
@@ -1129,7 +1017,7 @@ fun PrivacyShieldOverlay() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            KeyfoldFoldArtwork(width = 112.dp)
+            KeyfoldBrandIcon(width = 112.dp)
             Text("Keyfold 已锁定保护", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text("退入后台时已清零内存中的根密钥", color = palette.muted, fontSize = 13.sp)
         }

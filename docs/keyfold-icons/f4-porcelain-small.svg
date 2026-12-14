@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold · 指印 · 冰瓷白 · 小图版</title>
+  <desc id="description">两圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="
+        M37.55 146A100 100 0 0 0 40 124A88 88 0 0 1 196.39 68.62
+        M213.39 102.71A88 88 0 0 1 216 124A184 184 0 0 1 203.76 190
+        M54.89 191A133 133 0 0 0 73 124A55 55 0 0 1 183 124A151 151 0 0 1 150.17 218
+        M87 214C96 202 106 198 118 198"/>
+    <path id="keyhole" d="M114.3 143.42A28 28 0 1 1 141.7 143.42C139.95 144.4 139.4 145.82 140 147.82L148.6 168.9C149.6 172.04 148.2 174 144.6 174H111.4C107.8 174 106.4 172.04 107.4 168.9L116 147.82C116.6 145.82 116.05 144.4 114.3 143.42Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="19.5" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity="0.10" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity="0.13" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="19.5" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="19.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+</svg>

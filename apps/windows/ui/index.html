@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="kf-csrf" content="__KEYFOLD_CSRF__" />
   <title>Keyfold for Windows</title>
+  <link rel="icon" type="image/svg+xml" href="/keyfold-small.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -17,7 +18,7 @@
       <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
         <select class="pill-select kf-lang-select" aria-label="Language"></select>
       </div>
-      <div class="fold-artwork" id="welcomeArt"></div>
+      <div class="brand-artwork"><img src="/keyfold.svg" alt="" width="112" height="112" /></div>
       <h1 class="brand-h1">Keyfold</h1>
       <p class="brand-sub" data-i18n="app.tagline">所有钥匙，一处收纳。</p>
       <p class="brand-meta" data-i18n="auth.welcomeWinMeta">Windows 本地优先 · 零云账号 · 共享 Rust 抗量子加密核心 · DPAPI + Chrome 加密桥接</p>
@@ -36,7 +37,7 @@
       <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
         <select class="pill-select kf-lang-select" aria-label="Language"></select>
       </div>
-      <div class="fold-artwork" id="unlockArt"></div>
+      <div class="brand-artwork"><img src="/keyfold.svg" alt="" width="112" height="112" /></div>
       <h1 class="brand-h1">Keyfold</h1>
       <p class="brand-sub" data-i18n="app.tagline">所有钥匙，一处收纳。</p>
 
@@ -66,7 +67,7 @@
   <div id="workspace" class="workspace hidden">
     <header class="win-toolbar">
       <div class="tb-left">
-        <span class="tb-mark" id="tbMark"></span>
+        <img src="/keyfold-small.svg" alt="" width="24" height="24" />
         <span class="tb-title">Keyfold for Windows</span>
         <button type="button" id="tbChromeBadge" class="tb-pill">安装浏览器扩展</button>
       </div>

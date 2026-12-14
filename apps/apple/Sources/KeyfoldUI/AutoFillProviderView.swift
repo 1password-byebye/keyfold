@@ -111,9 +111,7 @@ public struct AutoFillProviderView: View {
             Spacer()
 
             HStack(spacing: 6) {
-                Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Indigo21.brand)
+                KeyfoldCompactMark(size: 20)
                 Text(kfTr("autofill.extTitle"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Indigo21.ink)

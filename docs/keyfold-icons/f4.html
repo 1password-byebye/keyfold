@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyfold · F4 冰瓷白</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper:#f3f5f8; --card:#fff; --ink:#131f33; --muted:#617088; --rule:#1b345917;
+    --tint:#e6ebf2; --active:#fff; --blue:#195fe0; --accent:#e8f0ff;
+    --hero:clamp(210px,min(31vw,37svh),366px);
+    font:14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  :root.dark {
+    color-scheme:dark;
+    --paper:#0d111a; --card:#181f2b; --ink:#f1f6ff; --muted:#a1afc5; --rule:#ecf4ff1a;
+    --tint:#202837; --active:#37445a; --blue:#8fb8ff; --accent:#20375a;
+  }
+  * {box-sizing:border-box}
+  body {margin:auto;width:min(1140px,92vw);min-height:min(100svh,1030px);background:var(--paper);color:var(--ink);display:flex;flex-direction:column;justify-content:center}
+  button,a {cursor:pointer;user-select:none;padding:0;border:none;background:none;font:inherit;color:inherit;text-decoration:none;touch-action:manipulation}
+  button:focus-visible,a:focus-visible {outline:3px solid #6097ff;outline-offset:3px}
+  svg,img {display:block}
+  .ui {width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  header {display:grid;grid-template-columns:1fr auto 1fr;gap:12px;padding:clamp(20px,3.6svh,40px) 0;align-items:center}
+  h1,h2,.tools,#save,.tabs,.tabs button,.theme,.control,.control label,.control button,.note {display:flex;align-items:center}
+  h1 {font-size:25px;letter-spacing:-1.4px;line-height:1.2;margin:0;white-space:nowrap}
+  h1 svg {width:34px;margin-right:9px}
+  h1 span {font-size:15px;font-weight:530;color:var(--muted);letter-spacing:0;padding-left:15px;margin-left:15px;border-left:1px solid var(--rule)}
+  .tabs {background:var(--tint);padding:4px;gap:3px;border-radius:13px}
+  .tabs button {height:34px;gap:7px;justify-content:center;padding:0 16px;border-radius:10px;font-size:13px;font-weight:550;color:var(--muted);white-space:nowrap}
+  .tabs .ui {width:16px;height:16px}
+  .tabs [aria-pressed="true"] {box-shadow:0 1px 4px #101c361a;background:var(--active);color:var(--ink)}
+  .tools {justify-content:end;gap:12px}
+  .theme,#save {justify-content:center;height:40px}
+  .theme {border-radius:50%;width:40px;background:var(--card);border:1px solid var(--rule)}
+  .sun,.dark .moon {display:none}
+  .dark .sun {display:block}
+  #save {padding:0 17px;border-radius:12px;font-size:13px;font-weight:600;gap:7px;background:var(--ink);color:var(--card)}
+  #save:hover,.theme:hover {opacity:.86}
+  main {flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+  section {background:var(--card);border-radius:25px;box-shadow:0 2px 5px #11183304;border:1px solid var(--rule);display:flex;flex-direction:column;padding:clamp(18px,2.1vw,30px)}
+  h2 {font-size:17px;font-weight:590;gap:9px;margin:0;height:28px}
+  h2:before {content:"";width:8px;height:8px;border-radius:50%;background:#a2aebf}
+  #newTitle:before {background:#1865fa}
+  #difference {margin-left:auto;color:var(--blue);background:var(--accent);border-radius:8px;padding:4px 10px;line-height:1.55;font-size:12px;font-weight:550}
+  .stage {flex:1;display:grid;place-items:center;padding:24px 0 38px}
+  .stage img {width:var(--hero);height:var(--hero);filter:drop-shadow(0 12px 16px #213d7d20) drop-shadow(0 2px 3px #28477c1c)}
+  .dark .stage img {filter:drop-shadow(0 14px 14px #02081766)}
+  .sizes {border-top:1px solid var(--rule);display:flex;padding-top:clamp(18px,2.8svh,32px);align-items:end;justify-content:space-around}
+  .sizes div {display:flex;flex-direction:column;align-items:center;gap:13px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  footer {display:flex;justify-content:space-between;align-items:center;padding:clamp(18px,3.4svh,34px) 4px;gap:18px}
+  .control,.control label {gap:12px}
+  .control label {font-size:14px;font-weight:600}
+  .control input {accent-color:#1865fa;margin:0;min-height:32px;cursor:pointer;width:clamp(140px,16vw,220px)}
+  .control output {text-align:center;min-width:48px;color:var(--ink);font-variant-numeric:tabular-nums}
+  .control button {color:var(--muted);gap:5px;font-size:13px;height:34px;padding:0 4px}
+  .control button:disabled {opacity:.55;cursor:default}
+  .control button .ui {width:15px;height:15px}
+  .note {color:var(--muted);font-size:13px;gap:6px}
+  @media(max-width:900px) {
+    body {width:95vw}
+    h1 {font-size:22px} h1 svg {width:29px;margin-right:7px}
+    h1 span {font-size:14px;margin-left:10px;padding-left:10px}
+    .tabs button {padding:0 11px}
+    .tools {gap:7px} #save {padding:0 11px}
+    main {gap:13px}
+    .stage img {width:32vw;height:32vw}
+    footer {flex-direction:column;gap:10px}
+  }
+  @media(max-width:710px) {
+    body {width:calc(100% - 26px);min-height:0;max-width:610px}
+    header {grid-template-columns:1fr auto;padding:18px 0;gap:16px}
+    .tabs {grid-row:2;grid-column:1/-1;justify-self:center}
+    .tabs button {padding:0 25px}
+    .theme,#save {height:35px}
+    .theme {width:35px}
+    #save {font-size:12px;padding:0 10px;gap:4px}
+    h1 {font-size:20px}
+    h1 span {font-size:13px}
+    .ui {width:16px}
+    main {gap:10px}
+    section {padding:14px 10px;border-radius:18px}
+    h2 {height:25px;font-size:14px;gap:6px}
+    h2:before {width:6px;height:6px}
+    #difference {font-size:11px;padding:3px 6px}
+    .stage {padding:26px 0 33px}
+    .stage img {width:min(33vw,218px);height:auto;filter:drop-shadow(0 7px 8px #1f3c7529)}
+    .sizes div {font-size:11px;gap:8px}
+    .sizes div:nth-child(1),.sizes div:nth-child(2) {display:none}
+    .control,.control label {gap:8px}
+    .control label {font-size:13px}
+    .control input {width:35vw}
+    .note {font-size:12px}
+    .control button {padding:0 2px}
+  }
+  @media(max-width:380px) {
+    h1 svg {display:none}
+    .control input {width:31vw}
+    .control button .ui {display:none}
+    #difference {font-size:10px;padding:2px 4px}
+    h2 {font-size:13px}
+    .note {font-size:11px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>
+    <svg viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
+      <path fill-rule="evenodd" d="M16 2Q18 1 20 2L34 9Q36 10 34 11L20 18Q18 19 16 18L2 11Q0 10 2 9ZM16.6 10A3 2.1 0 1 1 19.4 10L21.4 12.8H14.6Z"/>
+      <path d="M2 15.3L16 22.3Q18 23.3 20 22.3L34 15.3V19L20 26Q18 27 16 26L2 19ZM2 23L16 30Q18 31 20 30L34 23V26.7L20 33.7Q18 34.7 16 33.7L2 26.7Z"/>
+    </svg>
+    Keyfold<span>F4 冰瓷白</span>
+  </h1>
+  <div class="tabs" role="group" aria-label="切换精修稿">
+    <button aria-pressed="true"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5"/></svg>应用图标</button>
+    <button aria-pressed="false"><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="12" width="9" height="9" rx="3"/><path d="M3 7V6q0-3 3-3h12q3 0 3 3v12q0 3-3 3h-1"/></svg>小图版</button>
+  </div>
+  <div class="tools">
+    <button class="theme" aria-label="深色背景" aria-pressed="false">
+      <svg class="moon ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.3A9.2 9.2 0 0 1 9.7 3.2a9 9 0 1 0 11.1 11.1Z"/></svg>
+      <svg class="sun ui" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19m0-14-1.4 1.4M6.4 17.6 5 19"/></svg>
+    </button>
+    <a id="save" download><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3"/></svg>下载 SVG</a>
+  </div>
+</header>
+<main>
+  <section>
+    <h2>原版</h2>
+    <div class="stage"><img alt="F4 冰瓷白原版"></div>
+    <div class="sizes"></div>
+  </section>
+  <section>
+    <h2 id="newTitle"><span id="variant">精修版</span><span id="difference"></span></h2>
+    <div class="stage"><img alt="F4 冰瓷白精修版"></div>
+    <div class="sizes"></div>
+  </section>
+</main>
+<footer>
+  <div class="control">
+    <label for="weight">指纹粗细 <input type="range" id="weight" min="80" max="120" step="1" value="100"></label>
+    <output for="weight" id="value">100%</output>
+    <button id="reset" disabled><svg class="ui" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.8 8"/></svg>还原</button>
+  </div>
+  <div class="note"></div>
+</footer>
+<script type="image/svg+xml" id="original"><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold · 指印 · 冰瓷白</title>
+  <desc id="description">三圈指纹围住了中央的锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="M38 132V121A90 90 0 0 1 207.9 79.58 M217.3 109.8Q222 148 193 193 M48 175Q61 144 61 121A67 67 0 0 1 164 64.49 M184 84.22Q195 101 195 121Q195 165 161 213 M66 198Q84 156 84 121A44 44 0 0 1 172 121Q172 163 130 221 M87 211Q99 192 122 192"/>
+    <path id="keyhole" d="M116 139.44A22 22 0 1 1 140 139.44L148.5 165Q150 170 144 170H112Q106 170 107.5 165Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="14.25" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity=".26" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity=".32" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="14.25" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="14.25" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+</svg></script>
+<script type="image/svg+xml" id="standard"><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold · 指印 · 冰瓷白 · 精修版</title>
+  <desc id="description">三圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="
+        M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22
+        M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182
+        M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71
+        M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206
+        M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5
+        M86 212C94 199 108 192 124 192"/>
+    <path id="keyhole" d="M114.55 140.66A23 23 0 1 1 141.45 140.66C139.7 141.92 139.15 143.06 139.75 145.06L147.6 165.9C148.6 169.04 147.2 171 143.6 171H112.4C108.8 171 107.4 169.04 108.4 165.9L116.25 145.06C116.85 143.06 116.3 141.92 114.55 140.66Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="12.5" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity="0.16" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity="0.20" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+</svg>
+</script>
+<script type="image/svg+xml" id="small"><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold · 指印 · 冰瓷白 · 小图版</title>
+  <desc id="description">两圈靛蓝指纹围住钴蓝色锁孔。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <linearGradient id="edge" x2="0.2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#001132" stop-opacity=".32"/>
+    </linearGradient>
+    <filter id="blur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".36" stop-color="#f2f6ff"/>
+      <stop offset=".75" stop-color="#dce8fc"/>
+      <stop offset="1" stop-color="#b6ccef"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+    <filter id="relief" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.4"/>
+    </filter>
+    <path id="print" d="
+        M37.55 146A100 100 0 0 0 40 124A88 88 0 0 1 196.39 68.62
+        M213.39 102.71A88 88 0 0 1 216 124A184 184 0 0 1 203.76 190
+        M54.89 191A133 133 0 0 0 73 124A55 55 0 0 1 183 124A151 151 0 0 1 150.17 218
+        M87 214C96 202 106 198 118 198"/>
+    <path id="keyhole" d="M114.3 143.42A28 28 0 1 1 141.7 143.42C139.95 144.4 139.4 145.82 140 147.82L148.6 168.9C149.6 172.04 148.2 174 144.6 174H111.4C107.8 174 106.4 172.04 107.4 168.9L116 147.82C116.6 145.82 116.05 144.4 114.3 143.42Z"/>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#tile" transform="translate(.6 .6) scale(.9953125)" stroke="url(#edge)" stroke-width="1.2" fill="none" opacity=".56"/>
+  <g transform="translate(0 1.5)" stroke-width="19.5" stroke-linecap="round" fill="#6992c6" stroke="#6992c6" opacity="0.10" filter="url(#blur)">
+    <use href="#print" fill="none"/>
+    <use href="#keyhole" stroke="none"/>
+  </g>
+  <g transform="translate(0 1.6)" fill="#8fa5c3" opacity="0.13" filter="url(#relief)">
+    <use href="#print" stroke="#8fa5c3" stroke-width="19.5" stroke-linecap="round" fill="none"/>
+    <use href="#keyhole"/>
+  </g>
+  <use href="#print" stroke="url(#porcelain)" stroke-width="19.5" stroke-linecap="round" fill="none"/>
+  <use href="#keyhole" fill="#1865fa"/>
+</svg>
+</script>
+<script>
+  const $ = selector => document.querySelector(selector)
+  const panels = document.querySelectorAll('section')
+  const tabs = document.querySelectorAll('.tabs button')
+  const slider = $('#weight')
+  const save = $('#save')
+  const versions = [
+    { id:'standard', name:'精修版', weight:12.5, scale:100, file:'f4-porcelain.svg',
+      note:'三圈指纹等距排列，适合 32 px 及以上的应用图标。' },
+    { id:'small', name:'小图版', weight:19.5, scale:100, file:'f4-porcelain-small.svg',
+      note:'两圈指纹和更大的锁孔，适合 16–24 px 的工具栏图标。' }
+  ]
+  let active = versions[0]
+  const imageURL = xml => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml)
+  for (const panel of panels) {
+    for (const size of [64,48,32,24,16]) {
+      const item = document.createElement('div')
+      const img = new Image(size, size)
+      img.alt = ''
+      item.append(img, size + ' px')
+      panel.querySelector('.sizes').append(item)
+    }
+  }
+  function show(panel, url) {
+    for (const img of panel.querySelectorAll('img')) img.src = url
+  }
+  function render() {
+    const width = +(active.weight * active.scale / 100).toFixed(3)
+    const xml = $('#' + active.id).textContent.replaceAll('stroke-width="' + active.weight + '"', 'stroke-width="' + width + '"')
+    const url = imageURL(xml)
+    show(panels[1], url)
+    save.href = url
+    save.download = 'keyfold-' + active.file
+    $('#value').textContent = active.scale + '%'
+    $('#reset').disabled = active.scale === 100
+    const delta = Math.round((width / 14.25 - 1) * 100)
+    $('#difference').textContent = active === versions[1] ? '两圈指纹' :
+      (delta === 0 ? '原版线宽' : (delta < 0 ? '细 ' : '粗 ') + Math.abs(delta) + '%')
+  }
+  function select(version) {
+    active = version
+    tabs.forEach((tab, i) => tab.setAttribute('aria-pressed', versions[i] === version))
+    slider.value = active.scale
+    $('#variant').textContent = active.name
+    $('.note').textContent = active.note
+    panels[1].querySelector('.stage img').alt = 'F4 冰瓷白' + active.name
+    render()
+  }
+  tabs.forEach((tab,i) => tab.onclick = () => select(versions[i]))
+  slider.oninput = () => {
+    active.scale = Number(slider.value)
+    render()
+  }
+  $('#reset').onclick = () => {
+    active.scale = 100
+    select(active)
+  }
+  $('.theme').onclick = () => {
+    const dark = document.documentElement.classList.toggle('dark')
+    $('.theme').setAttribute('aria-pressed', dark)
+  }
+  show(panels[0], imageURL($('#original').textContent))
+  select(active)
+</script>
+</body>
+</html>

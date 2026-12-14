@@ -147,6 +147,7 @@ const ASSETS: &[(&str, &[u8])] = assets![
     "_locales/zh_CN/messages.json",
     "_locales/zh_TW/messages.json",
     "icons/icon16.png",
+    "icons/icon24.png",
     "icons/icon32.png",
     "icons/icon48.png",
     "icons/icon128.png",
