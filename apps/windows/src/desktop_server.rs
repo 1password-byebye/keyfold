@@ -569,6 +569,15 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             )),
             Err(r) => r,
         },
+        ("POST", "/api/otp/parse") => match parse_json::<OtpParseReq>(req) {
+            Ok(body) => api_result(VaultController::import_otp_from_text(&body.text, "text")),
+            Err(r) => r,
+        },
+        ("POST", "/api/otp/from-clipboard") => api_result(VaultController::import_otp_from_clipboard()),
+        ("POST", "/api/otp/decode-image") => match parse_json::<OtpDecodeImageReq>(req) {
+            Ok(body) => handle_otp_decode_image(body),
+            Err(r) => r,
+        },
         ("POST", "/api/clipboard/copy") => match parse_json::<CopyReq>(req) {
             Ok(body) => {
                 if let Some(ref id) = body.account_id {
@@ -726,6 +735,46 @@ fn handle_recover_identity(body: RecoverReq, state: &UiServerState) -> HttpRespo
         None,
         None,
     ))
+}
+
+fn handle_otp_decode_image(body: OtpDecodeImageReq) -> HttpResponse {
+    if let Some(bmp_b64) = body.bmp_base64.filter(|s| !s.trim().is_empty()) {
+        let Ok(bytes) = Base64::decode_vec(bmp_b64.trim()) else {
+            return api_result::<Value>(Err("BMP/DIB Base64 格式无效".to_string()));
+        };
+        return api_result(VaultController::import_otp_from_dib_or_bmp(&bytes, "image"));
+    }
+    let Some(rgba_b64) = body.rgba_base64.filter(|s| !s.trim().is_empty()) else {
+        return api_result::<Value>(Err("请提供图像像素数据".to_string()));
+    };
+    let (Some(w), Some(h)) = (body.width, body.height) else {
+        return api_result::<Value>(Err("缺少图像宽高参数".to_string()));
+    };
+    let Ok(bytes) = Base64::decode_vec(rgba_b64.trim()) else {
+        return api_result::<Value>(Err("图像像素 Base64 格式无效".to_string()));
+    };
+    api_result(VaultController::import_otp_from_rgba(
+        &bytes,
+        w,
+        h,
+        body.source.as_deref().unwrap_or("clipboard_image"),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OtpParseReq {
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OtpDecodeImageReq {
+    width: Option<usize>,
+    height: Option<usize>,
+    rgba_base64: Option<String>,
+    bmp_base64: Option<String>,
+    source: Option<String>,
 }
 
 #[derive(Deserialize)]

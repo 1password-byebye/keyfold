@@ -2,6 +2,9 @@
  * Keyfold Chrome Extension Popup Controller (Indigo 21).
  */
 
+import { computeWebCryptoTotp, parseOtpInput } from '../src/shared/security.js';
+import { decodeQrFromImageBlob } from '../src/shared/qr_decoder.js';
+
 const $ = (id) => document.getElementById(id);
 
 let appState = null;
@@ -634,6 +637,8 @@ function openEditor(prefill = {}) {
   $('edUsername').value = prefill.username || '';
   $('edPassword').value = prefill.password || '';
   $('edTotp').value = '';
+  $('edTotpPreview').textContent = '支持读剪贴板文字/截图二维码，或直接 Ctrl+V 粘贴二维码图片';
+  $('edTotpPreview').style.color = '';
   $('edNotes').value = prefill.notes || '';
 
   $('edProvider').value = m.provider || '';
@@ -863,6 +868,12 @@ $('btnEdSave').addEventListener('click', async () => {
   }
 
   try {
+    const rawTotp = editorKind === 'secureNote' ? '' : $('edTotp').value.trim();
+    const parsedOtp = rawTotp ? parseOtpInput(rawTotp) : null;
+    if (rawTotp && !parsedOtp) {
+      $('edErr').textContent = 'TOTP 密钥格式无效（需为 Base32 密钥或 otpauth://totp/ 链接）';
+      return;
+    }
     await sendBg({
       type: 'POPUP_SAVE_ITEM',
       existingId: editingItemId || undefined,
@@ -871,7 +882,7 @@ $('btnEdSave').addEventListener('click', async () => {
       domain: editorKind === 'server' || editorKind === 'database' ? '' : $('edDomain').value.trim(),
       username: $('edUsername').value.trim(),
       password: editorKind === 'secureNote' ? '' : $('edPassword').value,
-      totpSecret: editorKind === 'secureNote' ? '' : $('edTotp').value.trim(),
+      totpSecret: parsedOtp ? parsedOtp.secret : '',
       notes: $('edNotes').value.trim(),
       devMeta
     });
@@ -880,6 +891,142 @@ $('btnEdSave').addEventListener('click', async () => {
     await refreshState();
   } catch (e) {
     $('edErr').textContent = `保存失败：${e.message}`;
+  }
+});
+
+// MARK: - OTP Import (Clipboard Text/Image + Active Tab QR + File + Ctrl+V Paste)
+async function applyParsedOtpToEditor(rawText, sourceLabel) {
+  const parsed = parseOtpInput(rawText);
+  if (!parsed) {
+    $('edTotpPreview').textContent = `✗ 未在${sourceLabel}中找到有效的 TOTP 密钥或 otpauth:// 链接`;
+    $('edTotpPreview').style.color = '#c43e3e';
+    showToast('未识别出有效 TOTP 密钥');
+    return false;
+  }
+  $('edTotp').value = parsed.secret;
+  if (!$('edTitle').value.trim() && parsed.issuer) $('edTitle').value = parsed.issuer;
+  if (!$('edUsername').value.trim() && parsed.account) $('edUsername').value = parsed.account;
+  const live = await computeWebCryptoTotp(parsed.secret);
+  const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
+  $('edTotpPreview').textContent = `✓ 已从${sourceLabel}导入 · 当前验证码 ${formatted} (${live?.remaining || 30}s)`;
+  $('edTotpPreview').style.color = '#1e7e57';
+  showToast(`✓ 已从${sourceLabel}识别 TOTP (${formatted})`);
+  return true;
+}
+
+$('edTotp')?.addEventListener('input', async () => {
+  const val = $('edTotp').value.trim();
+  if (!val) {
+    $('edTotpPreview').textContent = '';
+    return;
+  }
+  const parsed = parseOtpInput(val);
+  if (!parsed) {
+    $('edTotpPreview').textContent = '✗ 格式无效（需 Base32 或 otpauth://totp/）';
+    $('edTotpPreview').style.color = '#c43e3e';
+    return;
+  }
+  const live = await computeWebCryptoTotp(parsed.secret);
+  const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
+  $('edTotpPreview').textContent = `✓ 有效 · 当前 ${formatted} (${live?.remaining || 30}s)`;
+  $('edTotpPreview').style.color = '#1e7e57';
+});
+
+$('btnEdTotpClipboard')?.addEventListener('click', async () => {
+  try {
+    if (navigator.clipboard?.read) {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const qrText = await decodeQrFromImageBlob(blob);
+          if (qrText) {
+            await applyParsedOtpToEditor(qrText, '剪贴板二维码图片');
+            return;
+          }
+        }
+        if (item.types.includes('text/plain')) {
+          const blob = await item.getType('text/plain');
+          const txt = (await blob.text()).trim();
+          if (txt && parseOtpInput(txt)) {
+            await applyParsedOtpToEditor(txt, '剪贴板文本');
+            return;
+          }
+        }
+      }
+    }
+    if (navigator.clipboard?.readText) {
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (txt) {
+        await applyParsedOtpToEditor(txt, '剪贴板文本');
+        return;
+      }
+    }
+    showToast('剪贴板中未检测到 TOTP 文本或二维码图片');
+  } catch (e) {
+    showToast(`读取剪贴板失败：${e.message || '请在浏览器允许剪贴板读取'}`);
+  }
+});
+
+$('btnEdTotpTabQr')?.addEventListener('click', async () => {
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      chrome.tabs.captureVisibleTab(null, { format: 'png' }, (url) => {
+        if (chrome.runtime.lastError || !url) reject(new Error(chrome.runtime.lastError?.message || '无法截取当前页面'));
+        else resolve(url);
+      });
+    });
+    const resp = await fetch(dataUrl);
+    const blob = await resp.blob();
+    const qrText = await decodeQrFromImageBlob(blob);
+    if (!qrText) {
+      $('edTotpPreview').textContent = '✗ 当前网页可见区域未检测到二维码';
+      $('edTotpPreview').style.color = '#c43e3e';
+      showToast('当前页面未检测到二维码');
+      return;
+    }
+    await applyParsedOtpToEditor(qrText, '当前网页二维码');
+  } catch (e) {
+    showToast(`网页扫码失败：${e.message}`);
+  }
+});
+
+$('btnEdTotpFile')?.addEventListener('click', () => $('edTotpFileInput')?.click());
+$('edTotpFileInput')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const qrText = await decodeQrFromImageBlob(file);
+    if (!qrText) {
+      showToast('图片中未识别出二维码');
+      return;
+    }
+    await applyParsedOtpToEditor(qrText, '本地二维码图片');
+  } catch (err) {
+    showToast(`识别图片失败：${err.message}`);
+  } finally {
+    e.target.value = '';
+  }
+});
+
+$('editorSheet')?.addEventListener('paste', async (e) => {
+  if ($('editorForm').classList.contains('hidden')) return;
+  const items = Array.from(e.clipboardData?.items || []);
+  const imgItem = items.find((it) => it.type.startsWith('image/'));
+  if (!imgItem) return;
+  const blob = imgItem.getAsFile();
+  if (!blob) return;
+  e.preventDefault();
+  try {
+    const qrText = await decodeQrFromImageBlob(blob);
+    if (!qrText) {
+      showToast('粘贴的图片中未识别出二维码');
+      return;
+    }
+    await applyParsedOtpToEditor(qrText, '粘贴的二维码图片');
+  } catch (err) {
+    showToast(`二维码解析失败：${err.message}`);
   }
 });
 

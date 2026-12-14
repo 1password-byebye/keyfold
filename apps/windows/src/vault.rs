@@ -13,7 +13,7 @@ use base64ct::{Base64, Encoding};
 use keyfold_crypto::{
     Argon2Params, DeviceId, KeyGeneration, RecordHeader, RecordKind, RecordParents, RevisionId,
     SealedRecord, SecretKey, TotpAlgorithm, VaultId, VaultRootKey, WrappedRootKey, compute_totp,
-    fill_random, generate_passphrase, generate_random_password,
+    fill_random, generate_passphrase, generate_random_password, parse_otp_input,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -59,6 +59,20 @@ pub struct SaveItemInput {
     pub dev_meta: DevCredentialMeta,
     #[serde(default)]
     pub sections: Option<Vec<FieldSection>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtpImportResult {
+    pub secret: String,
+    pub issuer: Option<String>,
+    pub account: Option<String>,
+    pub period: u64,
+    pub digits: u32,
+    pub source: String,
+    pub live_code: String,
+    pub live_formatted: String,
+    pub remaining_seconds: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -771,16 +785,19 @@ impl VaultController {
         fill_random(&mut rev_bytes).map_err(|_| "随机数生成失败".to_string())?;
         let now = now_unix_ms();
 
-        let sections = match input.sections {
+        let mut sections = match input.sections {
             Some(secs) if !secs.is_empty() => secs,
             _ => {
                 let mut fields = Vec::new();
                 if !input.totp_secret.trim().is_empty() {
+                    let normalized_otp = parse_otp_input(&input.totp_secret)
+                        .map(|p| p.secret.to_string())
+                        .unwrap_or_else(|_| input.totp_secret.trim().to_string());
                     fields.push(ExtraField {
                         id: Uuid::new_v4().to_string(),
                         field_type: ExtraFieldType::Otp,
                         label: "动态验证码".to_string(),
-                        value: input.totp_secret.trim().to_string(),
+                        value: normalized_otp,
                         region: String::new(),
                         postal: String::new(),
                     });
@@ -799,6 +816,17 @@ impl VaultController {
                 }]
             }
         };
+        // Normalize any OTP field that holds a full `otpauth://` or `otpauth-migration://` URI.
+        for sec in &mut sections {
+            for field in &mut sec.fields {
+                if field.field_type == ExtraFieldType::Otp
+                    && !field.value.trim().is_empty()
+                    && let Ok(parsed) = parse_otp_input(&field.value)
+                {
+                    field.value = parsed.secret.to_string();
+                }
+            }
+        }
 
         let item = LoginItem {
             id: input
@@ -1700,16 +1728,74 @@ impl VaultController {
         Ok(())
     }
 
-    // MARK: - Rust TOTP & CSPRNG Password Helpers
+    // MARK: - Rust TOTP, Universal OTP Import (Text / Image QR / OS Clipboard) & CSPRNG Helpers
 
     pub fn compute_live_totp(secret: &str) -> Result<(String, String, u64), String> {
         let code = compute_totp(secret.trim(), now_unix_secs(), 30, TotpAlgorithm::Sha1)
-            .map_err(|_| "无效的 Base32 TOTP 密钥".to_string())?;
+            .map_err(|_| "无效的 Base32 TOTP 密钥或 otpauth:// 链接".to_string())?;
         let formatted = match (code.digits.get(..3), code.digits.get(3..)) {
             (Some(a), Some(b)) if code.digits.len() == 6 => format!("{a} {b}"),
             _ => code.digits.clone(),
         };
         Ok((code.digits, formatted, u64::from(code.remaining_seconds)))
+    }
+
+    pub fn import_otp_from_text(raw: &str, source: &str) -> Result<OtpImportResult, String> {
+        let parsed = parse_otp_input(raw)
+            .map_err(|_| "未找到有效的 TOTP 密钥（支持 otpauth:// 链接或 Base32 密钥）".to_string())?;
+        let code = compute_totp(&parsed.secret, now_unix_secs(), parsed.period, parsed.algorithm)
+            .map_err(|_| "无法计算 TOTP 验证码".to_string())?;
+        let formatted = match (code.digits.get(..3), code.digits.get(3..)) {
+            (Some(a), Some(b)) if code.digits.len() == 6 => format!("{a} {b}"),
+            _ => code.digits.clone(),
+        };
+        Ok(OtpImportResult {
+            secret: parsed.secret.to_string(),
+            issuer: parsed.issuer,
+            account: parsed.account,
+            period: parsed.period,
+            digits: parsed.digits,
+            source: source.to_string(),
+            live_code: code.digits,
+            live_formatted: formatted,
+            remaining_seconds: u64::from(code.remaining_seconds),
+        })
+    }
+
+    pub fn import_otp_from_rgba(
+        rgba: &[u8],
+        width: usize,
+        height: usize,
+        source: &str,
+    ) -> Result<OtpImportResult, String> {
+        let gray = crate::qr_decode::rgba_to_gray(rgba, width, height)?;
+        let qr_text = crate::qr_decode::decode_qr_from_gray(&gray, width, height)?;
+        Self::import_otp_from_text(&qr_text, source)
+    }
+
+    pub fn import_otp_from_dib_or_bmp(raw: &[u8], source: &str) -> Result<OtpImportResult, String> {
+        let (width, height, gray) = crate::qr_decode::decode_dib_or_bmp_to_gray(raw)?;
+        let qr_text = crate::qr_decode::decode_qr_from_gray(&gray, width, height)?;
+        Self::import_otp_from_text(&qr_text, source)
+    }
+
+    pub fn import_otp_from_clipboard() -> Result<OtpImportResult, String> {
+        match platform_win::read_clipboard_otp_payload()? {
+            platform_win::ClipboardOtpPayload::Text(text) => {
+                Self::import_otp_from_text(&text, "clipboard_text")
+            }
+            platform_win::ClipboardOtpPayload::ImageGray {
+                width,
+                height,
+                gray,
+            } => {
+                let qr_text = crate::qr_decode::decode_qr_from_gray(&gray, width, height)?;
+                Self::import_otp_from_text(&qr_text, "clipboard_image")
+            }
+            platform_win::ClipboardOtpPayload::Empty => {
+                Err("剪贴板为空，请先复制 TOTP 密钥、otpauth:// 链接或二维码截图".to_string())
+            }
+        }
     }
 
     pub fn generate_password(mode: &str, length: usize, include_symbols: bool, word_count: usize) -> Result<String, String> {

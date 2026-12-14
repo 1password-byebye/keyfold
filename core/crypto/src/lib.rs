@@ -35,7 +35,10 @@ pub use signing::{
     DualPublicKey, DualSignature, MlDsa65KeyPair, P256Signer, SoftwareP256KeyPair,
     p256_domain_message, sign_dual, verify_dual, verify_mldsa65,
 };
-pub use totp::{TotpAlgorithm, TotpCode, compute_totp, decode_base32_secret};
+pub use totp::{
+    ParsedOtpConfig, TotpAlgorithm, TotpCode, compute_totp, decode_base32_secret,
+    encode_base32_secret, parse_otp_input,
+};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
@@ -400,5 +403,35 @@ mod tests {
         .unwrap();
         assert_eq!(totp.digits, "287082");
         assert_eq!(totp.remaining_seconds, 1);
+
+        // Universal OTP parser: otpauth:// URI, embedded text, raw Base32, Google migration URI, HOTP rejection.
+        let uri = "otpauth://totp/GitHub:alice%40example.com?secret=gezd-gnbv-gy3t-qojq-gezd-gnbv-gy3t-qojq&issuer=GitHub&algorithm=SHA1&digits=6&period=30";
+        let parsed = parse_otp_input(uri).unwrap();
+        assert_eq!(parsed.secret.as_str(), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+        assert_eq!(parsed.issuer.as_deref(), Some("GitHub"));
+        assert_eq!(parsed.account.as_deref(), Some("alice@example.com"));
+        assert_eq!(parsed.period, 30);
+        assert_eq!(parsed.digits, 6);
+        assert!(format!("{parsed:?}").contains("[REDACTED]"));
+
+        // compute_totp accepts otpauth:// URI directly too
+        let totp_from_uri = compute_totp(uri, 59, 30, TotpAlgorithm::Sha1).unwrap();
+        assert_eq!(totp_from_uri.digits, "287082");
+
+        // Embedded otpauth URI inside pasted paragraph
+        let embedded = parse_otp_input("Backup 2FA link: otpauth://totp/Cloudflare:ops@dev.io?secret=JBSWY3DPEHPK3PXP&issuer=Cloudflare (keep secret)").unwrap();
+        assert_eq!(embedded.secret.as_str(), "JBSWY3DPEHPK3PXP");
+        assert_eq!(embedded.issuer.as_deref(), Some("Cloudflare"));
+        assert_eq!(embedded.account.as_deref(), Some("ops@dev.io"));
+
+        // Raw Base32 with spaces/lowercase
+        let raw = parse_otp_input("  jbsw y3dp ehpk 3pxp  ").unwrap();
+        assert_eq!(raw.secret.as_str(), "JBSWY3DPEHPK3PXP");
+
+        // HOTP must be rejected
+        assert_eq!(
+            parse_otp_input("otpauth://hotp/Test?secret=JBSWY3DPEHPK3PXP&counter=1"),
+            Err(CryptoError::InvalidTotpSecret)
+        );
     }
 }

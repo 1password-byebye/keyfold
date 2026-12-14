@@ -1,4 +1,5 @@
 import CryptoKit
+import CoreImage
 import Foundation
 import KeyfoldCore
 import KeyfoldTransport
@@ -805,4 +806,43 @@ import Testing
     let decodedLegacy = try JSONDecoder().decode(LoginItem.self, from: legacyJSON)
     #expect(decodedLegacy.itemKind == .login)
     #expect(decodedLegacy.devMeta == DevCredentialMeta())
+}
+
+@Test func otpAuthParserAndAppleVisionQRImageDecoding() throws {
+    // 1. Standard otpauth:// URI, embedded text, raw Base32 & HOTP rejection
+    let uri = "otpauth://totp/GitHub:alice%40example.com?secret=gezd-gnbv-gy3t-qojq-gezd-gnbv-gy3t-qojq&issuer=GitHub&algorithm=SHA1&digits=6&period=30"
+    let parsed = try #require(OTPAuthParser.parse(uri))
+    #expect(parsed.secret == "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    #expect(parsed.issuer == "GitHub")
+    #expect(parsed.account == "alice@example.com")
+    #expect(parsed.period == 30)
+    #expect(!parsed.useSha256)
+
+    let embedded = try #require(OTPAuthParser.parse("请保存此 2FA 链接：otpauth://totp/Cloudflare:ops@dev.io?secret=JBSWY3DPEHPK3PXP&issuer=Cloudflare 勿泄露"))
+    #expect(embedded.secret == "JBSWY3DPEHPK3PXP")
+    #expect(embedded.issuer == "Cloudflare")
+    #expect(embedded.account == "ops@dev.io")
+
+    let raw = try #require(OTPAuthParser.parse("  jbsw y3dp ehpk 3pxp  "))
+    #expect(raw.secret == "JBSWY3DPEHPK3PXP")
+    #expect(OTPAuthParser.parse("otpauth://hotp/Test?secret=JBSWY3DPEHPK3PXP&counter=1") == nil)
+
+    // 2. Real CoreImage QR image -> Apple Vision VNDetectBarcodesRequest offline decode!
+    let filter = try #require(CIFilter(name: "CIQRCodeGenerator"))
+    filter.setValue(Data(uri.utf8), forKey: "inputMessage")
+    filter.setValue("M", forKey: "inputCorrectionLevel")
+    let output = try #require(filter.outputImage)
+        .transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+    let padded = output.clampedToExtent()
+        .cropped(to: output.extent.insetBy(dx: -32, dy: -32))
+    let context = CIContext()
+    let cgImage = try #require(context.createCGImage(padded, from: padded.extent))
+
+    let decoded = try #require(AppleQRImageDecoder.decodeOTP(from: cgImage))
+    #expect(decoded.secret == "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    #expect(decoded.issuer == "GitHub")
+    #expect(decoded.account == "alice@example.com")
+
+    let totp = try RustCryptoCore.computeTotp(base32Secret: decoded.secret, timestamp: 59)
+    #expect(totp.digits == "287082")
 }

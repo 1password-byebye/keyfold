@@ -610,4 +610,51 @@ class KeyfoldAndroidCoreTest {
         assertEquals("", decodedLegacy.resolvedDevMeta.provider)
         assertEquals("legacy.example.com", decodedLegacy.groupKey)
     }
+
+    @Test
+    fun testOtpAuthParserAndZxingQrDecodingNormalAndDarkMode() {
+        val uri = "otpauth://totp/GitHub:alice%40example.com?secret=gezd-gnbv-gy3t-qojq-gezd-gnbv-gy3t-qojq&issuer=GitHub&algorithm=SHA1&digits=6&period=30"
+        val parsed = app.keyfold.android.core.OtpAuthParser.parse(uri)
+        assertNotNull(parsed)
+        assertEquals("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", parsed!!.secret)
+        assertEquals("GitHub", parsed.issuer)
+        assertEquals("alice@example.com", parsed.account)
+        assertEquals(30L, parsed.period)
+        assertFalse(parsed.useSha256)
+
+        val embedded = app.keyfold.android.core.OtpAuthParser.parse("2FA 链接：otpauth://totp/Cloudflare:ops@dev.io?secret=JBSWY3DPEHPK3PXP&issuer=Cloudflare 请保存")
+        assertEquals("JBSWY3DPEHPK3PXP", embedded?.secret)
+        assertEquals("Cloudflare", embedded?.issuer)
+        assertEquals("ops@dev.io", embedded?.account)
+
+        assertEquals("JBSWY3DPEHPK3PXP", app.keyfold.android.core.OtpAuthParser.parse("  jbsw y3dp ehpk 3pxp ")?.secret)
+        assertNull(app.keyfold.android.core.OtpAuthParser.parse("otpauth://hotp/Test?secret=JBSWY3DPEHPK3PXP&counter=1"))
+
+        // Generate a real QR matrix using ZXing QRCodeWriter (both normal and inverted dark-mode)
+        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
+            uri,
+            com.google.zxing.BarcodeFormat.QR_CODE,
+            320,
+            320
+        )
+        val w = matrix.width
+        val h = matrix.height
+        val normalPixels = IntArray(w * h)
+        val invertedPixels = IntArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val black = matrix[x, y]
+                normalPixels[y * w + x] = if (black) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+                invertedPixels[y * w + x] = if (black) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+            }
+        }
+
+        val decodedNormal = app.keyfold.android.core.ZxingQrDecoder.decodeQrFromArgbPixels(normalPixels, w, h)
+        assertEquals(uri, decodedNormal)
+        val decodedDark = app.keyfold.android.core.ZxingQrDecoder.decodeQrFromArgbPixels(invertedPixels, w, h)
+        assertEquals(uri, decodedDark)
+
+        val totp = RustCryptoCore.computeTotp(parsed.secret, timestampSeconds = 59L)
+        assertEquals("287082", totp.digits)
+    }
 }

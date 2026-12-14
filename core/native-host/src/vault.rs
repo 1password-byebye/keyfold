@@ -619,7 +619,9 @@ impl VaultBridge {
         let merged_totp = if totp_secret.is_empty() {
             existing.as_ref().map(|e| e.totp_secret.clone()).unwrap_or_default()
         } else {
-            totp_secret.trim().to_string()
+            keyfold_crypto::parse_otp_input(totp_secret)
+                .map(|p| p.secret.to_string())
+                .unwrap_or_else(|_| totp_secret.trim().to_string())
         };
         let merged_meta = if dev_meta_in.is_empty() {
             existing.as_ref().map(|e| e.dev_meta.clone()).unwrap_or_default()

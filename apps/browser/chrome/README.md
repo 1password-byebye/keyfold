@@ -22,7 +22,19 @@ Keyfold Chrome 扩展提供类似 1Password 的浏览器内联自动填充、强
 1. 打开 Chrome 访问 `chrome://extensions/`，开启右上角 **开发者模式**。
 2. 点击 **加载已解压的扩展程序**，选择目录 `apps/browser/chrome/`，记下生成的 32 位扩展 ID。
 3. （推荐）安装本地 Rust `keyfold-native-host`，与桌面端共享加密保险库并启用 `KFNM1` 隧道：
-   ```bash
-   ./scripts/install-chrome-native-host.sh <你的32位Chrome扩展ID>
-   ```
+   - macOS / Linux：
+     ```bash
+     ./scripts/install-chrome-native-host.sh <你的32位Chrome扩展ID>
+     ```
+   - Windows (PowerShell)：
+     ```powershell
+     .\scripts\install-chrome-native-host.ps1 <你的32位Chrome扩展ID>
+     ```
 4. 回到 `chrome://extensions/` 点击刷新扩展即可看到顶栏显示 `🔐 Rust Native Host · KFNM1`。
+
+## 扩展权限最小化说明（Manifest V3）
+
+- `nativeMessaging`：与本地 Rust `keyfold-native-host` 建立零端口 `KFNM1` 加密管道。
+- `activeTab`：仅在用户点击扩展图标时校验当前活动标签页的精确 HTTPS 域名，并用于「扫当前网页二维码」时在内存中截取当前可见页离线识别 TOTP 二维码（不申请 `<all_urls>` 广域主机权限）。
+- `clipboardRead` / `clipboardWrite`：仅在用户主动点击「读剪贴板（文字/图片）」时离线读取 TOTP 密钥或二维码截图，以及复制密码/验证码。
+- `storage` / `alarms`：仅保存无明文的加密密文块与空闲自动锁定定时器。

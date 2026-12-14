@@ -44,11 +44,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        controller.clearTransientSystemCaptureLockBypass()
         controller.setPrivacyShield(false)
     }
 
     override fun onStop() {
         super.onStop()
+        if (controller.consumeTransientSystemCaptureLockBypass()) {
+            return
+        }
         controller.setPrivacyShield(true)
         controller.lockCurrentSession()
     }

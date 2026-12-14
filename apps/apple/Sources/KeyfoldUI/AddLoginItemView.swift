@@ -1,5 +1,6 @@
 import KeyfoldCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 public enum AccountEditorMode: Equatable {
     case newLogin
@@ -25,6 +26,9 @@ public struct AddLoginItemView: View {
 
     @State private var revealPassword: Bool = false
     @State private var showGenerator: Bool = false
+    @State private var showQuickCameraQR: Bool = false
+    @State private var showQuickScreenQR: Bool = false
+    @State private var showQuickImagePicker: Bool = false
 
     // Custom Field & Group Sheet States
     @State private var activeSectionForAdd: Int = 0
@@ -421,6 +425,12 @@ public struct AddLoginItemView: View {
                         }
                         .padding(.top, 16)
 
+                        // Quick One-Time Password (TOTP) Import Bar (Camera / Clipboard Text+Image / Screen Window QR)
+                        if itemKind != .secureNote {
+                            quickOTPImportCard
+                                .padding(.top, 14)
+                        }
+
                         // Notes Card (`备注`)
                         GroupedCard {
                             VStack(alignment: .leading, spacing: 4) {
@@ -532,6 +542,138 @@ public struct AddLoginItemView: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
             }
+            #if os(iOS)
+            .fullScreenCover(isPresented: $showQuickCameraQR) {
+                IOSCameraQRScannerSheet { outcome in
+                    applyQuickImportedOTP(outcome)
+                }
+            }
+            .sheet(isPresented: $showQuickScreenQR) {
+                IOSScreenWindowQRScannerSheet { outcome in
+                    applyQuickImportedOTP(outcome)
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            #endif
+            .fileImporter(isPresented: $showQuickImagePicker, allowedContentTypes: [.image]) { result in
+                if case let .success(url) = result {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    if let data = try? Data(contentsOf: url),
+                       let parsed = AppleQRImageDecoder.decodeOTP(fromImageData: data) {
+                        applyQuickImportedOTP(OTPImportOutcome(config: parsed, sourceDescription: "二维码图片"))
+                    } else {
+                        showToast("图片中未识别出有效的 TOTP 二维码")
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var quickOTPImportCard: some View {
+        GroupedCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Indigo21.brand)
+                    Text("一次性验证码 (TOTP) 快捷导入")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Indigo21.ink)
+                    Spacer()
+                }
+                #if os(iOS)
+                HStack(spacing: 8) {
+                    quickOtpBtn(icon: "qrcode.viewfinder", title: "相机扫码") {
+                        showQuickCameraQR = true
+                    }
+                    quickOtpBtn(icon: "doc.on.clipboard", title: "读剪贴板") {
+                        handleQuickClipboardOTP()
+                    }
+                    quickOtpBtn(icon: "rectangle.inset.filled.and.person.filled", title: "屏幕窗口码") {
+                        showQuickScreenQR = true
+                    }
+                }
+                #else
+                HStack(spacing: 8) {
+                    quickOtpBtn(icon: "doc.on.clipboard", title: "读剪贴板(文/图)") {
+                        handleQuickClipboardOTP()
+                    }
+                    quickOtpBtn(icon: "photo", title: "选二维码图") {
+                        showQuickImagePicker = true
+                    }
+                    quickOtpBtn(icon: "viewfinder.rectangular", title: "截屏扫码") {
+                        Task {
+                            let res = await OTPClipboardImporter.captureScreenWindowQR()
+                            switch res {
+                            case let .success(outcome):
+                                applyQuickImportedOTP(outcome)
+                            case let .failure(err):
+                                if case .cancelled = err { return }
+                                showToast(err.localizedDescription)
+                            }
+                        }
+                    }
+                }
+                #endif
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func quickOtpBtn(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 12.5, weight: .semibold))
+                Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            }
+            .foregroundStyle(Indigo21.brand)
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .padding(.horizontal, 8)
+            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func handleQuickClipboardOTP() {
+        switch OTPClipboardImporter.importFromClipboard() {
+        case let .success(outcome):
+            applyQuickImportedOTP(outcome)
+        case let .failure(err):
+            showToast(err.localizedDescription)
+        }
+    }
+
+    private func applyQuickImportedOTP(_ outcome: OTPImportOutcome) {
+        if sections.isEmpty {
+            sections = [FieldSection(name: "", fields: [])]
+        }
+        if let idx = sections[0].fields.firstIndex(where: { $0.type == .otp }) {
+            sections[0].fields[idx].value = outcome.config.secret
+        } else {
+            sections[0].fields.append(
+                ExtraField(type: .otp, label: "动态验证码", value: outcome.config.secret)
+            )
+        }
+        if !isBoundPlatform, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let issuer = outcome.config.issuer {
+            title = issuer
+        }
+        if username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let account = outcome.config.account {
+            username = account
+        }
+        if let live = try? RustCryptoCore.computeTotp(
+            base32Secret: outcome.config.secret,
+            period: outcome.config.period,
+            useSha256: outcome.config.useSha256
+        ) {
+            showToast("✓ 已从\(outcome.sourceDescription)导入 TOTP（\(live.formatted)）")
+        } else {
+            showToast("✓ 已从\(outcome.sourceDescription)导入 TOTP 密钥")
         }
     }
 

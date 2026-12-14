@@ -40,16 +40,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.keyfold.android.core.AndroidClipboardOtpImporter
 import app.keyfold.android.core.DevCredentialMeta
 import app.keyfold.android.core.ExtraField
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.FieldSection
 import app.keyfold.android.core.LoginItem
+import app.keyfold.android.core.OtpAuthParser
+import app.keyfold.android.core.OtpImportOutcome
 import app.keyfold.android.core.RustCryptoCore
 import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.VaultItemKind
@@ -115,11 +119,53 @@ fun AddOrEditAccountScreen(
     }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    val context = LocalContext.current
     var showGenerator by remember { mutableStateOf(false) }
     var showTypePicker by remember { mutableStateOf(false) }
     var editingFieldTarget by remember { mutableStateOf<Pair<String, ExtraField>?>(null) } // sectionId to field
     var showAddGroupDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<FieldSection?>(null) }
+    var showCameraQrScanner by remember { mutableStateOf(false) }
+    var showScreenWindowQr by remember { mutableStateOf(false) }
+    var otpBannerMsg by remember { mutableStateOf<String?>(null) }
+    var otpBannerError by remember { mutableStateOf(false) }
+
+    fun applyImportedOtpToAccount(outcome: OtpImportOutcome) {
+        val secret = outcome.config.secret
+        val firstSec = sections.firstOrNull() ?: FieldSection(name = "", fields = emptyList())
+        val existingIdx = firstSec.fields.indexOfFirst { it.type == ExtraFieldType.OTP }
+        val updatedFields = if (existingIdx >= 0) {
+            firstSec.fields.toMutableList().apply {
+                this[existingIdx] = this[existingIdx].copy(value = secret)
+            }
+        } else {
+            firstSec.fields + ExtraField(type = ExtraFieldType.OTP, label = "动态验证码", value = secret)
+        }
+        sections = if (sections.isEmpty()) {
+            listOf(firstSec.copy(fields = updatedFields))
+        } else {
+            sections.mapIndexed { i, sec -> if (i == 0) sec.copy(fields = updatedFields) else sec }
+        }
+        if (title.isBlank() && !outcome.config.issuer.isNullOrBlank()) {
+            title = outcome.config.issuer
+        }
+        if (username.isBlank() && !outcome.config.account.isNullOrBlank()) {
+            username = outcome.config.account
+        }
+        val live = runCatching {
+            RustCryptoCore.computeTotp(
+                base32Secret = secret,
+                period = outcome.config.period,
+                useSha256 = outcome.config.useSha256
+            )
+        }.getOrNull()
+        otpBannerError = false
+        otpBannerMsg = if (live != null) {
+            "✓ 已从${outcome.sourceDescription}导入 TOTP · 当前 ${live.formatted} (${live.remainingSeconds}s)"
+        } else {
+            "✓ 已从${outcome.sourceDescription}导入 TOTP 密钥"
+        }
+    }
 
     val domainLocked = mode is AccountEditorMode.AddToPlatform
     val canPickKind = mode is AccountEditorMode.NewLogin
@@ -454,6 +500,85 @@ fun AddOrEditAccountScreen(
             }
         }
 
+        // Quick One-Time Password (TOTP) Import Card: Camera QR / Clipboard (Text & Image) / Screen Window QR
+        if (itemKind != VaultItemKind.SECURE_NOTE) {
+            GroupedCard(contentPadding = 14.dp) {
+                Text(
+                    "一次性验证码 (TOTP / 2FA) 快捷导入",
+                    color = palette.brand,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { showCameraQrScanner = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.tint
+                    ) {
+                        Text(
+                            "📷 相机扫码",
+                            color = palette.brand,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 9.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            AndroidClipboardOtpImporter.importFromClipboard(context)
+                                .onSuccess { applyImportedOtpToAccount(it) }
+                                .onFailure {
+                                    otpBannerError = true
+                                    otpBannerMsg = it.message ?: "剪贴板读取失败"
+                                }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.tint
+                    ) {
+                        Text(
+                            "📋 剪贴板(文/图)",
+                            color = palette.brand,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 9.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = { showScreenWindowQr = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette.tint
+                    ) {
+                        Text(
+                            "🖥️ 屏幕窗口码",
+                            color = palette.brand,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 9.dp)
+                        )
+                    }
+                }
+                if (otpBannerMsg != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        otpBannerMsg!!,
+                        color = if (otpBannerError) palette.danger else palette.ok,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
         // Custom Fields & Sections (8 types)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -616,6 +741,7 @@ fun AddOrEditAccountScreen(
     // 3. Custom Field Editor Dialog
     editingFieldTarget?.let { (sectionId, field) ->
         CustomFieldEditorDialog(
+            controller = controller,
             field = field,
             sections = sections,
             initialSectionId = sectionId,
@@ -675,6 +801,29 @@ fun AddOrEditAccountScreen(
                     }
                 }
                 editingGroup = null
+            }
+        )
+    }
+
+    // 5. Mobile Camera QR Scanner Dialog
+    if (showCameraQrScanner) {
+        CameraQrScannerDialog(
+            onDismiss = { showCameraQrScanner = false },
+            onDetected = { outcome ->
+                showCameraQrScanner = false
+                applyImportedOtpToAccount(outcome)
+            }
+        )
+    }
+
+    // 6. Mobile Screen / App Window QR Reader Dialog (MediaProjection + Screenshot Picker)
+    if (showScreenWindowQr) {
+        ScreenWindowQrCaptureDialog(
+            controller = controller,
+            onDismiss = { showScreenWindowQr = false },
+            onDetected = { outcome ->
+                showScreenWindowQr = false
+                applyImportedOtpToAccount(outcome)
             }
         )
     }
@@ -829,6 +978,7 @@ private fun FieldTypePickerDialog(
 
 @Composable
 private fun CustomFieldEditorDialog(
+    controller: VaultController,
     field: ExtraField,
     sections: List<FieldSection>,
     initialSectionId: String,
@@ -836,17 +986,32 @@ private fun CustomFieldEditorDialog(
     onSave: (String, ExtraField) -> Unit,
     onDelete: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val palette = LocalIndigo.current
     var label by remember { mutableStateOf(field.label) }
     var value by remember { mutableStateOf(field.value) }
     var region by remember { mutableStateOf(field.region) }
     var postal by remember { mutableStateOf(field.postal) }
     var targetSectionId by remember { mutableStateOf(initialSectionId) }
+    var showFieldCameraQr by remember { mutableStateOf(false) }
+    var showFieldScreenQr by remember { mutableStateOf(false) }
+    var otpImportNote by remember { mutableStateOf<String?>(null) }
 
-    val otpPreview = remember(field.type, value) {
+    val parsedOtp = remember(field.type, value) {
         if (field.type == ExtraFieldType.OTP && value.isNotBlank()) {
-            runCatching { RustCryptoCore.computeTotp(value) }.getOrNull()
+            OtpAuthParser.parse(value)
         } else null
+    }
+    val otpPreview = remember(parsedOtp) {
+        parsedOtp?.let { p ->
+            runCatching {
+                RustCryptoCore.computeTotp(
+                    base32Secret = p.secret,
+                    period = p.period,
+                    useSha256 = p.useSha256
+                )
+            }.getOrNull()
+        }
     }
 
     AlertDialog(
@@ -922,10 +1087,75 @@ private fun CustomFieldEditorDialog(
                     }
                 }
 
+                if (field.type == ExtraFieldType.OTP) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = { showFieldCameraQr = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = palette.tint
+                        ) {
+                            Text(
+                                "📷 扫码",
+                                color = palette.brand,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                AndroidClipboardOtpImporter.importFromClipboard(context)
+                                    .onSuccess {
+                                        value = it.config.secret
+                                        otpImportNote = "✓ 已从${it.sourceDescription}识别"
+                                    }
+                                    .onFailure {
+                                        otpImportNote = it.message ?: "剪贴板读取失败"
+                                    }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = palette.tint
+                        ) {
+                            Text(
+                                "📋 剪贴板",
+                                color = palette.brand,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = { showFieldScreenQr = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = palette.tint
+                        ) {
+                            Text(
+                                "🖥️ 屏幕码",
+                                color = palette.brand,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                    if (otpImportNote != null) {
+                        Text(otpImportNote!!, color = palette.brand, fontSize = 11.5.sp)
+                    }
+                }
+
                 if (field.type == ExtraFieldType.OTP && value.isNotBlank()) {
                     Text(
-                        if (otpPreview != null) "✓ Base32 有效 · 当前验证码 ${otpPreview.formatted}"
-                        else "✗ Base32 密钥格式无效",
+                        if (otpPreview != null) "✓ 密钥有效 · 当前验证码 ${otpPreview.formatted}"
+                        else "✗ 密钥格式无效（支持 Base32 或 otpauth://totp/）",
                         color = if (otpPreview != null) palette.ok else palette.danger,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -958,11 +1188,16 @@ private fun CustomFieldEditorDialog(
         },
         confirmButton = {
             TextButton(onClick = {
+                val normalizedVal = if (field.type == ExtraFieldType.OTP) {
+                    OtpAuthParser.parse(value)?.secret ?: value.trim()
+                } else {
+                    value.trim()
+                }
                 onSave(
                     targetSectionId,
                     field.copy(
                         label = label.trim(),
-                        value = value.trim(),
+                        value = normalizedVal,
                         region = region.trim(),
                         postal = postal.trim()
                     )
@@ -973,6 +1208,29 @@ private fun CustomFieldEditorDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+
+    if (showFieldCameraQr) {
+        CameraQrScannerDialog(
+            onDismiss = { showFieldCameraQr = false },
+            onDetected = {
+                showFieldCameraQr = false
+                value = it.config.secret
+                otpImportNote = "✓ 已从${it.sourceDescription}识别"
+            }
+        )
+    }
+
+    if (showFieldScreenQr) {
+        ScreenWindowQrCaptureDialog(
+            controller = controller,
+            onDismiss = { showFieldScreenQr = false },
+            onDetected = {
+                showFieldScreenQr = false
+                value = it.config.secret
+                otpImportNote = "✓ 已从${it.sourceDescription}识别"
+            }
+        )
+    }
 }
 
 @Composable

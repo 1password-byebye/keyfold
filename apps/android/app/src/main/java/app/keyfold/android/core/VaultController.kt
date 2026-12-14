@@ -87,8 +87,28 @@ class VaultController(
         _uiState.update { it.copy(lastPairedNotice = null) }
     }
 
+    @Volatile
+    private var transientAutoLockSkipUntilMs: Long = 0L
+
     fun setPrivacyShield(active: Boolean) {
         _uiState.update { it.copy(isPrivacyShieldActive = active) }
+    }
+
+    /**
+     * Briefly defers `onStop()` auto-lock when the user explicitly opens an OS system dialog
+     * (MediaProjection screen-window chooser or Photo Picker) for offline QR code capture.
+     */
+    fun allowTransientSystemCapture(durationMs: Long = 20_000L) {
+        transientAutoLockSkipUntilMs = System.currentTimeMillis() + durationMs.coerceIn(5_000L, 30_000L)
+    }
+
+    fun consumeTransientSystemCaptureLockBypass(): Boolean {
+        val now = System.currentTimeMillis()
+        return now < transientAutoLockSkipUntilMs
+    }
+
+    fun clearTransientSystemCaptureLockBypass() {
+        transientAutoLockSkipUntilMs = 0L
     }
 
     // MARK: - Platform Grouping & Multi-Kind Isolation

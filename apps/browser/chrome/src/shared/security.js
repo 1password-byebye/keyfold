@@ -229,14 +229,205 @@ export function decodeBase32(input) {
       out.push((buffer >>> bits) & 0xff);
     }
   }
-  if (out.length < 10) return null;
+  if (out.length < 10 || out.length > 128) return null;
   return new Uint8Array(out);
 }
 
-export async function computeWebCryptoTotp(base32Secret, nowUnixSecs = Math.floor(Date.now() / 1000), period = 30) {
-  const keyBytes = decodeBase32(base32Secret);
+export function encodeBase32(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (u8.length < 10 || u8.length > 128) return null;
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let out = '';
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < u8.length; i++) {
+    buffer = (buffer << 8) | u8[i];
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      out += alphabet[(buffer >>> bits) & 31];
+    }
+  }
+  if (bits > 0) {
+    out += alphabet[(buffer << (5 - bits)) & 31];
+  }
+  return out;
+}
+
+function readPbVarint(data, state) {
+  let result = 0;
+  let shift = 0;
+  while (shift < 35 && state.pos < data.length) {
+    const b = data[state.pos++];
+    result |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) return result >>> 0;
+    shift += 7;
+  }
+  return null;
+}
+
+function readPbBytes(data, state) {
+  const len = readPbVarint(data, state);
+  if (len === null || state.pos + len > data.length) return null;
+  const slice = data.subarray(state.pos, state.pos + len);
+  state.pos += len;
+  return slice;
+}
+
+function splitOtpLabel(label) {
+  const clean = String(label || '').trim();
+  if (!clean) return { issuer: null, account: null };
+  const idx = clean.indexOf(':');
+  if (idx >= 0) {
+    const iss = clean.slice(0, idx).trim();
+    const acc = clean.slice(idx + 1).trim();
+    return { issuer: iss || null, account: acc || null };
+  }
+  return { issuer: null, account: clean };
+}
+
+function parseGoogleMigrationUri(uri) {
+  let url;
+  try {
+    url = new URL(uri);
+  } catch {
+    return null;
+  }
+  const dataParam = url.searchParams.get('data');
+  if (!dataParam) return null;
+  let payload;
+  try {
+    const norm = dataParam.replace(/-/g, '+').replace(/_/g, '/').replace(/\s/g, '');
+    payload = base64ToBytes(norm);
+  } catch {
+    return null;
+  }
+  const st = { pos: 0 };
+  while (st.pos < payload.length) {
+    const tag = readPbVarint(payload, st);
+    if (tag === null) break;
+    const field = tag >>> 3;
+    const wire = tag & 7;
+    if (field === 1 && wire === 2) {
+      const entry = readPbBytes(payload, st);
+      if (!entry) break;
+      const est = { pos: 0 };
+      let secretRaw = null;
+      let name = null;
+      let issuer = null;
+      let algorithm = 'SHA1';
+      let digits = 6;
+      let otpType = 2;
+      while (est.pos < entry.length) {
+        const etag = readPbVarint(entry, est);
+        if (etag === null) break;
+        const ef = etag >>> 3;
+        const ew = etag & 7;
+        if (ef === 1 && ew === 2) secretRaw = readPbBytes(entry, est);
+        else if (ef === 2 && ew === 2) {
+          const b = readPbBytes(entry, est);
+          if (b) name = new TextDecoder().decode(b).trim() || null;
+        } else if (ef === 3 && ew === 2) {
+          const b = readPbBytes(entry, est);
+          if (b) issuer = new TextDecoder().decode(b).trim() || null;
+        } else if (ef === 4 && ew === 0) {
+          const v = readPbVarint(entry, est);
+          if (v === 2) algorithm = 'SHA256';
+          else if (v !== 0 && v !== 1) return null;
+        } else if (ef === 5 && ew === 0) {
+          const v = readPbVarint(entry, est);
+          if (v === 2) digits = 8;
+        } else if (ef === 6 && ew === 0) {
+          otpType = readPbVarint(entry, est) ?? 2;
+        } else if (ew === 0) {
+          readPbVarint(entry, est);
+        } else if (ew === 2) {
+          readPbBytes(entry, est);
+        } else if (ew === 1) {
+          est.pos += 8;
+        } else if (ew === 5) {
+          est.pos += 4;
+        } else {
+          break;
+        }
+      }
+      if (otpType !== 1 && secretRaw) {
+        const secret = encodeBase32(secretRaw);
+        if (secret) {
+          const lbl = splitOtpLabel(name);
+          return { secret, issuer: issuer || lbl.issuer, account: lbl.account, algorithm, period: 30, digits };
+        }
+      }
+    } else if (wire === 0) {
+      readPbVarint(payload, st);
+    } else if (wire === 2) {
+      readPbBytes(payload, st);
+    } else if (wire === 1) {
+      st.pos += 8;
+    } else if (wire === 5) {
+      st.pos += 4;
+    } else {
+      break;
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses an OTP secret from:
+ * - `otpauth://totp/...` URI (standalone or embedded inside pasted text)
+ * - `otpauth-migration://offline?data=...` (Google Authenticator export QR)
+ * - Raw RFC 4648 Base32 secret (case-insensitive, spaces/hyphens allowed)
+ */
+export function parseOtpInput(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 4096) return null;
+
+  const otpauthMatch = trimmed.match(/otpauth:\/\/[^\s"'<>)\]]+/i);
+  if (otpauthMatch) {
+    const uri = otpauthMatch[0];
+    if (!uri.toLowerCase().startsWith('otpauth://totp/')) return null;
+    let parsed;
+    try {
+      parsed = new URL(uri);
+    } catch {
+      return null;
+    }
+    const rawSecret = parsed.searchParams.get('secret') || '';
+    if (!decodeBase32(rawSecret)) return null;
+    const secret = rawSecret.toUpperCase().replace(/[\s=-]/g, '');
+    const algRaw = (parsed.searchParams.get('algorithm') || 'SHA1').toUpperCase();
+    if (algRaw !== 'SHA1' && algRaw !== 'SHA-1' && algRaw !== 'SHA256' && algRaw !== 'SHA-256') return null;
+    const algorithm = algRaw.includes('256') ? 'SHA256' : 'SHA1';
+    const period = Number(parsed.searchParams.get('period') || 30);
+    if (!Number.isInteger(period) || period < 1 || period > 300) return null;
+    const digits = Number(parsed.searchParams.get('digits') || 6);
+    if (digits !== 6 && digits !== 8) return null;
+
+    const labelDecoded = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+    const lbl = splitOtpLabel(labelDecoded);
+    const qIssuer = (parsed.searchParams.get('issuer') || '').trim() || null;
+    return { secret, issuer: qIssuer || lbl.issuer, account: lbl.account, algorithm, period, digits };
+  }
+
+  const migMatch = trimmed.match(/otpauth-migration:\/\/[^\s"'<>)\]]+/i);
+  if (migMatch) {
+    return parseGoogleMigrationUri(migMatch[0]);
+  }
+
+  if (!decodeBase32(trimmed)) return null;
+  const secret = trimmed.toUpperCase().replace(/[\s=-]/g, '');
+  return { secret, issuer: null, account: null, algorithm: 'SHA1', period: 30, digits: 6 };
+}
+
+export async function computeWebCryptoTotp(secretOrUri, nowUnixSecs = Math.floor(Date.now() / 1000), period = 30) {
+  const parsed = parseOtpInput(secretOrUri);
+  if (!parsed) return null;
+  const keyBytes = decodeBase32(parsed.secret);
   if (!keyBytes) return null;
-  const counter = Math.floor(nowUnixSecs / period);
+  const effPeriod = parsed.period || period;
+  const hashName = parsed.algorithm === 'SHA256' ? 'SHA-256' : 'SHA-1';
+  const counter = Math.floor(nowUnixSecs / effPeriod);
   const counterBuf = new ArrayBuffer(8);
   const view = new DataView(counterBuf);
   view.setUint32(0, Math.floor(counter / 0x100000000), false);
@@ -245,7 +436,7 @@ export async function computeWebCryptoTotp(base32Secret, nowUnixSecs = Math.floo
   const hmacKey = await crypto.subtle.importKey(
     'raw',
     keyBytes,
-    { name: 'HMAC', hash: 'SHA-1' },
+    { name: 'HMAC', hash: hashName },
     false,
     ['sign']
   );
@@ -256,7 +447,8 @@ export async function computeWebCryptoTotp(base32Secret, nowUnixSecs = Math.floo
     ((sig[offset + 1] & 0xff) << 16) |
     ((sig[offset + 2] & 0xff) << 8) |
     (sig[offset + 3] & 0xff);
-  const digits = String(binary % 1_000_000).padStart(6, '0');
-  const remaining = period - (nowUnixSecs % period);
+  const mod = parsed.digits === 8 ? 100_000_000 : 1_000_000;
+  const digits = String(binary % mod).padStart(parsed.digits || 6, '0');
+  const remaining = effPeriod - (nowUnixSecs % effPeriod);
   return { digits, remaining };
 }

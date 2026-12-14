@@ -24,6 +24,8 @@
     <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Keyfold 仅在局域网内使用 Bonjour 发现您的其他设备，用于端到端加密同步，不会上传任何明文数据。</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Keyfold 仅在您主动点击「截屏扫码」时截取所选屏幕区域用于离线解析两步验证（TOTP）二维码，不会录制或上传任何画面。</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_keyfold._tcp</string>

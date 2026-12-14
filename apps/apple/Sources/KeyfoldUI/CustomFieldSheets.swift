@@ -1,5 +1,6 @@
 import KeyfoldCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Full "添加更多" custom field & group management sheets matching
 /// `docs/design/ios/fields.js` & `previews/fields-light.png` / `fields-dark.png`.
@@ -112,6 +113,10 @@ struct CustomFieldEditorSheet: View {
     @State private var revealSecret: Bool = false
     @State private var showSectionPicker: Bool = false
     @State private var showRemoveConfirm: Bool = false
+    @State private var showCameraQR: Bool = false
+    @State private var showScreenWindowQR: Bool = false
+    @State private var showImageFileImporter: Bool = false
+    @State private var otpStatusNote: String?
     @State private var errorToast: String?
 
     let onSave: (_ field: ExtraField, _ targetSection: Int, _ moveTo: Int?) -> Void
@@ -308,6 +313,35 @@ struct CustomFieldEditorSheet: View {
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
         }
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showCameraQR) {
+            IOSCameraQRScannerSheet { outcome in
+                applyImportedOTP(outcome)
+            }
+        }
+        .sheet(isPresented: $showScreenWindowQR) {
+            IOSScreenWindowQRScannerSheet { outcome in
+                applyImportedOTP(outcome)
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        #endif
+        .fileImporter(isPresented: $showImageFileImporter, allowedContentTypes: [.image]) { result in
+            switch result {
+            case let .success(url):
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url),
+                   let parsed = AppleQRImageDecoder.decodeOTP(fromImageData: data) {
+                    applyImportedOTP(OTPImportOutcome(config: parsed, sourceDescription: "二维码图片"))
+                } else {
+                    showError("图片中未识别出有效的 TOTP 二维码")
+                }
+            case .failure:
+                break
+            }
+        }
     }
 
     @ViewBuilder
@@ -363,33 +397,72 @@ struct CustomFieldEditorSheet: View {
             .buttonStyle(.plain)
 
         case .otp:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Base32 密钥").font(.system(size: 14)).foregroundStyle(Indigo21.sub)
-                TextField("输入或粘贴 TOTP 种子", text: $value)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Base32 密钥或 otpauth:// 链接").font(.system(size: 14)).foregroundStyle(Indigo21.sub)
+                TextField("输入、扫码或读取剪贴板（文字/二维码图片）", text: $value)
                     .font(.system(size: 15, design: .monospaced))
                     #if os(iOS)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     #endif
+                if let parsed = OTPAuthParser.parse(value),
+                   let live = try? RustCryptoCore.computeTotp(
+                       base32Secret: parsed.secret,
+                       period: parsed.period,
+                       useSha256: parsed.useSha256
+                   ) {
+                    Text("✓ 有效 · 当前验证码 \(live.formatted)（剩余 \(live.remainingSeconds)s）")
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Indigo21.ok)
+                        .padding(.top, 2)
+                } else if let otpStatusNote {
+                    Text(otpStatusNote)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Indigo21.brand)
+                }
             }
             .padding(.horizontal, 17).padding(.vertical, 14)
 
             InsetDivider()
 
-            Button {
-                value = "JBSWY3DPEHPK3PXP"
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "timer")
-                    Text("填入示例 Base32 密钥")
-                    Spacer()
+            #if os(iOS)
+            HStack(spacing: 8) {
+                otpActionChip(icon: "qrcode.viewfinder", title: "相机扫码") {
+                    showCameraQR = true
                 }
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Indigo21.brand)
-                .padding(.horizontal, 17)
-                .frame(minHeight: 50)
+                otpActionChip(icon: "doc.on.clipboard", title: "剪贴板(文/图)") {
+                    importOTPFromClipboard()
+                }
+                otpActionChip(icon: "rectangle.inset.filled.and.person.filled", title: "屏幕窗口码") {
+                    showScreenWindowQR = true
+                }
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            #else
+            HStack(spacing: 8) {
+                otpActionChip(icon: "doc.on.clipboard", title: "读剪贴板(文字/图片)") {
+                    importOTPFromClipboard()
+                }
+                otpActionChip(icon: "photo", title: "选二维码图") {
+                    showImageFileImporter = true
+                }
+                otpActionChip(icon: "viewfinder.rectangular", title: "截屏扫码") {
+                    Task {
+                        let res = await OTPClipboardImporter.captureScreenWindowQR()
+                        switch res {
+                        case let .success(outcome):
+                            applyImportedOTP(outcome)
+                        case let .failure(err):
+                            if case .cancelled = err { return }
+                            showError(err.localizedDescription)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            #endif
 
         case .address:
             VStack(alignment: .leading, spacing: 4) {
@@ -448,9 +521,43 @@ struct CustomFieldEditorSheet: View {
         }
     }
 
+    private func otpActionChip(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Indigo21.brand)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .padding(.horizontal, 8)
+            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func importOTPFromClipboard() {
+        switch OTPClipboardImporter.importFromClipboard() {
+        case let .success(outcome):
+            applyImportedOTP(outcome)
+        case let .failure(err):
+            showError(err.localizedDescription)
+        }
+    }
+
+    private func applyImportedOTP(_ outcome: OTPImportOutcome) {
+        value = outcome.config.secret
+        if label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            label = "动态验证码"
+        }
+        otpStatusNote = "已从\(outcome.sourceDescription)识别密钥"
+    }
+
     private func commitField() {
         let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanVal = fieldType.isSecret ? value : value.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cleanVal = fieldType.isSecret ? value : value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanLabel.isEmpty else {
             showError(fieldType == .question ? "请输入安全问题" : "请填写字段名称")
             return
@@ -463,9 +570,12 @@ struct CustomFieldEditorSheet: View {
             showError("请填写以 http 或 https 开头的完整网址")
             return
         }
-        if fieldType == .otp, (try? RustCryptoCore.computeTotp(base32Secret: cleanVal)) == nil {
-            showError("Base32 密钥格式无效，请检查字符")
-            return
+        if fieldType == .otp {
+            guard let parsed = OTPAuthParser.parse(cleanVal) else {
+                showError("TOTP 密钥格式无效（需为 Base32 密钥或 otpauth://totp/ 链接）")
+                return
+            }
+            cleanVal = parsed.secret
         }
 
         let built = ExtraField(

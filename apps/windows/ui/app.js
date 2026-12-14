@@ -993,13 +993,103 @@ function renderIdentitySecurity(det) {
 }
 
 // MARK: - Modals (Create Identity, 5-Kind + 8-Field Editor, X-Wing Pairing, Recovery, Change PW, Kit)
+let modalCleanup = null;
 function showModal(title, html) {
+  if (typeof modalCleanup === 'function') {
+    modalCleanup();
+    modalCleanup = null;
+  }
   $('modalTitle').textContent = title;
   $('modalBody').innerHTML = html;
   $('modalBackdrop').classList.remove('hidden');
 }
 function closeModal() {
+  if (typeof modalCleanup === 'function') {
+    modalCleanup();
+    modalCleanup = null;
+  }
   $('modalBackdrop').classList.add('hidden');
+}
+
+function bytesToBase64Chunked(u8) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    bin += String.fromCharCode(...u8.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function decodeOtpFromImageBlob(blob, source = 'clipboard_image') {
+  const bmp = await createImageBitmap(blob);
+  try {
+    // 1. Try browser native BarcodeDetector if available
+    if (typeof window.BarcodeDetector === 'function') {
+      try {
+        const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const codes = await det.detect(bmp);
+        for (const c of codes) {
+          if (c.rawValue) {
+            return await api('/api/otp/parse', { text: c.rawValue });
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Offline pure-Rust ISO/IEC 18004 QR decoder (works everywhere, incl. Windows Edge/Chrome)
+    const maxDim = 1024;
+    const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height, 1));
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const h = Math.max(1, Math.round(bmp.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const rgbaBase64 = bytesToBase64Chunked(imgData.data);
+    return await api('/api/otp/decode-image', { width: w, height: h, rgbaBase64, source });
+  } finally {
+    bmp.close?.();
+  }
+}
+
+async function readOtpFromSystemOrBrowserClipboard() {
+  // 1. Native Win32 Clipboard (CF_UNICODETEXT + CF_DIBV5/CF_DIB screenshots via Win+Shift+S)
+  let nativeErr = null;
+  try {
+    return await api('/api/otp/from-clipboard', {});
+  } catch (e) {
+    nativeErr = e;
+  }
+
+  // 2. Fallback to Web Clipboard API (handles PNG/JPEG clipboard items & non-Windows preview)
+  if (navigator.clipboard?.read) {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          return await decodeOtpFromImageBlob(blob, 'clipboard_image');
+        }
+        if (item.types.includes('text/plain')) {
+          const blob = await item.getType('text/plain');
+          const txt = (await blob.text()).trim();
+          if (txt) return await api('/api/otp/parse', { text: txt });
+        }
+      }
+    } catch {}
+  }
+  if (navigator.clipboard?.readText) {
+    try {
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (txt) return await api('/api/otp/parse', { text: txt });
+    } catch {}
+  }
+  throw nativeErr || new Error('剪贴板中未找到有效的 TOTP 密钥或二维码图片');
 }
 
 function openCreateIdentityModal() {
@@ -1135,6 +1225,20 @@ function openItemEditorModal(existing, prefill = {}) {
         </select>` : ''}
 
       <div class="card" style="margin-top:12px;background:var(--wash)">
+        <div class="row-between" style="gap:8px;flex-wrap:wrap">
+          <strong style="font-size:12.5px;color:var(--brand)">⏱️ 一次性验证码 (TOTP / 2FA) 快捷导入</strong>
+          <div class="row-gap">
+            <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">📋 读剪贴板（文字/图片）</button>
+            <button id="btnOtpFromFile" type="button" class="btn secondary sm">🖼️ 导入二维码图片</button>
+            <input id="otpFileInput" type="file" accept="image/*" class="hidden" />
+          </div>
+        </div>
+        <div id="otpImportHint" style="font-size:12px;color:var(--sub);margin-top:6px">
+          支持复制 Base32 密钥、<code>otpauth://</code> 链接或直接 <code>Win+Shift+S</code> 截图二维码后点「读剪贴板」或按 <code>Ctrl+V</code> 粘贴。
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:12px;background:var(--wash)">
         <div class="row-between">
           <strong style="font-size:12.5px;color:var(--brand)">扩展自定义字段（8 类，含 TOTP / 安全问题 / 地址）</strong>
           <div class="row-gap">
@@ -1153,24 +1257,95 @@ function openItemEditorModal(existing, prefill = {}) {
       <button id="btnEdSave" class="btn primary lg" style="margin-top:6px">AES-256-GCM 加密保存</button>
     `);
 
+    const applyOtpImportResult = (res, targetIdx = null) => {
+      const fields = customSections[0].fields;
+      const idx = targetIdx !== null ? targetIdx : fields.findIndex((f) => f.type === 'otp');
+      if (idx >= 0 && fields[idx]) {
+        fields[idx].value = res.secret;
+        if (!fields[idx].label) fields[idx].label = '动态验证码';
+      } else {
+        fields.push({ id: crypto.randomUUID(), type: 'otp', label: '动态验证码', value: res.secret, region: '', postal: '' });
+      }
+      if ($('edTitle') && !$('edTitle').value.trim() && res.issuer) {
+        $('edTitle').value = res.issuer;
+      }
+      if ($('edUser') && !$('edUser').value.trim() && res.account) {
+        $('edUser').value = res.account;
+      }
+      const srcLabel = res.source === 'clipboard_image' ? '剪贴板二维码图片' : res.source === 'image' ? '二维码图片' : '剪贴板文本';
+      if ($('otpImportHint')) {
+        $('otpImportHint').innerHTML = `<span style="color:var(--ok);font-weight:600">✓ 已从${srcLabel}识别 TOTP · 当前验证码 <code class="mono">${esc(res.liveFormatted)}</code>（剩余 ${res.remainingSeconds}s）</span>`;
+      }
+      renderCustomFields();
+      showToast(`✓ 已导入 TOTP 密钥（当前 ${res.liveFormatted}）`);
+    };
+
     const renderCustomFields = () => {
       const wrap = $('customFieldsWrap');
       const fields = customSections[0].fields;
       if (!fields.length) {
-        wrap.innerHTML = '<span style="font-size:12px;color:var(--sub)">暂无扩展字段，可在右上角选择类型（如 TOTP 动态验证码、安全问题等）添加。</span>';
+        wrap.innerHTML = '<span style="font-size:12px;color:var(--sub)">暂无扩展字段，可在上方一键读取剪贴板 TOTP，或在右上角添加其他字段。</span>';
         return;
       }
       wrap.innerHTML = fields.map((f, idx) => `
         <div class="row-gap" style="background:var(--card);padding:8px;border-radius:10px;border:1px solid var(--line)">
           <input class="input" style="width:115px;flex:none" data-cf-lbl="${idx}" placeholder="字段名" value="${esc(f.label)}" />
-          <input class="input mono" data-cf-val="${idx}" placeholder="${f.type === 'otp' ? 'Base32 密钥' : '字段内容'}" value="${esc(f.value)}" />
+          <input class="input mono" data-cf-val="${idx}" placeholder="${f.type === 'otp' ? 'Base32 密钥或 otpauth:// 链接' : '字段内容'}" value="${esc(f.value)}" />
+          ${f.type === 'otp' ? `<button type="button" class="btn secondary sm" style="flex:none" data-cf-otp-clip="${idx}" title="读取剪贴板文字或二维码截图">📋</button>` : ''}
           <button type="button" class="ghost-icon" data-cf-del="${idx}">✕</button>
         </div>`).join('');
       wrap.querySelectorAll('[data-cf-lbl]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfLbl)].label = e.target.value; }));
       wrap.querySelectorAll('[data-cf-val]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfVal)].value = e.target.value; }));
+      wrap.querySelectorAll('[data-cf-otp-clip]').forEach((b) => b.addEventListener('click', async () => {
+        try {
+          const res = await readOtpFromSystemOrBrowserClipboard();
+          applyOtpImportResult(res, Number(b.dataset.cfOtpClip));
+        } catch (e) { showToast(e.message); }
+      }));
       wrap.querySelectorAll('[data-cf-del]').forEach((b) => b.addEventListener('click', () => { fields.splice(Number(b.dataset.cfDel), 1); renderCustomFields(); }));
     };
     renderCustomFields();
+
+    $('btnOtpFromClipboard')?.addEventListener('click', async () => {
+      try {
+        const res = await readOtpFromSystemOrBrowserClipboard();
+        applyOtpImportResult(res);
+      } catch (e) {
+        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span style="color:var(--danger)">${esc(e.message)}</span>`;
+        showToast(e.message);
+      }
+    });
+    $('btnOtpFromFile')?.addEventListener('click', () => $('otpFileInput')?.click());
+    $('otpFileInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const res = await decodeOtpFromImageBlob(file, 'image');
+        applyOtpImportResult(res);
+      } catch (err) {
+        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
+        showToast(err.message);
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    const onModalPaste = async (e) => {
+      const items = Array.from(e.clipboardData?.items || []);
+      const imgItem = items.find((it) => it.type.startsWith('image/'));
+      if (!imgItem) return;
+      const blob = imgItem.getAsFile();
+      if (!blob) return;
+      e.preventDefault();
+      try {
+        const res = await decodeOtpFromImageBlob(blob, 'clipboard_image');
+        applyOtpImportResult(res);
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+    document.addEventListener('paste', onModalPaste);
+    modalCleanup = () => document.removeEventListener('paste', onModalPaste);
 
     document.querySelectorAll('#edKindBar .chip').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.ek; renderForm(); }));
     $('btnEdGen')?.addEventListener('click', async () => {

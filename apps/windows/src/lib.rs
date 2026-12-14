@@ -6,6 +6,7 @@ pub mod lan_peer;
 pub mod models;
 pub mod pairing;
 pub mod platform_win;
+pub mod qr_decode;
 pub mod storage;
 pub mod sync;
 pub mod synology;

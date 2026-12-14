@@ -17,8 +17,10 @@ import { LocalEncryptedVault } from '../src/shared/local_vault.js';
 import {
   computeWebCryptoTotp,
   generateWebCryptoPassword,
+  parseOtpInput,
   validateOriginAndDomain
 } from '../src/shared/security.js';
+import { decodeQrFromGray } from '../src/shared/qr_decoder.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../../..');
@@ -313,7 +315,29 @@ async function testLiveJsToRustNativeHostKfnm1Interop() {
   }
 }
 
+async function testOtpParsingAndQrDecoderPrimitives() {
+  const uri = 'otpauth://totp/GitHub:alice%40example.com?secret=gezd-gnbv-gy3t-qojq-gezd-gnbv-gy3t-qojq&issuer=GitHub&algorithm=SHA1&digits=6&period=30';
+  const parsed = parseOtpInput(uri);
+  assert.equal(parsed.secret, 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
+  assert.equal(parsed.issuer, 'GitHub');
+  assert.equal(parsed.account, 'alice@example.com');
+  assert.equal(parsed.period, 30);
+  const code = await computeWebCryptoTotp(uri, 59);
+  assert.equal(code.digits, '287082');
+
+  const embedded = parseOtpInput('Copy 2FA: otpauth://totp/Cloudflare:ops@dev.io?secret=JBSWY3DPEHPK3PXP&issuer=Cloudflare (keep safe)');
+  assert.equal(embedded.secret, 'JBSWY3DPEHPK3PXP');
+  assert.equal(embedded.issuer, 'Cloudflare');
+  assert.equal(embedded.account, 'ops@dev.io');
+
+  assert.equal(parseOtpInput('  jbsw y3dp ehpk 3pxp ').secret, 'JBSWY3DPEHPK3PXP');
+  assert.equal(parseOtpInput('otpauth://hotp/Test?secret=JBSWY3DPEHPK3PXP&counter=1'), null);
+  assert.equal(decodeQrFromGray(new Uint8Array(400), 20, 20), null);
+  console.log('✓ [4/4] Chrome OTP URI parser (otpauth / embedded / raw Base32 / HOTP guard) & offline QR decoder ready');
+}
+
 await testOriginSecurityAndPrimitives();
 await testLocalEncryptedVaultZeroPlaintext();
 await testLiveJsToRustNativeHostKfnm1Interop();
+await testOtpParsingAndQrDecoderPrimitives();
 console.log('ALL_CHROME_EXTENSION_SECURITY_TESTS_PASSED');

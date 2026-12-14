@@ -480,6 +480,135 @@ fn win_copy_sensitive(secret: &str, ttl_secs: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Payload read from the OS clipboard for one-time password (TOTP) import.
+#[derive(Debug)]
+pub enum ClipboardOtpPayload {
+    Text(String),
+    ImageGray {
+        width: usize,
+        height: usize,
+        gray: Vec<u8>,
+    },
+    Empty,
+}
+
+/// Reads text (`otpauth://` / Base32) OR bitmap image (`CF_DIBV5` / `CF_DIB` from Win+Shift+S /
+/// Copy Image) directly from the OS clipboard.
+pub fn read_clipboard_otp_payload() -> Result<ClipboardOtpPayload, String> {
+    #[cfg(windows)]
+    {
+        win_read_clipboard_otp()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("pbpaste").output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !text.is_empty() {
+                return Ok(ClipboardOtpPayload::Text(text));
+            }
+        }
+        Ok(ClipboardOtpPayload::Empty)
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        Ok(ClipboardOtpPayload::Empty)
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn win_read_clipboard_otp() -> Result<ClipboardOtpPayload, String> {
+    use std::ptr;
+
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows_sys::Win32::System::Ole::{CF_DIB, CF_DIBV5, CF_UNICODETEXT};
+
+    const MAX_CLIP_TEXT_BYTES: usize = 64 * 1024;
+    const MAX_CLIP_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+
+    let mut text_candidate: Option<String> = None;
+    let mut dib_candidate: Option<Vec<u8>> = None;
+
+    unsafe {
+        if OpenClipboard(ptr::null_mut()) == 0 {
+            return Err("无法读取 Windows 剪贴板（可能正被其他应用占用）".to_string());
+        }
+
+        // 1. Check Unicode Text (`CF_UNICODETEXT`)
+        if IsClipboardFormatAvailable(u32::from(CF_UNICODETEXT)) != 0 {
+            let h = GetClipboardData(u32::from(CF_UNICODETEXT));
+            if !h.is_null() {
+                let sz = GlobalSize(h).min(MAX_CLIP_TEXT_BYTES);
+                let ptr_src = GlobalLock(h) as *const u16;
+                if !ptr_src.is_null() && sz >= 2 {
+                    let units = std::slice::from_raw_parts(ptr_src, sz / 2);
+                    let nul_pos = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+                    if let Some(slice) = units.get(..nul_pos) {
+                        let s = String::from_utf16_lossy(slice).trim().to_string();
+                        if !s.is_empty() {
+                            text_candidate = Some(s);
+                        }
+                    }
+                    GlobalUnlock(h);
+                }
+            }
+        }
+
+        // 2. Check Image Bitmap (`CF_DIBV5` or `CF_DIB`, auto-synthesized by Windows for PNG/CF_BITMAP/Snipping Tool!)
+        let text_is_valid_otp = text_candidate
+            .as_deref()
+            .is_some_and(|t| keyfold_crypto::parse_otp_input(t).is_ok());
+
+        if !text_is_valid_otp {
+            for fmt in [u32::from(CF_DIBV5), u32::from(CF_DIB)] {
+                if IsClipboardFormatAvailable(fmt) != 0 {
+                    let h = GetClipboardData(fmt);
+                    if !h.is_null() {
+                        let sz = GlobalSize(h);
+                        if (40..=MAX_CLIP_IMAGE_BYTES).contains(&sz) {
+                            let ptr_src = GlobalLock(h) as *const u8;
+                            if !ptr_src.is_null() {
+                                let bytes = std::slice::from_raw_parts(ptr_src, sz).to_vec();
+                                GlobalUnlock(h);
+                                dib_candidate = Some(bytes);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let _ = CloseClipboard();
+    }
+
+    if let Some(ref text) = text_candidate
+        && keyfold_crypto::parse_otp_input(text).is_ok()
+    {
+        return Ok(ClipboardOtpPayload::Text(text.clone()));
+    }
+
+    if let Some(dib_bytes) = dib_candidate {
+        let (width, height, gray) = crate::qr_decode::decode_dib_or_bmp_to_gray(&dib_bytes)?;
+        return Ok(ClipboardOtpPayload::ImageGray {
+            width,
+            height,
+            gray,
+        });
+    }
+
+    if let Some(text) = text_candidate {
+        return Ok(ClipboardOtpPayload::Text(text));
+    }
+
+    Ok(ClipboardOtpPayload::Empty)
+}
+
 /// Launches the native Windows UI window (Microsoft Edge App Mode chromeless window)
 /// without leaving a standard browser tab bar.
 pub fn launch_desktop_window(url: &str) {

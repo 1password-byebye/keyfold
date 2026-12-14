@@ -26,6 +26,8 @@
     <array>
         <string>_keyfold._tcp</string>
     </array>
+    <key>NSCameraUsageDescription</key>
+    <string>Keyfold 使用相机离线扫描两步验证（TOTP）二维码，画面仅在本地实时解析，不会录制或上传。</string>
     <key>NSFaceIDUsageDescription</key>
     <string>Keyfold 使用 Face ID 放行本机钥匙串中的 Secret Key 以离线解锁个人保险库。</string>
     <key>NSLocalNetworkUsageDescription</key>

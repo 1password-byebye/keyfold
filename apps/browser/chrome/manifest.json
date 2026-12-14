@@ -9,6 +9,7 @@
     "alarms",
     "activeTab",
     "nativeMessaging",
+    "clipboardRead",
     "clipboardWrite"
   ],
   "icons": {

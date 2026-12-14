@@ -700,6 +700,38 @@ fn test_hardened_desktop_ui_server_bootstrap_csrf_and_api_roundtrip() {
     let saved: Value = serde_json::from_str(&r_save.body).unwrap();
     assert_eq!(saved["ok"], true);
     assert_eq!(saved["data"]["itemKind"], "apiCredential");
+
+    // 7. OTP parse endpoint (otpauth:// URI, embedded text & HOTP rejection)
+    let r_otp = http_request(
+        srv.port,
+        "POST",
+        "/api/otp/parse",
+        None,
+        &auth_headers,
+        Some(
+            &json!({
+                "text": "2FA link: otpauth://totp/GitHub:alice%40example.com?secret=gezd-gnbv-gy3t-qojq-gezd-gnbv-gy3t-qojq&issuer=GitHub"
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(r_otp.status, 200);
+    let otp_parsed: Value = serde_json::from_str(&r_otp.body).unwrap();
+    assert_eq!(otp_parsed["ok"], true);
+    assert_eq!(otp_parsed["data"]["secret"], "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    assert_eq!(otp_parsed["data"]["issuer"], "GitHub");
+    assert_eq!(otp_parsed["data"]["account"], "alice@example.com");
+    assert_eq!(otp_parsed["data"]["liveCode"].as_str().unwrap().len(), 6);
+
+    let r_hotp = http_request(
+        srv.port,
+        "POST",
+        "/api/otp/parse",
+        None,
+        &auth_headers,
+        Some(&json!({ "text": "otpauth://hotp/Test?secret=JBSWY3DPEHPK3PXP&counter=1" }).to_string()),
+    );
+    assert_eq!(r_hotp.status, 400);
 }
 
 #[test]
