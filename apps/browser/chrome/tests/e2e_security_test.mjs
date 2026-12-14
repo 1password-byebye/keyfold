@@ -16,8 +16,12 @@ import { Kfnm1TunnelClient } from '../src/shared/kfnm1.js';
 import { LocalEncryptedVault } from '../src/shared/local_vault.js';
 import {
   computeWebCryptoTotp,
+  formatDatabaseAddress,
+  formatServerAddress,
   generateWebCryptoPassword,
+  parseDatabaseAddress,
   parseOtpInput,
+  parseServerAddress,
   validateOriginAndDomain
 } from '../src/shared/security.js';
 import { decodeQrFromGray } from '../src/shared/qr_decoder.js';
@@ -71,7 +75,36 @@ async function testOriginSecurityAndPrimitives() {
   assert.equal(pw.length, 24);
   const phrase = generateWebCryptoPassword({ mode: 'passphrase', wordCount: 4 });
   assert.equal(phrase.split('-').length, 5);
-  console.log('✓ [1/3] Origin isolation, homograph defense, TOTP RFC 6238 & CSPRNG passed');
+
+  // 8. Consolidated Server & Database address formatting / parsing (preserving hidden fields)
+  assert.equal(formatServerAddress({ host: '10.24.0.15', port: '22' }), '10.24.0.15');
+  assert.equal(formatServerAddress({ host: '10.24.0.15', port: '2222' }), '10.24.0.15:2222');
+  const parsedSrv = parseServerAddress({ jumpHost: 'bastion.corp' }, 'ssh://deploy@10.24.0.15:2200', '');
+  assert.equal(parsedSrv.meta.host, '10.24.0.15');
+  assert.equal(parsedSrv.meta.port, '2200');
+  assert.equal(parsedSrv.meta.jumpHost, 'bastion.corp');
+  assert.equal(parsedSrv.username, 'deploy');
+
+  assert.equal(
+    formatDatabaseAddress({ host: 'pg-prod.internal', port: '5432', databaseName: 'orders' }),
+    'pg-prod.internal:5432/orders'
+  );
+  const parsedDb = parseDatabaseAddress(
+    {},
+    'postgresql://admin:P%40ss@pg-prod.internal:5432/orders_prod?sslmode=require',
+    'MySQL',
+    '',
+    ''
+  );
+  assert.equal(parsedDb.meta.dbEngine, 'PostgreSQL');
+  assert.equal(parsedDb.meta.host, 'pg-prod.internal');
+  assert.equal(parsedDb.meta.port, '5432');
+  assert.equal(parsedDb.meta.databaseName, 'orders_prod');
+  assert.equal(parsedDb.meta.sslMode, 'require');
+  assert.equal(parsedDb.username, 'admin');
+  assert.equal(parsedDb.password, 'P@ss');
+
+  console.log('✓ [1/3] Origin isolation, homograph defense, TOTP RFC 6238, CSPRNG & merged address parser passed');
 }
 
 async function testLocalEncryptedVaultZeroPlaintext() {

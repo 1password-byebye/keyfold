@@ -2,7 +2,14 @@
  * Keyfold Chrome Extension Popup Controller (Indigo 21).
  */
 
-import { computeWebCryptoTotp, parseOtpInput } from '../src/shared/security.js';
+import {
+  computeWebCryptoTotp,
+  formatDatabaseAddress,
+  formatServerAddress,
+  parseDatabaseAddress,
+  parseOtpInput,
+  parseServerAddress
+} from '../src/shared/security.js';
 import { decodeQrFromImageBlob } from '../src/shared/qr_decoder.js';
 import { initI18n, onLocaleChange, t } from '../src/shared/i18n.js';
 
@@ -14,6 +21,9 @@ let vaultKindFilter = 'all';
 let editorKind = 'login';
 let genMode = 'random';
 let editingItemId = null;
+let editingBaseDevMeta = {};
+let editingBaseDomain = '';
+let editingBaseUsername = '';
 let detailItem = null;
 let totpTimer = null;
 
@@ -568,17 +578,17 @@ function applyEditorKind(kind) {
   $('edUserLabel').textContent = km.userLabel;
   $('edPasswordLabel').textContent = km.passwordLabel;
 
-  $('edDomainGroup').classList.toggle('hidden', editorKind === 'server' || editorKind === 'database');
+  $('edDomainGroup').classList.toggle('hidden', editorKind !== 'login');
+  $('edUserGroup').classList.toggle('hidden', editorKind === 'secureNote');
   $('edPasswordGroup').classList.toggle('hidden', editorKind === 'secureNote');
-  $('edTotpGroup').classList.toggle('hidden', editorKind === 'secureNote');
+  $('edTotpGroup').classList.toggle('hidden', editorKind !== 'login');
+  $('edUsername').placeholder = editorKind === 'apiCredential' ? t('dev.apiKeyOptionalHint') : '';
 
-  $('edMetaApi').classList.toggle('hidden', editorKind !== 'apiCredential');
   $('edMetaServer').classList.toggle('hidden', editorKind !== 'server');
   $('edMetaDatabase').classList.toggle('hidden', editorKind !== 'database');
-  $('edMetaNote').classList.toggle('hidden', editorKind !== 'secureNote');
 
   $('edNotesLabel').textContent = editorKind === 'secureNote' ? t('dev.noteBody') : t('dev.notes');
-  $('edNotes').rows = editorKind === 'secureNote' ? 5 : 2;
+  $('edNotes').rows = editorKind === 'secureNote' ? 6 : 2;
   $('edNotes').classList.toggle('textarea-mono', editorKind === 'secureNote');
 }
 
@@ -587,6 +597,9 @@ function openEditor(prefill = {}) {
   editingItemId = prefill.id || null;
   const initialKind = prefill.itemKind || (vaultKindFilter !== 'all' && !prefill.domain ? vaultKindFilter : 'login');
   const m = prefill.devMeta || {};
+  editingBaseDevMeta = { ...m };
+  editingBaseDomain = prefill.domain || '';
+  editingBaseUsername = prefill.username || '';
 
   $('btnEditMode').classList.add('hidden');
   $('detailContent').classList.add('hidden');
@@ -603,25 +616,8 @@ function openEditor(prefill = {}) {
   $('edTotpPreview').style.color = '';
   $('edNotes').value = prefill.notes || '';
 
-  $('edProvider').value = m.provider || '';
-  $('edEndpoint').value = m.endpoint || '';
-  $('edEnvPrefix').value = m.envPrefix || '';
-  $('edExpiresAt').value = m.expiresAt || '';
-  $('edScope').value = m.scope || '';
-
-  $('edSrvHost').value = m.host || '';
-  $('edSrvPort').value = m.port || '';
-  $('edJumpHost').value = m.jumpHost || '';
-  $('edSshPrivateKey').value = m.sshPrivateKey || '';
-  $('edSshPublicKey').value = m.sshPublicKey || '';
-
-  $('edDbEngine').value = m.dbEngine || 'PostgreSQL';
-  $('edDbHost').value = m.host || '';
-  $('edDbPort').value = m.port || '';
-  $('edDbName').value = m.databaseName || '';
-  $('edSslMode').value = m.sslMode || '';
-
-  $('edNoteFormat').value = m.noteFormat || 'env';
+  $('edSrvAddr').value = initialKind === 'server' ? formatServerAddress(m) : '';
+  $('edDbAddr').value = initialKind === 'database' ? formatDatabaseAddress(m) : '';
   $('edErr').textContent = '';
 
   applyEditorKind(initialKind);
@@ -791,14 +787,6 @@ document.querySelectorAll('#edKindChips .chip').forEach((btn) => {
   });
 });
 
-$('edDbEngine').addEventListener('change', () => {
-  const cur = $('edDbPort').value.trim();
-  if (!cur || ['5432', '3306', '6379', '27017'].includes(cur)) {
-    const defaults = { PostgreSQL: '5432', MySQL: '3306', Redis: '6379', MongoDB: '27017' };
-    $('edDbPort').value = defaults[$('edDbEngine').value] || '5432';
-  }
-});
-
 $('btnEdGen').addEventListener('click', async () => {
   const res = await sendBg({ type: 'POPUP_GENERATE_PASSWORD', mode: 'random', length: 22, includeSymbols: true });
   $('edPassword').value = res.password;
@@ -806,31 +794,26 @@ $('btnEdGen').addEventListener('click', async () => {
 
 $('btnEdSave').addEventListener('click', async () => {
   $('edErr').textContent = '';
-  const devMeta = {};
-  if (editorKind === 'apiCredential') {
-    devMeta.provider = $('edProvider').value.trim();
-    devMeta.endpoint = $('edEndpoint').value.trim();
-    devMeta.envPrefix = $('edEnvPrefix').value.trim().toUpperCase();
-    devMeta.expiresAt = $('edExpiresAt').value.trim();
-    devMeta.scope = $('edScope').value.trim();
+  let resolvedUser = editorKind === 'secureNote' ? editingBaseUsername : $('edUsername').value.trim();
+  let resolvedPass = editorKind === 'secureNote' ? '' : $('edPassword').value;
+  let devMeta = { ...editingBaseDevMeta };
+  if (editorKind === 'login') {
+    devMeta = {};
   } else if (editorKind === 'server') {
-    devMeta.host = $('edSrvHost').value.trim();
-    devMeta.port = $('edSrvPort').value.trim();
-    devMeta.jumpHost = $('edJumpHost').value.trim();
-    devMeta.sshPrivateKey = $('edSshPrivateKey').value.trim();
-    devMeta.sshPublicKey = $('edSshPublicKey').value.trim();
+    const parsed = parseServerAddress(devMeta, $('edSrvAddr').value, resolvedUser);
+    devMeta = parsed.meta;
+    resolvedUser = parsed.username;
   } else if (editorKind === 'database') {
-    devMeta.dbEngine = $('edDbEngine').value;
-    devMeta.host = $('edDbHost').value.trim();
-    devMeta.port = $('edDbPort').value.trim();
-    devMeta.databaseName = $('edDbName').value.trim();
-    devMeta.sslMode = $('edSslMode').value.trim();
+    const parsed = parseDatabaseAddress(devMeta, $('edDbAddr').value, '', resolvedUser, resolvedPass);
+    devMeta = parsed.meta;
+    resolvedUser = parsed.username;
+    resolvedPass = parsed.password;
   } else if (editorKind === 'secureNote') {
-    devMeta.noteFormat = $('edNoteFormat').value;
+    devMeta.noteFormat = devMeta.noteFormat || 'text';
   }
 
   try {
-    const rawTotp = editorKind === 'secureNote' ? '' : $('edTotp').value.trim();
+    const rawTotp = editorKind === 'login' ? $('edTotp').value.trim() : '';
     const parsedOtp = rawTotp ? parseOtpInput(rawTotp) : null;
     if (rawTotp && !parsedOtp) {
       $('edErr').textContent = t('otp.invalidFormat');
@@ -841,9 +824,9 @@ $('btnEdSave').addEventListener('click', async () => {
       existingId: editingItemId || undefined,
       itemKind: editorKind,
       title: $('edTitle').value.trim(),
-      domain: editorKind === 'server' || editorKind === 'database' ? '' : $('edDomain').value.trim(),
-      username: $('edUsername').value.trim(),
-      password: editorKind === 'secureNote' ? '' : $('edPassword').value,
+      domain: editorKind === 'login' ? $('edDomain').value.trim() : editingBaseDomain,
+      username: resolvedUser,
+      password: resolvedPass,
       totpSecret: parsedOtp ? parsedOtp.secret : '',
       notes: $('edNotes').value.trim(),
       devMeta

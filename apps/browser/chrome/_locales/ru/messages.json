@@ -272,11 +272,20 @@
   "chrome_tabVault": {
     "message": "Все записи"
   },
+  "dev_apiKeyOptionalHint": {
+    "message": "напр. AKIA... (можно пустым для токена)"
+  },
   "dev_apiSection": {
     "message": "Параметры API / AK-SK"
   },
   "dev_copySshPem": {
     "message": "Копировать приватный ключ SSH PEM"
+  },
+  "dev_dbAddress": {
+    "message": "Адрес подключения (host[:port][/db] или DSN)"
+  },
+  "dev_dbAddressHint": {
+    "message": "pg-prod.internal:5432/orders или вставьте URI"
   },
   "dev_dbEngine": {
     "message": "СУБД"
@@ -289,6 +298,12 @@
   },
   "dev_endpoint": {
     "message": "Region / Endpoint"
+  },
+  "dev_endpointHint": {
+    "message": "напр. eu-central-1 / https://api.openai.com"
+  },
+  "dev_endpointOptional": {
+    "message": "Region / Endpoint (необязательно)"
   },
   "dev_envPrefix": {
     "message": "Префикс переменных среды"
@@ -332,6 +347,12 @@
   "dev_scope": {
     "message": "Область прав (Scope)"
   },
+  "dev_serverAddress": {
+    "message": "Адрес хоста (host[:port])"
+  },
+  "dev_serverAddressHint": {
+    "message": "10.24.0.15 или 10.24.0.15:2222 (по умолч. 22)"
+  },
   "dev_serverSection": {
     "message": "Параметры сервера / SSH"
   },
@@ -340,6 +361,9 @@
   },
   "dev_sshPrivateKey": {
     "message": "Приватный ключ SSH PEM (скрыт по умолчанию, AES-256-GCM)"
+  },
+  "dev_sshPrivateKeyShort": {
+    "message": "Приватный ключ SSH PEM (необязательно)"
   },
   "dev_sshPublicKey": {
     "message": "Публичный ключ SSH (необязательно)"

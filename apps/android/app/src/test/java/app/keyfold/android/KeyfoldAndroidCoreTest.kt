@@ -695,4 +695,50 @@ class KeyfoldAndroidCoreTest {
         assertTrue(samples.getValue("values-ja").contains("有効"))
         assertTrue(samples.getValue("values-ru").contains("Верно"))
     }
+
+    @Test
+    fun testConsolidatedServerAndDatabaseAddressParsingPreservesHiddenFields() {
+        val existingSrv = DevCredentialMeta(
+            host = "10.0.0.1",
+            port = "2222",
+            sshPublicKey = "ssh-ed25519 AAAA",
+            jumpHost = "bastion.corp"
+        )
+        assertEquals("10.0.0.1:2222", existingSrv.formattedServerAddress)
+
+        val (srvMeta, srvUser) = existingSrv.applyingServerAddress("ssh://deploy@10.24.0.15:2200", "")
+        assertEquals("10.24.0.15", srvMeta.host)
+        assertEquals("2200", srvMeta.port)
+        assertEquals("deploy", srvUser)
+        assertEquals("bastion.corp", srvMeta.jumpHost)
+        assertEquals("ssh-ed25519 AAAA", srvMeta.sshPublicKey)
+
+        val (defaultSrv, _) = existingSrv.applyingServerAddress("prod-02.internal", "ops")
+        assertEquals("prod-02.internal", defaultSrv.host)
+        assertEquals("22", defaultSrv.port)
+        assertEquals("prod-02.internal", defaultSrv.formattedServerAddress)
+
+        val existingDb = DevCredentialMeta(
+            host = "pg-old.internal",
+            port = "5432",
+            dbEngine = "PostgreSQL",
+            databaseName = "orders",
+            sslMode = "verify-full"
+        )
+        assertEquals("pg-old.internal:5432/orders", existingDb.formattedDatabaseAddress)
+
+        val (dsnMeta, dsnUser, dsnPass) = DevCredentialMeta().applyingDatabaseAddress(
+            raw = "postgresql://admin:P%40ss+1@pg-prod.internal:5432/orders_prod?sslmode=require",
+            selectedEngine = "MySQL",
+            currentUsername = "",
+            currentPassword = ""
+        )
+        assertEquals("PostgreSQL", dsnMeta.dbEngine)
+        assertEquals("pg-prod.internal", dsnMeta.host)
+        assertEquals("5432", dsnMeta.port)
+        assertEquals("orders_prod", dsnMeta.databaseName)
+        assertEquals("require", dsnMeta.sslMode)
+        assertEquals("admin", dsnUser)
+        assertEquals("P@ss+1", dsnPass)
+    }
 }

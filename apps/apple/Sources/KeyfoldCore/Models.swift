@@ -525,6 +525,179 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
         self.sslMode = (try? c.decode(String.self, forKey: .sslMode)) ?? ""
         self.noteFormat = (try? c.decode(String.self, forKey: .noteFormat)) ?? ""
     }
+
+    public static func defaultPort(forDbEngine engine: String) -> String {
+        let lower = engine.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.contains("mysql") || lower.contains("maria") { return "3306" }
+        if lower.contains("redis") { return "6379" }
+        if lower.contains("mongo") { return "27017" }
+        return "5432"
+    }
+
+    private static func splitHostPort(_ raw: String) -> (host: String, port: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ("", "") }
+        if trimmed.hasPrefix("["), let closeIdx = trimmed.firstIndex(of: "]") {
+            let h = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closeIdx])
+            let after = trimmed[trimmed.index(after: closeIdx)...]
+            if after.hasPrefix(":") {
+                let p = String(after.dropFirst())
+                if !p.isEmpty && p.count <= 5 && p.allSatisfy(\.isASCII) && p.allSatisfy(\.isNumber) {
+                    return (h, p)
+                }
+            }
+            return (h, "")
+        }
+        let colonCount = trimmed.filter { $0 == ":" }.count
+        if colonCount == 1, let colonIdx = trimmed.lastIndex(of: ":") {
+            let h = String(trimmed[..<colonIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let p = String(trimmed[trimmed.index(after: colonIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty && p.count <= 5 && p.allSatisfy(\.isASCII) && p.allSatisfy(\.isNumber) {
+                return (h, p)
+            }
+        }
+        return (trimmed, "")
+    }
+
+    /// Formats `host` + `port` into a compact single-line address (`10.24.0.15` or `10.24.0.15:2222`).
+    public var formattedServerAddress: String {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else { return "" }
+        let p = port.trimmingCharacters(in: .whitespacesAndNewlines)
+        if p.isEmpty || p == "22" { return h }
+        return h.contains(":") && !h.hasPrefix("[") ? "[\(h)]:\(p)" : "\(h):\(p)"
+    }
+
+    /// Parses `host[:port]` (or `[user@]host[:port]` / `ssh://...`) into `host` + `port` while preserving unshown fields.
+    public func applyingServerAddress(_ raw: String, currentUsername: String) -> (meta: DevCredentialMeta, username: String) {
+        var copy = self
+        var resolvedUser = currentUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.lowercased().hasPrefix("ssh://") {
+            s = String(s.dropFirst(6))
+        }
+        if let slashIdx = s.firstIndex(of: "/") {
+            s = String(s[..<slashIdx])
+        }
+        if let atIdx = s.lastIndex(of: "@") {
+            let u = String(s[..<atIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if resolvedUser.isEmpty && !u.isEmpty {
+                resolvedUser = u
+            }
+            s = String(s[s.index(after: atIdx)...])
+        }
+        let (h, p) = Self.splitHostPort(s)
+        copy.host = h
+        copy.port = h.isEmpty ? "" : (p.isEmpty ? "22" : p)
+        return (copy, resolvedUser)
+    }
+
+    /// Formats `host`, `port`, and `databaseName` into `host[:port][/db]`.
+    public var formattedDatabaseAddress: String {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else { return "" }
+        let p = port.trimmingCharacters(in: .whitespacesAndNewlines)
+        let db = databaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostPart: String
+        if p.isEmpty {
+            hostPart = h
+        } else {
+            hostPart = h.contains(":") && !h.hasPrefix("[") ? "[\(h)]:\(p)" : "\(h):\(p)"
+        }
+        return db.isEmpty ? hostPart : "\(hostPart)/\(db)"
+    }
+
+    /// Parses `host[:port][/db]` or a full DSN (`postgresql://user:pass@host:5432/db?sslmode=require`)
+    /// into structured `DevCredentialMeta` fields while preserving unshown fields.
+    public func applyingDatabaseAddress(
+        _ raw: String,
+        selectedEngine: String = "",
+        currentUsername: String,
+        currentPassword: String
+    ) -> (meta: DevCredentialMeta, username: String, password: String) {
+        var copy = self
+        var engine = selectedEngine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if engine.isEmpty { engine = copy.dbEngine.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var resolvedUser = currentUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        var resolvedPass = currentPassword
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let schemeRange = s.range(of: "://") {
+            let scheme = s[..<schemeRange.lowerBound].lowercased()
+            if scheme.hasPrefix("postgres") {
+                engine = "PostgreSQL"
+            } else if scheme.hasPrefix("mysql") || scheme.hasPrefix("maria") {
+                engine = "MySQL"
+            } else if scheme.hasPrefix("redis") {
+                engine = "Redis"
+                if scheme == "rediss" && copy.sslMode.isEmpty {
+                    copy.sslMode = "require"
+                }
+            } else if scheme.hasPrefix("mongo") {
+                engine = "MongoDB"
+            }
+            s = String(s[schemeRange.upperBound...])
+        }
+
+        if let qIdx = s.firstIndex(of: "?") {
+            let query = String(s[s.index(after: qIdx)...])
+            s = String(s[..<qIdx])
+            for pair in query.split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1)
+                guard parts.count == 2 else { continue }
+                let k = parts[0].lowercased()
+                let v = String(parts[1]).removingPercentEncoding ?? String(parts[1])
+                if k == "sslmode" && !v.isEmpty {
+                    copy.sslMode = v
+                } else if (k == "ssl" || k == "tls") && (v.lowercased() == "true" || v == "1") && copy.sslMode.isEmpty {
+                    copy.sslMode = "require"
+                }
+            }
+        }
+
+        var dbName = ""
+        if let slashIdx = s.firstIndex(of: "/") {
+            dbName = String(s[s.index(after: slashIdx)...]).trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            s = String(s[..<slashIdx])
+        }
+
+        if let atIdx = s.lastIndex(of: "@") {
+            let userInfo = String(s[..<atIdx])
+            s = String(s[s.index(after: atIdx)...])
+            if let colonIdx = userInfo.firstIndex(of: ":") {
+                let u = String(userInfo[..<colonIdx]).removingPercentEncoding ?? String(userInfo[..<colonIdx])
+                let pw = String(userInfo[userInfo.index(after: colonIdx)...]).removingPercentEncoding
+                    ?? String(userInfo[userInfo.index(after: colonIdx)...])
+                if resolvedUser.isEmpty && !u.isEmpty { resolvedUser = u }
+                if resolvedPass.isEmpty && !pw.isEmpty { resolvedPass = pw }
+            } else {
+                let u = userInfo.removingPercentEncoding ?? userInfo
+                if resolvedUser.isEmpty && !u.isEmpty { resolvedUser = u }
+            }
+        }
+
+        let (h, p) = Self.splitHostPort(s)
+        if engine.isEmpty {
+            switch p {
+            case "3306": engine = "MySQL"
+            case "6379": engine = "Redis"
+            case "27017": engine = "MongoDB"
+            case "5432": engine = "PostgreSQL"
+            default: break
+            }
+        }
+        copy.dbEngine = engine
+        copy.host = h
+        if h.isEmpty {
+            copy.port = ""
+        } else if !p.isEmpty {
+            copy.port = p
+        } else {
+            copy.port = engine.isEmpty ? "" : Self.defaultPort(forDbEngine: engine)
+        }
+        copy.databaseName = dbName
+        return (copy, resolvedUser, resolvedPass)
+    }
 }
 
 /// Decrypted vault record held strictly in memory while the owning identity is unlocked.
@@ -626,19 +799,25 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         case .login:
             return username
         case .apiCredential:
-            let parts = [devMeta.provider, username].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            return parts.isEmpty ? "API / AK-SK 密钥" : parts.joined(separator: " · ")
+            let parts = [devMeta.provider, username, devMeta.endpoint]
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return parts.isEmpty ? "API / AK-SK" : parts.prefix(2).joined(separator: " · ")
         case .server:
             let host = devMeta.host.isEmpty ? domain : devMeta.host
-            let port = devMeta.port.isEmpty ? "22" : devMeta.port
-            return username.isEmpty ? "\(host):\(port)" : "\(username)@\(host):\(port)"
+            let port = devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
+            let addr = (port.isEmpty || port == "22") ? host : "\(host):\(port)"
+            return username.isEmpty ? addr : "\(username)@\(addr)"
         case .database:
-            let eng = devMeta.dbEngine.isEmpty ? "Database" : devMeta.dbEngine
+            let eng = devMeta.dbEngine.trimmingCharacters(in: .whitespacesAndNewlines)
             let target = devMeta.databaseName.isEmpty ? devMeta.host : "\(devMeta.host)/\(devMeta.databaseName)"
-            return "\(eng) · \(target)"
+            return eng.isEmpty ? target : "\(eng) · \(target)"
         case .secureNote:
-            let fmt = devMeta.noteFormat.isEmpty ? "加密文本" : devMeta.noteFormat.uppercased()
-            return "安全笔记 · \(fmt)"
+            let fmt = devMeta.noteFormat.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !fmt.isEmpty && fmt.lowercased() != "text" {
+                return "\(kfTr("kind.secureNoteShort")) · \(fmt.uppercased())"
+            }
+            return kfTr("kind.secureNote")
         }
     }
 

@@ -173,6 +173,16 @@
           <input id="edDomain" class="input" placeholder="如 github.com" />
         </div>
 
+        <div id="edMetaServer" class="hidden">
+          <label class="field-label" style="margin-top:8px" data-i18n="dev.serverAddress">主机地址 (host[:port])</label>
+          <input id="edSrvAddr" class="input" data-i18n-placeholder="dev.serverAddressHint" placeholder="10.24.0.15 或 10.24.0.15:2222（默认 22）" />
+        </div>
+
+        <div id="edMetaDatabase" class="hidden">
+          <label class="field-label" style="margin-top:8px" data-i18n="dev.dbAddress">连接地址 (host[:port][/库名] 或 DSN)</label>
+          <input id="edDbAddr" class="input" data-i18n-placeholder="dev.dbAddressHint" placeholder="pg-prod.internal:5432/orders 或粘贴完整连接串" />
+        </div>
+
         <div id="edUserGroup">
           <label id="edUserLabel" class="field-label" style="margin-top:8px">用户名 / 邮箱</label>
           <input id="edUsername" class="input" />
@@ -184,89 +194,6 @@
             <input id="edPassword" class="input" type="text" />
             <button id="btnEdGen" class="btn secondary" style="width:76px;flex:none">生成</button>
           </div>
-        </div>
-
-        <!-- Tailored Dev Metadata Sections -->
-        <div id="edMetaApi" class="meta-box hidden">
-          <div class="meta-title">API / AK-SK 配置（不参与网页自动填充）</div>
-          <label class="field-label">云厂商 / 服务商</label>
-          <input id="edProvider" class="input" placeholder="如 Aliyun、AWS、OpenAI" />
-          <label class="field-label" style="margin-top:6px">Region / Endpoint</label>
-          <input id="edEndpoint" class="input" placeholder="如 cn-hangzhou" />
-          <div class="row-gap" style="margin-top:6px">
-            <div style="flex:1">
-              <label class="field-label">环境变量前缀</label>
-              <input id="edEnvPrefix" class="input" placeholder="OSS / AWS" />
-            </div>
-            <div style="flex:1">
-              <label class="field-label">轮换 / 有效期</label>
-              <input id="edExpiresAt" class="input" placeholder="2027-01-01" />
-            </div>
-          </div>
-          <label class="field-label" style="margin-top:6px">权限范围 (Scope)</label>
-          <input id="edScope" class="input" placeholder="如 oss:PutObject" />
-        </div>
-
-        <div id="edMetaServer" class="meta-box hidden">
-          <div class="meta-title">服务器 / SSH 配置</div>
-          <div class="row-gap">
-            <div style="flex:2">
-              <label class="field-label">主机 / IP</label>
-              <input id="edSrvHost" class="input" placeholder="10.24.0.15" />
-            </div>
-            <div style="flex:1">
-              <label class="field-label">端口</label>
-              <input id="edSrvPort" class="input" placeholder="22" />
-            </div>
-          </div>
-          <label class="field-label" style="margin-top:6px">跳板机 JumpHost（可选）</label>
-          <input id="edJumpHost" class="input" placeholder="bastion.internal" />
-          <label class="field-label" style="margin-top:6px">SSH 私钥 PEM（默认隐藏，AES-256-GCM 加密）</label>
-          <textarea id="edSshPrivateKey" class="input textarea-mono" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
-          <label class="field-label" style="margin-top:6px">SSH 公钥（可选）</label>
-          <input id="edSshPublicKey" class="input" placeholder="ssh-ed25519 AAAA..." />
-        </div>
-
-        <div id="edMetaDatabase" class="meta-box hidden">
-          <div class="meta-title">数据库连接配置</div>
-          <div class="row-gap">
-            <div style="flex:1.2">
-              <label class="field-label">数据库引擎</label>
-              <select id="edDbEngine" class="input">
-                <option value="PostgreSQL">PostgreSQL</option>
-                <option value="MySQL">MySQL</option>
-                <option value="Redis">Redis</option>
-                <option value="MongoDB">MongoDB</option>
-              </select>
-            </div>
-            <div style="flex:1">
-              <label class="field-label">SSL 模式</label>
-              <input id="edSslMode" class="input" placeholder="require" />
-            </div>
-          </div>
-          <div class="row-gap" style="margin-top:6px">
-            <div style="flex:2">
-              <label class="field-label">主机地址</label>
-              <input id="edDbHost" class="input" placeholder="pg-prod.internal" />
-            </div>
-            <div style="flex:1">
-              <label class="field-label">端口</label>
-              <input id="edDbPort" class="input" placeholder="5432" />
-            </div>
-          </div>
-          <label class="field-label" style="margin-top:6px">数据库名</label>
-          <input id="edDbName" class="input" placeholder="orders_prod" />
-        </div>
-
-        <div id="edMetaNote" class="meta-box hidden">
-          <div class="meta-title">安全笔记 / 密钥文件格式</div>
-          <select id="edNoteFormat" class="input">
-            <option value="env">.env 环境变量</option>
-            <option value="pem">PEM 证书 / 密钥</option>
-            <option value="json">JSON 配置</option>
-            <option value="yaml">YAML 配置</option>
-            <option value="text">纯文本安全笔记</option>
-          </select>
         </div>
 
         <div id="edTotpGroup">

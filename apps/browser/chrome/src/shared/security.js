@@ -452,3 +452,158 @@ export async function computeWebCryptoTotp(secretOrUri, nowUnixSecs = Math.floor
   const remaining = effPeriod - (nowUnixSecs % effPeriod);
   return { digits, remaining };
 }
+
+function defaultDbPort(engine) {
+  const lower = String(engine || '').trim().toLowerCase();
+  if (lower.includes('mysql') || lower.includes('maria')) return '3306';
+  if (lower.includes('redis')) return '6379';
+  if (lower.includes('mongo')) return '27017';
+  return '5432';
+}
+
+function splitHostPort(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { host: '', port: '' };
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx > 0) {
+      const h = trimmed.slice(1, closeIdx);
+      const after = trimmed.slice(closeIdx + 1);
+      if (after.startsWith(':')) {
+        const p = after.slice(1);
+        if (/^\d{1,5}$/.test(p)) return { host: h, port: p };
+      }
+      return { host: h, port: '' };
+    }
+  }
+  const colons = trimmed.split(':').length - 1;
+  if (colons === 1) {
+    const idx = trimmed.lastIndexOf(':');
+    const h = trimmed.slice(0, idx).trim();
+    const p = trimmed.slice(idx + 1).trim();
+    if (/^\d{1,5}$/.test(p)) return { host: h, port: p };
+  }
+  return { host: trimmed, port: '' };
+}
+
+function safePercentDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+export function formatServerAddress(meta = {}) {
+  const h = String(meta?.host || '').trim();
+  if (!h) return '';
+  const p = String(meta?.port || '').trim();
+  if (!p || p === '22') return h;
+  return h.includes(':') && !h.startsWith('[') ? `[${h}]:${p}` : `${h}:${p}`;
+}
+
+export function parseServerAddress(baseMeta = {}, raw = '', currentUsername = '') {
+  let resolvedUser = String(currentUsername || '').trim();
+  let s = String(raw || '').trim();
+  if (s.toLowerCase().startsWith('ssh://')) s = s.slice(6);
+  const slashIdx = s.indexOf('/');
+  if (slashIdx >= 0) s = s.slice(0, slashIdx);
+  const atIdx = s.lastIndexOf('@');
+  if (atIdx >= 0) {
+    const u = s.slice(0, atIdx).trim();
+    if (!resolvedUser && u) resolvedUser = u;
+    s = s.slice(atIdx + 1);
+  }
+  const { host, port } = splitHostPort(s);
+  return {
+    meta: { ...baseMeta, host, port: host ? (port || '22') : '' },
+    username: resolvedUser
+  };
+}
+
+export function formatDatabaseAddress(meta = {}) {
+  const h = String(meta?.host || '').trim();
+  if (!h) return '';
+  const p = String(meta?.port || '').trim();
+  const db = String(meta?.databaseName || '').trim();
+  const hostPart = p ? (h.includes(':') && !h.startsWith('[') ? `[${h}]:${p}` : `${h}:${p}`) : h;
+  return db ? `${hostPart}/${db}` : hostPart;
+}
+
+export function parseDatabaseAddress(
+  baseMeta = {},
+  raw = '',
+  selectedEngine = '',
+  currentUsername = '',
+  currentPassword = ''
+) {
+  const meta = { ...baseMeta };
+  let engine = String(selectedEngine || '').trim() || String(meta.dbEngine || '').trim();
+  let resolvedUser = String(currentUsername || '').trim();
+  let resolvedPass = String(currentPassword || '');
+  let s = String(raw || '').trim();
+
+  const schemeIdx = s.indexOf('://');
+  if (schemeIdx >= 0) {
+    const scheme = s.slice(0, schemeIdx).toLowerCase();
+    if (scheme.startsWith('postgres')) engine = 'PostgreSQL';
+    else if (scheme.startsWith('mysql') || scheme.startsWith('maria')) engine = 'MySQL';
+    else if (scheme.startsWith('redis')) {
+      engine = 'Redis';
+      if (scheme === 'rediss' && !meta.sslMode) meta.sslMode = 'require';
+    } else if (scheme.startsWith('mongo')) engine = 'MongoDB';
+    s = s.slice(schemeIdx + 3);
+  }
+
+  const qIdx = s.indexOf('?');
+  if (qIdx >= 0) {
+    const query = s.slice(qIdx + 1);
+    s = s.slice(0, qIdx);
+    for (const pair of query.split('&')) {
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const k = pair.slice(0, eq).toLowerCase();
+      const v = safePercentDecode(pair.slice(eq + 1));
+      if (k === 'sslmode' && v) meta.sslMode = v;
+      else if ((k === 'ssl' || k === 'tls') && (v.toLowerCase() === 'true' || v === '1') && !meta.sslMode) {
+        meta.sslMode = 'require';
+      }
+    }
+  }
+
+  let dbName = '';
+  const slashIdx = s.indexOf('/');
+  if (slashIdx >= 0) {
+    dbName = s.slice(slashIdx + 1).trim().replace(/^\/+|\/+$/g, '');
+    s = s.slice(0, slashIdx);
+  }
+
+  const atIdx = s.lastIndexOf('@');
+  if (atIdx >= 0) {
+    const userInfo = s.slice(0, atIdx);
+    s = s.slice(atIdx + 1);
+    const colonIdx = userInfo.indexOf(':');
+    if (colonIdx >= 0) {
+      const u = safePercentDecode(userInfo.slice(0, colonIdx));
+      const pw = safePercentDecode(userInfo.slice(colonIdx + 1));
+      if (!resolvedUser && u) resolvedUser = u;
+      if (!resolvedPass && pw) resolvedPass = pw;
+    } else {
+      const u = safePercentDecode(userInfo);
+      if (!resolvedUser && u) resolvedUser = u;
+    }
+  }
+
+  const { host, port } = splitHostPort(s);
+  if (!engine) {
+    if (port === '3306') engine = 'MySQL';
+    else if (port === '6379') engine = 'Redis';
+    else if (port === '27017') engine = 'MongoDB';
+    else if (port === '5432') engine = 'PostgreSQL';
+  }
+  meta.dbEngine = engine;
+  meta.host = host;
+  meta.port = !host ? '' : (port || (engine ? defaultDbPort(engine) : ''));
+  meta.databaseName = dbName;
+  return { meta, username: resolvedUser, password: resolvedPass };
+}

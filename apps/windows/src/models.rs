@@ -567,12 +567,13 @@ impl LoginItem {
         match self.item_kind {
             VaultItemKind::Login => self.username.clone(),
             VaultItemKind::ApiCredential => {
-                let parts: Vec<&str> = [m.provider.trim(), self.username.trim()]
+                let parts: Vec<&str> = [m.provider.trim(), self.username.trim(), m.endpoint.trim()]
                     .into_iter()
                     .filter(|s| !s.is_empty())
+                    .take(2)
                     .collect();
                 if parts.is_empty() {
-                    "API / AK-SK 密钥".to_string()
+                    "API / AK-SK".to_string()
                 } else {
                     parts.join(" · ")
                 }
@@ -583,36 +584,38 @@ impl LoginItem {
                 } else {
                     m.host.trim()
                 };
-                let port = if m.port.trim().is_empty() {
-                    "22"
+                let port = m.port.trim();
+                let addr = if port.is_empty() || port == "22" {
+                    host.to_string()
                 } else {
-                    m.port.trim()
+                    format!("{host}:{port}")
                 };
                 if self.username.trim().is_empty() {
-                    format!("{host}:{port}")
+                    addr
                 } else {
-                    format!("{}@{host}:{port}", self.username.trim())
+                    format!("{}@{addr}", self.username.trim())
                 }
             }
             VaultItemKind::Database => {
-                let eng = if m.db_engine.trim().is_empty() {
-                    "Database"
+                let eng = m.db_engine.trim();
+                let target = if m.database_name.trim().is_empty() {
+                    m.host.trim().to_string()
                 } else {
-                    m.db_engine.trim()
+                    format!("{}/{}", m.host.trim(), m.database_name.trim())
                 };
-                if m.database_name.trim().is_empty() {
-                    format!("{eng} · {}", m.host.trim())
+                if eng.is_empty() {
+                    target
                 } else {
-                    format!("{eng} · {}/{}", m.host.trim(), m.database_name.trim())
+                    format!("{eng} · {target}")
                 }
             }
             VaultItemKind::SecureNote => {
-                let fmt = if m.note_format.trim().is_empty() {
-                    "加密文本".to_string()
+                let fmt = m.note_format.trim();
+                if !fmt.is_empty() && !fmt.eq_ignore_ascii_case("text") {
+                    format!("安全笔记 · {}", fmt.to_ascii_uppercase())
                 } else {
-                    m.note_format.trim().to_ascii_uppercase()
-                };
-                format!("安全笔记 · {fmt}")
+                    "安全笔记".to_string()
+                }
             }
         }
     }

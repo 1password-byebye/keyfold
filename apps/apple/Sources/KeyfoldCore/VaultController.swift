@@ -468,19 +468,18 @@ public final class VaultController: ObservableObject {
                 throw VaultActionError.duplicateUsername
             }
         case .apiCredential:
-            guard !cleanTitle.isEmpty, !password.isEmpty else {
+            guard !cleanTitle.isEmpty, (!cleanUser.isEmpty || !password.isEmpty) else {
                 throw VaultActionError.emptyRequiredFields
             }
         case .server:
             guard !cleanTitle.isEmpty,
                   !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  (!password.isEmpty || !devMeta.sshPrivateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else {
+                  (!cleanUser.isEmpty || !password.isEmpty || !devMeta.sshPrivateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else {
                 throw VaultActionError.emptyRequiredFields
             }
         case .database:
             guard !cleanTitle.isEmpty,
-                  !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !password.isEmpty else {
+                  !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw VaultActionError.emptyRequiredFields
             }
         case .secureNote:

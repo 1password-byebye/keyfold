@@ -272,11 +272,20 @@
   "chrome_tabVault": {
     "message": "すべて"
   },
+  "dev_apiKeyOptionalHint": {
+    "message": "例：AKIA...（単一トークンは空欄可）"
+  },
   "dev_apiSection": {
     "message": "API / AK-SK 詳細設定"
   },
   "dev_copySshPem": {
     "message": "SSH 秘密鍵 PEM をコピー"
+  },
+  "dev_dbAddress": {
+    "message": "接続先 (host[:port][/DB] または DSN)"
+  },
+  "dev_dbAddressHint": {
+    "message": "pg-prod.internal:5432/orders または接続 URI を貼付"
   },
   "dev_dbEngine": {
     "message": "DB エンジン"
@@ -289,6 +298,12 @@
   },
   "dev_endpoint": {
     "message": "Region / Endpoint"
+  },
+  "dev_endpointHint": {
+    "message": "例：ap-northeast-1 / https://api.openai.com"
+  },
+  "dev_endpointOptional": {
+    "message": "Region / Endpoint（任意）"
   },
   "dev_envPrefix": {
     "message": "環境変数プレフィックス"
@@ -332,6 +347,12 @@
   "dev_scope": {
     "message": "権限スコープ (Scope)"
   },
+  "dev_serverAddress": {
+    "message": "ホスト (host[:port])"
+  },
+  "dev_serverAddressHint": {
+    "message": "10.24.0.15 または 10.24.0.15:2222（既定 22）"
+  },
   "dev_serverSection": {
     "message": "サーバー / SSH 設定"
   },
@@ -340,6 +361,9 @@
   },
   "dev_sshPrivateKey": {
     "message": "SSH 秘密鍵 PEM（既定で非表示・AES-256-GCM 暗号化）"
+  },
+  "dev_sshPrivateKeyShort": {
+    "message": "SSH 秘密鍵 PEM（任意）"
   },
   "dev_sshPublicKey": {
     "message": "SSH 公開鍵（任意）"

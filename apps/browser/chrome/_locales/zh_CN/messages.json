@@ -272,11 +272,20 @@
   "chrome_tabVault": {
     "message": "全部凭据"
   },
+  "dev_apiKeyOptionalHint": {
+    "message": "如：LTAI5t... / AKIA...（单 Token 可留空）"
+  },
   "dev_apiSection": {
     "message": "API / AK-SK 结构化配置"
   },
   "dev_copySshPem": {
     "message": "复制 SSH 私钥 PEM"
+  },
+  "dev_dbAddress": {
+    "message": "连接地址 (host[:port][/库名] 或 DSN)"
+  },
+  "dev_dbAddressHint": {
+    "message": "pg-prod.internal:5432/orders 或粘贴完整连接串"
   },
   "dev_dbEngine": {
     "message": "数据库引擎"
@@ -289,6 +298,12 @@
   },
   "dev_endpoint": {
     "message": "Region / Endpoint"
+  },
+  "dev_endpointHint": {
+    "message": "如：cn-hangzhou / https://api.openai.com"
+  },
+  "dev_endpointOptional": {
+    "message": "Region / Endpoint（可选）"
   },
   "dev_envPrefix": {
     "message": "环境变量前缀"
@@ -332,6 +347,12 @@
   "dev_scope": {
     "message": "权限范围 (Scope)"
   },
+  "dev_serverAddress": {
+    "message": "主机地址 (host[:port])"
+  },
+  "dev_serverAddressHint": {
+    "message": "10.24.0.15 或 10.24.0.15:2222（默认 22）"
+  },
   "dev_serverSection": {
     "message": "服务器 / SSH 配置"
   },
@@ -340,6 +361,9 @@
   },
   "dev_sshPrivateKey": {
     "message": "SSH 私钥 PEM（默认隐藏，AES-256-GCM 加密）"
+  },
+  "dev_sshPrivateKeyShort": {
+    "message": "SSH 私钥 PEM（可选）"
   },
   "dev_sshPublicKey": {
     "message": "SSH 公钥（可选）"

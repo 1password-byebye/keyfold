@@ -22,6 +22,8 @@ public struct AddLoginItemView: View {
     @State private var password: String
     @State private var notes: String
     @State private var devMeta: DevCredentialMeta
+    @State private var serverAddress: String
+    @State private var databaseAddress: String
     @State private var sections: [FieldSection]
 
     @State private var revealPassword: Bool = false
@@ -62,6 +64,8 @@ public struct AddLoginItemView: View {
             _password = State(initialValue: "")
             _notes = State(initialValue: "")
             _devMeta = State(initialValue: DevCredentialMeta())
+            _serverAddress = State(initialValue: "")
+            _databaseAddress = State(initialValue: "")
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .addToPlatform(t, d):
             _itemKind = State(initialValue: .login)
@@ -71,6 +75,8 @@ public struct AddLoginItemView: View {
             _password = State(initialValue: "")
             _notes = State(initialValue: "")
             _devMeta = State(initialValue: DevCredentialMeta())
+            _serverAddress = State(initialValue: "")
+            _databaseAddress = State(initialValue: "")
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .editAccount(item):
             _itemKind = State(initialValue: item.itemKind)
@@ -80,6 +86,8 @@ public struct AddLoginItemView: View {
             _password = State(initialValue: item.password)
             _notes = State(initialValue: item.notes)
             _devMeta = State(initialValue: item.devMeta)
+            _serverAddress = State(initialValue: item.itemKind == .server ? item.devMeta.formattedServerAddress : "")
+            _databaseAddress = State(initialValue: item.itemKind == .database ? item.devMeta.formattedDatabaseAddress : "")
             _sections = State(initialValue: item.sections.isEmpty ? [FieldSection(name: "", fields: [])] : item.sections)
         }
     }
@@ -157,12 +165,9 @@ public struct AddLoginItemView: View {
                                         let active = itemKind == kind
                                         Button {
                                             itemKind = kind
-                                            if kind == .server && devMeta.port.isEmpty { devMeta.port = "22" }
-                                            if kind == .database && devMeta.dbEngine.isEmpty {
-                                                devMeta.dbEngine = "PostgreSQL"
-                                                devMeta.port = "5432"
+                                            if kind == .secureNote && devMeta.noteFormat.isEmpty {
+                                                devMeta.noteFormat = "text"
                                             }
-                                            if kind == .secureNote && devMeta.noteFormat.isEmpty { devMeta.noteFormat = "env" }
                                         } label: {
                                             HStack(spacing: 5) {
                                                 Image(systemName: kind.sfSymbol).font(.system(size: 12, weight: .semibold))
@@ -255,27 +260,50 @@ public struct AddLoginItemView: View {
                                 .padding(.top, 9)
                         }
 
-                        // Developer Structured Fields Card (AK/SK, Server/SSH, Database, Secure Note)
-                        if itemKind != .login {
-                            devMetaEditorCard
-                                .padding(.top, 14)
-                        }
-
-                        // Core Credentials Section (`登录凭据` / `密钥凭据`)
-                        if itemKind != .secureNote {
-                            Text(itemKind == .login ? "登录凭据" : "核心密钥与认证")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                                .padding(.top, 20)
-                                .padding(.bottom, 10)
-
+                        // Consolidated Credentials & Connection Card (minimal per VaultItemKind)
+                        if itemKind == .secureNote {
                             GroupedCard {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(kfTr("dev.noteBody"))
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Indigo21.sub)
+                                    TextEditor(text: $notes)
+                                        .font(.system(size: 14.5, design: .monospaced))
+                                        .foregroundStyle(Indigo21.ink)
+                                        .frame(minHeight: 150)
+                                        .scrollContentBackground(.hidden)
+                                }
+                                .padding(.horizontal, 17).padding(.vertical, 13)
+                            }
+                            .padding(.top, 14)
+                        } else {
+                            GroupedCard {
+                                if itemKind == .server {
+                                    devFieldRow(
+                                        kfTr("dev.serverAddress"),
+                                        placeholder: kfTr("dev.serverAddressHint"),
+                                        text: $serverAddress,
+                                        monospaced: true
+                                    )
+                                    InsetDivider()
+                                }
+
+                                if itemKind == .database {
+                                    devFieldRow(
+                                        kfTr("dev.dbAddress"),
+                                        placeholder: kfTr("dev.dbAddressHint"),
+                                        text: $databaseAddress,
+                                        monospaced: true
+                                    )
+                                    InsetDivider()
+                                }
+
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(itemKind.usernameLabel).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
                                     TextField(
-                                        itemKind == .apiCredential ? "如：LTAI5t... / AKIA...（单 Token 可留空）" :
-                                        itemKind == .server ? "如：root / ubuntu" :
-                                        itemKind == .database ? "如：postgres / root" : "邮箱或用户名",
+                                        itemKind == .apiCredential ? kfTr("dev.apiKeyOptionalHint") :
+                                        itemKind == .server ? "root / ubuntu" :
+                                        itemKind == .database ? "postgres / root" : "邮箱或用户名",
                                         text: $username
                                     )
                                         .font(.system(size: 16, design: itemKind == .apiCredential ? .monospaced : .default))
@@ -335,6 +363,7 @@ public struct AddLoginItemView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                            .padding(.top, 14)
                         }
 
                         // Custom Field Sections (`添加更多` / `添加到此组`)
@@ -425,24 +454,26 @@ public struct AddLoginItemView: View {
                         }
                         .padding(.top, 16)
 
-                        // Quick One-Time Password (TOTP) Import Bar (Camera / Clipboard Text+Image / Screen Window QR)
-                        if itemKind != .secureNote {
+                        // Quick One-Time Password (TOTP) Import Bar (focused on Web Login; other kinds still support OTP via "+ 添加更多")
+                        if itemKind == .login {
                             quickOTPImportCard
                                 .padding(.top, 14)
                         }
 
-                        // Notes Card (`备注`)
-                        GroupedCard {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("备注").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                TextField("可选", text: $notes, axis: .vertical)
-                                    .lineLimit(2...5)
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(Indigo21.ink)
+                        // Notes Card (`备注`, hidden for Secure Note since main editor already holds `notes`)
+                        if itemKind != .secureNote {
+                            GroupedCard {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(kfTr("dev.notes")).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    TextField(kfTr("app.optional"), text: $notes, axis: .vertical)
+                                        .lineLimit(2...5)
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(Indigo21.ink)
+                                }
+                                .padding(.horizontal, 17).padding(.vertical, 13)
                             }
-                            .padding(.horizontal, 17).padding(.vertical, 13)
+                            .padding(.top, 16)
                         }
-                        .padding(.top, 16)
 
                         Text("所有凭据与自定义字段将使用 Rust HKDF-SHA-256 与 AES-256-GCM 认证加密落盘。")
                             .font(.system(size: 13))
@@ -692,55 +723,6 @@ public struct AddLoginItemView: View {
         sections[targetSec].fields.insert(saved, at: destPos)
     }
 
-    @ViewBuilder
-    private var devMetaEditorCard: some View {
-        GroupedCard {
-            switch itemKind {
-            case .apiCredential:
-                devFieldRow("云厂商 / 服务名", placeholder: "如：阿里云、AWS、腾讯云、OpenAI", text: $devMeta.provider)
-                InsetDivider()
-                devFieldRow("Region / Endpoint", placeholder: "如：cn-hangzhou / us-east-1", text: $devMeta.endpoint, monospaced: true)
-                InsetDivider()
-                devFieldRow("环境变量前缀（一键生成 export）", placeholder: "如：AWS / ALIBABA_CLOUD / OPENAI", text: $devMeta.envPrefix, monospaced: true)
-                InsetDivider()
-                devFieldRow("权限范围 / 过期时间（可选）", placeholder: "如：OSS ReadOnly · 2027-06-30", text: $devMeta.scope)
-
-            case .server:
-                devFieldRow("主机地址 / IP（必填）", placeholder: "如：10.0.1.25 / prod-api.internal", text: $devMeta.host, monospaced: true)
-                InsetDivider()
-                devFieldRow("SSH 端口", placeholder: "22", text: $devMeta.port, monospaced: true)
-                InsetDivider()
-                devFieldRow("跳板机 Bastion（可选）", placeholder: "如：ops@bastion.corp.internal", text: $devMeta.jumpHost, monospaced: true)
-                InsetDivider()
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("SSH 私钥 PEM（多行，加密落盘，可选）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                    TextEditor(text: $devMeta.sshPrivateKey)
-                        .font(.system(size: 13, design: .monospaced))
-                        .frame(minHeight: 86)
-                        .scrollContentBackground(.hidden)
-                }
-                .padding(.horizontal, 17).padding(.vertical, 12)
-
-            case .database:
-                devFieldRow("数据库引擎", placeholder: "PostgreSQL / MySQL / Redis / MongoDB", text: $devMeta.dbEngine)
-                InsetDivider()
-                devFieldRow("主机地址（必填）", placeholder: "如：db-prod.internal", text: $devMeta.host, monospaced: true)
-                InsetDivider()
-                devFieldRow("端口", placeholder: "5432 / 3306 / 6379", text: $devMeta.port, monospaced: true)
-                InsetDivider()
-                devFieldRow("数据库名称", placeholder: "如：keyfold_prod", text: $devMeta.databaseName, monospaced: true)
-                InsetDivider()
-                devFieldRow("SSL 模式（可选）", placeholder: "如：require / verify-full", text: $devMeta.sslMode, monospaced: true)
-
-            case .secureNote:
-                devFieldRow("格式类型", placeholder: "env / pem / json / text", text: $devMeta.noteFormat, monospaced: true)
-
-            case .login:
-                EmptyView()
-            }
-        }
-    }
-
     private func devFieldRow(_ label: String, placeholder: String, text: Binding<String>, monospaced: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
@@ -756,16 +738,41 @@ public struct AddLoginItemView: View {
     }
 
     private func commitSave() {
+        var resolvedMeta = devMeta
+        var resolvedUser = username
+        var resolvedPass = password
+        switch itemKind {
+        case .server:
+            let parsed = devMeta.applyingServerAddress(serverAddress, currentUsername: username)
+            resolvedMeta = parsed.meta
+            resolvedUser = parsed.username
+        case .database:
+            let parsed = devMeta.applyingDatabaseAddress(
+                databaseAddress,
+                selectedEngine: devMeta.dbEngine,
+                currentUsername: username,
+                currentPassword: password
+            )
+            resolvedMeta = parsed.meta
+            resolvedUser = parsed.username
+            resolvedPass = parsed.password
+        case .secureNote:
+            if resolvedMeta.noteFormat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                resolvedMeta.noteFormat = "text"
+            }
+        case .apiCredential, .login:
+            break
+        }
         do {
             _ = try vault.saveLoginItem(
                 existingID: existingID,
                 itemKind: itemKind,
                 title: title,
                 domain: domain,
-                username: username,
-                password: password,
+                username: resolvedUser,
+                password: resolvedPass,
                 notes: notes,
-                devMeta: devMeta,
+                devMeta: resolvedMeta,
                 sections: sections
             )
             dismiss()

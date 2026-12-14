@@ -272,11 +272,20 @@
   "chrome_tabVault": {
     "message": "全部憑證"
   },
+  "dev_apiKeyOptionalHint": {
+    "message": "如：LTAI5t... / AKIA...（單一 Token 可留空）"
+  },
   "dev_apiSection": {
     "message": "API / AK-SK 結構化設定"
   },
   "dev_copySshPem": {
     "message": "複製 SSH 私鑰 PEM"
+  },
+  "dev_dbAddress": {
+    "message": "連線位址 (host[:port][/庫名] 或 DSN)"
+  },
+  "dev_dbAddressHint": {
+    "message": "pg-prod.internal:5432/orders 或貼上完整連線字串"
   },
   "dev_dbEngine": {
     "message": "資料庫引擎"
@@ -289,6 +298,12 @@
   },
   "dev_endpoint": {
     "message": "Region / Endpoint"
+  },
+  "dev_endpointHint": {
+    "message": "如：cn-hangzhou / https://api.openai.com"
+  },
+  "dev_endpointOptional": {
+    "message": "Region / Endpoint（選填）"
   },
   "dev_envPrefix": {
     "message": "環境變數前綴"
@@ -332,6 +347,12 @@
   "dev_scope": {
     "message": "權限範圍 (Scope)"
   },
+  "dev_serverAddress": {
+    "message": "主機位址 (host[:port])"
+  },
+  "dev_serverAddressHint": {
+    "message": "10.24.0.15 或 10.24.0.15:2222（預設 22）"
+  },
   "dev_serverSection": {
     "message": "伺服器 / SSH 設定"
   },
@@ -340,6 +361,9 @@
   },
   "dev_sshPrivateKey": {
     "message": "SSH 私鑰 PEM（預設隱藏，AES-256-GCM 加密）"
+  },
+  "dev_sshPrivateKeyShort": {
+    "message": "SSH 私鑰 PEM（選填）"
   },
   "dev_sshPublicKey": {
     "message": "SSH 公鑰（選填）"

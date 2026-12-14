@@ -951,3 +951,58 @@ import Testing
     #expect(gh.password == "Mac1P_Secret!99")
     #expect(gh.primaryOTPField?.value == "JBSWY3DPEHPK3PXP")
 }
+
+@Test func consolidatedServerAndDatabaseAddressParsingPreservesHiddenFields() {
+    // 1. Server host[:port] + optional user@ extraction + preserving jumpHost/sshPublicKey
+    let existingSrv = DevCredentialMeta(host: "10.0.0.1", port: "2222", sshPublicKey: "ssh-ed25519 AAAA", jumpHost: "bastion.corp")
+    #expect(existingSrv.formattedServerAddress == "10.0.0.1:2222")
+
+    let parsedSrv = existingSrv.applyingServerAddress("ssh://deploy@10.24.0.15:2200", currentUsername: "")
+    #expect(parsedSrv.meta.host == "10.24.0.15")
+    #expect(parsedSrv.meta.port == "2200")
+    #expect(parsedSrv.username == "deploy")
+    #expect(parsedSrv.meta.jumpHost == "bastion.corp")
+    #expect(parsedSrv.meta.sshPublicKey == "ssh-ed25519 AAAA")
+
+    let defaultPortSrv = existingSrv.applyingServerAddress("prod-02.internal", currentUsername: "ops")
+    #expect(defaultPortSrv.meta.host == "prod-02.internal")
+    #expect(defaultPortSrv.meta.port == "22")
+    #expect(defaultPortSrv.username == "ops")
+    #expect(defaultPortSrv.meta.formattedServerAddress == "prod-02.internal")
+
+    // IPv6 host + port
+    let ipv6Srv = DevCredentialMeta().applyingServerAddress("[2001:db8::1]:2222", currentUsername: "root")
+    #expect(ipv6Srv.meta.host == "2001:db8::1")
+    #expect(ipv6Srv.meta.port == "2222")
+    #expect(ipv6Srv.meta.formattedServerAddress == "[2001:db8::1]:2222")
+
+    // 2. Database host[:port][/db] + full DSN auto-fill + sslMode preservation
+    let existingDb = DevCredentialMeta(host: "pg-old.internal", port: "5432", dbEngine: "PostgreSQL", databaseName: "orders", sslMode: "verify-full")
+    #expect(existingDb.formattedDatabaseAddress == "pg-old.internal:5432/orders")
+
+    let simpleDb = existingDb.applyingDatabaseAddress("db.prod:5433/billing", selectedEngine: "PostgreSQL", currentUsername: "rw", currentPassword: "secret")
+    #expect(simpleDb.meta.host == "db.prod")
+    #expect(simpleDb.meta.port == "5433")
+    #expect(simpleDb.meta.databaseName == "billing")
+    #expect(simpleDb.meta.sslMode == "verify-full")
+
+    let dsnDb = DevCredentialMeta().applyingDatabaseAddress(
+        "postgresql://admin:P%40ss@pg-prod.internal:5432/orders_prod?sslmode=require",
+        selectedEngine: "MySQL",
+        currentUsername: "",
+        currentPassword: ""
+    )
+    #expect(dsnDb.meta.dbEngine == "PostgreSQL")
+    #expect(dsnDb.meta.host == "pg-prod.internal")
+    #expect(dsnDb.meta.port == "5432")
+    #expect(dsnDb.meta.databaseName == "orders_prod")
+    #expect(dsnDb.meta.sslMode == "require")
+    #expect(dsnDb.username == "admin")
+    #expect(dsnDb.password == "P@ss")
+
+    let portInferred = DevCredentialMeta().applyingDatabaseAddress("mysql.internal:3306/shop", currentUsername: "root", currentPassword: "pw")
+    #expect(portInferred.meta.dbEngine == "MySQL")
+    #expect(portInferred.meta.host == "mysql.internal")
+    #expect(portInferred.meta.port == "3306")
+    #expect(portInferred.meta.databaseName == "shop")
+}

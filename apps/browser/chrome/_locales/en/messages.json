@@ -272,11 +272,20 @@
   "chrome_tabVault": {
     "message": "All Items"
   },
+  "dev_apiKeyOptionalHint": {
+    "message": "e.g. AKIA... (optional for single API token)"
+  },
   "dev_apiSection": {
     "message": "API / AK-SK Configuration"
   },
   "dev_copySshPem": {
     "message": "Copy SSH Private Key PEM"
+  },
+  "dev_dbAddress": {
+    "message": "Connection Address (host[:port][/db] or DSN)"
+  },
+  "dev_dbAddressHint": {
+    "message": "pg-prod.internal:5432/orders or paste full URI"
   },
   "dev_dbEngine": {
     "message": "Engine"
@@ -289,6 +298,12 @@
   },
   "dev_endpoint": {
     "message": "Region / Endpoint"
+  },
+  "dev_endpointHint": {
+    "message": "e.g. us-east-1 / https://api.openai.com"
+  },
+  "dev_endpointOptional": {
+    "message": "Region / Endpoint (Optional)"
   },
   "dev_envPrefix": {
     "message": "Env Variable Prefix"
@@ -332,6 +347,12 @@
   "dev_scope": {
     "message": "Permission Scope"
   },
+  "dev_serverAddress": {
+    "message": "Host Address (host[:port])"
+  },
+  "dev_serverAddressHint": {
+    "message": "10.24.0.15 or 10.24.0.15:2222 (default 22)"
+  },
   "dev_serverSection": {
     "message": "Server / SSH Configuration"
   },
@@ -340,6 +361,9 @@
   },
   "dev_sshPrivateKey": {
     "message": "SSH Private Key PEM (Hidden by default, AES-256-GCM encrypted)"
+  },
+  "dev_sshPrivateKeyShort": {
+    "message": "SSH Private Key PEM (Optional)"
   },
   "dev_sshPublicKey": {
     "message": "SSH Public Key (Optional)"

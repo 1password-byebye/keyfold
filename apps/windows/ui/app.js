@@ -1153,6 +1153,151 @@ function openCreateIdentityModal() {
   });
 }
 
+function defaultDbPort(engine) {
+  const lower = String(engine || '').trim().toLowerCase();
+  if (lower.includes('mysql') || lower.includes('maria')) return '3306';
+  if (lower.includes('redis')) return '6379';
+  if (lower.includes('mongo')) return '27017';
+  return '5432';
+}
+
+function splitHostPort(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { host: '', port: '' };
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx > 0) {
+      const h = trimmed.slice(1, closeIdx);
+      const after = trimmed.slice(closeIdx + 1);
+      if (after.startsWith(':')) {
+        const p = after.slice(1);
+        if (/^\d{1,5}$/.test(p)) return { host: h, port: p };
+      }
+      return { host: h, port: '' };
+    }
+  }
+  const colons = trimmed.split(':').length - 1;
+  if (colons === 1) {
+    const idx = trimmed.lastIndexOf(':');
+    const h = trimmed.slice(0, idx).trim();
+    const p = trimmed.slice(idx + 1).trim();
+    if (/^\d{1,5}$/.test(p)) return { host: h, port: p };
+  }
+  return { host: trimmed, port: '' };
+}
+
+function formatServerAddress(meta = {}) {
+  const h = String(meta.host || '').trim();
+  if (!h) return '';
+  const p = String(meta.port || '').trim();
+  if (!p || p === '22') return h;
+  return h.includes(':') && !h.startsWith('[') ? `[${h}]:${p}` : `${h}:${p}`;
+}
+
+function applyServerAddress(baseMeta, raw, currentUsername) {
+  let resolvedUser = String(currentUsername || '').trim();
+  let s = String(raw || '').trim();
+  if (s.toLowerCase().startsWith('ssh://')) s = s.slice(6);
+  const slashIdx = s.indexOf('/');
+  if (slashIdx >= 0) s = s.slice(0, slashIdx);
+  const atIdx = s.lastIndexOf('@');
+  if (atIdx >= 0) {
+    const u = s.slice(0, atIdx).trim();
+    if (!resolvedUser && u) resolvedUser = u;
+    s = s.slice(atIdx + 1);
+  }
+  const { host, port } = splitHostPort(s);
+  return {
+    meta: { ...baseMeta, host, port: host ? (port || '22') : '' },
+    username: resolvedUser
+  };
+}
+
+function formatDatabaseAddress(meta = {}) {
+  const h = String(meta.host || '').trim();
+  if (!h) return '';
+  const p = String(meta.port || '').trim();
+  const db = String(meta.databaseName || '').trim();
+  const hostPart = p ? (h.includes(':') && !h.startsWith('[') ? `[${h}]:${p}` : `${h}:${p}`) : h;
+  return db ? `${hostPart}/${db}` : hostPart;
+}
+
+function safePercentDecode(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
+function applyDatabaseAddress(baseMeta, raw, selectedEngine, currentUsername, currentPassword) {
+  const meta = { ...baseMeta };
+  let engine = String(selectedEngine || '').trim() || String(meta.dbEngine || '').trim();
+  let resolvedUser = String(currentUsername || '').trim();
+  let resolvedPass = String(currentPassword || '');
+  let s = String(raw || '').trim();
+
+  const schemeIdx = s.indexOf('://');
+  if (schemeIdx >= 0) {
+    const scheme = s.slice(0, schemeIdx).toLowerCase();
+    if (scheme.startsWith('postgres')) engine = 'PostgreSQL';
+    else if (scheme.startsWith('mysql') || scheme.startsWith('maria')) engine = 'MySQL';
+    else if (scheme.startsWith('redis')) {
+      engine = 'Redis';
+      if (scheme === 'rediss' && !meta.sslMode) meta.sslMode = 'require';
+    } else if (scheme.startsWith('mongo')) engine = 'MongoDB';
+    s = s.slice(schemeIdx + 3);
+  }
+
+  const qIdx = s.indexOf('?');
+  if (qIdx >= 0) {
+    const query = s.slice(qIdx + 1);
+    s = s.slice(0, qIdx);
+    for (const pair of query.split('&')) {
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const k = pair.slice(0, eq).toLowerCase();
+      const v = safePercentDecode(pair.slice(eq + 1));
+      if (k === 'sslmode' && v) meta.sslMode = v;
+      else if ((k === 'ssl' || k === 'tls') && (v.toLowerCase() === 'true' || v === '1') && !meta.sslMode) {
+        meta.sslMode = 'require';
+      }
+    }
+  }
+
+  let dbName = '';
+  const slashIdx = s.indexOf('/');
+  if (slashIdx >= 0) {
+    dbName = s.slice(slashIdx + 1).trim().replace(/^\/+|\/+$/g, '');
+    s = s.slice(0, slashIdx);
+  }
+
+  const atIdx = s.lastIndexOf('@');
+  if (atIdx >= 0) {
+    const userInfo = s.slice(0, atIdx);
+    s = s.slice(atIdx + 1);
+    const colonIdx = userInfo.indexOf(':');
+    if (colonIdx >= 0) {
+      const u = safePercentDecode(userInfo.slice(0, colonIdx));
+      const pw = safePercentDecode(userInfo.slice(colonIdx + 1));
+      if (!resolvedUser && u) resolvedUser = u;
+      if (!resolvedPass && pw) resolvedPass = pw;
+    } else {
+      const u = safePercentDecode(userInfo);
+      if (!resolvedUser && u) resolvedUser = u;
+    }
+  }
+
+  const { host, port } = splitHostPort(s);
+  if (!engine) {
+    if (port === '3306') engine = 'MySQL';
+    else if (port === '6379') engine = 'Redis';
+    else if (port === '27017') engine = 'MongoDB';
+    else if (port === '5432') engine = 'PostgreSQL';
+  }
+  meta.dbEngine = engine;
+  meta.host = host;
+  meta.port = !host ? '' : (port || (engine ? defaultDbPort(engine) : ''));
+  meta.databaseName = dbName;
+  return { meta, username: resolvedUser, password: resolvedPass };
+}
+
 function openItemEditorModal(existing, prefill = {}) {
   const isEdit = Boolean(existing);
   let kind = existing?.itemKind || prefill.itemKind || (nav.startsWith('kind:') ? nav.slice(5) : 'login');
@@ -1161,6 +1306,9 @@ function openItemEditorModal(existing, prefill = {}) {
 
   const renderForm = () => {
     const km = kindMeta(kind);
+    const srvAddrInit = kind === 'server' ? formatServerAddress(m) : '';
+    const dbAddrInit = kind === 'database' ? formatDatabaseAddress(m) : '';
+    const hasCustomFields = customSections.some((sec) => sec.fields && sec.fields.length > 0);
     showModal(isEdit ? `${t('app.edit')} · ${km.short}` : `${t('app.add')} · ${km.short}`, `
       ${!isEdit && !prefill.lockDomain ? `
         <div class="chip-bar" id="edKindBar">
@@ -1170,101 +1318,60 @@ function openItemEditorModal(existing, prefill = {}) {
       <label class="field-label">名称</label>
       <input id="edTitle" class="input" placeholder="${esc(km.titleHint)}" value="${esc(existing?.title || prefill.title || '')}" ${prefill.lockDomain ? 'disabled' : ''} />
 
-      ${kind === 'login' || kind === 'apiCredential' || kind === 'secureNote' ? `
-        <label class="field-label">${kind === 'login' ? '精确匹配域名（必填）' : '关联域名（可选，不参与网页自动填充）'}</label>
+      ${kind === 'login' ? `
+        <label class="field-label">${esc(t('kind.domainExactNotice'))}</label>
         <input id="edDomain" class="input mono" placeholder="如 github.com" value="${esc(existing?.domain || prefill.domain || '')}" ${prefill.lockDomain ? 'disabled' : ''} />` : ''}
 
-      <label class="field-label">${esc(km.userLabel)}</label>
-      <input id="edUser" class="input ${kind !== 'login' ? 'mono' : ''}" value="${esc(existing?.username || '')}" />
+      ${kind === 'server' ? `
+        <label class="field-label">${esc(t('dev.serverAddress'))}</label>
+        <input id="edSrvAddr" class="input mono" placeholder="${esc(t('dev.serverAddressHint'))}" value="${esc(srvAddrInit)}" />` : ''}
+
+      ${kind === 'database' ? `
+        <label class="field-label">${esc(t('dev.dbAddress'))}</label>
+        <input id="edDbAddr" class="input mono" placeholder="${esc(t('dev.dbAddressHint'))}" value="${esc(dbAddrInit)}" />` : ''}
 
       ${kind !== 'secureNote' ? `
+        <label class="field-label">${esc(km.userLabel)}</label>
+        <input id="edUser" class="input ${kind !== 'login' ? 'mono' : ''}" placeholder="${kind === 'apiCredential' ? esc(t('dev.apiKeyOptionalHint')) : ''}" value="${esc(existing?.username || '')}" />
+
         <label class="field-label">${esc(km.pwLabel)}</label>
         <div class="row-gap">
           <input id="edPw" class="input mono" value="${esc(existing?.password || '')}" />
-          <button id="btnEdGen" type="button" class="btn secondary" style="flex:none">随机生成</button>
-          <button id="btnEdPhrase" type="button" class="btn secondary" style="flex:none">词组</button>
+          <button id="btnEdGen" type="button" class="btn secondary" style="flex:none">${esc(t('app.generate'))}</button>
+          <button id="btnEdPhrase" type="button" class="btn secondary" style="flex:none">${esc(t('gen.passphrase'))}</button>
         </div>` : ''}
 
-      ${kind === 'apiCredential' ? `
+      ${kind === 'login' ? `
         <div class="card" style="margin-top:12px;background:var(--wash)">
-          <strong style="font-size:12.5px;color:var(--brand)">API / AK-SK 结构化配置</strong>
-          <div class="grid-2" style="gap:8px">
-            <div><label class="field-label">云厂商 / 服务商</label><input id="edProvider" class="input" value="${esc(m.provider || '')}" placeholder="Aliyun / AWS" /></div>
-            <div><label class="field-label">Region / Endpoint</label><input id="edEndpoint" class="input mono" value="${esc(m.endpoint || '')}" placeholder="cn-hangzhou" /></div>
-            <div><label class="field-label">环境变量前缀</label><input id="edEnvPrefix" class="input mono" value="${esc(m.envPrefix || '')}" placeholder="OSS / AWS" /></div>
-            <div><label class="field-label">轮换 / 有效期</label><input id="edExpiresAt" class="input mono" value="${esc(m.expiresAt || '')}" placeholder="2027-01-01" /></div>
-          </div>
-          <label class="field-label">权限范围 (Scope)</label>
-          <input id="edScope" class="input" value="${esc(m.scope || '')}" placeholder="oss:PutObject,oss:GetObject" />
-        </div>` : ''}
-
-      ${kind === 'server' ? `
-        <div class="card" style="margin-top:12px;background:var(--wash)">
-          <strong style="font-size:12.5px;color:var(--brand)">服务器 / SSH 配置</strong>
-          <div class="row-gap">
-            <div style="flex:2"><label class="field-label">主机 / IP</label><input id="edHost" class="input mono" value="${esc(m.host || '')}" placeholder="10.24.0.15" /></div>
-            <div style="flex:1"><label class="field-label">端口</label><input id="edPort" class="input mono" value="${esc(m.port || '22')}" placeholder="22" /></div>
-          </div>
-          <label class="field-label">跳板机 JumpHost（可选）</label>
-          <input id="edJump" class="input mono" value="${esc(m.jumpHost || '')}" placeholder="bastion.internal" />
-          <label class="field-label">SSH 私钥 PEM（默认隐藏，AES-256-GCM 加密）</label>
-          <textarea id="edSshPriv" class="input mono" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----">${esc(m.sshPrivateKey || '')}</textarea>
-          <label class="field-label">SSH 公钥（可选）</label>
-          <input id="edSshPub" class="input mono" value="${esc(m.sshPublicKey || '')}" />
-        </div>` : ''}
-
-      ${kind === 'database' ? `
-        <div class="card" style="margin-top:12px;background:var(--wash)">
-          <strong style="font-size:12.5px;color:var(--brand)">数据库连接配置</strong>
-          <div class="grid-2" style="gap:8px">
-            <div><label class="field-label">数据库引擎</label>
-              <select id="edDbEng" class="input">
-                ${['PostgreSQL', 'MySQL', 'Redis', 'MongoDB'].map((e) => `<option value="${e}" ${(m.dbEngine || 'PostgreSQL') === e ? 'selected' : ''}>${e}</option>`).join('')}
-              </select>
+          <div class="row-between" style="gap:8px;flex-wrap:wrap">
+            <strong style="font-size:12.5px;color:var(--brand)">⏱️ ${esc(t('otp.sectionTitle'))}</strong>
+            <div class="row-gap">
+              <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">📋 ${esc(t('otp.readClipboard'))}</button>
+              <button id="btnOtpFromFile" type="button" class="btn secondary sm">🖼️ ${esc(t('otp.importImageFile'))}</button>
+              <input id="otpFileInput" type="file" accept="image/*" class="hidden" />
             </div>
-            <div><label class="field-label">SSL 模式</label><input id="edSsl" class="input mono" value="${esc(m.sslMode || '')}" placeholder="require" /></div>
-            <div><label class="field-label">主机地址</label><input id="edHost" class="input mono" value="${esc(m.host || '')}" placeholder="pg-prod.internal" /></div>
-            <div><label class="field-label">端口</label><input id="edPort" class="input mono" value="${esc(m.port || '5432')}" placeholder="5432" /></div>
           </div>
-          <label class="field-label">数据库名</label>
-          <input id="edDbName" class="input mono" value="${esc(m.databaseName || '')}" placeholder="orders_prod" />
+          <div id="otpImportHint" style="font-size:12px;color:var(--sub);margin-top:6px">
+            ${esc(t('otp.hintWin'))}
+          </div>
         </div>` : ''}
 
-      ${kind === 'secureNote' ? `
-        <label class="field-label">加密正文格式</label>
-        <select id="edNoteFmt" class="input">
-          ${['env', 'pem', 'json', 'yaml', 'text'].map((f) => `<option value="${f}" ${(m.noteFormat || 'env') === f ? 'selected' : ''}>${f.toUpperCase()}</option>`).join('')}
-        </select>` : ''}
-
-      <div class="card" style="margin-top:12px;background:var(--wash)">
-        <div class="row-between" style="gap:8px;flex-wrap:wrap">
-          <strong style="font-size:12.5px;color:var(--brand)">⏱️ ${esc(t('otp.sectionTitle'))}</strong>
-          <div class="row-gap">
-            <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">📋 ${esc(t('otp.readClipboard'))}</button>
-            <button id="btnOtpFromFile" type="button" class="btn secondary sm">🖼️ ${esc(t('otp.importImageFile'))}</button>
-            <input id="otpFileInput" type="file" accept="image/*" class="hidden" />
+      ${kind !== 'secureNote' || hasCustomFields ? `
+        <div class="card" style="margin-top:12px;background:var(--wash)">
+          <div class="row-between">
+            <strong style="font-size:12.5px;color:var(--brand)">${esc(t('field.customSectionHeader'))}</strong>
+            <div class="row-gap">
+              <select id="edNewFieldType" class="input" style="width:150px;padding:4px 8px;font-size:12px">
+                ${getFieldTypes().map((ft) => `<option value="${ft.id}">${esc(ft.title)}</option>`).join('')}
+              </select>
+              <button id="btnAddCustomField" type="button" class="btn secondary sm">${esc(t('field.addField'))}</button>
+            </div>
           </div>
-        </div>
-        <div id="otpImportHint" style="font-size:12px;color:var(--sub);margin-top:6px">
-          ${esc(t('otp.hintWin'))}
-        </div>
-      </div>
-
-      <div class="card" style="margin-top:12px;background:var(--wash)">
-        <div class="row-between">
-          <strong style="font-size:12.5px;color:var(--brand)">${esc(t('field.customSectionHeader'))}</strong>
-          <div class="row-gap">
-            <select id="edNewFieldType" class="input" style="width:150px;padding:4px 8px;font-size:12px">
-              ${getFieldTypes().map((ft) => `<option value="${ft.id}">${esc(ft.title)}</option>`).join('')}
-            </select>
-            <button id="btnAddCustomField" type="button" class="btn secondary sm">${esc(t('field.addField'))}</button>
-          </div>
-        </div>
-        <div id="customFieldsWrap" style="margin-top:8px;display:flex;flex-direction:column;gap:8px"></div>
-      </div>
+          <div id="customFieldsWrap" style="margin-top:8px;display:flex;flex-direction:column;gap:8px"></div>
+        </div>` : ''}
 
       <label class="field-label">${kind === 'secureNote' ? esc(t('dev.noteBody')) : esc(t('dev.notes'))}</label>
-      <textarea id="edNotes" class="input ${kind === 'secureNote' ? 'mono' : ''}" rows="${kind === 'secureNote' ? 5 : 2}">${esc(existing?.notes || '')}</textarea>
+      <textarea id="edNotes" class="input ${kind === 'secureNote' ? 'mono' : ''}" rows="${kind === 'secureNote' ? 6 : 2}">${esc(existing?.notes || '')}</textarea>
       <p id="edErr" class="err-text"></p>
       <button id="btnEdSave" class="btn primary lg" style="margin-top:6px">${esc(t('win.saveEncrypted'))}</button>
     `);
@@ -1299,6 +1406,7 @@ function openItemEditorModal(existing, prefill = {}) {
 
     const renderCustomFields = () => {
       const wrap = $('customFieldsWrap');
+      if (!wrap) return;
       const fields = customSections[0].fields;
       if (!fields.length) {
         wrap.innerHTML = '<span style="font-size:12px;color:var(--sub)">暂无扩展字段，可在上方一键读取剪贴板 TOTP，或在右上角添加其他字段。</span>';
@@ -1373,10 +1481,6 @@ function openItemEditorModal(existing, prefill = {}) {
       const r = await api('/api/generator', { mode: 'passphrase', wordCount: 4 });
       $('edPw').value = r.password;
     });
-    $('edDbEng')?.addEventListener('change', (e) => {
-      const def = { PostgreSQL: '5432', MySQL: '3306', Redis: '6379', MongoDB: '27017' };
-      if ($('edPort')) $('edPort').value = def[e.target.value] || '5432';
-    });
     $('btnAddCustomField')?.addEventListener('click', () => {
       const ftype = $('edNewFieldType').value;
       const meta = getFieldTypes().find((x) => x.id === ftype);
@@ -1385,30 +1489,46 @@ function openItemEditorModal(existing, prefill = {}) {
     });
     $('btnEdSave').addEventListener('click', async () => {
       $('edErr').textContent = '';
-      const devMeta = {
-        provider: $('edProvider')?.value?.trim() || '',
-        endpoint: $('edEndpoint')?.value?.trim() || '',
-        envPrefix: ($('edEnvPrefix')?.value?.trim() || '').toUpperCase(),
-        expiresAt: $('edExpiresAt')?.value?.trim() || '',
-        scope: $('edScope')?.value?.trim() || '',
-        host: $('edHost')?.value?.trim() || '',
-        port: $('edPort')?.value?.trim() || '',
-        sshPrivateKey: $('edSshPriv')?.value?.trim() || '',
-        sshPublicKey: $('edSshPub')?.value?.trim() || '',
-        jumpHost: $('edJump')?.value?.trim() || '',
-        dbEngine: $('edDbEng')?.value || '',
-        databaseName: $('edDbName')?.value?.trim() || '',
-        sslMode: $('edSsl')?.value?.trim() || '',
-        noteFormat: $('edNoteFmt')?.value || ''
+      let resolvedUser = $('edUser')?.value?.trim() ?? (existing?.username || '');
+      let resolvedPass = $('edPw')?.value ?? '';
+      let devMeta = {
+        provider: m.provider || '',
+        endpoint: m.endpoint || '',
+        envPrefix: m.envPrefix || '',
+        expiresAt: m.expiresAt || '',
+        scope: m.scope || '',
+        host: m.host || '',
+        port: m.port || '',
+        sshPrivateKey: m.sshPrivateKey || '',
+        sshPublicKey: m.sshPublicKey || '',
+        jumpHost: m.jumpHost || '',
+        dbEngine: m.dbEngine || '',
+        databaseName: m.databaseName || '',
+        sslMode: m.sslMode || '',
+        noteFormat: m.noteFormat || ''
       };
+      if (kind === 'login') {
+        devMeta = {};
+      } else if (kind === 'server') {
+        const parsed = applyServerAddress(devMeta, $('edSrvAddr')?.value || '', resolvedUser);
+        devMeta = parsed.meta;
+        resolvedUser = parsed.username;
+      } else if (kind === 'database') {
+        const parsed = applyDatabaseAddress(devMeta, $('edDbAddr')?.value || '', '', resolvedUser, resolvedPass);
+        devMeta = parsed.meta;
+        resolvedUser = parsed.username;
+        resolvedPass = parsed.password;
+      } else if (kind === 'secureNote') {
+        devMeta.noteFormat = devMeta.noteFormat || 'text';
+      }
       try {
         const saved = await api('/api/items/save', {
           existingId: existing?.id || null,
           itemKind: kind,
           title: $('edTitle').value.trim(),
-          domain: $('edDomain')?.value?.trim() || '',
-          username: $('edUser').value.trim(),
-          password: $('edPw')?.value || '',
+          domain: kind === 'login' ? ($('edDomain')?.value?.trim() || '') : (existing?.domain || ''),
+          username: resolvedUser,
+          password: resolvedPass,
           notes: $('edNotes').value.trim(),
           devMeta,
           sections: customSections

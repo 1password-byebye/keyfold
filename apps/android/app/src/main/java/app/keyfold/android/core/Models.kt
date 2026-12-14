@@ -219,6 +219,200 @@ data class DevCredentialMeta(
         sslMode = sslMode ?: "",
         noteFormat = noteFormat ?: ""
     )
+
+    val formattedServerAddress: String
+        get() {
+            val h = host.trim()
+            if (h.isEmpty()) return ""
+            val p = port.trim()
+            if (p.isEmpty() || p == "22") return h
+            return if (h.contains(":") && !h.startsWith("[")) "[$h]:$p" else "$h:$p"
+        }
+
+    fun applyingServerAddress(raw: String, currentUsername: String): Pair<DevCredentialMeta, String> {
+        var resolvedUser = currentUsername.trim()
+        var s = raw.trim()
+        if (s.lowercase().startsWith("ssh://")) s = s.substring(6)
+        val slashIdx = s.indexOf('/')
+        if (slashIdx >= 0) s = s.substring(0, slashIdx)
+        val atIdx = s.lastIndexOf('@')
+        if (atIdx >= 0) {
+            val u = s.substring(0, atIdx).trim()
+            if (resolvedUser.isEmpty() && u.isNotEmpty()) resolvedUser = u
+            s = s.substring(atIdx + 1)
+        }
+        val (h, p) = splitHostPort(s)
+        val updated = safe().copy(
+            host = h,
+            port = if (h.isEmpty()) "" else p.ifEmpty { "22" }
+        )
+        return updated to resolvedUser
+    }
+
+    val formattedDatabaseAddress: String
+        get() {
+            val h = host.trim()
+            if (h.isEmpty()) return ""
+            val p = port.trim()
+            val db = databaseName.trim()
+            val hostPart = if (p.isEmpty()) h else if (h.contains(":") && !h.startsWith("[")) "[$h]:$p" else "$h:$p"
+            return if (db.isEmpty()) hostPart else "$hostPart/$db"
+        }
+
+    fun applyingDatabaseAddress(
+        raw: String,
+        selectedEngine: String = "",
+        currentUsername: String,
+        currentPassword: String
+    ): Triple<DevCredentialMeta, String, String> {
+        var copy = safe()
+        var engine = selectedEngine.trim().ifEmpty { copy.dbEngine.trim() }
+        var resolvedUser = currentUsername.trim()
+        var resolvedPass = currentPassword
+        var s = raw.trim()
+
+        val schemeIdx = s.indexOf("://")
+        if (schemeIdx >= 0) {
+            val scheme = s.substring(0, schemeIdx).lowercase()
+            when {
+                scheme.startsWith("postgres") -> engine = "PostgreSQL"
+                scheme.startsWith("mysql") || scheme.startsWith("maria") -> engine = "MySQL"
+                scheme.startsWith("redis") -> {
+                    engine = "Redis"
+                    if (scheme == "rediss" && copy.sslMode.isEmpty()) {
+                        copy = copy.copy(sslMode = "require")
+                    }
+                }
+                scheme.startsWith("mongo") -> engine = "MongoDB"
+            }
+            s = s.substring(schemeIdx + 3)
+        }
+
+        val qIdx = s.indexOf('?')
+        if (qIdx >= 0) {
+            val query = s.substring(qIdx + 1)
+            s = s.substring(0, qIdx)
+            for (pair in query.split('&')) {
+                val eqIdx = pair.indexOf('=')
+                if (eqIdx <= 0) continue
+                val k = pair.substring(0, eqIdx).lowercase()
+                val v = percentDecode(pair.substring(eqIdx + 1))
+                if (k == "sslmode" && v.isNotEmpty()) {
+                    copy = copy.copy(sslMode = v)
+                } else if ((k == "ssl" || k == "tls") && (v.equals("true", true) || v == "1") && copy.sslMode.isEmpty()) {
+                    copy = copy.copy(sslMode = "require")
+                }
+            }
+        }
+
+        var dbName = ""
+        val slashIdx = s.indexOf('/')
+        if (slashIdx >= 0) {
+            dbName = s.substring(slashIdx + 1).trim().trim('/')
+            s = s.substring(0, slashIdx)
+        }
+
+        val atIdx = s.lastIndexOf('@')
+        if (atIdx >= 0) {
+            val userInfo = s.substring(0, atIdx)
+            s = s.substring(atIdx + 1)
+            val colonIdx = userInfo.indexOf(':')
+            if (colonIdx >= 0) {
+                val u = percentDecode(userInfo.substring(0, colonIdx))
+                val pw = percentDecode(userInfo.substring(colonIdx + 1))
+                if (resolvedUser.isEmpty() && u.isNotEmpty()) resolvedUser = u
+                if (resolvedPass.isEmpty() && pw.isNotEmpty()) resolvedPass = pw
+            } else {
+                val u = percentDecode(userInfo)
+                if (resolvedUser.isEmpty() && u.isNotEmpty()) resolvedUser = u
+            }
+        }
+
+        val (h, p) = splitHostPort(s)
+        if (engine.isEmpty()) {
+            engine = when (p) {
+                "3306" -> "MySQL"
+                "6379" -> "Redis"
+                "27017" -> "MongoDB"
+                "5432" -> "PostgreSQL"
+                else -> ""
+            }
+        }
+        val finalPort = when {
+            h.isEmpty() -> ""
+            p.isNotEmpty() -> p
+            engine.isNotEmpty() -> defaultPortForDbEngine(engine)
+            else -> ""
+        }
+        copy = copy.copy(
+            dbEngine = engine,
+            host = h,
+            port = finalPort,
+            databaseName = dbName
+        )
+        return Triple(copy, resolvedUser, resolvedPass)
+    }
+
+    companion object {
+        fun defaultPortForDbEngine(engine: String): String {
+            val lower = engine.trim().lowercase()
+            return when {
+                lower.contains("mysql") || lower.contains("maria") -> "3306"
+                lower.contains("redis") -> "6379"
+                lower.contains("mongo") -> "27017"
+                else -> "5432"
+            }
+        }
+
+        private fun splitHostPort(raw: String): Pair<String, String> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return "" to ""
+            if (trimmed.startsWith("[")) {
+                val closeIdx = trimmed.indexOf(']')
+                if (closeIdx > 0) {
+                    val h = trimmed.substring(1, closeIdx)
+                    val after = trimmed.substring(closeIdx + 1)
+                    if (after.startsWith(":")) {
+                        val p = after.substring(1)
+                        if (p.isNotEmpty() && p.length <= 5 && p.all { it in '0'..'9' }) {
+                            return h to p
+                        }
+                    }
+                    return h to ""
+                }
+            }
+            if (trimmed.count { it == ':' } == 1) {
+                val colonIdx = trimmed.lastIndexOf(':')
+                val h = trimmed.substring(0, colonIdx).trim()
+                val p = trimmed.substring(colonIdx + 1).trim()
+                if (p.isNotEmpty() && p.length <= 5 && p.all { it in '0'..'9' }) {
+                    return h to p
+                }
+            }
+            return trimmed to ""
+        }
+
+        private fun percentDecode(input: String): String {
+            if (!input.contains('%')) return input
+            val bytes = ArrayList<Byte>(input.length)
+            var i = 0
+            while (i < input.length) {
+                if (input[i] == '%' && i + 2 < input.length) {
+                    val hex = input.substring(i + 1, i + 3).toIntOrNull(16)
+                    if (hex != null) {
+                        bytes.add(hex.toByte())
+                        i += 3
+                        continue
+                    }
+                }
+                for (b in input[i].toString().toByteArray(Charsets.UTF_8)) {
+                    bytes.add(b)
+                }
+                i++
+            }
+            return String(bytes.toByteArray(), Charsets.UTF_8)
+        }
+    }
 }
 
 data class LoginItem(
@@ -265,22 +459,27 @@ data class LoginItem(
             return when (resolvedItemKind) {
                 VaultItemKind.LOGIN -> username
                 VaultItemKind.API_CREDENTIAL -> {
-                    val parts = listOf(m.provider, username).map { it.trim() }.filter { it.isNotEmpty() }
-                    if (parts.isEmpty()) "API / AK-SK 密钥" else parts.joinToString(" · ")
+                    val parts = listOf(m.provider, username, m.endpoint).map { it.trim() }.filter { it.isNotEmpty() }
+                    if (parts.isEmpty()) "API / AK-SK" else parts.take(2).joinToString(" · ")
                 }
                 VaultItemKind.SERVER -> {
                     val host = m.host.ifBlank { domain }
-                    val port = m.port.ifBlank { "22" }
-                    if (username.isBlank()) "$host:$port" else "$username@$host:$port"
+                    val port = m.port.trim()
+                    val addr = if (port.isEmpty() || port == "22") host else "$host:$port"
+                    if (username.isBlank()) addr else "$username@$addr"
                 }
                 VaultItemKind.DATABASE -> {
-                    val eng = m.dbEngine.ifBlank { "Database" }
+                    val eng = m.dbEngine.trim()
                     val target = if (m.databaseName.isBlank()) m.host else "${m.host}/${m.databaseName}"
-                    "$eng · $target"
+                    if (eng.isEmpty()) target else "$eng · $target"
                 }
                 VaultItemKind.SECURE_NOTE -> {
-                    val fmt = if (m.noteFormat.isBlank()) "加密文本" else m.noteFormat.uppercase()
-                    "安全笔记 · $fmt"
+                    val fmt = m.noteFormat.trim()
+                    if (fmt.isNotEmpty() && !fmt.equals("text", ignoreCase = true)) {
+                        "安全笔记 · ${fmt.uppercase()}"
+                    } else {
+                        "安全笔记"
+                    }
                 }
             }
         }

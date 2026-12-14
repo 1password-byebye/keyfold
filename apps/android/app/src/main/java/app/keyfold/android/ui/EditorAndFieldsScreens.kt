@@ -98,20 +98,16 @@ fun AddOrEditAccountScreen(
     var username by remember { mutableStateOf(initialItem?.username ?: "") }
     var password by remember { mutableStateOf(initialItem?.password ?: "") }
     var notes by remember { mutableStateOf(initialItem?.notes ?: "") }
-    var provider by remember { mutableStateOf(initialMeta.provider) }
-    var endpoint by remember { mutableStateOf(initialMeta.endpoint) }
-    var envPrefix by remember { mutableStateOf(initialMeta.envPrefix) }
-    var expiresAt by remember { mutableStateOf(initialMeta.expiresAt) }
-    var scope by remember { mutableStateOf(initialMeta.scope) }
-    var host by remember { mutableStateOf(initialMeta.host) }
-    var port by remember { mutableStateOf(initialMeta.port) }
-    var sshPrivateKey by remember { mutableStateOf(initialMeta.sshPrivateKey) }
-    var sshPublicKey by remember { mutableStateOf(initialMeta.sshPublicKey) }
-    var jumpHost by remember { mutableStateOf(initialMeta.jumpHost) }
-    var dbEngine by remember { mutableStateOf(initialMeta.dbEngine.ifBlank { "PostgreSQL" }) }
-    var databaseName by remember { mutableStateOf(initialMeta.databaseName) }
-    var sslMode by remember { mutableStateOf(initialMeta.sslMode) }
-    var noteFormat by remember { mutableStateOf(initialMeta.noteFormat.ifBlank { "env" }) }
+    var serverAddress by remember {
+        mutableStateOf(
+            if (initialItem?.resolvedItemKind == VaultItemKind.SERVER) initialMeta.formattedServerAddress else ""
+        )
+    }
+    var databaseAddress by remember {
+        mutableStateOf(
+            if (initialItem?.resolvedItemKind == VaultItemKind.DATABASE) initialMeta.formattedDatabaseAddress else ""
+        )
+    }
     var sections by remember {
         mutableStateOf(
             initialItem?.sections?.takeIf { it.isNotEmpty() }
@@ -236,7 +232,7 @@ fun AddOrEditAccountScreen(
             }
         }
 
-        // Core Credentials Card tailored per VaultItemKind
+        // Consolidated Core Credentials & Connection Card (minimal per VaultItemKind)
         GroupedCard {
             val titleHint = itemKind.localizedTitleHint()
             OutlinedTextField(
@@ -248,261 +244,148 @@ fun AddOrEditAccountScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            if (itemKind == VaultItemKind.LOGIN) {
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = domain,
-                    onValueChange = { domain = it.lowercase(); errorMsg = null },
-                    label = { Text(kfTr("kind.domainExactNotice")) },
-                    enabled = !domainLocked,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            if (itemKind != VaultItemKind.SECURE_NOTE) {
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it; errorMsg = null },
-                    label = { Text(itemKind.localizedUserLabel()) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; errorMsg = null },
-                    label = { Text(itemKind.localizedPwLabel()) },
-                    singleLine = true,
-                    trailingIcon = {
-                        TextButton(onClick = { showGenerator = true }) {
-                            Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it; errorMsg = null },
-                    label = { Text(itemKind.localizedUserLabel()) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        // Tailored Developer / Infrastructure Metadata Card
-        if (itemKind != VaultItemKind.LOGIN) {
-            GroupedCard {
-                Text(
-                    "${itemKind.title} · 结构化配置",
-                    color = palette.brand,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                when (itemKind) {
-                    VaultItemKind.API_CREDENTIAL -> {
-                        OutlinedTextField(
-                            value = provider,
-                            onValueChange = { provider = it },
-                            label = { Text("云厂商 / 服务商（如 Aliyun、AWS、Cloudflare）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = endpoint,
-                            onValueChange = { endpoint = it },
-                            label = { Text("Region / Endpoint（如 cn-hangzhou）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = envPrefix,
-                            onValueChange = { envPrefix = it.uppercase() },
-                            label = { Text("环境变量前缀（用于一键复制 export，如 AWS / OSS）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = scope,
-                            onValueChange = { scope = it },
-                            label = { Text("权限范围 / Scope（可选）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = expiresAt,
-                            onValueChange = { expiresAt = it },
-                            label = { Text("有效期 / 轮换提醒（如 2027-01-01，可选）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = domain,
-                            onValueChange = { domain = it.lowercase() },
-                            label = { Text("关联控制台域名（可选，不会触发网页自动填充）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    VaultItemKind.SERVER -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(
-                                value = host,
-                                onValueChange = { host = it; errorMsg = null },
-                                label = { Text("主机 / IP") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.7f)
-                            )
-                            OutlinedTextField(
-                                value = port,
-                                onValueChange = { port = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("端口") },
-                                placeholder = { Text("22") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.8f)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = jumpHost,
-                            onValueChange = { jumpHost = it },
-                            label = { Text("跳板机 JumpHost（可选，如 bastion.internal）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = sshPrivateKey,
-                            onValueChange = { sshPrivateKey = it; errorMsg = null },
-                            label = { Text("SSH 私钥 PEM（默认隐藏，随条目 AES-256-GCM 加密）") },
-                            minLines = 3,
-                            maxLines = 6,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = sshPublicKey,
-                            onValueChange = { sshPublicKey = it },
-                            label = { Text("SSH 公钥（可选）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    VaultItemKind.DATABASE -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf("PostgreSQL", "MySQL", "Redis", "MongoDB").forEach { eng ->
-                                val active = dbEngine.equals(eng, ignoreCase = true)
-                                Surface(
-                                    onClick = {
-                                        dbEngine = eng
-                                        if (port.isBlank() || port in listOf("5432", "3306", "6379", "27017")) {
-                                            port = when (eng) {
-                                                "MySQL" -> "3306"
-                                                "Redis" -> "6379"
-                                                "MongoDB" -> "27017"
-                                                else -> "5432"
-                                            }
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (active) palette.action else palette.wash
-                                ) {
-                                    Text(
-                                        eng,
-                                        color = if (active) Color.White else palette.ink,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
+            when (itemKind) {
+                VaultItemKind.LOGIN -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = domain,
+                        onValueChange = { domain = it.lowercase(); errorMsg = null },
+                        label = { Text(kfTr("kind.domainExactNotice")) },
+                        enabled = !domainLocked,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it; errorMsg = null },
+                        label = { Text(itemKind.localizedUserLabel()) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; errorMsg = null },
+                        label = { Text(itemKind.localizedPwLabel()) },
+                        singleLine = true,
+                        trailingIcon = {
+                            TextButton(onClick = { showGenerator = true }) {
+                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
                             }
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(
-                                value = host,
-                                onValueChange = { host = it; errorMsg = null },
-                                label = { Text("数据库主机") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.7f)
-                            )
-                            OutlinedTextField(
-                                value = port,
-                                onValueChange = { port = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("端口") },
-                                placeholder = { Text("5432") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.8f)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = databaseName,
-                            onValueChange = { databaseName = it },
-                            label = { Text("数据库名（如 orders_prod）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = sslMode,
-                            onValueChange = { sslMode = it },
-                            label = { Text("SSL 模式（如 require / verify-full，可选）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
-                    VaultItemKind.SECURE_NOTE -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf("env", "pem", "json", "yaml", "text").forEach { fmt ->
-                                val active = noteFormat.equals(fmt, ignoreCase = true)
-                                Surface(
-                                    onClick = { noteFormat = fmt },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (active) palette.action else palette.wash
-                                ) {
-                                    Text(
-                                        fmt.uppercase(),
-                                        color = if (active) Color.White else palette.ink,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
+                VaultItemKind.API_CREDENTIAL -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it; errorMsg = null },
+                        label = { Text(itemKind.localizedUserLabel()) },
+                        placeholder = { Text(kfTr("dev.apiKeyOptionalHint")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; errorMsg = null },
+                        label = { Text(itemKind.localizedPwLabel()) },
+                        singleLine = true,
+                        trailingIcon = {
+                            TextButton(onClick = { showGenerator = true }) {
+                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
                             }
-                        }
-                    }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
-                    VaultItemKind.LOGIN -> Unit
+                VaultItemKind.SERVER -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = serverAddress,
+                        onValueChange = { serverAddress = it; errorMsg = null },
+                        label = { Text(kfTr("dev.serverAddress")) },
+                        placeholder = { Text(kfTr("dev.serverAddressHint")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it; errorMsg = null },
+                        label = { Text(itemKind.localizedUserLabel()) },
+                        placeholder = { Text("root / ubuntu") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; errorMsg = null },
+                        label = { Text(itemKind.localizedPwLabel()) },
+                        singleLine = true,
+                        trailingIcon = {
+                            TextButton(onClick = { showGenerator = true }) {
+                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                VaultItemKind.DATABASE -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = databaseAddress,
+                        onValueChange = { databaseAddress = it; errorMsg = null },
+                        label = { Text(kfTr("dev.dbAddress")) },
+                        placeholder = { Text(kfTr("dev.dbAddressHint")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it; errorMsg = null },
+                        label = { Text(itemKind.localizedUserLabel()) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; errorMsg = null },
+                        label = { Text(itemKind.localizedPwLabel()) },
+                        singleLine = true,
+                        trailingIcon = {
+                            TextButton(onClick = { showGenerator = true }) {
+                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                VaultItemKind.SECURE_NOTE -> {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it; errorMsg = null },
+                        label = { Text(kfTr("dev.noteBody")) },
+                        minLines = 6,
+                        maxLines = 14,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
 
-        // Quick One-Time Password (TOTP) Import Card: Camera QR / Clipboard (Text & Image) / Screen Window QR
-        if (itemKind != VaultItemKind.SECURE_NOTE) {
+        // Quick One-Time Password (TOTP) Import Card (focused on Web Login; other kinds can still add OTP via custom fields)
+        if (itemKind == VaultItemKind.LOGIN) {
             GroupedCard(contentPadding = 14.dp) {
                 Text(
                     kfTr("otp.sectionTitle"),
@@ -648,49 +531,50 @@ fun AddOrEditAccountScreen(
             }
         }
 
-        // Notes / Encrypted Content
-        GroupedCard {
-            OutlinedTextField(
-                value = notes,
-                onValueChange = { notes = it; errorMsg = null },
-                label = {
-                    Text(
-                        if (itemKind == VaultItemKind.SECURE_NOTE) {
-                            "加密正文（.env / PEM 证书 / 授权码等）"
-                        } else {
-                            "安全备注（随条目一同 AES-256-GCM 加密）"
-                        }
-                    )
-                },
-                minLines = if (itemKind == VaultItemKind.SECURE_NOTE) 6 else 3,
-                modifier = Modifier.fillMaxWidth()
-            )
+        // Notes (hidden for Secure Note since main editor already holds `notes`)
+        if (itemKind != VaultItemKind.SECURE_NOTE) {
+            GroupedCard {
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it; errorMsg = null },
+                    label = { Text(kfTr("dev.notes")) },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = palette.danger, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
 
-        IndigoPrimaryButton(text = "加密保存到本机保险库") {
+        IndigoPrimaryButton(text = kfTr("win.saveEncrypted")) {
             try {
-                val meta = if (itemKind == VaultItemKind.LOGIN) {
-                    DevCredentialMeta()
-                } else {
-                    DevCredentialMeta(
-                        provider = provider.trim(),
-                        endpoint = endpoint.trim(),
-                        envPrefix = envPrefix.trim().uppercase(),
-                        expiresAt = expiresAt.trim(),
-                        scope = scope.trim(),
-                        host = host.trim(),
-                        port = port.trim(),
-                        sshPrivateKey = sshPrivateKey.trim(),
-                        sshPublicKey = sshPublicKey.trim(),
-                        jumpHost = jumpHost.trim(),
-                        dbEngine = dbEngine.trim(),
-                        databaseName = databaseName.trim(),
-                        sslMode = sslMode.trim(),
-                        noteFormat = noteFormat.trim().lowercase()
+                var resolvedUser = username
+                var resolvedPass = password
+                val meta = when (itemKind) {
+                    VaultItemKind.LOGIN -> DevCredentialMeta()
+                    VaultItemKind.API_CREDENTIAL -> initialMeta.safe()
+                    VaultItemKind.SERVER -> {
+                        val (parsedMeta, parsedUser) = initialMeta.safe()
+                            .applyingServerAddress(serverAddress, username)
+                        resolvedUser = parsedUser
+                        parsedMeta
+                    }
+                    VaultItemKind.DATABASE -> {
+                        val (parsedMeta, parsedUser, parsedPass) = initialMeta.safe().applyingDatabaseAddress(
+                            raw = databaseAddress,
+                            selectedEngine = initialMeta.dbEngine,
+                            currentUsername = username,
+                            currentPassword = password
+                        )
+                        resolvedUser = parsedUser
+                        resolvedPass = parsedPass
+                        parsedMeta
+                    }
+                    VaultItemKind.SECURE_NOTE -> initialMeta.safe().copy(
+                        noteFormat = initialMeta.noteFormat.ifBlank { "text" }
                     )
                 }
                 val saved = controller.saveLoginItem(
@@ -698,8 +582,8 @@ fun AddOrEditAccountScreen(
                     itemKind = itemKind,
                     title = title,
                     domain = domain,
-                    username = username,
-                    password = password,
+                    username = resolvedUser,
+                    password = resolvedPass,
                     notes = notes,
                     devMeta = meta,
                     sections = sections
