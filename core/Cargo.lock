@@ -251,6 +251,7 @@ dependencies = [
  "digest",
  "ff",
  "group",
+ "hkdf",
  "hybrid-array",
  "pem-rfc7468",
  "pkcs8",
@@ -397,6 +398,21 @@ version = "0.1.0"
 dependencies = [
  "keyfold-crypto",
  "keyfold-sync",
+ "zeroize",
+]
+
+[[package]]
+name = "keyfold-native-host"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "base64ct",
+ "getrandom",
+ "hkdf",
+ "keyfold-crypto",
+ "keyfold-sync",
+ "p256",
+ "sha2",
  "zeroize",
 ]
 

@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Keyfold — 端到端加密密码管理器",
+  "short_name": "Keyfold",
+  "version": "0.1.0",
+  "description": "零明文、精确域名匹配的个人密码管理器。通过 ECDH P-256 + AES-256-GCM 加密原生桥接与本地 Keyfold 核心安全通信，一键自动填充与保存密码。",
+  "permissions": [
+    "storage",
+    "alarms",
+    "activeTab",
+    "nativeMessaging",
+    "clipboardWrite"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Keyfold · 所有钥匙，一处收纳",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "src/content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; base-uri 'none'; frame-ancestors 'none';"
+  }
+}

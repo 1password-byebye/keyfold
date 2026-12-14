@@ -1,0 +1,20 @@
+[package]
+name = "keyfold-native-host"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+description = "Zero-unsafe E2E encrypted Chrome Native Messaging bridge (KFNM1) backed by shared Keyfold Rust core"
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm = "0.11"
+base64ct = { version = "1.8", features = ["alloc"] }
+getrandom = "0.4"
+hkdf = "0.13"
+keyfold-crypto = { path = "../crypto" }
+keyfold-sync = { path = "../sync" }
+p256 = { version = "0.14", features = ["ecdh", "getrandom"] }
+sha2 = "0.11"
+zeroize = { version = "1.9", features = ["derive"] }

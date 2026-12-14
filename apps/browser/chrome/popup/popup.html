@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Keyfold</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="../icons/icon32.png" alt="Keyfold" class="brand-icon" />
+      <div>
+        <div class="brand-title">Keyfold</div>
+        <div id="channelPill" class="channel-pill">检测安全通道…</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btnAddTop" class="icon-btn hidden" title="新增账号">+</button>
+      <button id="btnLockTop" class="icon-btn hidden" title="立即锁定并清零内存">🔒</button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Locked / Create Identity View -->
+  <main id="lockedView" class="view hidden">
+    <div class="hero">
+      <img src="../icons/icon128.png" alt="Keyfold" class="hero-icon" />
+      <h1 id="lockedTitle">解锁 Keyfold</h1>
+      <p id="lockedSub">输入主密码以离线解包根密钥</p>
+    </div>
+
+    <!-- Existing Identity Unlock Form -->
+    <section id="unlockFormCard" class="card hidden">
+      <label class="field-label">当前隔离身份</label>
+      <select id="identitySelect" class="input"></select>
+      <label class="field-label" style="margin-top:10px">主密码</label>
+      <input id="unlockPassword" type="password" class="input" placeholder="输入主密码…" autocomplete="current-password" />
+      <p id="unlockErr" class="err-text"></p>
+      <button id="btnUnlock" class="btn primary" style="margin-top:10px">离线解锁保险库</button>
+      <button id="btnShowCreate" class="btn link" style="margin-top:6px">+ 创建新的本地身份</button>
+    </section>
+
+    <!-- Create First / New Identity Form -->
+    <section id="createFormCard" class="card hidden">
+      <div class="card-title">创建隔离本地身份</div>
+      <label class="field-label">身份名称</label>
+      <input id="createName" type="text" class="input" placeholder="例如：个人、工作" value="个人" />
+      <label class="field-label" style="margin-top:10px">设定主密码</label>
+      <input id="createPassword" type="password" class="input" placeholder="建议 14 位以上或易记词组" autocomplete="new-password" />
+      <label class="field-label" style="margin-top:10px">确认主密码</label>
+      <input id="createPasswordConfirm" type="password" class="input" placeholder="再次输入主密码" autocomplete="new-password" />
+      <p id="createErr" class="err-text"></p>
+      <button id="btnCreateIdentity" class="btn primary" style="margin-top:10px">加密创建并进入保险库</button>
+      <button id="btnBackUnlock" class="btn link hidden" style="margin-top:6px">返回解锁已有身份</button>
+    </section>
+
+    <!-- One-time Emergency Kit Notice (when created via Rust Native Host) -->
+    <section id="kitCard" class="card hidden">
+      <div class="card-title">🛡️ 请离线抄写 14 组应急卡</div>
+      <p class="muted-sm">此 256-bit Secret Key 已由本地 Rust 核心安全封装，请立即离线抄写保管：</p>
+      <div id="kitCode" class="code-box"></div>
+      <button id="btnKitDone" class="btn primary" style="margin-top:10px">我已保存，进入保险库</button>
+    </section>
+  </main>
+
+  <!-- Unlocked Main View -->
+  <main id="unlockedView" class="view hidden">
+    <!-- Tab 1: Current Site -->
+    <section id="tabSite" class="tab-panel">
+      <div id="siteStatusCard" class="callout"></div>
+      <div id="siteAccountsList" class="list-stack"></div>
+      <button id="btnNewForSite" class="btn secondary hidden" style="margin-top:10px">+ 为当前站点保存新账号</button>
+    </section>
+
+    <!-- Tab 2: All Vault Items -->
+    <section id="tabVault" class="tab-panel hidden">
+      <input id="vaultSearch" type="search" class="input" placeholder="搜索平台、精确域名或用户名…" />
+      <div id="vaultItemsList" class="list-stack" style="margin-top:10px"></div>
+    </section>
+
+    <!-- Tab 3: Password Generator -->
+    <section id="tabGen" class="tab-panel hidden">
+      <div class="card">
+        <div class="seg">
+          <button id="genModeRandom" class="seg-btn active">随机字符</button>
+          <button id="genModePhrase" class="seg-btn">易记词组</button>
+        </div>
+        <div id="genPreview" class="gen-preview">…</div>
+        <div id="genRandomOpts">
+          <div class="row-between">
+            <span class="muted-sm">长度：<strong id="genLenVal">22</strong> 位</span>
+            <label class="muted-sm"><input id="genSymbols" type="checkbox" checked /> 含符号</label>
+          </div>
+          <input id="genLenRange" type="range" min="12" max="40" value="22" class="range" />
+        </div>
+        <div id="genPhraseOpts" class="hidden">
+          <div class="row-between">
+            <span class="muted-sm">词数：<strong id="genWordsVal">4</strong> 词 + 4 位数字</span>
+          </div>
+          <input id="genWordsRange" type="range" min="4" max="8" value="4" class="range" />
+        </div>
+        <div class="row-gap" style="margin-top:12px">
+          <button id="btnRegenerate" class="btn secondary">换一个</button>
+          <button id="btnCopyGen" class="btn primary">复制密码</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Security & Native Bridge -->
+    <section id="tabSecurity" class="tab-panel hidden">
+      <div class="card">
+        <div class="card-title">端到端通讯安全状态</div>
+        <div id="bridgeDetails" class="spec-list"></div>
+        <div class="row-gap" style="margin-top:10px">
+          <button id="btnReconnectNative" class="btn secondary">重新握手 Native Host</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">安装本地 Rust Native Host（共享桌面库）</div>
+        <p class="muted-sm">在仓库根目录运行以下命令绑定当前扩展 ID，启用 ECDH P-256 + AES-256-GCM 原生加密管道（零 localhost 端口暴露）：</p>
+        <div id="installCmdBox" class="code-box"></div>
+        <button id="btnCopyInstallCmd" class="btn secondary" style="margin-top:8px">复制安装命令</button>
+      </div>
+      <div class="card">
+        <div class="row-between">
+          <span class="field-label" style="margin:0">空闲自动锁定</span>
+          <select id="autoLockSelect" class="input" style="width:120px;padding:6px 8px">
+            <option value="1">1 分钟</option>
+            <option value="5">5 分钟</option>
+            <option value="15">15 分钟</option>
+            <option value="30">30 分钟</option>
+          </select>
+        </div>
+        <button id="btnLockNow" class="btn danger" style="margin-top:12px">立即锁定并清零内存密钥</button>
+      </div>
+    </section>
+
+    <!-- Detail / Editor Overlay -->
+    <section id="editorSheet" class="sheet hidden">
+      <div class="sheet-head">
+        <button id="btnCloseSheet" class="btn link" style="width:auto">‹ 返回</button>
+        <strong id="sheetTitle">账号详情</strong>
+        <button id="btnEditMode" class="btn link hidden" style="width:auto">编辑</button>
+      </div>
+      <div id="detailContent" class="hidden"></div>
+      <div id="editorForm" class="hidden">
+        <label class="field-label">平台名称</label>
+        <input id="edTitle" class="input" placeholder="如 GitHub" />
+        <label class="field-label" style="margin-top:8px">精确匹配域名</label>
+        <input id="edDomain" class="input" placeholder="如 github.com" />
+        <label class="field-label" style="margin-top:8px">用户名 / 邮箱</label>
+        <input id="edUsername" class="input" />
+        <label class="field-label" style="margin-top:8px">密码</label>
+        <div class="row-gap">
+          <input id="edPassword" class="input" type="text" />
+          <button id="btnEdGen" class="btn secondary" style="width:76px;flex:none">生成</button>
+        </div>
+        <label class="field-label" style="margin-top:8px">TOTP Base32 密钥（可选）</label>
+        <input id="edTotp" class="input" placeholder="如 JBSWY3DPEHPK3PXP" />
+        <label class="field-label" style="margin-top:8px">备注（可选）</label>
+        <input id="edNotes" class="input" />
+        <p id="edErr" class="err-text"></p>
+        <button id="btnEdSave" class="btn primary" style="margin-top:10px">加密保存</button>
+      </div>
+    </section>
+  </main>
+
+  <nav id="bottomNav" class="bottom-nav hidden">
+    <button class="nav-btn active" data-tab="Site">当前站点</button>
+    <button class="nav-btn" data-tab="Vault">全部凭据</button>
+    <button class="nav-btn" data-tab="Gen">密码生成</button>
+    <button class="nav-btn" data-tab="Security">安全桥接</button>
+  </nav>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

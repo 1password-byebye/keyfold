@@ -4,6 +4,7 @@ members = [
     "sync",
     "crypto",
     "ffi",
+    "native-host",
 ]
 
 [workspace.package]
