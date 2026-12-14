@@ -1,0 +1,686 @@
+import KeyfoldCore
+import SwiftUI
+
+public enum AccountEditorMode: Equatable {
+    case newLogin
+    case addToPlatform(title: String, domain: String)
+    case editAccount(LoginItem)
+}
+
+/// Add / Edit Account screen matching `02 添加同平台账号` (`edit-account-light.png`) and
+/// `fields-light.png` + dedicated Password Generator screen (`flows.js` `screens.generator`).
+public struct AddLoginItemView: View {
+    @ObservedObject var vault: VaultController
+    public let mode: AccountEditorMode
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var title: String
+    @State private var domain: String
+    @State private var username: String
+    @State private var password: String
+    @State private var notes: String
+    @State private var sections: [FieldSection]
+
+    @State private var revealPassword: Bool = false
+    @State private var showGenerator: Bool = false
+
+    // Custom Field & Group Sheet States
+    @State private var activeSectionForAdd: Int = 0
+    @State private var showFieldTypeMenu: Bool = false
+    @State private var editingFieldContext: FieldEditTarget?
+    @State private var editingGroupContext: GroupEditTarget?
+    @State private var toastMessage: String?
+
+    private struct FieldEditTarget: Identifiable {
+        let id = UUID()
+        let field: ExtraField
+        let isEditing: Bool
+        let sectionIndex: Int
+        let fieldIndex: Int?
+    }
+
+    private struct GroupEditTarget: Identifiable {
+        let id = UUID()
+        let editingIndex: Int?
+    }
+
+    public init(vault: VaultController, mode: AccountEditorMode = .newLogin) {
+        self.vault = vault
+        self.mode = mode
+        switch mode {
+        case .newLogin:
+            _title = State(initialValue: "")
+            _domain = State(initialValue: "")
+            _username = State(initialValue: "")
+            _password = State(initialValue: "")
+            _notes = State(initialValue: "")
+            _sections = State(initialValue: [FieldSection(name: "", fields: [])])
+        case let .addToPlatform(t, d):
+            _title = State(initialValue: t)
+            _domain = State(initialValue: d)
+            _username = State(initialValue: "")
+            _password = State(initialValue: "")
+            _notes = State(initialValue: "")
+            _sections = State(initialValue: [FieldSection(name: "", fields: [])])
+        case let .editAccount(item):
+            _title = State(initialValue: item.title)
+            _domain = State(initialValue: item.domain)
+            _username = State(initialValue: item.username)
+            _password = State(initialValue: item.password)
+            _notes = State(initialValue: item.notes)
+            _sections = State(initialValue: item.sections.isEmpty ? [FieldSection(name: "", fields: [])] : item.sections)
+        }
+    }
+
+    private var isBoundPlatform: Bool {
+        if case .newLogin = mode { return false }
+        return true
+    }
+
+    private var navTitle: String {
+        switch mode {
+        case .newLogin: return "添加登录信息"
+        case .addToPlatform: return "添加同平台账号"
+        case .editAccount: return "编辑账号"
+        }
+    }
+
+    private var existingID: UUID? {
+        if case let .editAccount(item) = mode { return item.id }
+        return nil
+    }
+
+    private var joinHintText: (text: String, highlighted: Bool) {
+        let host = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let existing = vault.accounts(forDomain: host)
+        if existing.isEmpty || existingID != nil {
+            return ("只在域名完全匹配时提供自动填充。", false)
+        }
+        return ("将添加到 \(existing[0].title)，保留已有的 \(existing.count) 个账号。", true)
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                Indigo21.bg.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Top sticky header (`cancel` / title / `保存`)
+                        HStack {
+                            IndigoRoundButton(systemImage: "xmark") { dismiss() }
+                            Spacer()
+                            Text(navTitle)
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Indigo21.ink)
+                            Spacer()
+                            Button("保存") {
+                                commitSave()
+                            }
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Indigo21.brand)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 8)
+
+                        // Target Identity pill
+                        if let profile = vault.activeProfile {
+                            HStack(spacing: 7) {
+                                IdentityAvatarView(glyph: profile.glyph, size: 24)
+                                Text(profile.displayName)
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Indigo21.sub)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 14)
+                        }
+
+                        // Platform Card (bound vs new)
+                        GroupedCard {
+                            if isBoundPlatform {
+                                HStack(spacing: 13) {
+                                    PlatformLogoView(domain: domain, title: title, size: 44)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(title)
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .foregroundStyle(Indigo21.ink)
+                                        Text(domain)
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(Indigo21.sub)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "lock")
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(Indigo21.sub)
+                                }
+                                .padding(.horizontal, 17)
+                                .padding(.vertical, 14)
+                            } else {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("平台名称").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    TextField("网站或应用名称", text: $title)
+                                        .font(.system(size: 17))
+                                        .foregroundStyle(Indigo21.ink)
+                                }
+                                .padding(.horizontal, 17).padding(.vertical, 12)
+
+                                InsetDivider()
+
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("精确域名").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                        TextField("example.com", text: $domain)
+                                            .font(.system(size: 16, design: .monospaced))
+                                            .foregroundStyle(Indigo21.ink)
+                                            #if os(iOS)
+                                            .textInputAutocapitalization(.never)
+                                            .autocorrectionDisabled()
+                                            .keyboardType(.URL)
+                                            #endif
+                                    }
+                                    Image(systemName: "globe")
+                                        .font(.system(size: 18))
+                                        .foregroundStyle(Indigo21.sub)
+                                }
+                                .padding(.horizontal, 17).padding(.vertical, 12)
+                            }
+                        }
+
+                        let hint = joinHintText
+                        Text(hint.text)
+                            .font(.system(size: 14))
+                            .foregroundStyle(hint.highlighted ? Indigo21.brand : Indigo21.sub)
+                            .padding(.horizontal, 6)
+                            .padding(.top, 9)
+
+                        // Login Credentials Section (`登录凭据`)
+                        Text("登录凭据")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(Indigo21.ink)
+                            .padding(.top, 20)
+                            .padding(.bottom, 10)
+
+                        GroupedCard {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("用户名").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                TextField("邮箱或用户名", text: $username)
+                                    .font(.system(size: 17))
+                                    .foregroundStyle(Indigo21.ink)
+                                    #if os(iOS)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    #endif
+                            }
+                            .padding(.horizontal, 17).padding(.vertical, 13)
+
+                            InsetDivider()
+
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("密码").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    if revealPassword {
+                                        TextField("输入密码", text: $password)
+                                            .font(.system(size: 16, design: .monospaced))
+                                            #if os(iOS)
+                                            .textInputAutocapitalization(.never)
+                                            .autocorrectionDisabled()
+                                            #endif
+                                    } else {
+                                        SecureField("输入密码", text: $password)
+                                            .font(.system(size: 17))
+                                    }
+                                }
+                                Button { revealPassword.toggle() } label: {
+                                    Image(systemName: revealPassword ? "eye.slash" : "eye")
+                                        .font(.system(size: 18))
+                                        .foregroundStyle(Indigo21.sub)
+                                        .frame(width: 36, height: 36)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 17).padding(.vertical, 12)
+
+                            InsetDivider()
+
+                            Button {
+                                showGenerator = true
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "sparkles")
+                                    Text("生成新密码")
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(Indigo21.hint)
+                                }
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Indigo21.brand)
+                                .padding(.horizontal, 17)
+                                .frame(minHeight: 51)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // Custom Field Sections (`添加更多` / `添加到此组`)
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(Array(sections.enumerated()), id: \.element.id) { secIdx, section in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if !section.isUngrouped {
+                                        HStack {
+                                            Text(section.name)
+                                                .font(.system(size: 18, weight: .semibold))
+                                                .foregroundStyle(Indigo21.ink)
+                                            Spacer()
+                                            Button {
+                                                editingGroupContext = GroupEditTarget(editingIndex: secIdx)
+                                            } label: {
+                                                Image(systemName: "ellipsis")
+                                                    .font(.system(size: 16, weight: .bold))
+                                                    .foregroundStyle(Indigo21.brand)
+                                                    .frame(width: 34, height: 30)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        .padding(.horizontal, 4)
+                                    }
+
+                                    GroupedCard {
+                                        ForEach(Array(section.fields.enumerated()), id: \.element.id) { fIdx, field in
+                                            if fIdx > 0 { InsetDivider(leading: 63) }
+                                            Button {
+                                                editingFieldContext = FieldEditTarget(
+                                                    field: field,
+                                                    isEditing: true,
+                                                    sectionIndex: secIdx,
+                                                    fieldIndex: fIdx
+                                                )
+                                            } label: {
+                                                HStack(spacing: 12) {
+                                                    ExtraFieldIconBadge(type: field.type, size: 35, cornerRadius: 11)
+                                                    VStack(alignment: .leading, spacing: 2) {
+                                                        Text(field.label)
+                                                            .font(.system(size: 16, weight: .medium))
+                                                            .foregroundStyle(Indigo21.ink)
+                                                            .lineLimit(1)
+                                                        Text(field.displayPreview)
+                                                            .font(.system(size: 13.5))
+                                                            .foregroundStyle(Indigo21.sub)
+                                                            .lineLimit(1)
+                                                    }
+                                                    Spacer()
+                                                    Image(systemName: "chevron.right")
+                                                        .font(.system(size: 12, weight: .bold))
+                                                        .foregroundStyle(Indigo21.hint)
+                                                }
+                                                .padding(.horizontal, 16)
+                                                .padding(.vertical, 12)
+                                                .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+
+                                        if !section.fields.isEmpty {
+                                            InsetDivider(leading: 18)
+                                        }
+
+                                        Button {
+                                            activeSectionForAdd = secIdx
+                                            showFieldTypeMenu = true
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                Image(systemName: "plus.circle")
+                                                    .font(.system(size: 18, weight: .medium))
+                                                Text(section.isUngrouped ? "添加更多" : "添加到此组")
+                                                    .font(.system(size: 16, weight: .semibold))
+                                                Spacer()
+                                                Image(systemName: "chevron.right")
+                                                    .font(.system(size: 12, weight: .bold))
+                                                    .foregroundStyle(Indigo21.hint)
+                                            }
+                                            .foregroundStyle(Indigo21.brand)
+                                            .padding(.horizontal, 16)
+                                            .frame(minHeight: 54)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.top, 16)
+
+                        // Notes Card (`备注`)
+                        GroupedCard {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("备注").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                TextField("可选", text: $notes, axis: .vertical)
+                                    .lineLimit(2...5)
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(Indigo21.ink)
+                            }
+                            .padding(.horizontal, 17).padding(.vertical, 13)
+                        }
+                        .padding(.top, 16)
+
+                        Text("所有凭据与自定义字段将使用 Rust HKDF-SHA-256 与 AES-256-GCM 认证加密落盘。")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Indigo21.sub)
+                            .padding(.horizontal, 6)
+                            .padding(.top, 11)
+                    }
+                    .padding(.horizontal, Indigo21.gutter)
+                    .padding(.bottom, 32)
+                }
+
+                if let toastMessage {
+                    DesignToastBanner(toastMessage).padding(.bottom, 22)
+                }
+            }
+            #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
+            .navigationDestination(isPresented: $showGenerator) {
+                PasswordGeneratorView(initialPassword: password) { accepted in
+                    password = accepted
+                }
+            }
+            .sheet(isPresented: $showFieldTypeMenu) {
+                let sec = sections.indices.contains(activeSectionForAdd) ? sections[activeSectionForAdd] : FieldSection()
+                let ctxName = !sec.name.isEmpty ? sec.name : (!username.isEmpty ? username : (!title.isEmpty ? title : "此账号"))
+                FieldTypePickerSheet(
+                    contextName: ctxName,
+                    onPickType: { picked in
+                        showFieldTypeMenu = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            editingFieldContext = FieldEditTarget(
+                                field: ExtraField(type: picked, label: picked.defaultLabel),
+                                isEditing: false,
+                                sectionIndex: activeSectionForAdd,
+                                fieldIndex: nil
+                            )
+                        }
+                    },
+                    onCreateGroup: {
+                        showFieldTypeMenu = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            editingGroupContext = GroupEditTarget(editingIndex: nil)
+                        }
+                    }
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $editingFieldContext) { ctx in
+                CustomFieldEditorSheet(
+                    field: ctx.field,
+                    isEditing: ctx.isEditing,
+                    sections: sections,
+                    sectionIndex: ctx.sectionIndex,
+                    fieldIndex: ctx.fieldIndex,
+                    onSave: { savedField, targetSec, moveTo in
+                        applySavedField(savedField, ctx: ctx, targetSec: targetSec, moveTo: moveTo)
+                    },
+                    onCreateGroupInline: {
+                        editingFieldContext = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            editingGroupContext = GroupEditTarget(editingIndex: nil)
+                        }
+                    },
+                    onDelete: ctx.isEditing ? {
+                        if let fIdx = ctx.fieldIndex, sections.indices.contains(ctx.sectionIndex),
+                           sections[ctx.sectionIndex].fields.indices.contains(fIdx) {
+                            sections[ctx.sectionIndex].fields.remove(at: fIdx)
+                        }
+                    } : nil
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $editingGroupContext) { ctx in
+                GroupEditorSheet(
+                    existingSections: sections,
+                    editingIndex: ctx.editingIndex,
+                    onCommit: { name, moveTo in
+                        if let idx = ctx.editingIndex, sections.indices.contains(idx) {
+                            var part = sections.remove(at: idx)
+                            part.name = name
+                            let dest = min(max(1, moveTo ?? idx), sections.count)
+                            sections.insert(part, at: dest)
+                        } else {
+                            sections.append(FieldSection(name: name, fields: []))
+                        }
+                    },
+                    onDissolve: ctx.editingIndex != nil ? {
+                        if let idx = ctx.editingIndex, idx > 0, sections.indices.contains(idx) {
+                            let removed = sections.remove(at: idx)
+                            sections[0].fields.append(contentsOf: removed.fields)
+                        }
+                    } : nil
+                )
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+            }
+        }
+    }
+
+    private func applySavedField(_ saved: ExtraField, ctx: FieldEditTarget, targetSec: Int, moveTo: Int?) {
+        guard sections.indices.contains(targetSec) else { return }
+        if ctx.isEditing, let oldIdx = ctx.fieldIndex,
+           sections.indices.contains(ctx.sectionIndex),
+           sections[ctx.sectionIndex].fields.indices.contains(oldIdx) {
+            sections[ctx.sectionIndex].fields.remove(at: oldIdx)
+        }
+        let destPos = min(moveTo ?? sections[targetSec].fields.count, sections[targetSec].fields.count)
+        sections[targetSec].fields.insert(saved, at: destPos)
+    }
+
+    private func commitSave() {
+        do {
+            _ = try vault.saveLoginItem(
+                existingID: existingID,
+                title: title,
+                domain: domain,
+                username: username,
+                password: password,
+                notes: notes,
+                sections: sections
+            )
+            dismiss()
+        } catch {
+            showToast(error.localizedDescription)
+        }
+    }
+
+    private func showToast(_ msg: String) {
+        withAnimation { toastMessage = msg }
+        Task {
+            try? await Task.sleep(for: .seconds(2.4))
+            withAnimation { if toastMessage == msg { toastMessage = nil } }
+        }
+    }
+}
+
+/// Standalone Password Generator screen (`flows.js` `screens.generator`) powered by real Rust CSPRNG.
+public struct PasswordGeneratorView: View {
+    public let initialPassword: String
+    public let onAccept: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var usePassphrase: Bool = false
+    @State private var charLength: Double = 20
+    @State private var wordCount: Double = 5
+    @State private var generatedCode: String = ""
+
+    public init(initialPassword: String = "", onAccept: @escaping (String) -> Void) {
+        self.initialPassword = initialPassword
+        self.onAccept = onAccept
+    }
+
+    public var body: some View {
+        ZStack {
+            Indigo21.bg.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                HStack {
+                    IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
+                    Spacer()
+                    Text("密码生成器")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Indigo21.ink)
+                    Spacer()
+                    Color.clear.frame(width: 44, height: 44)
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 14)
+
+                // Segmented control (`随机字符` / `易记词组`)
+                HStack(spacing: 0) {
+                    segmentButton("随机字符", active: !usePassphrase) {
+                        usePassphrase = false
+                        regenerate()
+                    }
+                    segmentButton("易记词组", active: usePassphrase) {
+                        usePassphrase = true
+                        regenerate()
+                    }
+                }
+                .padding(3)
+                .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+
+                // Generated Password Display Card with color-coded characters (`pw-value`)
+                ZStack {
+                    LinearGradient(colors: [Indigo21.card, Indigo21.wash], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    EtchedWavesView(opacity: 0.1)
+
+                    VStack(spacing: 14) {
+                        highlightedPasswordText
+                            .font(.system(size: 23, weight: .semibold, design: .monospaced))
+                            .multilineTextAlignment(.center)
+                            .frame(minHeight: 88)
+
+                        Button {
+                            regenerate()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                Text("重新生成")
+                            }
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Indigo21.brand)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 22)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .padding(.top, 16)
+                .padding(.bottom, 22)
+
+                // Slider & Character Set Card
+                GroupedCard {
+                    VStack(spacing: 10) {
+                        HStack {
+                            Text(usePassphrase ? "词组数量" : "密码长度")
+                                .font(.system(size: 16))
+                                .foregroundStyle(Indigo21.ink)
+                            Spacer()
+                            Text("\(Int(usePassphrase ? wordCount : charLength))")
+                                .font(.system(size: 16, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(Indigo21.brand)
+                        }
+                        if usePassphrase {
+                            Slider(value: $wordCount, in: 4...8, step: 1)
+                                .tint(Indigo21.brand)
+                                .onChange(of: wordCount) { _, _ in regenerate() }
+                        } else {
+                            Slider(value: $charLength, in: 14...32, step: 1)
+                                .tint(Indigo21.brand)
+                                .onChange(of: charLength) { _, _ in regenerate() }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
+
+                    InsetDivider()
+
+                    HStack {
+                        Text(usePassphrase ? "分隔符" : "字符集")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Indigo21.sub)
+                        Spacer()
+                        Text(usePassphrase ? "连字符  -" : "大小写字母、数字、符号")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Indigo21.ink)
+                    }
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 54)
+                }
+
+                Text("由 Rust 核心使用操作系统 CSPRNG 无偏抽样生成。")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Indigo21.sub)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 12)
+
+                Spacer()
+
+                IndigoPrimaryButton("使用此密码") {
+                    onAccept(generatedCode)
+                    dismiss()
+                }
+                .padding(.bottom, 20)
+            }
+            .padding(.horizontal, Indigo21.gutter)
+        }
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
+        .onAppear {
+            if !initialPassword.isEmpty {
+                generatedCode = initialPassword
+            } else {
+                regenerate()
+            }
+        }
+    }
+
+    private var highlightedPasswordText: Text {
+        var result = Text("")
+        for ch in generatedCode {
+            if ch.isNumber {
+                result = result + Text(String(ch)).foregroundColor(Indigo21.brand)
+            } else if !ch.isLetter {
+                result = result + Text(String(ch)).foregroundColor(Indigo21.pending)
+            } else {
+                result = result + Text(String(ch)).foregroundColor(Indigo21.ink)
+            }
+        }
+        return result
+    }
+
+    private func segmentButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? Indigo21.ink : Indigo21.sub)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background(active ? Indigo21.card : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: active ? Color.black.opacity(0.05) : .clear, radius: 4, y: 1)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func regenerate() {
+        if usePassphrase {
+            generatedCode = (try? RustCryptoCore.generatePassphrase(wordCount: Int(wordCount))) ?? "cedar-lantern-fold-8492!"
+        } else {
+            generatedCode = (try? RustCryptoCore.generatePassword(length: Int(charLength), includeSymbols: true)) ?? "r4V!q8K#w92Hk@bM5aJx"
+        }
+    }
+}

@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Keyfold 产品交互原型总览</title>
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .hero {
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 22px;
+      padding: 32px 34px;
+      box-shadow: var(--shadow-card);
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 28px;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+    @media (max-width: 860px) {
+      .hero { grid-template-columns: 1fr; padding: 24px; }
+    }
+    .hero-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: 30px;
+      font-weight: 750;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+    .hero .tagline {
+      margin: 8px 0 14px;
+      font-size: 15px;
+      color: var(--app-text-secondary);
+    }
+    .hero-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .principles-box {
+      background: var(--app-card-subtle);
+      border: 1px solid var(--app-border);
+      border-radius: 16px;
+      padding: 18px 20px;
+    }
+    .principles-box h3 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--app-text-tertiary);
+    }
+    .principles-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--app-text-secondary);
+    }
+    .principles-list li {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+    }
+    .principles-list strong {
+      color: var(--app-text);
+    }
+
+    .section-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin: 26px 0 14px;
+    }
+    .section-heading h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+    .section-heading span {
+      font-size: 12.5px;
+      color: var(--wb-muted);
+    }
+
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+    }
+
+    .proto-card {
+      text-decoration: none;
+      color: inherit;
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 18px;
+      padding: 20px 22px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .proto-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--brand-ring);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.09);
+    }
+    .proto-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .proto-num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--brand);
+      background: var(--brand-soft);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .proto-card h3 {
+      margin: 0;
+      font-size: 16.5px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+    .proto-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--app-text-secondary);
+      line-height: 1.55;
+      flex: 1;
+    }
+    .proto-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .proto-tag {
+      font-size: 11.5px;
+      color: var(--app-text-secondary);
+      background: var(--app-card-subtle);
+      border: 1px solid var(--app-border);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .proto-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 10px;
+      border-top: 1px solid var(--app-border);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--brand);
+    }
+    .proto-card-foot .module {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--app-text-tertiary);
+    }
+
+    .token-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-top: 10px;
+    }
+    .swatch {
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .swatch-dot {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      flex-shrink: 0;
+    }
+    .swatch-meta strong {
+      display: block;
+      font-size: 12.5px;
+    }
+    .swatch-meta span {
+      font-size: 11.5px;
+      color: var(--app-text-tertiary);
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-topbar">
+    <a class="proto-brand" href="index.html">
+      <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#2554D4"/>
+        <path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff" fill-opacity="0.95"/>
+        <path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/>
+        <path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/>
+        <circle cx="16" cy="13.2" r="2.2" fill="#1E3A8A"/>
+      </svg>
+      <span>Keyfold 原型工作台</span>
+      <small>v0.1 概念稿</small>
+    </a>
+    <nav class="proto-nav">
+      <a class="active" href="index.html">总览</a>
+      <a href="00-ios-flow-map.html">00 iOS 全流程图</a>
+      <a href="01-ios-vault-and-unlock.html">01 iOS 完整端原型</a>
+      <a href="02-macos-vault-and-conflict.html">02 macOS 与冲突合并</a>
+      <a href="03-onboarding-emergency-kit.html">03 应急卡打印版</a>
+      <a href="04-device-pairing-flow.html">04 双端面对面配对</a>
+      <a href="05-synology-dsm-console.html">05 群晖 DSM 中心</a>
+    </nav>
+    <div class="proto-actions">
+      <button class="wb-btn" id="themeToggleBtn" onclick="kfToggleTheme()">🌙 深色模式</button>
+    </div>
+  </header>
+
+  <main class="proto-stage">
+    <section class="hero">
+      <div>
+        <div class="hero-mark">
+          <svg width="42" height="42" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#2554D4"/>
+            <path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff" fill-opacity="0.96"/>
+            <path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/>
+            <path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/>
+            <circle cx="16" cy="13.2" r="2.2" fill="#1E3A8A"/>
+          </svg>
+          <div>
+            <div style="font-size:12px;font-weight:650;color:var(--brand);letter-spacing:0.04em;text-transform:uppercase;">Keyfold Interactive Prototypes</div>
+            <div style="font-size:12.5px;color:var(--app-text-tertiary);">All your keys. One fold. · 所有钥匙，一处收纳。</div>
+          </div>
+        </div>
+        <h1>安全架构驱动的交互原型稿</h1>
+        <p class="tagline">
+          严格对齐 <code>docs/architecture.md</code>、<code>docs/cryptography.md</code>、<code>protocol/README.md</code> 与 <code>deploy/synology/README.md</code>，覆盖 Apple 首发端（iPhone / Mac）与可选群晖 DSM 同步中心的全部核心路径与安全边界态。
+        </p>
+        <div class="hero-pills">
+          <span class="pill pill-verified"><span class="dot dot-verified"></span>Apple 首发 · SwiftUI 原生结构</span>
+          <span class="pill pill-brand">双因素离线解锁 (主密码 + 256-bit Secret Key)</span>
+          <span class="pill pill-caution">诚实同步状态 · 绝不伪装“已验证最新”</span>
+          <span class="pill pill-neutral">支持浅色 / 深色双主题实时切换</span>
+        </div>
+      </div>
+
+      <div class="principles-box">
+        <h3>原型设计中强制落地的安全不变量</h3>
+        <ul class="principles-list">
+          <li><span>🪪</span><span><strong>无云账号 · 多身份强隔离：</strong>以本机「身份档案」替代云端用户名登录，一机支持个人/工作等多身份独立密钥与独立同步配置，切换自动锁库清零。</span></li>
+          <li><span>🔐</span><span><strong>离线优先：</strong>断网或群晖关机不影响开库、查询、编辑与自动填充。</span></li>
+          <li><span>🌿</span><span><strong>分支不丢：</strong>并发修改保留双方分支，用户显式合并写入双父版本，绝不按时间戳静默覆盖。</span></li>
+          <li><span>🧭</span><span><strong>诚实可信态：</strong>无独立设备参照时，中心同步明确标示“未独立核验”，发现缺口立即暂停。</span></li>
+          <li><span>🛡️</span><span><strong>零信任配对：</strong>面对面扫码仅绑公钥指纹与会话，核对失败即阻断；新设备仍须输入主密码。</span></li>
+          <li><span>📦</span><span><strong>中心零明文：</strong>群晖 DSM 界面仅管理访问审批、配额与密文备份，并明确撤销令牌 ≠ 撤销密钥。</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="section-heading">
+      <h2>6 份交互原型稿（已打通 iOS 全流程图、多身份切换与双通道同步）</h2>
+      <span>每页顶部均配有「场景态切换」与「架构安全批注」</span>
+    </div>
+
+    <section class="cards-grid">
+      <a class="proto-card" href="00-ios-flow-map.html" style="border-color:var(--brand-ring);">
+        <div class="proto-card-top">
+          <span class="proto-num">PROTO 00 · NEW</span>
+          <span class="pill pill-verified">iOS 全局流程图 · 多身份模型</span>
+        </div>
+        <h3>Keyfold 身份登录模型 &amp; iOS 全流程交互架构图</h3>
+        <p>
+          先理清“无云端账号但支持一机多身份切换”的安全边界，再以 3 大泳道展示 iOS 从冷启动 → 建身份 → 设主密码 → 应急卡 → 添加登录信息 → 端到端直连 / 群晖同步的完整路径；点击图中任意节点直达对应真机页面。
+        </p>
+        <div class="proto-tags">
+          <span class="proto-tag">多身份隔离模型</span>
+          <span class="proto-tag">3 阶段泳道图</span>
+          <span class="proto-tag">节点直达真机页</span>
+          <span class="proto-tag">双通道交替同步</span>
+        </div>
+        <div class="proto-card-foot">
+          <span class="module">iOS End-to-End UX Flow</span>
+          <span>查看全局流程图 →</span>
+        </div>
+      </a>
+
+      <a class="proto-card" href="01-ios-vault-and-unlock.html">
+        <div class="proto-card-top">
+          <span class="proto-num">PROTO 01 · UPGRADED</span>
+          <span class="pill pill-brand">iPhone · 15 屏全闭环</span>
+        </div>
+        <h3>iOS 完整端原型：冷启动建身份、添加登录、多身份切换与双同步</h3>
+        <p>
+          真机可点击完整闭环：冷启动创建新身份 → 生成主密码与应急卡 → 多身份解锁与顶栏胶囊切换 → 添加登录信息（内置强密码生成器与精确域名绑定）→ 端到端 Bonjour 直连同步 &amp; 群晖 DSM 绑定/异步同步全套界面，以及自动填充防钓鱼拦截。
+        </p>
+        <div class="proto-tags">
+          <span class="proto-tag">多身份切换抽屉</span>
+          <span class="proto-tag">添加登录 + 密码生成</span>
+          <span class="proto-tag">端到端直连 UI</span>
+          <span class="proto-tag">群晖绑定与同步 UI</span>
+        </div>
+        <div class="proto-card-foot">
+          <span class="module">apps/apple/ (iOS Full Flow)</span>
+          <span>从冷启动开始体验 →</span>
+        </div>
+      </a>
+
+      <a class="proto-card" href="02-macos-vault-and-conflict.html">
+        <div class="proto-card-top">
+          <span class="proto-num">PROTO 02</span>
+          <span class="pill pill-brand">macOS · NavigationSplitView</span>
+        </div>
+        <h3>macOS 三栏主界面、并发分支冲突合并与设备吊销</h3>
+        <p>
+          原生三栏桌面布局，重点演示 <code>core/sync</code> 多分支版本图的 UI 映射：当 iPhone 与 Mac 离线修改同一条目（含删改冲突场景）时，逐字段对比保留双方内容，交互式签署生成引用双父版本的 Merge Commit；并含设备信任列表与遗失轮换向导。
+        </p>
+        <div class="proto-tags">
+          <span class="proto-tag">DAG 分支图</span>
+          <span class="proto-tag">逐字段显式合并</span>
+          <span class="proto-tag">删改冲突</span>
+          <span class="proto-tag">密钥代次轮换</span>
+        </div>
+        <div class="proto-card-foot">
+          <span class="module">apps/apple/ + core/sync/</span>
+          <span>进入交互原型 →</span>
+        </div>
+      </a>
+
+      <a class="proto-card" href="03-onboarding-emergency-kit.html">
+        <div class="proto-card-top">
+          <span class="proto-num">PROTO 03</span>
+          <span class="pill pill-verified">首次建库 · 恢复体系</span>
+        </div>
+        <h3>首次建库向导与可打印离线应急卡</h3>
+        <p>
+          把复杂的 Argon2id + 256 位 Secret Key + 根密钥分层架构翻译成克制清晰的 4 步建库体验：设置主密码、可视化密钥派生边界、生成带校验分组的离线应急卡（可直接预览打印版），并通过交互式抄录核验确认可读，强调“应急卡、主密码、加密备份三者分离”。
+        </p>
+        <div class="proto-tags">
+          <span class="proto-tag">Argon2id 分层图解</span>
+          <span class="proto-tag">实体感应急卡</span>
+          <span class="proto-tag">抄录可读性核验</span>
+          <span class="proto-tag">无客服万能钥匙警示</span>
+        </div>
+        <div class="proto-card-foot">
+          <span class="module">docs/cryptography.md §1–§2</span>
+          <span>进入交互原型 →</span>
+        </div>
+      </a>
+
+      <a class="proto-card" href="04-device-pairing-flow.html">
+        <div class="proto-card-top">
+          <span class="proto-num">PROTO 04</span>
+          <span class="pill pill-verified">双端联动 · 后量子配对</span>
+        </div>
+        <h3>面对面设备配对与 X-Wing HPKE 授权流</h3>
+        <p>
+          左右并排双设备同屏交互（已解锁 Mac 授权新 iPhone）：Bonjour 局域网发现 → 新设备短期二维码绑定会话 → 双方比对完整会话指纹与视觉图腾（支持切换模拟指纹不匹配阻断 &amp; 系统低于 26 不支持提示）→ X-Wing HPKE 加密交付 Secret Key → 新设备本地输入主密码解锁。
+        </p>
+        <div class="proto-tags">
+          <span class="proto-tag">Bonjour 定位</span>
+          <span class="proto-tag">X-Wing HPKE</span>
+          <span class="proto-tag">P-256 + ML-DSA-65</span>
+          <span class="proto-tag">指纹失配暂停态</span>
+        </div>
+        <div class="proto-card-foot">
+          <span class="module">apps/apple/ + cryptography.md §3</span>
+          <span>进入交互原型 →</span>
+        </div>
+      </a>
+
+      <a class="proto-card" href="05-synology-dsm-console.html">
+        <div class="proto-card-top">
+          <span class="proto-num">PROTO 05</span>
+          <span class="pill pill-caution">Synology DSM · syncd</span>
+        </div>
+        <h3>群晖 DSM 自研套件管理控制台</h3>
+        <p>
+          模拟 DSM 桌面窗口中的 Keyfold Sync 套件后台：严格遵守零知识服务边界，提供低权限运行态、随机空间配额、公网暴露风险提醒、设备传输访问审批、取消访问时的密钥边界强警示弹窗，以及只追加（Append-Only）不透明密文对象清单与离线归档导出。
+        </p>
+        <div class="proto-tags">
+          <span class="proto-tag">零明文横幅</span>
+          <span class="proto-tag">独立传输凭据审批</span>
+          <span class="proto-tag">撤销令牌 ≠ 撤销密钥</span>
+          <span class="proto-tag">只追加密文对象</span>
+        </div>
+        <div class="proto-card-foot">
+          <span class="module">server/syncd/ + deploy/synology/</span>
+          <span>进入交互原型 →</span>
+        </div>
+      </a>
+    </section>
+
+    <div class="section-heading">
+      <h2>视觉语义系统（安全状态色彩契约）</h2>
+      <span>严格区分“密码学已核验”、“仅中心转述未核验”与“篡改/冲突风险”</span>
+    </div>
+
+    <section class="token-row">
+      <div class="swatch">
+        <div class="swatch-dot" style="background:var(--brand);"></div>
+        <div class="swatch-meta">
+          <strong>Vault Indigo 主品牌色</strong>
+          <span>操作焦点、折痕徽标、可信交互</span>
+        </div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-dot" style="background:var(--verified);"></div>
+        <div class="swatch-meta">
+          <strong>Verified Teal 密码学已核验</strong>
+          <span>仅用于本机签名校验或对等设备核实</span>
+        </div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-dot" style="background:var(--caution);"></div>
+        <div class="swatch-meta">
+          <strong>Caution Amber 未独立核验</strong>
+          <span>仅中心同步、备份提醒、密钥代次变更</span>
+        </div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-dot" style="background:var(--danger);"></div>
+        <div class="swatch-meta">
+          <strong>Block Crimson 阻断与冲突</strong>
+          <span>指纹不匹配、历史缺口、钓鱼域名拦截</span>
+        </div>
+      </div>
+      <div class="swatch">
+        <div class="swatch-dot" style="background:var(--neutral-badge);"></div>
+        <div class="swatch-meta">
+          <strong>Offline Slate 仅本机离线</strong>
+          <span>安静、可靠、无需联网即可开库</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared.js"></script>
+</body>
+</html>

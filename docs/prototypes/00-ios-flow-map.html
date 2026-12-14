@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>00 · iOS 端完整交互流程图与多身份模型 — Keyfold 原型</title>
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .model-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .model-card {
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 15px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow-card);
+    }
+    .model-card h3 {
+      margin: 6px 0 6px;
+      font-size: 14.5px;
+      font-weight: 700;
+    }
+    .model-card p {
+      margin: 0;
+      font-size: 12.6px;
+      color: var(--app-text-secondary);
+      line-height: 1.55;
+    }
+
+    /* Interactive Flowchart Canvas */
+    .flow-board {
+      background: var(--app-card);
+      border: 1px solid var(--app-border-strong);
+      border-radius: 20px;
+      padding: 24px 26px 28px;
+      box-shadow: var(--shadow-device);
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .flow-lane {
+      background: var(--app-card-subtle);
+      border: 1px solid var(--app-border);
+      border-radius: 16px;
+      padding: 16px 18px;
+    }
+    .lane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .lane-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .lane-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 750;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--brand);
+      color: #fff;
+    }
+    .lane-title h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 720;
+    }
+    .lane-sub {
+      font-size: 12px;
+      color: var(--app-text-tertiary);
+    }
+
+    /* Horizontal Connected Node Strip */
+    .flow-row {
+      display: flex;
+      align-items: stretch;
+      gap: 10px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .flow-node {
+      min-width: 195px;
+      flex: 1;
+      text-decoration: none;
+      color: inherit;
+      background: var(--app-card);
+      border: 1.5px solid var(--app-border-strong);
+      border-radius: 13px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+      position: relative;
+    }
+    .flow-node:hover {
+      transform: translateY(-2px);
+      border-color: var(--brand);
+      box-shadow: 0 8px 20px rgba(37, 84, 212, 0.12);
+    }
+    .flow-node.verified { border-color: var(--verified-border); }
+    .flow-node.caution { border-color: var(--caution-border); }
+    .flow-node.danger { border-color: var(--danger-border); }
+
+    .node-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .node-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--brand);
+      background: var(--brand-soft);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    .flow-node.verified .node-tag { color: var(--verified); background: var(--verified-soft); }
+    .flow-node.caution .node-tag { color: var(--caution); background: var(--caution-soft); }
+    .flow-node.danger .node-tag { color: var(--danger); background: var(--danger-soft); }
+
+    .flow-node strong {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--app-text);
+    }
+    .flow-node p {
+      margin: 0;
+      font-size: 11.8px;
+      color: var(--app-text-secondary);
+      line-height: 1.48;
+      flex: 1;
+    }
+    .node-link {
+      font-size: 11.4px;
+      font-weight: 650;
+      color: var(--brand);
+      margin-top: 4px;
+    }
+
+    .flow-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--app-text-tertiary);
+      font-weight: 800;
+      font-size: 17px;
+      flex-shrink: 0;
+      padding: 0 2px;
+    }
+
+    /* Two-column branch comparison for Sync */
+    .sync-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 920px) {
+      .sync-split { grid-template-columns: 1fr; }
+    }
+    .sync-branch {
+      background: var(--app-card);
+      border: 1.5px solid var(--app-border);
+      border-radius: 14px;
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sync-branch h3 {
+      margin: 0;
+      font-size: 14.2px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sync-steps-v {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .v-step {
+      text-decoration: none;
+      color: inherit;
+      background: var(--app-card-subtle);
+      border: 1px solid var(--app-border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .v-step:hover {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+    .v-step .num {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--brand-soft);
+      color: var(--brand);
+      font-size: 11px;
+      font-weight: 750;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .v-step strong { display: block; font-size: 12.8px; color: var(--app-text); }
+    .v-step span { display: block; font-size: 11.6px; color: var(--app-text-secondary); margin-top: 2px; line-height: 1.45; }
+
+    .interleave-banner {
+      background: var(--verified-soft);
+      border: 1px solid var(--verified-border);
+      border-radius: 12px;
+      padding: 12px 15px;
+      font-size: 12.5px;
+      color: var(--app-text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-topbar">
+    <a class="proto-brand" href="index.html">
+      <svg width="24" height="24" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#2554D4"/><path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff" fill-opacity="0.95"/><path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/><path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/><circle cx="16" cy="13.2" r="2.2" fill="#1E3A8A"/></svg>
+      <span>Keyfold 原型工作台</span>
+    </a>
+    <nav class="proto-nav">
+      <a href="index.html">总览</a>
+      <a class="active" href="00-ios-flow-map.html">00 iOS 全流程图</a>
+      <a href="01-ios-vault-and-unlock.html">01 iOS 完整端原型</a>
+      <a href="02-macos-vault-and-conflict.html">02 macOS 与冲突合并</a>
+      <a href="03-onboarding-emergency-kit.html">03 应急卡打印版</a>
+      <a href="04-device-pairing-flow.html">04 双端面对面配对</a>
+      <a href="05-synology-dsm-console.html">05 群晖 DSM 中心</a>
+    </nav>
+    <div class="proto-actions">
+      <button class="wb-btn active" id="specToggleBtn" onclick="kfToggleSpecs()">📐 设计说明</button>
+      <button class="wb-btn" id="themeToggleBtn" onclick="kfToggleTheme()">🌙 深色模式</button>
+    </div>
+  </header>
+
+  <main class="proto-stage">
+    <div class="stage-header">
+      <div class="stage-title">
+        <h1>00 · Keyfold 身份登录模型 &amp; iOS 端完整交互流程图</h1>
+        <p>理清“本地身份 / 无云账号 / 多身份切换”的架构边界；点击流程图中的任意节点，可直接跳转到 <strong>iOS 交互原型</strong> 对应的真机页面。</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="btn-primary" style="text-decoration:none;" href="01-ios-vault-and-unlock.html#welcome">▶ 从冷启动开始体验 iOS 完整流程</a>
+      </div>
+    </div>
+
+    <!-- Identity & Login Architecture Clarification -->
+    <section class="model-grid">
+      <div class="model-card">
+        <span class="pill pill-brand">1. 为什么没有“云端登录账号”？</span>
+        <h3>本地身份标识 ≠ 官方云账号</h3>
+        <p>Keyfold 不设官方云账号体系，因此<strong>不需要注册邮箱或用用户名+主密码登录服务器</strong>。用户给自己起一个本机易识别的「身份名称 / 代号」（如 <code>jianbo · 个人</code>），仅存在本地；同步中心只看到不含姓名的随机空间 ID（<code>sp_9a7c…</code>）。</p>
+      </div>
+      <div class="model-card">
+        <span class="pill pill-verified">2. 一机多身份如何隔离切换？</span>
+        <h3>每个身份独立密钥、独立锁定、独立同步</h3>
+        <p>同一台 iPhone 可同时添加多个身份（如「个人」「工作」「家庭」）。每个身份持有独立的 <strong>主密码 + 256 位 Secret Key + 根密钥 + 独立同步配置</strong>。切换身份时自动清空上一身份内存明文并锁定，互不可解、互不串库。</p>
+      </div>
+      <div class="model-card">
+        <span class="pill pill-caution">3. “登录”在 Keyfold 里指什么？</span>
+        <h3>三件事彻底解耦，互不混用口令</h3>
+        <p><strong>① 开库解锁：</strong>本机选身份 + 主密码 + Face ID（离线可用）；<br/><strong>② 新机导入身份：</strong>老设备面对面扫码授权，或离线应急卡恢复；<br/><strong>③ 接入群晖中心：</strong>独立设备挑战签名鉴权，绝不复用主密码。</p>
+      </div>
+    </section>
+
+    <!-- Clickable End-to-End Swimlane Flowchart -->
+    <section class="flow-board">
+      <!-- LANE 1: COLD START & CREATE IDENTITY -->
+      <div class="flow-lane">
+        <div class="lane-head">
+          <div class="lane-title">
+            <span class="lane-num">STAGE 1</span>
+            <h2>冷启动 → 创建身份 → 生成主密码 → 离线应急卡</h2>
+          </div>
+          <span class="lane-sub">首次安装或添加第二个新身份时触发 · 全程离线完成</span>
+        </div>
+
+        <div class="flow-row">
+          <a class="flow-node" href="01-ios-vault-and-unlock.html#welcome">
+            <div class="node-top"><span class="node-tag">S1.1</span><span>🚀</span></div>
+            <strong>冷启动欢迎页</strong>
+            <p>明确“无需注册云账号”。提供「创建新身份」与「导入已有身份（扫旧机 / 应急卡）」双入口。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+          <div class="flow-arrow">→</div>
+
+          <a class="flow-node" href="01-ios-vault-and-unlock.html#create-identity">
+            <div class="node-top"><span class="node-tag">S1.2</span><span>🪪</span></div>
+            <strong>设定身份名与色标</strong>
+            <p>填写本机展示名（如 <code>Jianbo · 个人</code> / <code>工作</code>）与颜色标签，自动生成不含姓名的随机空间 ID。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+          <div class="flow-arrow">→</div>
+
+          <a class="flow-node" href="01-ios-vault-and-unlock.html#create-password">
+            <div class="node-top"><span class="node-tag">S1.3</span><span>🔐</span></div>
+            <strong>设定 / 生成主密码</strong>
+            <p>支持手动输入或使用内建高熵词组生成器，实时评估熵值，明确告知无客服万能钥匙找回。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+          <div class="flow-arrow">→</div>
+
+          <a class="flow-node verified" href="01-ios-vault-and-unlock.html#create-emergency">
+            <div class="node-top"><span class="node-tag">S1.4</span><span>📄</span></div>
+            <strong>生成 Secret Key &amp; 核验应急卡</strong>
+            <p>本机 Argon2id 包装根密钥，生成 256 位 Secret Key 写入硬件钥匙串，抽检一组字符验证应急卡可读。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- LANE 2: MULTI-IDENTITY UNLOCK & ADDING CREDENTIALS -->
+      <div class="flow-lane">
+        <div class="lane-head">
+          <div class="lane-title">
+            <span class="lane-num">STAGE 2</span>
+            <h2>多身份切换解锁 → 添加登录信息 → 详情与自动填充</h2>
+          </div>
+          <span class="lane-sub">日常高频闭环 · 断网与群晖关机完全可用</span>
+        </div>
+
+        <div class="flow-row">
+          <a class="flow-node" href="01-ios-vault-and-unlock.html#unlock">
+            <div class="node-top"><span class="node-tag">S2.1</span><span>👤</span></div>
+            <strong>多身份选择与离线解锁</strong>
+            <p>在「个人 / 工作」等身份卡片间切换，本机钥匙串按身份隔离取出 Secret Key，主密码 + Face ID 解锁。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+          <div class="flow-arrow">→</div>
+
+          <a class="flow-node" href="01-ios-vault-and-unlock.html#home">
+            <div class="node-top"><span class="node-tag">S2.2</span><span>🗂️</span></div>
+            <strong>保险库首页 + 身份胶囊</strong>
+            <p>顶栏常驻当前身份胶囊（一键拉起底部切换面板并锁前一个身份）、诚实同步状态条与本地索引搜索。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+          <div class="flow-arrow">→</div>
+
+          <a class="flow-node verified" href="01-ios-vault-and-unlock.html#add-item">
+            <div class="node-top"><span class="node-tag">S2.3</span><span>➕</span></div>
+            <strong>添加登录信息</strong>
+            <p>录入网站/App 精确域名、用户名、内建密码生成器、TOTP 密钥与备注；保存即派生全新版本密文并入同步队列。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+          <div class="flow-arrow">→</div>
+
+          <a class="flow-node" href="01-ios-vault-and-unlock.html#detail">
+            <div class="node-top"><span class="node-tag">S2.4</span><span>🔑</span></div>
+            <strong>条目详情 &amp; 防留痕复制</strong>
+            <p>30s 临时剪贴板自动擦除、实时 TOTP 环、只读密码学版本溯源（显示所属身份、Gen 代次与双签名校验）。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+          <div class="flow-arrow">→</div>
+
+          <a class="flow-node danger" href="01-ios-vault-and-unlock.html#autofill">
+            <div class="node-top"><span class="node-tag">S2.5</span><span>⚡</span></div>
+            <strong>自动填充与钓鱼拦截</strong>
+            <p>标明所属身份标签，精确比对域名并要求 Face ID 确认；遇到 IDN 相似域名直接拒绝填充。</p>
+            <span class="node-link">打开真机页 →</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- LANE 3: DUAL SYNC ARCHITECTURE (P2P + SYNOLOGY NAS) -->
+      <div class="flow-lane">
+        <div class="lane-head">
+          <div class="lane-title">
+            <span class="lane-num">STAGE 3</span>
+            <h2>iOS 端双通道同步方案：端到端直连 &amp; 群晖自建中心（按身份独立配置）</h2>
+          </div>
+          <span class="lane-sub">两种通道传输完全相同的不可变密文对象，可自由交替使用</span>
+        </div>
+
+        <div class="sync-split">
+          <!-- Branch A: P2P Direct -->
+          <div class="sync-branch">
+            <h3>
+              <span>📡 方案 A：端到端局域网直连（iPhone ↔ Mac / iPad）</span>
+              <span class="pill pill-verified">独立核验最新</span>
+            </h3>
+            <div class="sync-steps-v">
+              <a class="v-step" href="01-ios-vault-and-unlock.html#sync-p2p">
+                <span class="num">1</span>
+                <div>
+                  <strong>Bonjour 发现附近已配对可信设备</strong>
+                  <span>在同步页扫描 <code>_keyfold._tcp</code>，列出同一身份下的在线 Mac / iPad，广播不含任何密钥。</span>
+                </div>
+              </a>
+              <a class="v-step" href="01-ios-vault-and-unlock.html#sync-pair">
+                <span class="num">2</span>
+                <div>
+                  <strong>首次加入：面对面扫码 + 完整指纹核对</strong>
+                  <span>短期 X-Wing 公钥二维码 + 双方目视核对 6 组指纹，失配即暂停；旧设备 X-Wing HPKE 交付 Secret Key，新机仍须输主密码。</span>
+                </div>
+              </a>
+              <a class="v-step" href="01-ios-vault-and-unlock.html#sync-p2p">
+                <span class="num">3</span>
+                <div>
+                  <strong>前台发起直连互换密文 &amp; 互相核验检查点</strong>
+                  <span>双向交换缺失的不可变密文对象、跳过已确认版本、双签名验签后更新可信检查点（绿标「直连已核验最新」）。</span>
+                </div>
+              </a>
+              <a class="v-step" href="02-macos-vault-and-conflict.html">
+                <span class="num">4</span>
+                <div>
+                  <strong>遇双端离线同改 → 保留并发分支显式合并</strong>
+                  <span>绝不按时间戳覆盖，双方版本同时呈现，用户确认后签署双父 <code>Merge(A, B)</code>。</span>
+                </div>
+              </a>
+            </div>
+          </div>
+
+          <!-- Branch B: Synology NAS Hub -->
+          <div class="sync-branch">
+            <h3>
+              <span>🗄️ 方案 B：端到群晖自建中心（iPhone ↔ 群晖 DSM SPK）</span>
+              <span class="pill pill-caution">异步中转 · 诚实未核验态</span>
+            </h3>
+            <div class="sync-steps-v">
+              <a class="v-step" href="01-ios-vault-and-unlock.html#sync-nas-setup">
+                <span class="num">1</span>
+                <div>
+                  <strong>填写群晖地址 / 扫码并核对 TLS 证书指纹</strong>
+                  <span>推荐内网或 WireGuard VPN 地址（如 <code>nas.home.arpa:8443</code>），若检测到公网直连则弹出安全预警。</span>
+                </div>
+              </a>
+              <a class="v-step" href="01-ios-vault-and-unlock.html#sync-nas-setup">
+                <span class="num">2</span>
+                <div>
+                  <strong>生成独立设备传输公钥 → 群晖 DSM 后台审批</strong>
+                  <span>中心访问凭据与保险库主密码彻底解耦；在 DSM 套件控制台点击批准接入（不涉及任何保险库解密权）。</span>
+                </div>
+              </a>
+              <a class="v-step" href="01-ios-vault-and-unlock.html#sync-nas">
+                <span class="num">3</span>
+                <div>
+                  <strong>外出离线编辑暂存队列 → 联网异步上传/补取</strong>
+                  <span>仅执行 <code>list / fetch / put</code> 传输不透明密文；重复提交返回 204 幂等跳过，绝不覆盖旧对象。</span>
+                </div>
+              </a>
+              <a class="v-step" href="01-ios-vault-and-unlock.html#sync-nas">
+                <span class="num">4</span>
+                <div>
+                  <strong>诚实状态展示与历史缺口暂停保护</strong>
+                  <span>无第二设备参照时标注琥珀色「未独立核验」；若中心漏发父版本，立即暂停同步并保留本机有效副本。</span>
+                </div>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="interleave-banner">
+          <div>
+            <strong>🔁 交替同步闭环示例：</strong>出差时在 iPhone「个人身份」新增一条登录密码（离线暂存 → 连 VPN 传到群晖）→ 回家后与 Mac 局域网直连（核验最新检查点）→ 晚上再连群晖自动跳过已确认对象。而「工作身份」可同时保持「仅本机离线」，互不干扰。
+          </div>
+          <a class="btn-primary" style="text-decoration:none;padding:8px 14px;font-size:12.5px;" href="01-ios-vault-and-unlock.html#sync-p2p">进入 iOS 同步界面实操 →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="spec-panel" id="specPanel">
+      <h3>📐 多身份与流程设计要点</h3>
+      <div class="spec-grid">
+        <div class="spec-item">
+          <span class="spec-tag">无云端用户名设计</span>
+          <h4>为什么不设“登录账号”而设“身份档案”？</h4>
+          <p>若采用传统云端用户名+密码登录，极易诱导用户误把主密码当作中心登录口令。改称「本地身份（Profile）」后，用户既能清楚识别和切换多套身份，又能天然理解“身份信息只在本机、中心仅托管随机空间密文”。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">强密码学隔离</span>
+          <h4>切换身份自动触发内存清零与锁定</h4>
+          <p>当用户在 iOS 顶栏点击身份胶囊从「个人」切到「工作」时，系统立即释放「个人」的根密钥与内存明文并关闭 SQLCipher 句柄，再要求对「工作」身份进行独立主密码 + Face ID 解锁。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">按身份独立同步通道</span>
+          <h4>不同身份可绑定不同同步端或纯离线</h4>
+          <p>每个身份各自维护独立的可信设备清单、历史检查点与群晖同步中心配置，因此可以做到“个人走家里群晖 + Mac 直连，工作走纯本机离线”。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared.js"></script>
+</body>
+</html>

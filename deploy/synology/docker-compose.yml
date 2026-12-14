@@ -1,0 +1,23 @@
+# Synology DSM Container Manager / Self-Hosted Keyfold Syncd Compose
+# 安全建议：
+# 1. 优先仅在家庭局域网 / Tailscale / WireGuard 内网开放，配合 DSM 反向代理启用 HTTPS。
+# 2. KEYFOLD_AUTH_TOKEN 仅用于中心接入鉴权，严禁填写保险库主密码或应急卡 Secret Key。
+services:
+  keyfold-syncd:
+    build:
+      context: ../..
+      dockerfile: deploy/container/Dockerfile
+    container_name: keyfold-syncd
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      KEYFOLD_BIND: "0.0.0.0:8443"
+      KEYFOLD_DATA_DIR: "/data"
+      KEYFOLD_AUTH_TOKEN: "${KEYFOLD_AUTH_TOKEN:?请在 DSM 环境变量中设置独立设备接入令牌}"
+      KEYFOLD_MAX_SPACE_BYTES: "268435456"
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:8443:8443"

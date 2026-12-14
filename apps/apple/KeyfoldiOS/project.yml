@@ -1,0 +1,50 @@
+name: KeyfoldiOS
+options:
+  bundleIdPrefix: app.keyfold
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "16.0"
+
+packages:
+  KeyfoldApple:
+    path: ..
+
+targets:
+  KeyfoldiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.ios
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/KeyfoldiOS.entitlements
+        CODE_SIGN_STYLE: Automatic
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - package: KeyfoldApple
+        product: KeyfoldCore
+      - package: KeyfoldApple
+        product: KeyfoldUI
+      - package: KeyfoldApple
+        product: KeyfoldTransport
+
+  KeyfoldiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.ios.tests
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+    dependencies:
+      - target: KeyfoldiOS
+      - package: KeyfoldApple
+        product: KeyfoldCore

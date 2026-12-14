@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>03 · 首次建库与离线应急卡 — Keyfold 原型</title>
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .wizard-shell {
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--app-card);
+      border: 1px solid var(--app-border-strong);
+      border-radius: 20px;
+      box-shadow: var(--shadow-device);
+      overflow: hidden;
+    }
+
+    /* Stepper Header */
+    .wizard-steps {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: var(--app-sidebar);
+      border-bottom: 1px solid var(--app-border);
+    }
+    @media (max-width: 720px) {
+      .wizard-steps { grid-template-columns: repeat(2, 1fr); }
+    }
+    .w-step {
+      border: none;
+      background: transparent;
+      padding: 15px 16px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      border-bottom: 2.5px solid transparent;
+      transition: background 0.14s;
+    }
+    .w-step:hover { background: var(--neutral-badge-soft); }
+    .w-step.active {
+      background: var(--app-card);
+      border-bottom-color: var(--brand);
+    }
+    .w-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--neutral-badge-soft);
+      color: var(--app-text-secondary);
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .w-step.active .w-num { background: var(--brand); color: #fff; }
+    .w-step.done .w-num { background: var(--verified); color: #fff; }
+    .w-step strong { display: block; font-size: 12.8px; color: var(--app-text); }
+    .w-step small { display: block; font-size: 11px; color: var(--app-text-tertiary); }
+
+    .wizard-body {
+      padding: 28px 32px 30px;
+    }
+    @media (max-width: 720px) {
+      .wizard-body { padding: 20px; }
+    }
+
+    .step-pane { display: none; }
+    .step-pane.active { display: block; }
+
+    .step-heading {
+      margin-bottom: 20px;
+    }
+    .step-heading h2 {
+      margin: 0 0 6px;
+      font-size: 21px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+    }
+    .step-heading p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--app-text-secondary);
+    }
+
+    .alert-box {
+      border-radius: 13px;
+      padding: 13px 15px;
+      font-size: 12.8px;
+      line-height: 1.55;
+      margin-bottom: 18px;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .alert-box.caution {
+      background: var(--caution-soft);
+      border: 1px solid var(--caution-border);
+    }
+    .alert-box.verified {
+      background: var(--verified-soft);
+      border: 1px solid var(--verified-border);
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 720px) {
+      .form-grid { grid-template-columns: 1fr; }
+    }
+    .fg label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 650;
+      margin-bottom: 6px;
+      color: var(--app-text-secondary);
+    }
+    .fg input {
+      width: 100%;
+      padding: 11px 13px;
+      border-radius: 11px;
+      border: 1.5px solid var(--app-border-strong);
+      background: var(--app-card-subtle);
+      font-size: 14px;
+      outline: none;
+    }
+    .fg input:focus {
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px var(--brand-ring);
+    }
+
+    .strength-meter {
+      margin-top: 14px;
+      background: var(--app-card-subtle);
+      border: 1px solid var(--app-border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .meter-bars {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin: 8px 0;
+    }
+    .meter-bar {
+      height: 6px;
+      border-radius: 99px;
+      background: var(--app-border);
+      transition: background 0.2s;
+    }
+
+    /* Key Hierarchy Visual Tree */
+    .crypto-tree {
+      background: var(--app-card-subtle);
+      border: 1px solid var(--app-border);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .tree-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+      width: 100%;
+    }
+    .tree-node {
+      background: var(--app-card);
+      border: 1.5px solid var(--app-border-strong);
+      border-radius: 12px;
+      padding: 10px 14px;
+      text-align: center;
+      min-width: 190px;
+    }
+    .tree-node.highlight {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+    .tree-node.root-node {
+      border-color: var(--verified-border);
+      background: var(--verified-soft);
+    }
+    .tree-node strong { display: block; font-size: 13px; }
+    .tree-node span { display: block; font-size: 11.4px; color: var(--app-text-secondary); margin-top: 2px; }
+    .tree-arrow {
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--app-text-tertiary);
+    }
+
+    /* Printable Emergency Kit Card */
+    .emergency-card {
+      background: #fffdf8;
+      color: #111827;
+      border: 2px solid #1e293b;
+      border-radius: 16px;
+      padding: 24px 26px;
+      position: relative;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+    }
+    .ec-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      border-bottom: 2px solid #1e293b;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .ec-title-group {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .ec-title-group h3 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #0f172a;
+    }
+    .ec-title-group small {
+      display: block;
+      font-size: 11.5px;
+      color: #475569;
+    }
+    .ec-demo-ribbon {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 750;
+      color: #9a3412;
+      background: #ffedd5;
+      border: 1px solid #fdba74;
+      padding: 4px 9px;
+      border-radius: 6px;
+    }
+
+    .ec-body-grid {
+      display: grid;
+      grid-template-columns: 1fr 142px;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 720px) {
+      .ec-body-grid { grid-template-columns: 1fr; }
+    }
+
+    .ec-meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 12px;
+      color: #334155;
+      margin-bottom: 12px;
+    }
+    .ec-meta-strip strong { color: #0f172a; }
+
+    .secret-key-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 580px) {
+      .secret-key-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .sk-cell {
+      background: #f8fafc;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .sk-cell.target-check {
+      border-color: #2554d4;
+      background: #eff6ff;
+    }
+    .sk-cell small {
+      display: block;
+      font-size: 10px;
+      font-weight: 700;
+      color: #64748b;
+    }
+    .sk-cell code {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 750;
+      color: #0f172a;
+      letter-spacing: 0.05em;
+    }
+
+    .handwrite-box {
+      border: 1.5px dashed #94a3b8;
+      border-radius: 9px;
+      padding: 10px 12px;
+      background: #ffffff;
+    }
+    .handwrite-box small {
+      display: block;
+      font-size: 11px;
+      font-weight: 650;
+      color: #475569;
+      margin-bottom: 18px;
+    }
+    .handwrite-line {
+      border-bottom: 1px solid #cbd5e1;
+      height: 1px;
+    }
+
+    .ec-qr-box {
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 10px;
+      background: #fff;
+      text-align: center;
+    }
+    .ec-qr-box small {
+      display: block;
+      margin-top: 6px;
+      font-size: 10.5px;
+      color: #475569;
+      line-height: 1.35;
+    }
+
+    .ec-sep-footer {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid #cbd5e1;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      font-size: 11.5px;
+      color: #334155;
+    }
+    @media (max-width: 680px) {
+      .ec-sep-footer { grid-template-columns: 1fr; }
+    }
+
+    /* Readability Verification Box */
+    .verify-box {
+      margin-top: 18px;
+      background: var(--app-card-subtle);
+      border: 1.5px solid var(--brand-ring);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .verify-inputs {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 12px;
+      align-items: end;
+      margin-top: 10px;
+    }
+    @media (max-width: 680px) {
+      .verify-inputs { grid-template-columns: 1fr; }
+    }
+
+    /* Step 4 Sync Mode Cards */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    @media (max-width: 780px) {
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+    .mode-card {
+      text-align: left;
+      background: var(--app-card-subtle);
+      border: 1.5px solid var(--app-border-strong);
+      border-radius: 14px;
+      padding: 16px;
+      cursor: pointer;
+      transition: all 0.15s;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mode-card:hover { border-color: var(--brand-ring); }
+    .mode-card.selected {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+    .mode-card h4 { margin: 0; font-size: 15px; }
+    .mode-card p { margin: 0; font-size: 12.5px; color: var(--app-text-secondary); line-height: 1.5; flex: 1; }
+    .mode-card .tradeoff {
+      font-size: 11.4px;
+      color: var(--app-text-tertiary);
+      padding-top: 8px;
+      border-top: 1px solid var(--app-border);
+    }
+
+    .wizard-footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--app-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    @media print {
+      .proto-topbar, .stage-header, .wizard-steps, .step-heading, .verify-box, .wizard-footer, .spec-panel {
+        display: none !important;
+      }
+      .wizard-shell { border: none; box-shadow: none; }
+      .emergency-card { box-shadow: none; border-width: 2px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-topbar">
+    <a class="proto-brand" href="index.html">
+      <svg width="24" height="24" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#2554D4"/><path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff" fill-opacity="0.95"/><path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/><path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/><circle cx="16" cy="13.2" r="2.2" fill="#1E3A8A"/></svg>
+      <span>Keyfold 原型工作台</span>
+    </a>
+    <nav class="proto-nav">
+      <a href="index.html">总览</a>
+      <a href="00-ios-flow-map.html">00 iOS 全流程图</a>
+      <a href="01-ios-vault-and-unlock.html">01 iOS 完整端原型</a>
+      <a href="02-macos-vault-and-conflict.html">02 macOS 与冲突合并</a>
+      <a class="active" href="03-onboarding-emergency-kit.html">03 应急卡打印版</a>
+      <a href="04-device-pairing-flow.html">04 双端面对面配对</a>
+      <a href="05-synology-dsm-console.html">05 群晖 DSM 中心</a>
+    </nav>
+    <div class="proto-actions">
+      <button class="wb-btn active" id="specToggleBtn" onclick="kfToggleSpecs()">📐 架构批注</button>
+      <button class="wb-btn" id="themeToggleBtn" onclick="kfToggleTheme()">🌙 深色模式</button>
+    </div>
+  </header>
+
+  <main class="proto-stage">
+    <div class="stage-header">
+      <div class="stage-title">
+        <h1>03 · 首次建库向导、密钥分层与离线应急卡</h1>
+        <p>完整落地 <code>docs/cryptography.md</code> §1–§2：主密码 + 256 位随机 Secret Key + Argon2id 派生、可打印物理应急卡与抄录可读性校验。</p>
+      </div>
+      <div class="state-switcher">
+        <span class="label">演示模式</span>
+        <button class="seg-btn active" id="modeCreateBtn" onclick="setFlowMode('create')">✨ 首次创建保险库</button>
+        <button class="seg-btn caution" id="modeRecoverBtn" onclick="setFlowMode('recover')">🆘 旧设备全丢 · 应急恢复</button>
+      </div>
+    </div>
+
+    <!-- CREATE VAULT WIZARD -->
+    <section class="wizard-shell" id="createWizard">
+      <div class="wizard-steps">
+        <button class="w-step active" id="tab-1" onclick="goStep(1)">
+          <span class="w-num">1</span>
+          <div><strong>设置主密码</strong><small>仅本机参与派生</small></div>
+        </button>
+        <button class="w-step" id="tab-2" onclick="goStep(2)">
+          <span class="w-num">2</span>
+          <div><strong>生成密钥分层</strong><small>256-bit Secret Key</small></div>
+        </button>
+        <button class="w-step" id="tab-3" onclick="goStep(3)">
+          <span class="w-num">3</span>
+          <div><strong>离线应急卡核验</strong><small>打印/抄录并验证可读</small></div>
+        </button>
+        <button class="w-step" id="tab-4" onclick="goStep(4)">
+          <span class="w-num">4</span>
+          <div><strong>选择同步方式</strong><small>仅本机 / 直连 / 群晖</small></div>
+        </button>
+      </div>
+
+      <div class="wizard-body">
+        <!-- STEP 1 -->
+        <div class="step-pane active" id="step-1">
+          <div class="step-heading">
+            <h2>为你的个人保险库设置唯一主密码</h2>
+            <p>日常解锁只需记住这一句高强度主密码；设备换机或灾难恢复时，需要它与本机生成的 256 位 Secret Key 共同配合。</p>
+          </div>
+
+          <div class="alert-box caution">
+            <span>⚠️</span>
+            <div>
+              <strong>零找回后门说明：</strong>Keyfold 不存储主密码，也不保存可单独校验主密码的哈希。若忘记主密码或丢失全部 Secret Key 副本，且已无可用解锁会话，<strong>将无法从锁定库找回数据</strong>。没有客服万能钥匙、没有邮箱重置解密。
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="fg">
+              <label>
+                <span>主密码（建议使用 4–6 个随机词组成长短语）</span>
+                <a href="#" style="color:var(--brand);text-decoration:none;" onclick="fillSamplePass(event)">填入示例口令</a>
+              </label>
+              <input type="password" id="pw1" placeholder="至少 12 位，切勿复用其他网站密码" oninput="evalPass()" />
+            </div>
+            <div class="fg">
+              <label><span>再次确认主密码</span></label>
+              <input type="password" id="pw2" placeholder="重新输入以防误触" oninput="evalPass()" />
+            </div>
+          </div>
+
+          <div class="strength-meter">
+            <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:650;">
+              <span id="strengthText">尚未输入主密码</span>
+              <span class="mono" id="entropyText">估算熵：0 bits</span>
+            </div>
+            <div class="meter-bars">
+              <div class="meter-bar" id="mb1"></div>
+              <div class="meter-bar" id="mb2"></div>
+              <div class="meter-bar" id="mb3"></div>
+              <div class="meter-bar" id="mb4"></div>
+            </div>
+            <div style="font-size:11.8px;color:var(--app-text-secondary);">
+              跨平台编码：固定 UTF-8 与规范化规则，避免 iOS / macOS / Android / Windows 输入差异导致无法解包。
+            </div>
+          </div>
+
+          <div class="wizard-footer">
+            <span class="pill pill-neutral">主密码永不离开本机内存</span>
+            <button class="btn-primary" onclick="goStep(2)">下一步：本机生成 Secret Key →</button>
+          </div>
+        </div>
+
+        <!-- STEP 2 -->
+        <div class="step-pane" id="step-2">
+          <div class="step-heading">
+            <h2>把开锁与数据加密彻底分离</h2>
+            <p>客户端已在本机离线随机生成 256 位 Secret Key 与 256 位保险库根密钥，随后立即用 Argon2id 派生的短时解锁密钥对根密钥进行 AES-256-GCM 认证包装。</p>
+          </div>
+
+          <div class="crypto-tree">
+            <div class="tree-row">
+              <div class="tree-node">
+                <strong>主密码 (P)</strong>
+                <span>仅本机输入 · 永不落盘</span>
+              </div>
+              <div class="tree-node highlight">
+                <strong>256 位随机 Secret Key (K)</strong>
+                <span class="mono" id="treeSkPreview">KF1-7X9M-Q4VP-…</span>
+              </div>
+              <div class="tree-node">
+                <strong>随机盐 (≥ 16 字节)</strong>
+                <span>每次重包装均换新盐与 Nonce</span>
+              </div>
+            </div>
+            <div class="tree-arrow">▼ Argon2id v1.3（64 MiB · 3 轮 · 4 路 · 禁止静默省略 K）</div>
+            <div class="tree-node">
+              <strong>32 字节短时解锁密钥</strong>
+              <span>仅短时驻留内存，解包后即刻销毁</span>
+            </div>
+            <div class="tree-arrow">▼ AES-256-GCM 认证解包（AAD 绑定版本 / 库 ID / 参数 / Gen 1）</div>
+            <div class="tree-node root-node">
+              <strong>256 位随机保险库根密钥（Gen 1）</strong>
+              <span>日常改主密码只需重包根密钥，无需重加密全部密文</span>
+            </div>
+            <div class="tree-arrow">▼ HKDF-SHA-256 按用途与对象版本隔离派生</div>
+            <div class="tree-row">
+              <div class="tree-node"><strong>条目版本密钥</strong><span>每版本随机 ID + 独立 Nonce</span></div>
+              <div class="tree-node"><strong>附件分块密钥</strong><span>逐块认证加密</span></div>
+              <div class="tree-node"><strong>本机索引密钥</strong><span>SQLCipher 加密数据库页</span></div>
+            </div>
+          </div>
+
+          <div class="wizard-footer">
+            <div style="display:flex;gap:8px;">
+              <button class="btn-secondary" onclick="goStep(1)">← 返回上一步</button>
+              <button class="btn-secondary" onclick="regenerateKey()">↻ 重新随机生成演示 Secret Key</button>
+            </div>
+            <button class="btn-primary" onclick="goStep(3)">下一步：制作并核验离线应急卡 →</button>
+          </div>
+        </div>
+
+        <!-- STEP 3: PRINTABLE EMERGENCY KIT -->
+        <div class="step-pane" id="step-3">
+          <div class="step-heading">
+            <h2>抄录或打印你的离线应急卡，并验证可读</h2>
+            <p>本机钥匙串已安全保存 Secret Key（日常无需再输）。但一旦手机和电脑同时遗失，这张离线卡片是恢复加密备份的唯一独立凭证。</p>
+          </div>
+
+          <!-- Realistic Physical Emergency Kit Sheet -->
+          <div class="emergency-card">
+            <div class="ec-header">
+              <div class="ec-title-group">
+                <svg width="34" height="34" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#1E293B"/><path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff"/><path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/><path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/></svg>
+                <div>
+                  <h3>KEYFOLD 离线应急卡 · EMERGENCY KIT</h3>
+                  <small>All your keys. One fold. · 请存放在防火保险箱或物理安全位置</small>
+                </div>
+              </div>
+              <span class="ec-demo-ribbon">PROTOTYPE SYNTHETIC KEY · 勿用于真实密码</span>
+            </div>
+
+            <div class="ec-body-grid">
+              <div>
+                <div class="ec-meta-strip">
+                  <span>随机库空间：<strong class="mono">sp_9a7c-41f2-80e3</strong></span>
+                  <span>密钥代次：<strong class="mono">Gen 1</strong></span>
+                  <span>生成日期：<strong class="mono">2026-12-13</strong></span>
+                </div>
+
+                <div style="font-size:11.5px;font-weight:700;color:#475569;margin-bottom:6px;">
+                  256 位独立 Secret Key（采用无歧义字符集，不含 0/O/1/I/l · 高亮组用于下方核验）
+                </div>
+                <div class="secret-key-grid" id="skGrid"></div>
+
+                <div class="handwrite-box">
+                  <small>主密码记忆线索（手写留空 · 切勿将明文主密码与加密备份存放在同一位置）</small>
+                  <div class="handwrite-line"></div>
+                </div>
+              </div>
+
+              <div class="ec-qr-box">
+                <!-- Crisp geometric QR representation -->
+                <svg width="116" height="116" viewBox="0 0 29 29" shape-rendering="crispEdges">
+                  <rect width="29" height="29" fill="#ffffff"/>
+                  <!-- Finder TL -->
+                  <path d="M1 1h7v7h-7z M2 2v5h5v-5z M3 3h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+                  <!-- Finder TR -->
+                  <path d="M21 1h7v7h-7z M22 2v5h5v-5z M23 3h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+                  <!-- Finder BL -->
+                  <path d="M1 21h7v7h-7z M2 22v5h5v-5z M3 23h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+                  <!-- Data modules -->
+                  <path d="M10 2h2v2h-2zM14 2h3v1h-3zM18 3h1v3h-1zM10 5h3v2h-3zM15 5h2v2h-2zM10 9h2v3h-2zM13 10h4v2h-4zM18 9h2v2h-2zM22 10h2v2h-2zM26 10h2v3h-2zM2 10h3v2h-3zM6 11h2v3h-2zM2 14h2v2h-2zM5 15h3v2h-3zM10 14h2v2h-2zM14 14h3v3h-3zM19 13h3v2h-3zM24 14h3v2h-3zM1 18h4v1h-4zM7 17h2v2h-2zM11 18h2v3h-2zM15 19h2v2h-2zM19 17h2v3h-2zM22 18h4v2h-4zM10 23h3v2h-3zM14 22h2v4h-2zM18 22h3v2h-3zM23 22h2v3h-2zM26 23h2v4h-2zM10 26h2v2h-2zM17 25h4v3h-4z" fill="#0f172a"/>
+                </svg>
+                <small>仅含 Secret Key 离线导入码（不含主密码）</small>
+              </div>
+            </div>
+
+            <div class="ec-sep-footer">
+              <div><strong>① 纸质应急卡</strong><br/>与电脑、NAS 物理隔离存放</div>
+              <div><strong>② 主密码</strong><br/>由本人记忆，切勿存于网盘明文</div>
+              <div><strong>③ 完整加密备份</strong><br/>另存离网硬盘并附可信版本检查点</div>
+            </div>
+          </div>
+
+          <!-- Readability Verification -->
+          <div class="verify-box">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+              <strong style="font-size:13.5px;">✓ 抄录 / 打印可读性核验（完成前必检）</strong>
+              <div style="display:flex;gap:8px;">
+                <button class="mac-tool-btn" onclick="window.print()" style="border:1px solid var(--app-border-strong);background:var(--app-card);padding:5px 10px;border-radius:7px;font-size:12px;cursor:pointer;">🖨️ 打印离线应急卡</button>
+                <button class="mac-tool-btn" onclick="autoFillVerify()" style="border:1px solid var(--brand-ring);background:var(--brand-soft);color:var(--brand);padding:5px 10px;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;">一键填入核验组演示</button>
+              </div>
+            </div>
+            <div class="verify-inputs">
+              <div class="fg">
+                <label><span>输入第 3 组 (G3) 字符</span><span id="g3Stat"></span></label>
+                <input type="text" class="mono" id="checkG3" placeholder="例如：M8KQ" oninput="checkReadability()" />
+              </div>
+              <div class="fg">
+                <label><span>输入第 7 组 (G7) 字符</span><span id="g7Stat"></span></label>
+                <input type="text" class="mono" id="checkG7" placeholder="例如：R4TY" oninput="checkReadability()" />
+              </div>
+              <button class="btn-primary" id="verifyNextBtn" disabled onclick="goStep(4)">核验通过 · 继续 →</button>
+            </div>
+          </div>
+
+          <div class="wizard-footer">
+            <button class="btn-secondary" onclick="goStep(2)">← 返回密钥结构</button>
+            <span style="font-size:12px;color:var(--app-text-tertiary);">验证通过后才会允许跳过应急卡展示页</span>
+          </div>
+        </div>
+
+        <!-- STEP 4: CHOOSE SYNC MODE -->
+        <div class="step-pane" id="step-4">
+          <div class="step-heading">
+            <h2>选择初始同步模式（随时可切换，无需更换保险库）</h2>
+            <p>直连和自建中心传递同一份不可变密文对象，可交替使用。首版中心端完全可选。</p>
+          </div>
+
+          <div class="mode-grid">
+            <button class="mode-card selected" onclick="selectMode(this, 'local')">
+              <span class="pill pill-verified" style="width:fit-content;">推荐起点</span>
+              <h4>🔒 仅本机使用</h4>
+              <p>本地建库、Face ID / Touch ID 解锁、系统自动填充与定期离线加密备份，零网络依赖。</p>
+              <div class="tradeoff">代价：设备遗失时需依赖独立加密备份与应急卡恢复。</div>
+            </button>
+
+            <button class="mode-card" onclick="selectMode(this, 'p2p')">
+              <span class="pill pill-brand" style="width:fit-content;">Apple 局域网</span>
+              <h4>📱💻 设备直连同步</h4>
+              <p>一台 iPhone 和一台 Mac 在同一局域网通过 Bonjour 发现并面对面扫码授权，直接互换密文。</p>
+              <div class="tradeoff">代价：需两端同时在线且处于同一局域网，首版不做公网穿透。</div>
+            </button>
+
+            <button class="mode-card" onclick="selectMode(this, 'hub')">
+              <span class="pill pill-caution" style="width:fit-content;">异步中转</span>
+              <h4>🗄️ 连接群晖 / 自建中心</h4>
+              <p>手机外出修改后先上传密文离线，回家由 Mac 补取。支持自研群晖 SPK、普通容器或兼容服务。</p>
+              <div class="tradeoff">代价：需自维护服务；中心可观察流量元数据，不能读取明文。</div>
+            </button>
+          </div>
+
+          <div class="wizard-footer">
+            <button class="btn-secondary" onclick="goStep(3)">← 返回应急卡</button>
+            <button class="btn-primary" id="finishBtn" onclick="finishOnboarding()">完成建库并进入保险库</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- EMERGENCY RECOVERY MODE PREVIEW -->
+    <section class="wizard-shell" id="recoverPanel" style="display:none;padding:28px 32px;">
+      <div class="step-heading">
+        <h2>🆘 旧设备全部遗失 · 从离线加密备份与应急卡恢复</h2>
+        <p>严格遵循 <code>docs/cryptography.md</code> §1 &amp; §4：恢复需同时提供该版本对应的加密备份、主密码与应急卡，三者缺一不可。</p>
+      </div>
+
+      <div class="alert-box caution">
+        <span>🧭</span>
+        <div>
+          <strong>完整性诚实提示：</strong>若恢复材料不包含独立可信的最新版本检查点（例如仅从群晖同步中心拉取），新设备<strong>无法单独证明当前拿到的就是最新完整历史</strong>。恢复成功后请立即核查成员列表、撤销遗失设备、轮换密钥代次并制作新备份。
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="fg">
+          <label><span>1. 导入加密备份文件或连接中心空间</span></label>
+          <input type="text" value="keyfold-backup-2026-12-10-gen2.kfarchive (已校验完整性)" readonly />
+        </div>
+        <div class="fg">
+          <label><span>2. 扫描或输入离线应急卡 256 位 Secret Key</span></label>
+          <input type="text" class="mono" placeholder="KF1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" />
+        </div>
+        <div class="fg">
+          <label><span>3. 输入该备份对应的主密码</span></label>
+          <input type="password" placeholder="仅在本机离线执行 Argon2id 解包" />
+        </div>
+        <div class="fg">
+          <label><span>4. 独立可信版本检查点（可选但推荐）</span></label>
+          <input type="text" class="mono" placeholder="如：rev_8f3a19c2（缺失时恢复后标注“未核验完整性”）" />
+        </div>
+      </div>
+
+      <div class="wizard-footer">
+        <button class="btn-secondary" onclick="setFlowMode('create')">← 返回首次建库向导</button>
+        <button class="btn-primary" onclick="kfToast('原型演示：解包成功 → 将引导进入“撤销遗失设备与轮换密钥代次”向导')">离线验证并恢复保险库</button>
+      </div>
+    </section>
+
+    <!-- Spec Callouts -->
+    <section class="spec-panel" id="specPanel">
+      <h3>📐 架构与安全设计批注（映射至项目文档）</h3>
+      <div class="spec-grid">
+        <div class="spec-item">
+          <span class="spec-tag">cryptography.md §1</span>
+          <h4>强制验证应急卡可读性</h4>
+          <p>仅展示 Secret Key 容易被用户随手跳过。原型采用 8 组无歧义字符编码（剔除 <code>0/O/1/I/l</code>），并在进入下一步前抽检 G3、G7 两组以确认用户已准确抄录或清晰打印。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">cryptography.md §2</span>
+          <h4>Argon2id + 认证密钥包边界</h4>
+          <p>通过直观的分层图明确告诉用户：主密码与 Secret Key 仅用来派生短时解锁密钥以解包随机根密钥，日常改主密码只需重包根密钥，无需全库重写。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">cryptography.md §4</span>
+          <h4>三物分离防单点失守</h4>
+          <p>应急卡底部显式列出“纸质应急卡 / 主密码 / 加密备份”三者物理分离要求——单拿加密备份和主密码仍缺 Secret Key；三者齐备即具完全恢复能力。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">cryptography.md §1 · 遗失恢复</span>
+          <h4>恢复后强制提醒轮换与完整性边界</h4>
+          <p>切换顶部「旧设备全丢 · 应急恢复」可见：缺少可信检查点时主动提示无法证明历史最新，并引导恢复后撤销旧成员与轮换密钥代次。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared.js"></script>
+  <script>
+    const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+    let keyGroups = ['7X9M', 'Q4VP', 'M8KQ', '3NWF', '9C2H', 'B6JX', 'R4TY', '5D8E'];
+    let chosenSyncMode = 'local';
+
+    function renderKeyGroups() {
+      const grid = document.getElementById('skGrid');
+      grid.innerHTML = '';
+      keyGroups.forEach((grp, idx) => {
+        const num = idx + 1;
+        const isTarget = num === 3 || num === 7;
+        const div = document.createElement('div');
+        div.className = 'sk-cell' + (isTarget ? ' target-check' : '');
+        div.innerHTML = `<small>G${num}${isTarget ? ' · 核验组' : ''}</small><code>${grp}</code>`;
+        grid.appendChild(div);
+      });
+      document.getElementById('treeSkPreview').textContent = `KF1-${keyGroups[0]}-${keyGroups[1]}-…`;
+      document.getElementById('checkG3').value = '';
+      document.getElementById('checkG7').value = '';
+      checkReadability();
+    }
+
+    function regenerateKey() {
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      keyGroups = [];
+      for (let g = 0; g < 8; g++) {
+        let s = '';
+        for (let c = 0; c < 4; c++) {
+          s += ALPHABET[bytes[g * 4 + c] % ALPHABET.length];
+        }
+        keyGroups.push(s);
+      }
+      renderKeyGroups();
+      kfToast('已在本机通过 CSPRNG 重新生成演示用 256 位 Secret Key');
+    }
+
+    function goStep(n) {
+      document.querySelectorAll('.step-pane').forEach(p => p.classList.remove('active'));
+      document.getElementById('step-' + n).classList.add('active');
+      for (let i = 1; i <= 4; i++) {
+        const t = document.getElementById('tab-' + i);
+        t.classList.toggle('active', i === n);
+        t.classList.toggle('done', i < n);
+      }
+    }
+
+    function fillSamplePass(e) {
+      e.preventDefault();
+      const s = 'origami-cedar-vault-2026!';
+      document.getElementById('pw1').value = s;
+      document.getElementById('pw2').value = s;
+      evalPass();
+    }
+
+    function evalPass() {
+      const p1 = document.getElementById('pw1').value;
+      const p2 = document.getElementById('pw2').value;
+      const len = p1.length;
+      let score = 0;
+      if (len >= 8) score++;
+      if (len >= 12) score++;
+      if (len >= 16 && /[^a-zA-Z0-9]/.test(p1)) score++;
+      if (len >= 20) score++;
+      const colors = ['#dc2626', '#d97706', '#2554d4', '#0f766e'];
+      const labels = ['过短（建议至少 12 位）', '中等（建议增加随机词）', '较强（可继续增强）', '极佳（适合作为保险库主密码）'];
+      for (let i = 1; i <= 4; i++) {
+        document.getElementById('mb' + i).style.background = i <= score ? colors[score - 1] : 'var(--app-border)';
+      }
+      const matchNote = p2 && p1 !== p2 ? ' · ⚠️ 两次输入不一致' : (p2 && p1 === p2 ? ' · ✓ 两次输入一致' : '');
+      document.getElementById('strengthText').textContent = (score ? labels[score - 1] : '尚未输入主密码') + matchNote;
+      document.getElementById('entropyText').textContent = '估算熵：' + Math.round(len * 4.4) + ' bits';
+    }
+
+    function checkReadability() {
+      const v3 = document.getElementById('checkG3').value.trim().toUpperCase();
+      const v7 = document.getElementById('checkG7').value.trim().toUpperCase();
+      const ok3 = v3 === keyGroups[2];
+      const ok7 = v7 === keyGroups[6];
+      document.getElementById('g3Stat').innerHTML = ok3 ? '<span style="color:var(--verified)">✓ 匹配</span>' : '';
+      document.getElementById('g7Stat').innerHTML = ok7 ? '<span style="color:var(--verified)">✓ 匹配</span>' : '';
+      document.getElementById('verifyNextBtn').disabled = !(ok3 && ok7);
+    }
+
+    function autoFillVerify() {
+      document.getElementById('checkG3').value = keyGroups[2];
+      document.getElementById('checkG7').value = keyGroups[6];
+      checkReadability();
+      kfToast('已填入 G3 与 G7，可读性核验通过');
+    }
+
+    function selectMode(btn, mode) {
+      chosenSyncMode = mode;
+      document.querySelectorAll('.mode-card').forEach(c => c.classList.remove('selected'));
+      btn.classList.add('selected');
+    }
+
+    function finishOnboarding() {
+      if (chosenSyncMode === 'p2p') {
+        location.href = '04-device-pairing-flow.html';
+      } else if (chosenSyncMode === 'hub') {
+        location.href = '05-synology-dsm-console.html';
+      } else {
+        location.href = '01-ios-vault-and-unlock.html';
+      }
+    }
+
+    function setFlowMode(mode) {
+      document.getElementById('modeCreateBtn').classList.toggle('active', mode === 'create');
+      document.getElementById('modeRecoverBtn').classList.toggle('active', mode === 'recover');
+      document.getElementById('createWizard').style.display = mode === 'create' ? 'block' : 'none';
+      document.getElementById('recoverPanel').style.display = mode === 'recover' ? 'block' : 'none';
+    }
+
+    renderKeyGroups();
+  </script>
+</body>
+</html>

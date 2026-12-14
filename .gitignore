@@ -1,0 +1,15 @@
+.DS_Store
+.swiftpm/
+.build/
+target/
+DerivedData/
+xcuserdata/
+.env
+.env.*
+!.env.example
+*.kdbx
+*.keyx
+*.p12
+*.p8
+*.pem
+*.spk

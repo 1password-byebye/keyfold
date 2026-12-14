@@ -1,0 +1,76 @@
+/* Keyfold iOS · 21 靛蓝. One CSS px represents one design point. */
+:root {
+  --brand-base: #3E5176;
+  --brand-rim: #7586A7;
+  --brand-shadow: #324260;
+  --brand-mid: #B2C2DF;
+  --brand-pale: #DBE1EC;
+  --brand-glow: #3E517613;
+  --sky-opacity: .065;
+  --etch-opacity: .055;
+  --art-size: 148px;
+  --art-offset: 75px;
+  --identity-shine: 84%;
+  --radius: 22px;
+  --gutter: 20px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root,[data-theme="light"] {
+  color-scheme: light;
+  --brand: #3A4B6D;
+  --action: #3E5176;
+  --press: #324260;
+  --card: #FFFFFD;
+  --tint: #D9E0EC;
+  --wash: #E9ECF1;
+  --bloom: #C8D3E6;
+  --wave: #65779A;
+  --bg: #F4F5F8;
+  --tray: #E9EAEE;
+  --line: #E1E3E7;
+  --ink: #222C3D;
+  --sub: #5B5F5F;
+  --muted: #636767;
+  --hint: #969C9D;
+  --glass: #FFFEFCE6;
+  --edge: #FFFFFFBF;
+  --shadow: 0 1px 2px #222C3D05, 0 3px 13px #222C3D06;
+  --lift: inset 0 0 0 1px #222C3D0B, 0 3px 12px #222C3D08;
+  --ok: #087567;
+  --ok-bg: #e0f5ef;
+  --pending: #a45908;
+  --pending-bg: #fff0d9;
+  --danger: #c32b41;
+  --danger-bg: #ffeaed;
+  --gold: #ffb21b;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --brand: #BBCAE7;
+  --action: #60769D;
+  --press: #4F6181;
+  --tint: #333944;
+  --wash: #1C222E;
+  --bloom: #252F41;
+  --wave: #93A3C3;
+  --bg: #14171D;
+  --card: #20252D;
+  --tray: #272D36;
+  --line: #363D48;
+  --ink: #E9ECF0;
+  --sub: #B1B8BE;
+  --muted: #A0A6AD;
+  --hint: #7E898E;
+  --glass: #252A33EC;
+  --edge: rgba(255,255,255,.09);
+  --ok: #60d6be;
+  --ok-bg: #113b39;
+  --pending: #ffc06a;
+  --pending-bg: #402f1e;
+  --danger: #ff8994;
+  --danger-bg: #48232e;
+  --gold: #ffbf44;
+  --shadow: 0 4px 16px #0001;
+  --lift: inset 0 0 0 1px var(--edge), 0 4px 14px #0002;
+}

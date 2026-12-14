@@ -1,0 +1,8 @@
+[package]
+name = "keyfold-sync"
+edition = "2024"
+version = "0.1.0"
+publish = false
+description = "Local revision tracking for pre-authenticated Keyfold history"
+
+[dependencies]

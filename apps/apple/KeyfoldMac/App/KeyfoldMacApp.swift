@@ -1,0 +1,46 @@
+import KeyfoldCore
+import KeyfoldUI
+import SwiftUI
+
+@main
+struct KeyfoldMacApp: App {
+    @StateObject private var vault = VaultController()
+
+    var body: some Scene {
+        WindowGroup {
+            KeyfoldMacRootView(vault: vault)
+                .frame(minWidth: 880, minHeight: 580)
+        }
+        .defaultSize(width: 1140, height: 740)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("新建账号…") {
+                    NotificationCenter.default.post(name: .keyfoldMacNewLogin, object: nil)
+                }
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(!vault.isUnlocked)
+
+                Button("创建新身份…") {
+                    NotificationCenter.default.post(name: .keyfoldMacCreateIdentity, object: nil)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+
+            CommandMenu("保险库") {
+                Button("立即同步") {
+                    NotificationCenter.default.post(name: .keyfoldMacSyncNow, object: nil)
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!vault.isUnlocked)
+
+                Divider()
+
+                Button("立即锁定并擦除内存密钥") {
+                    vault.lockCurrentSession()
+                }
+                .keyboardShortcut("l", modifiers: .command)
+                .disabled(!vault.isUnlocked)
+            }
+        }
+    }
+}

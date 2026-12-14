@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>04 · 面对面设备配对与 X-Wing HPKE 后量子授权 — Keyfold 原型</title>
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .step-ribbon {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 820px) {
+      .step-ribbon { grid-template-columns: repeat(2, 1fr); }
+    }
+    .sr-btn {
+      border: 1px solid var(--app-border);
+      background: var(--app-card);
+      border-radius: 12px;
+      padding: 11px 13px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: all 0.14s;
+    }
+    .sr-btn:hover { border-color: var(--brand-ring); }
+    .sr-btn.active {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+    .sr-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--neutral-badge-soft);
+      color: var(--app-text-secondary);
+      font-size: 11.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .sr-btn.active .sr-num { background: var(--brand); color: #fff; }
+    .sr-btn strong { display: block; font-size: 12.6px; }
+    .sr-btn small { display: block; font-size: 11px; color: var(--app-text-tertiary); }
+
+    /* Dual Device Arena */
+    .dual-arena {
+      display: grid;
+      grid-template-columns: 1fr 190px 1fr;
+      gap: 16px;
+      align-items: stretch;
+    }
+    @media (max-width: 1020px) {
+      .dual-arena { grid-template-columns: 1fr; }
+    }
+
+    .dev-shell {
+      background: var(--app-card);
+      border: 1.5px solid var(--app-border-strong);
+      border-radius: 22px;
+      box-shadow: var(--shadow-device);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-height: 540px;
+    }
+    .dev-head {
+      padding: 13px 18px;
+      background: var(--app-sidebar);
+      border-bottom: 1px solid var(--app-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .dev-head-id {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .dev-head-id strong { display: block; font-size: 13.5px; }
+    .dev-head-id small { display: block; font-size: 11.2px; color: var(--app-text-tertiary); }
+
+    .dev-body {
+      padding: 20px 22px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Center Protocol Wire Monitor */
+    .wire-monitor {
+      background: var(--app-card-subtle);
+      border: 1px dashed var(--app-border-strong);
+      border-radius: 16px;
+      padding: 16px 13px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 12px;
+      text-align: center;
+    }
+    .wire-badge {
+      font-family: var(--font-mono);
+      font-size: 10.8px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 7px;
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+    .wire-badge.blocked {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+    .wire-arrow {
+      font-size: 20px;
+      color: var(--brand);
+      font-weight: 700;
+    }
+    .wire-list {
+      text-align: left;
+      font-size: 11.4px;
+      color: var(--app-text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .wire-list div {
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 8px;
+      padding: 6px 8px;
+    }
+    .wire-list strong { display: block; font-size: 11px; color: var(--app-text); margin-bottom: 1px; }
+
+    /* Fingerprint Display Card */
+    .fp-card {
+      background: var(--app-card-subtle);
+      border: 1.5px solid var(--app-border-strong);
+      border-radius: 14px;
+      padding: 14px;
+      text-align: center;
+    }
+    .fp-card.mismatch {
+      border-color: var(--danger);
+      background: var(--danger-soft);
+    }
+    .sigil-row {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .sigil-tile {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 800;
+      color: #fff;
+    }
+    .fp-hex {
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 750;
+      letter-spacing: 0.06em;
+      color: var(--app-text);
+      line-height: 1.7;
+    }
+    .fp-hex .diff-hi {
+      background: var(--danger);
+      color: #fff;
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    .qr-panel {
+      background: #ffffff;
+      color: #0f172a;
+      border: 1.5px solid var(--app-border-strong);
+      border-radius: 16px;
+      padding: 16px;
+      text-align: center;
+      margin: 0 auto;
+      max-width: 240px;
+    }
+    .qr-panel small {
+      display: block;
+      margin-top: 8px;
+      font-size: 11px;
+      color: #475569;
+    }
+
+    .scanner-frame {
+      background: #0c1220;
+      color: #e2e8f0;
+      border-radius: 16px;
+      padding: 20px;
+      text-align: center;
+      position: relative;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    .scan-box {
+      width: 120px;
+      height: 120px;
+      margin: 0 auto 12px;
+      border: 2.5px solid #60a5fa;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      color: #93c5fd;
+      box-shadow: 0 0 24px rgba(59, 130, 246, 0.25);
+    }
+
+    .info-box {
+      border-radius: 12px;
+      padding: 11px 13px;
+      font-size: 12.2px;
+      line-height: 1.5;
+      border: 1px solid var(--app-border);
+      background: var(--app-card-subtle);
+      color: var(--app-text-secondary);
+    }
+    .info-box.verified { background: var(--verified-soft); border-color: var(--verified-border); color: var(--app-text); }
+    .info-box.danger { background: var(--danger-soft); border-color: var(--danger-border); color: var(--app-text); }
+    .info-box.caution { background: var(--caution-soft); border-color: var(--caution-border); color: var(--app-text); }
+
+    .bonjour-item {
+      background: var(--app-card-subtle);
+      border: 1.5px solid var(--brand-ring);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .mini-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1.5px solid var(--app-border-strong);
+      background: var(--app-card-subtle);
+      font-size: 13.5px;
+      outline: none;
+    }
+    .mini-input:focus { border-color: var(--brand); }
+
+    .dev-footer {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--app-border);
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <header class="proto-topbar">
+    <a class="proto-brand" href="index.html">
+      <svg width="24" height="24" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#2554D4"/><path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff" fill-opacity="0.95"/><path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/><path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/><circle cx="16" cy="13.2" r="2.2" fill="#1E3A8A"/></svg>
+      <span>Keyfold 原型工作台</span>
+    </a>
+    <nav class="proto-nav">
+      <a href="index.html">总览</a>
+      <a href="00-ios-flow-map.html">00 iOS 全流程图</a>
+      <a href="01-ios-vault-and-unlock.html">01 iOS 完整端原型</a>
+      <a href="02-macos-vault-and-conflict.html">02 macOS 与冲突合并</a>
+      <a href="03-onboarding-emergency-kit.html">03 应急卡打印版</a>
+      <a class="active" href="04-device-pairing-flow.html">04 双端面对面配对</a>
+      <a href="05-synology-dsm-console.html">05 群晖 DSM 中心</a>
+    </nav>
+    <div class="proto-actions">
+      <button class="wb-btn active" id="specToggleBtn" onclick="kfToggleSpecs()">📐 架构批注</button>
+      <button class="wb-btn" id="themeToggleBtn" onclick="kfToggleTheme()">🌙 深色模式</button>
+    </div>
+  </header>
+
+  <main class="proto-stage">
+    <div class="stage-header">
+      <div class="stage-title">
+        <h1>04 · 双端面对面配对与 X-Wing HPKE 授权</h1>
+        <p>左右双设备联动演示完整配对协议；可通过右上角切换模拟「指纹不匹配 / 替换公钥阻断」与「系统版本低于 26 不支持原生后量子套件」。</p>
+      </div>
+      <div class="state-switcher">
+        <span class="label">安全边界模拟</span>
+        <button class="seg-btn active" id="scNormal" onclick="setScenario('normal')">✓ 正常面对面配对</button>
+        <button class="seg-btn danger" id="scMismatch" onclick="setScenario('mismatch')">⛔ 指纹不匹配（阻断）</button>
+        <button class="seg-btn caution" id="scOldOs" onclick="setScenario('oldos')">⚠️ 系统 &lt; 26 不支持</button>
+      </div>
+    </div>
+
+    <!-- 4-Step Synced Ribbon -->
+    <div class="step-ribbon">
+      <button class="sr-btn active" id="sbtn-1" onclick="setStep(1)">
+        <span class="sr-num">1</span>
+        <div><strong>Bonjour 局域网定位</strong><small>发现结果不含密钥</small></div>
+      </button>
+      <button class="sr-btn" id="sbtn-2" onclick="setStep(2)">
+        <span class="sr-num">2</span>
+        <div><strong>面对面扫码绑会话</strong><small>短期 X-Wing 公钥 + 挑战</small></div>
+      </button>
+      <button class="sr-btn" id="sbtn-3" onclick="setStep(3)">
+        <span class="sr-num">3</span>
+        <div><strong>独立核对会话指纹</strong><small>双签名 + X-Wing HPKE</small></div>
+      </button>
+      <button class="sr-btn" id="sbtn-4" onclick="setStep(4)">
+        <span class="sr-num">4</span>
+        <div><strong>交付并输入主密码</strong><small>销毁短期私钥 + 防重放</small></div>
+      </button>
+    </div>
+
+    <!-- Dual Device Arena -->
+    <section class="dual-arena">
+      <!-- LEFT DEVICE: EXISTING UNLOCKED MAC -->
+      <div class="dev-shell">
+        <div class="dev-head">
+          <div class="dev-head-id">
+            <span style="font-size:22px;">💻</span>
+            <div>
+              <strong>已解锁旧设备 · MacBook Pro</strong>
+              <small>授权方 · macOS 26.2 · 持有 Gen 2 成员资格</small>
+            </div>
+          </div>
+          <span class="pill pill-verified">已解锁</span>
+        </div>
+        <div class="dev-body" id="leftBody"></div>
+      </div>
+
+      <!-- CENTER: PROTOCOL WIRE MONITOR -->
+      <div class="wire-monitor" id="wireMonitor"></div>
+
+      <!-- RIGHT DEVICE: NEW IPHONE -->
+      <div class="dev-shell">
+        <div class="dev-head">
+          <div class="dev-head-id">
+            <span style="font-size:22px;">📱</span>
+            <div>
+              <strong>新设备 · iPhone 16 Pro</strong>
+              <small id="rightOsMeta">待加入方 · iOS 26.2 · 尚未持有密钥</small>
+            </div>
+          </div>
+          <span class="pill pill-neutral" id="rightStatusPill">待授权</span>
+        </div>
+        <div class="dev-body" id="rightBody"></div>
+      </div>
+    </section>
+
+    <!-- Spec Callouts -->
+    <section class="spec-panel" id="specPanel">
+      <h3>📐 架构与安全设计批注（映射至项目文档）</h3>
+      <div class="spec-grid">
+        <div class="spec-item">
+          <span class="spec-tag">architecture.md · 发现设备</span>
+          <h4>Bonjour 只做定位，不承载信任</h4>
+          <p>局域网发现广播与普通配对码绝不包含主密码或保险库密钥；真正建立信任锚点的是面对面扫码绑定的公钥指纹与双方核对一致的完整会话指纹。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">cryptography.md §3</span>
+          <h4>X-Wing HPKE + P-256 / ML-DSA-65 双签名</h4>
+          <p>新设备生成一次性短期 X-Wing 接收密钥对，旧设备加密封装 Secret Key 并附带双签名成员授权与可信检查点。完成后新设备立即销毁短期私钥并持久化作废标记以防重放。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">architecture.md · 第一原则</span>
+          <h4>无法核实身份立即暂停，保留离线可用</h4>
+          <p>点击顶部「⛔ 指纹不匹配（阻断）」可见：一旦发现指纹不一致（疑似公钥被替换），立即中止并清空会话，且旧设备的本机离线保险库完全不受影响。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">cryptography.md §3 · 兼容策略</span>
+          <h4>低于系统 26 明确拒降级</h4>
+          <p>点击顶部「⚠️ 系统 &lt; 26 不支持」可见：原生 CryptoKit X-Wing 与 ML-DSA 自系统 26 起可用；低于版本要求时明确提示不支持高安全配对，严禁静默降级。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared.js"></script>
+  <script>
+    let currentStep = 1;
+    let scenario = 'normal'; // normal | mismatch | oldos
+    let pairingAborted = false;
+    let newDeviceUnlocked = false;
+
+    function setScenario(sc) {
+      scenario = sc;
+      pairingAborted = false;
+      newDeviceUnlocked = false;
+      document.getElementById('scNormal').classList.toggle('active', sc === 'normal');
+      document.getElementById('scMismatch').classList.toggle('active', sc === 'mismatch');
+      document.getElementById('scOldOs').classList.toggle('active', sc === 'oldos');
+
+      if (sc === 'mismatch') currentStep = 3;
+      if (sc === 'oldos') currentStep = 1;
+      if (sc === 'normal' && currentStep === 3) {}
+      render();
+    }
+
+    function setStep(s) {
+      if (scenario === 'oldos' && s > 1) {
+        kfToast('当前模拟系统低于 26，高安全面对面配对已阻断，禁止静默降级');
+        return;
+      }
+      currentStep = s;
+      pairingAborted = false;
+      render();
+    }
+
+    function abortPairing() {
+      pairingAborted = true;
+      render();
+      kfToast('安全暂停：已中止配对并销毁短期会话，旧设备离线访问完全不受影响');
+    }
+
+    function finishNewDeviceUnlock() {
+      const inp = document.getElementById('newDevPw');
+      if (inp && !inp.value.trim()) inp.value = 'origami-cedar-vault-2026!';
+      newDeviceUnlocked = true;
+      render();
+      kfToast('新设备本地 Argon2id 解包根密钥成功！已成为 Gen 2 已核验成员');
+    }
+
+    function render() {
+      for (let i = 1; i <= 4; i++) {
+        document.getElementById('sbtn-' + i).classList.toggle('active', i === currentStep);
+      }
+
+      const rightOs = document.getElementById('rightOsMeta');
+      const rightPill = document.getElementById('rightStatusPill');
+      rightOs.textContent = scenario === 'oldos'
+        ? '待加入方 · iOS 18.4（无原生后量子 CryptoKit）'
+        : '待加入方 · iOS 26.2 · 原生 X-Wing + ML-DSA 可用';
+
+      if (scenario === 'oldos') {
+        rightPill.className = 'pill pill-caution';
+        rightPill.textContent = '系统版本不满足';
+      } else if (pairingAborted) {
+        rightPill.className = 'pill pill-danger';
+        rightPill.textContent = '配对已安全暂停';
+      } else if (newDeviceUnlocked && currentStep === 4) {
+        rightPill.className = 'pill pill-verified';
+        rightPill.textContent = '已授权 · 已核验';
+      } else {
+        rightPill.className = 'pill pill-neutral';
+        rightPill.textContent = '待授权';
+      }
+
+      const left = document.getElementById('leftBody');
+      const wire = document.getElementById('wireMonitor');
+      const right = document.getElementById('rightBody');
+
+      // Scenario: Old OS < 26 blocked at step 1
+      if (scenario === 'oldos') {
+        left.innerHTML = `
+          <div class="info-box caution">
+            <strong>⚠️ 能力协商失败：对端系统版本低于 26</strong><br/>
+            发现局域网设备「iPhone（iOS 18.4）」，其系统不支持 Apple 原生 X-Wing HPKE 与 ML-DSA-65 双签名接口。
+          </div>
+          <div class="info-box">
+            <strong>禁止静默降级策略（cryptography.md §3）：</strong><br/>
+            首版高安全面对面配对仅在原生支持或通过独立审计跨平台向量验证时开放。本机已拒绝自动降级到纯经典套件，原保险库离线访问不受影响。
+          </div>
+          <div class="dev-footer">
+            <button class="btn-secondary" onclick="setScenario('normal')">切换回 iOS 26 正常演示</button>
+          </div>
+        `;
+        wire.innerHTML = `
+          <span class="wire-badge blocked">CAPABILITY REJECTED</span>
+          <div class="wire-arrow" style="color:var(--danger);">✕</div>
+          <div class="wire-list">
+            <div><strong>能力协商校验</strong>需要 X-Wing + ML-DSA-65<br/>对端仅上报 iOS 18.4</div>
+            <div><strong>安全动作</strong>明确提示不支持，绝不静默降级</div>
+          </div>
+        `;
+        right.innerHTML = `
+          <div class="info-box danger">
+            <strong>⛔ 无法加入高安全保险库</strong><br/>
+            此设备运行 iOS 18.4，缺少系统 26 原生提供的后量子混合封装（X-Wing HPKE）与双签名能力。
+          </div>
+          <div class="info-box">
+            请将系统升级至 iOS 26 或更高版本后再发起面对面配对；Keyfold 不会为了兼容而悄悄降低密钥传递保护等级。
+          </div>
+          <div class="dev-footer">
+            <button class="btn-primary" onclick="setScenario('normal')">升级演示环境至 iOS 26</button>
+          </div>
+        `;
+        return;
+      }
+
+      // STEP 1: Bonjour discovery
+      if (currentStep === 1) {
+        left.innerHTML = `
+          <div style="font-size:15px;font-weight:700;">正在局域网寻找待加入设备…</div>
+          <div class="info-box">
+            通过 <code>Network.framework</code> 监听 Bonjour 服务 <code>_keyfold._tcp.local</code>。局域网发现结果<strong>仅用于网络定位</strong>，不作为身份信任依据。
+          </div>
+          <div class="bonjour-item">
+            <div>
+              <strong style="font-size:13.5px;">📱 iPhone 16 Pro（附近局域网）</strong>
+              <div class="mono" style="font-size:11.5px;color:var(--app-text-secondary);">fe80::a412… · 能力：X-Wing + ML-DSA-65</div>
+            </div>
+            <button class="btn-primary" style="padding:7px 12px;font-size:12px;" onclick="setStep(2)">扫码核验身份 →</button>
+          </div>
+          <div class="dev-footer">
+            <span class="pill pill-neutral">尚未交换任何密钥材料</span>
+          </div>
+        `;
+        wire.innerHTML = `
+          <span class="wire-badge">Bonjour mDNS</span>
+          <div class="wire-arrow">⇄</div>
+          <div class="wire-list">
+            <div><strong>当前广播内容</strong>仅服务名与局域网地址</div>
+            <div><strong>严禁包含</strong>✗ 主密码<br/>✗ Secret Key<br/>✗ 保险库根密钥</div>
+          </div>
+        `;
+        right.innerHTML = `
+          <div style="font-size:15px;font-weight:700;">从已有 Apple 设备加入 Keyfold</div>
+          <div class="info-box verified">
+            <strong>✓ 已在本机生成一次性短期接收密钥</strong><br/>
+            类型：<code>X-Wing (X25519 + ML-KEM-768)</code><br/>
+            硬件设备签名私钥独立生成于本机 Secure Enclave，配对完成后将立即销毁短期接收私钥。
+          </div>
+          <div class="info-box">
+            当前设备正广播局域网可达信息，等待你的旧设备发起面对面扫码。
+          </div>
+          <div class="dev-footer">
+            <button class="btn-primary" onclick="setStep(2)">显示一次性配对二维码 →</button>
+          </div>
+        `;
+      }
+
+      // STEP 2: Face-to-face QR scan
+      if (currentStep === 2) {
+        left.innerHTML = `
+          <div style="font-size:15px;font-weight:700;">扫描新设备屏幕上的配对二维码</div>
+          <div class="scanner-frame">
+            <div class="scan-box">对准右侧 QR 码</div>
+            <div style="font-size:12px;color:#cbd5e1;">正在绑定对端短期 X-Wing 公钥指纹与一次性会话挑战…</div>
+          </div>
+          <div class="info-box">
+            扫码仅建立物理面对面的公钥绑定；不会因服务器或局域网声称某个公钥合法而自动信任。
+          </div>
+          <div class="dev-footer">
+            <button class="btn-secondary" onclick="setStep(1)">← 返回</button>
+            <button class="btn-primary" onclick="setStep(3)">模拟扫码成功 → 进入指纹核对</button>
+          </div>
+        `;
+        wire.innerHTML = `
+          <span class="wire-badge">光学带外通道 (QR)</span>
+          <div class="wire-arrow">←</div>
+          <div class="wire-list">
+            <div><strong>二维码承载内容</strong>• 短期 X-Wing 公钥指纹<br/>• 一次性随机挑战<br/>• 协议版本与能力清单</div>
+            <div><strong>安全边界</strong>有效期 3 分钟 · 仅限单次消费 · 绝不含主密码或 Secret Key</div>
+          </div>
+        `;
+        right.innerHTML = `
+          <div style="font-size:15px;font-weight:700;text-align:center;">请用已解锁的 Mac 扫描此二维码</div>
+          <div class="qr-panel">
+            <svg width="160" height="160" viewBox="0 0 29 29" shape-rendering="crispEdges">
+              <rect width="29" height="29" fill="#ffffff"/>
+              <path d="M1 1h7v7h-7z M2 2v5h5v-5z M3 3h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+              <path d="M21 1h7v7h-7z M22 2v5h5v-5z M23 3h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+              <path d="M1 21h7v7h-7z M2 22v5h5v-5z M3 23h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+              <path d="M10 1h3v2h-3zM15 2h2v3h-2zM18 1h2v2h-2zM10 5h2v3h-2zM13 6h4v2h-4zM18 6h2v2h-2zM2 10h2v2h-2zM6 10h3v3h-3zM11 10h2v2h-2zM14 11h3v2h-3zM19 10h3v2h-3zM24 10h4v2h-4zM1 14h3v2h-3zM6 15h2v3h-2zM10 14h4v3h-4zM16 15h2v2h-2zM20 14h3v3h-3zM25 14h3v2h-3zM10 19h2v3h-2zM14 18h3v3h-3zM19 19h2v2h-2zM22 18h3v3h-3zM26 19h2v3h-2zM10 24h3v3h-3zM15 23h2v4h-2zM19 24h3v2h-3zM23 23h4v3h-4z" fill="#0f172a"/>
+            </svg>
+            <small>会话剩余有效：<strong class="mono" style="color:#2554d4;">02:45</strong><br/>仅绑定公钥指纹与一次性挑战</small>
+          </div>
+          <div class="dev-footer">
+            <button class="btn-primary" onclick="setStep(3)">下一步：双方比对完整指纹 →</button>
+          </div>
+        `;
+      }
+
+      // STEP 3: Mutual Fingerprint Verification (Normal vs Mismatch vs Aborted)
+      if (currentStep === 3) {
+        const isMismatch = scenario === 'mismatch';
+        if (pairingAborted) {
+          left.innerHTML = `
+            <div class="info-box danger">
+              <strong>🛑 已安全暂停配对并销毁本次会话</strong><br/>
+              因无法核实新设备身份指纹，本机未发送任何 Secret Key、成员授权或历史检查点。
+            </div>
+            <div class="info-box verified">
+              <strong>✓ 原设备离线访问完全不受影响</strong><br/>
+              MacBook Pro 上的保险库仍保持完整、已验证状态，可继续离线读写与自动填充。
+            </div>
+            <div class="dev-footer">
+              <button class="btn-secondary" onclick="setScenario('normal');setStep(3)">恢复正常匹配演示</button>
+            </div>
+          `;
+          wire.innerHTML = `
+            <span class="wire-badge blocked">SESSION ABORTED</span>
+            <div class="wire-arrow" style="color:var(--danger);">✕</div>
+            <div class="wire-list">
+              <div><strong>零密钥泄露</strong>未生成 X-Wing HPKE 密文包，短期会话已作废</div>
+              <div><strong>审计依据</strong>architecture.md 第一原则：安全优先于便利</div>
+            </div>
+          `;
+          right.innerHTML = `
+            <div class="info-box danger">
+              <strong>🛑 配对已中止</strong><br/>
+              已销毁本次短期 X-Wing 私钥并将该会话标记为作废，防止重放攻击。请确认周围网络环境后重新当面发起。
+            </div>
+            <div class="dev-footer">
+              <button class="btn-secondary" onclick="setScenario('normal');setStep(1)">重新开始配对</button>
+            </div>
+          `;
+          return;
+        }
+
+        left.innerHTML = `
+          <div style="font-size:15px;font-weight:700;">请目视核对两台设备的完整会话指纹</div>
+          <div class="fp-card">
+            <div class="sigil-row">
+              <div class="sigil-tile" style="background:#2554d4;">◆</div>
+              <div class="sigil-tile" style="background:#0f766e;">▲</div>
+              <div class="sigil-tile" style="background:#b45309;">●</div>
+              <div class="sigil-tile" style="background:#475569;">■</div>
+            </div>
+            <div class="fp-hex">7A3F · 92C1 · E40B<br/>51D8 · 2C6E · A819</div>
+            <div style="margin-top:8px;font-size:11.2px;color:var(--app-text-tertiary);">
+              已覆盖：协议版本 · 双方公钥 · 随机挑战 · 库 ID · Gen 2 · 能力协商
+            </div>
+          </div>
+          <div class="info-box ${isMismatch ? 'danger' : 'verified'}">
+            ${isMismatch
+              ? '<strong>⚠️ 注意对照右侧屏幕：</strong>右侧指纹后半段与本机不一致，疑似公钥被替换！请立即点击下方中止按钮。'
+              : '<strong>拟执行授权：</strong>使用 <code>X-Wing HPKE</code> 封装 Secret Key，并以本机 <code>P-256 + ML-DSA-65</code> 双签名签发成员资格与当前检查点。'}
+          </div>
+          <div class="dev-footer">
+            <button class="btn-danger" onclick="abortPairing()">⛔ 指纹不一致 · 暂停配对</button>
+            <button class="btn-primary" ${isMismatch ? 'onclick="kfToast(\'警告：当前处于指纹不匹配演示态！请点击红色按钮模拟安全暂停，或切回正常模式\')"' : 'onclick="setStep(4)"'}>
+              Touch ID 核对一致并授权 →
+            </button>
+          </div>
+        `;
+
+        wire.innerHTML = `
+          <span class="wire-badge ${isMismatch ? 'blocked' : ''}">${isMismatch ? '⚠️ FINGERPRINT MISMATCH' : 'TLS 1.3 + X-Wing HPKE'}</span>
+          <div class="wire-arrow" style="color:${isMismatch ? 'var(--danger)' : 'var(--brand)'};">${isMismatch ? '⚠️' : '→'}</div>
+          <div class="wire-list">
+            <div><strong>高安全算法套件</strong>密钥封装：X-Wing HPKE<br/>来源认证：P-256 + ML-DSA-65 双签名</div>
+            <div><strong>防篡改绑定</strong>双方身份、收件公钥、有效期与密钥代次全部纳入签名</div>
+          </div>
+        `;
+
+        right.innerHTML = `
+          <div style="font-size:15px;font-weight:700;">请与左侧 Mac 逐组核对以下指纹</div>
+          <div class="fp-card ${isMismatch ? 'mismatch' : ''}">
+            <div class="sigil-row">
+              <div class="sigil-tile" style="background:#2554d4;">◆</div>
+              <div class="sigil-tile" style="background:#0f766e;">▲</div>
+              <div class="sigil-tile" style="background:${isMismatch ? '#b91c1c' : '#b45309'};">${isMismatch ? '✕' : '●'}</div>
+              <div class="sigil-tile" style="background:${isMismatch ? '#b91c1c' : '#475569'};">${isMismatch ? '!' : '■'}</div>
+            </div>
+            <div class="fp-hex">
+              7A3F · 92C1 · ${isMismatch ? '<span class="diff-hi">FF90</span>' : 'E40B'}<br/>
+              ${isMismatch ? '<span class="diff-hi">004A</span>' : '51D8'} · 2C6E · A819
+            </div>
+            <div style="margin-top:8px;font-size:11.2px;color:${isMismatch ? 'var(--danger)' : 'var(--app-text-tertiary)'};font-weight:${isMismatch ? '700' : '400'};">
+              ${isMismatch ? '异常：检测到与扫码绑定不一致的会话指纹（模拟中间人替换公钥）' : '两组图腾与 24 位十六进制完全一致后，请在旧设备确认授权'}
+            </div>
+          </div>
+          <div class="dev-footer">
+            <button class="btn-danger" onclick="abortPairing()">中止并作废本次会话</button>
+          </div>
+        `;
+      }
+
+      // STEP 4: Delivery & Local Master Password Unlock on New Device
+      if (currentStep === 4) {
+        left.innerHTML = `
+          <div class="info-box verified">
+            <strong>✓ 已通过 X-Wing HPKE 加密交付授权包</strong><br/>
+            已将受保护的 Secret Key、<code>P-256 + ML-DSA-65</code> 双签名成员授权以及本机已核验检查点（<code>rev_m9e4 · Gen 2</code>）发送至 iPhone 16 Pro。
+          </div>
+          <div class="info-box">
+            <strong>为什么新设备仍需输入主密码？</strong><br/>
+            主密码从未通过局域网或二维码传输。即使有人窃取了本次配对密文，缺少本机输入的主密码依然无法派生解锁密钥。
+          </div>
+          <div class="dev-footer">
+            <button class="btn-secondary" onclick="location.href='02-macos-vault-and-conflict.html'">查看 macOS 设备列表</button>
+          </div>
+        `;
+
+        wire.innerHTML = `
+          <span class="wire-badge">X-Wing HPKE ENVELOPE</span>
+          <div class="wire-arrow">✓</div>
+          <div class="wire-list">
+            <div><strong>已传输（全加密+双签名）</strong>• 受保护 Secret Key<br/>• 成员授权证书<br/>• 独立可信检查点</div>
+            <div><strong>严禁传输</strong>✗ 主密码<br/>✗ 明文根密钥<br/>✗ 旧设备签名私钥</div>
+          </div>
+        `;
+
+        if (newDeviceUnlocked) {
+          right.innerHTML = `
+            <div class="info-box verified">
+              <strong>🎉 新设备已加入并完成离线解锁</strong><br/>
+              • Secret Key 已写入 <code>WhenPasscodeSetThisDeviceOnly</code> 钥匙串<br/>
+              • 短期 X-Wing 接收私钥已销毁<br/>
+              • 一次性配对会话已持久化作废标记（防重放）<br/>
+              • 已引入来自 MacBook Pro 的独立可信历史检查点
+            </div>
+            <div class="dev-footer">
+              <button class="btn-primary" onclick="location.href='01-ios-vault-and-unlock.html'">打开新 iPhone 保险库 →</button>
+            </div>
+          `;
+        } else {
+          right.innerHTML = `
+            <div class="info-box verified">
+              <strong>✓ 双签名校验通过 · 已接收受保护 Secret Key</strong><br/>
+              已销毁一次性 X-Wing 私钥并记录会话已消费。现在请在本机离线输入主密码以解包保险库根密钥。
+            </div>
+            <div>
+              <label style="display:block;font-size:12px;font-weight:650;color:var(--app-text-secondary);margin-bottom:6px;">
+                在本机输入主密码（仅用于本地 Argon2id 派生）
+              </label>
+              <input type="password" class="mini-input" id="newDevPw" placeholder="输入你的保险库主密码" onkeydown="if(event.key==='Enter') finishNewDeviceUnlock()" />
+            </div>
+            <div class="dev-footer">
+              <button class="btn-primary" style="width:100%;" onclick="finishNewDeviceUnlock()">Face ID 绑定钥匙串并离线解锁</button>
+            </div>
+          `;
+        }
+      }
+    }
+
+    render();
+  </script>
+</body>
+</html>

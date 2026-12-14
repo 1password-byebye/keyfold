@@ -1,0 +1,34 @@
+name: KeyfoldMac
+options:
+  bundleIdPrefix: app.keyfold
+  deploymentTarget:
+    macOS: "15.0"
+  xcodeVersion: "16.0"
+
+packages:
+  KeyfoldApple:
+    path: ..
+
+targets:
+  KeyfoldMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.mac
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/KeyfoldMac.entitlements
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: NO
+        COMBINE_HIDPI_IMAGES: YES
+    dependencies:
+      - package: KeyfoldApple
+        product: KeyfoldCore
+      - package: KeyfoldApple
+        product: KeyfoldUI
+      - package: KeyfoldApple
+        product: KeyfoldTransport

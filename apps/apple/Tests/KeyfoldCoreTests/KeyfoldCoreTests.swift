@@ -1,0 +1,643 @@
+import CryptoKit
+import Foundation
+import KeyfoldCore
+import KeyfoldTransport
+import Testing
+
+@Test func rustArgon2idAndRootKeyWrapRoundTripFromSwift() throws {
+    let salt = Data(repeating: 0x02, count: 16)
+    let secretKey = Data(repeating: 0x03, count: 32)
+
+    // Verify Emergency Kit format + checksum detection via Rust FFI.
+    let kit = try RustCryptoCore.formatSecretKey(secretKey)
+    #expect(kit.hasPrefix("KF1-"))
+    let parsed = try RustCryptoCore.parseSecretKey(kit)
+    #expect(parsed == secretKey)
+
+    var corrupted = kit
+    let last = corrupted.removeLast()
+    corrupted.append(last == "A" ? "B" : "A")
+    #expect(throws: KeyfoldCryptoError.invalidSecretKey) {
+        try RustCryptoCore.parseSecretKey(corrupted)
+    }
+
+    // Wrap & unwrap VaultRootKey via Rust Argon2id (64 MiB, 3, 4) + AES-256-GCM.
+    let vaultID = try RustCryptoCore.generateVaultID()
+    let rootKey = try RustCryptoCore.generateRootKey()
+    let envelope = try RustCryptoCore.wrapRootKey(
+        rootKey: rootKey,
+        masterPassword: "cedar-lantern-fold-2026!",
+        secretKey: secretKey,
+        vaultID: vaultID,
+        generation: 1
+    )
+
+    let unwrapped = try RustCryptoCore.unwrapRootKey(
+        envelope: envelope,
+        masterPassword: "cedar-lantern-fold-2026!",
+        secretKey: secretKey,
+        expectedVaultID: vaultID
+    )
+    #expect(unwrapped.rootKey == rootKey)
+    #expect(unwrapped.generation == 1)
+
+    // Wrong password fails cleanly.
+    #expect(throws: KeyfoldCryptoError.authenticationFailed) {
+        try RustCryptoCore.unwrapRootKey(
+            envelope: envelope,
+            masterPassword: "wrong-password",
+            secretKey: secretKey,
+            expectedVaultID: vaultID
+        )
+    }
+
+    // Verify RFC 6238 TOTP via Rust FFI.
+    let totp = try RustCryptoCore.computeTotp(
+        base32Secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+        timestamp: 59,
+        period: 30
+    )
+    #expect(totp.digits == "287082")
+    #expect(totp.remainingSeconds == 1)
+    let _ = salt
+}
+
+#if compiler(>=6.2)
+@available(iOS 26, macOS 26, *)
+@Test func rustXWingHPKEInteroperatesBidirectionallyWithAppleCryptoKit() throws {
+    let info = Data("keyfold/v0/enroll".utf8)
+    let aad = Data("one-time-session-challenge-123456".utf8)
+    let secretPayload = try RustCryptoCore.generateSecretKey()
+    let suite = HPKE.Ciphersuite.XWingMLKEM768X25519_SHA256_AES_GCM_256
+
+    // Direction A: Rust generates X-Wing keypair -> Apple CryptoKit seals -> Rust opens!
+    let rustKP = try RustCryptoCore.generateXWingKeyPair()
+    let applePubFromRust = try XWingMLKEM768X25519.PublicKey(rawRepresentation: rustKP.publicKey)
+    var appleSender = try HPKE.Sender(recipientKey: applePubFromRust, ciphersuite: suite, info: info)
+    let appleCT = try appleSender.seal(secretPayload, authenticating: aad)
+    let rustOpened = try RustCryptoCore.openXWingHPKE(
+        recipientSeed: rustKP.seed,
+        encapsulatedKey: appleSender.encapsulatedKey,
+        info: info,
+        aad: aad,
+        ciphertext: appleCT
+    )
+    #expect(rustOpened == secretPayload)
+
+    // Direction B: Apple CryptoKit generates X-Wing keypair -> Rust seals -> Apple CryptoKit opens!
+    let applePriv = try XWingMLKEM768X25519.PrivateKey.generate()
+    let (rustEnc, rustCT) = try RustCryptoCore.sealXWingHPKE(
+        recipientPublicKey: applePriv.publicKey.rawRepresentation,
+        info: info,
+        aad: aad,
+        plaintext: secretPayload
+    )
+    var appleRecipient = try HPKE.Recipient(
+        privateKey: applePriv,
+        ciphersuite: suite,
+        info: info,
+        encapsulatedKey: rustEnc
+    )
+    let appleOpened = try appleRecipient.open(rustCT, authenticating: aad)
+    #expect(appleOpened == secretPayload)
+}
+
+@available(iOS 26, macOS 26, *)
+@Test func rustMlDsa65InteroperatesBidirectionallyWithAppleCryptoKit() throws {
+    let context = Data("keyfold/v0/device-grant".utf8)
+    let message = Data("authorize-device-B-gen-2".utf8)
+
+    // Direction A: Rust signs -> Apple CryptoKit verifies!
+    let rustKP = try RustCryptoCore.generateMlDsa65KeyPair()
+    let rustSig = try RustCryptoCore.signMlDsa65(seed: rustKP.seed, context: context, message: message)
+    let applePubFromRust = try MLDSA65.PublicKey(rawRepresentation: rustKP.publicKey)
+    #expect(applePubFromRust.isValidSignature(rustSig, for: message, context: context))
+    #expect(!applePubFromRust.isValidSignature(rustSig, for: message, context: Data("wrong-ctx".utf8)))
+
+    // Direction B: Apple CryptoKit signs -> Rust verifies!
+    let applePriv = try MLDSA65.PrivateKey()
+    let appleSig = try applePriv.signature(for: message, context: context)
+    #expect(RustCryptoCore.verifyMlDsa65(
+        publicKey: applePriv.publicKey.rawRepresentation,
+        context: context,
+        message: message,
+        signature: appleSig
+    ))
+    #expect(!RustCryptoCore.verifyMlDsa65(
+        publicKey: applePriv.publicKey.rawRepresentation,
+        context: Data("wrong-ctx".utf8),
+        message: message,
+        signature: appleSig
+    ))
+}
+#endif
+
+@Test func rustSyncHistoryBridgeTracksConcurrentBranchesAndMissingParents() throws {
+    let scope = Data(repeating: 0x11, count: 32)
+    let root = Data(repeating: 0x00, count: 32)
+    let revA = Data(repeating: 0x01, count: 32)
+    let revB = Data(repeating: 0x02, count: 32)
+    let revC = Data(repeating: 0x03, count: 32)
+    let merge = Data(repeating: 0x04, count: 32)
+
+    let history = try RustSyncHistory(scope: scope, checkpoint: root)
+    #expect(try history.observeAuthenticated(scope: scope, revisionID: revA, parents: [root]) == .singleHead)
+    #expect(try history.observeAuthenticated(scope: scope, revisionID: revB, parents: [root]) == .preserveBranches)
+    #expect(try history.heads().count == 2)
+
+    #expect(throws: HistoryObserveError.missingParent(revC)) {
+        try history.observeAuthenticated(scope: scope, revisionID: merge, parents: [revA, revC])
+    }
+
+    #expect(try history.observeAuthenticated(scope: scope, revisionID: merge, parents: [revA, revB]) == .singleHead)
+    #expect(try history.heads() == [merge])
+}
+
+@MainActor
+@Test func multiIdentityIsolationZeroPlaintextOnDiskAndSynologySafetyChecks() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("KeyfoldTest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let keychain = InMemoryKeychainStore()
+    let storage = try EncryptedVaultStorage(rootDirectory: tempDir)
+    let controller = VaultController(keychain: keychain, storage: storage)
+
+    // 1. Create Personal identity & add sensitive credential.
+    let personalReceipt = try await controller.createIdentity(
+        displayName: "Jianbo · 个人",
+        glyph: .user,
+        masterPassword: "personal-master-pass-2026!",
+        requireBiometry: false
+    )
+    #expect(personalReceipt.emergencyKitGroups.count == 14)
+
+    let secretMarker = "UltraSecretPassword_9941!"
+    let otpField = ExtraField(
+        type: .otp,
+        label: "一次性密码",
+        value: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    )
+    _ = try controller.saveLoginItem(
+        title: "GitHub",
+        domain: "github.com",
+        username: "dev@keyfold.example",
+        password: secretMarker,
+        notes: "PrivateHardwareKeyNote_XYZ",
+        sections: [FieldSection(name: "", fields: [otpField])]
+    )
+    #expect(controller.items.count == 1)
+    #expect(controller.items[0].primaryOTPField?.value == "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+
+    // 2. Scan ALL files on disk inside tempDir — ZERO plaintext markers allowed!
+    let enumerator = FileManager.default.enumerator(at: tempDir, includingPropertiesForKeys: nil)
+    let forbiddenMarkers = [
+        "GitHub",
+        secretMarker,
+        "dev@keyfold.example",
+        "PrivateHardwareKeyNote_XYZ",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    ]
+    while let fileURL = enumerator?.nextObject() as? URL {
+        if let data = try? Data(contentsOf: fileURL) {
+            for marker in forbiddenMarkers {
+                #expect(data.range(of: Data(marker.utf8)) == nil)
+            }
+        }
+    }
+
+    // 3. Create Work identity -> wipes Personal memory and isolates storage.
+    let workReceipt = try await controller.createIdentity(
+        displayName: "Jianbo · 工作",
+        glyph: .work,
+        masterPassword: "work-master-pass-2026!",
+        requireBiometry: false
+    )
+    #expect(controller.profiles.count == 2)
+    #expect(controller.items.isEmpty)
+
+    // Duplicate identity display name is rejected.
+    await #expect(throws: VaultActionError.duplicateIdentityName) {
+        try await controller.createIdentity(
+            displayName: "Jianbo · 工作",
+            glyph: .shield,
+            masterPassword: "another-password-2026!",
+            requireBiometry: false
+        )
+    }
+
+    // 4. Switch back to Personal -> automatically locks Work & requires Personal password.
+    controller.switchIdentity(to: personalReceipt.profile.id)
+    #expect(!controller.isUnlocked)
+    #expect(controller.items.isEmpty)
+
+    // Wrong password fails.
+    let badUnlock = await controller.unlockSelectedIdentity(masterPassword: "work-master-pass-2026!")
+    #expect(!badUnlock)
+    #expect(!controller.isUnlocked)
+
+    // Right password unlocks and recovers encrypted GitHub entry!
+    let goodUnlock = await controller.unlockSelectedIdentity(masterPassword: "personal-master-pass-2026!")
+    #expect(goodUnlock)
+    #expect(controller.isUnlocked)
+    #expect(controller.items.count == 1)
+    #expect(controller.items[0].password == secretMarker)
+
+    // 5. Verify Synology network exposure classifier.
+    #expect(SynologyHubClient.evaluateNetworkSafety(urlString: "https://nas.home.arpa:8443") == .privateOrVPN)
+    #expect(SynologyHubClient.evaluateNetworkSafety(urlString: "https://192.168.31.10:8443") == .privateOrVPN)
+    #expect(SynologyHubClient.evaluateNetworkSafety(urlString: "https://public-nas.example.com:8443") == .publicExposureWarning)
+    #expect(SynologyHubClient.evaluateNetworkSafety(urlString: "http://nas.home.arpa:8443") == .invalidURL)
+    let _ = workReceipt
+}
+
+@MainActor
+@Test func platformMultiAccountGroupingDefaultsAndDuplicateProtection() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("KeyfoldMultiAcc-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let controller = VaultController(
+        keychain: InMemoryKeychainStore(),
+        storage: try EncryptedVaultStorage(rootDirectory: tempDir)
+    )
+    _ = try await controller.createIdentity(
+        displayName: "lin.chen",
+        glyph: .user,
+        masterPassword: "indigo21-vault-password!",
+        requireBiometry: false
+    )
+
+    // Exact domain validation rejects malformed domains.
+    #expect(throws: VaultActionError.invalidDomain) {
+        try controller.saveLoginItem(
+            title: "Bad",
+            domain: "https://github.com/path",
+            username: "u1",
+            password: "pw1"
+        )
+    }
+
+    // Add 3 accounts under exact domain `github.com`.
+    let acc1 = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "lin.chen@company.example", password: "pw1")
+    let acc2 = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "lin.dev@personal.example", password: "pw2")
+    let acc3 = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "ci-bot@studio.example", password: "pw3")
+
+    // Exact-domain grouping keeps `gist.github.com` separate from `github.com`!
+    _ = try controller.saveLoginItem(title: "GitHub Gist", domain: "gist.github.com", username: "lin.chen@company.example", password: "pw4")
+
+    // Duplicate username on the exact same domain is rejected.
+    #expect(throws: VaultActionError.duplicateUsername) {
+        try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "lin.dev@personal.example", password: "dup")
+    }
+
+    let groups = controller.platformGroups()
+    #expect(groups.count == 2)
+    let ghAccounts = controller.accounts(forDomain: "github.com")
+    #expect(ghAccounts.count == 3)
+
+    // Set default account to acc2 -> moves to index 0!
+    controller.setDefaultAccount(acc2.id, forDomain: "github.com")
+    #expect(controller.accounts(forDomain: "github.com").first?.id == acc2.id)
+
+    // Platform favorite toggle marks every account on that platform.
+    try controller.togglePlatformFavorite(domain: "github.com")
+    #expect(controller.favoritePlatforms.count == 1)
+    #expect(controller.accounts(forDomain: "github.com").allSatisfy { $0.isFavorite })
+
+    // Editing an existing account keeps logical UUID and updates latest revision on unlock.
+    _ = try controller.saveLoginItem(
+        existingID: acc1.id,
+        title: "GitHub",
+        domain: "github.com",
+        username: "lin.chen@company.example",
+        password: "pw1-rotated-v2"
+    )
+    controller.lockCurrentSession()
+    #expect(await controller.unlockSelectedIdentity(masterPassword: "indigo21-vault-password!"))
+    #expect(controller.accounts(forDomain: "github.com").count == 3)
+    #expect(controller.items.first(where: { $0.id == acc1.id })?.password == "pw1-rotated-v2")
+    let _ = acc3
+}
+
+@MainActor
+@Test func customEightFieldTypesEncryptedRoundTripAndMasterPasswordRotation() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("KeyfoldFields-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let controller = VaultController(
+        keychain: InMemoryKeychainStore(),
+        storage: try EncryptedVaultStorage(rootDirectory: tempDir)
+    )
+    _ = try await controller.createIdentity(
+        displayName: "dev.vault",
+        glyph: .shield,
+        masterPassword: "old-master-password-2026!",
+        requireBiometry: false
+    )
+
+    let sections: [FieldSection] = [
+        FieldSection(name: "", fields: [
+            ExtraField(type: .otp, label: "一次性密码", value: "JBSWY3DPEHPK3PXP"),
+            ExtraField(type: .email, label: "备用邮箱", value: "backup.secret@example.org"),
+            ExtraField(type: .tel, label: "验证手机", value: "+86 13800138000")
+        ]),
+        FieldSection(name: "账号恢复", fields: [
+            ExtraField(type: .question, label: "小学第一任班主任", value: "SecretTeacherAnswer99"),
+            ExtraField(type: .password, label: "恢复密码", value: "RecoveryVaultPin_8821!")
+        ]),
+        FieldSection(name: "项目资料", fields: [
+            ExtraField(type: .text, label: "组织 ID", value: "ORG-KEYFOLD-42"),
+            ExtraField(type: .url, label: "内网控制台", value: "https://internal.company.example"),
+            ExtraField(type: .address, label: "寄送地址", value: "测试路 88 号", region: "上海市徐汇区", postal: "200030")
+        ])
+    ]
+
+    let saved = try controller.saveLoginItem(
+        title: "GitHub",
+        domain: "github.com",
+        username: "lin.chen@company.example",
+        password: "PrimaryPass_7711!",
+        notes: "Hardware security key required",
+        sections: sections
+    )
+    #expect(saved.hasExtendedFields)
+
+    // Verify ZERO custom-field plaintext anywhere on disk.
+    let markers = [
+        "SecretTeacherAnswer99",
+        "RecoveryVaultPin_8821!",
+        "ORG-KEYFOLD-42",
+        "backup.secret@example.org",
+        "上海市徐汇区测试路"
+    ]
+    let enumerator = FileManager.default.enumerator(at: tempDir, includingPropertiesForKeys: nil)
+    while let url = enumerator?.nextObject() as? URL {
+        if let data = try? Data(contentsOf: url) {
+            for marker in markers {
+                #expect(data.range(of: Data(marker.utf8)) == nil)
+            }
+        }
+    }
+
+    // Rotate Master Password — old fails, new unlocks all 8 field types intact!
+    await #expect(throws: VaultActionError.wrongCurrentPassword) {
+        try await controller.changeMasterPassword(
+            currentPassword: "wrong-old-password",
+            newPassword: "new-master-password-2026!"
+        )
+    }
+
+    try await controller.changeMasterPassword(
+        currentPassword: "old-master-password-2026!",
+        newPassword: "new-master-password-2026!"
+    )
+
+    controller.lockCurrentSession()
+    #expect(!(await controller.unlockSelectedIdentity(masterPassword: "old-master-password-2026!")))
+    #expect(await controller.unlockSelectedIdentity(masterPassword: "new-master-password-2026!"))
+
+    let recovered = try #require(controller.items.first(where: { $0.id == saved.id }))
+    #expect(recovered.sections.count == 3)
+    let allRecoveredTypes = Set(recovered.sections.flatMap(\.fields).map(\.type))
+    #expect(allRecoveredTypes == Set(ExtraFieldType.allCases))
+    #expect(recovered.sections[1].name == "账号恢复")
+    #expect(recovered.sections[1].fields[0].label == "小学第一任班主任")
+    #expect(recovered.sections[1].fields[0].value == "SecretTeacherAnswer99")
+    #expect(recovered.sections[2].fields[2].region == "上海市徐汇区")
+    #expect(recovered.sections[2].fields[2].postal == "200030")
+}
+
+@Test func rustKFS1WireFrameAndScopeFFIRoundTrip() throws {
+    let header = Data(#"{"op":"PUT","spaceID":"sp_0123"}"#.utf8)
+    let payload = Data("KFR1_encrypted_payload".utf8)
+    let frame = try RustCryptoCore.encodeWireFrame(headerJSON: header, payload: payload)
+    #expect(frame.count == 4 + 9 + header.count + payload.count)
+
+    let body = frame.subdata(in: 4..<frame.count)
+    let decoded = try RustCryptoCore.decodeWireFrame(body: body)
+    #expect(decoded.headerJSON == header)
+    #expect(decoded.payload == payload)
+
+    // Corrupted magic fails closed.
+    var badBody = body
+    badBody[0] = 0x58 // 'X'
+    #expect(throws: KeyfoldCryptoError.malformedEncoding) {
+        try RustCryptoCore.decodeWireFrame(body: badBody)
+    }
+
+    let vid = try RustCryptoCore.generateVaultID()
+    let scope1 = RustCryptoCore.computeSyncScope(vaultID: vid, generation: 1)
+    let scope2 = RustCryptoCore.computeSyncScope(vaultID: vid, generation: 2)
+    #expect(scope1.count == 32)
+    #expect(scope1 != scope2)
+}
+
+@MainActor
+@Test func endToEndLANPeerXWingPairingSyncConflictAndTwoParentMerge() async throws {
+    let dirA = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldPeerA-\(UUID().uuidString)", isDirectory: true)
+    let dirB = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldPeerB-\(UUID().uuidString)", isDirectory: true)
+    defer {
+        try? FileManager.default.removeItem(at: dirA)
+        try? FileManager.default.removeItem(at: dirB)
+    }
+
+    let deviceA = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirA))
+    let deviceB = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirB))
+    defer {
+        deviceA.stopLANServer()
+        deviceB.stopLANServer()
+    }
+
+    // 1. Device A creates identity & adds encrypted credentials with custom fields.
+    _ = try await deviceA.createIdentity(
+        displayName: "Jianbo · 个人",
+        glyph: .user,
+        masterPassword: "shared-master-password-2026!",
+        requireBiometry: false
+    )
+    let gh = try deviceA.saveLoginItem(
+        title: "GitHub",
+        domain: "github.com",
+        username: "jianbo@example.com",
+        password: "InitialPassword_V1!",
+        notes: "Initial note",
+        sections: [FieldSection(name: "账号恢复", fields: [
+            ExtraField(type: .question, label: "第一只宠物", value: "Milo")
+        ])]
+    )
+
+    // 2. Device B opens a real LAN X-Wing HPKE pairing receiver over TCP loopback.
+    let (portB, _, receiverFP) = try await deviceB.startReceivingPairing(advertiseBonjour: false)
+    #expect(portB > 0)
+
+    // 3. Device A connects to Device B, verifies exact matching 6-group Rust X-Wing fingerprint,
+    //    seals Secret Key + KFW1 via X-Wing HPKE, and transfers it over KFS1 wire frames.
+    let (offer, senderFP) = try await deviceA.fetchPeerPairingOffer(host: "127.0.0.1", port: portB)
+    #expect(senderFP == receiverFP)
+    _ = try await deviceA.completeXWingPairingAsSender(offer: offer, host: "127.0.0.1", port: portB)
+
+    // 4. Device B now holds the paired profile LOCKED; must enter Master Password to unlock!
+    #expect(deviceB.profiles.count == 1)
+    #expect(!deviceB.isUnlocked)
+    #expect(await deviceB.unlockSelectedIdentity(masterPassword: "shared-master-password-2026!"))
+
+    // 5. Device A starts LAN server & Device B syncs directly over real TCP KFS1 frames!
+    let portA = try await deviceA.startLANServer(advertiseBonjour: false)
+    let syncSum = try await deviceB.syncWithLANPeer(host: "127.0.0.1", port: portA)
+    #expect(syncSum.downloadedCount == 1)
+    #expect(syncSum.checkpointVerified)
+    #expect(deviceB.items.count == 1)
+    #expect(deviceB.items[0].password == "InitialPassword_V1!")
+    #expect(deviceB.items[0].sections[0].fields[0].value == "Milo")
+    if case .p2pVerified = deviceB.activeProfile?.honestSyncState {
+        // Honest P2P verified status confirmed!
+    } else {
+        Issue.record("Expected .p2pVerified after direct LAN sync")
+    }
+
+    // 6. Both devices edit GitHub offline -> real concurrent conflict (`PreserveBranches`)!
+    _ = try deviceA.saveLoginItem(
+        existingID: gh.id,
+        title: "GitHub",
+        domain: "github.com",
+        username: "jianbo@example.com",
+        password: "MacOfflineEdit_V2A!",
+        notes: "Edited on Mac"
+    )
+    _ = try deviceB.saveLoginItem(
+        existingID: gh.id,
+        title: "GitHub",
+        domain: "github.com",
+        username: "jianbo@example.com",
+        password: "iPhoneOfflineEdit_V2B!",
+        notes: "Edited on iPhone"
+    )
+
+    // Sync Device B <-> Device A over LAN -> BOTH diverging revisions preserved!
+    let conflictSync = try await deviceB.syncWithLANPeer(host: "127.0.0.1", port: portA)
+    #expect(conflictSync.conflictCount == 1)
+    #expect(deviceB.conflicts.count == 1)
+    let passwords = Set(deviceB.conflicts[0].branches.map(\.password))
+    #expect(passwords == ["MacOfflineEdit_V2A!", "iPhoneOfflineEdit_V2B!"])
+
+    // 7. Resolve conflict explicitly on Device B -> creates real 2-parent Merge revision!
+    let merged = try deviceB.resolveConflict(
+        itemID: gh.id,
+        title: "GitHub",
+        domain: "github.com",
+        username: "jianbo@example.com",
+        password: "MergedFinalPassword_V3!",
+        notes: "Merged Mac + iPhone changes",
+        sections: deviceB.conflicts[0].branches[0].sections
+    )
+    #expect(deviceB.conflicts.isEmpty)
+    #expect(merged.password == "MergedFinalPassword_V3!")
+
+    // 8. Sync converged 2-parent merge back to Device A -> Device A also converges to SingleHead!
+    _ = try await deviceA.syncWithLANPeer(host: "127.0.0.1", port: portB)
+    #expect(deviceA.conflicts.isEmpty)
+    #expect(deviceA.items.first(where: { $0.id == gh.id })?.password == "MergedFinalPassword_V3!")
+}
+
+@MainActor
+@Test func syncHubHonestUnverifiedStatusMissingParentPauseAndOfflineEmergencyRecovery() async throws {
+    actor MockHubTransport: CiphertextTransport {
+        private var store: [String: Data] = [:]
+
+        func list(after cursor: Data?) async throws -> ObjectPage {
+            let sorted = store.keys.sorted()
+            let ids = try sorted.map { hex -> ObjectID in
+                var d = Data(capacity: 32)
+                var idx = hex.startIndex
+                while idx < hex.endIndex {
+                    let next = hex.index(idx, offsetBy: 2)
+                    d.append(UInt8(hex[idx..<next], radix: 16)!)
+                    idx = next
+                }
+                return try ObjectID(digest: d)
+            }
+            return ObjectPage(ids: ids, next: nil)
+        }
+
+        func put(_ object: SealedObject) async throws {
+            let hex = object.id.digest.map { String(format: "%02x", $0) }.joined()
+            store[hex] = object.bytes
+        }
+
+        func fetch(_ id: ObjectID, limit: Int) async throws -> Data {
+            let hex = id.digest.map { String(format: "%02x", $0) }.joined()
+            guard let bytes = store[hex] else { throw TransportError.missingObject }
+            return bytes
+        }
+
+        func removeObject(hex: String) {
+            store.removeValue(forKey: hex)
+        }
+    }
+
+    let dirA = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldHubA-\(UUID().uuidString)", isDirectory: true)
+    let dirC = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldHubC-\(UUID().uuidString)", isDirectory: true)
+    defer {
+        try? FileManager.default.removeItem(at: dirA)
+        try? FileManager.default.removeItem(at: dirC)
+    }
+
+    let hub = MockHubTransport()
+    let storageA = try EncryptedVaultStorage(rootDirectory: dirA)
+    let deviceA = VaultController(keychain: InMemoryKeychainStore(), storage: storageA)
+    let receipt = try await deviceA.createIdentity(
+        displayName: "HubUser",
+        glyph: .shield,
+        masterPassword: "hub-master-password-2026!",
+        requireBiometry: false
+    )
+    deviceA.initiateSynologyBinding(endpointURL: "https://nas.home.arpa:8443")
+    deviceA.approveSynologyBinding()
+
+    let v1 = try deviceA.saveLoginItem(title: "Cloudflare", domain: "dash.cloudflare.com", username: "ops@example.com", password: "CF_V1!")
+    let v2 = try deviceA.saveLoginItem(existingID: v1.id, title: "Cloudflare", domain: "dash.cloudflare.com", username: "ops@example.com", password: "CF_V2!")
+
+    // Push through hub -> honest status stays `.hubUnverified` (NEVER `.p2pVerified`)!
+    let pushSum = try await deviceA.syncWithTransport(hub, channel: .synologyHub)
+    #expect(pushSum.uploadedCount == 2)
+    #expect(!pushSum.checkpointVerified)
+    if case .hubUnverified = deviceA.activeProfile?.honestSyncState {
+        // Confirmed honest hub status!
+    } else {
+        Issue.record("Hub sync MUST remain .hubUnverified")
+    }
+
+    // Recover vault offline on a brand-new Device C using ONLY Emergency Kit (`KF1-...`) + Master Password + KFW1!
+    let kfw1 = try storageA.loadWrappedRootKey(spaceID: receipt.profile.spaceIDString)
+    let deviceC = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirC))
+    _ = try await deviceC.recoverIdentity(
+        displayName: "HubUser · 恢复",
+        glyph: .shield,
+        emergencyKit: receipt.emergencyKitString,
+        masterPassword: "hub-master-password-2026!",
+        wrappedRootKeyEnvelope: kfw1,
+        requireBiometry: false
+    )
+
+    // Simulate malicious / incomplete hub omitting genesis `v1` while serving `v2` -> MissingParent MUST pause sync!
+    await hub.removeObject(hex: v1.objectIDHex)
+    let gapSum = try await deviceC.syncWithTransport(hub, channel: .synologyHub)
+    #expect(gapSum.missingParentHex != nil)
+    #expect(deviceC.items.isEmpty) // Did NOT accept incomplete history!
+    if case .historyGapPaused = deviceC.activeProfile?.honestSyncState {
+        // Confirmed history gap protection!
+    } else {
+        Issue.record("Expected .historyGapPaused when hub omits parent revision")
+    }
+
+    // Restore missing genesis object on hub -> Device C now syncs & decrypts V2 cleanly!
+    let v1Bytes = try storageA.loadSealedObject(objectIDHex: v1.objectIDHex, spaceID: receipt.profile.spaceIDString)
+    try await hub.put(try SealedObject(sealedBytes: v1Bytes, limit: SyncEngine.maxObjectBytes))
+    let okSum = try await deviceC.syncWithTransport(hub, channel: .synologyHub)
+    #expect(okSum.missingParentHex == nil)
+    #expect(deviceC.items.count == 1)
+    #expect(deviceC.items[0].password == "CF_V2!")
+    let _ = v2
+}

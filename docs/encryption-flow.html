@@ -1,0 +1,2204 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Keyfold 本机到端到端全链路加密流程详解</title>
+  <style>
+    :root {
+      --bg: #F4F5F8;
+      --surface: #FFFFFD;
+      --surface-soft: #EEF1F7;
+      --surface-tint: #E4E9F3;
+      --surface-wash: #DCE3F0;
+      --ink: #182230;
+      --sub: #5A6678;
+      --muted: #7C8798;
+      --line: rgba(24, 34, 48, 0.10);
+      --line-strong: rgba(24, 34, 48, 0.16);
+      --brand: #3A4B6D;
+      --action: #3E5176;
+      --action-hover: #324364;
+      --ok: #1E7B54;
+      --ok-bg: #E6F4EC;
+      --warn: #A86414;
+      --warn-bg: #FDF2DF;
+      --danger: #B43838;
+      --danger-bg: #FCEAEA;
+      --code-bg: #182130;
+      --code-ink: #E6ECF8;
+      --shadow: 0 10px 30px rgba(24, 34, 48, 0.06);
+      --radius: 20px;
+      --radius-sm: 13px;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+
+    html[data-theme="dark"] {
+      --bg: #14171D;
+      --surface: #20252D;
+      --surface-soft: #262C36;
+      --surface-tint: #2B3342;
+      --surface-wash: #313B4D;
+      --ink: #EEF2F8;
+      --sub: #9AA6B8;
+      --muted: #738094;
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --brand: #BBCAE7;
+      --action: #60769D;
+      --action-hover: #7088B0;
+      --ok: #47C58B;
+      --ok-bg: rgba(71, 197, 139, 0.14);
+      --warn: #F0B45A;
+      --warn-bg: rgba(240, 180, 90, 0.14);
+      --danger: #F07171;
+      --danger-bg: rgba(240, 113, 113, 0.15);
+      --code-bg: #11151C;
+      --code-ink: #DCE5F6;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Ambient top-right Indigo 21 glow */
+    .page-glow {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(640px 420px at 92% -4%, rgba(62, 81, 118, 0.14), transparent 68%),
+        radial-gradient(480px 360px at 8% 12%, rgba(96, 118, 157, 0.07), transparent 65%);
+    }
+
+    /* Sticky Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      border-bottom: 1px solid var(--line);
+    }
+    .topbar-inner {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 17px;
+      letter-spacing: -0.02em;
+    }
+    .brand-tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--brand);
+      background: var(--surface-tint);
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .nav a {
+      text-decoration: none;
+      color: var(--sub);
+      font-size: 13.5px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 999px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav a:hover {
+      background: var(--surface-tint);
+      color: var(--ink);
+    }
+    .theme-btn {
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .theme-btn:hover { background: var(--surface-tint); }
+
+    /* Container */
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 32px 24px 88px;
+    }
+
+    /* Hero */
+    .hero {
+      display: grid;
+      grid-template-columns: 1.35fr 0.65fr;
+      gap: 24px;
+      align-items: center;
+      margin-bottom: 28px;
+    }
+    @media (max-width: 900px) {
+      .hero { grid-template-columns: 1fr; }
+    }
+    .hero h1 {
+      margin: 0 0 12px;
+      font-size: clamp(28px, 3.6vw, 40px);
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+    }
+    .hero p {
+      margin: 0 0 18px;
+      color: var(--sub);
+      font-size: 16px;
+      max-width: 720px;
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--brand);
+    }
+    .hero-card {
+      background: linear-gradient(155deg, var(--surface), var(--surface-soft));
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+    }
+    .hero-card small {
+      color: var(--sub);
+      font-size: 12.5px;
+    }
+
+    /* 4 Iron Rules */
+    .rules-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 36px;
+    }
+    @media (max-width: 980px) { .rules-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 560px) { .rules-grid { grid-template-columns: 1fr; } }
+    .rule-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow);
+    }
+    .rule-num {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--brand);
+      background: var(--surface-tint);
+      padding: 2px 8px;
+      border-radius: 6px;
+      display: inline-block;
+      margin-bottom: 8px;
+    }
+    .rule-card h3 {
+      margin: 0 0 6px;
+      font-size: 15.5px;
+    }
+    .rule-card p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--sub);
+    }
+
+    /* Section */
+    section {
+      margin-bottom: 44px;
+      scroll-margin-top: 76px;
+    }
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-size: 24px;
+      letter-spacing: -0.02em;
+    }
+    .sec-head span {
+      font-size: 13.5px;
+      color: var(--sub);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      box-shadow: var(--shadow);
+    }
+
+    /* Overview Diagram */
+    .diagram-wrap {
+      overflow-x: auto;
+      padding: 8px 4px;
+    }
+    .diagram-wrap svg {
+      width: 100%;
+      min-width: 860px;
+      height: auto;
+      display: block;
+    }
+
+    /* Interactive Lab */
+    .lab-grid {
+      display: grid;
+      grid-template-columns: 370px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      .lab-grid { grid-template-columns: 1fr; }
+    }
+    .form-group {
+      margin-bottom: 12px;
+    }
+    .form-group label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--sub);
+      margin-bottom: 5px;
+    }
+    .form-group input, .form-group textarea {
+      width: 100%;
+      border: 1px solid var(--line-strong);
+      background: var(--bg);
+      color: var(--ink);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 14px;
+      font-family: var(--sans);
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .form-group input.mono { font-family: var(--mono); font-size: 13px; }
+    .form-group input:focus, .form-group textarea:focus {
+      border-color: var(--action);
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .btn {
+      border: none;
+      border-radius: 999px;
+      padding: 10px 16px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: transform 0.08s, background 0.15s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: var(--action);
+      color: #fff;
+      flex: 1;
+    }
+    .btn-primary:hover { background: var(--action-hover); }
+    .btn-soft {
+      background: var(--surface-tint);
+      color: var(--brand);
+    }
+    .btn-soft:hover { background: var(--surface-wash); }
+    .btn-danger {
+      background: var(--danger-bg);
+      color: var(--danger);
+      border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
+    }
+
+    /* Pipeline Steps in Lab */
+    .pipe-step {
+      border: 1px solid var(--line);
+      background: var(--bg);
+      border-radius: 16px;
+      padding: 15px 16px;
+      margin-bottom: 12px;
+      position: relative;
+    }
+    .pipe-step:last-child { margin-bottom: 0; }
+    .pipe-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .pipe-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14.5px;
+    }
+    .badge {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 7px;
+      background: var(--surface-tint);
+      color: var(--brand);
+    }
+    .badge-ok { background: var(--ok-bg); color: var(--ok); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn); }
+    .badge-danger { background: var(--danger-bg); color: var(--danger); }
+
+    .kv-list {
+      display: grid;
+      gap: 7px;
+      font-size: 13px;
+    }
+    .kv {
+      display: grid;
+      grid-template-columns: 148px 1fr;
+      gap: 10px;
+      align-items: baseline;
+    }
+    @media (max-width: 640px) { .kv { grid-template-columns: 1fr; gap: 2px; } }
+    .kv .k {
+      color: var(--sub);
+      font-weight: 600;
+      font-size: 12.5px;
+    }
+    .hex-box {
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      background: var(--code-bg);
+      color: var(--code-ink);
+      padding: 8px 11px;
+      border-radius: 10px;
+      word-break: break-all;
+      overflow-x: auto;
+    }
+    .kit-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: 4px;
+    }
+    @media (max-width: 680px) { .kit-grid { grid-template-columns: repeat(4, 1fr); } }
+    .kit-cell {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      text-align: center;
+      padding: 5px 4px;
+      border-radius: 8px;
+      background: linear-gradient(155deg, #2B3954, #1E283D);
+      color: #E7EEF9;
+      border: 1px solid rgba(187, 202, 231, 0.22);
+    }
+    .kit-cell.hl {
+      border-color: #9EB8EA;
+      box-shadow: 0 0 0 2px rgba(158, 184, 234, 0.35);
+      background: linear-gradient(155deg, #3E5176, #2C3C5B);
+    }
+
+    /* Tamper Result Box */
+    .tamper-box {
+      margin-top: 12px;
+      border-radius: 14px;
+      padding: 13px 15px;
+      font-size: 13.5px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .tamper-box.ok { background: var(--ok-bg); border-color: color-mix(in srgb, var(--ok) 35%, transparent); color: var(--ok); }
+    .tamper-box.fail { background: var(--danger-bg); border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); }
+
+    /* Detailed Phase Cards */
+    .phase-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .phase-tab {
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--sub);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .phase-tab.active {
+      background: var(--action);
+      color: #fff;
+      border-color: var(--action);
+    }
+    .phase-panel { display: none; }
+    .phase-panel.active { display: block; }
+
+    .steps-timeline {
+      display: grid;
+      gap: 14px;
+    }
+    .t-item {
+      display: grid;
+      grid-template-columns: 38px 1fr;
+      gap: 14px;
+      align-items: start;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+    }
+    .t-dot {
+      width: 34px;
+      height: 34px;
+      border-radius: 12px;
+      background: var(--action);
+      color: #fff;
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .t-item h4 {
+      margin: 0 0 4px;
+      font-size: 15px;
+    }
+    .t-item p {
+      margin: 0 0 6px;
+      font-size: 13.8px;
+      color: var(--sub);
+    }
+    .code-ref {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--brand);
+      background: var(--surface-tint);
+      padding: 2px 8px;
+      border-radius: 6px;
+      display: inline-block;
+    }
+
+    /* Wire Format Byte Strips */
+    .wire-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      margin: 18px 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .wire-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .byte-seg {
+      border-radius: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      min-width: 84px;
+      flex: 1 1 auto;
+    }
+    .byte-seg.aad {
+      background: var(--surface-tint);
+      border-color: color-mix(in srgb, var(--action) 35%, transparent);
+    }
+    .byte-seg.enc {
+      background: var(--ok-bg);
+      border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+    }
+    .byte-seg .b-name {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .byte-seg .b-size {
+      font-size: 11px;
+      color: var(--sub);
+      margin-top: 2px;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    th {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--sub);
+      background: var(--surface-soft);
+    }
+    th:first-child { border-top-left-radius: 12px; }
+    th:last-child { border-top-right-radius: 12px; }
+    tr:last-child td { border-bottom: none; }
+    code {
+      font-family: var(--mono);
+      font-size: 12.2px;
+      background: var(--surface-soft);
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: var(--brand);
+    }
+    .note-box {
+      margin-top: 14px;
+      padding: 13px 16px;
+      border-radius: 14px;
+      background: var(--warn-bg);
+      color: var(--warn);
+      font-size: 13.2px;
+      border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
+    }
+    .footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      margin-top: 32px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+    }
+  </style>
+</head>
+<body>
+  <div class="page-glow"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <svg width="28" height="28" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+          <path d="M60 100L16 74L60 48L104 74L60 100Z" fill="#DCE3F0" stroke="#7A8EB3" stroke-width="3" stroke-linejoin="round"/>
+          <path d="M60 80L16 54L60 28L104 54L60 80Z" fill="#8C9FBF" stroke="#53688F" stroke-width="3" stroke-linejoin="round"/>
+          <path d="M60 60L16 34L60 8L104 34L60 60Z" fill="#3E5176" stroke="#2A3955" stroke-width="3" stroke-linejoin="round"/>
+          <ellipse cx="60" cy="30" rx="10" ry="7" fill="#FFFFFF"/>
+          <path d="M55 32L52 43H68L65 32H55Z" fill="#FFFFFF"/>
+        </svg>
+        <span>Keyfold</span>
+        <span class="brand-tag">加解密全链路图解</span>
+      </a>
+      <nav class="nav">
+        <a href="#overview">加解密数据流</a>
+        <a href="#interactive-lab">实时加解密演练</a>
+        <a href="#algorithms">算法全景表</a>
+        <a href="#phases">6 阶段拆解</a>
+        <a href="#boundaries">安全边界</a>
+        <a href="#code-map">源码对照</a>
+      </nav>
+      <button class="theme-btn" id="themeToggle" type="button">
+        <span id="themeIcon">☾</span>
+        <span id="themeText">深色模式</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="container" id="top">
+    <!-- Hero -->
+    <div class="hero">
+      <div>
+        <h1>从用户输入主密码与账号信息开始，<br />数据是如何一步步加密落盘、再验证解密还原的？</h1>
+        <p>
+          这份可视化文档 100% 对齐当前仓库已落地的 <strong>Rust 共享加密核心（<code>core/crypto</code>）</strong> 与
+          <strong>iOS 客户端（<code>KeyfoldCore</code>）</strong> 真实实现。包含<strong>正向加密数据流</strong>、<strong>反向解密还原数据流</strong>、<strong>全部加解密算法参数矩阵</strong>，以及可直接运行真实 <code>Web Crypto</code> 加解密与篡改实验的实时演练场。
+        </p>
+        <div class="pill-row">
+          <span class="pill">Argon2id v1.3 (64 MiB · 3 · 4)</span>
+          <span class="pill">256-bit Secret Key 双因子</span>
+          <span class="pill">HKDF-SHA-256 逐条独立子密钥</span>
+          <span class="pill">AES-256-GCM 全字段 AAD</span>
+          <span class="pill">X-Wing HPKE + P-256 / ML-DSA-65</span>
+        </div>
+      </div>
+      <div class="hero-card">
+        <svg width="110" height="106" viewBox="0 0 140 132" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="topL" x1="20" y1="8" x2="120" y2="66" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#53688F"/>
+              <stop offset="1" stop-color="#354666"/>
+            </linearGradient>
+            <linearGradient id="midL" x1="20" y1="36" x2="120" y2="94" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#9BAEC9"/>
+              <stop offset="1" stop-color="#768AA9"/>
+            </linearGradient>
+            <linearGradient id="botL" x1="20" y1="64" x2="120" y2="122" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#F7F9FC"/>
+              <stop offset="1" stop-color="#DCE4F2"/>
+            </linearGradient>
+          </defs>
+          <path d="M70 122L18 92L70 62L122 92L70 122Z" fill="url(#botL)" stroke="#8FA1BF" stroke-width="2.5" stroke-linejoin="round"/>
+          <path d="M70 96L18 66L70 36L122 66L70 96Z" fill="url(#midL)" stroke="#5E7294" stroke-width="2.5" stroke-linejoin="round"/>
+          <path d="M70 70L18 40L70 10L122 40L70 70Z" fill="url(#topL)" stroke="#293852" stroke-width="2.5" stroke-linejoin="round"/>
+          <ellipse cx="70" cy="36" rx="11.5" ry="8" fill="#FFFFFF"/>
+          <path d="M64 38L60 51H80L76 38H64Z" fill="#FFFFFF"/>
+        </svg>
+        <div style="font-weight:700;font-size:15px;">Zero-Plaintext Local-First</div>
+        <small>
+          <code>#![forbid(unsafe_code)]</code> · 磁盘零明文 · 无云账号<br />
+          群晖与局域网只搬运同一份不可变密文对象
+        </small>
+      </div>
+    </div>
+
+    <!-- 4 Iron Rules -->
+    <div class="rules-grid">
+      <div class="rule-card">
+        <span class="rule-num">铁律 01</span>
+        <h3>双因子才能解开根密钥</h3>
+        <p>主密码 <code>P</code> 与 256 位 <code>Secret Key (K)</code> 必须同时输入 Argon2id；单拿走手机密文或单猜中主密码都无法脱机暴力破解。</p>
+      </div>
+      <div class="rule-card">
+        <span class="rule-num">铁律 02</span>
+        <h3>每条账号每次保存换一把新密钥</h3>
+        <p>绝不用根密钥直接加密密码条目。每次保存生成新的 32B <code>revision_id</code>，经 HKDF-SHA-256 派生出该修订版专属 <code>SubKey</code>。</p>
+      </div>
+      <div class="rule-card">
+        <span class="rule-num">铁律 03</span>
+        <h3>磁盘与中继彻底零明文</h3>
+        <p>网站域名、标题、用户名、密码、TOTP 密钥、安全问题与分组名全部打进加密载荷；文件名是纯 SHA-256 哈希 <code>&lt;obj_id&gt;.kfobj</code>。</p>
+      </div>
+      <div class="rule-card">
+        <span class="rule-num">铁律 04</span>
+        <h3>身份严格隔离 + 切后台即擦除</h3>
+        <p>每个本机身份拥有独立 <code>vault_id</code>、独立钥匙串槽位与独立沙盒目录；切身份或退后台立即覆写内存根密钥并清空明文列表。</p>
+      </div>
+    </div>
+
+    <!-- Section 1: Bidirectional Architecture Flow Diagrams -->
+    <section id="overview">
+      <div class="sec-head">
+        <h2>1. 全链路数据流向总览（正向加密 ⇄ 反向解密）</h2>
+        <span>切换标签对比「用户输入 → 密文落盘」与「磁盘密文 + 主密码 + Keychain → 验签解密还原」</span>
+      </div>
+      <div class="phase-tabs" role="tablist" style="margin-bottom:12px;">
+        <button class="phase-tab active" data-flow-tab="flow-enc" type="button">正向流：加密落盘 &amp; 密文同步</button>
+        <button class="phase-tab" data-flow-tab="flow-dec" type="button">反向流：离线解锁 &amp; 验签解密还原</button>
+      </div>
+      <div class="card">
+        <!-- Forward Encryption Flow SVG -->
+        <div class="diagram-wrap flow-panel" id="flow-enc">
+          <svg viewBox="0 0 1120 420" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Keyfold 正向加密数据流向图">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M1 1.5L8.5 5L1 8.5" stroke="#5E7399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              </marker>
+              <marker id="arrOk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M1 1.5L8.5 5L1 8.5" stroke="#1E7B54" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              </marker>
+            </defs>
+
+            <!-- Background zones -->
+            <rect x="8" y="10" width="232" height="400" rx="18" fill="var(--surface-soft)" stroke="var(--line-strong)"/>
+            <text x="24" y="36" fill="var(--brand)" font-size="13" font-weight="700">① 用户本机输入（仅内存瞬态）</text>
+
+            <rect x="260" y="10" width="465" height="400" rx="18" fill="var(--surface-tint)" stroke="var(--line-strong)"/>
+            <text x="278" y="36" fill="var(--brand)" font-size="13" font-weight="700">② Rust 共享密码核心 core/crypto（正向加密）</text>
+
+            <rect x="745" y="10" width="367" height="400" rx="18" fill="var(--surface-soft)" stroke="var(--line-strong)"/>
+            <text x="763" y="36" fill="var(--brand)" font-size="13" font-weight="700">③ 持久化密文与跨设备盲传输</text>
+
+            <!-- Zone 1 boxes -->
+            <rect x="24" y="58" width="200" height="78" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="38" y="82" fill="var(--ink)" font-size="13.5" font-weight="700">主密码 P</text>
+            <text x="38" y="102" fill="var(--sub)" font-size="11.5">UTF-8 NFC 规范化</text>
+            <text x="38" y="120" fill="var(--muted)" font-size="11">永不落盘 · 永不上传</text>
+
+            <rect x="24" y="152" width="200" height="84" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="38" y="176" fill="var(--ink)" font-size="13.5" font-weight="700">Secret Key (K · 256-bit)</text>
+            <text x="38" y="196" fill="var(--sub)" font-size="11.5">OS CSPRNG 生成，存本机 Keychain</text>
+            <text x="38" y="214" fill="var(--brand)" font-size="11" font-family="ui-monospace,monospace">KF1-XXXX-... (14组应急卡)</text>
+
+            <rect x="24" y="260" width="200" height="130" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="38" y="284" fill="var(--ink)" font-size="13.5" font-weight="700">账号与 8 类扩展字段</text>
+            <text x="38" y="305" fill="var(--sub)" font-size="11.5">• 精确域名 github.com</text>
+            <text x="38" y="323" fill="var(--sub)" font-size="11.5">• 用户名 / 密码 / 备注</text>
+            <text x="38" y="341" fill="var(--sub)" font-size="11.5">• TOTP / 安全问题 / 分组</text>
+            <text x="38" y="365" fill="var(--muted)" font-size="11">JSON 序列化 → C ABI 传入 Rust</text>
+
+            <!-- Zone 2 boxes -->
+            <rect x="280" y="58" width="196" height="92" rx="13" fill="var(--surface)" stroke="#3E5176" stroke-width="1.4"/>
+            <text x="294" y="81" fill="var(--ink)" font-size="13" font-weight="700">Argon2id v1.3 (RFC 9106)</text>
+            <text x="294" y="100" fill="var(--sub)" font-size="11.5">64 MiB · 3 iter · 4 lanes</text>
+            <text x="294" y="118" fill="var(--sub)" font-size="11.5">16B 随机盐 + 强制混入 K</text>
+            <text x="294" y="137" fill="var(--brand)" font-size="11.5" font-weight="700">→ 32B 临时 UnlockKey</text>
+
+            <rect x="502" y="58" width="206" height="92" rx="13" fill="var(--surface)" stroke="#3E5176" stroke-width="1.4"/>
+            <text x="516" y="81" fill="var(--ink)" font-size="13" font-weight="700">AES-256-GCM Seal 根密钥</text>
+            <text x="516" y="100" fill="var(--sub)" font-size="11.5">加密 32B 随机 VaultRootKey</text>
+            <text x="516" y="118" fill="var(--sub)" font-size="11.5">AAD 绑定 vault_id/gen/KDF参数</text>
+            <text x="516" y="137" fill="var(--ok)" font-size="11.5" font-weight="700">→ 115B WrappedRootKey (KFW1)</text>
+
+            <rect x="280" y="178" width="428" height="58" rx="13" fill="var(--surface)" stroke="#1E7B54" stroke-width="1.4"/>
+            <text x="296" y="202" fill="var(--ok)" font-size="13" font-weight="700">VaultRootKey (VRK · 256-bit 随机根密钥)</text>
+            <text x="296" y="222" fill="var(--sub)" font-size="11.5">仅在解锁态驻留 MutableSecretBox 内存；修改主密码只需重包 KFW1，无需重加密所有账号</text>
+
+            <rect x="280" y="264" width="196" height="126" rx="13" fill="var(--surface)" stroke="#3E5176" stroke-width="1.4"/>
+            <text x="294" y="287" fill="var(--ink)" font-size="13" font-weight="700">HKDF-SHA-256 派生子密钥</text>
+            <text x="294" y="307" fill="var(--sub)" font-size="11.5">IKM = VaultRootKey</text>
+            <text x="294" y="325" fill="var(--sub)" font-size="11.5">Salt = vault_id || key_gen</text>
+            <text x="294" y="343" fill="var(--sub)" font-size="11.5">Info = "subkey" || rev_id</text>
+            <text x="294" y="368" fill="var(--brand)" font-size="11.5" font-weight="700">→ 32B 单次修订 SubKey</text>
+
+            <rect x="502" y="264" width="206" height="126" rx="13" fill="var(--surface)" stroke="#3E5176" stroke-width="1.4"/>
+            <text x="516" y="287" fill="var(--ink)" font-size="13" font-weight="700">AES-256-GCM Seal 记录</text>
+            <text x="516" y="307" fill="var(--sub)" font-size="11.5">12B 新 CSPRNG Nonce</text>
+            <text x="516" y="325" fill="var(--sub)" font-size="11.5">AAD 绑定父版本/作者设备</text>
+            <text x="516" y="343" fill="var(--sub)" font-size="11.5">SHA-256(KFR1) → ObjectId</text>
+            <text x="516" y="368" fill="var(--ok)" font-size="11.5" font-weight="700">→ 不可变 SealedRecord (KFR1)</text>
+
+            <!-- Zone 3 boxes -->
+            <rect x="765" y="58" width="330" height="82" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="780" y="81" fill="var(--ink)" font-size="13" font-weight="700">本地沙盒（CompleteFileProtection · 不进备份）</text>
+            <text x="780" y="102" fill="var(--brand)" font-size="11.5" font-family="ui-monospace,monospace">spaces/sp_.../root-key.kfwrap</text>
+            <text x="780" y="122" fill="var(--brand)" font-size="11.5" font-family="ui-monospace,monospace">spaces/sp_.../objects/&lt;sha256&gt;.kfobj</text>
+
+            <rect x="765" y="156" width="330" height="72" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="780" y="179" fill="var(--ink)" font-size="13" font-weight="700">Apple Keychain（仅本机 · 不进 iCloud）</text>
+            <text x="780" y="199" fill="var(--sub)" font-size="11.5">WhenPasscodeSetThisDeviceOnly + Biometry</text>
+            <text x="780" y="216" fill="var(--muted)" font-size="11">仅保存 256-bit Secret Key，不保存主密码</text>
+
+            <rect x="765" y="244" width="330" height="146" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="780" y="268" fill="var(--ink)" font-size="13" font-weight="700">双通道密文同步 &amp; 抗量子设备配对</text>
+            <text x="780" y="290" fill="var(--sub)" font-size="11.5">• 当面配对：X-Wing HPKE (ML-KEM-768 + X25519)</text>
+            <text x="780" y="309" fill="var(--sub)" font-size="11.5">• 设备授权：Secure Enclave P-256 + ML-DSA-65 双签</text>
+            <text x="780" y="328" fill="var(--sub)" font-size="11.5">• 局域网直连：Bonjour + 双向认证，核验检查点</text>
+            <text x="780" y="347" fill="var(--sub)" font-size="11.5">• 群晖自建中心：仅盲存 .kfobj，诚实标「未独立核验」</text>
+            <text x="780" y="370" fill="var(--warn)" font-size="11" font-weight="600">同一份 .kfobj 密文走两条通道，零信任中继</text>
+
+            <!-- Connectors -->
+            <path d="M224 96 H274" stroke="#5E7399" stroke-width="1.8" marker-end="url(#arr)"/>
+            <path d="M224 190 H248 V124 H274" stroke="#5E7399" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
+            <path d="M476 104 H496" stroke="#5E7399" stroke-width="1.8" marker-end="url(#arr)"/>
+            <path d="M605 150 V172" stroke="#1E7B54" stroke-width="1.8" marker-end="url(#arrOk)"/>
+            <path d="M378 236 V258" stroke="#1E7B54" stroke-width="1.8" marker-end="url(#arrOk)"/>
+            <path d="M224 328 H252 V380 H488 V352 H496" stroke="#5E7399" stroke-width="1.6" stroke-dasharray="4 3" fill="none" marker-end="url(#arr)"/>
+            <path d="M476 324 H496" stroke="#5E7399" stroke-width="1.8" marker-end="url(#arr)"/>
+            <path d="M708 98 H759" stroke="#5E7399" stroke-width="1.8" marker-end="url(#arr)"/>
+            <path d="M708 320 H732 V116 H759" stroke="#5E7399" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
+            <path d="M708 336 H759" stroke="#5E7399" stroke-width="1.8" marker-end="url(#arr)"/>
+          </svg>
+        </div>
+
+        <!-- Reverse Decryption Flow SVG -->
+        <div class="diagram-wrap flow-panel" id="flow-dec" style="display:none;">
+          <svg viewBox="0 0 1120 440" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Keyfold 反向解密还原数据流向图">
+            <defs>
+              <marker id="dArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M1 1.5L8.5 5L1 8.5" stroke="#5E7399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              </marker>
+              <marker id="dArrOk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M1 1.5L8.5 5L1 8.5" stroke="#1E7B54" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              </marker>
+              <marker id="dArrDanger" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M1 1.5L8.5 5L1 8.5" stroke="#B43838" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+              </marker>
+            </defs>
+
+            <!-- Background zones -->
+            <rect x="8" y="10" width="262" height="420" rx="18" fill="var(--surface-soft)" stroke="var(--line-strong)"/>
+            <text x="24" y="36" fill="var(--brand)" font-size="13" font-weight="700">① 解锁输入来源（缺一不可）</text>
+
+            <rect x="288" y="10" width="516" height="420" rx="18" fill="var(--surface-tint)" stroke="var(--line-strong)"/>
+            <text x="306" y="36" fill="var(--brand)" font-size="13" font-weight="700">② Rust 密码核心验签与逐层解密（先验后解 · 失败即终止）</text>
+
+            <rect x="822" y="10" width="290" height="420" rx="18" fill="var(--surface-soft)" stroke="var(--line-strong)"/>
+            <text x="840" y="36" fill="var(--brand)" font-size="13" font-weight="700">③ 仅驻留解锁态内存的明文</text>
+
+            <!-- Zone 1: Inputs -->
+            <rect x="24" y="56" width="230" height="72" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="38" y="80" fill="var(--ink)" font-size="13" font-weight="700">用户重新输入主密码 P</text>
+            <text x="38" y="99" fill="var(--sub)" font-size="11.5">UTF-8 NFC 规范化 + 长度校验</text>
+            <text x="38" y="116" fill="var(--muted)" font-size="11">解锁完成即 Zeroize 擦除</text>
+
+            <rect x="24" y="142" width="230" height="76" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="38" y="166" fill="var(--ink)" font-size="13" font-weight="700">Apple Keychain → Secret Key (K)</text>
+            <text x="38" y="185" fill="var(--sub)" font-size="11.5">按选中身份 vault_id 读取 32B K</text>
+            <text x="38" y="203" fill="var(--brand)" font-size="11">新机恢复时：扫码/手抄 14 组应急卡</text>
+
+            <rect x="24" y="232" width="230" height="82" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="38" y="256" fill="var(--ink)" font-size="13" font-weight="700">读取 root-key.kfwrap (115B)</text>
+            <text x="38" y="275" fill="var(--sub)" font-size="11.5">先解析 Magic KFW1 + 版本 + KDF参数</text>
+            <text x="38" y="294" fill="var(--danger)" font-size="11" font-weight="600">参数 &lt; 64 MiB/3次 立即拒绝防降级</text>
+
+            <rect x="24" y="328" width="230" height="86" rx="13" fill="var(--surface)" stroke="var(--line-strong)"/>
+            <text x="38" y="352" fill="var(--ink)" font-size="13" font-weight="700">读取 objects/&lt;sha256&gt;.kfobj</text>
+            <text x="38" y="371" fill="var(--sub)" font-size="11.5">来自本地沙盒 / 局域网 / 群晖同步</text>
+            <text x="38" y="390" fill="var(--brand)" font-size="11">先核对 SHA-256(字节) == ObjectId</text>
+
+            <!-- Zone 2: Decryption pipeline -->
+            <rect x="306" y="56" width="222" height="96" rx="13" fill="var(--surface)" stroke="#3E5176" stroke-width="1.4"/>
+            <text x="320" y="79" fill="var(--ink)" font-size="13" font-weight="700">D1. Argon2id v1.3 重算密钥</text>
+            <text x="320" y="99" fill="var(--sub)" font-size="11.5">输入: NFC(P) + K + KFW1.salt</text>
+            <text x="320" y="117" fill="var(--sub)" font-size="11.5">使用经边界检查的 mem/iter/lanes</text>
+            <text x="320" y="137" fill="var(--brand)" font-size="11.5" font-weight="700">→ 重算 32B UnlockKey</text>
+
+            <rect x="554" y="56" width="232" height="96" rx="13" fill="var(--surface)" stroke="#3E5176" stroke-width="1.4"/>
+            <text x="568" y="79" fill="var(--ink)" font-size="13" font-weight="700">D2. AES-256-GCM Open(KFW1)</text>
+            <text x="568" y="99" fill="var(--sub)" font-size="11.5">校验 expected_vault_id + 重建 AAD</text>
+            <text x="568" y="117" fill="var(--sub)" font-size="11.5">先校验 16B GCM Tag 再输出明文</text>
+            <text x="568" y="137" fill="var(--ok)" font-size="11.5" font-weight="700">→ 恢复 32B VaultRootKey (VRK)</text>
+
+            <rect x="306" y="176" width="480" height="58" rx="13" fill="var(--surface)" stroke="#1E7B54" stroke-width="1.4"/>
+            <text x="322" y="199" fill="var(--ok)" font-size="13" font-weight="700">D3. 根密钥进入 MutableSecretBox · UnlockKey 立即清零</text>
+            <text x="322" y="219" fill="var(--sub)" font-size="11.5">若主密码错 / K 错 / KFW1 被改 1 bit → 统一返回 AuthenticationFailed，VRK 绝不出现</text>
+
+            <rect x="306" y="258" width="222" height="152" rx="13" fill="var(--surface)" stroke="#3E5176" stroke-width="1.4"/>
+            <text x="320" y="281" fill="var(--ink)" font-size="13" font-weight="700">D4. 作用域校验 + HKDF 重算</text>
+            <text x="320" y="302" fill="var(--sub)" font-size="11.5">1) 校验 KFR1.vault_id &amp; key_gen</text>
+            <text x="320" y="320" fill="var(--sub)" font-size="11.5">   不匹配 → ScopeMismatch 拒收</text>
+            <text x="320" y="340" fill="var(--sub)" font-size="11.5">2) 读取头部 32B revision_id</text>
+            <text x="320" y="358" fill="var(--sub)" font-size="11.5">3) HKDF-SHA-256(VRK, rev_id)</text>
+            <text x="320" y="388" fill="var(--brand)" font-size="11.5" font-weight="700">→ 还原该记录专属 SubKey</text>
+
+            <rect x="554" y="258" width="232" height="152" rx="13" fill="var(--surface)" stroke="#3E5176" stroke-width="1.4"/>
+            <text x="568" y="281" fill="var(--ink)" font-size="13" font-weight="700">D5. AES-256-GCM Open(KFR1)</text>
+            <text x="568" y="302" fill="var(--sub)" font-size="11.5">1) 重建完整头部 Record AAD</text>
+            <text x="568" y="320" fill="var(--sub)" font-size="11.5">   (kind/vault/gen/rev/parents/author)</text>
+            <text x="568" y="340" fill="var(--sub)" font-size="11.5">2) 验证 16B GHASH 认证标签</text>
+            <text x="568" y="358" fill="var(--sub)" font-size="11.5">3) 解密进 Zeroizing&lt;Vec&lt;u8&gt;&gt;</text>
+            <text x="568" y="388" fill="var(--ok)" font-size="11.5" font-weight="700">→ 还原 UTF-8 明文 JSON</text>
+
+            <!-- Zone 3: Decrypted memory & wipe -->
+            <rect x="840" y="56" width="254" height="174" rx="13" fill="var(--surface)" stroke="#1E7B54" stroke-width="1.4"/>
+            <text x="856" y="81" fill="var(--ok)" font-size="13.5" font-weight="700">解码并展示给用户</text>
+            <text x="856" y="104" fill="var(--sub)" font-size="11.5">• JSONDecoder → LoginItem</text>
+            <text x="856" y="124" fill="var(--sub)" font-size="11.5">• 按逻辑 ID 保留最新修订版</text>
+            <text x="856" y="144" fill="var(--sub)" font-size="11.5">• 按精确 domain 聚合多账号</text>
+            <text x="856" y="164" fill="var(--sub)" font-size="11.5">• 敏感字段(密码/安全答案)默认掩码</text>
+            <text x="856" y="184" fill="var(--sub)" font-size="11.5">• 离线用 TOTP 种子算 6 位验证码</text>
+            <text x="856" y="208" fill="var(--brand)" font-size="11" font-weight="600">Rust 临时 SubKey &amp; 缓冲区已清零</text>
+
+            <rect x="840" y="258" width="254" height="152" rx="13" fill="var(--danger-bg)" stroke="var(--danger)" stroke-width="1.2"/>
+            <text x="856" y="283" fill="var(--danger)" font-size="13.5" font-weight="700">锁定 / 退后台 / 切身份 → 归零</text>
+            <text x="856" y="307" fill="var(--ink)" font-size="11.5">1) activeRootKey.wipe() 覆写全 0</text>
+            <text x="856" y="328" fill="var(--ink)" font-size="11.5">2) items.removeAll() 清空明文列表</text>
+            <text x="856" y="349" fill="var(--ink)" font-size="11.5">3) 覆盖 21 号靛蓝隐私遮挡层</text>
+            <text x="856" y="370" fill="var(--ink)" font-size="11.5">4) 下次必须重新走完 D1 → D5</text>
+            <text x="856" y="394" fill="var(--danger)" font-size="11" font-weight="600">磁盘始终只有密文，从未写过明文</text>
+
+            <!-- Connectors -->
+            <path d="M254 92 H300" stroke="#5E7399" stroke-width="1.8" marker-end="url(#dArr)"/>
+            <path d="M254 176 H274 V112 H300" stroke="#5E7399" stroke-width="1.8" fill="none" marker-end="url(#dArr)"/>
+            <path d="M254 270 H280 V132 H300" stroke="#5E7399" stroke-width="1.6" stroke-dasharray="4 3" fill="none" marker-end="url(#dArr)"/>
+            <path d="M528 104 H548" stroke="#5E7399" stroke-width="1.8" marker-end="url(#dArr)"/>
+            <path d="M670 152 V170" stroke="#1E7B54" stroke-width="1.8" marker-end="url(#dArrOk)"/>
+            <path d="M417 234 V252" stroke="#1E7B54" stroke-width="1.8" marker-end="url(#dArrOk)"/>
+            <path d="M254 368 H300" stroke="#5E7399" stroke-width="1.8" marker-end="url(#dArr)"/>
+            <path d="M528 334 H548" stroke="#5E7399" stroke-width="1.8" marker-end="url(#dArr)"/>
+            <path d="M786 334 H806 V142 H834" stroke="#1E7B54" stroke-width="1.8" fill="none" marker-end="url(#dArrOk)"/>
+            <path d="M967 230 V252" stroke="#B43838" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#dArrDanger)"/>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Interactive Live Crypto Lab (Encrypt + Decrypt Round-Trip) -->
+    <section id="interactive-lab">
+      <div class="sec-head">
+        <h2>2. 实时加密 &amp; 解密演练场（真实 Web Crypto 完整往返）</h2>
+        <span>上半段把输入加密落盘为 KFW1/KFR1，下半段模拟清空内存后从磁盘密文逐层验签解密还原</span>
+      </div>
+
+      <div class="lab-grid">
+        <!-- Left Input Panel -->
+        <div class="card">
+          <div style="font-weight:700;font-size:16px;margin-bottom:14px;">模拟用户在 iOS 端输入</div>
+
+          <div class="form-group">
+            <label><span>本机身份名称</span><span style="font-weight:400;">仅存本地目录</span></label>
+            <input id="inProfile" value="Jianbo · 个人" />
+          </div>
+          <div class="form-group">
+            <label><span>主密码 P</span><span id="pwdBytesLabel" style="font-weight:400;"></span></label>
+            <input id="inMaster" class="mono" value="copper-amber-crest-29!" />
+          </div>
+
+          <hr style="border:none;border-top:1px solid var(--line);margin:16px 0;" />
+
+          <div class="form-group">
+            <label><span>平台名称</span><span style="font-weight:400;">进加密载荷</span></label>
+            <input id="inTitle" value="GitHub" />
+          </div>
+          <div class="form-group">
+            <label><span>精确域名 domain</span><span style="font-weight:400;">进加密载荷</span></label>
+            <input id="inDomain" class="mono" value="github.com" />
+          </div>
+          <div class="form-group">
+            <label><span>用户名</span></label>
+            <input id="inUser" class="mono" value="jianbo@example.com" />
+          </div>
+          <div class="form-group">
+            <label><span>账号登录密码</span></label>
+            <input id="inPass" class="mono" value="Gh_Prod_UltraSecret_9941!" />
+          </div>
+          <div class="form-group">
+            <label><span>自定义字段（安全问题答案）</span></label>
+            <input id="inAnswer" value="小学第一任班主任：王老师" />
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btnRun" type="button">重新生成随机盐/Nonce 并加密</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-soft" id="btnTamperCipher" type="button">实验：篡改密文 1 bit</button>
+            <button class="btn btn-soft" id="btnWrongPwd" type="button">实验：改错 1 位主密码</button>
+            <button class="btn btn-soft" id="btnTamperAAD" type="button">实验：跨库替换 vault_id</button>
+          </div>
+
+          <div id="tamperResult" class="tamper-box" style="display:none;"></div>
+
+          <div class="note-box">
+            <strong>浏览器演练说明：</strong>
+            本页 <code>SHA-256</code>、<code>HKDF-SHA-256</code>（严格按 <code>keys.rs</code> 字节序）和 <code>AES-256-GCM</code> 均由浏览器原生 Web Crypto API 真实计算；仅 Step 2 的 KDF 因浏览器无原生 Argon2id 接口，用 <code>PBKDF2-SHA-256</code> 混入 <code>K</code> 演示流程，App 端实际执行的是 Rust 原生 <strong>Argon2id v1.3（64 MiB, 3 iter, 4 lanes）</strong>。
+          </div>
+        </div>
+
+        <!-- Right Live Pipeline Output -->
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+            <div style="font-weight:700;font-size:16px;">加密管线实时输出</div>
+            <span id="plaintextScanBadge" class="badge badge-ok">磁盘零明文体检：通过</span>
+          </div>
+
+          <!-- Pipe Step 1 -->
+          <div class="pipe-step">
+            <div class="pipe-head">
+              <div class="pipe-title">
+                <span class="badge">STEP 1</span>
+                <span>生成身份随机材料与 14 组离线应急卡</span>
+              </div>
+              <span class="code-ref">keys.rs::SecretKey / VaultId</span>
+            </div>
+            <div class="kv-list">
+              <div class="kv">
+                <div class="k">空间 ID (space_id)</div>
+                <div class="hex-box" id="outSpaceId">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">Secret Key (K · 32B)</div>
+                <div class="hex-box" id="outSecretKey">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">离线应急卡 (KF1)</div>
+                <div>
+                  <div style="font-size:11.5px;color:var(--sub);margin-bottom:4px;">32 字符无歧义表 + 末尾 24-bit SHA-256 校验和（创建时核验高亮第 3 组）</div>
+                  <div class="kit-grid" id="outKitGrid"></div>
+                </div>
+              </div>
+              <div class="kv">
+                <div class="k">VaultRootKey (32B)</div>
+                <div class="hex-box" id="outVRK">—</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pipe Step 2 -->
+          <div class="pipe-step">
+            <div class="pipe-head">
+              <div class="pipe-title">
+                <span class="badge">STEP 2</span>
+                <span>双因子派生 UnlockKey 并封装根密钥（<code>KFW1</code>）</span>
+              </div>
+              <span class="code-ref">kdf.rs + envelope.rs::WrappedRootKey</span>
+            </div>
+            <div class="kv-list">
+              <div class="kv">
+                <div class="k">NFC(主密码) + 盐</div>
+                <div class="hex-box" id="outKdfInput">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">UnlockKey (32B)</div>
+                <div class="hex-box" id="outUnlockKey">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">KFW1 落盘路径</div>
+                <div class="hex-box" id="outWrapPath">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">KFW1 完整字节 (115B)</div>
+                <div class="hex-box" id="outWrapBytes">—</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pipe Step 3 -->
+          <div class="pipe-step">
+            <div class="pipe-head">
+              <div class="pipe-title">
+                <span class="badge">STEP 3</span>
+                <span>序列化账号 → HKDF 派生单条子密钥 → AES-256-GCM 密封（<code>KFR1</code>）</span>
+              </div>
+              <span class="code-ref">keys.rs::derive_subkey + envelope.rs::SealedRecord</span>
+            </div>
+            <div class="kv-list">
+              <div class="kv">
+                <div class="k">内存明文 JSON</div>
+                <div class="hex-box" id="outPlainJson">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">revision_id (32B)</div>
+                <div class="hex-box" id="outRevId">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">HKDF 子密钥 SubKey</div>
+                <div class="hex-box" id="outSubKey">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">GCM Nonce (12B)</div>
+                <div class="hex-box" id="outRecordNonce">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">KFR1 密文 + Tag</div>
+                <div class="hex-box" id="outRecordCipher">—</div>
+              </div>
+              <div class="kv">
+                <div class="k">内容寻址落盘路径</div>
+                <div class="hex-box" id="outObjPath">—</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pipe Step 4 -->
+          <div class="pipe-step">
+            <div class="pipe-head">
+              <div class="pipe-title">
+                <span class="badge badge-ok">STEP 4</span>
+                <span>本地磁盘零明文扫描结果</span>
+              </div>
+              <span class="code-ref">KeyfoldCoreTests.swift</span>
+            </div>
+            <div id="outZeroPlaintextReport" style="font-size:13px;color:var(--sub);"></div>
+          </div>
+
+          <!-- Pipe Step 5: Live Reverse Decryption Round-Trip -->
+          <div class="pipe-step" style="border-color:color-mix(in srgb, var(--ok) 35%, transparent);background:color-mix(in srgb, var(--ok-bg) 35%, var(--bg));">
+            <div class="pipe-head">
+              <div class="pipe-title">
+                <span class="badge badge-ok">STEP 5 · 解密还原</span>
+                <span>模拟锁屏清空内存 → 从磁盘 <code>.kfwrap</code> / <code>.kfobj</code> 逐层验签解密</span>
+              </div>
+              <span class="code-ref">open_with_password() + SealedRecord::open()</span>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin-bottom:10px;">
+              <input id="inUnlockPwd" class="mono" placeholder="输入用于离线解锁的主密码" style="border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);border-radius:10px;padding:8px 11px;font-size:13px;font-family:var(--mono);" />
+              <button class="btn btn-primary" id="btnDecrypt" type="button" style="flex:0 0 auto;padding:8px 14px;">执行完整解密还原</button>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--sub);margin-bottom:10px;cursor:pointer;">
+              <input id="chkHasKeychain" type="checkbox" checked />
+              <span>本机 Apple Keychain 持有对应身份的 256-bit Secret Key (K)（取消勾选可测试缺第二因子）</span>
+            </label>
+
+            <div id="decryptStepsOutput" class="kv-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2.5: Complete Encryption & Decryption Algorithm Matrix -->
+    <section id="algorithms">
+      <div class="sec-head">
+        <h2>3. 全系统加密与解密算法全景表</h2>
+        <span>Keyfold 所有密码原语的加密侧、解密/验签侧、参数规格与抗攻击能力一览</span>
+      </div>
+      <div class="card table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:185px;">算法与标准</th>
+              <th style="width:110px;">类别</th>
+              <th>加密 / 签名侧怎么用</th>
+              <th>解密 / 验签侧怎么用</th>
+              <th style="width:205px;">关键长度与参数</th>
+              <th style="width:185px;">防御目标</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Argon2id v1.3</strong><br /><span style="font-size:12px;color:var(--sub);">RFC 9106</span></td>
+              <td><span class="badge">密码 KDF</span></td>
+              <td>将 <code>NFC(主密码 P)</code> + 强制 <code>256-bit Secret Key K</code> + 16B 随机盐派生出 32B <code>UnlockKey</code></td>
+              <td>解锁前先校验 KFW1 中参数不低于 64 MiB/3次，再用同样盐值与 <code>P+K</code> 重算 32B <code>UnlockKey</code></td>
+              <td><code>64 MiB</code> (上限 512 MiB)<br /><code>3 iter</code> · <code>4 lanes</code><br />盐 16B · 输出 32B</td>
+              <td>抗 GPU/ASIC 脱机暴力破解、抗 KDF 降级与 DoS 内存炸弹</td>
+            </tr>
+            <tr>
+              <td><strong>AES-256-GCM</strong><br /><span style="font-size:12px;color:var(--sub);">NIST SP 800-38D</span></td>
+              <td><span class="badge">AEAD 对称</span></td>
+              <td>① 用 <code>UnlockKey</code> 封装 32B <code>VRK</code>（<code>KFW1</code>）<br />② 用逐条 <code>SubKey</code> 加密账号 JSON（<code>KFR1</code>）</td>
+              <td>先重建完整结构化 AAD 并验证 16B GHASH 认证标签，<strong>验签通过才释放明文</strong>，否则返回统一错误</td>
+              <td>密钥 32B · 随机 Nonce 12B<br />Tag 16B (128-bit)<br /><code>KFW1</code> 固定 115B</td>
+              <td>机密性 + 完整性 + 绑定身份/版本/父历史，防篡改与跨库拼贴</td>
+            </tr>
+            <tr>
+              <td><strong>HKDF-SHA-256</strong><br /><span style="font-size:12px;color:var(--sub);">RFC 5869</span></td>
+              <td><span class="badge">子密钥派生</span></td>
+              <td>由 <code>VaultRootKey</code> + <code>Salt(vault_id‖gen)</code> + <code>Info(用途‖rev_id)</code> 为每次写入生成独立 32B <code>SubKey</code></td>
+              <td>读取 <code>KFR1</code> 头部 <code>revision_id</code>，用内存中 <code>VRK</code> 确定性重算出同一把 32B <code>SubKey</code>，用完立即清零</td>
+              <td>IKM 32B · Salt 20B<br />输出 32B<br />4 类用途域隔离</td>
+              <td>消除单密钥反复加密导致 Nonce 重用风险，隔离记录/附件/索引/备份</td>
+            </tr>
+            <tr>
+              <td><strong>SHA-256</strong><br /><span style="font-size:12px;color:var(--sub);">FIPS 180-4</span></td>
+              <td><span class="badge">密码哈希</span></td>
+              <td>① 对完整 <code>KFR1</code> 密文算内容寻址文件名 <code>ObjectId</code><br />② 应急卡末尾 24-bit 校验和<br />③ 配对会话指纹</td>
+              <td>拉取本地或群晖 <code>.kfobj</code> 时先核验 <code>SHA-256(bytes) == ObjectId</code>；手抄应急卡错 1 字符即立刻检出</td>
+              <td>摘要 32B (64 hex)<br />应急卡校验 3B (24-bit)</td>
+              <td>防文件损坏、防传输截断/替换、防人工抄录应急卡手误</td>
+            </tr>
+            <tr>
+              <td><strong>X-Wing HPKE</strong><br /><span style="font-size:12px;color:var(--sub);">ML-KEM-768 + X25519 + SHA3-256 + RFC 9180</span></td>
+              <td><span class="badge badge-warn">后量子非对称</span></td>
+              <td>当面配对时，旧设备用新设备一次性公钥 <code>(1216B)</code> + 会话上下文 <code>info/aad</code> 单次封装 <code>Secret Key</code></td>
+              <td>新设备检查 TTL 未过期且未使用过，用一次性私钥解封 <code>enc(1120B)</code> + AES-256-GCM 密文后立即销毁私钥</td>
+              <td>PK 1216B · Enc 1120B<br /><code>kem=0x647a</code> · <code>kdf=0x0001</code><br /><code>aead=0x0002</code>（与 CryptoKit 互通）</td>
+              <td>抗未来量子计算机“先截获后解密”，防配对重放与中间人替换</td>
+            </tr>
+            <tr>
+              <td><strong>P-256 + ML-DSA-65</strong><br /><span style="font-size:12px;color:var(--sub);">ECDSA + FIPS 204</span></td>
+              <td><span class="badge badge-warn">经典+后量子双签</span></td>
+              <td>设备授权、成员变更、检查点证明时，同时由硬件 Secure Enclave P-256 与 ML-DSA-65 对同一上下文消息签名</td>
+              <td>接收方必须验证<strong>两枚签名同时合法</strong>且 <code>context</code> 域字符串逐字节一致，缺一或任一无效立即拒绝</td>
+              <td>P-256 签名 ~72B<br />ML-DSA-65 PK 1952B · Sig 3309B<br />（与 CryptoKit 互通）</td>
+              <td>防止经典椭圆曲线被量子攻破或单一算法实现缺陷导致越权加设备</td>
+            </tr>
+            <tr>
+              <td><strong>TOTP (HMAC-SHA1/256)</strong><br /><span style="font-size:12px;color:var(--sub);">RFC 6238</span></td>
+              <td><span class="badge">动态验证码</span></td>
+              <td>Base32 种子随账号字段一并加密存入 <code>KFR1</code> 密文，不单独明文落盘</td>
+              <td>解锁后仅在内存中用当前 Unix 时间步长（默认 30 秒）离线实时计算 6 位验证码</td>
+              <td>6 位十进制 · 周期 30s<br />纯离线无网络调用</td>
+              <td>防止二次验证码种子泄露与第三方云端同步风险</td>
+            </tr>
+            <tr>
+              <td><strong>OS CSPRNG</strong><br /><span style="font-size:12px;color:var(--sub);">getrandom / SecRandom</span></td>
+              <td><span class="badge">真随机源</span></td>
+              <td>生成 <code>vault_id</code>、<code>SecretKey</code>、<code>VRK</code>、<code>salt</code>、<code>nonce</code>、<code>revision_id</code> 及无偏拒绝采样密码/词组</td>
+              <td>—（解密侧使用密文头部自带的随机盐、Nonce 与 <code>revision_id</code>）</td>
+              <td>系统熵池直供<br />拒绝采样零模偏差</td>
+              <td>杜绝可预测随机数、Nonce 碰撞与密码生成器字符分布偏差</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 4: 6-Phase Detailed Breakdown -->
+    <section id="phases">
+      <div class="sec-head">
+        <h2>4. 加密与解密全生命周期 6 阶段逐步拆解</h2>
+        <span>点击切换查看每个用户操作背后到底发生了什么</span>
+      </div>
+
+      <div class="phase-tabs" role="tablist">
+        <button class="phase-tab active" data-tab="p1" type="button">阶段 1：创建身份与设置主密码</button>
+        <button class="phase-tab" data-tab="p2" type="button">阶段 2：添加/编辑账号与自定义字段</button>
+        <button class="phase-tab" data-tab="p3" type="button">阶段 3：锁定、切身份与后台擦除</button>
+        <button class="phase-tab" data-tab="p4" type="button">阶段 4：离线重新解锁与完整性验证</button>
+        <button class="phase-tab" data-tab="p5" type="button">阶段 5：修改主密码（零重加密条目）</button>
+        <button class="phase-tab" data-tab="p6" type="button">阶段 6：当面配对与群晖双通道同步</button>
+      </div>
+
+      <div class="card">
+        <!-- Phase 1 -->
+        <div class="phase-panel active" id="p1">
+          <div class="steps-timeline">
+            <div class="t-item">
+              <div class="t-dot">1.1</div>
+              <div>
+                <h4>收集用户输入并做跨平台规范化</h4>
+                <p>用户在「创建新身份」输入身份名称与主密码 <code>P</code>。Swift 通过 C ABI 将 <code>P</code> 传入 Rust 后，首先执行 <strong>UTF-8 NFC 规范化</strong> 并检查长度上限（<code>1..=1024</code> 字节），确保 macOS/iOS/Android/Windows 输入带重音或组合字符时派生字节完全一致。</p>
+                <span class="code-ref">core/crypto/src/kdf.rs :: normalize_master_password()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">1.2</div>
+              <div>
+                <h4>从系统 CSPRNG 生成 4 组独立随机材料</h4>
+                <p>在后台线程一次性生成：16 字节匿名空间号 <code>vault_id</code>（格式化为 <code>sp_&lt;32-hex&gt;</code>，绝不包含用户名）、16 字节本机设备号 <code>device_id</code>、32 字节设备秘密密钥 <code>SecretKey (K)</code>、以及 32 字节真正负责保护数据的随机根密钥 <code>VaultRootKey (VRK)</code>。</p>
+                <span class="code-ref">apps/apple/Sources/KeyfoldCore/VaultController.swift :: createIdentity()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">1.3</div>
+              <div>
+                <h4>Argon2id v1.3 抗暴力派生 + AES-256-GCM 封装根密钥</h4>
+                <p>生成 16 字节随机盐，将 <code>NFC(P)</code> 与强制 256 位 <code>K</code>（RFC 9106 secret 参数）同时送入 <strong>Argon2id v1.3</strong>（<code>64 MiB</code> 内存、<code>3</code> 次迭代、<code>4</code> 并行通道），得到 32 字节瞬态 <code>UnlockKey</code>。再用 <code>UnlockKey</code> + 12 字节随机 Nonce 对 <code>VRK</code> 做 AES-256-GCM 加密，并把版本号、<code>vault_id</code>、密钥代数、Argon2id 三个成本参数、盐值全部绑定进 AAD，防参数降级与跨库替换。</p>
+                <span class="code-ref">core/crypto/src/envelope.rs :: WrappedRootKey::seal_with_password()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">1.4</div>
+              <div>
+                <h4>分离落盘：密文进沙盒，Secret Key 进本机 Keychain，应急卡给用户抄录</h4>
+                <p>
+                  • 115 字节的 <code>KFW1</code> 密文写入 <code>Application Support/Keyfold/spaces/sp_.../root-key.kfwrap</code>（iOS 开启 <code>.completeFileProtection</code> + <code>isExcludedFromBackup = true</code>）。<br />
+                  • <code>SecretKey (K)</code> 写入 Apple Keychain（<code>kSecAttrSynchronizable = false</code>，真机启用 <code>WhenPasscodeSetThisDeviceOnly</code> + 已录入生物识别时叠加 <code>.biometryCurrentSet</code>）。<br />
+                  • 同时将 <code>K</code> 加上 24-bit 域分离 SHA-256 校验和，编码为 14 组 4 字符的 <code>KF1-XXXX-...</code> 应急卡，并要求用户回填高亮的第 3 组确认抄录无误。
+                </p>
+                <span class="code-ref">KeychainStore.swift :: saveSecretKey() · EncryptedVaultStorage.swift</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="wire-title">
+            <span>磁盘文件 <code>root-key.kfwrap</code> 二进制格式（总计固定 115 字节）</span>
+            <span style="font-size:12px;color:var(--sub);">蓝色块 = 全部受 GCM AAD 完整性保护 · 绿色块 = AES-256-GCM 密文+认证标签</span>
+          </div>
+          <div class="wire-strip">
+            <div class="byte-seg"><div class="b-name">Magic "KFW1"</div><div class="b-size">4 B</div></div>
+            <div class="byte-seg aad"><div class="b-name">Version (1)</div><div class="b-size">1 B · AAD</div></div>
+            <div class="byte-seg aad"><div class="b-name">vault_id</div><div class="b-size">16 B · AAD</div></div>
+            <div class="byte-seg aad"><div class="b-name">key_gen</div><div class="b-size">4 B · AAD</div></div>
+            <div class="byte-seg aad"><div class="b-name">Argon2 mem/iter/lanes</div><div class="b-size">12 B · AAD</div></div>
+            <div class="byte-seg aad"><div class="b-name">salt</div><div class="b-size">16 B · AAD</div></div>
+            <div class="byte-seg"><div class="b-name">nonce</div><div class="b-size">12 B</div></div>
+            <div class="byte-seg"><div class="b-name">ct_len (48)</div><div class="b-size">2 B</div></div>
+            <div class="byte-seg enc"><div class="b-name">Enc(VRK) + GCM Tag</div><div class="b-size">32 B + 16 B = 48 B</div></div>
+          </div>
+        </div>
+
+        <!-- Phase 2 -->
+        <div class="phase-panel" id="p2">
+          <div class="steps-timeline">
+            <div class="t-item">
+              <div class="t-dot">2.1</div>
+              <div>
+                <h4>校验精确域名并阻止同平台重复用户名</h4>
+                <p>用户填写平台名、精确域名（正则校验 <code>^[a-z0-9-]+(\.[a-z0-9-]+)+$</code>）、用户名、密码、备注及最多 8 类自定义字段分组（一次性密码、安全问题、额外密码、文本、网址、邮箱、电话、地址）。控制器检查当前身份同一精确域名下不存在重复用户名。</p>
+                <span class="code-ref">VaultController.swift :: saveLoginItem()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">2.2</div>
+              <div>
+                <h4>全部敏感信息序列化进同一段明文载荷</h4>
+                <p>不仅密码本身，连同 <strong>网站标题、域名、用户名、备注、收藏状态、8 类自定义字段的标签与值、分组名称</strong> 全部打包为 UTF-8 JSON 明文，通过 C ABI 传入 Rust，不会把域名或标题裸露在数据库列或文件名里。</p>
+                <span class="code-ref">VaultController.swift :: persistSealedUpdate()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">2.3</div>
+              <div>
+                <h4>生成随机 revision_id → HKDF-SHA-256 派生单次修订子密钥</h4>
+                <p>每次保存（含新建、编辑、收藏切换）都生成全新的 32 字节随机 <code>revision_id</code>，调用 <code>HKDF-SHA-256</code>：</p>
+                <p><code>Salt = vault_id (16B) || key_generation (4B big-endian)</code><br />
+                <code>Info = len("keyfold/v0/subkey") || "keyfold/v0/subkey" || vault_id || key_gen || 0x01 || revision_id</code></p>
+                <p>由此派生出仅用于这一次写入的 32 字节 <code>SubKey</code>，彻底消除跨记录 Nonce 重用风险；函数返回时 <code>SubKey</code> 立即 <code>ZeroizeOnDrop</code> 擦除。</p>
+                <span class="code-ref">core/crypto/src/keys.rs :: VaultRootKey::derive_subkey()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">2.4</div>
+              <div>
+                <h4>AES-256-GCM 密封为不可变对象 + SHA-256 内容寻址落盘</h4>
+                <p>用 <code>SubKey</code> + 全新 12 字节随机 Nonce 加密 JSON，同时把 <code>kind</code>、<code>vault_id</code>、<code>key_generation</code>、<code>revision_id</code>、父修订列表（<code>0=新建 / 1=编辑 / 2=合并</code>）及 <code>author_device_id</code> 全部编入 AAD。将整个 <code>KFR1</code> 字节流做 <code>SHA-256</code> 得到 64 位十六进制 <code>ObjectId</code>，原子写入 <code>spaces/sp_.../objects/&lt;ObjectId&gt;.kfobj</code>。</p>
+                <span class="code-ref">core/crypto/src/envelope.rs :: SealedRecord::seal()</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="wire-title">
+            <span>磁盘文件 <code>objects/&lt;sha256&gt;.kfobj</code> 二进制格式（不可变内容寻址对象）</span>
+            <span style="font-size:12px;color:var(--sub);">任意修改头部或密文 1 bit → ObjectId 失效且 GCM 验签失败</span>
+          </div>
+          <div class="wire-strip">
+            <div class="byte-seg"><div class="b-name">Magic "KFR1"</div><div class="b-size">4 B</div></div>
+            <div class="byte-seg aad"><div class="b-name">Ver + Kind</div><div class="b-size">2 B · AAD</div></div>
+            <div class="byte-seg aad"><div class="b-name">vault_id + gen</div><div class="b-size">20 B · AAD</div></div>
+            <div class="byte-seg aad"><div class="b-name">revision_id</div><div class="b-size">32 B · AAD</div></div>
+            <div class="byte-seg aad"><div class="b-name">parents (0/1/2)</div><div class="b-size">1 / 33 / 65 B · AAD</div></div>
+            <div class="byte-seg aad"><div class="b-name">author_device</div><div class="b-size">16 B · AAD</div></div>
+            <div class="byte-seg"><div class="b-name">nonce</div><div class="b-size">12 B</div></div>
+            <div class="byte-seg"><div class="b-name">ct_len</div><div class="b-size">4 B</div></div>
+            <div class="byte-seg enc"><div class="b-name">Enc(LoginItem JSON) + Tag</div><div class="b-size">N + 16 B</div></div>
+          </div>
+        </div>
+
+        <!-- Phase 3 -->
+        <div class="phase-panel" id="p3">
+          <div class="steps-timeline">
+            <div class="t-item">
+              <div class="t-dot">3.1</div>
+              <div>
+                <h4>退到后台或点锁按钮：立即覆写内存根密钥</h4>
+                <p>当 SwiftUI 监听到 <code>scenePhase == .background</code>、用户点顶部锁图标、或切换到另一个本机身份时，立即调用 <code>lockCurrentSession()</code>：调用 <code>activeRootKey?.wipe()</code> 用 0 字节覆写底层内存并释放引用，同时清空整个内存中的 <code>items</code> 明文数组（<code>keepingCapacity: false</code>）。</p>
+                <span class="code-ref">VaultController.swift :: lockCurrentSession() · RootAppView.swift</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">3.2</div>
+              <div>
+                <h4>切出应用瞬间启动隐私遮挡</h4>
+                <p>在 <code>.inactive</code>（如拉出控制中心、系统多任务卡片截屏瞬间）即刻覆盖 <code>PrivacyShieldScreen</code>（21 号靛蓝磨砂遮挡），防止 iOS 系统任务切换器把账号密码或动态验证码快照存成明文截图。</p>
+                <span class="code-ref">RootAppView.swift :: PrivacyShieldScreen</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">3.3</div>
+              <div>
+                <h4>Rust 层与 C FFI 边界自动清零</h4>
+                <p>Rust 核心里所有敏感类型（<code>SecretKey</code>、<code>UnlockKey</code>、<code>VaultRootKey</code>、<code>SubKey</code>、<code>XWingPrivateKey</code>、<code>MlDsa65KeyPair</code>、明文解密缓冲区）都实现 <code>ZeroizeOnDrop</code>，且 <code>Debug</code> 实现全部输出 <code>[REDACTED]</code>；C FFI 释放缓冲区（<code>keyfold_buffer_free</code>）前也会先整段清零。</p>
+                <span class="code-ref">core/crypto/src/keys.rs · core/ffi/src/lib.rs :: keyfold_buffer_free()</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Phase 4 -->
+        <div class="phase-panel" id="p4">
+          <div class="steps-timeline">
+            <div class="t-item">
+              <div class="t-dot">4.1</div>
+              <div>
+                <h4>拉取对应身份的 Secret Key（受 Face ID / 锁屏密码保护）</h4>
+                <p>解锁时根据当前选中身份的 <code>vault_id</code>，从本机 Apple Keychain 读取对应的 32 字节 <code>SecretKey (K)</code>。如果本机钥匙串缺少 <code>K</code>（例如换新机），客户端会明确提示使用 14 组离线应急卡恢复，绝不尝试单因子弱解锁。</p>
+                <span class="code-ref">VaultController.swift :: unlockSelectedIdentity()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">4.2</div>
+              <div>
+                <h4>先检查 KDF 成本下限，再执行 Argon2id 解包根密钥</h4>
+                <p>解析 <code>root-key.kfwrap</code> 前，<code>WrappedRootKey::from_bytes()</code> 会强制校验 Argon2id 参数必须在安全区间（<code>64–512 MiB</code>、<code>3–16</code> 次迭代、<code>1–16</code> 通道）且没有尾随垃圾字节；防止恶意替换成极低迭代参数降级攻击或超大内存 DoS 攻击。验证通过后执行 Argon2id + AES-256-GCM Open 恢复 <code>VaultRootKey</code>。</p>
+                <span class="code-ref">core/crypto/src/envelope.rs :: WrappedRootKey::open_with_password()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">4.3</div>
+              <div>
+                <h4>逐条验签解密 `.kfobj` 并按最新修订版还原</h4>
+                <p>遍历该身份沙盒下全部 <code>objects/*.kfobj</code>，每条先校验 <code>vault_id</code> 与 <code>key_generation</code> 与当前身份一致（杜绝把别人/工作身份的密文塞进个人库），再以 <code>revision_id</code> 重新用 HKDF 派生出对应 <code>SubKey</code>，验签并解密 JSON；同一条账号的历史版本按逻辑 <code>id</code> 保留最新修订版加载到内存。</p>
+                <span class="code-ref">core/crypto/src/envelope.rs :: SealedRecord::open()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">4.4</div>
+              <div>
+                <h4>统一错误语义（防 Oracle 旁路探测）</h4>
+                <p>无论是主密码错、<code>Secret Key</code> 错、密文被改还是认证标签不匹配，密码核心对外统一返回 <code>CryptoError::AuthenticationFailed</code>，不向攻击者泄露具体是哪一部分失败。</p>
+                <span class="code-ref">core/crypto/src/error.rs :: CryptoError</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Phase 5 -->
+        <div class="phase-panel" id="p5">
+          <div class="steps-timeline">
+            <div class="t-item">
+              <div class="t-dot">5.1</div>
+              <div>
+                <h4>验证旧主密码并取出原有随机 VaultRootKey</h4>
+                <p>因为所有账号密文（<code>.kfobj</code>）是由随机 <code>VaultRootKey</code> 派生的子密钥加密的，而不是直接由主密码加密，所以修改主密码时不需要重写几百上千个密文对象。</p>
+                <span class="code-ref">VaultController.swift :: changeMasterPassword()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">5.2</div>
+              <div>
+                <h4>生成全新盐值与 Nonce，用新主密码重包 KFW1</h4>
+                <p>验证旧主密码解出原 <code>VRK</code> 后，用新主密码 + 原 <code>Secret Key</code> + <strong>全新 16B Argon2id 盐</strong> + <strong>全新 12B GCM Nonce</strong> 重新封装生成新的 115 字节 <code>root-key.kfwrap</code> 并原子覆写。旧主密码立刻失效，所有历史账号密文无缝保持可读。</p>
+                <span class="code-ref">core/crypto/src/envelope.rs :: WrappedRootKey::seal_with_password()</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Phase 6 -->
+        <div class="phase-panel" id="p6">
+          <div class="steps-timeline">
+            <div class="t-item">
+              <div class="t-dot">6.1</div>
+              <div>
+                <h4>新设备当面配对：混合抗量子 X-Wing HPKE</h4>
+                <p>新设备生成一次性 <code>X-Wing</code> 密钥对（<code>ML-KEM-768</code> + <code>X25519</code> + <code>SHA3-256</code> 组合器，公钥 1216B，封装 1120B，与 Apple CryptoKit <code>XWingMLKEM768X25519_SHA256_AES_GCM_256</code> 已通过双向逐字节互操作测试）。双方屏幕核对 6 组会话指纹后，才用 RFC 9180 Base HPKE 单次封装发送 <code>Secret Key</code>，接收端带 TTL 过期与单次重放锁，解开后立即销毁临时私钥。</p>
+                <span class="code-ref">core/crypto/src/pairing.rs :: EphemeralPairingReceiver</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">6.2</div>
+              <div>
+                <h4>设备授权与检查点：P-256 + ML-DSA-65 双签名</h4>
+                <p>涉及设备加入/撤销与检查点证明时，要求同时验证 <strong>经典 ECDSA P-256</strong>（可由硬件 Secure Enclave 签名）与 <strong>后量子 FIPS 204 ML-DSA-65</strong> 两枚签名，并绑定域分离 <code>context</code>（已与 Apple CryptoKit <code>MLDSA65</code> 通过双向互操作测试），任一签名失效即拒绝。</p>
+                <span class="code-ref">core/crypto/src/signing.rs :: verify_dual_signature()</span>
+              </div>
+            </div>
+            <div class="t-item">
+              <div class="t-dot">6.3</div>
+              <div>
+                <h4>局域网直连 vs 群晖自建中心：同一份密文，诚实状态机</h4>
+                <p>
+                  • <strong>传输内容完全相同</strong>：都是不可变的 <code>.kfobj</code> 密文对象，不按通道重新加密。<br />
+                  • <strong>群晖零信任</strong>：绑定群晖只上传独立设备认证公钥，绝不上传主密码、<code>Secret Key</code> 或 <code>VRK</code>；仅通过群晖同步后界面诚实显示「群晖已同步 · 未独立核验」，绝不伪装成已核验最新。<br />
+                  • <strong>安全历史状态机（<code>core/sync</code>）</strong>：多端离线同改触发 <code>PreserveBranches</code> 同时保留两分支等待用户合并，绝不按时间戳静默覆盖；发现缺父版本立刻 <code>MissingParent</code> 暂停同步防中继藏匿更新。
+                </p>
+                <span class="code-ref">core/sync/src/lib.rs · SynologyHubClient.swift · BonjourPeerSync.swift</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Security Boundaries -->
+    <section id="boundaries">
+      <div class="sec-head">
+        <h2>5. 六重安全边界：每个位置到底能看到什么？</h2>
+        <span>即使攻破其中任意单一环节，攻击者仍然无法拿到明文密码</span>
+      </div>
+      <div class="card table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:170px;">位置 / 边界</th>
+              <th>实际存放的内容</th>
+              <th>永远不会出现的内容</th>
+              <th style="width:240px;">单独被窃取或攻破的后果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>解锁态本机内存</strong></td>
+              <td>当前单一激活身份的 <code>VaultRootKey</code>、解密后的 <code>LoginItem</code>（其他身份保持清空）</td>
+              <td>其他未激活身份的密钥与密码；临时 <code>UnlockKey</code> 与 <code>SubKey</code> 用完即清零</td>
+              <td>退后台或切身份立即 <code>wipe()</code> 清空并盖隐私遮挡</td>
+            </tr>
+            <tr>
+              <td><strong>Apple Keychain</strong><br /><span style="font-size:12px;color:var(--sub);">（仅本机，不进 iCloud）</span></td>
+              <td>每个身份独立的 256-bit <code>Secret Key (K)</code>（受设备锁屏密码与 Face ID 保护）</td>
+              <td>主密码 <code>P</code>、<code>VaultRootKey</code>、任何账号明文</td>
+              <td>没有主密码 <code>P</code> 依然无法通过 Argon2id 解开 <code>root-key.kfwrap</code></td>
+            </tr>
+            <tr>
+              <td><strong>本地沙盒文件</strong><br /><span style="font-size:12px;color:var(--sub);">（不进 iCloud/iTunes 备份）</span></td>
+              <td><code>profiles.json</code>（仅身份昵称/图标/匿名 <code>sp_...</code>）、115B <code>root-key.kfwrap</code>、<code>objects/&lt;sha256&gt;.kfobj</code></td>
+              <td>主密码、<code>K</code>、网站域名、用户名、密码、TOTP 密钥、安全问题、备注</td>
+              <td>全部是 AES-256-GCM 密文与随机哈希文件名；缺 <code>P</code> 或 <code>K</code> 都无法解密</td>
+            </tr>
+            <tr>
+              <td><strong>群晖 NAS / 传输网络</strong></td>
+              <td>匿名 <code>sp_...</code> 空间目录、<code>.kfobj</code> 不可变密文对象、设备认证公钥</td>
+              <td>主密码、<code>Secret Key</code>、<code>VRK</code>、网站域名、账号信息、谁登录了什么网站</td>
+              <td>看不到任何明文；若篡改密文立刻被 GCM 拒绝；若隐瞒更新会在与可信设备直连时被检查点核验揪出</td>
+            </tr>
+            <tr>
+              <td><strong>离线应急卡（纸质）</strong></td>
+              <td>14 组 <code>KF1-XXXX-...</code>（含 24-bit 校验和的 <code>Secret Key</code>）</td>
+              <td>主密码 <code>P</code>、任何加密密文备份文件</td>
+              <td>单拿到应急卡既没有主密码也没有密文库，无法解密任何账号</td>
+            </tr>
+            <tr>
+              <td><strong>用户脑中记忆</strong></td>
+              <td>主密码 <code>P</code></td>
+              <td>256-bit 高熵 <code>Secret Key (K)</code></td>
+              <td>即使主密码被窥视，攻击者缺少 <code>K</code> 仍无法解密本地或群晖上的密文</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 6: Real Codebase Map -->
+    <section id="code-map">
+      <div class="sec-head">
+        <h2>6. 真实代码位置对照表</h2>
+        <span>每一处加密步骤都可以直接在当前仓库源码中核对</span>
+      </div>
+      <div class="card table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>加密环节</th>
+              <th>仓库源码文件</th>
+              <th>核心类型 / 函数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>主密码 NFC 规范化 + Argon2id v1.3</td>
+              <td><code>core/crypto/src/kdf.rs</code></td>
+              <td><code>normalize_master_password</code> · <code>Argon2Params::RECOMMENDED</code> · <code>derive_unlock_key</code></td>
+            </tr>
+            <tr>
+              <td>Secret Key 应急卡编码 + HKDF 子密钥派生</td>
+              <td><code>core/crypto/src/keys.rs</code></td>
+              <td><code>SecretKey::to_emergency_kit</code> · <code>VaultRootKey::derive_subkey</code> · <code>SubKeyPurpose</code></td>
+            </tr>
+            <tr>
+              <td>根密钥封装 <code>KFW1</code> &amp; 记录密封 <code>KFR1</code></td>
+              <td><code>core/crypto/src/envelope.rs</code></td>
+              <td><code>WrappedRootKey::{seal,open}_with_password</code> · <code>SealedRecord::{seal,open}</code></td>
+            </tr>
+            <tr>
+              <td>后量子混合 X-Wing HPKE 配对与指纹</td>
+              <td><code>core/crypto/src/pairing.rs</code></td>
+              <td><code>XWingPrivateKey</code> · <code>EphemeralPairingReceiver</code> · <code>compute_session_fingerprint</code></td>
+            </tr>
+            <tr>
+              <td>P-256 + ML-DSA-65 双签名授权</td>
+              <td><code>core/crypto/src/signing.rs</code></td>
+              <td><code>P256Signer</code> · <code>MlDsa65KeyPair</code> · <code>verify_dual_signature</code></td>
+            </tr>
+            <tr>
+              <td>无偏强密码/词组生成 &amp; 离线 TOTP</td>
+              <td><code>core/crypto/src/password_gen.rs</code> / <code>totp.rs</code></td>
+              <td><code>generate_password</code> · <code>generate_passphrase</code> · <code>compute_totp</code></td>
+            </tr>
+            <tr>
+              <td>冲突双分支 &amp; 缺失父版本安全状态机</td>
+              <td><code>core/sync/src/lib.rs</code></td>
+              <td><code>History::observe_authenticated</code>（<code>SingleHead</code> / <code>PreserveBranches</code> / <code>MissingParent</code>）</td>
+            </tr>
+            <tr>
+              <td>跨平台安全 C ABI 边界（防 Panic + 释前清零）</td>
+              <td><code>core/ffi/src/lib.rs</code></td>
+              <td><code>keyfold_wrap_root_key</code> · <code>keyfold_seal_item_record</code> · <code>keyfold_buffer_free</code></td>
+            </tr>
+            <tr>
+              <td>iOS 多身份控制、钥匙串、零明文存储</td>
+              <td><code>apps/apple/Sources/KeyfoldCore/</code></td>
+              <td><code>VaultController.swift</code> · <code>KeychainStore.swift</code> · <code>EncryptedVaultStorage.swift</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="footer">
+      Keyfold · All your keys. One fold. / 所有钥匙，一处收纳。 · 本地优先零明文加密全链路交互图解
+    </div>
+  </main>
+
+  <script>
+    // ---------- Theme Toggle ----------
+    const htmlEl = document.documentElement;
+    const themeBtn = document.getElementById("themeToggle");
+    const themeIcon = document.getElementById("themeIcon");
+    const themeText = document.getElementById("themeText");
+    function setTheme(theme) {
+      htmlEl.setAttribute("data-theme", theme);
+      if (theme === "dark") {
+        themeIcon.textContent = "☀";
+        themeText.textContent = "浅色模式";
+      } else {
+        themeIcon.textContent = "☾";
+        themeText.textContent = "深色模式";
+      }
+    }
+    themeBtn.addEventListener("click", () => {
+      setTheme(htmlEl.getAttribute("data-theme") === "dark" ? "light" : "dark");
+    });
+
+    // ---------- Flow Tabs (Forward Encrypt vs Reverse Decrypt) ----------
+    document.querySelectorAll("[data-flow-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-flow-tab]").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".flow-panel").forEach((p) => { p.style.display = "none"; });
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.flowTab).style.display = "block";
+      });
+    });
+
+    // ---------- Phase Tabs ----------
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-tab]").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".phase-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+      });
+    });
+
+    // ---------- Binary Helpers matching core/crypto/src/codec.rs ----------
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    const CHARSET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    function readU32be(u8, off) {
+      return ((u8[off] << 24) | (u8[off + 1] << 16) | (u8[off + 2] << 8) | u8[off + 3]) >>> 0;
+    }
+    function readU16be(u8, off) {
+      return ((u8[off] << 8) | u8[off + 1]) >>> 0;
+    }
+    function bytesEqual(a, b) {
+      if (a.length !== b.length) return false;
+      let diff = 0;
+      for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+      return diff === 0;
+    }
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function toHex(u8) {
+      return Array.from(u8, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    function concatBytes(...arrs) {
+      const total = arrs.reduce((sum, a) => sum + a.length, 0);
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const a of arrs) { out.set(a, off); off += a.length; }
+      return out;
+    }
+    function u16be(n) { return new Uint8Array([(n >> 8) & 0xff, n & 0xff]); }
+    function u32be(n) { return new Uint8Array([(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]); }
+    function lenU16(bytes) { return concatBytes(u16be(bytes.length), bytes); }
+    function lenU32(bytes) { return concatBytes(u32be(bytes.length), bytes); }
+
+    function containsSubarray(haystack, needle) {
+      if (!needle.length || needle.length > haystack.length) return false;
+      outer: for (let i = 0; i <= haystack.length - needle.length; i++) {
+        for (let j = 0; j < needle.length; j++) {
+          if (haystack[i + j] !== needle[j]) continue outer;
+        }
+        return true;
+      }
+      return false;
+    }
+
+    // Exact Emergency Kit Base32 + 24-bit SHA-256 checksum matching core/crypto/src/keys.rs
+    async function formatEmergencyKitGroups(secretKey32) {
+      const domain = enc.encode("keyfold/v0/secret-key-checksum");
+      const hashBuf = await crypto.subtle.digest("SHA-256", concatBytes(domain, secretKey32));
+      const check3 = new Uint8Array(hashBuf).slice(0, 3);
+      const full35 = concatBytes(secretKey32, check3); // 35 bytes = 280 bits = 56 * 5 bits = 14 groups of 4 chars
+      let chars = "";
+      let bitBuf = 0;
+      let bitCount = 0;
+      for (const b of full35) {
+        bitBuf = (bitBuf << 8) | b;
+        bitCount += 8;
+        while (bitCount >= 5) {
+          bitCount -= 5;
+          chars += CHARSET[(bitBuf >> bitCount) & 0x1f];
+        }
+      }
+      const groups = [];
+      for (let i = 0; i < 56; i += 4) groups.push(chars.slice(i, i + 4));
+      return groups;
+    }
+
+    // Browser demo KDF (mixes NFC(masterPassword) + SecretKey + salt via PBKDF2-SHA-256)
+    async function deriveDemoUnlockKey(masterPassword, secretKey32, salt16) {
+      const pwdBytes = enc.encode(masterPassword.normalize("NFC"));
+      const combined = concatBytes(pwdBytes, new Uint8Array([0x00]), secretKey32);
+      const baseKey = await crypto.subtle.importKey("raw", combined, "PBKDF2", false, ["deriveBits"]);
+      const bits = await crypto.subtle.deriveBits(
+        { name: "PBKDF2", hash: "SHA-256", salt: salt16, iterations: 120000 },
+        baseKey,
+        256
+      );
+      return new Uint8Array(bits);
+    }
+
+    // Exact HKDF-SHA-256 matching core/crypto/src/keys.rs::VaultRootKey::derive_subkey
+    async function deriveItemSubkey(vrk32, vaultId16, keyGen, revisionId32) {
+      const salt = concatBytes(vaultId16, u32be(keyGen)); // 20 bytes
+      const info = concatBytes(
+        lenU16(enc.encode("keyfold/v0/subkey")),
+        vaultId16,
+        u32be(keyGen),
+        new Uint8Array([1]), // SubKeyPurpose::ItemRevision
+        revisionId32
+      );
+      const ikm = await crypto.subtle.importKey("raw", vrk32, "HKDF", false, ["deriveBits"]);
+      const bits = await crypto.subtle.deriveBits(
+        { name: "HKDF", hash: "SHA-256", salt, info },
+        ikm,
+        256
+      );
+      return new Uint8Array(bits);
+    }
+
+    function buildRootWrapAad(vaultId16, keyGen, memKib, iters, lanes, salt16) {
+      return concatBytes(
+        lenU16(enc.encode("keyfold/v0/root-wrap")),
+        new Uint8Array([1]),
+        vaultId16,
+        u32be(keyGen),
+        u32be(memKib),
+        u32be(iters),
+        u32be(lanes),
+        salt16
+      );
+    }
+
+    function buildRecordHeader(vaultId16, keyGen, revisionId32, authorId16) {
+      return concatBytes(
+        new Uint8Array([1]), // RecordKind::ItemRevision
+        vaultId16,
+        u32be(keyGen),
+        revisionId32,
+        new Uint8Array([0]), // RecordParents::Genesis
+        authorId16
+      );
+    }
+
+    function buildRecordAad(headerBytes) {
+      return concatBytes(
+        lenU16(enc.encode("keyfold/v0/record")),
+        new Uint8Array([1]),
+        headerBytes
+      );
+    }
+
+    // Keep latest run state for tamper experiments
+    let lastState = null;
+
+    async function runPipeline() {
+      const profileName = document.getElementById("inProfile").value.trim() || "Jianbo · 个人";
+      const masterPwd = document.getElementById("inMaster").value || "demo-password-2026!";
+      const title = document.getElementById("inTitle").value.trim() || "GitHub";
+      const domain = document.getElementById("inDomain").value.trim().toLowerCase() || "github.com";
+      const username = document.getElementById("inUser").value.trim() || "jianbo@example.com";
+      const accountPass = document.getElementById("inPass").value || "SecretPass!1";
+      const answer = document.getElementById("inAnswer").value || "小王子";
+
+      const nfcPwd = masterPwd.normalize("NFC");
+      document.getElementById("pwdBytesLabel").textContent = `NFC UTF-8: ${enc.encode(nfcPwd).length} 字节`;
+
+      // Step 1: Random identity crypto material
+      const vaultId = crypto.getRandomValues(new Uint8Array(16));
+      const deviceId = crypto.getRandomValues(new Uint8Array(16));
+      const secretKey = crypto.getRandomValues(new Uint8Array(32));
+      const vrk = crypto.getRandomValues(new Uint8Array(32));
+      const spaceId = "sp_" + toHex(vaultId);
+      const kitGroups = await formatEmergencyKitGroups(secretKey);
+
+      document.getElementById("outSpaceId").textContent = `${spaceId}   (16B 随机，不含 "${profileName}")`;
+      document.getElementById("outSecretKey").textContent = toHex(secretKey);
+
+      const kitGrid = document.getElementById("outKitGrid");
+      kitGrid.innerHTML = "";
+      kitGroups.forEach((g, idx) => {
+        const div = document.createElement("div");
+        div.className = "kit-cell" + (idx === 2 ? " hl" : "");
+        div.title = idx === 2 ? "创建第 3 步需核验的第 3 组" : `第 ${idx + 1} 组`;
+        div.textContent = g;
+        kitGrid.appendChild(div);
+      });
+      document.getElementById("outVRK").textContent = toHex(vrk);
+
+      // Step 2: Derive UnlockKey & wrap VRK into KFW1 (115 bytes exact)
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const wrapNonce = crypto.getRandomValues(new Uint8Array(12));
+      const keyGen = 1;
+      const memKib = 65536, iters = 3, lanes = 4;
+
+      const unlockKeyBytes = await deriveDemoUnlockKey(nfcPwd, secretKey, salt);
+      const wrapAad = buildRootWrapAad(vaultId, keyGen, memKib, iters, lanes, salt);
+      const unlockKeyCrypto = await crypto.subtle.importKey("raw", unlockKeyBytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+      const wrappedCt = new Uint8Array(
+        await crypto.subtle.encrypt({ name: "AES-GCM", iv: wrapNonce, additionalData: wrapAad }, unlockKeyCrypto, vrk)
+      ); // 32 + 16 = 48 bytes
+
+      const kfw1Bytes = concatBytes(
+        enc.encode("KFW1"),
+        new Uint8Array([1]),
+        vaultId,
+        u32be(keyGen),
+        u32be(memKib),
+        u32be(iters),
+        u32be(lanes),
+        salt,
+        wrapNonce,
+        lenU16(wrappedCt)
+      );
+
+      document.getElementById("outKdfInput").textContent =
+        `NFC(P) = ${enc.encode(nfcPwd).length}B  |  Salt = ${toHex(salt)}  |  端上参数: Argon2id(64 MiB, 3, 4) + SecretKey(K)`;
+      document.getElementById("outUnlockKey").textContent = toHex(unlockKeyBytes);
+      document.getElementById("outWrapPath").textContent = `Application Support/Keyfold/spaces/${spaceId}/root-key.kfwrap`;
+      document.getElementById("outWrapBytes").textContent = `${toHex(kfw1Bytes)}   (${kfw1Bytes.length} bytes exact)`;
+
+      // Step 3: Serialize LoginItem + HKDF SubKey + AES-256-GCM KFR1 + SHA-256 ObjectId
+      const recordObj = {
+        title,
+        domain,
+        username,
+        password: accountPass,
+        sections: [
+          { name: "账号恢复", fields: [{ type: "question", label: "安全问题", value: answer }] }
+        ]
+      };
+      const plainJsonStr = JSON.stringify(recordObj);
+      const plainBytes = enc.encode(plainJsonStr);
+      const revisionId = crypto.getRandomValues(new Uint8Array(32));
+      const recordNonce = crypto.getRandomValues(new Uint8Array(12));
+
+      const subkeyBytes = await deriveItemSubkey(vrk, vaultId, keyGen, revisionId);
+      const headerBytes = buildRecordHeader(vaultId, keyGen, revisionId, deviceId);
+      const recordAad = buildRecordAad(headerBytes);
+      const subkeyCrypto = await crypto.subtle.importKey("raw", subkeyBytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+      const recordCt = new Uint8Array(
+        await crypto.subtle.encrypt({ name: "AES-GCM", iv: recordNonce, additionalData: recordAad }, subkeyCrypto, plainBytes)
+      );
+
+      const kfr1Bytes = concatBytes(
+        enc.encode("KFR1"),
+        new Uint8Array([1]),
+        headerBytes,
+        recordNonce,
+        lenU32(recordCt)
+      );
+      const objectIdBytes = new Uint8Array(await crypto.subtle.digest("SHA-256", kfr1Bytes));
+      const objectIdHex = toHex(objectIdBytes);
+
+      document.getElementById("outPlainJson").textContent = `${plainJsonStr}   (${plainBytes.length} bytes UTF-8)`;
+      document.getElementById("outRevId").textContent = toHex(revisionId);
+      document.getElementById("outSubKey").textContent = toHex(subkeyBytes);
+      document.getElementById("outRecordNonce").textContent = toHex(recordNonce);
+      document.getElementById("outRecordCipher").textContent =
+        `${toHex(recordCt)}   (密文 ${recordCt.length - 16}B + GCM Tag 16B，整包 KFR1 = ${kfr1Bytes.length}B)`;
+      document.getElementById("outObjPath").textContent =
+        `spaces/${spaceId}/objects/${objectIdHex}.kfobj`;
+
+      // Step 4: Live zero-plaintext audit on disk artifacts
+      const allDiskBytes = concatBytes(kfw1Bytes, kfr1Bytes, enc.encode(objectIdHex), enc.encode(spaceId));
+      const checks = [
+        { label: "主密码 P", value: nfcPwd },
+        { label: "平台标题", value: title },
+        { label: "网站域名", value: domain },
+        { label: "用户名", value: username },
+        { label: "账号密码", value: accountPass },
+        { label: "安全问题答案", value: answer }
+      ];
+      let leaked = false;
+      const lines = checks.map((c) => {
+        const found = containsSubarray(allDiskBytes, enc.encode(c.value));
+        if (found) leaked = true;
+        return `<span class="badge ${found ? "badge-danger" : "badge-ok"}" style="margin:0 6px 6px 0;">${found ? "✗ 泄露" : "✓ 0 命中"} ${c.label}</span>`;
+      });
+      const badge = document.getElementById("plaintextScanBadge");
+      badge.className = "badge " + (leaked ? "badge-danger" : "badge-ok");
+      badge.textContent = leaked ? "警告：检测到明文" : "磁盘零明文体检：6/6 全部 0 命中";
+      document.getElementById("outZeroPlaintextReport").innerHTML =
+        lines.join("") +
+        `<div style="margin-top:6px;">已对 <code>root-key.kfwrap (${kfw1Bytes.length}B)</code>、<code>${objectIdHex.slice(0, 14)}….kfobj (${kfr1Bytes.length}B)</code> 及所有磁盘文件名执行逐字节扫描，所有敏感字符串均不可见。</div>`;
+
+      // Store for tamper tests & live decryption round-trip
+      lastState = {
+        nfcPwd, secretKey, salt, vaultId, keyGen, memKib, iters, lanes,
+        wrapNonce, wrapAad, wrappedCt, vrk, kfw1Bytes, unlockKeyBytes,
+        subkeyBytes, subkeyCrypto, recordNonce, recordAad, recordCt,
+        kfr1Bytes, objectIdHex, revisionId, deviceId
+      };
+
+      const unlockInput = document.getElementById("inUnlockPwd");
+      unlockInput.value = masterPwd;
+      document.getElementById("chkHasKeychain").checked = true;
+
+      const box = document.getElementById("tamperResult");
+      box.style.display = "none";
+
+      await runDecryptionRoundTrip();
+    }
+
+    // ---------- Live Reverse Decryption Round-Trip (D1 -> D6) ----------
+    async function runDecryptionRoundTrip() {
+      if (!lastState) return;
+      const out = document.getElementById("decryptStepsOutput");
+      const enteredPwd = document.getElementById("inUnlockPwd").value;
+      const hasKeychain = document.getElementById("chkHasKeychain").checked;
+      const rows = [];
+      const addRow = (k, html) => {
+        rows.push(`<div class="kv"><div class="k">${k}</div><div>${html}</div></div>`);
+      };
+
+      // D1: Parse root-key.kfwrap from raw disk bytes & verify KDF cost floor
+      const kfw = lastState.kfw1Bytes;
+      const magicWrap = dec.decode(kfw.slice(0, 4));
+      const verWrap = kfw[4];
+      const diskVaultId = kfw.slice(5, 21);
+      const diskGen = readU32be(kfw, 21);
+      const diskMem = readU32be(kfw, 25);
+      const diskIter = readU32be(kfw, 29);
+      const diskLanes = readU32be(kfw, 33);
+      const diskSalt = kfw.slice(37, 53);
+      const diskWrapNonce = kfw.slice(53, 65);
+      const ctLenWrap = readU16be(kfw, 65);
+      const diskWrapCt = kfw.slice(67, 67 + ctLenWrap);
+
+      const paramsOk = diskMem >= 65536 && diskMem <= 524288 && diskIter >= 3 && diskIter <= 16 && diskLanes >= 1 && diskLanes <= 16;
+      addRow(
+        "D1. 解析 KFW1 磁盘头",
+        `<div class="hex-box">Magic=${magicWrap} · v${verWrap} · vault_id=${toHex(diskVaultId).slice(0,12)}… · gen=${diskGen} · Argon2id(${diskMem/1024} MiB, ${diskIter}, ${diskLanes}) → ${paramsOk ? "✓ 成本下限校验通过" : "✗ 参数降级拒绝"}</div>`
+      );
+
+      // D2: Read Keychain Secret Key + re-derive UnlockKey
+      if (!hasKeychain) {
+        addRow(
+          "D2. 读取 Apple Keychain",
+          `<div class="tamper-box fail" style="margin:0;"><strong>✗ 拦截中止：KeychainError.itemNotFound</strong><div style="margin-top:3px;font-size:12.5px;">本机钥匙串缺少该身份的 256-bit Secret Key (K)，即使主密码正确也拒绝解锁，必须通过 14 组离线应急卡恢复。</div></div>`
+        );
+        out.innerHTML = rows.join("");
+        return;
+      }
+
+      const derivedUnlockKey = await deriveDemoUnlockKey(enteredPwd, lastState.secretKey, diskSalt);
+      const unlockMatches = bytesEqual(derivedUnlockKey, lastState.unlockKeyBytes);
+      addRow(
+        "D2. 重算 UnlockKey",
+        `<div class="hex-box">${toHex(derivedUnlockKey)}   (${unlockMatches ? "✓ 与加密侧 32B 完全一致" : "✗ 主密码不同，派生雪崩失配"})</div>`
+      );
+
+      // D3: AES-256-GCM Open(KFW1) -> recover VaultRootKey
+      const rebuiltWrapAad = buildRootWrapAad(diskVaultId, diskGen, diskMem, diskIter, diskLanes, diskSalt);
+      const unlockCrypto = await crypto.subtle.importKey("raw", derivedUnlockKey, "AES-GCM", false, ["decrypt"]);
+      let recoveredVrk;
+      try {
+        recoveredVrk = new Uint8Array(
+          await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: diskWrapNonce, additionalData: rebuiltWrapAad },
+            unlockCrypto,
+            diskWrapCt
+          )
+        );
+      } catch (err) {
+        addRow(
+          "D3. AES-256-GCM Open(KFW1)",
+          `<div class="tamper-box fail" style="margin:0;"><strong>✗ 解包失败：CryptoError.AuthenticationFailed (${err.name})</strong><div style="margin-top:3px;font-size:12.5px;">16 字节 GHASH 认证标签验证失败，无法恢复 VaultRootKey，流程立刻终止。</div></div>`
+        );
+        out.innerHTML = rows.join("");
+        return;
+      }
+      addRow(
+        "D3. 恢复 VaultRootKey",
+        `<div class="hex-box">${toHex(recoveredVrk)}   (${bytesEqual(recoveredVrk, lastState.vrk) ? "✓ GCM 验签通过，与原始 VRK 逐字节一致" : "✗ 不一致"})</div>`
+      );
+
+      // D4: Verify SHA-256(file) == ObjectId + parse KFR1 header & check scope
+      const kfr = lastState.kfr1Bytes;
+      const computedObjId = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", kfr)));
+      const objHashOk = computedObjId === lastState.objectIdHex;
+      const magicRec = dec.decode(kfr.slice(0, 4));
+      // kind(1) + vault_id(16) + gen(4) + revision_id(32) + parentCount(1) + author(16) = 70 bytes
+      const exactHeader = kfr.slice(5, 75);
+      const recVaultId = exactHeader.slice(1, 17);
+      const recGen = readU32be(exactHeader, 17);
+      const recRevId = exactHeader.slice(21, 53);
+      const recNonce = kfr.slice(75, 87);
+      const recCtLen = readU32be(kfr, 87);
+      const recCt = kfr.slice(91, 91 + recCtLen);
+      const scopeOk = bytesEqual(recVaultId, diskVaultId) && recGen === diskGen;
+
+      addRow(
+        "D4. 校验 .kfobj 完整性",
+        `<div class="hex-box">Magic=${magicRec} · SHA-256==文件名: ${objHashOk ? "✓ 一致" : "✗ 损坏"} · vault_id/gen 作用域: ${scopeOk ? "✓ 匹配" : "✗ ScopeMismatch"}</div>`
+      );
+
+      // D5: Re-derive exact per-revision SubKey via HKDF-SHA-256
+      const rederivedSubKey = await deriveItemSubkey(recoveredVrk, recVaultId, recGen, recRevId);
+      addRow(
+        "D5. HKDF 重算 SubKey",
+        `<div class="hex-box">${toHex(rederivedSubKey)}   (${bytesEqual(rederivedSubKey, lastState.subkeyBytes) ? "✓ 与加密侧单次子密钥完全一致" : "✗ 不一致"})</div>`
+      );
+
+      // D6: AES-256-GCM Open(KFR1) -> recover UTF-8 JSON & render restored account
+      const rebuiltRecAad = buildRecordAad(exactHeader);
+      const rederivedSubCrypto = await crypto.subtle.importKey("raw", rederivedSubKey, "AES-GCM", false, ["decrypt"]);
+      let decryptedPlain;
+      try {
+        decryptedPlain = new Uint8Array(
+          await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: recNonce, additionalData: rebuiltRecAad },
+            rederivedSubCrypto,
+            recCt
+          )
+        );
+      } catch (err) {
+        addRow(
+          "D6. AES-256-GCM Open(KFR1)",
+          `<div class="tamper-box fail" style="margin:0;"><strong>✗ 解密失败：CryptoError.AuthenticationFailed (${err.name})</strong></div>`
+        );
+        out.innerHTML = rows.join("");
+        return;
+      }
+
+      const jsonText = dec.decode(decryptedPlain);
+      const item = JSON.parse(jsonText);
+      const qa = item.sections?.[0]?.fields?.[0]?.value ?? "";
+      addRow(
+        "D6. 解密还原明文对象",
+        `<div class="tamper-box ok" style="margin:0;">
+          <strong>✓ AES-256-GCM 验签并还原成功（${decryptedPlain.length} bytes UTF-8 JSON → 仅存内存）</strong>
+          <div style="margin-top:6px;display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:6px;font-size:12.5px;color:var(--ink);">
+            <div><strong>平台：</strong>${escapeHtml(item.title)}</div>
+            <div><strong>域名：</strong><code>${escapeHtml(item.domain)}</code></div>
+            <div><strong>用户名：</strong><code>${escapeHtml(item.username)}</code></div>
+            <div><strong>密码：</strong><code>${escapeHtml(item.password)}</code></div>
+            <div style="grid-column:1/-1;"><strong>安全问题答案：</strong>${escapeHtml(qa)}</div>
+          </div>
+        </div>`
+      );
+      out.innerHTML = rows.join("");
+    }
+
+    document.getElementById("btnDecrypt").addEventListener("click", runDecryptionRoundTrip);
+    document.getElementById("chkHasKeychain").addEventListener("change", runDecryptionRoundTrip);
+    document.getElementById("inUnlockPwd").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") runDecryptionRoundTrip();
+    });
+
+    function showTamper(ok, title, detail) {
+      const box = document.getElementById("tamperResult");
+      box.style.display = "block";
+      box.className = "tamper-box " + (ok ? "ok" : "fail");
+      box.innerHTML = `<strong>${title}</strong><div style="margin-top:4px;font-size:12.8px;">${detail}</div>`;
+    }
+
+    document.getElementById("btnRun").addEventListener("click", runPipeline);
+    ["inProfile", "inMaster", "inTitle", "inDomain", "inUser", "inPass", "inAnswer"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", runPipeline);
+    });
+
+    // Experiment 1: Flip 1 bit in KFR1 ciphertext
+    document.getElementById("btnTamperCipher").addEventListener("click", async () => {
+      if (!lastState) await runPipeline();
+      const tampered = new Uint8Array(lastState.recordCt);
+      tampered[0] ^= 0x01; // flip lowest bit of byte 0
+      try {
+        await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: lastState.recordNonce, additionalData: lastState.recordAad },
+          lastState.subkeyCrypto,
+          tampered
+        );
+        showTamper(true, "意外通过", "不应该通过验签");
+      } catch (err) {
+        showTamper(
+          false,
+          "✓ 拦截成功：AES-256-GCM AuthenticationFailed",
+          `仅仅翻转了磁盘密文第 0 字节的 1 个比特（0x${lastState.recordCt[0].toString(16).padStart(2,"0")} → 0x${tampered[0].toString(16).padStart(2,"0")}），Web Crypto 立即抛出 <code>${err.name}</code>，拒绝输出任何明文字节。同时 SHA-256 ObjectId 也会彻底改变。`
+        );
+      }
+    });
+
+    // Experiment 2: Change 1 character in Master Password
+    document.getElementById("btnWrongPwd").addEventListener("click", async () => {
+      if (!lastState) await runPipeline();
+      const wrongPwd = lastState.nfcPwd + "x";
+      const wrongUnlockKeyBytes = await deriveDemoUnlockKey(wrongPwd, lastState.secretKey, lastState.salt);
+      const wrongKey = await crypto.subtle.importKey("raw", wrongUnlockKeyBytes, "AES-GCM", false, ["decrypt"]);
+      try {
+        await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: lastState.wrapNonce, additionalData: lastState.wrapAad },
+          wrongKey,
+          lastState.wrappedCt
+        );
+        showTamper(true, "意外通过", "不应该解包成功");
+      } catch (err) {
+        showTamper(
+          false,
+          "✓ 拦截成功：无法解包 VaultRootKey (AuthenticationFailed)",
+          `主密码只多打了一个字符，派生出的 UnlockKey 产生雪崩差异，<code>KFW1</code> 的 AES-256-GCM 验签立刻失败（<code>${err.name}</code>），拿不到根密钥，也无法接触任何一条账号记录。`
+        );
+      }
+    });
+
+    // Experiment 3: Swap vault_id in AAD (cross-vault splice attack)
+    document.getElementById("btnTamperAAD").addEventListener("click", async () => {
+      if (!lastState) await runPipeline();
+      const fakeVaultId = new Uint8Array(lastState.vaultId);
+      fakeVaultId[15] ^= 0xff;
+      const forgedHeader = buildRecordHeader(fakeVaultId, lastState.keyGen, lastState.revisionId, lastState.deviceId);
+      const forgedAad = buildRecordAad(forgedHeader);
+      try {
+        await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: lastState.recordNonce, additionalData: forgedAad },
+          lastState.subkeyCrypto,
+          lastState.recordCt
+        );
+        showTamper(true, "意外通过", "不应该通过验签");
+      } catch (err) {
+        showTamper(
+          false,
+          "✓ 拦截成功：AAD 上下文绑定校验失败 (ScopeMismatch / AuthenticationFailed)",
+          `即使一字节密文都没动，只要试图把密文拼接到另一个身份空间（修改 AAD 中的 <code>vault_id</code>），AES-256-GCM 认证标签立即报错 <code>${err.name}</code>；在 Rust 端还会先被 <code>ScopeMismatch</code> 拦下。`
+        );
+      }
+    });
+
+    // Initial live run on page load
+    runPipeline();
+  </script>
+</body>
+</html>

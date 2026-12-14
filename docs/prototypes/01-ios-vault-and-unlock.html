@@ -1,0 +1,2309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>01 · iOS 完整交互原型（多身份 / 建库 / 添加登录 / 端到端 &amp; 群晖同步）— Keyfold</title>
+  <link rel="stylesheet" href="shared.css" />
+  <style>
+    .ios-layout {
+      display: grid;
+      grid-template-columns: 400px 1fr;
+      gap: 26px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      .ios-layout { grid-template-columns: 1fr; justify-items: center; }
+    }
+
+    /* Realistic iPhone 16 Pro Frame */
+    .iphone-frame {
+      width: 392px;
+      height: 836px;
+      background: #121418;
+      border-radius: 54px;
+      padding: 12px;
+      box-shadow: var(--shadow-device), inset 0 0 0 2px rgba(255,255,255,0.14);
+      position: sticky;
+      top: 66px;
+      flex-shrink: 0;
+    }
+    @media (max-width: 980px) {
+      .iphone-frame { position: relative; top: 0; }
+    }
+    .iphone-screen {
+      width: 100%;
+      height: 100%;
+      background: var(--app-bg);
+      border-radius: 43px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      color: var(--app-text);
+    }
+
+    /* Status bar */
+    .ios-statusbar {
+      height: 50px;
+      padding: 14px 26px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 650;
+      position: relative;
+      z-index: 20;
+      flex-shrink: 0;
+    }
+    .dynamic-island {
+      position: absolute;
+      top: 11px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 116px;
+      height: 31px;
+      background: #050608;
+      border-radius: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding-right: 10px;
+    }
+    .dynamic-island::after {
+      content: "";
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #2a3c63, #0a0f1c 70%);
+    }
+    .status-icons { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+
+    .ios-body {
+      flex: 1;
+      overflow-y: auto;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    .ios-body::-webkit-scrollbar { width: 0; }
+
+    .ios-home-indicator {
+      height: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 20;
+    }
+    .ios-home-indicator span {
+      width: 132px;
+      height: 5px;
+      border-radius: 99px;
+      background: var(--app-text);
+      opacity: 0.22;
+    }
+
+    /* Screens */
+    .screen { display: none; flex: 1; flex-direction: column; min-height: 0; }
+    .screen.active { display: flex; }
+
+    .scr-pad {
+      padding: 10px 18px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1;
+    }
+
+    /* Top Nav Row Inside iPhone */
+    .in-nav {
+      padding: 4px 16px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .in-nav h2 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 760;
+      letter-spacing: -0.02em;
+    }
+    .in-nav h3 {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 700;
+    }
+    .back-link {
+      border: none;
+      background: transparent;
+      color: var(--brand);
+      font-size: 13.5px;
+      font-weight: 620;
+      cursor: pointer;
+      padding: 4px 2px;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .icon-circle-btn {
+      width: 33px;
+      height: 33px;
+      border-radius: 50%;
+      border: 1px solid var(--app-border);
+      background: var(--app-card);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 15px;
+    }
+
+    /* Identity Capsule Pill in Home Nav */
+    .id-capsule {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 10px 5px 7px;
+      border-radius: 999px;
+      background: var(--app-card);
+      border: 1px solid var(--app-border-strong);
+      font-size: 12.5px;
+      font-weight: 650;
+      cursor: pointer;
+      max-width: 215px;
+    }
+    .id-avatar-dot {
+      width: 21px;
+      height: 21px;
+      border-radius: 50%;
+      color: #fff;
+      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .id-capsule span.name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Cards & Inputs inside iPhone */
+    .m-card {
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 14px;
+      padding: 13px 14px;
+    }
+    .m-card.subtle {
+      background: var(--app-card-subtle);
+    }
+    .m-card.verified { background: var(--verified-soft); border-color: var(--verified-border); }
+    .m-card.caution { background: var(--caution-soft); border-color: var(--caution-border); }
+    .m-card.danger { background: var(--danger-soft); border-color: var(--danger-border); }
+    .m-card.brand { background: var(--brand-soft); border-color: var(--brand-ring); }
+
+    .m-field { display: flex; flex-direction: column; gap: 5px; }
+    .m-field label {
+      font-size: 11.8px;
+      font-weight: 650;
+      color: var(--app-text-secondary);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .m-input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 11px;
+      border: 1.5px solid var(--app-border-strong);
+      background: var(--app-card);
+      font-size: 14px;
+      outline: none;
+      color: var(--app-text);
+    }
+    .m-input:focus {
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px var(--brand-ring);
+    }
+    .m-textarea {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 11px;
+      border: 1.5px solid var(--app-border-strong);
+      background: var(--app-card);
+      font-size: 13px;
+      resize: none;
+      outline: none;
+      color: var(--app-text);
+    }
+
+    /* Color Swatch Picker for Create Identity */
+    .color-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .col-chip {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 2.5px solid transparent;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      color: #fff;
+    }
+    .col-chip.selected {
+      border-color: var(--app-text);
+      transform: scale(1.06);
+    }
+
+    /* Progress Steps Bar for Onboarding */
+    .ob-progress {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 0 18px 4px;
+    }
+    .ob-bar {
+      height: 4px;
+      border-radius: 99px;
+      background: var(--app-border);
+    }
+    .ob-bar.fill { background: var(--brand); }
+
+    /* Identity Picker Cards on Unlock */
+    .id-picker-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .id-pick-card {
+      text-align: left;
+      width: 100%;
+      background: var(--app-card);
+      border: 1.5px solid var(--app-border);
+      border-radius: 13px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .id-pick-card.selected {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+    }
+    .id-pick-ico {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+    .id-pick-meta { flex: 1; min-width: 0; }
+    .id-pick-meta strong { display: block; font-size: 13.5px; color: var(--app-text); }
+    .id-pick-meta small { display: block; font-size: 11px; color: var(--app-text-secondary); }
+
+    /* Secret Key Mini Grid on Mobile */
+    .sk-mini-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+    .sk-mini-cell {
+      background: #fffdf8;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 6px 9px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+    .sk-mini-cell.hi {
+      border-color: #2554d4;
+      background: #eff6ff;
+    }
+    .sk-mini-cell code { font-family: var(--font-mono); font-weight: 750; font-size: 13px; }
+
+    /* Sync Honest Status Banner */
+    .sync-banner {
+      margin: 0 16px 8px;
+      padding: 10px 12px;
+      border-radius: 13px;
+      border: 1px solid var(--app-border);
+      background: var(--app-card);
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      cursor: pointer;
+    }
+    .sync-banner.state-verified { background: var(--verified-soft); border-color: var(--verified-border); }
+    .sync-banner.state-caution { background: var(--caution-soft); border-color: var(--caution-border); }
+    .sync-banner.state-danger { background: var(--danger-soft); border-color: var(--danger-border); }
+    .sync-banner-title { font-size: 12.2px; font-weight: 700; display: flex; justify-content: space-between; gap: 6px; }
+    .sync-banner-desc { font-size: 11.2px; color: var(--app-text-secondary); margin-top: 2px; line-height: 1.4; }
+
+    /* Search & Vault Items */
+    .ios-search {
+      margin: 0 16px 8px;
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 11px;
+      padding: 7px 11px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .ios-search input {
+      border: none;
+      background: transparent;
+      flex: 1;
+      font-size: 13px;
+      color: var(--app-text);
+      outline: none;
+    }
+    .vault-list {
+      padding: 0 16px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex: 1;
+    }
+    .vault-row {
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 13px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+    }
+    .vault-row:hover { border-color: var(--brand-ring); }
+    .item-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 750;
+      font-size: 14px;
+      color: #fff;
+      flex-shrink: 0;
+    }
+    .item-main { flex: 1; min-width: 0; }
+    .item-title { font-size: 13.8px; font-weight: 660; display: flex; align-items: center; gap: 5px; }
+    .item-sub { font-size: 11.6px; color: var(--app-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .totp-mini {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--brand);
+      background: var(--brand-soft);
+      padding: 3px 7px;
+      border-radius: 6px;
+    }
+
+    /* Password Generator Drawer inside Add Item */
+    .gen-box {
+      background: var(--app-card-subtle);
+      border: 1px solid var(--brand-ring);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Bottom Tab Bar */
+    .ios-tabbar {
+      height: 58px;
+      background: var(--app-card);
+      border-top: 1px solid var(--app-border);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding-top: 6px;
+      flex-shrink: 0;
+    }
+    .ios-tab {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      font-size: 10.2px;
+      font-weight: 620;
+      color: var(--app-text-tertiary);
+      cursor: pointer;
+      position: relative;
+    }
+    .ios-tab.active { color: var(--brand); }
+    .ios-tab .t-ico { font-size: 16.5px; line-height: 1; }
+    .tab-dot {
+      position: absolute;
+      top: 0;
+      right: 22px;
+      min-width: 15px;
+      height: 15px;
+      border-radius: 99px;
+      background: var(--caution);
+      color: #fff;
+      font-size: 9.5px;
+      font-weight: 750;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 4px;
+    }
+
+    /* Detail Field Card */
+    .field-card {
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .field-row {
+      padding: 10px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--app-border);
+    }
+    .field-row:last-child { border-bottom: none; }
+    .field-label { font-size: 10.8px; font-weight: 600; color: var(--app-text-tertiary); margin-bottom: 2px; }
+    .field-val { font-size: 13.5px; font-weight: 560; word-break: break-all; }
+    .mini-act {
+      border: 1px solid var(--app-border);
+      background: var(--app-card-subtle);
+      color: var(--brand);
+      font-size: 11px;
+      font-weight: 650;
+      padding: 4px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    /* Sync Pipeline Log inside iPhone */
+    .sync-log {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.65;
+      background: var(--app-card-subtle);
+      border: 1px solid var(--app-border);
+      border-radius: 10px;
+      padding: 9px 11px;
+      color: var(--app-text-secondary);
+    }
+
+    /* Identity Switcher Bottom Sheet Overlay inside iPhone */
+    .ios-sheet-mask {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.5);
+      backdrop-filter: blur(3px);
+      z-index: 35;
+      display: none;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+    .ios-sheet-mask.show { display: flex; }
+    .ios-sheet-body {
+      background: var(--app-card);
+      border-top-left-radius: 26px;
+      border-top-right-radius: 26px;
+      padding: 10px 18px 26px;
+      box-shadow: var(--shadow-sheet);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sheet-grabber {
+      width: 38px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--app-border-strong);
+      margin: 0 auto 4px;
+    }
+
+    /* Privacy Shield */
+    .privacy-shield-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 45;
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(22px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: #f8fafc;
+      padding: 28px;
+      gap: 12px;
+    }
+    .privacy-shield-overlay.show { display: flex; }
+
+    /* AutoFill Safari backdrop */
+    .safari-bg {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--app-card-subtle);
+    }
+    .safari-urlbar {
+      margin: 6px 14px 10px;
+      padding: 8px 12px;
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .safari-urlbar.phish {
+      border-color: var(--danger-border);
+      color: var(--danger);
+      background: var(--danger-soft);
+    }
+    .autofill-sheet {
+      margin-top: auto;
+      background: var(--app-card);
+      border-top-left-radius: 24px;
+      border-top-right-radius: 24px;
+      box-shadow: var(--shadow-sheet);
+      border-top: 1px solid var(--app-border);
+      padding: 10px 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Right Side Journey Controller */
+    .control-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .ctrl-card {
+      background: var(--app-card);
+      border: 1px solid var(--app-border);
+      border-radius: 16px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow-card);
+    }
+    .ctrl-card h3 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      font-weight: 720;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ctrl-card p.hint {
+      margin: 0 0 10px;
+      font-size: 12px;
+      color: var(--app-text-secondary);
+    }
+    .step-chips {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+      gap: 7px;
+    }
+    .step-chip {
+      text-align: left;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--app-border);
+      background: var(--app-card-subtle);
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .step-chip:hover { border-color: var(--brand-ring); }
+    .step-chip.active {
+      background: var(--brand-soft);
+      border-color: var(--brand);
+    }
+    .step-chip strong { display: block; font-size: 12.2px; color: var(--app-text); }
+    .step-chip span { display: block; font-size: 10.9px; color: var(--app-text-secondary); margin-top: 2px; }
+
+    .tele-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .tele-item {
+      background: var(--app-card-subtle);
+      border: 1px solid var(--app-border);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .tele-item small { display: block; font-size: 10.5px; color: var(--app-text-tertiary); }
+    .tele-item strong { display: block; font-size: 12px; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <header class="proto-topbar">
+    <a class="proto-brand" href="index.html">
+      <svg width="24" height="24" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#2554D4"/><path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff" fill-opacity="0.95"/><path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/><path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/><circle cx="16" cy="13.2" r="2.2" fill="#1E3A8A"/></svg>
+      <span>Keyfold 原型工作台</span>
+    </a>
+    <nav class="proto-nav">
+      <a href="index.html">总览</a>
+      <a href="00-ios-flow-map.html">00 iOS 全流程图</a>
+      <a class="active" href="01-ios-vault-and-unlock.html">01 iOS 完整端原型</a>
+      <a href="02-macos-vault-and-conflict.html">02 macOS 与冲突合并</a>
+      <a href="03-onboarding-emergency-kit.html">03 应急卡打印版</a>
+      <a href="04-device-pairing-flow.html">04 双端面对面配对</a>
+      <a href="05-synology-dsm-console.html">05 群晖 DSM 中心</a>
+    </nav>
+    <div class="proto-actions">
+      <button class="wb-btn active" id="specToggleBtn" onclick="kfToggleSpecs()">📐 架构批注</button>
+      <button class="wb-btn" id="themeToggleBtn" onclick="kfToggleTheme()">🌙 深色模式</button>
+    </div>
+  </header>
+
+  <main class="proto-stage">
+    <div class="stage-header">
+      <div class="stage-title">
+        <h1>01 · iOS 端完整闭环原型（多身份 · 建库 · 添加登录 · 端到端 &amp; 群晖同步）</h1>
+        <p>可直接在左侧 iPhone 画面里从头走到尾，也可通过右侧「全流程导航面板」随时跳到任意界面并验证安全边界态。</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="wb-btn" style="text-decoration:none;" href="00-ios-flow-map.html">🗺️ 查看全局泳道流程图</a>
+        <button class="wb-btn" onclick="goScreen('welcome')">↺ 回到冷启动首屏</button>
+      </div>
+    </div>
+
+    <div class="ios-layout">
+      <!-- INTERACTIVE IPHONE 16 PRO FRAME -->
+      <div class="iphone-frame">
+        <div class="iphone-screen">
+          <div class="ios-statusbar">
+            <span>09:41</span>
+            <div class="dynamic-island"></div>
+            <div class="status-icons"><span>5G</span><span>🔋 94%</span></div>
+          </div>
+
+          <div class="ios-body">
+            <!-- ===================================================
+                 SCREEN 1: COLD LAUNCH WELCOME
+                 =================================================== -->
+            <section class="screen active" id="scr-welcome">
+              <div class="scr-pad" style="justify-content:space-between;padding-top:24px;">
+                <div style="text-align:center;">
+                  <svg width="64" height="64" viewBox="0 0 32 32" fill="none">
+                    <rect width="32" height="32" rx="9" fill="#2554D4"/>
+                    <path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff" fill-opacity="0.96"/>
+                    <path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/>
+                    <path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/>
+                    <circle cx="16" cy="13.2" r="2.2" fill="#1E3A8A"/>
+                  </svg>
+                  <h2 style="margin:14px 0 4px;font-size:26px;font-weight:780;letter-spacing:-0.03em;">Keyfold</h2>
+                  <p style="margin:0;font-size:13.5px;color:var(--app-text-secondary);">所有钥匙，一处收纳。</p>
+                </div>
+
+                <div style="display:flex;flex-direction:column;gap:9px;">
+                  <div class="m-card verified" style="font-size:12.2px;line-height:1.5;">
+                    <strong>无需注册官方云账号</strong><br/>
+                    你可以为个人、工作或家庭创建多个<strong>本机隔离身份</strong>，每个身份独立加密、独立选择仅本机 / 局域网直连 / 自建群晖同步。
+                  </div>
+
+                  <button class="btn-primary" style="width:100%;padding:13px;" onclick="startNewIdentityFlow()">
+                    ✨ 创建新身份（新建个人 / 工作保险库）
+                  </button>
+
+                  <button class="btn-secondary" style="width:100%;padding:12px;" onclick="goScreen('sync-pair')">
+                    📱 导入已有身份（扫旧设备二维码 / 应急卡）
+                  </button>
+                </div>
+
+                <div style="border-top:1px solid var(--app-border);padding-top:12px;text-align:center;">
+                  <button class="back-link" style="font-size:13px;" onclick="goScreen('unlock')">
+                    本机已有 <span id="welcomeIdCount">2</span> 个身份，直接去切换解锁 ›
+                  </button>
+                  <div style="font-size:11px;color:var(--app-text-tertiary);margin-top:4px;">
+                    主密码与根密钥永不上传服务器 · 离线即可开库
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 2: CREATE IDENTITY (PROFILE NAME & ISOLATION)
+                 =================================================== -->
+            <section class="screen" id="scr-create-identity">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('welcome')">‹ 返回</button>
+                <h3>创建新身份 (1/3)</h3>
+                <span style="width:42px;"></span>
+              </div>
+              <div class="ob-progress"><div class="ob-bar fill"></div><div class="ob-bar"></div><div class="ob-bar"></div></div>
+
+              <div class="scr-pad">
+                <div>
+                  <h2 style="margin:0 0 4px;font-size:20px;">给这个身份起个名字</h2>
+                  <p style="margin:0;font-size:12.4px;color:var(--app-text-secondary);">
+                    当你在同一台手机同时管理“个人”和“工作”密码时，用于清晰区分和快速切换。
+                  </p>
+                </div>
+
+                <div class="m-field">
+                  <label>
+                    <span>本机身份显示名（不会上传到同步中心）</span>
+                  </label>
+                  <input type="text" class="m-input" id="newIdName" value="Jianbo · 家庭备用" placeholder="例如：个人、工作、家庭" />
+                </div>
+
+                <div class="m-field">
+                  <label><span>选择身份色标与图标</span></label>
+                  <div class="color-row" id="colorPickerRow">
+                    <button type="button" class="col-chip selected" data-color="#0f766e" data-ico="🏡" style="background:#0f766e;" onclick="pickIdStyle(this)">🏡</button>
+                    <button type="button" class="col-chip" data-color="#2554d4" data-ico="👤" style="background:#2554d4;" onclick="pickIdStyle(this)">👤</button>
+                    <button type="button" class="col-chip" data-color="#c2620a" data-ico="💼" style="background:#c2620a;" onclick="pickIdStyle(this)">💼</button>
+                    <button type="button" class="col-chip" data-color="#7c3aed" data-ico="🧪" style="background:#7c3aed;" onclick="pickIdStyle(this)">🧪</button>
+                    <button type="button" class="col-chip" data-color="#be123c" data-ico="🛡️" style="background:#be123c;" onclick="pickIdStyle(this)">🛡️</button>
+                  </div>
+                </div>
+
+                <div class="m-card subtle" style="font-size:12px;color:var(--app-text-secondary);line-height:1.55;">
+                  <strong style="color:var(--app-text);">🛡️ 隐私与强隔离承诺</strong><br/>
+                  • 同步中心（如群晖）仅见随机空间 ID：<span class="mono" style="color:var(--brand);" id="previewSpaceId">sp_7f21e804</span>，不含身份名。<br/>
+                  • 该身份拥有完全独立的主密码、256 位 Secret Key 与同步端配置。
+                </div>
+
+                <button class="btn-primary" style="margin-top:auto;width:100%;padding:12px;" onclick="goScreen('create-password')">
+                  下一步：设定 / 生成主密码 →
+                </button>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 3: GENERATE / SET MASTER PASSWORD
+                 =================================================== -->
+            <section class="screen" id="scr-create-password">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('create-identity')">‹ 上一步</button>
+                <h3>设定主密码 (2/3)</h3>
+                <span style="width:42px;"></span>
+              </div>
+              <div class="ob-progress"><div class="ob-bar fill"></div><div class="ob-bar fill"></div><div class="ob-bar"></div></div>
+
+              <div class="scr-pad">
+                <div>
+                  <h2 style="margin:0 0 4px;font-size:20px;">为此身份设置唯一主密码</h2>
+                  <p style="margin:0;font-size:12.3px;color:var(--app-text-secondary);">
+                    日常开库只需记住这句主密码；它仅在本机参与 Argon2id 派生，永不上传。
+                  </p>
+                </div>
+
+                <div class="m-card brand" style="padding:10px 12px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <span style="font-size:12px;font-weight:650;">不知道怎么起？用易记随机词组</span>
+                    <button type="button" class="mini-act" onclick="genMasterPassphrase()">🎲 一键生成</button>
+                  </div>
+                  <div class="mono" id="suggestedMasterPw" style="font-size:13px;font-weight:700;margin-top:6px;color:var(--app-text);">
+                    cedar-lantern-fold-8492!
+                  </div>
+                </div>
+
+                <div class="m-field">
+                  <label><span>主密码</span><span class="mono" id="obEntropy" style="color:var(--verified);">0 bits</span></label>
+                  <input type="text" class="m-input mono" id="obPw1" placeholder="输入或点击上方一键生成" oninput="evalObPw()" />
+                </div>
+
+                <div class="m-field">
+                  <label><span>再次确认主密码</span></label>
+                  <input type="text" class="m-input mono" id="obPw2" placeholder="再次输入确认无误" oninput="evalObPw()" />
+                </div>
+
+                <div class="m-card caution" style="font-size:11.6px;line-height:1.5;">
+                  <strong>⚠️ 无客服找回后门：</strong>忘记主密码且无应急卡时无法从锁定库找回。不要与其他网站密码复用。
+                </div>
+
+                <button class="btn-primary" style="margin-top:auto;width:100%;padding:12px;" onclick="proceedToEmergency()">
+                  本机生成 Secret Key 与应急卡 →
+                </button>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 4: GENERATE SECRET KEY & EMERGENCY KIT CHECK
+                 =================================================== -->
+            <section class="screen" id="scr-create-emergency">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('create-password')">‹ 上一步</button>
+                <h3>保存应急卡 (3/3)</h3>
+                <span style="width:42px;"></span>
+              </div>
+              <div class="ob-progress"><div class="ob-bar fill"></div><div class="ob-bar fill"></div><div class="ob-bar fill"></div></div>
+
+              <div class="scr-pad">
+                <div class="m-card verified" style="font-size:11.8px;line-height:1.48;">
+                  <strong>✓ 已离线生成 256 位 Secret Key 与根密钥 (Gen 1)</strong><br/>
+                  已自动存入本机硬件钥匙串（日常无需手输）。请抄录或打印以下应急卡，以防手机遗失：
+                </div>
+
+                <div class="sk-mini-grid" id="mobileSkGrid"></div>
+
+                <div style="display:flex;gap:7px;">
+                  <button class="btn-secondary" style="flex:1;font-size:12px;padding:8px;" onclick="location.href='03-onboarding-emergency-kit.html'">🖨️ 查看打印版应急卡</button>
+                  <button class="btn-secondary" style="flex:1;font-size:12px;padding:8px;" onclick="autoFillMobileCheck()">⚡ 演示一键核验</button>
+                </div>
+
+                <div class="m-field">
+                  <label><span>可读性抽检：请输入第 3 组 (G3) 字符</span><span id="mobileG3Ok"></span></label>
+                  <input type="text" class="m-input mono" id="mobileG3Input" placeholder="输入高亮 G3 组（如 M8KQ）" oninput="checkMobileG3()" />
+                </div>
+
+                <div style="font-size:11.3px;color:var(--app-text-tertiary);line-height:1.45;">
+                  请将「纸质应急卡」「主密码」「加密备份」三者分开存放。完成后立即进入该身份的空保险库并添加第一条密码。
+                </div>
+
+                <button class="btn-primary" id="finishCreateIdBtn" style="margin-top:auto;width:100%;padding:12px;" disabled onclick="completeCreateIdentity()">
+                  核验通过 · 进入新身份保险库 →
+                </button>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 5: MULTI-IDENTITY SELECTOR & UNLOCK
+                 =================================================== -->
+            <section class="screen" id="scr-unlock">
+              <div class="scr-pad" style="padding-top:16px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <div style="display:flex;align-items:center;gap:9px;">
+                    <svg width="34" height="34" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#2554D4"/><path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff"/><path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/><path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/></svg>
+                    <div>
+                      <strong style="font-size:17px;">选择身份并解锁</strong>
+                      <div style="font-size:11.5px;color:var(--app-text-tertiary);">多身份密码学完全隔离 · 离线可用</div>
+                    </div>
+                  </div>
+                  <button class="icon-circle-btn" title="新增或导入身份" onclick="goScreen('welcome')">＋</button>
+                </div>
+
+                <div class="id-picker-list" id="unlockIdList"></div>
+
+                <div class="m-card subtle" style="padding:10px 12px;font-size:11.8px;color:var(--app-text-secondary);" id="unlockKeychainHint">
+                  🔑 本机钥匙串已持有当前身份的 Secret Key（受 Face ID <code>biometryCurrentSet</code> 保护）
+                </div>
+
+                <div class="m-field">
+                  <label>
+                    <span id="unlockPwLabel">输入「Jianbo · 个人」主密码</span>
+                    <a href="#" style="color:var(--brand);text-decoration:none;" onclick="fillDemoUnlock(event)">填入演示口令</a>
+                  </label>
+                  <input type="password" class="m-input" id="unlockPwInput" placeholder="仅在本机离线执行 Argon2id 派生" onkeydown="if(event.key==='Enter') doUnlock()" />
+                </div>
+
+                <button class="btn-primary" style="width:100%;padding:12.5px;" onclick="doUnlock()">
+                  Face ID 放行钥匙串并离线解锁
+                </button>
+
+                <div style="margin-top:auto;text-align:center;font-size:11px;color:var(--app-text-tertiary);border-top:1px solid var(--app-border);padding-top:10px;">
+                  无云端登录口令 · 断网或群晖关机均不影响离线开库
+                </div>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 6: VAULT HOME (WITH IDENTITY CAPSULE)
+                 =================================================== -->
+            <section class="screen" id="scr-home">
+              <div class="in-nav" style="padding-bottom:6px;">
+                <button class="id-capsule" onclick="openIdSwitcherSheet()">
+                  <span class="id-avatar-dot" id="homeIdDot" style="background:#2554d4;">👤</span>
+                  <span class="name" id="homeIdName">Jianbo · 个人</span>
+                  <span style="font-size:10px;opacity:0.65;">▾</span>
+                </button>
+                <div style="display:flex;gap:7px;">
+                  <button class="icon-circle-btn" title="锁定当前身份" onclick="lockVault()">🔒</button>
+                  <button class="icon-circle-btn" title="添加登录信息" style="background:var(--brand);color:#fff;border-color:var(--brand);" onclick="openAddItemScreen()">＋</button>
+                </div>
+              </div>
+
+              <!-- Honest Sync Status Banner -->
+              <div class="sync-banner state-caution" id="homeSyncBanner" onclick="goScreen('sync')">
+                <span class="dot dot-caution" id="homeSyncDot" style="margin-top:4px;"></span>
+                <div style="flex:1;min-width:0;">
+                  <div class="sync-banner-title">
+                    <span id="homeSyncTitle">群晖已同步 · 未独立核验</span>
+                    <span class="mono" style="font-size:10.5px;opacity:0.75;" id="homeSyncMeta">Gen 2</span>
+                  </div>
+                  <div class="sync-banner-desc" id="homeSyncDesc">点击进入同步页：与 Mac 局域网直连核验或管理群晖队列</div>
+                </div>
+              </div>
+
+              <div class="ios-search">
+                <span>🔍</span>
+                <input type="text" id="homeSearchInput" placeholder="本机加密索引搜索（不入 Spotlight）" oninput="renderHomeList()" />
+              </div>
+
+              <div class="vault-list" id="homeVaultList"></div>
+
+              <div class="ios-tabbar" id="tabbar-home"></div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 7: ADD LOGIN CREDENTIAL
+                 =================================================== -->
+            <section class="screen" id="scr-add-item">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('home')">取消</button>
+                <h3>添加登录信息</h3>
+                <button class="back-link" style="font-weight:750;" onclick="saveNewItem()">保存</button>
+              </div>
+
+              <div class="scr-pad" style="padding-top:4px;gap:10px;">
+                <div class="m-card subtle" style="padding:8px 11px;font-size:11.5px;display:flex;align-items:center;justify-content:space-between;">
+                  <span>写入目标身份：<strong id="addTargetIdName">Jianbo · 个人</strong></span>
+                  <span class="pill pill-verified" style="font-size:10px;">独立版本密钥</span>
+                </div>
+
+                <div class="m-field">
+                  <label><span>名称（标题）</span><a href="#" style="color:var(--brand);text-decoration:none;" onclick="fillSampleLogin(event)">一键填示例</a></label>
+                  <input type="text" class="m-input" id="addTitle" placeholder="例如：Notion / 银行 / GitHub" />
+                </div>
+
+                <div class="m-field">
+                  <label><span>精确绑定域名（用于自动填充防钓鱼核验）</span></label>
+                  <input type="text" class="m-input mono" id="addDomain" placeholder="例如：notion.so" />
+                </div>
+
+                <div class="m-field">
+                  <label><span>用户名 / 邮箱</span></label>
+                  <input type="text" class="m-input" id="addUser" placeholder="例如：jianbo@example.com" />
+                </div>
+
+                <div class="m-field">
+                  <label><span>登录密码</span><button type="button" class="mini-act" onclick="genItemPassword()">🎲 重新随机生成</button></label>
+                  <input type="text" class="m-input mono" id="addPw" value="vK8!pR4#mN2@qT9&wX5^bL7" />
+                </div>
+
+                <div class="gen-box">
+                  <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;">
+                    <span>密码长度：<strong class="mono" id="pwLenVal">22</strong> 位 · 强度极佳</span>
+                    <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+                      <input type="checkbox" id="pwPhraseToggle" onchange="genItemPassword()" /> 词组模式
+                    </label>
+                  </div>
+                  <input type="range" min="14" max="32" value="22" id="pwLenSlider" oninput="document.getElementById('pwLenVal').textContent=this.value;genItemPassword()" />
+                </div>
+
+                <div class="m-field">
+                  <label><span>一次性验证码密钥 TOTP（可选）</span><button type="button" class="mini-act" onclick="document.getElementById('addTotp').value='JBSWY3DPEHPK3PXP';kfToast('已模拟扫码填入 TOTP 种子')">📷 模拟扫码</button></label>
+                  <input type="text" class="m-input mono" id="addTotp" placeholder="Base32 种子（加密存储，仅本机算码）" />
+                </div>
+
+                <div class="m-field">
+                  <label><span>备注（随条目一并加密）</span></label>
+                  <textarea class="m-textarea" rows="2" id="addNote" placeholder="可选安全提示或恢复说明"></textarea>
+                </div>
+
+                <button class="btn-primary" style="width:100%;padding:12px;" onclick="saveNewItem()">
+                  🔐 AES-256-GCM 加密保存并加入同步队列
+                </button>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 8: ITEM DETAIL
+                 =================================================== -->
+            <section class="screen" id="scr-detail">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('home')">‹ 保险库</button>
+                <span class="pill pill-verified" style="font-size:10.5px;">✓ 双签名有效</span>
+                <button class="back-link" onclick="kfToast('编辑保存将派生全新随机版本 ID 与 Nonce')">编辑</button>
+              </div>
+
+              <div class="scr-pad" style="padding-top:4px;">
+                <div style="display:flex;align-items:center;gap:12px;">
+                  <div class="item-avatar" id="detAvatar" style="width:46px;height:46px;font-size:17px;background:#1f2937;">GH</div>
+                  <div>
+                    <div style="font-size:19px;font-weight:750;" id="detTitle">GitHub</div>
+                    <div style="font-size:12px;color:var(--verified);font-weight:600;" id="detDomain">🔒 精确域名：github.com</div>
+                  </div>
+                </div>
+
+                <div class="m-card brand" id="detClipBanner" style="display:none;padding:8px 11px;font-size:11.6px;">
+                  <div style="display:flex;justify-content:space-between;font-weight:650;">
+                    <span>✓ 已复制（仅本机临时，不入历史）</span>
+                    <span class="mono" id="detClipTimer">30s 后擦除</span>
+                  </div>
+                </div>
+
+                <div class="field-card">
+                  <div class="field-row">
+                    <div>
+                      <div class="field-label">用户名</div>
+                      <div class="field-val" id="detUser">dev@keyfold.example</div>
+                    </div>
+                    <button class="mini-act" onclick="copyMobileSecret('用户名')">复制</button>
+                  </div>
+                  <div class="field-row">
+                    <div style="flex:1;min-width:0;">
+                      <div class="field-label">密码</div>
+                      <div class="field-val mono" id="detPw">••••••••••••••••••••</div>
+                    </div>
+                    <div style="display:flex;gap:5px;">
+                      <button class="mini-act" id="detRevealBtn" onclick="toggleDetailPw()">显示</button>
+                      <button class="mini-act" onclick="copyMobileSecret('密码')">复制</button>
+                    </div>
+                  </div>
+                  <div class="field-row" id="detTotpRow">
+                    <div>
+                      <div class="field-label">TOTP 验证码（本地离线计算）</div>
+                      <div class="field-val mono" style="font-size:18px;color:var(--brand);letter-spacing:0.08em;" id="detTotp">482 917</div>
+                    </div>
+                    <button class="mini-act" onclick="copyMobileSecret('验证码')">复制</button>
+                  </div>
+                </div>
+
+                <div class="m-card subtle" style="font-size:12.2px;color:var(--app-text-secondary);">
+                  <strong style="color:var(--app-text);display:block;margin-bottom:4px;">备注</strong>
+                  <span id="detNote">用于开源仓库维护。</span>
+                </div>
+
+                <div class="m-card subtle" style="border-style:dashed;font-size:11.2px;color:var(--app-text-secondary);line-height:1.6;">
+                  <strong style="color:var(--app-text);">密码学版本溯源</strong><br/>
+                  所属身份：<span id="detIdentityTag">Jianbo · 个人 (Gen 2)</span><br/>
+                  <span class="mono" id="detRevTag">版本 ID: rev_8f3a19c2 · P-256 + ML-DSA-65 已通过</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 9: SYNC HUB DASHBOARD (P2P + SYNOLOGY NAS)
+                 =================================================== -->
+            <section class="screen" id="scr-sync">
+              <div class="in-nav" style="padding-bottom:4px;">
+                <h2>多端同步</h2>
+                <button class="id-capsule" style="padding:4px 9px 4px 6px;font-size:11.5px;" onclick="openIdSwitcherSheet()">
+                  <span class="id-avatar-dot" id="syncIdDot" style="width:18px;height:18px;font-size:10px;background:#2554d4;">👤</span>
+                  <span class="name" id="syncIdName">个人</span>
+                  <span style="font-size:9px;">▾</span>
+                </button>
+              </div>
+
+              <div class="scr-pad" style="padding-top:4px;">
+                <div class="m-card subtle" style="font-size:11.6px;color:var(--app-text-secondary);line-height:1.5;">
+                  当前配置仅作用于身份 <strong id="syncScopeLabel" style="color:var(--app-text);">Jianbo · 个人</strong>（随机空间 <span class="mono" id="syncSpaceLabel">sp_9a7c…b61d</span>）。直连与群晖传递相同的不可变密文对象，可自由交替。
+                </div>
+
+                <!-- Channel A: Device-to-Device Direct LAN -->
+                <div class="m-card" style="display:flex;flex-direction:column;gap:9px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong style="font-size:14px;">📡 端到端局域网直连</strong>
+                    <span class="pill pill-verified" id="syncP2pBadge" style="font-size:10.5px;">发现 1 台可信设备</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--app-text-secondary);line-height:1.48;" id="syncP2pSummary">
+                    附近发现已配对设备 <strong>MacBook Pro 14"</strong>（Bonjour 局域网）。直连可直接互换密文并独立核验最新历史检查点。
+                  </div>
+                  <div style="display:flex;gap:7px;">
+                    <button class="btn-primary" style="flex:1;padding:9px;font-size:12.5px;" onclick="goScreen('sync-p2p')">进入直连同步 →</button>
+                    <button class="btn-secondary" style="padding:9px 11px;font-size:12px;" onclick="goScreen('sync-pair')">＋ 配对新机</button>
+                  </div>
+                </div>
+
+                <!-- Channel B: Synology NAS / Self-Hosted Hub -->
+                <div class="m-card" style="display:flex;flex-direction:column;gap:9px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong style="font-size:14px;">🗄️ 群晖 / 自建同步中心</strong>
+                    <span class="pill pill-caution" id="syncNasBadge" style="font-size:10.5px;">已绑定 nas.home.arpa</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--app-text-secondary);line-height:1.48;" id="syncNasSummary">
+                    支持外出异步上传密文、回家由 Mac 补取。中心仅托管不透明密文，不接触主密码或明文。
+                  </div>
+                  <div id="syncNasActions" style="display:flex;gap:7px;"></div>
+                </div>
+
+                <div class="m-card subtle" style="font-size:11.5px;color:var(--app-text-secondary);display:flex;align-items:center;justify-content:space-between;">
+                  <span>本地离线加密备份</span>
+                  <button class="mini-act" onclick="kfToast('已导出当前身份加密归档与可信检查点（不含明文）')">导出备份</button>
+                </div>
+              </div>
+
+              <div class="ios-tabbar" id="tabbar-sync"></div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 10: P2P DIRECT LAN SYNC SCREEN
+                 =================================================== -->
+            <section class="screen" id="scr-sync-p2p">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('sync')">‹ 同步</button>
+                <h3>端到端局域网直连</h3>
+                <button class="back-link" onclick="goScreen('sync-pair')">配对</button>
+              </div>
+
+              <div class="scr-pad" style="padding-top:4px;">
+                <div class="m-card verified" id="p2pPeerCard">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong style="font-size:13.8px;">💻 MacBook Pro 14"</strong>
+                    <span class="pill pill-verified" style="font-size:10px;">Bonjour 在线</span>
+                  </div>
+                  <div style="font-size:11.6px;color:var(--app-text-secondary);margin-top:4px;">
+                    已绑身份公钥：<span class="mono">P256:9f2a… · MLDSA65:4b81…</span><br/>
+                    待交换密文：<strong id="p2pPendingText">1 个本机新对象</strong> · 其余跳过已确认版本
+                  </div>
+                </div>
+
+                <div class="sync-log" id="p2pSyncLog">
+                  [就绪] 等待用户主动发起前台局域网直连同步…<br/>
+                  [通道] Network.framework + 双向认证 TLS 1.3<br/>
+                  [原则] 仅交换同一身份 Gen 2 不可变密文对象
+                </div>
+
+                <button class="btn-primary" style="width:100%;padding:12px;" id="runP2pBtn" onclick="runP2pSync()">
+                  ⇄ 发起前台局域网直连同步
+                </button>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                  <button class="btn-secondary" style="font-size:11.8px;padding:9px;" onclick="simulateP2pConflict()">🌿 模拟发现并发冲突</button>
+                  <button class="btn-secondary" style="font-size:11.8px;padding:9px;" onclick="location.href='04-device-pairing-flow.html'">💻📱 双端配对大图</button>
+                </div>
+
+                <div class="m-card subtle" style="margin-top:auto;font-size:11.4px;color:var(--app-text-secondary);line-height:1.5;">
+                  <strong>为什么直连可标为“已独立核验最新”？</strong><br/>
+                  双方直接比对并双签名确认各自持有的历史检查点，无需轻信中间服务器是否隐瞒或延迟了对象。
+                </div>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 11: IOS IN-APP FACE-TO-FACE PAIRING
+                 =================================================== -->
+            <section class="screen" id="scr-sync-pair">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('sync')">‹ 返回</button>
+                <h3>面对面配对与导入</h3>
+                <span style="width:40px;"></span>
+              </div>
+
+              <div class="scr-pad" style="padding-top:4px;">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                  <button class="wb-btn active" id="pairRoleShow" style="justify-content:center;" onclick="setPairRole('show')">显示本机配对码</button>
+                  <button class="wb-btn" id="pairRoleScan" style="justify-content:center;" onclick="setPairRole('scan')">扫码授权新设备</button>
+                </div>
+
+                <div id="pairShowBox" class="m-card" style="text-align:center;">
+                  <div style="font-size:12.5px;font-weight:700;margin-bottom:8px;">请用已解锁的旧设备扫描下方二维码</div>
+                  <svg width="136" height="136" viewBox="0 0 29 29" shape-rendering="crispEdges" style="background:#fff;padding:6px;border-radius:10px;border:1px solid #cbd5e1;">
+                    <rect width="29" height="29" fill="#ffffff"/>
+                    <path d="M1 1h7v7h-7z M2 2v5h5v-5z M3 3h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+                    <path d="M21 1h7v7h-7z M22 2v5h5v-5z M23 3h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+                    <path d="M1 21h7v7h-7z M2 22v5h5v-5z M3 23h3v3h-3z" fill="#0f172a" fill-rule="evenodd"/>
+                    <path d="M10 2h2v3h-2zM14 2h3v2h-3zM18 3h1v3h-1zM10 6h3v2h-3zM15 6h2v2h-2zM2 10h3v2h-3zM7 10h2v3h-2zM11 10h4v2h-4zM18 10h2v3h-2zM23 10h4v2h-4zM1 14h3v2h-3zM6 15h3v2h-3zM11 14h2v3h-2zM15 14h4v2h-4zM21 14h3v3h-3zM26 14h2v3h-2zM10 19h3v2h-3zM15 18h2v4h-2zM19 19h3v2h-3zM24 19h4v2h-4zM10 23h2v4h-2zM14 24h3v3h-3zM19 23h3v2h-3zM24 23h3v4h-3z" fill="#0f172a"/>
+                  </svg>
+                  <div style="font-size:11.3px;color:var(--app-text-secondary);margin-top:8px;">
+                    仅绑定一次性 X-Wing 公钥与挑战（有效期 02:45）<br/>不包含主密码、Secret Key 或根密钥
+                  </div>
+                </div>
+
+                <div id="pairScanBox" class="m-card" style="display:none;background:#0c1220;color:#e2e8f0;text-align:center;padding:18px;">
+                  <div style="width:110px;height:110px;margin:0 auto 10px;border:2px solid #60a5fa;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:11.5px;color:#93c5fd;">对准新设备 QR</div>
+                  <div style="font-size:12px;">扫完后双方须目视核对完整会话指纹</div>
+                </div>
+
+                <div class="m-card subtle" style="text-align:center;">
+                  <div style="font-size:11px;color:var(--app-text-tertiary);margin-bottom:4px;">完整会话指纹（核对一致方可授权）</div>
+                  <div class="mono" style="font-size:13.5px;font-weight:750;letter-spacing:0.05em;">7A3F · 92C1 · E40B · 51D8</div>
+                  <div style="font-size:11px;color:var(--verified);margin-top:4px;">X-Wing HPKE · P-256 + ML-DSA-65 双签名</div>
+                </div>
+
+                <div style="display:flex;gap:8px;margin-top:auto;">
+                  <button class="btn-secondary" style="flex:1;font-size:12px;" onclick="location.href='03-onboarding-emergency-kit.html'">🆘 改用应急卡恢复</button>
+                  <button class="btn-primary" style="flex:1;font-size:12px;" onclick="location.href='04-device-pairing-flow.html'">查看双端完整联动 →</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 12: SYNOLOGY NAS BINDING WIZARD (IOS)
+                 =================================================== -->
+            <section class="screen" id="scr-sync-nas-setup">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('sync')">‹ 取消</button>
+                <h3>绑定群晖同步中心</h3>
+                <span style="width:40px;"></span>
+              </div>
+
+              <div class="scr-pad" style="padding-top:4px;gap:10px;">
+                <div class="m-card brand" style="font-size:11.8px;line-height:1.5;">
+                  为身份 <strong id="nasSetupIdName">Jianbo · 工作</strong> 绑定自建群晖 DSM 套件（<code>keyfold-syncd</code>）。<br/>
+                  群晖仅存不透明密文，<strong>绝不发送主密码或 Secret Key</strong>。
+                </div>
+
+                <div class="m-field">
+                  <label>
+                    <span>群晖同步中心地址（推荐内网或 WireGuard VPN）</span>
+                    <button type="button" class="mini-act" onclick="toggleNasUrlSample()">切换公网风险示例</button>
+                  </label>
+                  <input type="text" class="m-input mono" id="nasUrlInput" value="https://nas.home.arpa:8443" oninput="checkNasUrlRisk()" />
+                </div>
+
+                <div class="m-card verified" id="nasNetWarnBox" style="padding:9px 11px;font-size:11.5px;">
+                  ✓ 私有内网 / VPN 地址 · TLS 1.3 证书指纹已就绪：<span class="mono">sha256:4a9c…e102</span>
+                </div>
+
+                <div class="m-card subtle" style="font-size:11.6px;line-height:1.55;">
+                  <strong style="color:var(--app-text);">独立传输鉴权凭据（与主密码隔离）</strong><br/>
+                  本机已生成此身份专用的服务鉴权公钥：<span class="mono">auth_p256:5e81…c304</span><br/>
+                  随机空间标识：<span class="mono" id="nasSetupSpace">sp_4d18…c902</span>（不含姓名）
+                </div>
+
+                <div class="m-card caution" id="nasPendingApprovalBox" style="display:none;font-size:12px;line-height:1.5;">
+                  <strong>⏳ 等待群晖 DSM 套件后台审批…</strong><br/>
+                  请在浏览器打开群晖 DSM 的 Keyfold Sync 控制台核对指纹 <code>auth_p256:5e81…c304</code> 并点击「批准中心接入」。
+                  <button class="btn-primary" style="width:100%;margin-top:9px;padding:9px;font-size:12px;" onclick="completeNasBinding()">✓ 模拟群晖 DSM 审批通过</button>
+                </div>
+
+                <button class="btn-primary" id="submitNasBindBtn" style="margin-top:auto;width:100%;padding:12px;" onclick="requestNasApproval()">
+                  校验 TLS 并向群晖发起接入审批
+                </button>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 13: SYNOLOGY NAS DAILY ASYNC SYNC
+                 =================================================== -->
+            <section class="screen" id="scr-sync-nas">
+              <div class="in-nav">
+                <button class="back-link" onclick="goScreen('sync')">‹ 同步</button>
+                <h3>群晖异步同步</h3>
+                <button class="back-link" onclick="location.href='05-synology-dsm-console.html'">DSM 端</button>
+              </div>
+
+              <div class="scr-pad" style="padding-top:4px;gap:10px;">
+                <div class="m-card caution" id="nasHonestCard" style="font-size:12px;line-height:1.5;">
+                  <strong id="nasHonestTitle">⚠️ 已同步至群晖 · 未独立核验最新</strong><br/>
+                  <span id="nasHonestDesc">服务器可能隐藏、延迟或对不同设备展示分叉历史。需要完全确认历史完整时，请与 Mac 局域网直连核对。</span>
+                </div>
+
+                <div class="field-card">
+                  <div class="field-row">
+                    <div>
+                      <div class="field-label">群晖服务地址</div>
+                      <div class="field-val mono" style="font-size:12.5px;" id="nasEndpointVal">https://nas.home.arpa:8443</div>
+                    </div>
+                    <span class="pill pill-verified" style="font-size:10px;">TLS 1.3</span>
+                  </div>
+                  <div class="field-row">
+                    <div>
+                      <div class="field-label">随机密文空间（零身份名泄露）</div>
+                      <div class="field-val mono" style="font-size:12.5px;" id="nasSpaceVal">sp_9a7c41f280e3b61d</div>
+                    </div>
+                    <span class="pill pill-neutral" style="font-size:10px;">只追加</span>
+                  </div>
+                  <div class="field-row">
+                    <div>
+                      <div class="field-label">待上传加密队列</div>
+                      <div class="field-val" style="font-size:13px;" id="nasQueueVal">1 个不可变密文对象待上传</div>
+                    </div>
+                    <span class="pill pill-brand" style="font-size:10px;" id="nasNetModePill">VPN 在线</span>
+                  </div>
+                </div>
+
+                <div class="sync-log" id="nasSyncLog">
+                  [Protocol v0] GET /objects → list · fetch · put<br/>
+                  [隔离] 使用设备挑战签名鉴权，从不发送主密码
+                </div>
+
+                <button class="btn-primary" style="width:100%;padding:11.5px;" onclick="runNasSync()">
+                  ☁️ 立即上传 / 补取群晖密文对象
+                </button>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;">
+                  <button class="btn-secondary" style="font-size:11.3px;padding:8px;" onclick="simulateNasOffline()">✈️ 模拟断网离线态</button>
+                  <button class="btn-secondary" style="font-size:11.3px;padding:8px;" onclick="simulateNasGap()">🛑 模拟历史缺口暂停</button>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;padding-top:4px;">
+                  <button class="back-link" style="font-size:12px;" onclick="kfToast('切换中心流程：先向新中心补齐历史密文，确认后再退出旧中心')">切换其他中心…</button>
+                  <button class="back-link" style="font-size:12px;color:var(--danger);" onclick="unbindNas()">解绑群晖（保留本机库）</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 14: AUTOFILL EXTENSION
+                 =================================================== -->
+            <section class="screen" id="scr-autofill">
+              <div class="safari-bg">
+                <div class="safari-urlbar" id="safariUrlBar">
+                  <span>🔒</span>
+                  <span id="safariDomainText">github.com/login</span>
+                </div>
+                <div style="margin:10px 22px;opacity:0.5;pointer-events:none;">
+                  <div style="font-size:15px;font-weight:700;margin-bottom:8px;">Sign in to GitHub</div>
+                  <div style="height:34px;border-radius:8px;border:1px solid var(--app-border-strong);background:var(--app-card);margin-bottom:8px;"></div>
+                  <div style="height:34px;border-radius:8px;border:1px solid var(--app-border-strong);background:var(--app-card);"></div>
+                </div>
+
+                <div class="autofill-sheet">
+                  <div class="sheet-grabber"></div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong style="font-size:14px;">Keyfold 自动填充扩展</strong>
+                    <button class="back-link" style="font-size:12.5px;" onclick="goScreen('home')">关闭</button>
+                  </div>
+
+                  <div id="afSafeBlock">
+                    <div class="m-card verified" style="font-size:11.8px;line-height:1.48;">
+                      <strong>✓ 系统凭据来源已核实：github.com</strong><br/>
+                      按当前已授权身份离线匹配，不向网络请求明文。
+                    </div>
+                    <div class="vault-row" style="margin-top:9px;border-color:var(--brand-ring);">
+                      <div class="item-avatar" style="background:#1f2937;">GH</div>
+                      <div class="item-main">
+                        <div class="item-title">GitHub <span class="pill pill-brand" style="font-size:9.5px;padding:1px 6px;">🔵 个人身份</span></div>
+                        <div class="item-sub">dev@keyfold.example · 含 TOTP</div>
+                      </div>
+                      <span class="pill pill-verified" style="font-size:10px;">精确匹配</span>
+                    </div>
+                    <button class="btn-primary" style="width:100%;margin-top:10px;padding:11px;" onclick="kfToast('Face ID 确认通过：已填充至 github.com')">
+                      Face ID 确认并填充至 github.com
+                    </button>
+                  </div>
+
+                  <div id="afPhishBlock" style="display:none;">
+                    <div class="m-card danger" style="font-size:11.8px;line-height:1.5;">
+                      <strong style="color:var(--danger);">⛔ 已拦截：拒绝向相似域名自动填充</strong><br/>
+                      当前来源 <span class="mono">xn--githu-4ya.com</span>（显示为 <strong>githuḅ.com</strong>）与已保存的 <strong>github.com</strong> 不一致，疑似同形字钓鱼。
+                    </div>
+                    <button class="btn-secondary" style="width:100%;margin-top:10px;" onclick="setAutofillMode('safe')">切换回真实 github.com 演示</button>
+                  </div>
+                </div>
+              </div>
+              <div class="ios-tabbar" id="tabbar-autofill"></div>
+            </section>
+
+            <!-- ===================================================
+                 SCREEN 15: IDENTITY & SECURITY SETTINGS
+                 =================================================== -->
+            <section class="screen" id="scr-identity-settings">
+              <div class="in-nav">
+                <h2>身份与安全</h2>
+                <button class="back-link" onclick="togglePrivacyShield(true)">遮挡预览</button>
+              </div>
+              <div class="scr-pad" style="padding-top:4px;">
+                <div class="m-card" style="display:flex;align-items:center;gap:11px;">
+                  <div class="id-pick-ico" id="setIdIco" style="background:#2554d4;">👤</div>
+                  <div style="flex:1;min-width:0;">
+                    <strong style="font-size:15px;" id="setIdName">Jianbo · 个人</strong>
+                    <div class="mono" style="font-size:11px;color:var(--app-text-secondary);" id="setIdMeta">Gen 2 · sp_9a7c…b61d</div>
+                  </div>
+                  <button class="mini-act" onclick="openIdSwitcherSheet()">切换身份</button>
+                </div>
+
+                <div class="field-card">
+                  <div class="field-row" style="cursor:pointer;" onclick="openIdSwitcherSheet()">
+                    <div><div class="field-val" style="font-size:13.5px;">管理全部本机身份</div><div class="field-label" id="setTotalIds">当前设备共 2 个隔离身份</div></div>
+                    <span>›</span>
+                  </div>
+                  <div class="field-row" style="cursor:pointer;" onclick="location.href='03-onboarding-emergency-kit.html'">
+                    <div><div class="field-val" style="font-size:13.5px;">查看 / 打印当前身份应急卡</div><div class="field-label">256 位 Secret Key · 离线核验</div></div>
+                    <span>›</span>
+                  </div>
+                  <div class="field-row" style="cursor:pointer;" onclick="location.href='02-macos-vault-and-conflict.html'">
+                    <div><div class="field-val" style="font-size:13.5px;">已授权设备与密钥代次轮换</div><div class="field-label">遗失设备撤销与重加密向导</div></div>
+                    <span>›</span>
+                  </div>
+                  <div class="field-row" style="cursor:pointer;" onclick="kfToast('修改主密码：仅重新用新盐与 Nonce 包装根密钥，无需全库重写')">
+                    <div><div class="field-val" style="font-size:13.5px;">修改当前身份主密码</div><div class="field-label">仅重新包装随机保险库根密钥</div></div>
+                    <span>›</span>
+                  </div>
+                </div>
+
+                <button class="btn-danger" style="width:100%;" onclick="lockVault()">🔒 立即锁定当前身份并清空内存密钥</button>
+              </div>
+              <div class="ios-tabbar" id="tabbar-identity-settings"></div>
+            </section>
+          </div>
+
+          <!-- IDENTITY SWITCHER BOTTOM ACTION SHEET -->
+          <div class="ios-sheet-mask" id="idSwitcherSheet" onclick="if(event.target===this) closeIdSwitcherSheet()">
+            <div class="ios-sheet-body">
+              <div class="sheet-grabber"></div>
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <strong style="font-size:15px;">切换本机身份（强密码学隔离）</strong>
+                <button class="back-link" style="font-size:12.5px;" onclick="closeIdSwitcherSheet()">关闭</button>
+              </div>
+              <div style="font-size:11.5px;color:var(--app-text-secondary);">
+                切换到其他身份时，将立即锁定并清空当前身份的内存明文与根密钥。
+              </div>
+              <div class="id-picker-list" id="sheetIdList"></div>
+              <button class="btn-primary" style="width:100%;padding:11px;margin-top:4px;" onclick="closeIdSwitcherSheet();goScreen('welcome')">
+                ＋ 创建新身份 / 导入已有身份
+              </button>
+            </div>
+          </div>
+
+          <!-- PRIVACY SHIELD OVERLAY -->
+          <div class="privacy-shield-overlay" id="privacyShield">
+            <svg width="54" height="54" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="9" fill="#2554D4"/><path d="M9 10.5L16 6.5L23 10.5V16L16 20L9 16V10.5Z" fill="#fff"/><path d="M9 16L16 20V26L9 22V16Z" fill="#93C5FD"/><path d="M23 16L16 20V26L23 22V16Z" fill="#DBEAFE"/></svg>
+            <strong style="font-size:17px;">隐私遮挡已启用</strong>
+            <p style="margin:0;font-size:12.5px;color:#cbd5e1;max-width:250px;">切后台或锁屏已自动隐藏明文、关闭 SQLCipher 数据库并清零会话密钥。</p>
+            <button class="btn-primary" onclick="togglePrivacyShield(false)">返回并重新解锁</button>
+          </div>
+
+          <div class="ios-home-indicator"><span></span></div>
+        </div>
+      </div>
+
+      <!-- RIGHT SIDE INTERACTIVE FLOW CONTROLLER -->
+      <div class="control-panel">
+        <div class="ctrl-card">
+          <h3><span>阶段 1 · 冷启动建身份与主密码</span><span class="pill pill-brand" style="font-size:10.5px;">无云端账号</span></h3>
+          <div class="step-chips">
+            <button class="step-chip active" data-scr="welcome" onclick="goScreen('welcome')"><strong>1.1 冷启动欢迎页</strong><span>新建身份 / 导入身份双入口</span></button>
+            <button class="step-chip" data-scr="create-identity" onclick="goScreen('create-identity')"><strong>1.2 创建本机身份</strong><span>设置身份名色标 + 随机空间 ID</span></button>
+            <button class="step-chip" data-scr="create-password" onclick="goScreen('create-password')"><strong>1.3 生成/设主密码</strong><span>内建高熵词组生成器</span></button>
+            <button class="step-chip" data-scr="create-emergency" onclick="goScreen('create-emergency')"><strong>1.4 应急卡核验</strong><span>256-bit Secret Key 抽检</span></button>
+          </div>
+        </div>
+
+        <div class="ctrl-card">
+          <h3><span>阶段 2 · 多身份解锁、添加登录与自动填充</span><span class="pill pill-verified" style="font-size:10.5px;">多身份隔离</span></h3>
+          <div class="step-chips">
+            <button class="step-chip" data-scr="unlock" onclick="goScreen('unlock')"><strong>2.1 多身份解锁页</strong><span>切换「个人 / 工作」独立开库</span></button>
+            <button class="step-chip" data-scr="home" onclick="goScreen('home')"><strong>2.2 保险库首页</strong><span>顶栏身份胶囊 + 诚实同步条</span></button>
+            <button class="step-chip" data-scr="add-item" onclick="openAddItemScreen()"><strong>2.3 添加登录信息</strong><span>域名绑定 + 密码生成器 + TOTP</span></button>
+            <button class="step-chip" data-scr="detail" onclick="goScreen('detail')"><strong>2.4 条目详情</strong><span>30s 临时剪贴板 + 双签溯源</span></button>
+            <button class="step-chip" data-scr="autofill" onclick="goScreen('autofill')"><strong>2.5 自动填充扩展</strong><span>身份标示 + IDN 钓鱼拦截</span></button>
+            <button class="step-chip" data-scr="identity-settings" onclick="goScreen('identity-settings')"><strong>2.6 身份与安全设置</strong><span>管理多身份 / 切后台遮挡</span></button>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+            <button class="wb-btn" onclick="openIdSwitcherSheet()">👤 弹出多身份切换面板</button>
+            <button class="wb-btn" onclick="setAutofillMode('phish')">⛔ 测自动填充钓鱼拦截</button>
+            <button class="wb-btn" onclick="togglePrivacyShield(true)">🛡️ 测切后台隐私遮挡</button>
+          </div>
+        </div>
+
+        <div class="ctrl-card">
+          <h3><span>阶段 3 · iOS 端双通道同步界面方案</span><span class="pill pill-caution" style="font-size:10.5px;">端到端 + 群晖</span></h3>
+          <div class="step-chips">
+            <button class="step-chip" data-scr="sync" onclick="goScreen('sync')"><strong>3.1 同步总控页</strong><span>当前身份的直连 &amp; 群晖双入口</span></button>
+            <button class="step-chip" data-scr="sync-p2p" onclick="goScreen('sync-p2p')"><strong>3.2 端到端直连同步</strong><span>Bonjour 发现 + 互换核验检查点</span></button>
+            <button class="step-chip" data-scr="sync-pair" onclick="goScreen('sync-pair')"><strong>3.3 面对面扫码配对</strong><span>短期 X-Wing 码 + 指纹核对</span></button>
+            <button class="step-chip" data-scr="sync-nas-setup" onclick="goScreen('sync-nas-setup')"><strong>3.4 首次绑定群晖</strong><span>TLS 指纹 + 独立凭据 + DSM 审批</span></button>
+            <button class="step-chip" data-scr="sync-nas" onclick="goScreen('sync-nas')"><strong>3.5 群晖异步同步</strong><span>队列上传 + 诚实未核验/缺口态</span></button>
+          </div>
+        </div>
+
+        <div class="ctrl-card">
+          <h3>实时状态遥测（随你在手机内的操作动态变化）</h3>
+          <div class="tele-grid">
+            <div class="tele-item"><small>当前激活身份</small><strong id="teleActiveId">🔵 Jianbo · 个人 (Gen 2)</strong></div>
+            <div class="tele-item"><small>会话解锁态</small><strong id="teleLockState">未解锁（冷启动）</strong></div>
+            <div class="tele-item"><small>当前身份同步状态</small><strong id="teleSyncState">群晖已同步（未独立核验）</strong></div>
+            <div class="tele-item"><small>本机身份总数</small><strong id="teleIdCount">2 个隔离身份</strong></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section class="spec-panel" id="specPanel">
+      <h3>📐 iOS 端多身份、建库与双通道同步架构批注</h3>
+      <div class="spec-grid">
+        <div class="spec-item">
+          <span class="spec-tag">身份与登录模型</span>
+          <h4>无云账号，但完整支持一机多身份切换</h4>
+          <p>每个身份本质是一座完全隔离的加密保险库（独立主密码 + Secret Key + 根密钥 + 独立同步配置）。顶栏胶囊随时可切换身份，切换瞬间清零上一个身份的内存密钥并锁库。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">添加条目 → 同步队列</span>
+          <h4>保存即派生独立版本密文</h4>
+          <p>在「添加登录信息」页新建任意条目后，不仅实时出现在当前身份的列表中，还会同步增加当前身份的待直连与待群晖上传对象数，可直接到同步页走完上传/直连闭环。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">端到端直连 vs 群晖同步</span>
+          <h4>同一套不可变密文，不同的信任语义</h4>
+          <p>与 Mac 局域网直连完成后界面显示绿色「已独立核验最新」；而仅向群晖完成上传/补取时，诚实显示琥珀色「未独立核验」，遇缺失父版本则暂停同步并保护本地副本。</p>
+        </div>
+        <div class="spec-item">
+          <span class="spec-tag">群晖绑定隔离</span>
+          <h4>服务访问凭据与主密码彻底解耦</h4>
+          <p>绑定群晖时只生成当前身份专用的设备鉴权公钥并等待 DSM 后台批准；检查 TLS 证书指纹并在检测到公网暴露地址时主动弹出风险警告。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="shared.js"></script>
+  <script>
+    const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+    const PASSPHRASES = [
+      'cedar-lantern-fold-8492!',
+      'harbor-origami-pine-6147#',
+      'cobalt-compass-mint-3928@',
+      'glacier-velvet-key-5073$'
+    ];
+    let ppIdx = 0;
+
+    // Live Multi-Identity State Store
+    const state = {
+      activeIdKey: 'personal',
+      unlocked: false,
+      currentScreen: 'welcome',
+      selectedItemIdx: 0,
+      pwRevealed: false,
+      newIdColor: '#0f766e',
+      newIdIcon: '🏡',
+      newIdSkGroups: ['7X9M', 'Q4VP', 'M8KQ', '3NWF', '9C2H', 'B6JX', 'R4TY', '5D8E'],
+      identities: [
+        {
+          key: 'personal',
+          name: 'Jianbo · 个人',
+          icon: '👤',
+          color: '#2554d4',
+          gen: 'Gen 2',
+          spaceId: 'sp_9a7c41f280e3b61d',
+          hasPeer: true,
+          peerName: 'MacBook Pro 14"',
+          nasBound: true,
+          nasUrl: 'https://nas.home.arpa:8443',
+          nasOffline: false,
+          nasGap: false,
+          syncStatus: 'hub_unverified', // local_only | p2p_verified | hub_unverified | conflict | gap
+          pendingP2p: 1,
+          pendingNas: 1,
+          items: [
+            { avatar: 'GH', bg: '#1f2937', title: 'GitHub', domain: 'github.com', user: 'dev@keyfold.example', pw: 'kF9!mQ4#vX2@pL8&rT5^nW3', totp: '482 917', note: '用于 Keyfold 开源仓库维护，硬件安全密钥已另行绑定。', rev: 'rev_8f3a19c2' },
+            { avatar: 'SY', bg: '#0f766e', title: '群晖 DS923+ 管理员', domain: 'nas.home.arpa:5001', user: 'nas-admin', pw: 'dS7#qR2!mN9$vK4@zP6*xL1', totp: '731 045', note: '仅限局域网与 WireGuard VPN 访问。', rev: 'rev_71e8c02b' },
+            { avatar: 'AP', bg: '#2554d4', title: 'Apple 账户', domain: 'apple.com', user: 'me@example.com', pw: 'aP3$wE8!cV6#bN2@mK9&yU4', totp: '', note: '已关闭 Keyfold 数据库的 iCloud 备份。', rev: 'rev_5a021bc9' },
+            { avatar: 'CF', bg: '#c2620a', title: 'Cloudflare DNS', domain: 'cloudflare.com', user: 'ops@keyfold.example', pw: 'cF8&uI3!oP5#aS2@dF9*gH4', totp: '190 624', note: '内网 TLS DNS-01 校验令牌。', rev: 'rev_3e71a904' }
+          ]
+        },
+        {
+          key: 'work',
+          name: 'Jianbo · 工作',
+          icon: '💼',
+          color: '#c2620a',
+          gen: 'Gen 1',
+          spaceId: 'sp_4d1890a21c6f7e02',
+          hasPeer: false,
+          peerName: '',
+          nasBound: false,
+          nasUrl: '',
+          nasOffline: false,
+          nasGap: false,
+          syncStatus: 'local_only',
+          pendingP2p: 0,
+          pendingNas: 0,
+          items: [
+            { avatar: 'SS', bg: '#7c3aed', title: '公司内网 SSO', domain: 'sso.corp.internal', user: 'jianbo.cao@corp.internal', pw: 'wK4#rT9!yU2@iO6$pA8%sD1', totp: '614 290', note: '工作身份与个人完全隔离，仅本机离线保存。', rev: 'rev_1c4f08e1' },
+            { avatar: 'BA', bg: '#334155', title: '生产堡垒机 Bastion', domain: 'bastion.corp.internal', user: 'ops-jianbo', pw: 'bS9$mN3!xZ7#cV5@fG2&hJ8', totp: '905 331', note: '不接入家庭群晖同步中心。', rev: 'rev_1a2e99b0' }
+          ]
+        }
+      ]
+    };
+
+    function activeId() {
+      return state.identities.find(i => i.key === state.activeIdKey) || state.identities[0];
+    }
+
+    function renderTabBars() {
+      const id = activeId();
+      const pendingBadge = (id.pendingNas + id.pendingP2p) > 0 ? `<span class="tab-dot">${Math.max(id.pendingNas, id.pendingP2p)}</span>` : '';
+      const tabs = [
+        { scr: 'home', ico: '🗂️', label: '保险库' },
+        { scr: 'sync', ico: '⇄', label: '同步', extra: pendingBadge },
+        { scr: 'autofill', ico: '⚡', label: '自动填充' },
+        { scr: 'identity-settings', ico: '👤', label: '身份安全' }
+      ];
+      ['home', 'sync', 'autofill', 'identity-settings'].forEach(host => {
+        const el = document.getElementById('tabbar-' + host);
+        if (!el) return;
+        el.innerHTML = tabs.map(t => `
+          <button class="ios-tab ${host === t.scr ? 'active' : ''}" onclick="goScreen('${t.scr}')">
+            <span class="t-ico">${t.ico}</span><span>${t.label}</span>${t.extra || ''}
+          </button>
+        `).join('');
+      });
+    }
+
+    function goScreen(scr) {
+      togglePrivacyShield(false);
+      closeIdSwitcherSheet();
+      state.currentScreen = scr;
+
+      if (['home', 'add-item', 'detail', 'sync', 'sync-p2p', 'sync-nas', 'sync-nas-setup', 'autofill', 'identity-settings'].includes(scr)) {
+        state.unlocked = true;
+      }
+      if (scr === 'unlock' || scr === 'welcome') {
+        state.unlocked = false;
+      }
+
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      const el = document.getElementById('scr-' + scr);
+      if (el) el.classList.add('active');
+
+      document.querySelectorAll('.step-chip[data-scr]').forEach(c => {
+        c.classList.toggle('active', c.getAttribute('data-scr') === scr);
+      });
+
+      refreshAllViews();
+    }
+
+    function refreshAllViews() {
+      const id = activeId();
+      document.getElementById('welcomeIdCount').textContent = state.identities.length;
+
+      // Unlock identity list
+      const uList = document.getElementById('unlockIdList');
+      uList.innerHTML = state.identities.map(item => {
+        const syncDesc = item.nasBound && item.hasPeer
+          ? '直连 + 群晖中心'
+          : (item.nasBound ? '群晖同步中心' : (item.hasPeer ? '局域网直连' : '仅本机离线'));
+        return `
+          <button class="id-pick-card ${item.key === id.key ? 'selected' : ''}" onclick="selectUnlockIdentity('${item.key}')">
+            <div class="id-pick-ico" style="background:${item.color};">${item.icon}</div>
+            <div class="id-pick-meta">
+              <strong>${item.name}</strong>
+              <small>${item.gen} · ${item.items.length} 条目 · ${syncDesc}</small>
+            </div>
+            <span class="pill ${item.key === id.key ? 'pill-brand' : 'pill-neutral'}" style="font-size:10px;">
+              ${item.key === id.key ? '当前选中' : '切换'}
+            </span>
+          </button>
+        `;
+      }).join('');
+      document.getElementById('unlockPwLabel').textContent = `输入「${id.name}」主密码`;
+      document.getElementById('unlockKeychainHint').innerHTML =
+        `🔑 本机钥匙串已隔离持有 <strong>${id.name}</strong> 的 Secret Key（空间 <span class="mono">${id.spaceId.slice(0, 10)}…</span>）`;
+
+      // Home header & sync banner
+      document.getElementById('homeIdDot').style.background = id.color;
+      document.getElementById('homeIdDot').textContent = id.icon;
+      document.getElementById('homeIdName').textContent = id.name;
+      document.getElementById('addTargetIdName').textContent = id.name;
+
+      const banner = document.getElementById('homeSyncBanner');
+      const dot = document.getElementById('homeSyncDot');
+      const sTitle = document.getElementById('homeSyncTitle');
+      const sDesc = document.getElementById('homeSyncDesc');
+      document.getElementById('homeSyncMeta').textContent = id.gen;
+
+      if (id.syncStatus === 'p2p_verified') {
+        banner.className = 'sync-banner state-verified';
+        dot.className = 'dot dot-verified';
+        sTitle.textContent = '局域网直连已核验最新';
+        sDesc.textContent = `已与 ${id.peerName || '可信设备'} 核实最新检查点，无分叉冲突。`;
+      } else if (id.syncStatus === 'hub_unverified') {
+        banner.className = 'sync-banner state-caution';
+        dot.className = 'dot dot-caution';
+        sTitle.textContent = id.pendingNas > 0 ? `群晖待上传 (${id.pendingNas}) · 未独立核验` : '群晖已同步 · 未独立核验';
+        sDesc.textContent = '已连自建中心，但缺少第二设备参照，点击与 Mac 直连核对 →';
+      } else if (id.syncStatus === 'conflict') {
+        banner.className = 'sync-banner state-danger';
+        dot.className = 'dot dot-danger';
+        sTitle.textContent = '发现并发修改分支（待人工合并）';
+        sDesc.textContent = '两端离线修改同一条目，保留双方分支不静默覆盖 →';
+      } else if (id.syncStatus === 'gap') {
+        banner.className = 'sync-banner state-danger';
+        dot.className = 'dot dot-danger';
+        sTitle.textContent = '检测到历史缺口 · 同步已暂停';
+        sDesc.textContent = '中心缺少父版本，已保护本地有效副本，请向另一设备核对 →';
+      } else {
+        banner.className = 'sync-banner';
+        dot.className = 'dot dot-neutral';
+        sTitle.textContent = '仅本机模式 · 离线安全可用';
+        sDesc.textContent = '此身份未绑定同步中心，点击可配置局域网直连或群晖 →';
+      }
+
+      renderHomeList();
+
+      // Sync hub view
+      document.getElementById('syncIdDot').style.background = id.color;
+      document.getElementById('syncIdDot').textContent = id.icon;
+      document.getElementById('syncIdName').textContent = id.name.split('·').pop().trim();
+      document.getElementById('syncScopeLabel').textContent = id.name;
+      document.getElementById('syncSpaceLabel').textContent = id.spaceId.slice(0, 12) + '…';
+
+      const p2pBadge = document.getElementById('syncP2pBadge');
+      const p2pSum = document.getElementById('syncP2pSummary');
+      if (id.hasPeer) {
+        p2pBadge.className = 'pill pill-verified';
+        p2pBadge.textContent = '发现 1 台可信设备';
+        p2pSum.innerHTML = `附近发现已配对设备 <strong>${id.peerName}</strong>（Bonjour 局域网），待交换 ${id.pendingP2p} 个密文对象。`;
+      } else {
+        p2pBadge.className = 'pill pill-neutral';
+        p2pBadge.textContent = '尚未配对设备';
+        p2pSum.textContent = '此身份目前仅在本机运行。点击「配对新机」即可与另一台 Mac/iPad 面对面扫码加入。';
+      }
+
+      const nasBadge = document.getElementById('syncNasBadge');
+      const nasSum = document.getElementById('syncNasSummary');
+      const nasActs = document.getElementById('syncNasActions');
+      if (id.nasBound) {
+        nasBadge.className = id.nasGap ? 'pill pill-danger' : 'pill pill-caution';
+        nasBadge.textContent = id.nasGap ? '历史缺口暂停' : (id.nasOffline ? '断网离线队列' : '已绑定 nas.home.arpa');
+        nasSum.innerHTML = `服务地址 <span class="mono">${id.nasUrl}</span> · 待上传队列：<strong>${id.pendingNas}</strong> 个密文对象。`;
+        nasActs.innerHTML = `<button class="btn-primary" style="flex:1;padding:9px;font-size:12.5px;" onclick="goScreen('sync-nas')">管理群晖异步同步 →</button>`;
+      } else {
+        nasBadge.className = 'pill pill-neutral';
+        nasBadge.textContent = '未配置中心';
+        nasSum.textContent = '可选配自研群晖 DSM 套件或自托管容器，外出离线修改后自动异步中转不透明密文。';
+        nasActs.innerHTML = `<button class="btn-primary" style="flex:1;padding:9px;font-size:12.5px;" onclick="goScreen('sync-nas-setup')">＋ 绑定群晖 / 自建中心 →</button>`;
+      }
+
+      // P2P sub-screen
+      document.getElementById('p2pPendingText').textContent = id.pendingP2p > 0
+        ? `${id.pendingP2p} 个本机新密文对象待发`
+        : '所有已确认版本一致（可再次核验检查点）';
+
+      // NAS setup & detail
+      document.getElementById('nasSetupIdName').textContent = id.name;
+      document.getElementById('nasSetupSpace').textContent = id.spaceId;
+      document.getElementById('nasEndpointVal').textContent = id.nasUrl || 'https://nas.home.arpa:8443';
+      document.getElementById('nasSpaceVal').textContent = id.spaceId;
+      document.getElementById('nasQueueVal').textContent = id.pendingNas > 0
+        ? `${id.pendingNas} 个不可变密文对象待上传`
+        : '队列已清空（所有本地变更均已上传）';
+      document.getElementById('nasNetModePill').textContent = id.nasOffline ? '断网离线暂存' : 'VPN / 内网在线';
+      document.getElementById('nasNetModePill').className = id.nasOffline ? 'pill pill-caution' : 'pill pill-brand';
+
+      // Identity Settings
+      document.getElementById('setIdIco').style.background = id.color;
+      document.getElementById('setIdIco').textContent = id.icon;
+      document.getElementById('setIdName').textContent = id.name;
+      document.getElementById('setIdMeta').textContent = `${id.gen} · ${id.spaceId}`;
+      document.getElementById('setTotalIds').textContent = `当前设备共 ${state.identities.length} 个密码学隔离身份`;
+
+      // Right-hand live telemetry
+      document.getElementById('teleActiveId').textContent = `${id.icon} ${id.name} (${id.gen})`;
+      document.getElementById('teleLockState').textContent = state.unlocked ? '已解锁（离线内存态）' : '已锁定（内存密钥已清零）';
+      document.getElementById('teleLockState').style.color = state.unlocked ? 'var(--verified)' : 'var(--neutral-badge)';
+      document.getElementById('teleSyncState').textContent = sTitle.textContent;
+      document.getElementById('teleIdCount').textContent = `${state.identities.length} 个隔离身份`;
+
+      renderTabBars();
+    }
+
+    function renderHomeList() {
+      const id = activeId();
+      const q = (document.getElementById('homeSearchInput').value || '').trim().toLowerCase();
+      const list = document.getElementById('homeVaultList');
+      const filtered = id.items.map((it, idx) => ({ ...it, idx })).filter(it =>
+        !q || it.title.toLowerCase().includes(q) || it.domain.toLowerCase().includes(q) || it.user.toLowerCase().includes(q)
+      );
+
+      if (id.items.length === 0) {
+        list.innerHTML = `
+          <div class="m-card brand" style="text-align:center;padding:24px 16px;margin-top:10px;">
+            <div style="font-size:32px;margin-bottom:8px;">🔐</div>
+            <strong style="font-size:15px;">「${id.name}」保险库已就绪</strong>
+            <p style="font-size:12.2px;color:var(--app-text-secondary);margin:6px 0 14px;">
+              现在可以离线添加你的第一条网站或 App 登录信息，保存后随时可配置局域网直连或群晖同步。
+            </p>
+            <button class="btn-primary" style="width:100%;" onclick="openAddItemScreen()">＋ 添加第一条登录信息</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (filtered.length === 0) {
+        list.innerHTML = `<div style="text-align:center;padding:28px 12px;font-size:12.5px;color:var(--app-text-tertiary);">本地加密索引中未找到匹配条目</div>`;
+        return;
+      }
+
+      list.innerHTML = filtered.map(it => `
+        <div class="vault-row" onclick="openDetail(${it.idx})">
+          <div class="item-avatar" style="background:${it.bg};">${it.avatar}</div>
+          <div class="item-main">
+            <div class="item-title">${it.title}</div>
+            <div class="item-sub">${it.user} · ${it.domain}</div>
+          </div>
+          ${it.totp ? `<span class="totp-mini">${it.totp}</span>` : '<span style="color:var(--app-text-tertiary);">›</span>'}
+        </div>
+      `).join('');
+    }
+
+    // ---- STAGE 1: ONBOARDING NEW IDENTITY ----
+    function startNewIdentityFlow() {
+      const randHex = Array.from(crypto.getRandomValues(new Uint8Array(4))).map(b => b.toString(16).padStart(2, '0')).join('');
+      document.getElementById('previewSpaceId').textContent = 'sp_' + randHex;
+      goScreen('create-identity');
+    }
+
+    function pickIdStyle(btn) {
+      document.querySelectorAll('#colorPickerRow .col-chip').forEach(c => c.classList.remove('selected'));
+      btn.classList.add('selected');
+      state.newIdColor = btn.getAttribute('data-color');
+      state.newIdIcon = btn.getAttribute('data-ico');
+    }
+
+    function genMasterPassphrase() {
+      ppIdx = (ppIdx + 1) % PASSPHRASES.length;
+      const p = PASSPHRASES[ppIdx];
+      document.getElementById('suggestedMasterPw').textContent = p;
+      document.getElementById('obPw1').value = p;
+      document.getElementById('obPw2').value = p;
+      evalObPw();
+      kfToast('已生成并填入易记高熵主密码');
+    }
+
+    function evalObPw() {
+      const p1 = document.getElementById('obPw1').value;
+      const bits = Math.round(p1.length * 4.5);
+      document.getElementById('obEntropy').textContent = bits + ' bits';
+    }
+
+    function proceedToEmergency() {
+      if (!document.getElementById('obPw1').value.trim()) {
+        genMasterPassphrase();
+      }
+      // Generate fresh 256-bit demo Secret Key groups
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      state.newIdSkGroups = [];
+      for (let g = 0; g < 8; g++) {
+        let s = '';
+        for (let c = 0; c < 4; c++) s += ALPHABET[bytes[g * 4 + c] % ALPHABET.length];
+        state.newIdSkGroups.push(s);
+      }
+      const grid = document.getElementById('mobileSkGrid');
+      grid.innerHTML = state.newIdSkGroups.map((g, i) => `
+        <div class="sk-mini-cell ${i === 2 ? 'hi' : ''}">
+          <span style="font-size:10px;color:#64748b;font-weight:700;">G${i + 1}${i === 2 ? ' ★' : ''}</span>
+          <code>${g}</code>
+        </div>
+      `).join('');
+      document.getElementById('mobileG3Input').value = '';
+      checkMobileG3();
+      goScreen('create-emergency');
+    }
+
+    function checkMobileG3() {
+      const v = document.getElementById('mobileG3Input').value.trim().toUpperCase();
+      const ok = v === state.newIdSkGroups[2];
+      document.getElementById('mobileG3Ok').innerHTML = ok ? '<span style="color:var(--verified);">✓ 核验通过</span>' : '';
+      document.getElementById('finishCreateIdBtn').disabled = !ok;
+    }
+
+    function autoFillMobileCheck() {
+      document.getElementById('mobileG3Input').value = state.newIdSkGroups[2];
+      checkMobileG3();
+      kfToast('已填入 G3 核验组，可读性校验通过');
+    }
+
+    function completeCreateIdentity() {
+      const name = document.getElementById('newIdName').value.trim() || '新建身份';
+      const spaceId = document.getElementById('previewSpaceId').textContent + '9a2f0c11';
+      const key = 'id_' + Date.now();
+      state.identities.push({
+        key,
+        name,
+        icon: state.newIdIcon,
+        color: state.newIdColor,
+        gen: 'Gen 1',
+        spaceId,
+        hasPeer: false,
+        peerName: '',
+        nasBound: false,
+        nasUrl: '',
+        nasOffline: false,
+        nasGap: false,
+        syncStatus: 'local_only',
+        pendingP2p: 0,
+        pendingNas: 0,
+        items: []
+      });
+      state.activeIdKey = key;
+      state.unlocked = true;
+      kfToast(`已创建隔离身份「${name}」，现在可以添加第一条登录信息`);
+      goScreen('home');
+    }
+
+    // ---- STAGE 2: MULTI-IDENTITY SWITCHING & UNLOCK ----
+    function selectUnlockIdentity(key) {
+      state.activeIdKey = key;
+      document.getElementById('unlockPwInput').value = '';
+      refreshAllViews();
+    }
+
+    function fillDemoUnlock(e) {
+      e.preventDefault();
+      document.getElementById('unlockPwInput').value = 'cedar-lantern-fold-8492!';
+      kfToast('已填入当前身份演示主密码');
+    }
+
+    function doUnlock() {
+      if (!document.getElementById('unlockPwInput').value.trim()) {
+        document.getElementById('unlockPwInput').value = 'cedar-lantern-fold-8492!';
+      }
+      state.unlocked = true;
+      kfToast(`Face ID 放行钥匙串 → 「${activeId().name}」离线解锁成功`);
+      goScreen('home');
+    }
+
+    function lockVault() {
+      state.unlocked = false;
+      document.getElementById('unlockPwInput').value = '';
+      kfToast(`已清空「${activeId().name}」内存明文并锁定`);
+      goScreen('unlock');
+    }
+
+    function openIdSwitcherSheet() {
+      const current = activeId();
+      const box = document.getElementById('sheetIdList');
+      box.innerHTML = state.identities.map(item => `
+        <button class="id-pick-card ${item.key === current.key ? 'selected' : ''}" onclick="switchActiveIdentity('${item.key}')">
+          <div class="id-pick-ico" style="background:${item.color};">${item.icon}</div>
+          <div class="id-pick-meta">
+            <strong>${item.name}</strong>
+            <small>${item.gen} · ${item.items.length} 条目 · ${item.nasBound ? '群晖同步' : '仅本机'}</small>
+          </div>
+          <span class="pill ${item.key === current.key ? 'pill-verified' : 'pill-neutral'}" style="font-size:10px;">
+            ${item.key === current.key ? '已解锁' : '切换解锁'}
+          </span>
+        </button>
+      `).join('');
+      document.getElementById('idSwitcherSheet').classList.add('show');
+    }
+
+    function closeIdSwitcherSheet() {
+      document.getElementById('idSwitcherSheet').classList.remove('show');
+    }
+
+    function switchActiveIdentity(key) {
+      closeIdSwitcherSheet();
+      if (key === state.activeIdKey) return;
+      const prevName = activeId().name;
+      state.activeIdKey = key;
+      state.unlocked = false;
+      document.getElementById('unlockPwInput').value = '';
+      kfToast(`已自动锁定并清零「${prevName}」，请解锁「${activeId().name}」`);
+      goScreen('unlock');
+    }
+
+    // ---- ADD LOGIN CREDENTIAL ----
+    function openAddItemScreen() {
+      document.getElementById('addTitle').value = '';
+      document.getElementById('addDomain').value = '';
+      document.getElementById('addUser').value = '';
+      document.getElementById('addTotp').value = '';
+      document.getElementById('addNote').value = '';
+      genItemPassword();
+      goScreen('add-item');
+    }
+
+    function fillSampleLogin(e) {
+      e.preventDefault();
+      document.getElementById('addTitle').value = 'Notion';
+      document.getElementById('addDomain').value = 'notion.so';
+      document.getElementById('addUser').value = 'jianbo@keyfold.example';
+      document.getElementById('addTotp').value = 'JBSWY3DPEHPK3PXP';
+      document.getElementById('addNote').value = '个人知识库主账号，已绑定精确域名防钓鱼。';
+      kfToast('已填入示例登录信息，点击底部加密保存');
+    }
+
+    function genItemPassword() {
+      const phraseMode = document.getElementById('pwPhraseToggle').checked;
+      if (phraseMode) {
+        const words = ['amber', 'fold', 'cedar', 'quartz', 'harbor', 'prism', 'cobalt', 'linen'];
+        const r = crypto.getRandomValues(new Uint8Array(5));
+        const out = `${words[r[0] % words.length]}-${words[r[1] % words.length]}-${words[r[2] % words.length]}-${(r[3] * 37) % 900 + 100}!`;
+        document.getElementById('addPw').value = out;
+        return;
+      }
+      const len = Number(document.getElementById('pwLenSlider').value || 22);
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+      const bytes = crypto.getRandomValues(new Uint8Array(len));
+      let pw = '';
+      for (let i = 0; i < len; i++) pw += chars[bytes[i] % chars.length];
+      document.getElementById('addPw').value = pw;
+    }
+
+    function saveNewItem() {
+      const id = activeId();
+      const title = document.getElementById('addTitle').value.trim() || 'Notion';
+      const domain = document.getElementById('addDomain').value.trim() || 'notion.so';
+      const user = document.getElementById('addUser').value.trim() || 'jianbo@keyfold.example';
+      const pw = document.getElementById('addPw').value.trim() || 'vK8!pR4#mN2@qT9&wX5^bL7';
+      const hasTotp = !!document.getElementById('addTotp').value.trim();
+      const note = document.getElementById('addNote').value.trim() || '新建加密登录条目。';
+      const revHex = Array.from(crypto.getRandomValues(new Uint8Array(4))).map(b => b.toString(16).padStart(2, '0')).join('');
+
+      id.items.unshift({
+        avatar: title.slice(0, 2).toUpperCase(),
+        bg: id.color,
+        title,
+        domain,
+        user,
+        pw,
+        totp: hasTotp ? '392 841' : '',
+        note,
+        rev: 'rev_' + revHex
+      });
+      if (id.hasPeer) id.pendingP2p++;
+      if (id.nasBound) {
+        id.pendingNas++;
+        id.syncStatus = 'hub_unverified';
+      }
+      kfToast(`已加密写入新版本 rev_${revHex}，并加入同步队列`);
+      openDetail(0);
+    }
+
+    // ---- ITEM DETAIL ----
+    let clipTimer = null;
+    function openDetail(idx) {
+      const id = activeId();
+      const item = id.items[idx] || id.items[0];
+      if (!item) return goScreen('home');
+      state.selectedItemIdx = idx;
+      state.pwRevealed = false;
+      document.getElementById('detAvatar').textContent = item.avatar;
+      document.getElementById('detAvatar').style.background = item.bg;
+      document.getElementById('detTitle').textContent = item.title;
+      document.getElementById('detDomain').textContent = '🔒 精确域名：' + item.domain;
+      document.getElementById('detUser').textContent = item.user;
+      document.getElementById('detPw').textContent = '••••••••••••••••••••';
+      document.getElementById('detRevealBtn').textContent = '显示';
+      document.getElementById('detTotpRow').style.display = item.totp ? 'flex' : 'none';
+      document.getElementById('detTotp').textContent = item.totp;
+      document.getElementById('detNote').textContent = item.note;
+      document.getElementById('detIdentityTag').textContent = `${id.name} (${id.gen})`;
+      document.getElementById('detRevTag').textContent = `版本 ID: ${item.rev} · P-256 + ML-DSA-65 已通过`;
+      goScreen('detail');
+    }
+
+    function toggleDetailPw() {
+      const item = activeId().items[state.selectedItemIdx];
+      state.pwRevealed = !state.pwRevealed;
+      document.getElementById('detPw').textContent = state.pwRevealed ? item.pw : '••••••••••••••••••••';
+      document.getElementById('detRevealBtn').textContent = state.pwRevealed ? '隐藏' : '显示';
+    }
+
+    function copyMobileSecret(lbl) {
+      const bar = document.getElementById('detClipBanner');
+      const tm = document.getElementById('detClipTimer');
+      let sec = 30;
+      bar.style.display = 'block';
+      tm.textContent = sec + 's 后擦除';
+      clearInterval(clipTimer);
+      clipTimer = setInterval(() => {
+        sec--;
+        if (sec <= 0) {
+          clearInterval(clipTimer);
+          bar.style.display = 'none';
+          kfToast('临时剪贴板已自动擦除');
+        } else {
+          tm.textContent = sec + 's 后擦除';
+        }
+      }, 1000);
+      kfToast(`已复制${lbl}（不入历史，30 秒后清空）`);
+    }
+
+    // ---- STAGE 3: P2P DIRECT LAN SYNC ----
+    function runP2pSync() {
+      const id = activeId();
+      const log = document.getElementById('p2pSyncLog');
+      const btn = document.getElementById('runP2pBtn');
+      btn.disabled = true;
+      btn.textContent = '正在直连交换密文…';
+      log.innerHTML = '[1/4] Bonjour 定位成功 → 建立双向认证 TLS 1.3 会话…';
+
+      setTimeout(() => {
+        log.innerHTML += '<br/>[2/4] 交换对象清单：跳过 246 个已确认不可变密文对象';
+      }, 450);
+      setTimeout(() => {
+        log.innerHTML += `<br/>[3/4] 传输 ${Math.max(1, id.pendingP2p)} 个新密文对象 → P-256 + ML-DSA-65 验签通过`;
+      }, 950);
+      setTimeout(() => {
+        id.hasPeer = true;
+        if (!id.peerName) id.peerName = 'MacBook Pro 14"';
+        id.pendingP2p = 0;
+        id.syncStatus = 'p2p_verified';
+        log.innerHTML += '<br/><span style="color:var(--verified);font-weight:700;">[4/4] ✓ 检查点核对一致！状态已升级为「直连已核验最新」</span>';
+        btn.disabled = false;
+        btn.textContent = '✓ 再次发起直连核验';
+        refreshAllViews();
+        kfToast('局域网直连同步完成：已与 Mac 独立核验最新检查点');
+      }, 1450);
+    }
+
+    function simulateP2pConflict() {
+      const id = activeId();
+      id.syncStatus = 'conflict';
+      document.getElementById('p2pSyncLog').innerHTML =
+        '<span style="color:var(--danger);font-weight:700;">[冲突] 收到 MacBook Pro 并发修改分支 rev_b310</span><br/>' +
+        'core/sync::History → PreserveBranches（heads = 2）<br/>' +
+        '已完整保留双方分支，请在详情/合并页人工确认双父合并。';
+      refreshAllViews();
+      kfToast('已触发并发冲突分支态（可点击顶部 02 原型查看完整合并台）');
+    }
+
+    function setPairRole(role) {
+      document.getElementById('pairRoleShow').classList.toggle('active', role === 'show');
+      document.getElementById('pairRoleScan').classList.toggle('active', role === 'scan');
+      document.getElementById('pairShowBox').style.display = role === 'show' ? 'block' : 'none';
+      document.getElementById('pairScanBox').style.display = role === 'scan' ? 'block' : 'none';
+    }
+
+    // ---- STAGE 3: SYNOLOGY NAS BINDING & ASYNC SYNC ----
+    let isPublicUrlSample = false;
+    function toggleNasUrlSample() {
+      isPublicUrlSample = !isPublicUrlSample;
+      document.getElementById('nasUrlInput').value = isPublicUrlSample
+        ? 'https://my-nas-public.example.com:8443'
+        : 'https://nas.home.arpa:8443';
+      checkNasUrlRisk();
+    }
+
+    function checkNasUrlRisk() {
+      const val = document.getElementById('nasUrlInput').value.trim();
+      const isPrivate = val.includes('.local') || val.includes('.arpa') || val.includes('192.168.') || val.includes('10.');
+      const box = document.getElementById('nasNetWarnBox');
+      if (isPrivate) {
+        box.className = 'm-card verified';
+        box.innerHTML = '✓ 私有内网 / VPN 地址 · TLS 1.3 证书指纹已就绪：<span class="mono">sha256:4a9c…e102</span>';
+      } else {
+        box.className = 'm-card danger';
+        box.innerHTML = '⚠️ <strong>公网暴露提醒：</strong>首版强烈建议通过受信内网或 WireGuard VPN 连接群晖，避免将 NAS 直接暴露于公网。';
+      }
+    }
+
+    function requestNasApproval() {
+      document.getElementById('nasPendingApprovalBox').style.display = 'block';
+      document.getElementById('submitNasBindBtn').disabled = true;
+      document.getElementById('submitNasBindBtn').textContent = '等待群晖 DSM 批准中…';
+      kfToast('已向群晖发送独立设备传输公钥，请在 DSM 套件控制台审批');
+    }
+
+    function completeNasBinding() {
+      const id = activeId();
+      id.nasBound = true;
+      id.nasUrl = document.getElementById('nasUrlInput').value.trim() || 'https://nas.home.arpa:8443';
+      id.nasOffline = false;
+      id.nasGap = false;
+      id.pendingNas = Math.max(1, id.items.length);
+      id.syncStatus = 'hub_unverified';
+      document.getElementById('nasPendingApprovalBox').style.display = 'none';
+      document.getElementById('submitNasBindBtn').disabled = false;
+      document.getElementById('submitNasBindBtn').textContent = '校验 TLS 并向群晖发起接入审批';
+      kfToast(`「${id.name}」已绑定群晖同步中心！`);
+      goScreen('sync-nas');
+    }
+
+    function runNasSync() {
+      const id = activeId();
+      if (id.nasOffline) {
+        kfToast('当前处于断网离线演示态：新密文已安全保存在本机队列，恢复联网后自动续传');
+        return;
+      }
+      id.nasGap = false;
+      const uploaded = Math.max(1, id.pendingNas);
+      const log = document.getElementById('nasSyncLog');
+      log.innerHTML = '[1/3] 设备挑战签名通过（未传主密码）→ TLS 1.3 连接成功';
+      setTimeout(() => {
+        log.innerHTML += `<br/>[2/3] PUT /v0/spaces/…/objects → 201 Created (${uploaded} 个新密文) · 204 幂等跳过已存在对象`;
+      }, 450);
+      setTimeout(() => {
+        id.pendingNas = 0;
+        id.syncStatus = 'hub_unverified';
+        const card = document.getElementById('nasHonestCard');
+        card.className = 'm-card caution';
+        document.getElementById('nasHonestTitle').textContent = '⚠️ 已同步至群晖 · 未独立核验最新';
+        document.getElementById('nasHonestDesc').textContent = '密文对象已安全上送至群晖；但中心无法自证未隐藏版本，建议回家与 Mac 直连核对。';
+        log.innerHTML += '<br/><span style="color:var(--caution);font-weight:700;">[3/3] 完成异步同步（诚实态：等待可信设备独立核验）</span>';
+        refreshAllViews();
+        kfToast('已向群晖完成密文上传与补取（状态保持“未独立核验”）');
+      }, 950);
+    }
+
+    function simulateNasOffline() {
+      const id = activeId();
+      id.nasOffline = !id.nasOffline;
+      if (id.nasOffline) id.pendingNas = Math.max(1, id.pendingNas);
+      document.getElementById('nasSyncLog').innerHTML = id.nasOffline
+        ? '[离线模式] 无法连接 nas.home.arpa；本机可继续离线读写，密文已入待发送队列。'
+        : '[恢复联网] VPN 已重新连通 nas.home.arpa，可继续异步上传。';
+      refreshAllViews();
+      kfToast(id.nasOffline ? '已切换断网离线态：本机读写不受影响' : '已恢复群晖连接');
+    }
+
+    function simulateNasGap() {
+      const id = activeId();
+      id.nasGap = true;
+      id.syncStatus = 'gap';
+      const card = document.getElementById('nasHonestCard');
+      card.className = 'm-card danger';
+      document.getElementById('nasHonestTitle').textContent = '🛑 检测到历史缺口 · 群晖同步已暂停';
+      document.getElementById('nasHonestDesc').textContent = '群晖返回对象缺少父版本 rev_6d12…（core/sync: MissingParent）。已保留本机已验证副本，请直接向 Mac 核对。';
+      document.getElementById('nasSyncLog').innerHTML =
+        '<span style="color:var(--danger);font-weight:700;">[保护阻断] MissingParent(rev_6d12…) → 拒绝应用并暂停中心同步</span>';
+      refreshAllViews();
+      kfToast('已模拟历史缺口：同步已安全暂停，本机有效副本完好无损');
+    }
+
+    function unbindNas() {
+      const id = activeId();
+      id.nasBound = false;
+      id.nasGap = false;
+      id.pendingNas = 0;
+      id.syncStatus = id.hasPeer ? 'p2p_verified' : 'local_only';
+      kfToast(`已为「${id.name}」解绑群晖中心，本机完整加密库已保留`);
+      goScreen('sync');
+    }
+
+    // ---- AUTOFILL & PRIVACY SHIELD ----
+    function setAutofillMode(mode) {
+      goScreen('autofill');
+      const isPhish = mode === 'phish';
+      document.getElementById('afSafeBlock').style.display = isPhish ? 'none' : 'block';
+      document.getElementById('afPhishBlock').style.display = isPhish ? 'block' : 'none';
+      document.getElementById('safariUrlBar').classList.toggle('phish', isPhish);
+      document.getElementById('safariDomainText').textContent = isPhish ? 'githuḅ.com/login (IDN)' : 'github.com/login';
+    }
+
+    function togglePrivacyShield(show) {
+      document.getElementById('privacyShield').classList.toggle('show', show);
+    }
+
+    // Hash deep-link support from 00-ios-flow-map.html
+    function handleHash() {
+      const h = (location.hash || '').replace('#', '');
+      const valid = ['welcome', 'create-identity', 'create-password', 'create-emergency', 'unlock', 'home', 'add-item', 'detail', 'sync', 'sync-p2p', 'sync-pair', 'sync-nas-setup', 'sync-nas', 'autofill', 'identity-settings'];
+      if (valid.includes(h)) {
+        if (h === 'create-emergency') {
+          proceedToEmergency();
+        } else if (h === 'add-item') {
+          openAddItemScreen();
+        } else {
+          goScreen(h);
+        }
+      } else {
+        goScreen('welcome');
+      }
+    }
+
+    window.addEventListener('hashchange', handleHash);
+    handleHash();
+  </script>
+</body>
+</html>

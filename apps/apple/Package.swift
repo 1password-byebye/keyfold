@@ -1,0 +1,43 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "KeyfoldApple",
+    platforms: [.iOS(.v18), .macOS(.v15)],
+    products: [
+        .library(name: "KeyfoldTransport", targets: ["KeyfoldTransport"]),
+        .library(name: "KeyfoldCore", targets: ["KeyfoldCore"]),
+        .library(name: "KeyfoldUI", targets: ["KeyfoldUI"]),
+    ],
+    targets: [
+        .binaryTarget(
+            name: "KeyfoldCoreFFI",
+            path: "Frameworks/KeyfoldCoreFFI.xcframework"
+        ),
+        .target(
+            name: "KeyfoldTransport"
+        ),
+        .target(
+            name: "KeyfoldCore",
+            dependencies: [
+                "KeyfoldCoreFFI",
+                "KeyfoldTransport",
+            ]
+        ),
+        .target(
+            name: "KeyfoldUI",
+            dependencies: [
+                "KeyfoldCore",
+                "KeyfoldTransport",
+            ]
+        ),
+        .testTarget(
+            name: "KeyfoldTransportTests",
+            dependencies: ["KeyfoldTransport"]
+        ),
+        .testTarget(
+            name: "KeyfoldCoreTests",
+            dependencies: ["KeyfoldCore", "KeyfoldTransport"]
+        ),
+    ]
+)

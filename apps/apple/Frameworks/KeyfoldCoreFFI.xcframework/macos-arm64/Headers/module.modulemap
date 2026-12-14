@@ -1,0 +1,4 @@
+module KeyfoldCoreFFI {
+    header "keyfold_ffi.h"
+    export *
+}
