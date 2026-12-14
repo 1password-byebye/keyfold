@@ -710,6 +710,16 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                 .unbind_synology_hub()
                 .map(|()| json!({ "unbound": true })),
         ),
+        ("GET", "/api/chrome/installer") => api_result(crate::extension::options()),
+        ("GET", "/api/chrome/connections") => api_result(
+            state.vault.browser_connection_status().map(|(count, sas)| {
+                json!({ "activeConnections": count, "lastSasCode": sas })
+            }),
+        ),
+        ("POST", "/api/chrome/install") => match parse_json::<ChromeInstallReq>(req) {
+            Ok(body) => api_result(state.vault.install_extension(body.browser)),
+            Err(r) => r,
+        },
         ("POST", "/api/chrome/share-session") => match parse_json::<ShareSessionReq>(req) {
             Ok(body) => api_result(state.vault.set_share_session_with_browser(body.enabled)),
             Err(r) => r,
@@ -1059,6 +1069,12 @@ struct MigrationCommitReq {
 
 fn default_dedup_skip() -> String {
     "skip".to_string()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChromeInstallReq {
+    browser: crate::extension::Browser,
 }
 
 #[derive(Deserialize)]

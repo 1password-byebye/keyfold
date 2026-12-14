@@ -603,6 +603,50 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
 }
 
 #[test]
+fn test_extension_installer_requires_ui_auth_unlock_and_a_known_browser() {
+    let dir = TempVaultDir::new("kf-win-extension");
+    let vault = VaultController::open(dir.path().to_owned(), None, None).unwrap();
+    let ui = start_desktop_ui_server(vault.clone()).unwrap();
+    let cookie = format!("kf_sid={}", ui.session_cookie);
+    let auth = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", ui.csrf_token.as_str())];
+    let install = |headers: &[(&str, &str)], body: &str| {
+        http_request(ui.port, "POST", "/api/chrome/install", None, headers, Some(body))
+    };
+    let body = r#"{"browser":"chrome"}"#;
+    assert_eq!(install(&[], body).status, 401);
+    assert_eq!(install(&auth[..1], body).status, 401);
+    let locked = install(&auth, body);
+    assert_eq!(locked.status, 400);
+    assert!(locked.body.contains("extension.locked"));
+    vault.create_identity("Test", IdentityGlyph::User, "installer-only-test!").unwrap();
+    for invalid in [
+        r#"{"browser":"unknown"}"#,
+        r#"{"browser":"edge","url":"https://example.com"}"#,
+        r#"{"browser":"brave","extensionId":"abcdefghijklmnopabcdefghijklmnop"}"#,
+        r#"{"browser":"chrome","customBinary":"example.exe"}"#,
+    ] {
+        assert_eq!(install(&auth, invalid).status, 400);
+    }
+    let options = http_request(ui.port, "GET", "/api/chrome/installer", None, &auth, None);
+    let options: Value = serde_json::from_str(&options.body).unwrap();
+    let options = options["data"].as_array().unwrap();
+    assert_eq!(options.len(), 4);
+    for (option, browser) in options.iter().zip(["chrome", "edge", "brave", "chromium"]) {
+        assert_eq!(option["browser"], browser);
+        assert!(option["detected"].is_boolean());
+        if option["store"] == false {
+            assert!(option["page"].as_str().unwrap().ends_with("://extensions/"));
+        }
+    }
+    assert!(!dir.path().join("browser").exists());
+    assert!(!dir.path().join("native-host").exists());
+    vault.note_chrome_bridge_connected("123 456");
+    let status = http_request(ui.port, "GET", "/api/chrome/connections", None, &auth, None);
+    let status: Value = serde_json::from_str(&status.body).unwrap();
+    assert_eq!(status["data"], json!({"activeConnections": 1, "lastSasCode":"123 456"}));
+}
+
+#[test]
 fn test_hardened_desktop_ui_server_bootstrap_csrf_and_api_roundtrip() {
     let dir = TempVaultDir::new("kf-win-ui");
     let vc =

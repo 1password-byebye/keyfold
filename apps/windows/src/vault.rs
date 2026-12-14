@@ -262,6 +262,21 @@ impl VaultController {
             .unwrap_or(false)
     }
 
+    pub(crate) fn browser_connection_status(&self) -> Result<(usize, Option<String>), String> {
+        let st = self.lock_state()?;
+        Ok((st.active_chrome_connections, st.last_chrome_sas.clone()))
+    }
+
+    pub(crate) fn install_extension(
+        &self,
+        browser: crate::extension::Browser,
+    ) -> Result<crate::extension::InstallResult, String> {
+        if self.lock_state()?.active_root_key.is_none() {
+            return Err("extension.locked".into());
+        }
+        crate::extension::install(self.storage.root_dir(), browser)
+    }
+
     pub fn note_chrome_bridge_connected(&self, sas_code: &str) {
         if let Ok(mut st) = self.state.lock() {
             st.active_chrome_connections = st.active_chrome_connections.saturating_add(1);

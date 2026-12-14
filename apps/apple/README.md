@@ -12,6 +12,12 @@
 - `KeyfoldiOS/App/`：iPhone / iPad 入口与权限配置。
 - `KeyfoldMac/App/`：macOS 原生三栏桌面端入口与权限配置（支持快捷键 `⌘N` / `⌘L` / `⌘⇧S` 与局域网直连监听）。
 
+## Mac 浏览器扩展
+
+在主窗口侧栏选择 **浏览器扩展**。Safari 通过系统自动填充使用 Mac 保险库。选择 Chrome、Edge、Brave 或 Chromium 后，点击 **开始安装**，浏览器打开离线指南，访达会选中随应用提供的 Keyfold 扩展文件夹。无法拖放时，可在浏览器选择加载已解压的扩展程序，按 `⌘⇧G` 粘贴已复制的文件夹路径。
+
+Chromium 系扩展默认使用独立的浏览器保险库。此入口不会修改其他应用的配置目录，也不会自动共享 Mac 钥匙串。Xcode 只为 KeyfoldMac 主应用打包内置扩展。商店链接见[扩展发布配置](../browser/chrome/README.md#商店发布配置)。
+
 ## 构建与测试
 
 在 Apple 芯片 Mac 上选择 `KeyfoldMac` 和 `My Mac`，按 `⌘R` 启动。iOS 和 macOS 的主应用与 AutoFill 扩展在 Run（`Debug`）和 Profile（`Release`）时使用自动开发签名。只有 Archive 使用 `AppStore` 配置和对应的发布描述文件。请在 `project.yml` 中按配置修改签名，避免在 Xcode 的 All 选项下将发布描述文件应用到调试构建。

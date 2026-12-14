@@ -16,9 +16,11 @@ use std::time::Duration;
 
 use zeroize::Zeroizing;
 
+use crate::extension::Browser;
 use crate::models::ChromeBrowserRegistration;
 
 pub const NATIVE_HOST_NAME: &str = "app.keyfold.native_host";
+const BUNDLED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/native-host.bin"));
 
 pub fn default_vault_dir() -> PathBuf {
     keyfold_native_host::default_vault_dir()
@@ -69,6 +71,9 @@ pub fn resolve_native_host_binary(vault_dir: &Path) -> PathBuf {
         "keyfold-native-host"
     };
 
+    if !BUNDLED_HOST.is_empty() {
+        return vault_dir.join("native-host").join("bundled").join(exe_name);
+    }
     if let Ok(current_exe) = env::current_exe()
         && let Some(dir) = current_exe.parent()
     {
@@ -99,10 +104,73 @@ pub fn resolve_native_host_binary(vault_dir: &Path) -> PathBuf {
     }
 }
 
+/// Materialize only after an explicit setup request. Reusing the same bytes
+/// avoids replacing a helper that another browser currently has open.
+pub(crate) fn prepare_native_host(vault_dir: &Path) -> Result<PathBuf, String> {
+    let path = resolve_native_host_binary(vault_dir);
+    if !BUNDLED_HOST.is_empty() {
+        if fs::read(&path).as_deref().ok() != Some(BUNDLED_HOST) {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            crate::storage::atomic_write(&path, BUNDLED_HOST)?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        }
+    }
+    if !path.is_file() {
+        return Err("extension.missingHost".into());
+    }
+    Ok(path)
+}
+
 pub fn native_host_manifest_path(vault_dir: &Path) -> PathBuf {
     vault_dir
         .join("native-host")
         .join(format!("{NATIVE_HOST_NAME}.json"))
+}
+
+// A store may assign a different ID per browser. Keep each approval scoped
+// to the selected browser and leave other browsers' registrations intact.
+#[cfg(windows)]
+fn browser_manifest_path(vault_dir: &Path, browser: Browser) -> PathBuf {
+    vault_dir.join("native-host").join(browser.name()).join(format!("{NATIVE_HOST_NAME}.json"))
+}
+
+pub(crate) fn register_browser_host(
+    vault_dir: &Path,
+    browser: Browser,
+    binary: &Path,
+    extension_id: &str,
+) -> Result<(), String> {
+    let manifest = build_native_host_manifest(binary, extension_id)?;
+    #[cfg(windows)]
+    let path = browser_manifest_path(vault_dir, browser);
+    #[cfg(not(windows))]
+    let path = {
+        let _ = vault_dir;
+        unix_browser_manifest_targets().into_iter()
+            .find(|(name, _)| *name == browser.name())
+            .map(|(_, path)| path)
+            .ok_or("extension.registerFailed")?
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    crate::storage::atomic_write(&path, manifest.as_bytes())?;
+    #[cfg(windows)]
+    {
+        let (_, key) = WIN_BROWSER_KEYS.iter()
+            .find(|(name, _)| *name == browser.name())
+            .ok_or("extension.registerFailed")?;
+        windows_registry::CURRENT_USER.create(*key)
+            .and_then(|entry| entry.set_string("", path.to_string_lossy().as_ref()))
+            .map_err(|_| "extension.registerFailed")?;
+    }
+    Ok(())
 }
 
 pub fn is_valid_chrome_extension_id(ext_id: &str) -> bool {
@@ -137,9 +205,10 @@ pub fn register_chrome_native_host(
     extension_id: &str,
     custom_binary: Option<&Path>,
 ) -> Result<Vec<ChromeBrowserRegistration>, String> {
-    let binary = custom_binary
-        .map(PathBuf::from)
-        .unwrap_or_else(|| resolve_native_host_binary(vault_dir));
+    let binary = match custom_binary {
+        Some(path) => path.to_owned(),
+        None => prepare_native_host(vault_dir)?,
+    };
     let manifest_json = build_native_host_manifest(&binary, extension_id)?;
     let manifest_path = native_host_manifest_path(vault_dir);
     if let Some(parent) = manifest_path.parent() {
@@ -165,6 +234,9 @@ pub fn unregister_chrome_native_host(vault_dir: &Path) -> Result<Vec<ChromeBrows
 
     #[cfg(windows)]
     {
+        for browser in Browser::ALL {
+            let _ = fs::remove_file(browser_manifest_path(vault_dir, browser));
+        }
         win_unregister_hkcu_hosts()
     }
     #[cfg(not(windows))]

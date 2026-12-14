@@ -22,17 +22,24 @@
   - 桌面端内置每用户隔离 **Windows 命名管道 (`\\.\pipe\keyfold-desktop-v1-<user>`, `PIPE_REJECT_REMOTE_CLIENTS`)**，采用 `KFNM1`（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM + 6 位 SAS + 单调递增 64-bit 序号）与 `keyfold-native-host.exe` 通讯。
   - 开启「允许 Chrome 扩展共享桌面已解锁会话」后，在 Windows 桌面端解锁一次即可在 Chrome / Edge 直接自动填充；点击锁定立即同步锁定浏览器。
   - 桌面端关闭时，`keyfold-native-host.exe` 自动回退直读 `%LOCALAPPDATA%\Keyfold`（共享同一 DPAPI Secret Key 与 `.kfobj` 密文目录，支持热重载）。
-  - 桌面端内置 **HKCU 注册表一键注册/卸载**（无需管理员权限），支持 Google Chrome、Microsoft Edge、Brave、Chromium。
+  - 工具栏或侧栏打开 **浏览器扩展**，选择 Google Chrome、Microsoft Edge、Brave 或 Chromium。桌面端只为所选浏览器配置当前用户的连接，无需管理员权限。
+
+## 安装浏览器扩展
+
+1. 运行 `keyfold-windows.exe`，解锁后点 **安装浏览器扩展**。在中间栏选择浏览器，再点 **开始安装**。
+2. 在打开的本地指南中复制扩展页地址，新建标签页粘贴并打开。开启 **开发者模式**，将资源管理器选中的 **Keyfold** 文件夹拖入扩展页并按提示确认。无法拖放时，选择 **加载已解压的扩展程序**，粘贴指南提供的文件夹路径。
+3. 启用共享后，桌面端会显示已连接的会话数和核对码。可点击浏览器工具栏中的 Keyfold 图标核对。仅显示“已配置”代表已注册连接组件，仍需在浏览器完成安装。
+
+单文件发布版包含插件和连接组件。点击安装后，Keyfold 在 `%LOCALAPPDATA%\Keyfold\browser` 准备内置扩展和离线指南，在 `native-host` 保存连接组件和独立的浏览器配置。使用期间请保留这些目录。高级设置用于手动注册自定义 ID 或移除全部连接注册。卸载扩展请在对应浏览器中操作。
 
 ## 构建与运行（Windows 10 / 11）
 
 ```powershell
-# 1. 一键构建便携包（输出至 dist\windows\）
+# 1. 构建单文件桌面端及可选的开发工具
 .\scripts\build-windows.ps1
 
 # 2. 运行桌面端
 .\dist\windows\keyfold-windows.exe
-
-# 3. 注册 Chrome / Edge Native Messaging Host（或在桌面端「Chrome 浏览器桥接」面板一键注册）
-.\scripts\install-chrome-native-host.ps1 <YOUR_32_CHAR_EXTENSION_ID>
 ```
+
+单独运行 `cargo build` 时不会自动编译连接组件。可将 `keyfold-native-host.exe` 放在主程序旁，或在构建时将 `KEYFOLD_BUNDLED_HOST` 指向对应架构的组件文件。上架后的切换方式见[扩展发布配置](../browser/chrome/README.md#商店发布配置)。

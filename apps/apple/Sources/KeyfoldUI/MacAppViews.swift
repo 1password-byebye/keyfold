@@ -15,6 +15,7 @@ public enum MacSidebarItem: Hashable, Sendable {
     case secureNotes
     case conflicts
     case syncCenter
+    case browserExtension
     case migration
     case identitySecurity
 }
@@ -27,6 +28,7 @@ public struct KeyfoldMacRootView: View {
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
 
     @State private var sidebarSelection: MacSidebarItem? = .allPlatforms
+    @State private var extensionBrowser = MacExtensionBrowser.preferred
     @State private var selectedDomain: String?
     @State private var selectedAccountID: UUID?
     @State private var searchText: String = ""
@@ -507,6 +509,8 @@ public struct KeyfoldMacRootView: View {
                 Section("同步与安全") {
                     Label(kfTr("sync.tab"), systemImage: "arrow.triangle.2.circlepath")
                         .tag(MacSidebarItem.syncCenter)
+                    Label(kfTr("win.navChromeBridge"), systemImage: "puzzlepiece.extension")
+                        .tag(MacSidebarItem.browserExtension)
                     Label(kfTr("migrate.navTitle"), systemImage: "square.and.arrow.down.on.square")
                         .tag(MacSidebarItem.migration)
                     Label(kfTr("win.navSecurity"), systemImage: "checkmark.shield")
@@ -554,6 +558,8 @@ public struct KeyfoldMacRootView: View {
             macConflictListColumn
         case .syncCenter:
             macSyncSummaryColumn
+        case .browserExtension:
+            MacBrowserList(selection: $extensionBrowser)
         case .migration:
             macSecuritySummaryColumn
         case .identitySecurity:
@@ -833,6 +839,9 @@ public struct KeyfoldMacRootView: View {
                 onOpenBindHub: { showSynologyBindSheet = true },
                 onToast: showToast
             )
+        case .browserExtension:
+            MacBrowserExtensionView(vault: vault, browser: extensionBrowser, onToast: showToast)
+                .id(extensionBrowser)
         case .migration:
             MacMigrationCenterDetailView(vault: vault, onToast: showToast)
         case .identitySecurity:

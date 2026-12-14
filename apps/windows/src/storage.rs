@@ -180,7 +180,7 @@ impl EncryptedVaultStorage {
     }
 }
 
-fn atomic_write(target: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(target: &Path, data: &[u8]) -> Result<(), String> {
     let tmp = target.with_extension("tmp");
     let mut f = OpenOptions::new()
         .write(true)

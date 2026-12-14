@@ -108,6 +108,25 @@ targets:
       - path: KeyfoldMac/App
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
+    postBuildScripts:
+      - name: Bundle Keyfold browser extension
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - "$(SRCROOT)/../browser/chrome"
+          - "$(SRCROOT)/../browser/distribution.json"
+          - "$(SRCROOT)/../browser/setup"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Browser"
+        script: |
+          set -eu
+          dest="$SCRIPT_OUTPUT_FILE_0"
+          mkdir -p "$dest/Keyfold"
+          cp "$SCRIPT_INPUT_FILE_1" "$dest/distribution.json"
+          /usr/bin/rsync -a --delete --exclude='.*' "$SCRIPT_INPUT_FILE_2/" "$dest/setup/"
+          cd "$SCRIPT_INPUT_FILE_0"
+          /usr/bin/rsync -a --delete --exclude='.*' manifest.json icons _locales popup src "$dest/Keyfold/"
+          key=$(/usr/bin/plutil -extract unpackedKey raw -o - "$SCRIPT_INPUT_FILE_1")
+          /usr/bin/plutil -insert key -string "$key" "$dest/Keyfold/manifest.json"
     settings:
       groups: [KeyfoldSigning]
       configs:

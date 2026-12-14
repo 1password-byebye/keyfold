@@ -251,32 +251,50 @@
   "autofill_unlockWithBiometry": {
     "message": "使用 Face ID / Touch ID 快速解锁"
   },
+  "chrome_accountCount": {
+    "message": "{count} 个账号"
+  },
   "chrome_autoLock": {
     "message": "空闲自动锁定"
   },
   "chrome_autoLockMin": {
     "message": "{count} 分钟"
   },
+  "chrome_blocked": {
+    "message": "已阻止自动填写"
+  },
   "chrome_channelChecking": {
     "message": "检测安全通道…"
   },
   "chrome_channelDesktop": {
-    "message": "🔗 桌面加密管道 · {device}"
+    "message": "桌面已连接"
   },
   "chrome_channelLocal": {
-    "message": "🛡️ 浏览器本地零明文模式"
+    "message": "浏览器保险库"
   },
   "chrome_channelNative": {
-    "message": "🔐 Rust Native Host · KFNM1"
+    "message": "已连接本机"
+  },
+  "chrome_chooseAccount": {
+    "message": "选择账号"
   },
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
+  },
+  "chrome_content_filled": {
+    "message": "已填写当前登录信息"
   },
   "chrome_content_lockedHint": {
     "message": "Keyfold 已锁定 · 请点击浏览器工具栏图标解锁"
   },
   "chrome_content_noAccounts": {
     "message": "当前站点暂无已保存登录账号"
+  },
+  "chrome_content_noFields": {
+    "message": "未找到可填写的登录字段"
+  },
+  "chrome_content_noTotp": {
+    "message": "未设置动态验证码"
   },
   "chrome_content_notNow": {
     "message": "暂不"
@@ -296,20 +314,29 @@
   "chrome_copyTotp": {
     "message": "复制验证码"
   },
+  "chrome_defaultAccount": {
+    "message": "默认"
+  },
   "chrome_fillNow": {
-    "message": "一键填充"
+    "message": "填写"
+  },
+  "chrome_generatePassword": {
+    "message": "生成强密码"
   },
   "chrome_installTitle": {
     "message": "安装本地 Rust Native Host（共享桌面库）"
   },
   "chrome_newForSite": {
-    "message": "+ 为当前站点保存新账号"
+    "message": "添加站点账号"
+  },
+  "chrome_noMatches": {
+    "message": "没有匹配的账号"
   },
   "chrome_reconnectNative": {
-    "message": "重新握手 Native Host"
+    "message": "重新连接"
   },
   "chrome_securityTitle": {
-    "message": "端到端通讯安全状态"
+    "message": "连接与安全"
   },
   "chrome_sheetDetail": {
     "message": "凭据详情"
@@ -321,16 +348,22 @@
     "message": "新增凭据"
   },
   "chrome_tabGen": {
-    "message": "密码生成"
+    "message": "生成密码"
   },
   "chrome_tabSecurity": {
-    "message": "安全桥接"
+    "message": "安全"
   },
   "chrome_tabSite": {
     "message": "当前站点"
   },
   "chrome_tabVault": {
-    "message": "全部凭据"
+    "message": "保险库"
+  },
+  "chrome_unavailable": {
+    "message": "此页面无法填写"
+  },
+  "chrome_unlockHint": {
+    "message": "输入主密码，访问已保存的账号"
   },
   "dev_apiKeyOptionalHint": {
     "message": "如：LTAI5t... / AKIA...（单 Token 可留空）"
@@ -439,6 +472,87 @@
   },
   "ext_shortName": {
     "message": "Keyfold"
+  },
+  "extension_choose": {
+    "message": "选择浏览器"
+  },
+  "extension_copyPage": {
+    "message": "复制页面地址"
+  },
+  "extension_copyPath": {
+    "message": "复制文件夹路径"
+  },
+  "extension_customId": {
+    "message": "仅用于自定义版本。注册会替换所有支持的浏览器当前信任的扩展 ID。"
+  },
+  "extension_detected": {
+    "message": "已检测到浏览器"
+  },
+  "extension_developer": {
+    "message": "在扩展页开启“开发者模式”。"
+  },
+  "extension_drag": {
+    "message": "把选中的 Keyfold 文件夹拖到扩展页，按浏览器提示确认。"
+  },
+  "extension_fallback": {
+    "message": "无法拖放？点击“加载已解压的扩展程序”，粘贴下方路径。"
+  },
+  "extension_fallbackMac": {
+    "message": "无法拖放？点击“加载已解压的扩展程序”，在文件选择窗口按 ⌘⇧G，粘贴下方路径。"
+  },
+  "extension_invalidStore": {
+    "message": "商店 ID 配置无效，请更新 Keyfold。"
+  },
+  "extension_localGuide": {
+    "message": "开始安装后，Keyfold 会在浏览器中打开本地指南，并在文件管理器中选中内置扩展文件夹。"
+  },
+  "extension_locked": {
+    "message": "请先解锁 Keyfold。"
+  },
+  "extension_macLocal": {
+    "message": "此扩展默认使用浏览器独立保险库，不会自动读取 Mac 保险库。要使用 Mac 中的密码，请选择 Safari。"
+  },
+  "extension_macSystem": {
+    "message": "Safari 可直接使用 Mac 保险库中的密码。开启系统自动填充后，选择 Keyfold 即可，无需另装插件。"
+  },
+  "extension_missingBundle": {
+    "message": "找不到内置扩展，请重新安装完整的 Keyfold 应用。"
+  },
+  "extension_missingHost": {
+    "message": "缺少桌面连接组件。请将完整的 Windows 安装包解压到同一目录，再启动 Keyfold。"
+  },
+  "extension_newTab": {
+    "message": "复制下方地址。按 {mod}+T 新建标签页，按 {mod}+V 粘贴，再按回车键。"
+  },
+  "extension_notDetected": {
+    "message": "未检测到浏览器"
+  },
+  "extension_openManually": {
+    "message": "如果扩展页没有打开，请将下方地址粘贴到 {browser} 的地址栏。"
+  },
+  "extension_openStore": {
+    "message": "前往商店安装"
+  },
+  "extension_prepare": {
+    "message": "开始安装"
+  },
+  "extension_prepared": {
+    "message": "已为 {browser} 配置桌面连接。"
+  },
+  "extension_preparing": {
+    "message": "正在准备…"
+  },
+  "extension_registerFailed": {
+    "message": "无法配置浏览器连接，请检查当前用户的写入权限。"
+  },
+  "extension_reopen": {
+    "message": "重新打开指南"
+  },
+  "extension_steps": {
+    "message": "安装步骤"
+  },
+  "extension_storeGuide": {
+    "message": "Keyfold 会打开官方扩展详情页。请在浏览器中选择“添加”并确认权限。"
   },
   "field_addField": {
     "message": "+ 添加字段"
@@ -1113,34 +1227,34 @@
     "message": "未注册"
   },
   "win_chromePipeConnected": {
-    "message": "✓ 已建立 {count} 条加密桥接会话 · SAS {sas}"
+    "message": "已连接 {count} 个扩展会话 · 核对码 {sas}"
   },
   "win_chromePipeLive": {
     "message": "实时管道状态"
   },
   "win_chromePipeWaiting": {
-    "message": "等待 Chrome 扩展通过 Native Host 接入…"
+    "message": "尚未连接。安装后可点击浏览器工具栏中的 Keyfold 图标。"
   },
   "win_chromeRegBtn": {
-    "message": "一键注册"
+    "message": "注册到所有浏览器"
   },
   "win_chromeRegTitle": {
-    "message": "一键注册 Windows 注册表（HKCU）与 Native Messaging Manifest"
+    "message": "高级设置 · 手动配置桌面连接"
   },
   "win_chromeShareSub": {
-    "message": "开启后，在 Windows 桌面端解锁一次即可在 Chrome/Edge 直接自动填充；点击锁定立即同步锁定浏览器。"
+    "message": "开启后，扩展可以使用桌面端已解锁的密码。锁定桌面端会同时锁定已连接的扩展。"
   },
   "win_chromeShareTitle": {
-    "message": "允许 Chrome 扩展共享桌面已解锁会话"
+    "message": "与扩展共享解锁状态"
   },
   "win_chromeSub": {
-    "message": "通过 OS 隔离的 Native Messaging stdio + Windows 命名管道 KFNM1 (ECDH P-256 + HKDF-SHA-256 + AES-256-GCM) 通讯，零 localhost 端口暴露。"
+    "message": "在网页上保存和填充登录信息。Keyfold 会为所选浏览器配置桌面连接。"
   },
   "win_chromeTitle": {
-    "message": "Windows Chrome / Edge 加密桥接中心"
+    "message": "安装浏览器扩展"
   },
   "win_chromeUnregBtn": {
-    "message": "卸载注册"
+    "message": "移除全部注册"
   },
   "win_currentSession": {
     "message": "当前会话"
@@ -1152,7 +1266,7 @@
     "message": "选择一条凭据查看详情"
   },
   "win_navChromeBridge": {
-    "message": "Chrome 加密桥接"
+    "message": "浏览器扩展"
   },
   "win_navConflicts": {
     "message": "冲突合并工作台"

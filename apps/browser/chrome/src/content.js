@@ -40,26 +40,48 @@
   }
 
   function isVisibleInput(el) {
-    if (!el || el.disabled || el.readOnly) return false;
+    if (!(el instanceof HTMLInputElement) || !el.isConnected || el.matches(':disabled') || el.readOnly) return false;
+    if (el.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+    if (el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) return false;
     const rect = el.getBoundingClientRect();
     if (rect.width < 24 || rect.height < 14) return false;
     const style = window.getComputedStyle(el);
     return style.visibility !== 'hidden' && style.display !== 'none' && parseFloat(style.opacity || '1') > 0;
   }
 
+  // Some sites mask their second factor with type="password". Classify codes
+  // before looking for passwords, including when inspecting a submitted form.
+  function codeKind(el) {
+    const label = el.labels?.[0]?.textContent || '';
+    const hint = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), label]
+      .join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase();
+    const oneTime = el.autocomplete.split(/\s+/).includes('one-time-code');
+    const other = /\b(sms|e ?mail|phone|text message|recovery|backup|captcha|coupon|promo|postal|zip|cvv|cvc)\b|短信|簡訊|手机|手機|邮箱|郵箱|邮件|郵件|图形|圖形|备用|備用/;
+    if (other.test(hint) && (oneTime || /otp|code|验证码|驗證碼/.test(hint))) return 'other';
+    const authenticator = /\b(totp|otp|2fa|mfa|one time (code|password)|authenticator code|verification code|two factor code)\b|动态口令|动态验证码|動態驗證碼|身份验证器|驗證器/;
+    if (oneTime || authenticator.test(hint)) return 'totp';
+    if (/验证码|驗證碼|\b(captcha|cvv|cvc)\b/.test(hint)) return 'other';
+    return null;
+  }
+
+  function isOtpInput(el) {
+    return el instanceof HTMLInputElement && ['text', 'tel', 'number', 'password'].includes(el.type) &&
+      (el.maxLength < 0 || el.maxLength >= 6) && isVisibleInput(el) && codeKind(el) === 'totp';
+  }
+
   function isPasswordInput(el) {
-    return el instanceof HTMLInputElement && el.type === 'password' && isVisibleInput(el);
+    return el instanceof HTMLInputElement && el.type === 'password' && isVisibleInput(el) && !codeKind(el);
   }
 
   function isUsernameCandidate(el) {
     if (!(el instanceof HTMLInputElement) || !isVisibleInput(el)) return false;
     const type = (el.type || 'text').toLowerCase();
-    if (!['text', 'email', 'tel', ''].includes(type)) return false;
+    if (!['text', 'email', 'tel', ''].includes(type) || codeKind(el)) return false;
     const hint = `${el.autocomplete} ${el.name} ${el.id} ${el.placeholder}`.toLowerCase();
     if (/(search|query|captcha|otp|code|coupon|promo|zip|postal)/.test(hint)) return false;
     return (
       type === 'email' ||
-      /(user|login|email|mail|account|phone|mobile|member|id|name)/.test(hint) ||
+      /(user|login|email|mail|account|phone|mobile|member|id|name|用户名|用戶名|账号|帳號|邮箱|郵箱|手机|手機)/.test(hint) ||
       Boolean(findPairedPasswordInput(el))
     );
   }
@@ -68,37 +90,26 @@
     return input.form || input.closest('form, [role="dialog"], main, section') || document.body;
   }
 
+  function formInputs(input) {
+    const scope = getFormScope(input);
+    const fields = input.form ? input.form.elements : scope.querySelectorAll('input');
+    return Array.from(fields).filter((el) => el instanceof HTMLInputElement && getFormScope(el) === scope);
+  }
+
   function findPairedPasswordInput(input) {
     if (isPasswordInput(input)) return input;
-    const scope = getFormScope(input);
-    const pwds = Array.from(scope.querySelectorAll('input[type="password"]')).filter(isVisibleInput);
-    return pwds[0] || null;
+    return formInputs(input).find(isPasswordInput) || null;
   }
 
   function findAllPasswordInputs(input) {
-    const scope = getFormScope(input);
-    return Array.from(scope.querySelectorAll('input[type="password"]')).filter(isVisibleInput);
+    return formInputs(input).filter(isPasswordInput);
   }
 
   function findPairedUsernameInput(input) {
-    if (!isPasswordInput(input) && isUsernameCandidate(input)) return input;
-    const scope = getFormScope(input);
-    const all = Array.from(scope.querySelectorAll('input')).filter(isVisibleInput);
-    const pwdIdx = all.indexOf(input);
-    // Prefer the closest visible username/email input appearing BEFORE the password field.
-    for (let i = (pwdIdx > 0 ? pwdIdx - 1 : all.length - 1); i >= 0; i--) {
-      if (isUsernameCandidate(all[i]) && !isPasswordInput(all[i])) return all[i];
-    }
-    return all.find((el) => isUsernameCandidate(el) && !isPasswordInput(el)) || null;
-  }
-
-  function isSignupOrChangePasswordForm(input) {
-    const pwds = findAllPasswordInputs(input);
-    if (pwds.length >= 2) return true;
-    const p = pwds[0];
-    if (!p) return false;
-    const ac = (p.autocomplete || '').toLowerCase();
-    return ac.includes('new-password');
+    if (isUsernameCandidate(input)) return input;
+    const fields = formInputs(input);
+    // A password-only step can have unrelated inputs after the password.
+    return fields.slice(0, fields.indexOf(input)).reverse().find(isUsernameCandidate) || null;
   }
 
   function sendBg(payload) {
@@ -149,52 +160,71 @@
     }
     .kf-badge:hover { transform: scale(1.06); box-shadow: 0 4px 10px rgba(62,81,118,0.28); }
     .kf-popover {
-      position: fixed;
-      width: 312px;
-      background: #FFFFFD;
-      border: 1px solid #D9E0EC;
-      border-radius: 16px;
-      box-shadow: 0 16px 40px rgba(34,44,61,0.22);
-      pointer-events: auto;
-      overflow: hidden;
-      color: #222C3D;
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+      width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - 32px);
+      display: flex; flex-direction: column; background: #fff; color: #202d45;
+      border: 1px solid #d7deeb; border-radius: 17px;
+      box-shadow: 0 12px 32px #20355824, 0 2px 6px #2035580a;
+      pointer-events: auto; overflow: hidden; -webkit-font-smoothing: antialiased;
     }
+    .kf-pop-head, .kf-pop-head-left, .kf-row, .kf-gen-btn, .kf-strip, .kf-switch { display: flex; align-items: center; }
+    .kf-strip { gap: 6px; padding: 9px 10px 9px 12px; }
+    .kf-strip button, .kf-close {
+      border: none; background: transparent; cursor: pointer; font-size: 13px;
+      color: #243653; padding: 0; border-radius: 9px;
+    }
+    .kf-strip button:hover, .kf-close:hover { background: #edf2fa; }
+    .kf-popover button:focus-visible { outline: 2px solid #6c83ad; outline-offset: -2px; }
+    .kf-strip .kf-switch { flex: 1; min-width: 0; text-align: left; padding: 4px 8px 4px 2px; gap: 11px; }
+    .kf-switch > svg:first-child { width: 34px; height: 34px; flex: none; }
+    .kf-strip .kf-account { font-size: 14px; font-weight: 600; }
+    .kf-strip .kf-account small { margin-top: 2px; font-size: 11.5px; }
+    .kf-strip .kf-fill {
+      padding: 9px 15px; background: #3e5176; color: #fff; font-size: 12.5px; font-weight: 600;
+      max-width: 32%; overflow-wrap: anywhere;
+    }
+    .kf-strip .kf-fill:hover { background: #2a3b5b; }
+    .kf-strip .kf-close, .kf-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; color: #67748b; }
     .kf-pop-head {
-      background: linear-gradient(135deg, #3E5176, #324260);
-      color: #fff;
-      padding: 10px 14px;
-      display: flex; align-items: center; justify-content: space-between;
-      font-size: 12.5px; font-weight: 600;
+      flex: none; gap: 12px;
+      padding: 10px 10px 10px 15px; border-bottom: 1px solid #edf0f5;
+      font-size: 13px; font-weight: 650; color: #243653;
     }
-    .kf-pop-head-left { display: flex; align-items: center; gap: 8px; }
-    .kf-pop-domain { font-family: ui-monospace, monospace; font-size: 11px; color: #DBE1EC; }
-    .kf-pop-list { max-height: 240px; overflow-y: auto; padding: 6px; }
-    .kf-row {
-      width: 100%; border: none; background: transparent;
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 9px 10px; border-radius: 11px; cursor: pointer; text-align: left;
-      color: #222C3D;
+    .kf-pop-head-left { gap: 8px; }
+    .kf-pop-head-left svg { width: 20px; height: 20px; }
+    .kf-pop-domain { flex: 1; border-left: 1px solid #dce2ee; padding-left: 12px; font-size: 11.5px; font-weight: 450; color: #647189; overflow-wrap: anywhere; }
+    .kf-pop-list { max-height: 290px; overflow-y: auto; overscroll-behavior: contain; padding: 5px; }
+    .kf-row, .kf-gen-btn {
+      gap: 10px; width: 100%; background: transparent; border: none; color: inherit;
+      padding: 10px; border-radius: 10px; text-align: left; cursor: pointer;
     }
-    .kf-row:hover { background: #E9ECF1; }
-    .kf-row-title { font-size: 13.5px; font-weight: 650; }
-    .kf-row-sub { font-size: 12px; color: #5B5F5F; margin-top: 1px; word-break: break-all; }
-    .kf-pill {
-      font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
-      background: #D9E0EC; color: #3A4B6D; white-space: nowrap;
+    .kf-row:hover, .kf-gen-btn:hover, .kf-row:focus-visible, .kf-gen-btn:focus-visible {
+      background: #edf2fa; outline: none;
     }
-    .kf-pill.ok { background: #E0F5EF; color: #087567; }
-    .kf-empty { padding: 14px; font-size: 12.5px; color: #5B5F5F; line-height: 1.5; }
-    .kf-empty.danger { color: #C32B41; background: #FFEAED; }
-    .kf-pop-foot {
-      border-top: 1px solid #E1E3E7; padding: 8px 10px; background: #F4F5F8;
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    .kf-avatar {
+      width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center;
+      font-weight: 650; font-size: 13px; background: #e7edfa; color: #435f96;
     }
-    .kf-gen-btn {
-      width: 100%; border: none; border-radius: 10px; padding: 8px 10px;
-      background: #3E5176; color: #fff; font-size: 12.5px; font-weight: 600;
-      cursor: pointer;
+    .kf-avatar[data-tone="1"] { background: #f0eafa; color: #715591; }
+    .kf-avatar[data-tone="2"] { background: #e1f2ed; color: #2d7466; }
+    .kf-avatar[data-tone="3"] { background: #f8ede1; color: #956336; }
+    .kf-avatar[data-tone="4"] { background: #edeff5; color: #526383; }
+    .kf-account { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; line-height: 1.45; }
+    .kf-account small { display: block; color: #647189; font-size: 11px; font-weight: 450; }
+    .kf-tag { font-size: 10.5px; font-weight: 550; color: #647189; white-space: nowrap; }
+    .kf-tag.code { color: #14705f; background: #e5f5ef; border-radius: 6px; padding: 3px 6px; }
+    .kf-row-action { color: #4a6084; font-size: 11.5px; font-weight: 550; padding-left: 5px; }
+    .kf-row:hover .kf-row-action { color: #233959; }
+    @media (max-width: 390px) {
+      .kf-strip { gap: 3px; padding: 8px; }
+      .kf-strip .kf-fill { padding: 9px; }
+      .kf-row { gap: 6px; }
+      .kf-row-action { display: none; }
     }
-    .kf-gen-btn:hover { background: #324260; }
+    .kf-empty { padding: 14px; font-size: 12.5px; color: #586982; }
+    .kf-empty.danger { color: #b43a4e; background: #fdecef; }
+    .kf-pop-foot { flex: none; border-top: 1px solid #edf0f5; padding: 4px 5px; }
+    .kf-gen-btn { color: #3e5176; font-size: 12.5px; font-weight: 550; padding-left: 16px; gap: 17px; }
     .kf-save-banner {
       position: fixed; top: 18px; right: 18px; width: 348px;
       background: #FFFFFD; border: 1px solid #D9E0EC; border-radius: 18px;
@@ -231,7 +261,8 @@
   const badgeBtn = document.createElement('button');
   badgeBtn.className = 'kf-badge hidden';
   badgeBtn.type = 'button';
-  badgeBtn.title = '使用 Keyfold 自动填充或生成密码';
+  badgeBtn.title = 'Keyfold';
+  badgeBtn.setAttribute('aria-expanded', 'false');
   badgeBtn.innerHTML = KEYHOLE_SVG;
   shadow.appendChild(badgeBtn);
 
@@ -245,6 +276,7 @@
 
   const toastEl = document.createElement('div');
   toastEl.className = 'kf-toast hidden';
+  toastEl.setAttribute('role', 'status');
   shadow.appendChild(toastEl);
 
   function ensureHostMounted() {
@@ -264,6 +296,7 @@
 
   let activeInput = null;
   let popoverOpen = false;
+  let pickerRequest = 0;
 
   function positionBadgeForInput(input) {
     if (!input || !isVisibleInput(input)) {
@@ -272,6 +305,10 @@
     }
     ensureHostMounted();
     const rect = input.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth) {
+      badgeBtn.classList.add('hidden');
+      return;
+    }
     const top = Math.round(rect.top + (rect.height - 24) / 2);
     const left = Math.round(rect.right - 30);
     badgeBtn.style.top = `${Math.max(4, top)}px`;
@@ -280,127 +317,147 @@
   }
 
   function closePopover() {
+    pickerRequest++;
     popoverOpen = false;
+    badgeBtn.setAttribute('aria-expanded', 'false');
     popoverEl.classList.add('hidden');
+    popoverEl.replaceChildren();
   }
 
   function escHtml(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  async function fillIntoForm(targetInput, creds) {
-    const base = targetInput || document.querySelector('input[type="password"]');
-    if (!base) {
-      showToast('当前页面未检测到可填充的登录表单');
-      return;
-    }
-    const pwdInput = findPairedPasswordInput(base);
-    const userInput = findPairedUsernameInput(pwdInput || base);
-    if (userInput && creds.username) setInputValueSafely(userInput, creds.username);
-    if (pwdInput && creds.password) setInputValueSafely(pwdInput, creds.password);
-    else if (!pwdInput && userInput && creds.username) setInputValueSafely(userInput, creds.username);
-
-    if (creds.totpCode) {
-      try {
-        await navigator.clipboard.writeText(creds.totpCode);
-        showToast(`✓ 已填充 ${creds.title || ''} · 6 位验证码 ${creds.totpCode} 已复制`);
-        return;
-      } catch {}
-    }
-    showToast(`✓ 已安全填充 ${creds.title || creds.username}`);
+  function popupTarget() {
+    if (isOtpInput(activeInput) || isPasswordInput(activeInput) || isUsernameCandidate(activeInput)) return activeInput;
+    const fields = Array.from(document.querySelectorAll('input')).filter((input) => {
+      const rect = input.getBoundingClientRect();
+      return rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
+    });
+    return fields.find(isPasswordInput) || fields.find(isOtpInput) || fields.find(isUsernameCandidate);
   }
 
-  async function openPopoverForActiveInput() {
-    if (!activeInput) return;
+  function fillTargets(base) {
+    if (isOtpInput(base)) return { totpCode: base };
+    if (!isPasswordInput(base) && !isUsernameCandidate(base)) return {};
+    const codes = formInputs(base).filter(isOtpInput);
+    return {
+      username: findPairedUsernameInput(base),
+      password: findPairedPasswordInput(base),
+      totpCode: codes.length === 1 ? codes[0] : null
+    };
+  }
+
+  // Both the toolbar and inline picker use the same per-click request. Never
+  // retain a password or a code for the next step of a sign-in.
+  async function fillAccount(base, itemId) {
+    const targets = fillTargets(base);
+    const fields = Object.keys(targets).filter((key) => targets[key]);
+    if (!fields.length) return 'noFields';
+    const scope = getFormScope(base);
+    const resp = await sendBg({ type: 'CONTENT_REQUEST_FILL', itemId, fields, userGesture: true });
+    if (!resp.ok) throw new Error(resp.error);
+
+    const checks = { username: isUsernameCandidate, password: isPasswordInput, totpCode: isOtpInput };
+    let filled = false;
+    for (const key of fields) {
+      const input = targets[key];
+      const value = resp.data[key];
+      if (!value || !checks[key](input) || getFormScope(input) !== scope) continue;
+      setInputValueSafely(input, value);
+      filled = true;
+    }
+    if (targets.totpCode && !resp.data.totpCode && !filled) return 'noTotp';
+    return filled ? 'filled' : 'noFields';
+  }
+
+  const closeButton = `<button type="button" class="kf-close" aria-label="${escHtml(tr('app_close', '关闭'))}">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M6 18 18 6"/></svg>
+  </button>`;
+
+  async function openPopoverForActiveInput(compact = false) {
+    const input = activeInput;
+    if (!isVisibleInput(input)) return;
+    closePopover();
+    toastEl.classList.add('hidden');
+    const request = pickerRequest;
+    const otpOnly = isOtpInput(input);
+    const resp = await sendBg({ type: 'CONTENT_QUERY_DOMAIN' });
+    if (request !== pickerRequest || input !== activeInput || !isVisibleInput(input)) return;
+
+    const data = resp.data || {};
+    const accounts = (data.accounts || []).filter((account) => !otpOnly || account.hasTotp);
+    // A click in a field is enough to offer metadata. The user must still click
+    // the fill button or an account before any secret leaves the worker.
+    if (compact && !accounts.length) return;
     ensureHostMounted();
-    const rect = activeInput.getBoundingClientRect();
-    const popTop = Math.min(window.innerHeight - 280, rect.bottom + 6);
-    const popLeft = Math.min(window.innerWidth - 324, Math.max(8, rect.left));
-    popoverEl.style.top = `${Math.max(8, popTop)}px`;
-    popoverEl.style.left = `${popLeft}px`;
-    popoverEl.innerHTML = `<div class="kf-pop-head"><div class="kf-pop-head-left">${KEYHOLE_SVG}<span>Keyfold</span></div><span class="kf-pop-domain">校验源站中…</span></div><div class="kf-empty">正在通过加密通道校验当前精确域名…</div>`;
     popoverEl.classList.remove('hidden');
+    badgeBtn.setAttribute('aria-expanded', 'true');
     popoverOpen = true;
 
-    const resp = await sendBg({ type: 'CONTENT_QUERY_DOMAIN' });
-    if (!popoverOpen) return;
-
-    if (!resp.ok) {
-      popoverEl.innerHTML = `<div class="kf-pop-head"><div class="kf-pop-head-left">${KEYHOLE_SVG}<span>Keyfold</span></div></div><div class="kf-empty danger">连接保险库失败：${escHtml(resp.error)}</div>`;
+    const head = `<div class="kf-pop-head">
+      <div class="kf-pop-head-left">${KEYHOLE_SVG}Keyfold</div>
+      <span class="kf-pop-domain">${escHtml(data.domain || '')}</span>${closeButton}
+    </div>`;
+    if (!resp.ok || data.blocked || data.locked) {
+      const message = data.locked ? tr('chrome_content_lockedHint', 'Keyfold 已锁定') : data.message || resp.error;
+      popoverEl.innerHTML = `${head}<div class="kf-empty ${data.locked ? '' : 'danger'}">${escHtml(message)}</div>`;
       return;
     }
 
-    const data = resp.data;
-    if (data.blocked) {
-      popoverEl.innerHTML = `
-        <div class="kf-pop-head"><div class="kf-pop-head-left">${KEYHOLE_SVG}<span>安全拦截</span></div></div>
-        <div class="kf-empty danger">🛡️ ${escHtml(data.message || '当前站点不符合精确 HTTPS 匹配安全策略')}</div>
-      `;
+    const continuing = data.previousId && (otpOnly || !findPairedUsernameInput(input));
+    const suggested = continuing ? accounts.find((acc) => acc.id === data.previousId) : accounts[0];
+    const fillLabel = escHtml(otpOnly ? tr('autofill_fillOtp', '填充验证码') : tr('chrome_fillNow', '填写'));
+    if (compact) {
+      const name = escHtml(suggested ? suggested.username || suggested.title || data.domain : tr('chrome_chooseAccount', '选择账号'));
+      const count = tr('chrome_accountCount', '', { count: accounts.length });
+      popoverEl.innerHTML = `<div class="kf-strip">
+        <button type="button" class="kf-switch" aria-expanded="false">
+          ${KEYHOLE_SVG}
+          <span class="kf-account"><bdi>${name}</bdi>
+            <small>${escHtml(data.domain)}${accounts.length > 1 ? ' · ' + escHtml(count) : ''}</small>
+          </span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        ${suggested ? `<button type="button" class="kf-fill" data-item-id="${escHtml(suggested.id)}" aria-label="${fillLabel} · ${name}">${fillLabel}</button>` : ''}
+        ${closeButton}
+      </div>`;
       return;
     }
 
-    if (data.locked) {
-      popoverEl.innerHTML = `
-        <div class="kf-pop-head"><div class="kf-pop-head-left">${KEYHOLE_SVG}<span>${escHtml(tr('app_name', 'Keyfold'))}</span></div><span class="kf-pop-domain">${escHtml(data.domain)}</span></div>
-        <div class="kf-empty">🔒 ${escHtml(tr('chrome_content_lockedHint', 'Keyfold 已锁定 · 请点击浏览器工具栏图标解锁'))}</div>
-      `;
-      return;
-    }
-
-    const accounts = data.accounts || [];
-    const isSignup = isSignupOrChangePasswordForm(activeInput);
-
+    const canGenerate = !otpOnly && findPairedPasswordInput(input);
+    const showTitles = accounts.some((acc) => acc.title !== accounts[0].title);
     let listHtml = '';
     if (accounts.length > 0) {
-      listHtml = accounts
-        .map(
-          (acc) => `
-          <button class="kf-row" type="button" data-item-id="${escHtml(acc.id)}">
-            <div>
-              <div class="kf-row-title">${escHtml(acc.title || acc.domain)}</div>
-              <div class="kf-row-sub">${escHtml(acc.username)}</div>
-            </div>
-            <div style="display:flex;gap:4px;align-items:center">
-              ${acc.isDefault ? '<span class="kf-pill">默认</span>' : ''}
-              ${acc.hasTotp ? '<span class="kf-pill ok">TOTP</span>' : ''}
-            </div>
-          </button>`
-        )
-        .join('');
+      listHtml = accounts.map((acc) => {
+        const name = acc.username || acc.title || data.domain;
+        const letter = Array.from(name)[0].toUpperCase();
+        return `<button class="kf-row" type="button" data-item-id="${escHtml(acc.id)}">
+          <span aria-hidden="true" class="kf-avatar" data-tone="${letter.codePointAt(0) % 5}">${escHtml(letter)}</span>
+          <span class="kf-account">
+            <bdi>${escHtml(name)}</bdi>
+            ${showTitles && acc.title ? `<small>${escHtml(acc.title)}</small>` : ''}
+          </span>
+          ${acc.isDefault && accounts.length > 1 ? `<span class="kf-tag">${escHtml(tr('chrome_defaultAccount', '默认'))}</span>` : ''}
+          ${acc.hasTotp ? '<span class="kf-tag code">TOTP</span>' : ''}
+          <span class="kf-row-action">${escHtml(tr('chrome_fillNow', '填写'))}</span>
+        </button>`;
+      }).join('');
+    } else if (otpOnly && data.accounts?.length) {
+      listHtml = `<div class="kf-empty">${escHtml(tr('chrome_content_noTotp', '未设置动态验证码'))}</div>`;
     } else {
       listHtml = `<div class="kf-empty">${escHtml(tr('chrome_content_noAccounts', '当前站点暂无已保存登录账号'))} (<strong>${escHtml(data.domain)}</strong>)</div>`;
     }
 
-    popoverEl.innerHTML = `
-      <div class="kf-pop-head">
-        <div class="kf-pop-head-left">${KEYHOLE_SVG}<span>${escHtml(tr('chrome_content_autofillTitle', 'Keyfold · {domain}', { domain: data.domain }))}</span></div>
-        <span class="kf-pop-domain">${escHtml(data.domain)}</span>
-      </div>
+    popoverEl.innerHTML = `${head}
       <div class="kf-pop-list">${listHtml}</div>
-      <div class="kf-pop-foot">
-        <button class="kf-gen-btn" type="button" data-action="generate">⚡ ${escHtml(tr('gen_title', isSignup ? '生成高强度新密码并填入' : '使用 CSPRNG 生成强密码'))}</button>
-      </div>
+      ${canGenerate ? `<div class="kf-pop-foot">
+        <button class="kf-gen-btn" type="button" data-action="generate">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/></svg>
+          ${escHtml(tr('chrome_generatePassword', '生成强密码'))}
+        </button>
+      </div>` : ''}
     `;
-
-    popoverEl.querySelectorAll('.kf-row').forEach((btn) => {
-      btn.addEventListener('click', async (ev) => {
-        if (!ev.isTrusted) return; // Defeat synthetic JS click spoofing!
-        ev.preventDefault();
-        ev.stopPropagation();
-        const itemId = btn.getAttribute('data-item-id');
-        closePopover();
-        const fillResp = await sendBg({
-          type: 'CONTENT_REQUEST_FILL',
-          itemId,
-          userGesture: true
-        });
-        if (!fillResp.ok) {
-          showToast(`填充被安全策略拒绝：${fillResp.error}`);
-          return;
-        }
-        await fillIntoForm(activeInput, fillResp.data);
-      });
-    });
 
     const genBtn = popoverEl.querySelector('[data-action="generate"]');
     genBtn?.addEventListener('click', async (ev) => {
@@ -420,16 +477,38 @@
         return;
       }
       const pw = genResp.data.password;
-      const pwds = findAllPasswordInputs(activeInput);
+      const pwds = findAllPasswordInputs(input);
       pwds.forEach((p) => setInputValueSafely(p, pw));
       try {
         await navigator.clipboard.writeText(pw);
       } catch {}
       showToast('⚡ 已填入 22 位强密码并复制备用');
-      const userEl = findPairedUsernameInput(pwds[0] || activeInput);
+      const userEl = findPairedUsernameInput(pwds[0] || input);
       maybeOfferCapture(userEl?.value || '', pw);
     });
   }
+
+  popoverEl.addEventListener('click', async (event) => {
+    const button = event.target.closest('button');
+    if (!event.isTrusted || !button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (button.matches('.kf-close')) return closePopover();
+    if (button.matches('.kf-switch')) return openPopoverForActiveInput();
+    const input = activeInput;
+    if (!button.dataset.itemId || !isVisibleInput(input)) return;
+    closePopover();
+    try {
+      const result = await fillAccount(input, button.dataset.itemId);
+      showToast(tr(`chrome_content_${result}`, result));
+    } catch (error) {
+      showToast(`填充失败：${error.message}`);
+    }
+  });
+
+  document.addEventListener('click', (event) => {
+    if (event.isTrusted && event.target === activeInput) openPopoverForActiveInput(true);
+  }, true);
 
   badgeBtn.addEventListener('mousedown', (e) => {
     e.preventDefault();
@@ -439,18 +518,40 @@
     if (!e.isTrusted) return;
     e.preventDefault();
     e.stopPropagation();
-    if (popoverOpen) closePopover();
+    if (popoverOpen && !popoverEl.querySelector('.kf-strip')) closePopover();
     else openPopoverForActiveInput();
   });
+
+  document.addEventListener('keydown', (event) => {
+    if (!popoverOpen || !event.isTrusted || !['Escape', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    if (event.key !== 'Escape' && popoverEl.querySelector('.kf-strip')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') {
+      closePopover();
+      activeInput?.focus();
+      return;
+    }
+    const rows = Array.from(popoverEl.querySelectorAll('.kf-row'));
+    if (!rows.length) return;
+    const index = rows.indexOf(shadow.activeElement);
+    const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? rows.length - 1 : index - 1;
+    rows[(next + rows.length) % rows.length].focus();
+  }, true);
 
   // Track focus on login/signup inputs
   document.addEventListener(
     'focusin',
     (e) => {
       const target = e.target;
-      if (isPasswordInput(target) || isUsernameCandidate(target)) {
+      if (isPasswordInput(target) || isUsernameCandidate(target) || isOtpInput(target)) {
+        if (activeInput !== target) closePopover();
         activeInput = target;
         positionBadgeForInput(target);
+      } else if (target instanceof HTMLInputElement) {
+        activeInput = null;
+        closePopover();
+        badgeBtn.classList.add('hidden');
       }
     },
     true
@@ -459,7 +560,7 @@
   document.addEventListener(
     'mousedown',
     (e) => {
-      if (popoverOpen && e.target !== uiHost) {
+      if (e.target !== uiHost) {
         closePopover();
       }
     },
@@ -468,12 +569,11 @@
 
   window.addEventListener('scroll', () => {
     if (activeInput) positionBadgeForInput(activeInput);
-    if (popoverOpen) closePopover();
   }, { passive: true });
   window.addEventListener('resize', () => {
     if (activeInput) positionBadgeForInput(activeInput);
-    if (popoverOpen) closePopover();
   }, { passive: true });
+  window.addEventListener('pagehide', closePopover);
 
   // --- 1Password-style Smart Save / Update Password Capture ---
 
@@ -563,7 +663,7 @@
 
   function inspectAndCaptureFromScope(scopeEl) {
     const scope = scopeEl || document.body;
-    const pwds = Array.from(scope.querySelectorAll('input[type="password"]')).filter((el) => el.value && el.value.length > 0);
+    const pwds = Array.from(scope.querySelectorAll('input[type="password"]')).filter((el) => el.value && isPasswordInput(el));
     if (!pwds.length) return;
     const primaryPwd = pwds[0];
     const userEl = findPairedUsernameInput(primaryPwd);
@@ -581,7 +681,7 @@
   document.addEventListener(
     'keydown',
     (e) => {
-      if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'password') {
+      if (e.key === 'Enter' && isPasswordInput(e.target)) {
         inspectAndCaptureFromScope(getFormScope(e.target));
       }
     },
@@ -601,10 +701,21 @@
   );
 
   // Popup-triggered explicit fill
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg?.type === 'KEYFOLD_FILL_FROM_POPUP') {
-      fillIntoForm(activeInput, msg)
-        .then(() => sendResponse({ ok: true }))
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return false;
+    if (msg?.type === 'KEYFOLD_SITE_CONTEXT') {
+      const otpOnly = isOtpInput(popupTarget());
+      if (msg.verifySender) {
+        sendBg({ type: 'CONTENT_SITE' }).then((resp) => sendResponse({ site: resp.data, otpOnly }));
+        return true;
+      }
+      sendResponse({ otpOnly });
+      return false;
+    }
+    if (msg?.type === 'KEYFOLD_FILL_FROM_POPUP' && msg.origin === location.origin) {
+      closePopover();
+      fillAccount(popupTarget(), msg.itemId)
+        .then((result) => sendResponse({ ok: true, result }))
         .catch((err) => sendResponse({ ok: false, error: err?.message }));
       return true;
     }

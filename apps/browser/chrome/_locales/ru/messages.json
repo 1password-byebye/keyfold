@@ -251,32 +251,50 @@
   "autofill_unlockWithBiometry": {
     "message": "Разблокировать по Face ID / Touch ID"
   },
+  "chrome_accountCount": {
+    "message": "Аккаунты · {count}"
+  },
   "chrome_autoLock": {
     "message": "Автоблокировка"
   },
   "chrome_autoLockMin": {
     "message": "{count} мин"
   },
+  "chrome_blocked": {
+    "message": "Автозаполнение заблокировано"
+  },
   "chrome_channelChecking": {
     "message": "Проверка канала…"
   },
   "chrome_channelDesktop": {
-    "message": "🔗 Канал ПК · {device}"
+    "message": "Связь с ПК"
   },
   "chrome_channelLocal": {
-    "message": "🛡️ Локальный шифрованный режим"
+    "message": "В браузере"
   },
   "chrome_channelNative": {
-    "message": "🔐 Rust Native Host · KFNM1"
+    "message": "Хост подключён"
+  },
+  "chrome_chooseAccount": {
+    "message": "Выберите аккаунт"
   },
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
+  },
+  "chrome_content_filled": {
+    "message": "Данные для входа заполнены"
   },
   "chrome_content_lockedHint": {
     "message": "Keyfold заблокирован · Нажмите значок расширения для входа"
   },
   "chrome_content_noAccounts": {
     "message": "Нет сохранённых аккаунтов для этого сайта"
+  },
+  "chrome_content_noFields": {
+    "message": "Не найдены поля для входа"
+  },
+  "chrome_content_noTotp": {
+    "message": "Код аутентификатора не настроен"
   },
   "chrome_content_notNow": {
     "message": "Не сейчас"
@@ -296,20 +314,29 @@
   "chrome_copyTotp": {
     "message": "Копировать OTP"
   },
+  "chrome_defaultAccount": {
+    "message": "Основной"
+  },
   "chrome_fillNow": {
     "message": "Заполнить"
+  },
+  "chrome_generatePassword": {
+    "message": "Создать пароль"
   },
   "chrome_installTitle": {
     "message": "Установить локальный Rust Native Host"
   },
   "chrome_newForSite": {
-    "message": "+ Сохранить новый аккаунт для сайта"
+    "message": "Добавить аккаунт для сайта"
+  },
+  "chrome_noMatches": {
+    "message": "Нет подходящих аккаунтов"
   },
   "chrome_reconnectNative": {
-    "message": "Повторить рукопожатие Native Host"
+    "message": "Подключиться заново"
   },
   "chrome_securityTitle": {
-    "message": "Состояние сквозного шифрования"
+    "message": "Подключение и защита"
   },
   "chrome_sheetDetail": {
     "message": "Детали записи"
@@ -327,10 +354,16 @@
     "message": "Защита"
   },
   "chrome_tabSite": {
-    "message": "Этот сайт"
+    "message": "Сайт"
   },
   "chrome_tabVault": {
-    "message": "Все записи"
+    "message": "Хранилище"
+  },
+  "chrome_unavailable": {
+    "message": "Заполнение недоступно"
+  },
+  "chrome_unlockHint": {
+    "message": "Для доступа введите мастер-пароль"
   },
   "dev_apiKeyOptionalHint": {
     "message": "напр. AKIA... (можно пустым для токена)"
@@ -439,6 +472,87 @@
   },
   "ext_shortName": {
     "message": "Keyfold"
+  },
+  "extension_choose": {
+    "message": "Выберите браузер"
+  },
+  "extension_copyPage": {
+    "message": "Скопировать адрес"
+  },
+  "extension_copyPath": {
+    "message": "Скопировать путь"
+  },
+  "extension_customId": {
+    "message": "Только для особых сборок. Регистрация заменит доверенный ID расширения во всех поддерживаемых браузерах."
+  },
+  "extension_detected": {
+    "message": "Браузер обнаружен"
+  },
+  "extension_developer": {
+    "message": "Включите режим разработчика на странице расширений."
+  },
+  "extension_drag": {
+    "message": "Перетащите выделенную папку Keyfold на эту страницу и подтвердите установку, если потребуется."
+  },
+  "extension_fallback": {
+    "message": "Не удаётся перетащить папку? Нажмите «Загрузить распакованное расширение» и вставьте этот путь."
+  },
+  "extension_fallbackMac": {
+    "message": "Не удаётся перетащить папку? Нажмите «Загрузить распакованное расширение», нажмите ⌘⇧G в окне выбора файла и вставьте путь."
+  },
+  "extension_invalidStore": {
+    "message": "Неверный ID в магазине. Обновите Keyfold."
+  },
+  "extension_localGuide": {
+    "message": "Откроется локальная инструкция в браузере, а в файловом менеджере будет выделена папка расширения."
+  },
+  "extension_locked": {
+    "message": "Сначала разблокируйте Keyfold."
+  },
+  "extension_macLocal": {
+    "message": "По умолчанию расширение использует отдельное хранилище браузера. Для заполнения паролей из хранилища Mac выберите Safari."
+  },
+  "extension_macSystem": {
+    "message": "Для доступа к паролям Mac в Safari включите системное автозаполнение и выберите Keyfold. Отдельное расширение не требуется."
+  },
+  "extension_missingBundle": {
+    "message": "Расширение не найдено. Переустановите полную версию Keyfold."
+  },
+  "extension_missingHost": {
+    "message": "Нет модуля подключения. Распакуйте весь пакет Windows в одну папку и снова откройте Keyfold."
+  },
+  "extension_newTab": {
+    "message": "Скопируйте адрес ниже. Откройте новую вкладку с помощью {mod}+T, затем нажмите {mod}+V и Enter."
+  },
+  "extension_notDetected": {
+    "message": "Браузер не обнаружен"
+  },
+  "extension_openManually": {
+    "message": "Если страница не открылась, вставьте этот адрес в адресную строку {browser}."
+  },
+  "extension_openStore": {
+    "message": "Перейти в магазин"
+  },
+  "extension_prepare": {
+    "message": "Начать установку"
+  },
+  "extension_prepared": {
+    "message": "Подключение для {browser} настроено."
+  },
+  "extension_preparing": {
+    "message": "Подготовка…"
+  },
+  "extension_registerFailed": {
+    "message": "Не удалось настроить подключение браузера. Проверьте права на запись."
+  },
+  "extension_reopen": {
+    "message": "Открыть инструкцию"
+  },
+  "extension_steps": {
+    "message": "Порядок установки"
+  },
+  "extension_storeGuide": {
+    "message": "Откроется страница Keyfold в магазине. Нажмите «Добавить» и подтвердите разрешения в браузере."
   },
   "field_addField": {
     "message": "+ Добавить поле"
@@ -1113,34 +1227,34 @@
     "message": "Не зарегистрировано"
   },
   "win_chromePipeConnected": {
-    "message": "✓ Активных зашифрованных сессий: {count} · SAS {sas}"
+    "message": "Подключений: {count} · Код {sas}"
   },
   "win_chromePipeLive": {
     "message": "Состояние канала"
   },
   "win_chromePipeWaiting": {
-    "message": "Ожидание подключения расширения Chrome через Native Host…"
+    "message": "Ожидание подключения. После установки нажмите значок Keyfold на панели браузера."
   },
   "win_chromeRegBtn": {
-    "message": "Зарегистрировать"
+    "message": "Для всех браузеров"
   },
   "win_chromeRegTitle": {
-    "message": "Регистрация в реестре Windows (HKCU) и Manifest в один клик"
+    "message": "Дополнительно · Ручная настройка подключения"
   },
   "win_chromeShareSub": {
-    "message": "Разблокируйте один раз в настольном приложении для автозаполнения в Chrome/Edge; блокировка приложения мгновенно блокирует браузер."
+    "message": "Расширения могут использовать пароли из открытого хранилища. При блокировке Keyfold подключённые расширения также блокируются."
   },
   "win_chromeShareTitle": {
-    "message": "Делиться разблокированной сессией с расширением Chrome"
+    "message": "Общий доступ к разблокированному хранилищу"
   },
   "win_chromeSub": {
-    "message": "Работает через изолированный Native Messaging stdio + именованный канал Windows KFNM1 (ECDH P-256 + HKDF-SHA-256 + AES-256-GCM) без открытия TCP-портов localhost."
+    "message": "Сохраняйте и подставляйте данные для входа на сайтах. Keyfold настроит подключение выбранного браузера к приложению."
   },
   "win_chromeTitle": {
-    "message": "Шифрованный мост Windows Chrome / Edge"
+    "message": "Установить расширение"
   },
   "win_chromeUnregBtn": {
-    "message": "Удалить регистрацию"
+    "message": "Удалить все регистрации"
   },
   "win_currentSession": {
     "message": "Текущая сессия"
@@ -1152,7 +1266,7 @@
     "message": "Выберите запись для просмотра"
   },
   "win_navChromeBridge": {
-    "message": "Шифрованный мост Chrome"
+    "message": "Расширения браузера"
   },
   "win_navConflicts": {
     "message": "Слияние конфликтов"

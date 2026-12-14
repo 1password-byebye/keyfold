@@ -251,32 +251,50 @@
   "autofill_unlockWithBiometry": {
     "message": "Face ID / Touch ID で解除"
   },
+  "chrome_accountCount": {
+    "message": "{count} 件"
+  },
   "chrome_autoLock": {
     "message": "アイドル自動ロック"
   },
   "chrome_autoLockMin": {
     "message": "{count} 分"
   },
+  "chrome_blocked": {
+    "message": "自動入力をブロックしました"
+  },
   "chrome_channelChecking": {
     "message": "安全チャネルを確認中…"
   },
   "chrome_channelDesktop": {
-    "message": "🔗 デスクトップパイプ · {device}"
+    "message": "PC に接続済み"
   },
   "chrome_channelLocal": {
-    "message": "🛡️ ブラウザローカルゼロ平文モード"
+    "message": "ブラウザ保管庫"
   },
   "chrome_channelNative": {
-    "message": "🔐 Rust Native Host · KFNM1"
+    "message": "ホスト接続済み"
+  },
+  "chrome_chooseAccount": {
+    "message": "アカウントを選択"
   },
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
+  },
+  "chrome_content_filled": {
+    "message": "ログイン情報を入力しました"
   },
   "chrome_content_lockedHint": {
     "message": "Keyfold はロック中です · ツールバーアイコンから解除してください"
   },
   "chrome_content_noAccounts": {
     "message": "このサイトに保存済みのログインはありません"
+  },
+  "chrome_content_noFields": {
+    "message": "入力できるログイン欄が見つかりません"
+  },
+  "chrome_content_noTotp": {
+    "message": "認証コードが設定されていません"
   },
   "chrome_content_notNow": {
     "message": "今はしない"
@@ -296,20 +314,29 @@
   "chrome_copyTotp": {
     "message": "OTPコピー"
   },
+  "chrome_defaultAccount": {
+    "message": "既定"
+  },
   "chrome_fillNow": {
-    "message": "自動入力"
+    "message": "入力"
+  },
+  "chrome_generatePassword": {
+    "message": "パスワードを生成"
   },
   "chrome_installTitle": {
     "message": "ローカル Rust Native Host を導入（デスクトップ共有）"
   },
   "chrome_newForSite": {
-    "message": "+ このサイトに新規アカウントを保存"
+    "message": "このサイトにアカウントを追加"
+  },
+  "chrome_noMatches": {
+    "message": "一致するアカウントはありません"
   },
   "chrome_reconnectNative": {
-    "message": "Native Host に再ハンドシェイク"
+    "message": "再接続"
   },
   "chrome_securityTitle": {
-    "message": "エンドツーエンド通信セキュリティ状態"
+    "message": "接続とセキュリティ"
   },
   "chrome_sheetDetail": {
     "message": "項目詳細"
@@ -321,16 +348,22 @@
     "message": "新規項目"
   },
   "chrome_tabGen": {
-    "message": "生成"
+    "message": "パスワード生成"
   },
   "chrome_tabSecurity": {
     "message": "セキュリティ"
   },
   "chrome_tabSite": {
-    "message": "現在のサイト"
+    "message": "このサイト"
   },
   "chrome_tabVault": {
-    "message": "すべて"
+    "message": "保管庫"
+  },
+  "chrome_unavailable": {
+    "message": "このページでは入力できません"
+  },
+  "chrome_unlockHint": {
+    "message": "マスターパスワードを入力してアカウントにアクセス"
   },
   "dev_apiKeyOptionalHint": {
     "message": "例：AKIA...（単一トークンは空欄可）"
@@ -439,6 +472,87 @@
   },
   "ext_shortName": {
     "message": "Keyfold"
+  },
+  "extension_choose": {
+    "message": "ブラウザを選択"
+  },
+  "extension_copyPage": {
+    "message": "ページのアドレスをコピー"
+  },
+  "extension_copyPath": {
+    "message": "フォルダのパスをコピー"
+  },
+  "extension_customId": {
+    "message": "カスタム版専用です。登録すると、すべての対応ブラウザで信頼する拡張機能 ID が置き換わります。"
+  },
+  "extension_detected": {
+    "message": "ブラウザを検出しました"
+  },
+  "extension_developer": {
+    "message": "拡張機能ページで「デベロッパー モード」を有効にします。"
+  },
+  "extension_drag": {
+    "message": "選択された Keyfold フォルダをそのページにドラッグし、案内に従って確認します。"
+  },
+  "extension_fallback": {
+    "message": "ドラッグできない場合は「パッケージ化されていない拡張機能を読み込む」を選び、以下のパスを貼り付けます。"
+  },
+  "extension_fallbackMac": {
+    "message": "ドラッグできない場合は「パッケージ化されていない拡張機能を読み込む」を選び、ファイル選択画面で ⌘⇧G を押してパスを貼り付けます。"
+  },
+  "extension_invalidStore": {
+    "message": "ストア ID が無効です。Keyfold を更新してください。"
+  },
+  "extension_localGuide": {
+    "message": "開始するとブラウザでローカルの手順が開き、ファイルマネージャで拡張機能のフォルダが選択されます。"
+  },
+  "extension_locked": {
+    "message": "先に Keyfold をロック解除してください。"
+  },
+  "extension_macLocal": {
+    "message": "この拡張機能は通常、ブラウザ専用の保管庫を使います。Mac の保管庫から入力するには Safari を選択してください。"
+  },
+  "extension_macSystem": {
+    "message": "Safari ではシステムの自動入力を有効にし、Keyfold を選ぶだけで Mac の保管庫を使用できます。追加の拡張機能は不要です。"
+  },
+  "extension_missingBundle": {
+    "message": "同梱の拡張機能が見つかりません。Keyfold を再インストールしてください。"
+  },
+  "extension_missingHost": {
+    "message": "接続用コンポーネントが見つかりません。Windows 版の全ファイルを同じフォルダに展開し、Keyfold を再起動してください。"
+  },
+  "extension_newTab": {
+    "message": "次のアドレスをコピーします。{mod}+T で新しいタブを開き、{mod}+V で貼り付けて Enter キーを押します。"
+  },
+  "extension_notDetected": {
+    "message": "ブラウザが見つかりません"
+  },
+  "extension_openManually": {
+    "message": "ページが開かない場合は以下のアドレスを {browser} のアドレスバーに貼り付けてください。"
+  },
+  "extension_openStore": {
+    "message": "ストアからインストール"
+  },
+  "extension_prepare": {
+    "message": "インストールを開始"
+  },
+  "extension_prepared": {
+    "message": "{browser} のデスクトップ接続を設定しました。"
+  },
+  "extension_preparing": {
+    "message": "準備中…"
+  },
+  "extension_registerFailed": {
+    "message": "ブラウザ接続を設定できませんでした。書き込み権限を確認してください。"
+  },
+  "extension_reopen": {
+    "message": "ガイドを再表示"
+  },
+  "extension_steps": {
+    "message": "インストール手順"
+  },
+  "extension_storeGuide": {
+    "message": "Keyfold の公式ストアページが開きます。ブラウザで「追加」を選び、権限を確認してください。"
   },
   "field_addField": {
     "message": "+ フィールド追加"
@@ -1113,34 +1227,34 @@
     "message": "未登録"
   },
   "win_chromePipeConnected": {
-    "message": "✓ {count} 件の暗号ブリッジ接続中 · SAS {sas}"
+    "message": "接続中のセッション {count} 件 · 確認コード {sas}"
   },
   "win_chromePipeLive": {
     "message": "パイプ接続状態"
   },
   "win_chromePipeWaiting": {
-    "message": "Native Host 経由の Chrome 拡張接続を待機中…"
+    "message": "未接続です。インストール後、ブラウザのツールバーで Keyfold をクリックしてください。"
   },
   "win_chromeRegBtn": {
-    "message": "今すぐ登録"
+    "message": "全ブラウザに登録"
   },
   "win_chromeRegTitle": {
-    "message": "Windows レジストリ（HKCU）＆ Native Messaging Manifest ワンクリック登録"
+    "message": "詳細設定 · デスクトップに手動接続"
   },
   "win_chromeShareSub": {
-    "message": "有効にすると Windows デスクトップで1回解除するだけで Chrome/Edge で即座自動入力可能。デスクトップをロックすると即座にブラウザもロックされます。"
+    "message": "デスクトップで解除したパスワードを使用できます。Keyfold をロックすると、接続中の拡張機能もロックされます。"
   },
   "win_chromeShareTitle": {
-    "message": "Chrome 拡張機能とデスクトップのロック解除状態を共有"
+    "message": "拡張機能とロック解除状態を共有"
   },
   "win_chromeSub": {
-    "message": "OS 分離 Native Messaging stdio + Windows 名前付きパイプ KFNM1（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM）で通信し、localhost ポートを一切開きません。"
+    "message": "ウェブサイトでログイン情報を保存・入力できます。選択したブラウザとデスクトップの接続は Keyfold が設定します。"
   },
   "win_chromeTitle": {
-    "message": "Windows Chrome / Edge 暗号化ブリッジ"
+    "message": "ブラウザ拡張機能をインストール"
   },
   "win_chromeUnregBtn": {
-    "message": "登録解除"
+    "message": "すべての登録を解除"
   },
   "win_currentSession": {
     "message": "現在のセッション"
@@ -1152,7 +1266,7 @@
     "message": "項目を選択して詳細を表示"
   },
   "win_navChromeBridge": {
-    "message": "Chrome 暗号ブリッジ"
+    "message": "ブラウザ拡張機能"
   },
   "win_navConflicts": {
     "message": "競合マージ作業台"

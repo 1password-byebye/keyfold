@@ -440,3 +440,22 @@ html, body {
   width: 20px; height: 20px; border-radius: 999px; background: #fff; transition: 0.15s;
 }
 .toggle-btn.on::after { left: 25px; }
+
+/* Browser extension setup */
+button.tb-pill { border: 1px solid var(--line); cursor: pointer; }
+button.tb-pill:hover { border-color: var(--brand); }
+[data-browser] { padding: 13px 14px; }
+[data-browser] .plat-sub { display: block; margin-top: 4px; }
+.extension-panel { line-height: 1.55; }
+.extension-panel strong { font-size: 15px; }
+.extension-panel p { font-size: 13px; margin: 6px 0 12px; color: var(--sub); }
+.extension-panel ol { padding-inline-start: 21px; margin-bottom: 0; }
+.extension-panel li + li { margin-top: 6px; }
+.extension-panel button:disabled { opacity: .65; cursor: progress; }
+.extension-panel .toggle-btn { flex: none; }
+.extension-panel .row-between, .extension-panel .row-gap { flex-wrap: wrap; margin-top: 10px; }
+.extension-panel .row-between:first-child { margin-top: 0; }
+.extension-panel code { overflow-wrap: anywhere; font-size: 12px; }
+.extension-panel summary { cursor: pointer; font-weight: 600; color: var(--brand); }
+.extension-fallback { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 8px; font-size: 13px; }
+.extension-fallback details { margin-top: 10px; }

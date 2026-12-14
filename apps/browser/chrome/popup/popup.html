@@ -9,27 +9,34 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <img src="../icons/icon32.png" alt="Keyfold" class="brand-icon" />
+      <img src="../icons/icon128.png" alt="" class="brand-icon" />
       <div>
         <div class="brand-title">Keyfold</div>
         <div id="channelPill" class="channel-pill" data-i18n="chrome.channelChecking">检测安全通道…</div>
       </div>
     </div>
     <div class="top-actions">
-      <select id="topLangSelect" class="kf-lang-select" aria-label="Language" style="font-size:11px;padding:3px 4px;border-radius:8px;border:1px solid rgba(62,81,118,.22);background:#fff;color:#1e2638;max-width:84px"></select>
-      <button id="btnAddTop" class="icon-btn hidden" title="Add">+</button>
-      <button id="btnLockTop" class="icon-btn hidden" title="Lock">🔒</button>
+      <label class="icon-btn language">
+        <svg viewBox="0 0 24 24"><path d="M3 5h12M9 2v3M12 5c-1 6-4 9-9 12M5 9c1 2 3 4 6 6m2 6 4-11 4 11m-7-3h6"/></svg>
+        <select id="topLangSelect" class="kf-lang-select" aria-label="Language"></select>
+      </label>
+      <button id="btnAddTop" class="icon-btn hidden" title="Add">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+      </button>
+      <button id="btnLockTop" class="icon-btn hidden" title="Lock">
+        <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+      </button>
     </div>
   </header>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" role="status" class="toast hidden"></div>
 
   <!-- Locked / Create Identity View -->
   <main id="lockedView" class="view hidden">
     <div class="hero">
       <img src="../icons/icon128.png" alt="Keyfold" class="hero-icon" />
       <h1 id="lockedTitle" data-i18n="auth.unlockTitle">解锁 Keyfold</h1>
-      <p id="lockedSub" data-i18n="auth.unlockSubtitle">输入主密码以离线解包根密钥</p>
+      <p id="lockedSub" data-i18n="chrome.unlockHint">输入主密码，访问已保存的账号</p>
     </div>
 
     <!-- Existing Identity Unlock Form -->
@@ -70,9 +77,13 @@
   <main id="unlockedView" class="view hidden">
     <!-- Tab 1: Current Site -->
     <section id="tabSite" class="tab-panel">
-      <div id="siteStatusCard" class="callout"></div>
-      <div id="siteAccountsList" class="list-stack"></div>
-      <button id="btnNewForSite" class="btn secondary hidden" style="margin-top:10px" data-i18n="chrome.newForSite">+ 为当前站点保存新账号</button>
+      <div id="siteStatusCard"></div>
+      <input id="siteSearch" type="search" class="input hidden" data-i18n-placeholder="app.search" autocomplete="off" />
+      <div id="siteAccountsList"></div>
+      <button id="btnNewForSite" class="btn link hidden">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+        <span data-i18n="chrome.newForSite">添加站点账号</span>
+      </button>
     </section>
 
     <!-- Tab 2: All Vault Items -->
@@ -126,7 +137,7 @@
           <button id="btnReconnectNative" class="btn secondary" data-i18n="chrome.reconnectNative">重新握手 Native Host</button>
         </div>
       </div>
-      <div class="card">
+      <div id="installHostCard" class="card">
         <div class="card-title" data-i18n="chrome.installTitle">安装本地 Rust Native Host（共享桌面库）</div>
         <div id="installCmdBox" class="code-box" style="margin-top:8px"></div>
         <button id="btnCopyInstallCmd" class="btn secondary" style="margin-top:8px" data-i18n="chrome.copyInstallCmd">复制安装命令</button>
@@ -148,9 +159,9 @@
     <!-- Detail / Editor Overlay -->
     <section id="editorSheet" class="sheet hidden">
       <div class="sheet-head">
-        <button id="btnCloseSheet" class="btn link" style="width:auto">‹ 返回</button>
+        <button id="btnCloseSheet" class="btn link" style="width:auto">‹ <span data-i18n="app.back">返回</span></button>
         <strong id="sheetTitle">账号详情</strong>
-        <button id="btnEditMode" class="btn link hidden" style="width:auto">编辑</button>
+        <button id="btnEditMode" class="btn link hidden" style="width:auto" data-i18n="app.edit">编辑</button>
       </div>
       <div id="detailContent" class="hidden"></div>
       <div id="editorForm" class="hidden">
@@ -217,10 +228,22 @@
   </main>
 
   <nav id="bottomNav" class="bottom-nav hidden">
-    <button class="nav-btn active" data-tab="Site" data-i18n="chrome.tabSite">当前站点</button>
-    <button class="nav-btn" data-tab="Vault" data-i18n="chrome.tabVault">全部凭据</button>
-    <button class="nav-btn" data-tab="Gen" data-i18n="chrome.tabGen">密码生成</button>
-    <button class="nav-btn" data-tab="Security" data-i18n="chrome.tabSecurity">安全桥接</button>
+    <button class="nav-btn active" data-tab="Site" aria-current="page">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+      <span data-i18n="chrome.tabSite">当前站点</span>
+    </button>
+    <button class="nav-btn" data-tab="Vault">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="12" cy="12" r="4"/><path d="M12 8v-2m4 6h2m-6 4v2m-4-6H6"/></svg>
+      <span data-i18n="chrome.tabVault">保险库</span>
+    </button>
+    <button class="nav-btn" data-tab="Gen">
+      <svg viewBox="0 0 24 24"><path d="M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/></svg>
+      <span data-i18n="chrome.tabGen">生成密码</span>
+    </button>
+    <button class="nav-btn" data-tab="Security">
+      <svg viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 6-8 11-8-5-8-11V5zM9 12l2 2 4-4"/></svg>
+      <span data-i18n="chrome.tabSecurity">安全</span>
+    </button>
   </nav>
 
   <script type="module" src="popup.js"></script>

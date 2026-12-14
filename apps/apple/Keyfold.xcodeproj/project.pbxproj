@@ -299,6 +299,7 @@
 				D10F122CEE4958DEB1241750 /* Resources */,
 				6A4882CBD6616B1DD6E99200 /* Frameworks */,
 				C6F66CD569FA5B893C903E4B /* Embed Foundation Extensions */,
+				B6F672AC23B5C69CEA852E5A /* Bundle Keyfold browser extension */,
 			);
 			buildRules = (
 			);
@@ -473,6 +474,32 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		B6F672AC23B5C69CEA852E5A /* Bundle Keyfold browser extension */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../browser/chrome",
+				"$(SRCROOT)/../browser/distribution.json",
+				"$(SRCROOT)/../browser/setup",
+			);
+			name = "Bundle Keyfold browser extension";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Browser",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\ndest=\"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$dest/Keyfold\"\ncp \"$SCRIPT_INPUT_FILE_1\" \"$dest/distribution.json\"\n/usr/bin/rsync -a --delete --exclude='.*' \"$SCRIPT_INPUT_FILE_2/\" \"$dest/setup/\"\ncd \"$SCRIPT_INPUT_FILE_0\"\n/usr/bin/rsync -a --delete --exclude='.*' manifest.json icons _locales popup src \"$dest/Keyfold/\"\nkey=$(/usr/bin/plutil -extract unpackedKey raw -o - \"$SCRIPT_INPUT_FILE_1\")\n/usr/bin/plutil -insert key -string \"$key\" \"$dest/Keyfold/manifest.json\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		0FED84A04F2B290BD818DC60 /* Sources */ = {

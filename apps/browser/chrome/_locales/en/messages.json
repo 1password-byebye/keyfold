@@ -251,32 +251,50 @@
   "autofill_unlockWithBiometry": {
     "message": "Unlock with Face ID / Touch ID"
   },
+  "chrome_accountCount": {
+    "message": "Accounts · {count}"
+  },
   "chrome_autoLock": {
     "message": "Idle Auto-Lock"
   },
   "chrome_autoLockMin": {
     "message": "{count} min"
   },
+  "chrome_blocked": {
+    "message": "Autofill blocked"
+  },
   "chrome_channelChecking": {
     "message": "Checking secure tunnel…"
   },
   "chrome_channelDesktop": {
-    "message": "🔗 Desktop Pipe · {device}"
+    "message": "Desktop connected"
   },
   "chrome_channelLocal": {
-    "message": "🛡️ Local Zero-Plaintext Mode"
+    "message": "Browser vault"
   },
   "chrome_channelNative": {
-    "message": "🔐 Rust Native Host · KFNM1"
+    "message": "Host connected"
+  },
+  "chrome_chooseAccount": {
+    "message": "Choose account"
   },
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
+  },
+  "chrome_content_filled": {
+    "message": "Sign-in details filled"
   },
   "chrome_content_lockedHint": {
     "message": "Keyfold is locked · Click the toolbar icon to unlock"
   },
   "chrome_content_noAccounts": {
     "message": "No saved login accounts for this site"
+  },
+  "chrome_content_noFields": {
+    "message": "No sign-in fields found"
+  },
+  "chrome_content_noTotp": {
+    "message": "No authenticator code configured"
   },
   "chrome_content_notNow": {
     "message": "Not Now"
@@ -296,20 +314,29 @@
   "chrome_copyTotp": {
     "message": "Copy OTP"
   },
+  "chrome_defaultAccount": {
+    "message": "Default"
+  },
   "chrome_fillNow": {
-    "message": "Autofill"
+    "message": "Fill"
+  },
+  "chrome_generatePassword": {
+    "message": "Generate password"
   },
   "chrome_installTitle": {
     "message": "Install Local Rust Native Host (Shared Desktop Vault)"
   },
   "chrome_newForSite": {
-    "message": "+ Save New Account for This Site"
+    "message": "Add account for this site"
+  },
+  "chrome_noMatches": {
+    "message": "No matching accounts"
   },
   "chrome_reconnectNative": {
-    "message": "Re-Handshake Native Host"
+    "message": "Reconnect"
   },
   "chrome_securityTitle": {
-    "message": "End-to-End Transport Security"
+    "message": "Connection & security"
   },
   "chrome_sheetDetail": {
     "message": "Item Details"
@@ -327,10 +354,16 @@
     "message": "Security"
   },
   "chrome_tabSite": {
-    "message": "Current Site"
+    "message": "This site"
   },
   "chrome_tabVault": {
-    "message": "All Items"
+    "message": "Vault"
+  },
+  "chrome_unavailable": {
+    "message": "Cannot fill this page"
+  },
+  "chrome_unlockHint": {
+    "message": "Enter your master password to access saved accounts"
   },
   "dev_apiKeyOptionalHint": {
     "message": "e.g. AKIA... (optional for single API token)"
@@ -439,6 +472,87 @@
   },
   "ext_shortName": {
     "message": "Keyfold"
+  },
+  "extension_choose": {
+    "message": "Choose a browser"
+  },
+  "extension_copyPage": {
+    "message": "Copy page address"
+  },
+  "extension_copyPath": {
+    "message": "Copy folder path"
+  },
+  "extension_customId": {
+    "message": "Custom builds only. Registration replaces the trusted extension ID in all supported browsers."
+  },
+  "extension_detected": {
+    "message": "Browser detected"
+  },
+  "extension_developer": {
+    "message": "Turn on Developer mode on the extensions page."
+  },
+  "extension_drag": {
+    "message": "Drag the selected Keyfold folder onto that page and confirm any prompts."
+  },
+  "extension_fallback": {
+    "message": "Can’t drag the folder? Choose Load unpacked and paste this path."
+  },
+  "extension_fallbackMac": {
+    "message": "Can’t drag the folder? Choose Load unpacked, press ⌘⇧G in the file picker, then paste this path."
+  },
+  "extension_invalidStore": {
+    "message": "Invalid store ID. Please update Keyfold."
+  },
+  "extension_localGuide": {
+    "message": "Setup opens a local guide in your browser and selects the bundled extension folder in your file manager."
+  },
+  "extension_locked": {
+    "message": "Unlock Keyfold first."
+  },
+  "extension_macLocal": {
+    "message": "This extension uses a separate browser vault by default. Choose Safari to fill passwords from your Mac vault."
+  },
+  "extension_macSystem": {
+    "message": "Use your Mac vault in Safari. Enable system AutoFill and select Keyfold. No separate extension is required."
+  },
+  "extension_missingBundle": {
+    "message": "Bundled extension not found. Reinstall the full Keyfold app."
+  },
+  "extension_missingHost": {
+    "message": "Desktop connector missing. Extract the entire Windows package into one folder and reopen Keyfold."
+  },
+  "extension_newTab": {
+    "message": "Copy the address below. Press {mod}+T to open a new tab, then {mod}+V and Enter."
+  },
+  "extension_notDetected": {
+    "message": "Browser not detected"
+  },
+  "extension_openManually": {
+    "message": "If the page did not open, paste this address into the {browser} address bar."
+  },
+  "extension_openStore": {
+    "message": "Install from store"
+  },
+  "extension_prepare": {
+    "message": "Start setup"
+  },
+  "extension_prepared": {
+    "message": "Desktop connection configured for {browser}."
+  },
+  "extension_preparing": {
+    "message": "Preparing…"
+  },
+  "extension_registerFailed": {
+    "message": "Could not set up the browser connection. Check your account’s write permissions."
+  },
+  "extension_reopen": {
+    "message": "Reopen guide"
+  },
+  "extension_steps": {
+    "message": "Installation steps"
+  },
+  "extension_storeGuide": {
+    "message": "Keyfold opens its official store listing. Select Add and confirm the permissions in your browser."
   },
   "field_addField": {
     "message": "+ Add Field"
@@ -1113,34 +1227,34 @@
     "message": "Not Registered"
   },
   "win_chromePipeConnected": {
-    "message": "✓ {count} encrypted bridge session(s) active · SAS {sas}"
+    "message": "Connected sessions: {count} · Code {sas}"
   },
   "win_chromePipeLive": {
     "message": "Live Pipe Status"
   },
   "win_chromePipeWaiting": {
-    "message": "Waiting for Chrome Extension via Native Host…"
+    "message": "Waiting for a connection. After installation, click Keyfold in the browser toolbar."
   },
   "win_chromeRegBtn": {
-    "message": "Register Now"
+    "message": "Register for all browsers"
   },
   "win_chromeRegTitle": {
-    "message": "One-Click Windows Registry (HKCU) & Native Messaging Manifest Registration"
+    "message": "Advanced · Manual desktop connection"
   },
   "win_chromeShareSub": {
-    "message": "Unlock once in Windows Desktop to autofill immediately in Chrome/Edge; locking Desktop locks the browser immediately."
+    "message": "Use passwords unlocked on the desktop. Locking Keyfold also locks connected extensions."
   },
   "win_chromeShareTitle": {
-    "message": "Share Desktop Unlocked Session with Chrome Extension"
+    "message": "Share unlock status with the extension"
   },
   "win_chromeSub": {
-    "message": "Communicates over OS-isolated Native Messaging stdio + Windows Named Pipe KFNM1 (ECDH P-256 + HKDF-SHA-256 + AES-256-GCM) with zero localhost TCP ports exposed."
+    "message": "Save and fill logins on websites. Keyfold sets up the desktop connection for the selected browser."
   },
   "win_chromeTitle": {
-    "message": "Windows Chrome / Edge Encrypted Bridge"
+    "message": "Install browser extension"
   },
   "win_chromeUnregBtn": {
-    "message": "Unregister"
+    "message": "Remove all registrations"
   },
   "win_currentSession": {
     "message": "Current Session"
@@ -1152,7 +1266,7 @@
     "message": "Select an item to view details"
   },
   "win_navChromeBridge": {
-    "message": "Chrome Encrypted Bridge"
+    "message": "Browser extensions"
   },
   "win_navConflicts": {
     "message": "Conflict Merge Workbench"

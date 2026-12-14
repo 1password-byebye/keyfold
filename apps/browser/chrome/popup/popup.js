@@ -174,12 +174,18 @@ function render() {
   const isDesktopBridge = Boolean(appState.desktopBridge);
   const isWindows = /Windows/i.test(navigator.userAgent || '');
 
-  $('channelPill').textContent = isNative
-    ? (isDesktopBridge
-        ? `${t('chrome.channelDesktop', { device: appState.desktopDeviceName || 'Keyfold Desktop' })} (SAS ${appState.sasCode || '---'})`
-        : `${t('chrome.channelNative')} (SAS ${appState.sasCode || '---'})`)
+  const channel = $('channelPill');
+  const sas = isDesktopBridge ? appState.desktopSasCode : appState.sasCode;
+  channel.textContent = isNative
+    ? `${t(isDesktopBridge ? 'chrome.channelDesktop' : 'chrome.channelNative')} · ${sas || '—'}`
     : t('chrome.channelLocal');
+  channel.title = isNative ? `${appState.desktopDeviceName || 'Native Host'} · SAS ${sas || '—'}` : channel.textContent;
+  channel.classList.toggle('connected', isNative);
+  $('btnAddTop').title = t('app.add');
+  $('btnLockTop').title = t('app.lock');
+  $('topLangSelect').parentElement.title = t('lang.label');
 
+  $('installHostCard').classList.toggle('hidden', isNative);
   const extId = chrome.runtime.id || '<CHROME_EXTENSION_ID>';
   $('installCmdBox').textContent = isWindows
     ? `.\\scripts\\install-chrome-native-host.ps1 ${extId}`
@@ -187,6 +193,12 @@ function render() {
   $('autoLockSelect').value = String(appState.autoLockMinutes || 5);
 
   if (appState.locked) {
+    closeSheet();
+    $('siteAccountsList').replaceChildren();
+    $('vaultItemsList').replaceChildren();
+    $('siteStatusCard').replaceChildren();
+    $('genPreview').textContent = '';
+    $('siteSearch').value = '';
     $('btnAddTop').classList.add('hidden');
     $('btnLockTop').classList.add('hidden');
     $('unlockedView').classList.add('hidden');
@@ -202,7 +214,7 @@ function render() {
       $('btnBackUnlock').classList.add('hidden');
     } else {
       $('lockedTitle').textContent = t('auth.unlockTitle');
-      $('lockedSub').textContent = t('auth.unlockSubtitle');
+      $('lockedSub').textContent = t('chrome.unlockHint');
       $('identitySelect').innerHTML = ids
         .map((p) => `<option value="${esc(p.id)}" ${p.id === appState.activeIdentityId ? 'selected' : ''}>${esc(p.displayName)} (${esc((p.spaceId || '').slice(0, 10))}…)</option>`)
         .join('');
@@ -233,60 +245,75 @@ function renderSiteTab() {
   const listEl = $('siteAccountsList');
   const newBtn = $('btnNewForSite');
 
-  if (!site.ok) {
-    const isDanger = ['insecure_scheme', 'homograph_non_ascii', 'homograph_punycode', 'cross_origin_iframe'].includes(site.reason);
-    statusEl.className = `callout ${isDanger ? 'danger' : 'neutral'}`;
-    statusEl.innerHTML = `<strong>${isDanger ? '🛡️ 安全策略已阻断自动填充' : '当前页面不可自动填充'}</strong><br/>${esc(site.message)}`;
-    listEl.innerHTML = '';
-    newBtn.classList.add('hidden');
-    return;
-  }
-
-  statusEl.className = 'callout ok';
-  statusEl.innerHTML = `<strong>✓ 精确 HTTPS 域名校验通过</strong><br/>仅匹配 <code>${esc(site.domain)}</code>（零子域模糊匹配）`;
-  newBtn.classList.remove('hidden');
-
+  const search = $('siteSearch');
   const accounts = appState.siteAccounts || [];
-  if (accounts.length === 0) {
-    listEl.innerHTML = `<div class="card"><p class="muted-sm" style="margin:0">站点 <strong>${esc(site.domain)}</strong> 暂无已保存账号。点击下方按钮新增，或直接登录网页由 Keyfold 捕获保存。</p></div>`;
+  const searchable = site.ok && accounts.length > 4;
+  newBtn.classList.toggle('hidden', !site.ok);
+  search.classList.toggle('hidden', !searchable);
+  if (!searchable) search.value = '';
+  if (!site.ok) {
+    const blocked = ['insecure_scheme', 'homograph_non_ascii', 'homograph_punycode', 'cross_origin_iframe'].includes(site.reason);
+    statusEl.className = `callout ${blocked ? 'danger' : 'neutral'}`;
+    statusEl.innerHTML = `<strong>${esc(t(blocked ? 'chrome.blocked' : 'chrome.unavailable'))}</strong><br/>${esc(site.message)}`;
+    listEl.replaceChildren();
     return;
   }
 
-  listEl.innerHTML = accounts
-    .map(
-      (acc) => `
-      <div class="item-card">
-        <div class="item-top" data-open-id="${esc(acc.id)}">
-          <div>
-            <div class="item-title">${esc(acc.title)}</div>
-            <div class="item-sub">${esc(acc.username)}</div>
-          </div>
-          <div class="row-gap">
-            ${acc.isDefault ? '<span class="pill">默认</span>' : ''}
-            ${acc.hasTotp ? '<span class="pill ok">TOTP</span>' : ''}
-          </div>
-        </div>
-        <div class="row-gap">
-          <button class="btn primary" data-fill-id="${esc(acc.id)}">${esc(t('chrome.fillNow'))}</button>
-          <button class="btn secondary" data-copy-pw-id="${esc(acc.id)}" style="width:92px;flex:none">${esc(t('chrome.copyPassword'))}</button>
-        </div>
-      </div>`
-    )
-    .join('');
+  const commonTitle = accounts[0]?.title;
+  const shared = commonTitle && accounts.every((acc) => acc.title === commonTitle);
+  statusEl.className = 'site-heading';
+  statusEl.innerHTML = `
+    <div class="site-name">
+      <h1>${esc(shared ? commonTitle : site.domain)}</h1>
+      <div class="domain">
+        <svg viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 6-8 11-8-5-8-11V5zM9 12l2 2 4-4"/></svg>
+        <bdi>${esc(shared && commonTitle !== site.domain ? site.domain : t('chrome.tabSite'))}</bdi>
+      </div>
+    </div>
+    <span class="account-count">${esc(t('chrome.accountCount', { count: accounts.length }))}</span>`;
+
+  const query = search.value.trim().toLowerCase();
+  const visible = accounts.filter((acc) => [acc.username, acc.title].some((v) => v?.toLowerCase().includes(query)));
+  if (!visible.length) {
+    const key = accounts.length ? 'chrome.noMatches' : site.otpOnly ? 'chrome.content.noTotp' : 'chrome.content.noAccounts';
+    listEl.innerHTML = `<p class="empty-site">${esc(t(key))}</p>`;
+    return;
+  }
+  listEl.innerHTML = visible.map((acc) => {
+    const name = acc.username || acc.title || site.domain;
+    const letter = Array.from(name)[0].toUpperCase();
+    const info = [
+      !shared && acc.title && acc.title !== name ? esc(acc.title) : '',
+      acc.isDefault && accounts.length > 1 ? esc(t('chrome.defaultAccount')) : '',
+      acc.hasTotp ? '<span class="totp-tag"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>TOTP</span>' : ''
+    ].filter(Boolean);
+    return `<div class="site-row">
+      <button class="account" data-open-id="${esc(acc.id)}" title="${esc(t('chrome.sheetDetail'))} · ${esc(name)}">
+        <span aria-hidden="true" class="avatar" data-tone="${letter.codePointAt(0) % 5}">${esc(letter)}</span>
+        <span class="account-info">
+          <bdi>${esc(name)}</bdi>
+          ${info.length ? `<span class="account-meta">${info.join('<i></i>')}</span>` : ''}
+        </span>
+      </button>
+      <button class="icon-btn" data-copy-pw-id="${esc(acc.id)}" title="${esc(t('chrome.copyPassword'))}" aria-label="${esc(t('chrome.copyPassword'))} · ${esc(name)}">
+        <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/></svg>
+      </button>
+      <button class="fill-btn" data-fill-id="${esc(acc.id)}" aria-label="${esc(t('chrome.fillNow'))} · ${esc(name)}">${esc(t('chrome.fillNow'))}</button>
+    </div>`;
+  }).join('');
 
   listEl.querySelectorAll('[data-open-id]').forEach((el) => {
     el.addEventListener('click', () => openDetail(el.getAttribute('data-open-id')));
   });
   listEl.querySelectorAll('[data-fill-id]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', async (event) => {
+      if (!event.isTrusted) return;
       try {
-        const res = await sendBg({ type: 'POPUP_FILL_ACTIVE_TAB', itemId: btn.getAttribute('data-fill-id') });
-        if (res.totpCode) {
-          await navigator.clipboard.writeText(res.totpCode).catch(() => {});
-          showToast(`✓ 已填充 · 验证码 ${res.totpCode} 已复制`);
-        } else {
-          showToast('✓ 已安全填充至当前网页');
-        }
+        const res = await sendBg({
+          type: 'POPUP_FILL_ACTIVE_TAB', itemId: btn.getAttribute('data-fill-id'),
+          tabId: appState.activeTabId, origin: site.origin
+        });
+        showToast(t(`chrome.content.${res.result}`));
       } catch (e) {
         showToast(`填充失败：${e.message}`);
       }
@@ -317,6 +344,7 @@ async function loadVaultItems() {
       itemKind: vaultKindFilter === 'all' ? '' : vaultKindFilter
     });
     const items = res.items || [];
+    if (appState?.locked) return;
     const listEl = $('vaultItemsList');
     if (items.length === 0) {
       listEl.innerHTML = '<div class="card"><p class="muted-sm" style="margin:0">当前分类没有匹配的加密凭据。</p></div>';
@@ -334,13 +362,13 @@ async function loadVaultItems() {
           : (it.hasTotp ? '<span class="pill ok">TOTP</span>' : '<span class="pill">查看 ›</span>');
         return `
         <div class="item-card">
-          <div class="item-top" data-open-id="${esc(it.id)}">
+          <button class="item-top" data-open-id="${esc(it.id)}">
             <div>
               <div class="item-title">${esc(it.title)}</div>
               <div class="item-sub">${esc(sub)}</div>
             </div>
             ${badge}
-          </div>
+          </button>
         </div>`;
       })
       .join('');
@@ -366,6 +394,7 @@ async function openDetail(itemId) {
     $('editorForm').classList.add('hidden');
     $('detailContent').classList.remove('hidden');
     $('editorSheet').classList.remove('hidden');
+    $('editorSheet').scrollTop = 0;
 
     let revealed = false;
     let revealedSshKey = false;
@@ -605,6 +634,7 @@ function openEditor(prefill = {}) {
   $('detailContent').classList.add('hidden');
   $('editorForm').classList.remove('hidden');
   $('editorSheet').classList.remove('hidden');
+  $('editorSheet').scrollTop = 0;
   $('edKindSection').classList.toggle('hidden', Boolean(editingItemId || prefill.lockKind));
 
   $('edTitle').value = prefill.title || '';
@@ -626,6 +656,12 @@ function openEditor(prefill = {}) {
 function closeSheet() {
   clearInterval(totpTimer);
   $('editorSheet').classList.add('hidden');
+  detailItem = null;
+  $('detailContent').replaceChildren();
+  $('edPassword').value = '';
+  $('edTotp').value = '';
+  $('edTotpPreview').textContent = '';
+  $('edNotes').value = '';
 }
 
 async function runGenerator() {
@@ -638,6 +674,8 @@ async function runGenerator() {
       wordCount: Number($('genWordsRange').value)
     });
     $('genPreview').textContent = res.password;
+    $('genLenVal').textContent = t('gen.length', { count: $('genLenRange').value });
+    $('genWordsVal').textContent = t('gen.words', { count: $('genWordsRange').value });
   } catch (e) {
     $('genPreview').textContent = `生成失败: ${e.message}`;
   }
@@ -646,19 +684,29 @@ async function runGenerator() {
 function renderSecurityTab() {
   const isNative = appState.backendMode === 'native_kfnm1';
   const isDesktopBridge = Boolean(appState.desktopBridge);
-  $('bridgeDetails').innerHTML = `
-    <div class="spec-row"><span>通讯后端</span><strong>${isDesktopBridge ? `桌面端实时桥接 (${esc(appState.desktopDeviceName || 'Keyfold Desktop')})` : (isNative ? 'Rust keyfold-native-host' : '浏览器本地加密库')}</strong></div>
-    <div class="spec-row"><span>隧道协议</span><strong>${isNative ? (isDesktopBridge ? `KFNM1 + ${esc(appState.desktopTransport || 'Named Pipe')}` : 'KFNM1 (ECDH P-256 + AES-256-GCM)') : 'Web Crypto PBKDF2 600k + AES-256-GCM'}</strong></div>
-    <div class="spec-row"><span>会话核对码 (SAS)</span><strong style="font-family:ui-monospace,monospace">${esc(appState.sasCode || '未建立 Native 隧道')}</strong></div>
-    ${isDesktopBridge && appState.desktopSasCode ? `<div class="spec-row"><span>桌面管道 SAS</span><strong style="font-family:ui-monospace,monospace">${esc(appState.desktopSasCode)}</strong></div>` : ''}
-    <div class="spec-row"><span>防重放与隔离</span><strong>单调递增 64-bit seq · Closed Shadow DOM</strong></div>
-    <div class="spec-row"><span>域名防钓鱼</span><strong>严格精确 HTTPS · 阻断 Punycode/跨源 iframe</strong></div>
-  `;
+  const rows = [
+    [t(isDesktopBridge ? 'chrome.channelDesktop' : isNative ? 'chrome.channelNative' : 'chrome.channelLocal'),
+      isDesktopBridge ? appState.desktopDeviceName : isNative ? 'Native Host' : 'Web Crypto'],
+    ['AES-256-GCM', isNative ? 'KFNM1 · ECDH P-256' : 'PBKDF2 · SHA-256'],
+    ['SAS · Native Host', appState.sasCode],
+    ['SAS · Desktop', isDesktopBridge && appState.desktopSasCode]
+  ];
+  $('bridgeDetails').innerHTML = rows.filter(([, value]) => value)
+    .map(([key, value]) => `<div class="spec-row"><span>${esc(key)}</span><strong>${esc(value)}</strong></div>`).join('');
+  for (const option of $('autoLockSelect').options) {
+    option.textContent = t('chrome.autoLockMin', { count: option.value });
+  }
 }
 
 function switchTab(name) {
   currentTab = name;
-  document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  $('unlockedView').scrollTop = 0;
+  $('toast').classList.add('hidden');
+  document.querySelectorAll('.nav-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === name);
+    if (b.dataset.tab === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   ['Site', 'Vault', 'Gen', 'Security'].forEach((t) => $('tab' + t).classList.toggle('hidden', t !== name));
   closeSheet();
   if (name === 'Vault') loadVaultItems();
@@ -747,7 +795,7 @@ $('btnKitDone').addEventListener('click', async () => {
 const doLock = async () => {
   await sendBg({ type: 'POPUP_LOCK' });
   closeSheet();
-  showToast(`✓ ${t('auth.lockedToast')}`);
+  $('toast').classList.add('hidden');
   await refreshState();
 };
 $('btnLockTop').addEventListener('click', doLock);
@@ -976,6 +1024,7 @@ $('editorSheet')?.addEventListener('paste', async (e) => {
   }
 });
 
+$('siteSearch').addEventListener('input', renderSiteTab);
 $('vaultSearch').addEventListener('input', loadVaultItems);
 
 $('genModeRandom').addEventListener('click', () => {

@@ -194,7 +194,15 @@ function computeQuickCopy(acc) {
 
 async function refreshAll() {
   state = await api('/api/state');
-  if (state.isUnlocked) {
+  if (state.isUnlocked && nav === 'chromeBridge') {
+    try {
+      extensionOptions = await api('/api/chrome/installer');
+      selectedBrowser ??= (extensionOptions.find((opt) => opt.detected) || extensionOptions[0])?.browser;
+    } catch (e) {
+      extensionOptions = [];
+      extensionError = e.message;
+    }
+  } else if (state.isUnlocked) {
     const kindFilter = nav.startsWith('kind:') ? nav.slice(5) : null;
     groupsCache = await api('/api/items/groups', { query: searchText, sortAlphabetical: sortAlpha, kindFilter });
   } else {
@@ -211,6 +219,11 @@ function filteredGroups() {
 
 function render() {
   if (!state) return;
+  clearInterval(connectionTimer);
+  if (!state.isUnlocked) {
+    extensionSetup = null;
+    extensionError = '';
+  }
   $('welcomeArt').innerHTML = FOLD_SVG;
   $('unlockArt').innerHTML = FOLD_SVG;
   $('tbMark').innerHTML = COMPACT_MARK;
@@ -256,13 +269,7 @@ function render() {
     .map((pr) => `<option value="${esc(pr.id)}" ${pr.id === state.selectedProfileId ? 'selected' : ''}>${esc(pr.displayName)}${pr.id === state.selectedProfileId ? '（当前）' : ''}</option>`)
     .join('');
 
-  // Chrome Bridge Live Badge
-  const chromeOnline = cb.activeConnections > 0;
-  $('tbChromeBadge').textContent = chromeOnline
-    ? t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' })
-    : t('win.navChromeBridge');
-  $('tbChromeBadge').className = `tb-pill ${chromeOnline ? 'ok' : ''}`;
-  $('dotChrome').className = `side-dot ${chromeOnline ? 'online' : ''}`;
+  renderConnection(cb);
 
   // Sidebar live counts
   const items = state.items || [];
@@ -318,12 +325,12 @@ function renderMiddleColumn() {
     return;
   }
 
-  if (nav === 'syncCenter' || nav === 'chromeBridge' || nav === 'identitySecurity' || nav === 'migration') {
+  if (nav === 'chromeBridge') { renderBrowserList(mid); return; }
+  if (nav === 'syncCenter' || nav === 'identitySecurity' || nav === 'migration') {
     const p = state.activeProfile;
-    const cb = state.chromeBridge || {};
     mid.innerHTML = `
       <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <strong style="font-size:16px">${nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'chromeBridge' ? t('win.navChromeBridge') : nav === 'migration' ? t('migrate.title') : t('win.navSecurity')}</strong>
+        <strong style="font-size:16px">${nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'migration' ? t('migrate.title') : t('win.navSecurity')}</strong>
         <div class="card">
           <div class="row-label">当前隔离身份</div>
           <div class="row-value">${esc(p?.displayName || '—')}</div>
@@ -338,11 +345,6 @@ function renderMiddleColumn() {
           <strong>🛡️ Windows DPAPI + 零明文落盘</strong><br/>
           256-bit Secret Key 经当前用户 Windows DPAPI (<code>KFDP1</code>) 保护；切换身份或锁定立即清零内存 <code>VaultRootKey</code>。
         </div>
-        ${nav === 'chromeBridge' ? `
-        <div class="callout neutral">
-          <strong>🔐 零 localhost 端口暴露</strong><br/>
-          Chrome 扩展通过 Native Messaging stdio + <code>${esc(cb.ipcTransport || 'named_pipe')}</code> <code>KFNM1</code> (ECDH P-256 + AES-256-GCM) 与桌面端通讯。
-        </div>` : ''}
       </div>`;
     return;
   }
@@ -412,6 +414,7 @@ function renderMiddleColumn() {
 
 function renderDetailColumn() {
   clearInterval(totpTimer);
+  clearInterval(connectionTimer);
   const det = $('detailColumn');
 
   if (nav === 'conflicts') { renderConflictWorkbench(det); return; }
@@ -879,91 +882,197 @@ function renderSyncCenter(det) {
   });
 }
 
-// MARK: - Dedicated Windows Chrome / Edge / Brave Native Messaging & Named Pipe Bridge Panel
+// MARK: - Browser extension setup
+let extensionOptions = [];
+let selectedBrowser = null;
+let extensionSetup = null;
+let extensionError = '';
+let installing = false;
+let connectionTimer = null;
+
+function renderConnection(cb) {
+  const connected = cb.shareSessionWithBrowser && cb.activeConnections > 0;
+  const label = t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' });
+  $('tbChromeBadge').textContent = connected ? label :
+    t(cb.browsers?.some((entry) => entry.installed) ? 'win.navChromeBridge' : 'win.chromeTitle');
+  $('tbChromeBadge').classList.toggle('ok', connected);
+  $('dotChrome').classList.toggle('online', connected);
+  const status = $('extensionConnection');
+  if (status) {
+    status.hidden = !cb.shareSessionWithBrowser;
+    status.className = 'callout ' + (connected ? 'ok' : 'neutral');
+    status.textContent = connected ? label : t('win.chromePipeWaiting');
+  }
+}
+
+async function updateConnection() {
+  if (nav !== 'chromeBridge' || !state?.isUnlocked || document.hidden) return;
+  const cb = state.chromeBridge;
+  try {
+    const status = await api('/api/chrome/connections');
+    if (state?.chromeBridge !== cb || nav !== 'chromeBridge') return;
+    if (status.activeConnections > cb.activeConnections && $('extensionSteps')) {
+      $('extensionSteps').open = false;
+    }
+    Object.assign(cb, status);
+    renderConnection(cb);
+  } catch (e) {
+    if ($('extensionConnection')) $('extensionConnection').textContent = e.message;
+  }
+}
+
+function renderBrowserList(mid) {
+  mid.innerHTML = `
+    <div class="mid-search-bar"><strong>${esc(t('extension.choose'))}</strong></div>
+    <div class="mid-list">
+      ${extensionOptions.map((opt) => `
+        <button class="plat-row ${opt.browser === selectedBrowser ? 'active' : ''}" data-browser="${esc(opt.browser)}"
+          aria-pressed="${opt.browser === selectedBrowser}" ${installing ? 'disabled' : ''}>
+          <span class="plat-info">
+            <span class="plat-title">${esc(opt.name)}</span>
+            <span class="plat-sub">${esc(t(opt.detected ? 'extension.detected' : 'extension.notDetected'))}</span>
+          </span>
+          ${opt.browser === selectedBrowser ? '<span aria-hidden="true">✓</span>' : ''}
+        </button>`).join('')}
+    </div>`;
+  mid.querySelectorAll('[data-browser]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (selectedBrowser === btn.dataset.browser) return;
+      selectedBrowser = btn.dataset.browser;
+      extensionSetup = null;
+      extensionError = '';
+      renderMiddleColumn();
+      renderDetailColumn();
+    });
+  });
+}
+
 function renderChromeBridgePanel(det) {
-  const cb = state.chromeBridge || {};
-  const isWin = cb.platform === 'windows';
+  const cb = state.chromeBridge;
+  const opt = extensionOptions.find((item) => item.browser === selectedBrowser);
+  const setup = extensionSetup;
+  const configured = cb.browsers.some((entry) => entry.browser === opt?.name && entry.installed);
+  const action = opt?.store ? 'extension.openStore' : configured ? 'extension.reopen' : 'extension.prepare';
+  const advanced = $('extensionAdvanced')?.open;
   det.innerHTML = `
-    <div class="detail-wrap">
+    <div class="detail-wrap extension-panel">
       <div>
         <h1 class="detail-title">${esc(t('win.chromeTitle'))}</h1>
         <p class="detail-sub">${esc(t('win.chromeSub'))}</p>
       </div>
-
-      <div class="card">
+      ${opt ? `
+      <section class="card">
+        <div class="row-between">
+          <strong>${esc(opt.name)}</strong>
+          <button type="button" id="btnInstallExtension" class="btn primary" ${installing ? 'disabled' : ''}>
+            ${esc(t(installing ? 'extension.preparing' : action))}
+          </button>
+        </div>
+        ${setup ? `<p role="status">${esc(t('extension.prepared', { browser: opt.name }))}</p>` : ''}
+        ${configured ? `<details id="extensionSteps" ${setup || !cb.activeConnections ? 'open' : ''}><summary>${esc(t('extension.steps'))}</summary>` : ''}
+        <p>${esc(t(opt.store ? 'extension.storeGuide' : 'extension.localGuide'))}</p>
+        ${!opt.store ? `<ol><li>${esc(t('extension.developer'))}</li><li>${esc(t('extension.drag'))}</li></ol>` : ''}
+        ${setup || !opt.detected ? `
+          <div class="extension-fallback">
+            ${(!opt.detected || (setup && !setup.browserOpened)) ? `<p>${esc(t('extension.openManually', {browser: opt.name}))}</p>` : ''}
+            <div class="row-between"><code>${esc(opt.page)}</code>
+              <button type="button" id="copyExtensionPage" class="btn secondary sm">${esc(t('extension.copyPage'))}</button>
+            </div>
+            ${setup?.directory ? `
+            <details ${setup.revealed ? '' : 'open'}>
+              <summary>${esc(t('extension.fallback'))}</summary>
+              <div class="row-between"><code>${esc(setup.directory)}</code>
+                <button type="button" id="copyExtensionPath" class="btn secondary sm">${esc(t('extension.copyPath'))}</button>
+              </div>
+            </details>` : ''}
+          </div>` : ''}
+        ${configured ? '</details>' : ''}
+      </section>` : ''}
+      ${extensionError ? `<div role="alert" class="callout danger">${esc(t(extensionError))}</div>` : ''}
+      <section class="card">
         <div class="switch-row">
           <div>
             <strong>${esc(t('win.chromeShareTitle'))}</strong>
-            <div style="font-size:12.5px;color:var(--sub);margin-top:3px">${esc(t('win.chromeShareSub'))}</div>
+            <p>${esc(t('win.chromeShareSub'))}</p>
           </div>
-          <button id="btnToggleChromeShare" class="toggle-btn ${cb.shareSessionWithBrowser ? 'on' : ''}" type="button"></button>
+          <button id="btnToggleChromeShare" class="toggle-btn ${cb.shareSessionWithBrowser ? 'on' : ''}" type="button"
+            role="switch" aria-checked="${cb.shareSessionWithBrowser}" aria-label="${esc(t('win.chromeShareTitle'))}"></button>
         </div>
-        <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
-          <div class="callout ${cb.activeConnections > 0 ? 'ok' : 'neutral'}">
-            <strong>${esc(t('win.chromePipeLive'))}</strong><br/>
-            ${cb.activeConnections > 0 ? esc(t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' })) : esc(t('win.chromePipeWaiting'))}
-          </div>
-          <div class="callout neutral">
-            <strong>IPC (${esc(cb.ipcTransport)})</strong><br/>
-            <span class="mono" style="font-size:11.5px;word-break:break-all">${esc(cb.ipcEndpoint)}</span>
-          </div>
+        <div id="extensionConnection" role="status"></div>
+      </section>
+      <details class="card" id="extensionAdvanced" ${advanced ? 'open' : ''}>
+        <summary>${esc(t('win.chromeRegTitle'))}</summary>
+        <label class="field-label" for="chromeExtId">${esc(t('extension.customId'))}</label>
+        <input id="chromeExtId" class="input mono" maxlength="32" placeholder="abcdefghijklmnopabcdefghijklmnop" />
+        <div class="row-gap">
+          <button id="btnChromeReg" class="btn secondary">${esc(t('win.chromeRegBtn'))}</button>
+          <button id="btnChromeUnreg" class="btn danger">${esc(t('win.chromeUnregBtn'))}</button>
         </div>
-      </div>
-
-      <div class="card">
-        <strong style="font-size:15px">${esc(t('win.chromeRegTitle'))}</strong>
-        <div class="row-gap" style="margin-top:10px">
-          <input id="chromeExtId" class="input mono" placeholder="abcdefghijklmnopabcdefghijklmnop" />
-          <button id="btnChromeReg" class="btn primary" style="flex:none">${esc(t('win.chromeRegBtn'))}</button>
-          <button id="btnChromeUnreg" class="btn danger" style="flex:none">${esc(t('win.chromeUnregBtn'))}</button>
-        </div>
-
-        <div style="margin-top:14px">
-          ${(cb.browsers || []).map((b) => `
-            <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--line)">
-              <div>
-                <strong>${esc(b.browser)}</strong>
-                <div class="mono" style="font-size:11.5px;color:var(--sub)">${esc(b.targetPath)}</div>
-              </div>
-              <span class="pill ${b.installed ? 'ok' : ''}">${b.installed ? esc(t('win.chromeInstalled')) : esc(t('win.chromeNotInstalled'))}</span>
-            </div>`).join('')}
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="row-between" style="margin-bottom:8px">
-          <strong>${esc(t('chrome.installTitle'))}</strong>
-          <button id="btnCopyPs1" class="btn secondary sm">${esc(t('app.copy'))}</button>
-        </div>
-        <div id="ps1Cmd" class="code-box">${isWin ? `.\\scripts\\install-chrome-native-host.ps1 <YOUR_32_CHAR_EXTENSION_ID>` : `./scripts/install-chrome-native-host.sh <YOUR_32_CHAR_EXTENSION_ID>`}</div>
-        <div style="font-size:12px;color:var(--sub);margin-top:8px">
-          Native Host: <code class="mono">${esc(cb.nativeHostBinary)}</code><br/>
-          Manifest: <code class="mono">${esc(cb.manifestPath)}</code>
-        </div>
-      </div>
+        ${cb.browsers.map((b) => `
+          <div class="row-between">
+            <span title="${esc(b.targetPath)}">${esc(b.browser)}</span>
+            <span class="pill ${b.installed ? 'ok' : ''}">${esc(t(b.installed ? 'win.chromeInstalled' : 'win.chromeNotInstalled'))}</span>
+          </div>`).join('')}
+        <p>Native Host · <code>${esc(cb.nativeHostBinary)}</code><br/>
+        IPC (${esc(cb.ipcTransport)}) · <code>${esc(cb.ipcEndpoint)}</code></p>
+      </details>
     </div>`;
 
-  $('btnToggleChromeShare')?.addEventListener('click', async () => {
+  renderConnection(cb);
+  connectionTimer = setInterval(updateConnection, 2500);
+  $('btnInstallExtension')?.addEventListener('click', async () => {
+    if (installing) return;
+    installing = true;
+    extensionError = '';
+    extensionSetup = null;
+    render();
+    try {
+      const result = await api('/api/chrome/install', { browser: opt.browser });
+      if (state?.isUnlocked) extensionSetup = result;
+    } catch (e) {
+      extensionError = e.message;
+    } finally {
+      installing = false;
+      if (nav === 'chromeBridge' && state?.isUnlocked) await refreshAll();
+    }
+  });
+  function copyButton(id, value) {
+    $(id)?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+        showToast(t('app.copied', { label: value }));
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents($(id).previousElementSibling);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      }
+    });
+  }
+  copyButton('copyExtensionPage', opt?.page);
+  copyButton('copyExtensionPath', setup?.directory);
+
+  $('btnToggleChromeShare').addEventListener('click', async () => {
     try {
       await api('/api/chrome/share-session', { enabled: !cb.shareSessionWithBrowser });
-      showToast(!cb.shareSessionWithBrowser ? '✓ 已开启 Chrome 桌面会话加密共享' : '已关闭 Chrome 桌面会话共享');
       await refreshAll();
     } catch (e) { showToast(e.message); }
   });
-  $('btnChromeReg')?.addEventListener('click', async () => {
-    const extId = $('chromeExtId').value.trim();
+  $('btnChromeReg').addEventListener('click', async () => {
     try {
-      await api('/api/chrome/register', { extensionId: extId });
-      showToast('✓ 已写入 Chrome/Edge/Brave Native Messaging 注册表与 Manifest');
+      const results = await api('/api/chrome/register', { extensionId: $('chromeExtId').value.trim() });
+      if (results.some((entry) => !entry.installed)) showToast(t('extension.registerFailed'));
+      extensionSetup = null;
       await refreshAll();
     } catch (e) { showToast(e.message); }
   });
-  $('btnChromeUnreg')?.addEventListener('click', async () => {
-    await api('/api/chrome/unregister', {});
-    showToast('已移除 Chrome Native Messaging 注册');
-    await refreshAll();
+  $('btnChromeUnreg').addEventListener('click', async () => {
+    try {
+      await api('/api/chrome/unregister', {});
+      extensionSetup = null;
+      await refreshAll();
+    } catch (e) { showToast(e.message); }
   });
-  $('btnCopyPs1')?.addEventListener('click', () => copySensitive($('ps1Cmd').textContent, '安装命令'));
 }
 
 // MARK: - Identity & Security Settings
@@ -2056,6 +2165,8 @@ $('btnUnlockSubmit').addEventListener('click', async () => {
 });
 $('unlockPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnUnlockSubmit').click(); });
 
+$('tbChromeBadge').addEventListener('click', async () => { nav = 'chromeBridge'; await refreshAll(); });
+window.addEventListener('focus', updateConnection);
 $('btnTbNew').addEventListener('click', () => openItemEditorModal(null));
 $('btnTbSync').addEventListener('click', async () => { nav = 'syncCenter'; await refreshAll(); });
 $('btnTbTheme').addEventListener('click', () => { document.body.classList.toggle('dark'); });

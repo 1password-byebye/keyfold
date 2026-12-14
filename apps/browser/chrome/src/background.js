@@ -36,6 +36,18 @@ let backendMode = 'local'; // 'native_kfnm1' | 'local'
 let nativeLastError = null;
 let autoLockMinutes = 5;
 
+// A short-lived hint for the next sign-in step, never a saved credential or an
+// instruction to fill. The desktop's default order stays unchanged.
+const recentChoices = new Map();
+chrome.tabs.onRemoved.addListener((tabId) => recentChoices.delete(tabId));
+
+function recentChoice(tabId, origin) {
+  const choice = recentChoices.get(tabId);
+  if (choice?.origin === origin && choice.expires > Date.now()) return choice.itemId;
+  recentChoices.delete(tabId);
+  return null;
+}
+
 async function loadSettings() {
   const saved = await chromeStorageAdapter.get(SETTINGS_KEY);
   if (saved && typeof saved.autoLockMinutes === 'number') {
@@ -89,6 +101,7 @@ async function tryConnectNativeHost() {
 }
 
 async function callBackend(op, params = {}) {
+  if (op === 'lock') recentChoices.clear();
   if (backendMode === 'native_kfnm1' && nativeTunnel?.connected) {
     try {
       return await nativeTunnel.call(op, params);
@@ -160,15 +173,32 @@ async function refreshActiveTabBadge() {
   } catch {}
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  loadSettings();
-  tryConnectNativeHost();
-});
+async function popupSite(tab) {
+  const site = tab?.url ? validateOriginAndDomain(tab.url) : null;
+  if (site && !site.ok) return site;
+  if (tab?.id) {
+    // Chrome may omit tab.url when the popup opens without an activeTab grant.
+    // The top frame can ask this worker to verify its browser-supplied sender.
+    const context = await chrome.tabs.sendMessage(tab.id, {
+      type: 'KEYFOLD_SITE_CONTEXT', verifySender: !site
+    }, { frameId: 0 }).catch(() => null);
+    if (site) return { ...site, otpOnly: Boolean(context?.otpOnly) };
+    if (context?.site) return { ...context.site, otpOnly: context.otpOnly };
+  }
+  return { ok: false, reason: 'no_tab', message: '无活动网页' };
+}
 
-chrome.runtime.onStartup.addListener(() => {
-  loadSettings();
-  tryConnectNativeHost();
-});
+async function connectOnStartup() {
+  await loadSettings();
+  if (await tryConnectNativeHost()) {
+    // The host attaches to the desktop on its first RPC. Report the real
+    // connection to the installer without waiting for the popup to be opened.
+    await callBackend('status').catch(() => {});
+  }
+}
+
+chrome.runtime.onInstalled.addListener(connectOnStartup);
+chrome.runtime.onStartup.addListener(connectOnStartup);
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === AUTO_LOCK_ALARM) {
@@ -205,6 +235,10 @@ async function handleMessage(msg, sender) {
 
   switch (msg?.type) {
     // --- Content Script Messages (STRICT origin authority from `sender.tab.url` & `sender.url`) ---
+    case 'CONTENT_SITE': {
+      if (!isFromContentScript || sender.frameId !== 0) throw new Error('tab_context_required');
+      return validateOriginAndDomain(sender.tab.url, sender.url);
+    }
     case 'CONTENT_QUERY_DOMAIN': {
       if (!isFromContentScript) throw new Error('tab_context_required');
       const originCheck = validateOriginAndDomain(sender.tab.url, sender.url);
@@ -213,11 +247,16 @@ async function handleMessage(msg, sender) {
       }
       const st = await callBackend('status');
       if (st.locked) {
+        recentChoices.clear();
         return { locked: true, blocked: false, domain: originCheck.domain, accounts: [] };
       }
       const res = await callBackend('query_domain', { domain: originCheck.domain });
-      await touchActivityAlarm();
-      return { locked: false, blocked: false, domain: originCheck.domain, accounts: res.accounts || [] };
+      const accounts = res.accounts || [];
+      const previousId = recentChoice(sender.tab.id, originCheck.origin);
+      return {
+        locked: false, blocked: false, domain: originCheck.domain, accounts,
+        previousId: accounts.some((account) => account.id === previousId) ? previousId : null
+      };
     }
 
     case 'CONTENT_REQUEST_FILL': {
@@ -230,13 +269,17 @@ async function handleMessage(msg, sender) {
         expectedDomain: originCheck.domain
       });
       await touchActivityAlarm();
-      return {
-        username: creds.username,
-        password: creds.password,
-        totpCode: creds.totpCode || null,
-        totpRemaining: creds.totpRemaining || 0,
-        title: creds.title
-      };
+      // Only release the fields present on this step to the content script.
+      const values = {};
+      for (const key of ['username', 'password', 'totpCode']) {
+        if (msg.fields?.includes(key)) values[key] = creds[key] || null;
+      }
+      if (Object.values(values).some(Boolean)) {
+        recentChoices.set(sender.tab.id, {
+          origin: originCheck.origin, itemId: msg.itemId, expires: Date.now() + 120000
+        });
+      }
+      return values;
     }
 
     case 'CONTENT_GENERATE_PASSWORD': {
@@ -290,11 +333,11 @@ async function handleMessage(msg, sender) {
       }
       const st = await callBackend('status');
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      const site = tab?.url ? validateOriginAndDomain(tab.url) : { ok: false, reason: 'no_tab', message: '无活动网页' };
+      const site = await popupSite(tab);
       let siteAccounts = [];
       if (!st.locked && site.ok) {
         const q = await callBackend('query_domain', { domain: site.domain });
-        siteAccounts = q.accounts || [];
+        siteAccounts = (q.accounts || []).filter((account) => !site.otpOnly || account.hasTotp);
       }
       return {
         ...st,
@@ -372,22 +415,18 @@ async function handleMessage(msg, sender) {
     case 'POPUP_FILL_ACTIVE_TAB': {
       if (isFromContentScript) throw new Error('popup_only');
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id || !tab.url) throw new Error('no_active_tab');
-      const site = validateOriginAndDomain(tab.url);
+      if (!tab?.id || tab.id !== msg.tabId) throw new Error('no_active_tab');
+      const site = await popupSite(tab);
       if (!site.ok) throw new Error(site.message || site.reason);
-      const creds = await callBackend('get_credentials', {
-        itemId: msg.itemId,
-        expectedDomain: site.domain
-      });
-      await touchActivityAlarm();
-      await chrome.tabs.sendMessage(tab.id, {
+      if (site.origin !== msg.origin) throw new Error('site_changed');
+      // Ask the page to use the same domain-checked request as the inline picker.
+      const reply = await chrome.tabs.sendMessage(tab.id, {
         type: 'KEYFOLD_FILL_FROM_POPUP',
-        username: creds.username,
-        password: creds.password,
-        totpCode: creds.totpCode || null,
-        title: creds.title
-      });
-      return { filled: true, totpCode: creds.totpCode || null };
+        itemId: msg.itemId,
+        origin: site.origin
+      }, { frameId: 0 });
+      if (!reply?.ok) throw new Error(reply?.error || 'fill_failed');
+      return { result: reply.result };
     }
 
     case 'POPUP_SET_AUTO_LOCK': {
