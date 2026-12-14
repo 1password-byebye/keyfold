@@ -27,7 +27,8 @@ use serde_json::{Value, json};
 
 use crate::migration_bridge::{self, CommitMigratedItemInput};
 use crate::models::{
-    DevCredentialMeta, FieldSection, IdentityGlyph, PairingOfferDTO, VaultItemKind, bytes_to_hex,
+    DevCredentialMeta, FieldSection, IdentityGlyph, PairingOfferDTO, VaultColor,
+    VaultDeleteStrategy, VaultIcon, VaultItemKind, bytes_to_hex,
 };
 use crate::platform_win;
 use crate::synology::evaluate_network_safety;
@@ -564,6 +565,43 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Ok(body) => handle_recover_identity(body, state),
             Err(r) => r,
         },
+        ("POST", "/api/vaults/create") => match parse_json::<CreateVaultReq>(req) {
+            Ok(body) => api_result(state.vault.create_vault(
+                &body.name,
+                VaultIcon::from_raw(&body.icon),
+                VaultColor::from_raw(&body.color),
+                &body.notes,
+                body.is_default,
+            )),
+            Err(r) => r,
+        },
+        ("POST", "/api/vaults/update") => match parse_json::<UpdateVaultReq>(req) {
+            Ok(body) => api_result(state.vault.update_vault(
+                &body.id,
+                &body.name,
+                VaultIcon::from_raw(&body.icon),
+                VaultColor::from_raw(&body.color),
+                &body.notes,
+                body.is_default,
+            )),
+            Err(r) => r,
+        },
+        ("POST", "/api/vaults/delete") => match parse_json::<DeleteVaultReq>(req) {
+            Ok(body) => {
+                let strategy = if body.mode == "delete" {
+                    VaultDeleteStrategy::DeleteItems
+                } else {
+                    VaultDeleteStrategy::MoveItems(body.target_vault_id.unwrap_or_default())
+                };
+                api_result(
+                    state
+                        .vault
+                        .delete_vault(&body.id, strategy)
+                        .map(|()| json!({ "deleted": true })),
+                )
+            }
+            Err(r) => r,
+        },
         ("POST", "/api/items/groups") => match parse_json::<GroupQueryReq>(req) {
             Ok(body) => {
                 let kf = body
@@ -571,16 +609,36 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty() && *s != "all")
                     .map(|s| VaultItemKind::from_raw(Some(s)));
-                let groups =
-                    state
-                        .vault
-                        .platform_groups(&body.query, body.sort_alphabetical, kf);
+                let vf = body
+                    .vault_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let groups = state.vault.platform_groups_in_vault(
+                    &body.query,
+                    body.sort_alphabetical,
+                    kf,
+                    vf,
+                );
                 api_result(Ok(groups))
             }
             Err(r) => r,
         },
         ("POST", "/api/items/save") => match parse_json::<SaveItemInput>(req) {
             Ok(input) => api_result(state.vault.save_item(input)),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/move") => match parse_json::<MoveItemReq>(req) {
+            Ok(body) => api_result(state.vault.move_item(&body.item_id, &body.target_vault_id)),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/delete") => match parse_json::<DeleteItemReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .delete_item(&body.item_id)
+                    .map(|()| json!({ "deleted": true })),
+            ),
             Err(r) => r,
         },
         ("POST", "/api/items/favorite") => match parse_json::<FavReq>(req) {
@@ -762,6 +820,8 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                 &state.vault,
                 body.items,
                 &body.dedup_policy,
+                &body.vault_mode,
+                body.target_vault_id.as_deref(),
                 body.shred_local_path.as_deref(),
             )),
             Err(r) => r,
@@ -894,12 +954,63 @@ struct RecoverReq {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct CreateVaultReq {
+    name: String,
+    #[serde(default)]
+    icon: String,
+    #[serde(default)]
+    color: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    is_default: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateVaultReq {
+    id: String,
+    name: String,
+    #[serde(default)]
+    icon: String,
+    #[serde(default)]
+    color: String,
+    #[serde(default)]
+    notes: String,
+    is_default: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteVaultReq {
+    id: String,
+    #[serde(default)]
+    mode: String,
+    target_vault_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveItemReq {
+    item_id: String,
+    target_vault_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteItemReq {
+    item_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GroupQueryReq {
     #[serde(default)]
     query: String,
     #[serde(default)]
     sort_alphabetical: bool,
     kind_filter: Option<String>,
+    vault_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1078,7 +1189,14 @@ struct MigrationCommitReq {
     items: Vec<CommitMigratedItemInput>,
     #[serde(default = "default_dedup_skip")]
     dedup_policy: String,
+    #[serde(default = "default_vault_mode_preserve")]
+    vault_mode: String,
+    target_vault_id: Option<String>,
     shred_local_path: Option<String>,
+}
+
+fn default_vault_mode_preserve() -> String {
+    "preserve".to_string()
 }
 
 fn default_dedup_skip() -> String {

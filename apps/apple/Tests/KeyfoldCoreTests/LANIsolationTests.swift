@@ -162,12 +162,14 @@ import Testing
     #expect(a.recognizedPeers(candidates).isEmpty)
     let good = try await a.syncWithLANPeer(host: "127.0.0.1", port: port2)
     #expect(good.checkpointVerified)
+    let objectsAfterGoodSync = try sb.listSealedObjectIDs(spaceID: a.activeProfile!.spaceIDString)
+    #expect(objectsAfterGoodSync.count == 1) // Only the seeded default VaultRecord synced
     _ = try await b.createIdentity(displayName: "Other", glyph: .user, masterPassword: pw, requireBiometry: false)
     _ = try a.saveLoginItem(title: "QA", domain: "qa.test", username: "user", password: "fixture")
     let wrongVault = try? await a.syncWithLANPeer(host: "127.0.0.1", port: port2)
     #expect(wrongVault == nil)
     #expect(b.items.isEmpty)
-    #expect(try sb.listSealedObjectIDs(spaceID: a.activeProfile!.spaceIDString).isEmpty)
+    #expect(try sb.listSealedObjectIDs(spaceID: a.activeProfile!.spaceIDString) == objectsAfterGoodSync)
 }
 
 @Test func lanChannelAuthenticatesDirectionAndFreshChallenges() throws {

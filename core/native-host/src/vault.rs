@@ -55,8 +55,58 @@ impl BridgeProfile {
 }
 
 #[derive(Clone, Debug)]
+pub struct BridgeVault {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+    pub notes: String,
+    pub is_default: bool,
+    pub is_deleted: bool,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+    pub revision_id: [u8; 32],
+    pub object_id_hex: String,
+}
+
+impl BridgeVault {
+    pub fn to_summary_json(&self, item_count: usize) -> JsonValue {
+        obj(vec![
+            ("id", jstr(self.id.clone())),
+            ("name", jstr(self.name.clone())),
+            ("icon", jstr(self.icon.clone())),
+            ("color", jstr(self.color.clone())),
+            ("notes", jstr(self.notes.clone())),
+            ("isDefault", JsonValue::Bool(self.is_default)),
+            ("itemCount", JsonValue::Number(item_count as i64)),
+        ])
+    }
+
+    fn to_record_json(&self) -> JsonValue {
+        obj(vec![
+            ("recordType", jstr("vault")),
+            ("id", jstr(self.id.clone())),
+            ("name", jstr(self.name.clone())),
+            ("icon", jstr(self.icon.clone())),
+            ("color", jstr(self.color.clone())),
+            ("notes", jstr(self.notes.clone())),
+            ("isDefault", JsonValue::Bool(self.is_default)),
+            ("isDeleted", JsonValue::Bool(self.is_deleted)),
+            ("createdAtMs", JsonValue::Number(self.created_at_ms as i64)),
+            ("updatedAtMs", JsonValue::Number(self.updated_at_ms as i64)),
+            ("revisionIDBase64", jstr(Base64::encode_string(&self.revision_id))),
+            ("objectIDHex", jstr(self.object_id_hex.clone())),
+            ("authorDeviceName", jstr("Chrome Native Bridge")),
+            ("keyGeneration", JsonValue::Number(1)),
+        ])
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct BridgeLoginItem {
     pub id: String,
+    pub vault_id: String,
+    pub is_deleted: bool,
     pub item_kind: String,
     pub title: String,
     pub domain: String,
@@ -134,9 +184,12 @@ impl BridgeLoginItem {
         }
     }
 
-    pub fn to_metadata_json(&self, is_default: bool) -> JsonValue {
+    pub fn to_metadata_json(&self, is_default: bool, vault: Option<&BridgeVault>) -> JsonValue {
         obj(vec![
             ("id", jstr(self.id.clone())),
+            ("vaultId", jstr(self.vault_id.clone())),
+            ("vaultName", jstr(vault.map(|v| v.name.as_str()).unwrap_or(""))),
+            ("vaultColor", jstr(vault.map(|v| v.color.as_str()).unwrap_or("indigo"))),
             ("itemKind", jstr(self.item_kind.clone())),
             ("title", jstr(self.title.clone())),
             ("domain", jstr(self.domain.clone())),
@@ -166,7 +219,10 @@ impl BridgeLoginItem {
         ])]);
 
         obj(vec![
+            ("recordType", jstr("item")),
             ("id", jstr(self.id.clone())),
+            ("vaultId", jstr(self.vault_id.clone())),
+            ("isDeleted", JsonValue::Bool(self.is_deleted)),
             ("itemKind", jstr(self.item_kind.clone())),
             ("title", jstr(self.title.clone())),
             ("domain", jstr(self.domain.clone())),
@@ -190,6 +246,7 @@ pub struct VaultBridge {
     profiles: Vec<BridgeProfile>,
     active_profile_id: Option<String>,
     active_root_key: Option<VaultRootKey>,
+    vaults: Vec<BridgeVault>,
     items: Vec<BridgeLoginItem>,
     last_objects_digest: [u8; 32],
 }
@@ -200,6 +257,7 @@ impl std::fmt::Debug for VaultBridge {
             .field("root_dir", &self.root_dir)
             .field("profiles_count", &self.profiles.len())
             .field("unlocked", &self.active_root_key.is_some())
+            .field("vaults_count", &self.vaults.len())
             .field("items_count", &self.items.len())
             .finish()
     }
@@ -216,6 +274,7 @@ impl VaultBridge {
             profiles,
             active_profile_id,
             active_root_key: None,
+            vaults: Vec::new(),
             items: Vec::new(),
             last_objects_digest: [0u8; 32],
         }
@@ -227,8 +286,21 @@ impl VaultBridge {
 
     pub fn lock(&mut self) {
         self.active_root_key = None; // Zeroized automatically on Drop by VaultRootKey!
+        self.vaults.clear();
         self.items.clear();
         self.last_objects_digest = [0u8; 32];
+    }
+
+    fn vault_by_id(&self, id: &str) -> Option<&BridgeVault> {
+        self.vaults.iter().find(|v| v.id == id)
+    }
+
+    fn default_vault_id(&self) -> Option<String> {
+        self.vaults
+            .iter()
+            .find(|v| v.is_default)
+            .or_else(|| self.vaults.first())
+            .map(|v| v.id.clone())
     }
 
     /// Hot-reloads `profiles.json` and any new `.kfobj` written on disk by Keyfold Desktop App.
@@ -253,8 +325,9 @@ impl VaultBridge {
         };
         let digest = compute_objects_dir_digest(&self.root_dir, &profile.space_id());
         if digest != self.last_objects_digest
-            && let Ok(items) = reconstruct_items(&self.root_dir, &profile, root_key)
+            && let Ok((vaults, items)) = reconstruct_state(&self.root_dir, &profile, root_key)
         {
+            self.vaults = vaults;
             self.items = items;
             self.last_objects_digest = digest;
         }
@@ -263,6 +336,16 @@ impl VaultBridge {
     pub fn status_json(&mut self, sas_code: &str) -> JsonValue {
         self.refresh_from_disk_if_changed();
         let identities = JsonValue::Array(self.profiles.iter().map(BridgeProfile::to_json).collect());
+        let vaults = JsonValue::Array(
+            self.vaults
+                .iter()
+                .map(|v| {
+                    let count = self.items.iter().filter(|i| i.vault_id == v.id).count();
+                    v.to_summary_json(count)
+                })
+                .collect(),
+        );
+        let default_vault_id = self.default_vault_id().unwrap_or_default();
         obj(vec![
             ("locked", JsonValue::Bool(!self.is_unlocked())),
             ("vaultDir", jstr(self.root_dir.to_string_lossy().to_string())),
@@ -271,6 +354,8 @@ impl VaultBridge {
                 None => JsonValue::Null,
             }),
             ("identities", identities),
+            ("defaultVaultId", jstr(default_vault_id)),
+            ("vaults", vaults),
             ("itemCount", JsonValue::Number(self.items.len() as i64)),
             ("sasCode", jstr(sas_code)),
             ("desktopBridge", JsonValue::Bool(false)),
@@ -337,11 +422,97 @@ impl VaultBridge {
 
         self.active_profile_id = Some(profile.id.clone());
         self.active_root_key = Some(root_key);
+        self.vaults.clear();
         self.items.clear();
+
+        let _ = self.create_vault("个人", "user", "indigo", "", true)?;
 
         Ok(obj(vec![
             ("profile", profile.to_json()),
             ("emergencyKit", jstr(emergency_kit)),
+        ]))
+    }
+
+    pub fn create_vault(
+        &mut self,
+        name: &str,
+        icon: &str,
+        color: &str,
+        notes: &str,
+        is_default: bool,
+    ) -> Result<JsonValue, &'static str> {
+        let Some(root_key) = self.active_root_key.as_ref() else {
+            return Err("vault_locked");
+        };
+        let active_id = self.active_profile_id.clone().ok_or("vault_locked")?;
+        let profile = self
+            .profiles
+            .iter()
+            .find(|p| p.id == active_id)
+            .cloned()
+            .ok_or("identity_not_found")?;
+
+        let clean_name = name.trim();
+        if clean_name.is_empty() {
+            return Err("empty_vault_name");
+        }
+        if self
+            .vaults
+            .iter()
+            .any(|v| v.name.eq_ignore_ascii_case(clean_name))
+        {
+            return Err("duplicate_vault_name");
+        }
+
+        let mut id_raw = [0u8; 16];
+        let mut rev_bytes = [0u8; 32];
+        fill_random(&mut id_raw).map_err(|_| "rng_failed")?;
+        fill_random(&mut rev_bytes).map_err(|_| "rng_failed")?;
+        let now_ms = now_unix_secs().saturating_mul(1000);
+        let make_default = is_default || self.vaults.is_empty();
+
+        let mut vault = BridgeVault {
+            id: format_uuid_v4(&id_raw),
+            name: clean_name.to_string(),
+            icon: if icon.trim().is_empty() { "lock".to_string() } else { icon.trim().to_string() },
+            color: if color.trim().is_empty() { "indigo".to_string() } else { color.trim().to_string() },
+            notes: notes.trim().to_string(),
+            is_default: make_default,
+            is_deleted: false,
+            created_at_ms: now_ms,
+            updated_at_ms: now_ms,
+            revision_id: rev_bytes,
+            object_id_hex: String::new(),
+        };
+
+        let header = RecordHeader {
+            kind: RecordKind::ItemRevision,
+            vault_id: VaultId(profile.vault_id),
+            key_generation: KeyGeneration::new(profile.key_generation)
+                .map_err(|_| "invalid_generation")?,
+            revision_id: RevisionId(rev_bytes),
+            parents: RecordParents::Genesis,
+            author: DeviceId(profile.device_id),
+        };
+        let plaintext = vault.to_record_json().to_json_string();
+        let sealed = SealedRecord::seal(root_key, header, plaintext.as_bytes())
+            .map_err(|_| "seal_failed")?;
+        let sealed_bytes = sealed.to_bytes().map_err(|_| "encode_failed")?;
+        let oid_hex = bytes_to_hex(sealed.object_id().map_err(|_| "oid_failed")?.as_bytes());
+        save_sealed_object(&self.root_dir, &profile.space_id(), &oid_hex, &sealed_bytes)?;
+        vault.object_id_hex = oid_hex;
+
+        if make_default {
+            for existing in &mut self.vaults {
+                existing.is_default = false;
+            }
+        }
+        self.vaults.push(vault.clone());
+        self.last_objects_digest = compute_objects_dir_digest(&self.root_dir, &profile.space_id());
+
+        Ok(obj(vec![
+            ("created", JsonValue::Bool(true)),
+            ("vault", vault.to_summary_json(0)),
         ]))
     }
 
@@ -371,10 +542,11 @@ impl VaultBridge {
             .open_with_password(master_password, &secret_key, VaultId(profile.vault_id))
             .map_err(|_| "auth_failed")?;
 
-        let items = reconstruct_items(&self.root_dir, &profile, &root_key)?;
+        let (vaults, items) = reconstruct_state(&self.root_dir, &profile, &root_key)?;
         self.last_objects_digest = compute_objects_dir_digest(&self.root_dir, &profile.space_id());
         self.active_profile_id = Some(profile.id.clone());
         self.active_root_key = Some(root_key);
+        self.vaults = vaults;
         self.items = items;
 
         Ok(obj(vec![
@@ -396,7 +568,7 @@ impl VaultBridge {
             .iter()
             .filter(|i| i.item_kind == "login" && i.domain == clean)
             .enumerate()
-            .map(|(idx, i)| i.to_metadata_json(idx == 0))
+            .map(|(idx, i)| i.to_metadata_json(idx == 0, self.vault_by_id(&i.vault_id)))
             .collect();
         Ok(obj(vec![
             ("domain", jstr(clean)),
@@ -404,16 +576,23 @@ impl VaultBridge {
         ]))
     }
 
-    pub fn list_items(&mut self, query: &str, kind_filter: Option<&str>) -> Result<JsonValue, &'static str> {
+    pub fn list_items(
+        &mut self,
+        query: &str,
+        kind_filter: Option<&str>,
+        vault_id: Option<&str>,
+    ) -> Result<JsonValue, &'static str> {
         self.refresh_from_disk_if_changed();
         if !self.is_unlocked() {
             return Err("vault_locked");
         }
         let q = query.trim().to_ascii_lowercase();
         let kf = kind_filter.unwrap_or("").trim();
+        let vf = vault_id.unwrap_or("").trim();
         let matched: Vec<JsonValue> = self
             .items
             .iter()
+            .filter(|i| vf.is_empty() || vf == "all" || i.vault_id == vf)
             .filter(|i| kf.is_empty() || kf == "all" || i.item_kind == kf)
             .filter(|i| {
                 q.is_empty()
@@ -426,7 +605,7 @@ impl VaultBridge {
                         .filter(|(k, _)| k.as_str() != "sshPrivateKey")
                         .any(|(_, v)| v.to_ascii_lowercase().contains(&q))
             })
-            .map(|i| i.to_metadata_json(false))
+            .map(|i| i.to_metadata_json(false, self.vault_by_id(&i.vault_id)))
             .collect();
         Ok(obj(vec![("items", JsonValue::Array(matched))]))
     }
@@ -464,8 +643,12 @@ impl VaultBridge {
             (JsonValue::Null, JsonValue::Number(0))
         };
 
+        let item_vault = self.vault_by_id(&item.vault_id);
         Ok(obj(vec![
             ("id", jstr(item.id.clone())),
+            ("vaultId", jstr(item.vault_id.clone())),
+            ("vaultName", jstr(item_vault.map(|v| v.name.as_str()).unwrap_or(""))),
+            ("vaultColor", jstr(item_vault.map(|v| v.color.as_str()).unwrap_or("indigo"))),
             ("itemKind", jstr(item.item_kind.clone())),
             ("title", jstr(item.title.clone())),
             ("domain", jstr(item.domain.clone())),
@@ -516,6 +699,7 @@ impl VaultBridge {
     pub fn save_item(
         &mut self,
         existing_id: Option<&str>,
+        vault_id: Option<&str>,
         item_kind: Option<&str>,
         title: &str,
         domain: &str,
@@ -594,6 +778,14 @@ impl VaultBridge {
             })
             .cloned();
 
+        let target_vault_id = vault_id
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && self.vaults.iter().any(|x| x.id == *v))
+            .map(String::from)
+            .or_else(|| existing.as_ref().map(|e| e.vault_id.clone()))
+            .or_else(|| self.default_vault_id())
+            .ok_or("no_vault_available")?;
+
         let mut rev_bytes = [0u8; 32];
         fill_random(&mut rev_bytes).map_err(|_| "rng_failed")?;
 
@@ -602,7 +794,7 @@ impl VaultBridge {
             None => {
                 let mut id_raw = [0u8; 16];
                 fill_random(&mut id_raw).map_err(|_| "rng_failed")?;
-                format!("itm_{}", bytes_to_hex(&id_raw))
+                format_uuid_v4(&id_raw)
             }
         };
 
@@ -631,6 +823,8 @@ impl VaultBridge {
 
         let new_item = BridgeLoginItem {
             id: item_id,
+            vault_id: target_vault_id,
+            is_deleted: false,
             item_kind: kind.to_string(),
             title: clean_title,
             domain: clean_domain,
@@ -674,9 +868,10 @@ impl VaultBridge {
             self.items.insert(0, saved_item.clone());
         }
 
+        let item_vault = self.vault_by_id(&saved_item.vault_id);
         Ok(obj(vec![
             ("saved", JsonValue::Bool(true)),
-            ("item", saved_item.to_metadata_json(false)),
+            ("item", saved_item.to_metadata_json(false, item_vault)),
         ]))
     }
 
@@ -729,26 +924,32 @@ pub fn normalize_exact_domain(input: &str) -> Result<String, &'static str> {
     Ok(clean)
 }
 
-fn reconstruct_items(
+fn reconstruct_state(
     root_dir: &Path,
     profile: &BridgeProfile,
     root_key: &VaultRootKey,
-) -> Result<Vec<BridgeLoginItem>, &'static str> {
+) -> Result<(Vec<BridgeVault>, Vec<BridgeLoginItem>), &'static str> {
     let obj_dir = root_dir.join("spaces").join(profile.space_id()).join("objects");
     let Ok(entries) = fs::read_dir(&obj_dir) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
 
     let vid = VaultId(profile.vault_id);
     let key_gen = KeyGeneration::new(profile.key_generation).map_err(|_| "invalid_gen")?;
 
-    struct OpenedRec {
+    struct OpenedItemRec {
         item: BridgeLoginItem,
         rev: [u8; 32],
         parents: RecordParents,
     }
+    struct OpenedVaultRec {
+        vault: BridgeVault,
+        rev: [u8; 32],
+        parents: RecordParents,
+    }
 
-    let mut by_item: BTreeMap<String, Vec<OpenedRec>> = BTreeMap::new();
+    let mut by_vault: BTreeMap<String, Vec<OpenedVaultRec>> = BTreeMap::new();
+    let mut by_item: BTreeMap<String, Vec<OpenedItemRec>> = BTreeMap::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|s| s.to_str()) != Some("kfobj") {
@@ -763,38 +964,70 @@ fn reconstruct_items(
         let Ok(text) = std::str::from_utf8(&plain) else { continue };
         let Some(val) = parse_json(text) else { continue };
 
-        let item_id = val.get_str("id").unwrap_or("").to_string();
-        if item_id.is_empty() {
-            continue;
-        }
-        let totp_secret = extract_primary_totp(&val);
-        let mut dev_meta = BTreeMap::new();
-        if let Some(dm) = val.get("devMeta").and_then(JsonValue::as_object) {
-            for (k, v) in dm {
-                if let Some(s) = v.as_str() {
-                    dev_meta.insert(k.clone(), s.to_string());
+        match val.get_str("recordType") {
+            Some("vault") => {
+                let vault_id = val.get_str("id").unwrap_or("").to_string();
+                if vault_id.is_empty() {
+                    continue;
                 }
+                let vault = BridgeVault {
+                    id: vault_id.clone(),
+                    name: val.get_str("name").unwrap_or("").to_string(),
+                    icon: val.get_str("icon").unwrap_or("lock").to_string(),
+                    color: val.get_str("color").unwrap_or("indigo").to_string(),
+                    notes: val.get_str("notes").unwrap_or("").to_string(),
+                    is_default: val.get_bool("isDefault").unwrap_or(false),
+                    is_deleted: val.get_bool("isDeleted").unwrap_or(false),
+                    created_at_ms: val.get_u64("createdAtMs").unwrap_or(0),
+                    updated_at_ms: val.get_u64("updatedAtMs").unwrap_or(0),
+                    revision_id: *sealed.header.revision_id.as_bytes(),
+                    object_id_hex: oid_hex,
+                };
+                by_vault.entry(vault_id).or_default().push(OpenedVaultRec {
+                    rev: *sealed.header.revision_id.as_bytes(),
+                    parents: sealed.header.parents,
+                    vault,
+                });
             }
+            Some("item") => {
+                let item_id = val.get_str("id").unwrap_or("").to_string();
+                let item_vault_id = val.get_str("vaultId").unwrap_or("").to_string();
+                if item_id.is_empty() || item_vault_id.is_empty() {
+                    continue;
+                }
+                let totp_secret = extract_primary_totp(&val);
+                let mut dev_meta = BTreeMap::new();
+                if let Some(dm) = val.get("devMeta").and_then(JsonValue::as_object) {
+                    for (k, v) in dm {
+                        if let Some(s) = v.as_str() {
+                            dev_meta.insert(k.clone(), s.to_string());
+                        }
+                    }
+                }
+                let item = BridgeLoginItem {
+                    id: item_id.clone(),
+                    vault_id: item_vault_id,
+                    is_deleted: val.get_bool("isDeleted").unwrap_or(false),
+                    item_kind: normalize_item_kind(val.get_str("itemKind")).to_string(),
+                    title: val.get_str("title").unwrap_or("").to_string(),
+                    domain: val.get_str("domain").unwrap_or("").to_ascii_lowercase(),
+                    username: val.get_str("username").unwrap_or("").to_string(),
+                    password: val.get_str("password").unwrap_or("").to_string(),
+                    notes: val.get_str("notes").unwrap_or("").to_string(),
+                    totp_secret,
+                    dev_meta,
+                    updated_at_ms: val.get_u64("updatedAtMs").unwrap_or(0),
+                    revision_id: *sealed.header.revision_id.as_bytes(),
+                    object_id_hex: oid_hex,
+                };
+                by_item.entry(item_id).or_default().push(OpenedItemRec {
+                    rev: *sealed.header.revision_id.as_bytes(),
+                    parents: sealed.header.parents,
+                    item,
+                });
+            }
+            _ => continue,
         }
-        let item = BridgeLoginItem {
-            id: item_id.clone(),
-            item_kind: normalize_item_kind(val.get_str("itemKind")).to_string(),
-            title: val.get_str("title").unwrap_or("").to_string(),
-            domain: val.get_str("domain").unwrap_or("").to_ascii_lowercase(),
-            username: val.get_str("username").unwrap_or("").to_string(),
-            password: val.get_str("password").unwrap_or("").to_string(),
-            notes: val.get_str("notes").unwrap_or("").to_string(),
-            totp_secret,
-            dev_meta,
-            updated_at_ms: val.get_u64("updatedAtMs").unwrap_or(0),
-            revision_id: *sealed.header.revision_id.as_bytes(),
-            object_id_hex: oid_hex,
-        };
-        by_item.entry(item_id).or_default().push(OpenedRec {
-            rev: *sealed.header.revision_id.as_bytes(),
-            parents: sealed.header.parents,
-            item,
-        });
     }
 
     let mut scope_hasher = Sha256::new();
@@ -802,77 +1035,145 @@ fn reconstruct_items(
     scope_hasher.update(profile.vault_id);
     scope_hasher.update(profile.key_generation.to_be_bytes());
     let scope = SyncScope(scope_hasher.finalize().into());
-    let mut resolved = Vec::new();
 
-    for (_id, recs) in by_item {
-        let genesis = recs.iter().find(|r| matches!(r.parents, RecordParents::Genesis));
-        let Some(gen_rec) = genesis else {
-            if let Some(latest) = recs.into_iter().max_by_key(|r| r.item.updated_at_ms) {
-                resolved.push(latest.item);
-            }
-            continue;
-        };
-
-        let mut hist = History::from_checkpoint(scope, SyncRevision(gen_rec.rev));
-        let mut observed: Vec<[u8; 32]> = vec![gen_rec.rev];
-        let mut remaining: Vec<&OpenedRec> = recs.iter().filter(|r| r.rev != gen_rec.rev).collect();
-
-        while !remaining.is_empty() {
-            let mut progressed = false;
-            let mut next = Vec::new();
-            for r in remaining {
-                let ready = match r.parents {
-                    RecordParents::Genesis => true,
-                    RecordParents::Edit(p) => observed.contains(p.as_bytes()),
-                    RecordParents::Merge(a, b) => {
-                        observed.contains(a.as_bytes()) && observed.contains(b.as_bytes())
-                    }
-                };
-                if ready {
-                    match r.parents {
-                        RecordParents::Edit(p) => {
-                            let _ = hist.observe_authenticated(
-                                scope,
-                                SyncRevision(r.rev),
-                                SyncParents::Edit(SyncRevision(*p.as_bytes())),
-                            );
-                        }
-                        RecordParents::Merge(a, b) => {
-                            let _ = hist.observe_authenticated(
-                                scope,
-                                SyncRevision(r.rev),
-                                SyncParents::Merge(
-                                    SyncRevision(*a.as_bytes()),
-                                    SyncRevision(*b.as_bytes()),
-                                ),
-                            );
-                        }
-                        RecordParents::Genesis => {}
-                    }
-                    observed.push(r.rev);
-                    progressed = true;
-                } else {
-                    next.push(r);
-                }
-            }
-            if !progressed {
-                break;
-            }
-            remaining = next;
-        }
-
-        let heads: Vec<[u8; 32]> = hist.heads().iter().map(|h| h.0).collect();
-        if let Some(best) = recs
+    let mut resolved_vaults: Vec<BridgeVault> = Vec::new();
+    for (_id, recs) in by_vault {
+        let heads = resolve_dag_heads(
+            scope,
+            &recs.iter().map(|r| (r.rev, r.parents)).collect::<Vec<_>>(),
+        );
+        let head_recs: Vec<BridgeVault> = recs
             .into_iter()
             .filter(|r| heads.contains(&r.rev))
-            .max_by_key(|r| r.item.updated_at_ms)
-        {
-            resolved.push(best.item);
+            .map(|r| r.vault)
+            .collect();
+        let active: Vec<BridgeVault> = head_recs.into_iter().filter(|v| !v.is_deleted).collect();
+        if let Some(best) = active.into_iter().max_by_key(|v| v.updated_at_ms) {
+            resolved_vaults.push(best);
+        }
+    }
+    resolved_vaults.sort_by(|a, b| {
+        b.is_default
+            .cmp(&a.is_default)
+            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    if !resolved_vaults.is_empty() && !resolved_vaults.iter().any(|v| v.is_default) {
+        if let Some(first) = resolved_vaults.first_mut() {
+            first.is_default = true;
+        }
+    } else if resolved_vaults.iter().filter(|v| v.is_default).count() > 1 {
+        let winner_id = resolved_vaults
+            .iter()
+            .filter(|v| v.is_default)
+            .max_by_key(|v| v.updated_at_ms)
+            .map(|v| v.id.clone());
+        for v in &mut resolved_vaults {
+            v.is_default = Some(v.id.as_str()) == winner_id.as_deref();
+        }
+    }
+    let default_vault_id = resolved_vaults
+        .iter()
+        .find(|v| v.is_default)
+        .or_else(|| resolved_vaults.first())
+        .map(|v| v.id.clone());
+
+    let mut resolved_items = Vec::new();
+    for (_id, recs) in by_item {
+        let heads = resolve_dag_heads(
+            scope,
+            &recs.iter().map(|r| (r.rev, r.parents)).collect::<Vec<_>>(),
+        );
+        let head_recs: Vec<BridgeLoginItem> = recs
+            .into_iter()
+            .filter(|r| heads.contains(&r.rev))
+            .map(|r| r.item)
+            .collect();
+        let active: Vec<BridgeLoginItem> = head_recs.into_iter().filter(|i| !i.is_deleted).collect();
+        if let Some(mut best) = active.into_iter().max_by_key(|i| i.updated_at_ms) {
+            if !resolved_vaults.iter().any(|v| v.id == best.vault_id)
+                && let Some(ref fallback) = default_vault_id
+            {
+                best.vault_id = fallback.clone();
+            }
+            resolved_items.push(best);
         }
     }
 
-    resolved.sort_by_key(|a| std::cmp::Reverse(a.updated_at_ms));
-    Ok(resolved)
+    resolved_items.sort_by_key(|a| std::cmp::Reverse(a.updated_at_ms));
+    Ok((resolved_vaults, resolved_items))
+}
+
+fn resolve_dag_heads(scope: SyncScope, nodes: &[([u8; 32], RecordParents)]) -> Vec<[u8; 32]> {
+    let Some((gen_rev, _)) = nodes
+        .iter()
+        .find(|(_, p)| matches!(p, RecordParents::Genesis))
+    else {
+        return nodes.iter().map(|(rev, _)| *rev).collect();
+    };
+    let mut hist = History::from_checkpoint(scope, SyncRevision(*gen_rev));
+    let mut observed: Vec<[u8; 32]> = vec![*gen_rev];
+    let mut remaining: Vec<([u8; 32], RecordParents)> = nodes
+        .iter()
+        .copied()
+        .filter(|(rev, _)| rev != gen_rev)
+        .collect();
+
+    while !remaining.is_empty() {
+        let mut progressed = false;
+        let mut next = Vec::new();
+        for (rev, parents) in remaining {
+            let ready = match parents {
+                RecordParents::Genesis => true,
+                RecordParents::Edit(p) => observed.contains(p.as_bytes()),
+                RecordParents::Merge(a, b) => {
+                    observed.contains(a.as_bytes()) && observed.contains(b.as_bytes())
+                }
+            };
+            if ready {
+                match parents {
+                    RecordParents::Edit(p) => {
+                        let _ = hist.observe_authenticated(
+                            scope,
+                            SyncRevision(rev),
+                            SyncParents::Edit(SyncRevision(*p.as_bytes())),
+                        );
+                    }
+                    RecordParents::Merge(a, b) => {
+                        let _ = hist.observe_authenticated(
+                            scope,
+                            SyncRevision(rev),
+                            SyncParents::Merge(
+                                SyncRevision(*a.as_bytes()),
+                                SyncRevision(*b.as_bytes()),
+                            ),
+                        );
+                    }
+                    RecordParents::Genesis => {}
+                }
+                observed.push(rev);
+                progressed = true;
+            } else {
+                next.push((rev, parents));
+            }
+        }
+        if !progressed {
+            break;
+        }
+        remaining = next;
+    }
+
+    hist.heads().iter().map(|h| h.0).collect()
+}
+
+fn format_uuid_v4(raw: &[u8; 16]) -> String {
+    let mut b = *raw;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    )
 }
 
 fn extract_primary_totp(val: &JsonValue) -> String {
@@ -1064,4 +1365,76 @@ fn now_unix_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vault_bridge_multi_vault_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "kf-nh-mv-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let mut bridge = VaultBridge::open(dir.clone());
+        bridge.create_identity("Alice", "user", "nh-master-pw!").unwrap();
+
+        let status = bridge.status_json("000000");
+        let vaults = status.get("vaults").and_then(JsonValue::as_array).unwrap();
+        assert_eq!(vaults.len(), 1);
+        let default_vault_id = status.get_str("defaultVaultId").unwrap().to_string();
+        assert!(!default_vault_id.is_empty());
+
+        let work_resp = bridge
+            .create_vault("Work", "work", "emerald", "Team", false)
+            .unwrap();
+        let work_id = work_resp
+            .get("vault")
+            .and_then(|v| v.get_str("id"))
+            .unwrap()
+            .to_string();
+
+        bridge
+            .save_item(
+                None,
+                Some(&work_id),
+                Some("login"),
+                "Work Git",
+                "git.work.test",
+                "alice",
+                "secret-pw-1",
+                "",
+                "",
+                BTreeMap::new(),
+            )
+            .unwrap();
+
+        let filtered = bridge.list_items("", None, Some(&work_id)).unwrap();
+        assert_eq!(
+            filtered.get("items").and_then(JsonValue::as_array).unwrap().len(),
+            1
+        );
+        let empty = bridge.list_items("", None, Some(&default_vault_id)).unwrap();
+        assert_eq!(
+            empty.get("items").and_then(JsonValue::as_array).unwrap().len(),
+            0
+        );
+
+        bridge.lock();
+        bridge.unlock(None, "nh-master-pw!").unwrap();
+        let status2 = bridge.status_json("000000");
+        assert_eq!(
+            status2.get("vaults").and_then(JsonValue::as_array).unwrap().len(),
+            2
+        );
+        let filtered2 = bridge.list_items("", None, Some(&work_id)).unwrap();
+        assert_eq!(
+            filtered2.get("items").and_then(JsonValue::as_array).unwrap().len(),
+            1
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

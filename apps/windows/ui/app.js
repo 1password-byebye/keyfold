@@ -6,6 +6,26 @@ const $ = (id) => document.getElementById(id);
 const t = (key, params) => (window.KeyfoldI18n ? window.KeyfoldI18n.t(key, params) : key);
 
 const GLYPH_EMOJI = { user: '👤', work: '💼', house: '🏠', shield: '🛡️', star: '⭐' };
+const VAULT_ICON_EMOJI = {
+  lock: '🔒',
+  user: '👤',
+  work: '💼',
+  house: '🏠',
+  server: '🖥️',
+  creditCard: '💳',
+  shield: '🛡️',
+  star: '⭐',
+  folder: '📁'
+};
+const VAULT_COLOR_HEX = {
+  indigo: '#3E5176',
+  emerald: '#087567',
+  amber: '#C4710E',
+  rose: '#C32B41',
+  violet: '#6D44B8',
+  teal: '#0E7C86',
+  slate: '#5A6577'
+};
 const KIND_KEYS = ['login', 'apiCredential', 'server', 'database', 'secureNote'];
 function kindMeta(kind) {
   const k = KIND_KEYS.includes(kind) ? kind : 'login';
@@ -50,11 +70,43 @@ let migrationState = {
   tab: 'file', // 'file' | 'cli'
   preview: null,
   dedupPolicy: 'skip',
+  vaultMode: 'preserve', // 'preserve' | 'single'
+  targetVaultId: '',
   localPath: '',
   shredAfterImport: false,
   busy: false,
   lastReport: null
 };
+
+function activeVaultFilterId() {
+  return nav.startsWith('vault:') ? nav.slice(6) : null;
+}
+
+function vaultById(id) {
+  return (state?.vaults || []).find((v) => v.id === id) || null;
+}
+
+function defaultVaultId() {
+  return state?.defaultVaultId || state?.vaults?.find((v) => v.isDefault)?.id || state?.vaults?.[0]?.id || '';
+}
+
+function vaultItemCount(vaultId) {
+  return (state?.items || []).filter((i) => i.vaultId === vaultId).length;
+}
+
+function vaultColorHex(color) {
+  return VAULT_COLOR_HEX[color] || VAULT_COLOR_HEX.indigo;
+}
+
+function vaultIconEmoji(icon) {
+  return VAULT_ICON_EMOJI[icon] || '🔒';
+}
+
+function renderVaultPill(vault) {
+  if (!vault) return '';
+  const col = vaultColorHex(vault.color);
+  return `<span class="vault-pill"><span class="vault-dot" style="background:${col}"></span>${esc(vault.name)}</span>`;
+}
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -188,8 +240,12 @@ async function refreshAll() {
       extensionError = e.message;
     }
   } else if (state.isUnlocked) {
+    if (nav.startsWith('vault:') && !(state.vaults || []).some((v) => v.id === nav.slice(6))) {
+      nav = 'all';
+    }
     const kindFilter = nav.startsWith('kind:') ? nav.slice(5) : null;
-    groupsCache = await api('/api/items/groups', { query: searchText, sortAlphabetical: sortAlpha, kindFilter });
+    const vaultId = activeVaultFilterId();
+    groupsCache = await api('/api/items/groups', { query: searchText, sortAlphabetical: sortAlpha, kindFilter, vaultId });
   } else {
     groupsCache = [];
   }
@@ -268,6 +324,31 @@ function render() {
   $('sideHonestStatus').textContent = honestStatusText(state.honestSyncState);
   $('sideLanPort').textContent = state.lanListeningPort ? t('sync.lanListening', { port: state.lanListeningPort }) : '尚未开启局域网同步';
 
+  // Render Vaults list in sidebar
+  const vaults = state.vaults || [];
+  const sideVaultList = $('sideVaultList');
+  if (sideVaultList) {
+    sideVaultList.innerHTML = vaults.map((v) => {
+      const cnt = vaultItemCount(v.id);
+      const isAct = nav === `vault:${v.id}`;
+      return `
+        <button class="side-item ${isAct ? 'active' : ''}" data-nav="vault:${esc(v.id)}" title="${esc(v.notes || v.name)}">
+          <span class="side-vault-label">
+            <span class="vault-dot" style="background:${vaultColorHex(v.color)}"></span>
+            <span>${vaultIconEmoji(v.icon)}</span>
+            <span class="side-vault-name">${esc(v.name)}</span>
+          </span>
+          <span class="side-count">${cnt}</span>
+        </button>`;
+    }).join('');
+    sideVaultList.querySelectorAll('[data-nav]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        nav = btn.dataset.nav;
+        await refreshAll();
+      });
+    });
+  }
+
   document.querySelectorAll('.side-item').forEach((el) => el.classList.toggle('active', el.dataset.nav === nav));
 
   renderMiddleColumn();
@@ -332,7 +413,29 @@ function renderMiddleColumn() {
     selectedAccountId = groups[0]?.accounts?.[0]?.id || null;
   }
 
+  const activeVaultId = activeVaultFilterId();
+  const activeVault = activeVaultId ? vaultById(activeVaultId) : null;
+  const vaults = state.vaults || [];
+  const showRowVaultBadge = !activeVault && vaults.length > 1;
+
   mid.innerHTML = `
+    ${activeVault ? `
+      <div class="vault-header-bar">
+        <div class="vault-header-left">
+          <div class="vault-icon-badge" style="background:${vaultColorHex(activeVault.color)}">${vaultIconEmoji(activeVault.icon)}</div>
+          <div style="min-width:0">
+            <div class="row-gap" style="gap:6px">
+              <strong style="font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(activeVault.name)}</strong>
+              ${activeVault.isDefault ? `<span class="pill ok">${esc(t('vault.defaultBadge'))}</span>` : ''}
+            </div>
+            <div style="font-size:12px;color:var(--sub)">${esc(t('vault.itemCount', { count: vaultItemCount(activeVault.id) }))}${activeVault.notes ? ` · ${esc(activeVault.notes)}` : ''}</div>
+          </div>
+        </div>
+        <div class="row-gap" style="gap:4px;flex:none">
+          <button id="btnVaultHeaderEdit" class="ghost-icon" type="button" title="${esc(t('vault.edit'))}">✏️</button>
+          ${vaults.length > 1 ? `<button id="btnVaultHeaderDelete" class="ghost-icon" type="button" title="${esc(t('vault.deleteTitle'))}">🗑️</button>` : ''}
+        </div>
+      </div>` : ''}
     <div class="mid-search-bar">
       <input id="midSearch" class="input" placeholder="${esc(t('win.searchPlaceholder'))}" value="${esc(searchText)}" />
       <select id="midSort" class="input" style="width:94px;flex:none">
@@ -347,7 +450,9 @@ function renderMiddleColumn() {
              <strong>${searchText ? '没有找到匹配的记录' : '这个分类还没有记录'}</strong>
              <button id="btnMidAdd" class="btn primary sm" style="margin-top:6px">+ 添加记录</button>
            </div>`
-        : groups.map((g) => `
+        : groups.map((g) => {
+          const itemVault = showRowVaultBadge ? vaultById(g.accounts[0]?.vaultId) : null;
+          return `
           <button class="plat-row ${g.domain === selectedGroupKey ? 'active' : ''}" data-gkey="${esc(g.domain)}">
             ${renderLogo(g.accounts[0]?.domain || g.domain, g.title, 38, g.itemKind)}
             <div class="plat-info">
@@ -357,11 +462,18 @@ function renderMiddleColumn() {
               </div>
               <div class="plat-sub">${esc(g.subtitle)}</div>
             </div>
-            ${g.isMultiAccount
-              ? `<span class="pill">${g.accounts.length} 账号</span>`
-              : (g.itemKind !== 'login' ? `<span class="pill">${esc(kindMeta(g.itemKind).short)}</span>` : '')}
-          </button>`).join('')}
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none">
+              ${g.isMultiAccount
+                ? `<span class="pill">${g.accounts.length} 账号</span>`
+                : (g.itemKind !== 'login' ? `<span class="pill">${esc(kindMeta(g.itemKind).short)}</span>` : '')}
+              ${itemVault ? renderVaultPill(itemVault) : ''}
+            </div>
+          </button>`;
+        }).join('')}
     </div>`;
+
+  $('btnVaultHeaderEdit')?.addEventListener('click', () => { if (activeVault) openVaultEditorModal(activeVault); });
+  $('btnVaultHeaderDelete')?.addEventListener('click', () => { if (activeVault) openDeleteVaultModal(activeVault); });
 
   $('midSearch')?.addEventListener('input', async (e) => {
     searchText = e.target.value;
@@ -412,6 +524,8 @@ function renderDetailColumn() {
   const km = kindMeta(kind);
   const snippet = computeQuickCopy(acc);
   const m = acc.devMeta || {};
+  const accVault = vaultById(acc.vaultId);
+  const allVaults = state.vaults || [];
 
   const showUser = kind === 'login' || Boolean(acc.username);
   const showPw = kind === 'login' || Boolean(acc.password);
@@ -464,12 +578,20 @@ function renderDetailColumn() {
               <h1 class="detail-title">${esc(acc.title)}</h1>
               <button id="btnDetFav" class="ghost-icon" title="收藏">${group.isFavorite ? '⭐' : '☆'}</button>
             </div>
-            <div class="detail-sub">${kind === 'login' ? `🌐 ${esc(acc.domain)}` : `🛡️ ${esc(km.title)} · 不会自动填入网页`}</div>
+            <div class="detail-sub" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span>${kind === 'login' ? `🌐 ${esc(acc.domain)}` : `🛡️ ${esc(km.title)} · 不会自动填入网页`}</span>
+              ${accVault ? renderVaultPill(accVault) : ''}
+            </div>
           </div>
         </div>
         <div class="detail-actions">
           ${kind === 'login' ? '<button id="btnDetAddSame" class="btn secondary">+ 同平台账号</button>' : ''}
+          ${allVaults.length > 1 ? `
+            <select id="detMoveVault" class="input" style="width:auto;max-width:168px;padding:7px 10px" title="${esc(t('vault.moveTo'))}">
+              ${allVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === acc.vaultId ? 'selected' : ''}>${vaultIconEmoji(v.icon)} ${esc(v.name)}</option>`).join('')}
+            </select>` : ''}
           <button id="btnDetEdit" class="btn primary">编辑</button>
+          <button id="btnDetDelete" class="btn danger" title="${esc(t('app.delete'))}">🗑️</button>
         </div>
       </div>
 
@@ -617,7 +739,29 @@ function renderDetailColumn() {
     } catch (e) { showToast(e.message); }
   });
   $('btnDetEdit')?.addEventListener('click', () => openItemEditorModal(acc));
-  $('btnDetAddSame')?.addEventListener('click', () => openItemEditorModal(null, { title: acc.title, domain: acc.domain, lockDomain: true }));
+  $('btnDetAddSame')?.addEventListener('click', () => openItemEditorModal(null, { title: acc.title, domain: acc.domain, vaultId: acc.vaultId, lockDomain: true }));
+  $('detMoveVault')?.addEventListener('change', async (e) => {
+    const targetId = e.target.value;
+    if (!targetId || targetId === acc.vaultId) return;
+    try {
+      await api('/api/items/move', { itemId: acc.id, targetVaultId: targetId });
+      const target = vaultById(targetId);
+      showToast(t('vault.movedToast', { name: target?.name || '' }));
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message);
+      await refreshAll();
+    }
+  });
+  $('btnDetDelete')?.addEventListener('click', async () => {
+    if (!confirm(`${t('app.delete')} "${acc.title}"?`)) return;
+    try {
+      await api('/api/items/delete', { itemId: acc.id });
+      selectedAccountId = null;
+      showToast(t('app.delete'));
+      await refreshAll();
+    } catch (err) { showToast(err.message); }
+  });
   $('btnSetDefaultAcc')?.addEventListener('click', async () => {
     await api('/api/items/default-account', { accountId: acc.id, domain: acc.domain });
     showToast(`已将 ${acc.username} 设为默认账号`);
@@ -758,7 +902,7 @@ function renderConflictWorkbench(det) {
 
 // MARK: - Dual-Channel Sync Center (LAN KFS1 + Synology Syncd)
 function hasLocalRecords() {
-  return !!(state?.isUnlocked && (state.items?.length || state.conflicts?.length));
+  return !!(state?.isUnlocked && (state.items?.length || state.conflicts?.length || (state.vaults?.length || 0) > 1));
 }
 
 function pairingTitle() {
@@ -1096,6 +1240,10 @@ function renderIdentitySecurity(det) {
     <div class="detail-wrap">
       <h1 class="detail-title">${esc(t('win.securityTitle'))}</h1>
       <div class="card tight">
+        <div class="card-row" style="cursor:pointer" id="secManageVaults">
+          <div><strong>🗂️ ${esc(t('vault.manage'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('vault.countSub', { count: (state.vaults || []).length }))}</div></div>
+          <span>›</span>
+        </div>
         <div class="card-row" style="cursor:pointer" id="secChangePw">
           <div><strong>🔑 ${esc(t('auth.changePassword'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.changePasswordSub'))}</div></div>
           <span>›</span>
@@ -1130,6 +1278,7 @@ function renderIdentitySecurity(det) {
       <button id="secLockNow" class="btn danger" style="max-width:300px">🔒 ${esc(t('app.lockNow'))}</button>
     </div>`;
 
+  $('secManageVaults')?.addEventListener('click', openVaultManagerModal);
   $('secChangePw')?.addEventListener('click', openChangePasswordModal);
   $('secViewKit')?.addEventListener('click', openEmergencyKitModal);
   $('secOpenPair')?.addEventListener('click', openPairingModal);
@@ -1432,22 +1581,219 @@ function applyDatabaseAddress(baseMeta, raw, selectedEngine, currentUsername, cu
   return { meta, username: resolvedUser, password: resolvedPass };
 }
 
+function openVaultEditorModal(existingVault = null) {
+  const isEdit = Boolean(existingVault);
+  let icon = existingVault?.icon || 'lock';
+  let color = existingVault?.color || 'indigo';
+  const isOnlyVault = isEdit && (state?.vaults || []).length <= 1;
+  const isDefaultInit = existingVault ? Boolean(existingVault.isDefault) : false;
+
+  showModal(isEdit ? t('vault.edit') : t('vault.create'), `
+    <label class="field-label">${esc(t('vault.nameLabel'))}</label>
+    <input id="veName" class="input" placeholder="${esc(t('vault.namePlaceholder'))}" value="${esc(existingVault?.name || '')}" />
+
+    <label class="field-label">${esc(t('vault.iconLabel'))}</label>
+    <div class="chip-bar" id="veIcons">
+      ${Object.entries(VAULT_ICON_EMOJI).map(([k, em]) => `<button type="button" class="chip ${k === icon ? 'active' : ''}" data-vi="${k}">${em}</button>`).join('')}
+    </div>
+
+    <label class="field-label">${esc(t('vault.colorLabel'))}</label>
+    <div class="vault-color-bar" id="veColors">
+      ${Object.entries(VAULT_COLOR_HEX).map(([k, hex]) => `<button type="button" class="vault-color-swatch ${k === color ? 'active' : ''}" data-vc="${k}" style="background:${hex}" title="${k}"></button>`).join('')}
+    </div>
+
+    <label class="field-label">${esc(t('vault.notesLabel'))}</label>
+    <input id="veNotes" class="input" placeholder="${esc(t('vault.notesPlaceholder'))}" value="${esc(existingVault?.notes || '')}" />
+
+    <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer">
+      <input id="veDefault" type="checkbox" ${isDefaultInit ? 'checked' : ''} ${isOnlyVault || isDefaultInit ? 'disabled' : ''} />
+      <span>${esc(t('vault.setAsDefault'))}</span>
+    </label>
+
+    <p id="veErr" class="err-text"></p>
+    <button id="btnVeSave" class="btn primary lg" style="margin-top:8px">${esc(isEdit ? t('app.save') : t('vault.create'))}</button>
+  `);
+
+  document.querySelectorAll('#veIcons [data-vi]').forEach((b) => b.addEventListener('click', () => {
+    icon = b.dataset.vi;
+    document.querySelectorAll('#veIcons [data-vi]').forEach((x) => x.classList.toggle('active', x === b));
+  }));
+  document.querySelectorAll('#veColors [data-vc]').forEach((b) => b.addEventListener('click', () => {
+    color = b.dataset.vc;
+    document.querySelectorAll('#veColors [data-vc]').forEach((x) => x.classList.toggle('active', x === b));
+  }));
+  $('btnVeSave').addEventListener('click', async () => {
+    $('veErr').textContent = '';
+    const name = $('veName').value.trim();
+    if (!name) { $('veErr').textContent = t('vault.errEmptyName'); return; }
+    const notes = $('veNotes').value.trim();
+    const isDefault = Boolean($('veDefault').checked);
+    try {
+      if (isEdit) {
+        const updated = await api('/api/vaults/update', {
+          id: existingVault.id,
+          name,
+          icon,
+          color,
+          notes,
+          isDefault: isDefault ? true : null
+        });
+        closeModal();
+        showToast(t('vault.updatedToast', { name: updated.name }));
+      } else {
+        const created = await api('/api/vaults/create', { name, icon, color, notes, isDefault });
+        nav = `vault:${created.id}`;
+        closeModal();
+        showToast(t('vault.createdToast', { name: created.name }));
+      }
+      await refreshAll();
+    } catch (e) {
+      $('veErr').textContent = e.message;
+    }
+  });
+}
+
+function openDeleteVaultModal(targetVault) {
+  const vaults = state?.vaults || [];
+  if (vaults.length <= 1) {
+    showToast(t('vault.errLastVault'));
+    return;
+  }
+  const otherVaults = vaults.filter((v) => v.id !== targetVault.id);
+  const count = vaultItemCount(targetVault.id);
+  let mode = 'move';
+  let destId = otherVaults.find((v) => v.isDefault)?.id || otherVaults[0]?.id || '';
+
+  const renderDelete = () => {
+    showModal(t('vault.deleteTitle'), `
+      ${count === 0 ? `
+        <div class="callout warn" style="margin-bottom:12px">
+          ${esc(t('vault.deleteEmptyConfirm', { name: targetVault.name }))}
+        </div>
+      ` : `
+        <p style="margin:0 0 12px;font-size:13.5px;color:var(--sub)">${esc(t('vault.deleteNonEmptyDesc', { name: targetVault.name, count }))}</p>
+        <label class="vault-radio-card ${mode === 'move' ? 'active' : ''}" id="vdOptMove">
+          <input type="radio" name="vdMode" value="move" ${mode === 'move' ? 'checked' : ''} />
+          <div style="flex:1">
+            <strong>${esc(t('vault.deleteMoveOption'))}</strong>
+            ${mode === 'move' ? `
+              <label class="field-label">${esc(t('vault.deleteTargetLabel'))}</label>
+              <select id="vdTargetSelect" class="input">
+                ${otherVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === destId ? 'selected' : ''}>${vaultIconEmoji(v.icon)} ${esc(v.name)}</option>`).join('')}
+              </select>` : ''}
+          </div>
+        </label>
+        <label class="vault-radio-card danger ${mode === 'delete' ? 'active' : ''}" id="vdOptDelete">
+          <input type="radio" name="vdMode" value="delete" ${mode === 'delete' ? 'checked' : ''} />
+          <div style="flex:1">
+            <strong style="color:var(--danger)">${esc(t('vault.deleteWithItemsOption', { count }))}</strong>
+            ${mode === 'delete' ? `
+              <label style="display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:12.5px;color:var(--danger);cursor:pointer">
+                <input id="vdConfirmDanger" type="checkbox" />
+                <span>${esc(t('vault.deleteWithItemsConfirm', { name: targetVault.name, count }))}</span>
+              </label>` : ''}
+          </div>
+        </label>
+      `}
+      <p id="vdErr" class="err-text"></p>
+      <div class="row-gap" style="justify-content:flex-end;margin-top:10px">
+        <button id="btnVdCancel" class="btn secondary">${esc(t('app.cancel'))}</button>
+        <button id="btnVdConfirm" class="btn danger" ${count > 0 && mode === 'delete' ? 'disabled' : ''}>${esc(t('vault.deleteBtn'))}</button>
+      </div>
+    `);
+
+    $('vdOptMove')?.addEventListener('click', (e) => {
+      if (e.target.tagName === 'SELECT' || e.target.tagName === 'OPTION') return;
+      if (mode !== 'move') { mode = 'move'; renderDelete(); }
+    });
+    $('vdOptDelete')?.addEventListener('click', (e) => {
+      if (e.target.id === 'vdConfirmDanger') return;
+      if (mode !== 'delete') { mode = 'delete'; renderDelete(); }
+    });
+    $('vdTargetSelect')?.addEventListener('change', (e) => { destId = e.target.value; });
+    $('vdConfirmDanger')?.addEventListener('change', (e) => {
+      $('btnVdConfirm').disabled = !e.target.checked;
+    });
+    $('btnVdCancel')?.addEventListener('click', closeModal);
+    $('btnVdConfirm')?.addEventListener('click', async () => {
+      $('vdErr').textContent = '';
+      try {
+        await api('/api/vaults/delete', {
+          id: targetVault.id,
+          mode: count === 0 ? 'delete' : mode,
+          targetVaultId: mode === 'move' ? destId : null
+        });
+        if (nav === `vault:${targetVault.id}`) nav = 'all';
+        closeModal();
+        showToast(t('vault.deletedToast', { name: targetVault.name }));
+        await refreshAll();
+      } catch (e) {
+        $('vdErr').textContent = e.message;
+      }
+    });
+  };
+  renderDelete();
+}
+
+function openVaultManagerModal() {
+  const vaults = state?.vaults || [];
+  showModal(t('vault.manage'), `
+    <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+      ${vaults.map((v) => `
+        <div class="card" style="padding:11px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div class="row-gap" style="min-width:0">
+            <div class="vault-icon-badge" style="background:${vaultColorHex(v.color)}">${vaultIconEmoji(v.icon)}</div>
+            <div style="min-width:0">
+              <div class="row-gap" style="gap:6px">
+                <strong>${esc(v.name)}</strong>
+                ${v.isDefault ? `<span class="pill ok">${esc(t('vault.defaultBadge'))}</span>` : ''}
+              </div>
+              <div style="font-size:12px;color:var(--sub)">${esc(t('vault.itemCount', { count: vaultItemCount(v.id) }))}${v.notes ? ` · ${esc(v.notes)}` : ''}</div>
+            </div>
+          </div>
+          <div class="row-gap" style="flex:none">
+            <button class="btn secondary sm" data-vm-edit="${esc(v.id)}">${esc(t('app.edit'))}</button>
+            ${vaults.length > 1 ? `<button class="btn danger sm" data-vm-del="${esc(v.id)}">${esc(t('app.delete'))}</button>` : ''}
+          </div>
+        </div>`).join('')}
+    </div>
+    <button id="btnVmCreate" class="btn primary lg">＋ ${esc(t('vault.create'))}</button>
+  `);
+  $('btnVmCreate')?.addEventListener('click', () => openVaultEditorModal(null));
+  document.querySelectorAll('[data-vm-edit]').forEach((b) => b.addEventListener('click', () => {
+    const v = vaultById(b.dataset.vmEdit);
+    if (v) openVaultEditorModal(v);
+  }));
+  document.querySelectorAll('[data-vm-del]').forEach((b) => b.addEventListener('click', () => {
+    const v = vaultById(b.dataset.vmDel);
+    if (v) openDeleteVaultModal(v);
+  }));
+}
+
 function openItemEditorModal(existing, prefill = {}) {
   const isEdit = Boolean(existing);
   let kind = existing?.itemKind || prefill.itemKind || (nav.startsWith('kind:') ? nav.slice(5) : 'login');
   const m = existing?.devMeta || {};
   let customSections = structuredClone(existing?.sections?.length ? existing.sections : [{ id: crypto.randomUUID(), name: '', fields: [] }]);
+  let selectedVaultId = existing?.vaultId || prefill.vaultId || activeVaultFilterId() || defaultVaultId();
 
   const renderForm = () => {
     const km = kindMeta(kind);
     const srvAddrInit = kind === 'server' ? formatServerAddress(m) : '';
     const dbAddrInit = kind === 'database' ? formatDatabaseAddress(m) : '';
     const hasCustomFields = customSections.some((sec) => sec.fields && sec.fields.length > 0);
+    const vaults = state?.vaults || [];
     showModal(isEdit ? `${t('app.edit')} · ${km.short}` : `${t('app.add')} · ${km.short}`, `
       ${!isEdit && !prefill.lockDomain ? `
         <div class="chip-bar" id="edKindBar">
           ${KIND_KEYS.map((k) => `<button type="button" class="chip ${k === kind ? 'active' : ''}" data-ek="${k}">${esc(kindMeta(k).short)}</button>`).join('')}
         </div>` : ''}
+
+      ${vaults.length > 0 ? `
+        <label class="field-label">${esc(t('vault.belongsTo'))}</label>
+        <select id="edVault" class="input">
+          ${vaults.map((v) => `<option value="${esc(v.id)}" ${v.id === selectedVaultId ? 'selected' : ''}>${vaultIconEmoji(v.icon)} ${esc(v.name)}${v.isDefault ? ` (${t('vault.defaultBadge')})` : ''}</option>`).join('')}
+        </select>` : ''}
 
       <label class="field-label">名称</label>
       <input id="edTitle" class="input" placeholder="${esc(km.titleHint)}" value="${esc(existing?.title || prefill.title || '')}" ${prefill.lockDomain ? 'disabled' : ''} />
@@ -1607,6 +1953,7 @@ function openItemEditorModal(existing, prefill = {}) {
     modalCleanup = () => document.removeEventListener('paste', onModalPaste);
 
     document.querySelectorAll('#edKindBar .chip').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.ek; renderForm(); }));
+    $('edVault')?.addEventListener('change', (e) => { selectedVaultId = e.target.value; });
     $('btnEdGen')?.addEventListener('click', async () => {
       const r = await api('/api/generator', { mode: 'random', length: 22, includeSymbols: true });
       $('edPw').value = r.password;
@@ -1658,6 +2005,7 @@ function openItemEditorModal(existing, prefill = {}) {
       try {
         const saved = await api('/api/items/save', {
           existingId: existing?.id || null,
+          vaultId: $('edVault')?.value || selectedVaultId || null,
           itemKind: kind,
           title: $('edTitle').value.trim(),
           domain: kind === 'login' ? ($('edDomain')?.value?.trim() || '') : (existing?.domain || ''),
@@ -1978,6 +2326,26 @@ async function renderMigrationCenter(det) {
             </select>
           </div>
 
+          ${(prev.summary.vaultNames || []).length > 0 ? `
+            <div class="callout neutral" style="font-size:12.5px">
+              🗂️ ${esc(t('migrate.sourceVaultsDetected', { vaults: prev.summary.vaultNames.join(' · ') }))}
+            </div>` : ''}
+
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <label style="font-size:13px;font-weight:600">${esc(t('migrate.vaultModeLabel'))}:</label>
+            <select id="migVaultModeSelect" class="input" style="max-width:280px">
+              <option value="preserve" ${migrationState.vaultMode === 'preserve' ? 'selected' : ''}>${esc(t('migrate.vaultModePreserve'))}</option>
+              <option value="single" ${migrationState.vaultMode === 'single' ? 'selected' : ''}>${esc(t('migrate.vaultModeSingle'))}</option>
+            </select>
+            ${migrationState.vaultMode === 'single' ? `
+              <select id="migTargetVaultSelect" class="input" style="max-width:220px">
+                ${(state.vaults || []).map((v) => {
+                  const chosen = migrationState.targetVaultId || defaultVaultId();
+                  return `<option value="${esc(v.id)}" ${v.id === chosen ? 'selected' : ''}>${vaultIconEmoji(v.icon)} ${esc(v.name)}</option>`;
+                }).join('')}
+              </select>` : ''}
+          </div>
+
           ${migrationState.localPath ? `
             <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--danger);cursor:pointer">
               <input id="migShredCheck" type="checkbox" ${migrationState.shredAfterImport ? 'checked' : ''} />
@@ -2098,6 +2466,16 @@ async function renderMigrationCenter(det) {
   $('migDedupSelect')?.addEventListener('change', (e) => {
     migrationState.dedupPolicy = e.target.value;
   });
+  $('migVaultModeSelect')?.addEventListener('change', (e) => {
+    migrationState.vaultMode = e.target.value;
+    if (migrationState.vaultMode === 'single' && !migrationState.targetVaultId) {
+      migrationState.targetVaultId = defaultVaultId();
+    }
+    renderMigrationCenter(det);
+  });
+  $('migTargetVaultSelect')?.addEventListener('change', (e) => {
+    migrationState.targetVaultId = e.target.value;
+  });
   $('migShredCheck')?.addEventListener('change', (e) => {
     migrationState.shredAfterImport = e.target.checked;
   });
@@ -2113,6 +2491,8 @@ async function renderMigrationCenter(det) {
       const report = await api('/api/migration/commit', {
         items: migrationState.preview.items,
         dedupPolicy: migrationState.dedupPolicy,
+        vaultMode: migrationState.vaultMode,
+        targetVaultId: migrationState.vaultMode === 'single' ? (migrationState.targetVaultId || defaultVaultId()) : null,
         shredLocalPath: migrationState.shredAfterImport ? migrationState.localPath : null
       });
       migrationState.lastReport = report;
@@ -2193,6 +2573,7 @@ $('sideIdentitySwitch').addEventListener('change', async (e) => {
 });
 $('btnSideCreateId').addEventListener('click', openCreateIdentityModal);
 $('btnSidePair').addEventListener('click', openReceivePairing);
+$('btnSideCreateVault')?.addEventListener('click', () => openVaultEditorModal(null));
 $('sideSyncCard').addEventListener('click', async () => {
   nav = (state?.conflicts?.length > 0) ? 'conflicts' : 'syncCenter';
   await refreshAll();

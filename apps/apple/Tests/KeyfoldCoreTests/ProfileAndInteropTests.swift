@@ -3,8 +3,12 @@ import KeyfoldCore
 import Testing
 
 @Test func androidItemPreservesDatesAndCustomFields() throws {
+    let vaultID = UUID(uuidString: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")!
     let data = Data("""
-        {"id":"cbecedfa-9292-4155-8233-43fd41f3de44","title":"Interop",
+        {"recordType":"item","id":"cbecedfa-9292-4155-8233-43fd41f3de44",
+         "vaultId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","isDeleted":false,
+         "itemKind":"login","title":"Interop","domain":"interop.test",
+         "username":"alice","password":"pw","notes":"",
          "updatedAtMs":1700000000123,"lastUsedAtMs":1700000000456,
          "revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
          "sections":[{"id":"914f1b02-ed0f-4c3d-a8ba-44f2536c3c5e","name":"Test",
@@ -12,6 +16,7 @@ import Testing
          "label":"PIN","value":"example","region":"","postal":""}]}]}
         """.utf8)
     let item = try JSONDecoder().decode(LoginItem.self, from: data)
+    #expect(item.vaultID == vaultID)
     #expect(item.revisionID == Data(count: 32))
     #expect(item.updatedAt == Date(timeIntervalSince1970: 1700000000.123))
     #expect(item.lastUsedAt == Date(timeIntervalSince1970: 1700000000.456))

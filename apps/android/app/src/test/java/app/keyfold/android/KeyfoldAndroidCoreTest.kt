@@ -22,7 +22,10 @@ import app.keyfold.android.core.SynologyHubClient
 import app.keyfold.android.core.SynologyNetworkSafety
 import app.keyfold.android.core.TransportException
 import app.keyfold.android.core.VaultActionException
+import app.keyfold.android.core.VaultColor
 import app.keyfold.android.core.VaultController
+import app.keyfold.android.core.VaultDeleteStrategy
+import app.keyfold.android.core.VaultIcon
 import app.keyfold.android.core.VaultItemKind
 import app.keyfold.android.core.toHexLower
 import kotlinx.coroutines.runBlocking
@@ -334,7 +337,7 @@ class KeyfoldAndroidCoreTest {
             // 2. Real TCP KFS1 Ciphertext Sync: Device A starts server, Device B pulls
             val portA = devA.startLANServer(port = 0, advertiseNsd = false)
             val sync1 = devB.syncWithLANPeer("127.0.0.1", portA)
-            assertEquals(1, sync1.downloadedCount)
+            assertEquals(2, sync1.downloadedCount) // 1 default VaultRecord + 1 LoginItem
             assertEquals(0, sync1.conflictCount)
             assertEquals("v1-initial-password", devB.uiState.value.items.first().password)
             assertTrue(devB.activeProfile?.honestSyncState is HonestSyncState.P2pVerified)
@@ -425,12 +428,12 @@ class KeyfoldAndroidCoreTest {
         controller.initiateSynologyBinding("https://nas.home.arpa:8443")
         controller.approveSynologyBinding()
         val hubSummary = controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
-        assertEquals(1, hubSummary.uploadedCount)
+        assertEquals(2, hubSummary.uploadedCount) // 1 default VaultRecord + 1 LoginItem
         assertNull(hubSummary.missingParentHex)
         assertEquals(0, controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB).uploadedCount)
         // The same channel can point to another, empty, server.
         blindHubObjects.clear()
-        assertEquals(1, controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB).uploadedCount)
+        assertEquals(2, controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB).uploadedCount)
         val mismatch = controller.syncWithTransport(hubTransport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { false })
         assertFalse(mismatch.checkpointVerified)
         assertNull(controller.activeProfile?.lastPeerVerifiedAtMs)
@@ -478,7 +481,7 @@ class KeyfoldAndroidCoreTest {
         )
         assertTrue(freshPhone.uiState.value.isUnlocked)
         val recoveredSync = freshPhone.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
-        assertEquals(1, recoveredSync.downloadedCount)
+        assertEquals(2, recoveredSync.downloadedCount) // 1 default VaultRecord + 1 LoginItem
         assertEquals("notion-secret-pw", freshPhone.uiState.value.items.first().password)
         val stale = controller.syncWithTransport(hubTransport, SyncChannelKind.PEER_DIRECT) {
             controller.saveLoginItem(existingId = item.id, title = item.title, domain = item.domain,
@@ -756,5 +759,125 @@ class KeyfoldAndroidCoreTest {
         assertEquals("require", dsnMeta.sslMode)
         assertEquals("admin", dsnUser)
         assertEquals("P@ss+1", dsnPass)
+    }
+
+    @Test
+    fun testMultiVaultCRUDMoveDeleteStrategiesAndCrossDeviceSync() = runBlocking {
+        val dirA = newTempDir("kf_android_mv_a")
+        val dirB = newTempDir("kf_android_mv_b")
+        val devA = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dirA), deviceDisplayNameOverride = "Pixel 9")
+        val devB = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dirB), deviceDisplayNameOverride = "Tablet")
+        val pw = "android-multi-vault-2026!"
+
+        // 1. Account creation seeds default vault
+        devA.createIdentity("Alice", IdentityGlyph.USER, pw)
+        assertEquals(1, devA.uiState.value.vaults.size)
+        val personal = devA.uiState.value.defaultVault!!
+        assertTrue(personal.isDefault)
+
+        // Cannot delete last vault
+        try {
+            devA.deleteVault(personal.id, VaultDeleteStrategy.DeleteItems)
+            fail("Expected CANNOT_DELETE_LAST_VAULT")
+        } catch (e: VaultActionException) {
+            assertEquals(VaultActionException.Kind.CANNOT_DELETE_LAST_VAULT, e.kind)
+        }
+
+        // 2. Create Work & DevOps vaults; duplicate name rejected
+        val work = devA.createVault("Work", VaultIcon.WORK, VaultColor.EMERALD, "Team vault")
+        val devops = devA.createVault("DevOps", VaultIcon.SERVER, VaultColor.AMBER, "Infra")
+        assertEquals(3, devA.uiState.value.vaults.size)
+        try {
+            devA.createVault("work", VaultIcon.LOCK, VaultColor.SLATE)
+            fail("Expected DUPLICATE_VAULT_NAME")
+        } catch (e: VaultActionException) {
+            assertEquals(VaultActionException.Kind.DUPLICATE_VAULT_NAME, e.kind)
+        }
+
+        // Rename & recolor Work -> Engineering
+        val eng = devA.updateVault(work.id, "Engineering", VaultIcon.SHIELD, VaultColor.TEAL, "Eng notes", null)
+        assertEquals("Engineering", eng.name)
+        assertEquals(VaultColor.TEAL, eng.color)
+
+        // 3. Save items into distinct vaults & verify vault-scoped filtering and cross-vault same-username isolation
+        val personalGh = devA.saveLoginItem(
+            vaultId = personal.id,
+            title = "GitHub Personal",
+            domain = "github.com",
+            username = "alice@example.com",
+            password = "PersonalPw!1"
+        )
+        val engGh = devA.saveLoginItem(
+            vaultId = eng.id,
+            title = "GitHub Eng",
+            domain = "github.com",
+            username = "alice@example.com",
+            password = "EngPw!2"
+        )
+        val bastion = devA.saveLoginItem(
+            vaultId = devops.id,
+            itemKind = VaultItemKind.SERVER,
+            title = "Prod Bastion",
+            domain = "",
+            username = "deploy",
+            password = "BastionPw!3",
+            devMeta = DevCredentialMeta(host = "10.0.0.10", port = "22")
+        )
+        assertEquals(1, devA.itemCountInVault(personal.id))
+        assertEquals(1, devA.itemCountInVault(eng.id))
+        assertEquals(1, devA.itemCountInVault(devops.id))
+        assertEquals(listOf(personalGh.id), devA.accounts("github.com", personal.id).map { it.id })
+        assertEquals(listOf(engGh.id), devA.accounts("github.com", eng.id).map { it.id })
+
+        // 4. Move item across vaults
+        val moved = devA.moveItem(bastion.id, eng.id)
+        assertEquals(eng.id, moved.vaultId)
+        assertEquals(2, devA.itemCountInVault(eng.id))
+        assertEquals(0, devA.itemCountInVault(devops.id))
+
+        // 5. Pair & sync over real TCP LAN KFS1
+        val (portB, _, _) = devB.startReceivingPairing(port = 0, advertiseNsd = false)
+        try {
+            val (offer, _) = devA.fetchPeerPairingOffer("127.0.0.1", portB)
+            devA.completeXWingPairingAsSender(offer, "127.0.0.1", portB, devB.uiState.value.pairingCode!!)
+            assertTrue(devB.unlockSelectedIdentity(pw))
+            val portA = devA.startLANServer(port = 0, advertiseNsd = false)
+            devB.syncWithLANPeer("127.0.0.1", portA)
+            assertEquals(3, devB.uiState.value.vaults.size)
+            assertEquals(3, devB.uiState.value.items.size)
+            assertEquals("Engineering", devB.vaultById(moved.vaultId)?.name)
+
+            // 6. Strategy A: Delete default vault moving items to Engineering -> Engineering promoted to default
+            devA.deleteVault(personal.id, VaultDeleteStrategy.MoveItems(eng.id))
+            assertEquals(2, devA.uiState.value.vaults.size)
+            assertEquals(eng.id, devA.uiState.value.defaultVault?.id)
+            assertEquals(eng.id, devA.uiState.value.items.first { it.id == personalGh.id }.vaultId)
+
+            // 7. Strategy B: Delete DevOps WITH its item -> tombstones persist across sync & unlock
+            val doomed = devA.saveLoginItem(
+                vaultId = devops.id,
+                title = "Temp Secret",
+                domain = "temp.internal",
+                username = "tmp",
+                password = "TempPw!4"
+            )
+            devA.deleteVault(devops.id, VaultDeleteStrategy.DeleteItems)
+            assertEquals(1, devA.uiState.value.vaults.size)
+            assertNull(devA.uiState.value.items.firstOrNull { it.id == doomed.id })
+
+            devB.syncWithLANPeer("127.0.0.1", portA)
+            assertEquals(1, devB.uiState.value.vaults.size)
+            assertEquals(eng.id, devB.uiState.value.defaultVault?.id)
+            assertNull(devB.uiState.value.items.firstOrNull { it.id == doomed.id })
+            assertEquals(3, devB.uiState.value.items.size)
+
+            devB.lockCurrentSession()
+            assertTrue(devB.unlockSelectedIdentity(pw))
+            assertEquals(1, devB.uiState.value.vaults.size)
+            assertEquals(3, devB.uiState.value.items.size)
+        } finally {
+            devA.stopLANServer()
+            devB.stopLANServer()
+        }
     }
 }

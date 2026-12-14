@@ -32,6 +32,7 @@ public enum SyncEngineError: LocalizedError, Equatable, Sendable {
 /// Decrypted, authenticated vault state reconstructed strictly from immutable `.kfobj` records
 /// validated through Rust `keyfold-crypto` + `keyfold-sync::History`.
 public struct ReconstructedVaultState: Sendable, Equatable {
+    public let vaults: [VaultRecord]
     public let items: [LoginItem]
     public let conflicts: [ConflictBranch]
     public let headRevisionHexes: [String]
@@ -49,10 +50,19 @@ public enum SyncEngine {
     public static let maxObjectBytes: Int = 4 * 1024 * 1024 // 4 MiB
     public static let maxPaginationPages: Int = 256
 
+    private enum DecodedPayload: Sendable {
+        case vault(VaultRecord)
+        case item(LoginItem)
+    }
+
+    private struct RecordEnvelopeDiscriminator: Decodable {
+        let recordType: String
+    }
+
     private struct AuthenticatedRecord: Sendable {
         let objectIDHex: String
         let sealedBytes: Data
-        let item: LoginItem
+        let payload: DecodedPayload
         let revisionID: Data
         let parents: [Data]
         let authorDeviceID: Data
@@ -206,6 +216,7 @@ public enum SyncEngine {
                 logLines: logs
             )
             return (summary, ReconstructedVaultState(
+                vaults: localOnlyReconstructed.vaults,
                 items: localOnlyReconstructed.items,
                 conflicts: localOnlyReconstructed.conflicts,
                 headRevisionHexes: localOnlyReconstructed.headRevisionHexes,
@@ -278,13 +289,26 @@ public enum SyncEngine {
                 sealedBytes: bytes
             )
             guard Data(SHA256.hash(data: bytes)).hexLowercased == objHex else { throw TransportError.mismatchedContent }
-            var item = try decoder.decode(LoginItem.self, from: opened.plaintext)
-            item.objectIDHex = objHex
-            item.revisionID = opened.revisionID
+            let env = try decoder.decode(RecordEnvelopeDiscriminator.self, from: opened.plaintext)
+            let payload: DecodedPayload
+            switch env.recordType {
+            case "vault":
+                var v = try decoder.decode(VaultRecord.self, from: opened.plaintext)
+                v.objectIDHex = objHex
+                v.revisionID = opened.revisionID
+                payload = .vault(v)
+            case "item":
+                var item = try decoder.decode(LoginItem.self, from: opened.plaintext)
+                item.objectIDHex = objHex
+                item.revisionID = opened.revisionID
+                payload = .item(item)
+            default:
+                throw KeyfoldCryptoError.malformedEncoding
+            }
             byRevision[opened.revisionID] = AuthenticatedRecord(
                 objectIDHex: objHex,
                 sealedBytes: bytes,
-                item: item,
+                payload: payload,
                 revisionID: opened.revisionID,
                 parents: opened.parents,
                 authorDeviceID: opened.authorDeviceID
@@ -293,138 +317,194 @@ public enum SyncEngine {
         return Array(byRevision.values)
     }
 
+    private enum DAGResult {
+        case resolved(headIDs: [Data])
+        case missingParent(shortHex: String)
+    }
+
+    private static func evaluateEntityDAG(
+        records: [AuthenticatedRecord],
+        scope: Data
+    ) throws -> DAGResult {
+        let byRev = Dictionary(uniqueKeysWithValues: records.map { ($0.revisionID, $0) })
+
+        for rec in records {
+            for parentRev in rec.parents where byRev[parentRev] == nil {
+                return .missingParent(shortHex: "rev_" + parentRev.prefix(4).hexLowercased)
+            }
+        }
+
+        let roots = records
+            .filter { $0.parents.isEmpty }
+            .sorted { $0.revisionID.hexLowercased < $1.revisionID.hexLowercased }
+
+        guard let genesis = roots.first else {
+            if let firstParent = records.first?.parents.first {
+                return .missingParent(shortHex: "rev_" + firstParent.prefix(4).hexLowercased)
+            }
+            return .resolved(headIDs: [])
+        }
+
+        let history = try RustSyncHistory(scope: scope, checkpoint: genesis.revisionID)
+        var observed: Set<Data> = [genesis.revisionID]
+        var remaining = records.filter { $0.revisionID != genesis.revisionID }
+
+        var extraRoots: [AuthenticatedRecord] = []
+        remaining.removeAll { rec in
+            if rec.parents.isEmpty {
+                extraRoots.append(rec)
+                return true
+            }
+            return false
+        }
+
+        while !remaining.isEmpty {
+            var progressed = false
+            var nextRemaining: [AuthenticatedRecord] = []
+
+            for rec in remaining {
+                if rec.parents.allSatisfy({ observed.contains($0) }) {
+                    do {
+                        _ = try history.observeAuthenticated(
+                            scope: scope,
+                            revisionID: rec.revisionID,
+                            parents: rec.parents
+                        )
+                        observed.insert(rec.revisionID)
+                        progressed = true
+                    } catch HistoryObserveError.missingParent(let missing) {
+                        return .missingParent(shortHex: "rev_" + missing.prefix(4).hexLowercased)
+                    }
+                } else {
+                    nextRemaining.append(rec)
+                }
+            }
+
+            if !progressed {
+                if let missing = nextRemaining.first?.parents.first(where: { !observed.contains($0) }) {
+                    return .missingParent(shortHex: "rev_" + missing.prefix(4).hexLowercased)
+                }
+                break
+            }
+            remaining = nextRemaining
+        }
+
+        var headIDs = try history.heads()
+        for extra in extraRoots where !headIDs.contains(extra.revisionID) {
+            headIDs.append(extra.revisionID)
+        }
+        return .resolved(headIDs: headIDs)
+    }
+
     private static func evaluateHistory(
         records: [AuthenticatedRecord],
         vaultID: Data,
         generation: UInt32
     ) throws -> ReconstructedVaultState {
         let scope = RustCryptoCore.computeSyncScope(vaultID: vaultID, generation: generation)
-        let grouped = Dictionary(grouping: records, by: { $0.item.id })
 
+        var vaultGroups: [UUID: [AuthenticatedRecord]] = [:]
+        var itemGroups: [UUID: [AuthenticatedRecord]] = [:]
+        for rec in records {
+            switch rec.payload {
+            case .vault(let v):
+                vaultGroups[v.id, default: []].append(rec)
+            case .item(let it):
+                itemGroups[it.id, default: []].append(rec)
+            }
+        }
+
+        var resolvedVaults: [VaultRecord] = []
         var resolvedItems: [LoginItem] = []
         var conflicts: [ConflictBranch] = []
         var allHeads: [String] = []
 
-        for (itemID, itemRecords) in grouped {
+        // 1. Evaluate Vault DAGs
+        for (_, vaultRecs) in vaultGroups {
+            let byRev = Dictionary(uniqueKeysWithValues: vaultRecs.map { ($0.revisionID, $0) })
+            switch try evaluateEntityDAG(records: vaultRecs, scope: scope) {
+            case .missingParent(let shortHex):
+                return ReconstructedVaultState(
+                    vaults: [], items: [], conflicts: [], headRevisionHexes: [], missingParentHex: shortHex
+                )
+            case .resolved(let headIDs):
+                allHeads.append(contentsOf: headIDs.map(\.hexLowercased))
+                let headVaults: [VaultRecord] = headIDs
+                    .compactMap { rev -> VaultRecord? in
+                        guard case .vault(let v) = byRev[rev]?.payload else { return nil }
+                        return v
+                    }
+                    .sorted { a, b in
+                        if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+                        return a.revisionID.hexLowercased < b.revisionID.hexLowercased
+                    }
+                if var primary = headVaults.first, !primary.isDeleted {
+                    primary.headRevisionIDs = headIDs
+                    resolvedVaults.append(primary)
+                }
+            }
+        }
+
+        resolvedVaults.sort { a, b in
+            if a.isDefault != b.isDefault { return a.isDefault && !b.isDefault }
+            if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+            let cmp = a.name.localizedCompare(b.name)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return a.id.uuidString.lowercased() < b.id.uuidString.lowercased()
+        }
+
+        // Normalize default vault guarantee when multiple vaults claim isDefault due to concurrent edits.
+        if let firstDefaultIdx = resolvedVaults.firstIndex(where: \.isDefault) {
+            for idx in resolvedVaults.indices where idx != firstDefaultIdx {
+                resolvedVaults[idx].isDefault = false
+            }
+        } else if !resolvedVaults.isEmpty {
+            resolvedVaults[0].isDefault = true
+        }
+
+        let activeVaultIDs = Set(resolvedVaults.map(\.id))
+        let fallbackVaultID = resolvedVaults.first(where: \.isDefault)?.id ?? resolvedVaults.first?.id
+
+        // 2. Evaluate Item DAGs
+        for (itemID, itemRecords) in itemGroups {
             let byRev = Dictionary(uniqueKeysWithValues: itemRecords.map { ($0.revisionID, $0) })
-
-            // Check if any parent referenced by a revision is missing from the known set -> MissingParent!
-            for rec in itemRecords {
-                for parentRev in rec.parents {
-                    if byRev[parentRev] == nil {
-                        let shortMissing = "rev_" + parentRev.prefix(4).hexLowercased
-                        return ReconstructedVaultState(
-                            items: [],
-                            conflicts: [],
-                            headRevisionHexes: [],
-                            missingParentHex: shortMissing
-                        )
+            switch try evaluateEntityDAG(records: itemRecords, scope: scope) {
+            case .missingParent(let shortHex):
+                return ReconstructedVaultState(
+                    vaults: [], items: [], conflicts: [], headRevisionHexes: [], missingParentHex: shortHex
+                )
+            case .resolved(let headIDs):
+                allHeads.append(contentsOf: headIDs.map(\.hexLowercased))
+                let headItems: [LoginItem] = headIDs
+                    .compactMap { rev -> LoginItem? in
+                        guard case .item(let it) = byRev[rev]?.payload else { return nil }
+                        return it
                     }
-                }
-            }
-
-            // Locate genesis revision(s) (0 parents).
-            let roots = itemRecords
-                .filter { $0.parents.isEmpty }
-                .sorted { $0.revisionID.hexLowercased < $1.revisionID.hexLowercased }
-
-            guard let genesis = roots.first else {
-                // Non-empty record set without a genesis root means missing ancestor.
-                if let firstParent = itemRecords.first?.parents.first {
-                    let shortMissing = "rev_" + firstParent.prefix(4).hexLowercased
-                    return ReconstructedVaultState(
-                        items: [],
-                        conflicts: [],
-                        headRevisionHexes: [],
-                        missingParentHex: shortMissing
-                    )
-                }
-                continue
-            }
-
-            // Replay into Rust `core/sync::History` in topological order!
-            let history = try RustSyncHistory(scope: scope, checkpoint: genesis.revisionID)
-            var observed: Set<Data> = [genesis.revisionID]
-            var remaining = itemRecords.filter { $0.revisionID != genesis.revisionID }
-
-            // Handle rare case of multiple independent roots for the same logical UUID gracefully.
-            var extraRoots: [AuthenticatedRecord] = []
-            remaining.removeAll { rec in
-                if rec.parents.isEmpty {
-                    extraRoots.append(rec)
-                    return true
-                }
-                return false
-            }
-
-            while !remaining.isEmpty {
-                var progressed = false
-                var nextRemaining: [AuthenticatedRecord] = []
-
-                for rec in remaining {
-                    if rec.parents.allSatisfy({ observed.contains($0) }) {
-                        do {
-                            _ = try history.observeAuthenticated(
-                                scope: scope,
-                                revisionID: rec.revisionID,
-                                parents: rec.parents
-                            )
-                            observed.insert(rec.revisionID)
-                            progressed = true
-                        } catch HistoryObserveError.missingParent(let missing) {
-                            let shortMissing = "rev_" + missing.prefix(4).hexLowercased
-                            return ReconstructedVaultState(
-                                items: [],
-                                conflicts: [],
-                                headRevisionHexes: [],
-                                missingParentHex: shortMissing
-                            )
-                        }
-                    } else {
-                        nextRemaining.append(rec)
+                    .sorted { a, b in
+                        if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+                        return a.revisionID.hexLowercased < b.revisionID.hexLowercased
                     }
-                }
 
-                if !progressed {
-                    // Remaining nodes have an unresolvable/missing ancestor.
-                    if let missing = nextRemaining.first?.parents.first(where: { !observed.contains($0) }) {
-                        let shortMissing = "rev_" + missing.prefix(4).hexLowercased
-                        return ReconstructedVaultState(
-                            items: [],
-                            conflicts: [],
-                            headRevisionHexes: [],
-                            missingParentHex: shortMissing
-                        )
+                guard !headItems.isEmpty else { continue }
+                let liveHeads = headItems.filter { !$0.isDeleted }
+                if liveHeads.isEmpty {
+                    // Deleted (tombstone head, or all concurrent branches agreed on deletion).
+                    continue
+                }
+                if var primary = liveHeads.first {
+                    if !activeVaultIDs.contains(primary.vaultID), let fallback = fallbackVaultID {
+                        primary.vaultID = fallback
                     }
-                    break
+                    resolvedItems.append(primary)
                 }
-                remaining = nextRemaining
-            }
-
-            var headIDs = try history.heads()
-            for extra in extraRoots where !headIDs.contains(extra.revisionID) {
-                headIDs.append(extra.revisionID)
-            }
-
-            let headItems: [LoginItem] = headIDs
-                .compactMap { byRev[$0]?.item }
-                .sorted { a, b in
-                    if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
-                    return a.revisionID.hexLowercased < b.revisionID.hexLowercased
+                if headItems.count > 1, let first = liveHeads.first ?? headItems.first {
+                    conflicts.append(ConflictBranch(
+                        id: itemID,
+                        itemTitle: first.title,
+                        domain: first.domain,
+                        branches: headItems
+                    ))
                 }
-
-            allHeads.append(contentsOf: headIDs.map(\.hexLowercased))
-
-            if let primary = headItems.first {
-                resolvedItems.append(primary)
-            }
-            if headItems.count > 1, let first = headItems.first {
-                conflicts.append(ConflictBranch(
-                    id: itemID,
-                    itemTitle: first.title,
-                    domain: first.domain,
-                    branches: headItems
-                ))
             }
         }
 
@@ -433,6 +513,7 @@ public enum SyncEngine {
         allHeads.sort()
 
         return ReconstructedVaultState(
+            vaults: resolvedVaults,
             items: resolvedItems,
             conflicts: conflicts,
             headRevisionHexes: allHeads,

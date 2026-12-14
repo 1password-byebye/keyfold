@@ -13,6 +13,8 @@ public struct VaultHomeView: View {
     @State private var showIdentitySwitcher: Bool = false
     @State private var showSortSheet: Bool = false
     @State private var showAddNewItem: Bool = false
+    @State private var showCreateVault: Bool = false
+    @State private var showManageVaults: Bool = false
 
     public init(
         vault: VaultController,
@@ -25,11 +27,18 @@ public struct VaultHomeView: View {
     }
 
     private var platforms: [PlatformGroup] {
-        vault.platformGroups(matching: searchText, sortOrder: sortOrder, kindFilter: selectedKindFilter)
+        vault.platformGroups(
+            matching: searchText,
+            sortOrder: sortOrder,
+            kindFilter: selectedKindFilter,
+            vaultID: vault.selectedVaultID
+        )
     }
 
     private var favorites: [PlatformGroup] {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? vault.favoritePlatforms : []
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? vault.favoritePlatforms(inVault: vault.selectedVaultID)
+            : []
     }
 
     public var body: some View {
@@ -63,17 +72,99 @@ public struct VaultHomeView: View {
 
                         // Large title + inline honest sync status link
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("保险库")
+                            Text(vault.activeVault?.name ?? kfTr("vault.sectionTitle"))
                                 .font(.system(size: 34, weight: .bold))
                                 .tracking(-0.9)
                                 .foregroundStyle(Indigo21.ink)
+                                .lineLimit(1)
                             Spacer()
                             if let profile = vault.activeProfile {
                                 InlineSyncStatusLink(state: profile.honestSyncState, action: onOpenSyncTab)
                             }
                         }
                         .padding(.top, 16)
-                        .padding(.bottom, 14)
+                        .padding(.bottom, 10)
+
+                        // Horizontal Vault Selector Strip (All Vaults + each vault + New + Manage)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    vault.selectedVaultID = nil
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "square.stack.3d.up.fill")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                        Text(kfTr("vault.allVaults"))
+                                            .font(.system(size: 13, weight: .semibold))
+                                        Text("\(vault.items.count)")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .monospacedDigit()
+                                            .opacity(0.75)
+                                    }
+                                    .foregroundStyle(vault.selectedVaultID == nil ? .white : Indigo21.ink)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(vault.selectedVaultID == nil ? Indigo21.action : Indigo21.card, in: Capsule())
+                                    .overlay(Capsule().stroke(Indigo21.line, lineWidth: vault.selectedVaultID == nil ? 0 : 0.75))
+                                }
+                                .buttonStyle(.plain)
+
+                                ForEach(vault.vaults) { v in
+                                    let active = vault.selectedVaultID == v.id
+                                    Button {
+                                        vault.selectedVaultID = active ? nil : v.id
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: v.icon.sfSymbol)
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundStyle(active ? .white : v.color.swiftUIColor)
+                                            Text(v.name)
+                                                .font(.system(size: 13, weight: .semibold))
+                                            Text("\(vault.itemCount(inVault: v.id))")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .monospacedDigit()
+                                                .opacity(0.75)
+                                        }
+                                        .foregroundStyle(active ? .white : Indigo21.ink)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(active ? v.color.swiftUIColor : Indigo21.card, in: Capsule())
+                                        .overlay(Capsule().stroke(Indigo21.line, lineWidth: active ? 0 : 0.75))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                Button {
+                                    showCreateVault = true
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                        Text(kfTr("vault.create"))
+                                            .font(.system(size: 13, weight: .semibold))
+                                    }
+                                    .foregroundStyle(Indigo21.brand)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(Indigo21.tint, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    showManageVaults = true
+                                } label: {
+                                    Image(systemName: "slider.horizontal.3")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(Indigo21.sub)
+                                        .frame(width: 32, height: 32)
+                                        .background(Indigo21.card, in: Circle())
+                                        .overlay(Circle().stroke(Indigo21.line, lineWidth: 0.75))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(kfTr("vault.manage"))
+                            }
+                        }
+                        .padding(.bottom, 12)
 
                         // Search bar (`search`)
                         HStack(spacing: 8) {
@@ -179,7 +270,10 @@ public struct VaultHomeView: View {
                                     NavigationLink {
                                         destinationView(for: group)
                                     } label: {
-                                        PlatformListRow(group: group, isSearching: !searchText.isEmpty)
+                                        let badgeVault: VaultRecord? = (vault.selectedVaultID == nil && vault.vaults.count > 1 && !group.isMultiAccount)
+                                            ? vault.vault(for: group.primaryAccount.vaultID)
+                                            : nil
+                                        PlatformListRow(group: group, isSearching: !searchText.isEmpty, badgeVault: badgeVault)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -211,7 +305,19 @@ public struct VaultHomeView: View {
                     .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showAddNewItem) {
-                AddLoginItemView(vault: vault, mode: .newLogin)
+                AddLoginItemView(vault: vault, mode: .newLogin, initialVaultID: vault.selectedVaultID)
+            }
+            .sheet(isPresented: $showCreateVault) {
+                VaultEditorSheet(vault: vault) { created in
+                    vault.selectedVaultID = created.id
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showManageVaults) {
+                VaultManagerSheet(vault: vault)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
         }
     }
@@ -308,16 +414,22 @@ private struct FavoritePlatformTile: View {
 private struct PlatformListRow: View {
     let group: PlatformGroup
     let isSearching: Bool
+    var badgeVault: VaultRecord? = nil
 
     var body: some View {
         HStack(spacing: 13) {
             PlatformLogoView(domain: group.domain, title: group.title, size: 44, itemKind: group.itemKind)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(group.title)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(group.title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Indigo21.ink)
+                        .lineLimit(1)
+                    if let badgeVault {
+                        VaultPillBadge(vault: badgeVault)
+                    }
+                }
                 Text(subtitle)
                     .font(.system(size: 14))
                     .foregroundStyle(Indigo21.sub)

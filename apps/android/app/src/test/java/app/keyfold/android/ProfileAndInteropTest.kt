@@ -20,15 +20,19 @@ class ProfileAndInteropTest {
     @Test
     fun appleItemPreservesDatesFieldsAndHistoryID() {
         val data = """
-            {"id":"CBECEDFA-9292-4155-8233-43FD41F3DE44","title":"Interop",
-             "updatedAt":721692800.123,"lastUsedAt":721692800.456,
-             "revisionID":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            {"recordType":"item","id":"CBECEDFA-9292-4155-8233-43FD41F3DE44",
+             "vaultId":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","isDeleted":false,
+             "itemKind":"login","title":"Interop","domain":"interop.test",
+             "username":"alice","password":"pw","notes":"",
+             "updatedAtMs":1700000000123,"lastUsedAtMs":1700000000456,
+             "revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
              "sections":[{"id":"914F1B02-ED0F-4C3D-A8BA-44F2536C3C5E","name":"Test",
              "fields":[{"id":"CA8DF560-5E3A-45C7-AA18-C185AC81FE16","type":"password",
              "label":"PIN","value":"example","region":"","postal":""}]}]}
         """.trimIndent()
         val item = SyncEngine.decodeItem(data.toByteArray())
         assertEquals("cbecedfa-9292-4155-8233-43fd41f3de44", item.id)
+        assertEquals("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", item.vaultId)
         assertEquals(1700000000123L, item.updatedAtMs)
         assertEquals(1700000000456L, item.lastUsedAtMs)
         assertEquals(ExtraFieldType.PASSWORD, item.sections.single().fields.single().type)

@@ -10,8 +10,43 @@ extension VaultController {
         let kind = VaultItemKind(rawValue: request.string("itemKind"))
         switch request.string("op") {
         case "status":
-            return ["locked": false, "desktopBridge": true, "activeIdentityId": profile.id.uuidString,
-                    "identityName": profile.displayName, "itemCount": items.count]
+            let vaultList: [BrowserJSON] = vaults.map { v in
+                [
+                    "id": v.id.uuidString,
+                    "name": v.name,
+                    "icon": v.icon.rawValue,
+                    "color": v.color.rawValue,
+                    "isDefault": v.isDefault,
+                    "itemCount": itemCount(inVault: v.id)
+                ]
+            }
+            return [
+                "locked": false,
+                "desktopBridge": true,
+                "activeIdentityId": profile.id.uuidString,
+                "identityName": profile.displayName,
+                "itemCount": items.count,
+                "defaultVaultId": defaultVault?.id.uuidString ?? "",
+                "vaults": vaultList
+            ]
+        case "create_vault":
+            let name = request.string("name")
+            let icon = VaultIcon(rawValue: request.string("icon")) ?? .lock
+            let color = VaultColor(rawValue: request.string("color")) ?? .indigo
+            let notes = request.string("notes")
+            let makeDefault = request["isDefault"] as? Bool ?? false
+            let created = try createVault(name: name, icon: icon, color: color, notes: notes, markAsDefault: makeDefault)
+            return [
+                "created": true,
+                "vault": [
+                    "id": created.id.uuidString,
+                    "name": created.name,
+                    "icon": created.icon.rawValue,
+                    "color": created.color.rawValue,
+                    "isDefault": created.isDefault,
+                    "itemCount": 0
+                ]
+            ]
         case "lock":
             lockCurrentSession()
             return ["locked": true]
@@ -20,17 +55,18 @@ extension VaultController {
                   !domain.split(separator: ".").contains(where: { $0.hasPrefix("xn--") })
             else { throw BrowserError.invalid_domain }
             let accounts = accounts(forDomain: domain).enumerated().map { index, item in
-                item.browserSummary(isDefault: index == 0)
+                item.browserSummary(isDefault: index == 0, vault: vault(for: item.vaultID))
             }
             return ["domain": domain, "accounts": accounts]
         case "list_items":
-            let results = platformGroups(matching: request.string("query"), kindFilter: kind)
-                .flatMap(\.accounts).map { $0.browserSummary() }
+            let vaultFilterID = UUID(uuidString: request.string("vaultId"))
+            let results = platformGroups(matching: request.string("query"), kindFilter: kind, vaultID: vaultFilterID)
+                .flatMap(\.accounts).map { $0.browserSummary(vault: vault(for: $0.vaultID)) }
             return ["items": results]
         case "get_credentials":
             guard let item = items.first(where: { $0.id.uuidString == request.string("itemId") })
             else { throw BrowserError.item_not_found }
-            let data = try item.browserFields(request)
+            let data = try item.browserFields(request, vault: vault(for: item.vaultID))
             if request.string("purpose") != "otp" { markAccountUsed(item.id) }
             return data
         case "check_capture":
@@ -67,10 +103,11 @@ extension VaultController {
                     sections.append(FieldSection(fields: [ExtraField(type: .otp, label: "OTP", value: parsed.secret)]))
                 }
             }
-            let saved = try saveLoginItem(existingID: old?.id, itemKind: kind, title: request.string("title"),
+            let targetVaultID = UUID(uuidString: request.string("vaultId")) ?? old?.vaultID
+            let saved = try saveLoginItem(existingID: old?.id, vaultID: targetVaultID, itemKind: kind, title: request.string("title"),
                 domain: domain, username: username, password: request.string("password"),
                 notes: request["notes"] as? String ?? old?.notes ?? "", devMeta: meta, sections: sections)
-            return ["saved": true, "item": saved.browserSummary()]
+            return ["saved": true, "item": saved.browserSummary(vault: vault(for: saved.vaultID))]
         case "generate_password":
             let length = min(64, max(12, request["length"] as? Int ?? 22))
             let count = min(8, max(4, request["wordCount"] as? Int ?? 4))
@@ -85,13 +122,24 @@ extension VaultController {
 }
 
 private extension LoginItem {
-    func browserSummary(isDefault: Bool = false) -> BrowserJSON {
-        ["id": id.uuidString, "itemKind": itemKind.rawValue, "title": title, "domain": domain,
-         "username": username, "subtitle": subtitleText, "hasTotp": primaryOTPField != nil,
-         "isDefault": isDefault, "updatedAtMs": Int64(updatedAt.timeIntervalSince1970 * 1000)]
+    func browserSummary(isDefault: Bool = false, vault: VaultRecord? = nil) -> BrowserJSON {
+        [
+            "id": id.uuidString,
+            "vaultId": vaultID.uuidString,
+            "vaultName": vault?.name ?? "",
+            "vaultColor": vault?.color.rawValue ?? VaultColor.indigo.rawValue,
+            "itemKind": itemKind.rawValue,
+            "title": title,
+            "domain": domain,
+            "username": username,
+            "subtitle": subtitleText,
+            "hasTotp": primaryOTPField != nil,
+            "isDefault": isDefault,
+            "updatedAtMs": Int64(updatedAt.timeIntervalSince1970 * 1000)
+        ]
     }
 
-    func browserFields(_ request: BrowserJSON) throws -> BrowserJSON {
+    func browserFields(_ request: BrowserJSON, vault: VaultRecord? = nil) throws -> BrowserJSON {
         let expected = request["expectedDomain"] as? String
         let detail = expected == nil && request.string("purpose") == "detail"
         let codeOnly = expected == nil && request.string("purpose") == "otp"
@@ -103,7 +151,7 @@ private extension LoginItem {
         let fields = codeOnly ? [] : (request["fields"] as? [String] ?? [])
         var result: BrowserJSON = [:]
         if detail {
-            result = browserSummary()
+            result = browserSummary(vault: vault)
             result["notes"] = notes
             result["devMeta"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(devMeta))
         }

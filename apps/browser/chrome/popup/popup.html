@@ -79,6 +79,15 @@
     <!-- Tab 2: All Vault Items -->
     <section id="tabVault" class="tab-panel hidden">
       <input id="vaultSearch" type="search" class="input" data-i18n-placeholder="win.searchPlaceholder" placeholder="搜索网站、AK、服务器 IP、数据库或笔记…" />
+      <div id="vaultFilterBar" class="chip-bar vault-chip-bar hidden"></div>
+      <div id="quickCreateVaultForm" class="quick-vault-form hidden">
+        <div class="row-gap">
+          <input id="quickVaultName" class="input" data-i18n-placeholder="vault.namePlaceholder" placeholder="例如：工作、开发运维、家庭" />
+          <button id="btnQuickVaultCreate" type="button" class="btn primary" style="width:auto;flex:none;padding:8px 12px" data-i18n="app.save">保存</button>
+          <button id="btnQuickVaultCancel" type="button" class="btn secondary" style="width:auto;flex:none;padding:8px 10px">✕</button>
+        </div>
+        <p id="quickVaultErr" class="err-text"></p>
+      </div>
       <div id="kindFilterBar" class="chip-bar">
         <button class="chip active" data-kind="all" data-i18n="app.all">全部</button>
         <button class="chip" data-kind="login" data-i18n="kind.loginShort">登录</button>
@@ -168,6 +177,11 @@
             <button type="button" class="chip" data-ed-kind="database">数据库</button>
             <button type="button" class="chip" data-ed-kind="secureNote">笔记</button>
           </div>
+        </div>
+
+        <div id="edVaultGroup" class="hidden" style="margin-bottom:8px">
+          <label class="field-label" for="edVault" data-i18n="vault.belongsTo">所属保险库</label>
+          <select id="edVault" class="input"></select>
         </div>
 
         <label id="edTitleLabel" class="field-label">平台名称</label>

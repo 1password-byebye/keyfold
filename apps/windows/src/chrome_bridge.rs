@@ -14,7 +14,10 @@ use keyfold_native_host::MAX_NATIVE_MESSAGE_BYTES;
 use keyfold_native_host::tunnel::TunnelSession;
 use serde_json::{Value, json};
 
-use crate::models::{DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, VaultItemKind};
+use crate::models::{
+    DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, VaultColor, VaultIcon,
+    VaultItemKind,
+};
 use crate::vault::{SaveItemInput, VaultController};
 
 pub struct ChromeBridgeServerHandle {
@@ -347,13 +350,32 @@ fn dispatch_bridge_rpc(
 fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result<Value, String> {
     match op {
         "status" => vault.browser_status(),
+        "create_vault" => {
+            let name = req.get("name").and_then(Value::as_str).unwrap_or("");
+            let icon = VaultIcon::from_raw(req.get("icon").and_then(Value::as_str).unwrap_or(""));
+            let color = VaultColor::from_raw(req.get("color").and_then(Value::as_str).unwrap_or(""));
+            let notes = req.get("notes").and_then(Value::as_str).unwrap_or("");
+            let is_default = req.get("isDefault").and_then(Value::as_bool).unwrap_or(false);
+            let created = vault.create_vault(name, icon, color, notes, is_default)?;
+            Ok(json!({
+                "created": true,
+                "vault": {
+                    "id": created.id,
+                    "name": created.name,
+                    "icon": created.icon.as_str(),
+                    "color": created.color.as_str(),
+                    "isDefault": created.is_default,
+                    "itemCount": 0,
+                }
+            }))
+        }
         "lock" => {
             vault.lock_current_session();
             Ok(json!({ "locked": true }))
         }
         "query_domain" => match vault.snapshot() {
             Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
-            Ok(_) => {
+            Ok(s) => {
                 let dom = req
                     .get("domain")
                     .and_then(Value::as_str)
@@ -363,13 +385,25 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 if !VaultController::is_valid_exact_domain(&dom) && dom != "localhost" {
                     Err("invalid_domain".to_string())
                 } else {
+                    let vault_meta: BTreeMap<&str, (&str, &str)> = s
+                        .vaults
+                        .iter()
+                        .map(|v| (v.id.as_str(), (v.name.as_str(), v.color.as_str())))
+                        .collect();
                     let accounts: Vec<Value> = vault
                         .accounts_for_domain(&dom)
                         .into_iter()
                         .enumerate()
                         .map(|(idx, acc)| {
+                            let (vname, vcolor) = vault_meta
+                                .get(acc.vault_id.as_str())
+                                .copied()
+                                .unwrap_or(("", "indigo"));
                             json!({
                                 "id": acc.id,
+                                "vaultId": acc.vault_id,
+                                "vaultName": vname,
+                                "vaultColor": vcolor,
                                 "itemKind": "login",
                                 "title": acc.title,
                                 "domain": acc.domain,
@@ -389,7 +423,7 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
         },
         "list_items" => match vault.snapshot() {
             Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
-            Ok(_) => {
+            Ok(s) => {
                 let query = req.get("query").and_then(Value::as_str).unwrap_or("");
                 let kf_raw = req
                     .get("itemKind")
@@ -401,12 +435,29 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 } else {
                     Some(VaultItemKind::from_raw(Some(kf_raw)))
                 };
-                let groups = vault.platform_groups(query, false, kf);
+                let vf = req
+                    .get("vaultId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty() && *v != "all");
+                let vault_meta: BTreeMap<&str, (&str, &str)> = s
+                    .vaults
+                    .iter()
+                    .map(|v| (v.id.as_str(), (v.name.as_str(), v.color.as_str())))
+                    .collect();
+                let groups = vault.platform_groups_in_vault(query, false, kf, vf);
                 let mut out = Vec::new();
                 for g in groups {
                     for acc in g.accounts {
+                        let (vname, vcolor) = vault_meta
+                            .get(acc.vault_id.as_str())
+                            .copied()
+                            .unwrap_or(("", "indigo"));
                         out.push(json!({
                             "id": acc.id,
+                            "vaultId": acc.vault_id,
+                            "vaultName": vname,
+                            "vaultColor": vcolor,
                             "itemKind": acc.item_kind.as_str(),
                             "title": acc.title,
                             "domain": acc.domain,
@@ -423,12 +474,13 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
             Err(e) => Err(e),
         },
         "get_credentials" => {
-            let item = vault
-                .snapshot()?
+            let snap = vault.snapshot()?;
+            let item = snap
                 .items
                 .into_iter()
                 .find(|i| i.id == req["itemId"])
                 .ok_or("item_not_found")?;
+            let item_vault = snap.vaults.iter().find(|v| v.id == item.vault_id);
             let expected = req["expectedDomain"].as_str();
             if let Some(domain) = expected
                 && (item.item_kind != VaultItemKind::Login
@@ -448,10 +500,18 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     .is_some_and(|fields| fields.iter().any(|f| f == name))
             };
             let mut result = if detail {
-                json!({"id":item.id, "itemKind":item.item_kind.as_str(),
-                       "title":item.title, "domain":item.domain, "notes":item.notes,
-                       "devMeta":item.dev_meta.to_string_map(true),
-                       "hasTotp":item.primary_totp_secret().is_some()})
+                json!({
+                    "id": item.id,
+                    "vaultId": item.vault_id,
+                    "vaultName": item_vault.map(|v| v.name.as_str()).unwrap_or(""),
+                    "vaultColor": item_vault.map(|v| v.color.as_str()).unwrap_or("indigo"),
+                    "itemKind": item.item_kind.as_str(),
+                    "title": item.title,
+                    "domain": item.domain,
+                    "notes": item.notes,
+                    "devMeta": item.dev_meta.to_string_map(true),
+                    "hasTotp": item.primary_totp_secret().is_some()
+                })
             } else {
                 json!({})
             };
@@ -585,6 +645,12 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 }
             }
             let input = SaveItemInput {
+                vault_id: req
+                    .get("vaultId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
                 existing_id: req
                     .get("existingId")
                     .and_then(Value::as_str)
@@ -628,6 +694,7 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     "saved": true,
                     "item": {
                         "id": saved.id,
+                        "vaultId": saved.vault_id,
                         "itemKind": saved.item_kind.as_str(),
                         "title": saved.title,
                         "domain": saved.domain,

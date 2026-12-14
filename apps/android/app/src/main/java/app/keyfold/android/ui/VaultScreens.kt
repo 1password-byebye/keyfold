@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.ExtraField
 import app.keyfold.android.core.ExtraFieldType
+import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.LoginItem
 import app.keyfold.android.core.PlatformGroup
 import app.keyfold.android.core.VaultController
@@ -77,19 +78,23 @@ fun VaultHomeScreen(
     onAddLogin: () -> Unit,
     onOpenPlatform: (PlatformGroup) -> Unit,
     onOpenAccount: (LoginItem) -> Unit,
-    onLock: () -> Unit
+    onLock: () -> Unit,
+    onToast: (String) -> Unit = {}
 ) {
     val palette = LocalIndigo.current
+    val context = LocalContext.current
     val profile = uiState.activeProfile
     var query by remember { mutableStateOf("") }
     var sortOrder by remember { mutableStateOf(VaultSortOrder.RECENT) }
     var selectedKind by remember { mutableStateOf<VaultItemKind?>(null) }
+    var showCreateVault by remember { mutableStateOf(false) }
+    var showManageVaults by remember { mutableStateOf(false) }
 
-    val groups = remember(uiState.items, profile?.defaultAccountIDs, query, sortOrder, selectedKind) {
-        controller.platformGroups(query, sortOrder, selectedKind)
+    val groups = remember(uiState.items, uiState.selectedVaultId, profile?.defaultAccountIDs, query, sortOrder, selectedKind) {
+        controller.platformGroups(query, sortOrder, selectedKind, uiState.selectedVaultId)
     }
-    val favorites = remember(uiState.items, profile?.defaultAccountIDs) {
-        controller.favoritePlatforms()
+    val favorites = remember(uiState.items, uiState.selectedVaultId, profile?.defaultAccountIDs) {
+        controller.favoritePlatforms(uiState.selectedVaultId)
     }
 
     LazyColumn(
@@ -148,7 +153,7 @@ fun VaultHomeScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "保险库",
+                    text = uiState.activeVault?.name ?: kfTr("vault.sectionTitle"),
                     color = palette.ink,
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
@@ -156,6 +161,88 @@ fun VaultHomeScreen(
                 )
                 if (profile != null) {
                     InlineSyncStatusLink(state = profile.honestSyncState, onClick = onOpenSyncTab)
+                }
+            }
+        }
+
+        // Horizontal Vault Selector Strip (All Vaults + each vault + New + Manage)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val allActive = uiState.selectedVaultId == null
+                Surface(
+                    onClick = { controller.selectVault(null) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (allActive) palette.action else palette.card,
+                    border = BorderStroke(0.75.dp, if (allActive) palette.action else palette.line)
+                ) {
+                    Text(
+                        "${kfTr("vault.allVaults")} · ${uiState.items.size}",
+                        color = if (allActive) Color.White else palette.ink,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+
+                uiState.vaults.forEach { v ->
+                    val active = uiState.selectedVaultId == v.id
+                    val accent = v.color.composeColor()
+                    val count = uiState.items.count { it.vaultId == v.id }
+                    Surface(
+                        onClick = { controller.selectVault(if (active) null else v.id) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) accent else palette.card,
+                        border = BorderStroke(0.75.dp, if (active) accent else palette.line)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(v.icon.badgeGlyph(), fontSize = 12.sp)
+                            Text(
+                                "${v.name} · $count",
+                                color = if (active) Color.White else palette.ink,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = { showCreateVault = true },
+                    shape = RoundedCornerShape(999.dp),
+                    color = palette.tint
+                ) {
+                    Text(
+                        "＋ ${kfTr("vault.create")}",
+                        color = palette.brand,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+
+                Surface(
+                    onClick = { showManageVaults = true },
+                    shape = RoundedCornerShape(999.dp),
+                    color = palette.card,
+                    border = BorderStroke(0.75.dp, palette.line)
+                ) {
+                    Text(
+                        kfTr("vault.manage"),
+                        color = palette.sub,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
             }
         }
@@ -333,8 +420,12 @@ fun VaultHomeScreen(
             }
         } else {
             items(groups, key = { it.domain }) { group ->
+                val badgeVault = if (uiState.selectedVaultId == null && uiState.vaults.size > 1 && !group.isMultiAccount) {
+                    uiState.vaults.firstOrNull { it.id == group.primaryAccount.vaultId }
+                } else null
                 PlatformGroupRowCard(
                     group = group,
+                    badgeVault = badgeVault,
                     onClick = {
                         if (group.isMultiAccount) onOpenPlatform(group)
                         else onOpenAccount(group.primaryAccount)
@@ -342,6 +433,28 @@ fun VaultHomeScreen(
                 )
             }
         }
+    }
+
+    if (showCreateVault) {
+        VaultEditorDialog(
+            controller = controller,
+            editingVault = null,
+            onDismiss = { showCreateVault = false },
+            onSaved = { created ->
+                showCreateVault = false
+                controller.selectVault(created.id)
+                onToast(KeyfoldI18n.tr(context, "vault.createdToast", "name" to created.name))
+            }
+        )
+    }
+
+    if (showManageVaults) {
+        VaultManagerDialog(
+            uiState = uiState,
+            controller = controller,
+            onDismiss = { showManageVaults = false },
+            onToast = onToast
+        )
     }
 }
 
@@ -402,7 +515,11 @@ private fun FavoritePlatformTile(group: PlatformGroup, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PlatformGroupRowCard(group: PlatformGroup, onClick: () -> Unit) {
+private fun PlatformGroupRowCard(
+    group: PlatformGroup,
+    badgeVault: app.keyfold.android.core.VaultRecord? = null,
+    onClick: () -> Unit
+) {
     val palette = LocalIndigo.current
     Surface(
         onClick = onClick,
@@ -429,6 +546,9 @@ private fun PlatformGroupRowCard(group: PlatformGroup, onClick: () -> Unit) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    badgeVault?.let { v ->
+                        VaultPillBadge(vault = v)
+                    }
                     if (group.isFavorite) {
                         Icon(
                             Icons.Filled.Star,
@@ -794,6 +914,8 @@ fun AccountDetailScreen(
         }
 
         // Identity Header
+        var showMoveVaultDialog by remember { mutableStateOf(false) }
+        val owningVault = uiState.vaults.firstOrNull { it.id == item.vaultId }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -808,7 +930,52 @@ fun AccountDetailScreen(
                     fontSize = 12.5.sp,
                     fontWeight = if (kind == VaultItemKind.LOGIN) FontWeight.Normal else FontWeight.Medium
                 )
+                owningVault?.let { v ->
+                    VaultPillBadge(
+                        vault = v,
+                        onClick = if (uiState.vaults.size > 1) ({ showMoveVaultDialog = true }) else null
+                    )
+                }
             }
+        }
+
+        if (showMoveVaultDialog) {
+            AlertDialog(
+                onDismissRequest = { showMoveVaultDialog = false },
+                title = { Text(kfTr("vault.moveTo"), fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        uiState.vaults.forEach { target ->
+                            val isCurrent = target.id == item.vaultId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showMoveVaultDialog = false
+                                        if (!isCurrent) {
+                                            runCatching { controller.moveItem(item.id, target.id) }
+                                                .onSuccess { onToast(KeyfoldI18n.tr(context, "vault.movedToast", "name" to target.name)) }
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                VaultIconBadge(icon = target.icon, color = target.color, size = 30.dp)
+                                Text(target.name, color = palette.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                if (isCurrent) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showMoveVaultDialog = false }) {
+                        Text(kfTr("app.close"), color = palette.sub)
+                    }
+                }
+            )
         }
 
         // Multi-account switcher pills (Web Logins only)

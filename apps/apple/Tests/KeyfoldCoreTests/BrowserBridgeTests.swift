@@ -42,6 +42,22 @@ private final class TestGrants: BrowserGrantStore {
     #expect(throws: BrowserError.identity_changed) { try vault.browserRequest(update) }
     update["migrationTarget"] = profile.id.uuidString
     #expect(throws: BrowserError.duplicate) { try vault.browserRequest(update) }
+    // Multi-vault support over BrowserBridge
+    let status = try vault.browserRequest(["op": "status"])
+    let initialVaults = try #require(status["vaults"] as? [BrowserJSON])
+    #expect(initialVaults.count == 1)
+    let createdResp = try vault.browserRequest(["op": "create_vault", "name": "Work", "icon": "work", "color": "emerald"])
+    let workVaultObj = try #require(createdResp["vault"] as? BrowserJSON)
+    let workVaultID = workVaultObj.string("id")
+    #expect(!workVaultID.isEmpty)
+    _ = try vault.browserRequest([
+        "op": "save_item", "itemKind": "login", "vaultId": workVaultID,
+        "title": "Work GitLab", "domain": "gitlab.work.test",
+        "username": "dev", "password": "work-password"
+    ])
+    let workItemsResp = try vault.browserRequest(["op": "list_items", "vaultId": workVaultID])
+    let workItems = try #require(workItemsResp["items"] as? [BrowserJSON])
+    #expect(workItems.count == 1 && workItems[0].string("domain") == "gitlab.work.test" && workItems[0].string("vaultName") == "Work")
     #expect(throws: BrowserError.unknown_op) { try vault.browserRequest(["op": "unlock"]) }
     vault.lockCurrentSession()
     #expect(throws: BrowserError.vault_locked) { try vault.browserRequest(get) }

@@ -487,7 +487,7 @@ import Testing
     // 5. Device A starts LAN server & Device B syncs directly over real TCP KFS1 frames!
     let portA = try await deviceA.startLANServer(advertiseBonjour: false)
     let syncSum = try await deviceB.syncWithLANPeer(host: "127.0.0.1", port: portA)
-    #expect(syncSum.downloadedCount == 1)
+    #expect(syncSum.downloadedCount == 2) // 1 default VaultRecord + 1 LoginItem
     #expect(syncSum.checkpointVerified)
     #expect(deviceA.activeProfile?.pendingPeerCount == 0)
     #expect(deviceA.activeProfile?.lastPeerVerifiedAt != nil)
@@ -605,13 +605,13 @@ import Testing
 
     // Push through hub -> honest status stays `.hubUnverified` (NEVER `.p2pVerified`)!
     let pushSum = try await deviceA.syncWithTransport(hub, channel: .synologyHub)
-    #expect(pushSum.uploadedCount == 2)
+    #expect(pushSum.uploadedCount == 3) // 1 default VaultRecord + 2 LoginItem revisions
     #expect(!pushSum.checkpointVerified)
     let repeated = try await deviceA.syncWithTransport(hub, channel: .synologyHub)
     #expect(repeated.uploadedCount == 0)
     let secondHub = MockHubTransport()
     let migrated = try await deviceA.syncWithTransport(secondHub, channel: .synologyHub)
-    #expect(migrated.uploadedCount == 2)
+    #expect(migrated.uploadedCount == 3)
     if case .hubUnverified = deviceA.activeProfile?.honestSyncState {
         // Confirmed honest hub status!
     } else {
@@ -778,7 +778,7 @@ import Testing
     // Zero plaintext on disk across ALL .kfobj files
     let spaceID = receipt.profile.spaceIDString
     let objectIDs = try storage.listSealedObjectIDs(spaceID: spaceID)
-    #expect(objectIDs.count == 5)
+    #expect(objectIDs.count == 6) // 1 default VaultRecord + 5 items
     let forbiddenSecrets = [
         "LTAI5tKeyfoldProdAK001",
         "SuperSecretSKValue99887766",
@@ -810,29 +810,33 @@ import Testing
     #expect(reloadedSSH.itemKind == .server)
     #expect(reloadedSSH.devMeta.sshPrivateKey == sshPem)
 
-    // Backward compatibility: legacy JSON missing itemKind & devMeta decodes cleanly as .login
-    let legacyJSON = """
+    // Canonical schema validation: strict recordType + vaultId decode cleanly with default itemKind/devMeta
+    let minimalCanonicalJSON = """
     {
+      "recordType": "item",
       "id": "11111111-1111-1111-1111-111111111111",
-      "title": "Legacy Site",
-      "domain": "legacy.example.com",
-      "username": "olduser",
-      "password": "oldpassword",
+      "vaultId": "22222222-2222-2222-2222-222222222222",
+      "isDeleted": false,
+      "title": "Minimal Canonical Site",
+      "domain": "canonical.example.com",
+      "username": "user",
+      "password": "password",
       "notes": "",
       "isFavorite": false,
       "sections": [],
-      "updatedAt": 0,
-      "lastUsedAt": 0,
-      "revisionID": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "updatedAtMs": 1700000000000,
+      "lastUsedAtMs": 1700000000000,
+      "revisionIDBase64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
       "objectIDHex": "abc",
       "authorDeviceName": "iPhone",
       "keyGeneration": 1,
       "dualSignatureVerified": true
     }
     """.data(using: .utf8)!
-    let decodedLegacy = try JSONDecoder().decode(LoginItem.self, from: legacyJSON)
-    #expect(decodedLegacy.itemKind == .login)
-    #expect(decodedLegacy.devMeta == DevCredentialMeta())
+    let decodedCanonical = try JSONDecoder().decode(LoginItem.self, from: minimalCanonicalJSON)
+    #expect(decodedCanonical.itemKind == .login)
+    #expect(decodedCanonical.vaultID == UUID(uuidString: "22222222-2222-2222-2222-222222222222"))
+    #expect(decodedCanonical.devMeta == DevCredentialMeta())
 }
 
 @Test func otpAuthParserAndAppleVisionQRImageDecoding() throws {
@@ -1144,4 +1148,159 @@ import Testing
     controller.lockCurrentSession()
     let shouldFail = await controller.unlockSelectedIdentityWithBiometry(reason: "UnitTest")
     #expect(!shouldFail)
+}
+
+@MainActor
+@Test func multiVaultCRUDMoveDeleteStrategiesSyncAndMigrationVaultAllocation() async throws {
+    let dirA = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldMultiVaultA-\(UUID().uuidString)", isDirectory: true)
+    let dirB = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldMultiVaultB-\(UUID().uuidString)", isDirectory: true)
+    defer {
+        try? FileManager.default.removeItem(at: dirA)
+        try? FileManager.default.removeItem(at: dirB)
+    }
+
+    let devA = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirA))
+    let devB = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirB))
+    let pw = "multi-vault-master-2026!"
+
+    // 1. New account auto-seeds exactly one default vault
+    _ = try await devA.createIdentity(displayName: "Alice", glyph: .user, masterPassword: pw, requireBiometry: false)
+    #expect(devA.vaults.count == 1)
+    let personalVault = try #require(devA.defaultVault)
+    #expect(personalVault.isDefault)
+
+    // Cannot delete the last remaining vault
+    #expect(throws: VaultActionError.cannotDeleteLastVault) {
+        try devA.deleteVault(id: personalVault.id, strategy: .deleteItems)
+    }
+
+    // 2. Create Work & DevOps vaults; reject empty & duplicate names
+    #expect(throws: VaultActionError.emptyVaultName) {
+        _ = try devA.createVault(name: "   ", icon: .work, color: .emerald)
+    }
+    let workVault = try devA.createVault(name: "Work", icon: .work, color: .emerald, notes: "Company accounts")
+    let devopsVault = try devA.createVault(name: "DevOps", icon: .server, color: .amber, notes: "Production infra")
+    #expect(devA.vaults.count == 3)
+    #expect(throws: VaultActionError.duplicateVaultName) {
+        _ = try devA.createVault(name: "work", icon: .lock, color: .slate)
+    }
+
+    // Rename & change color/icon of Work vault
+    let renamedWork = try devA.updateVault(
+        id: workVault.id,
+        name: "Engineering",
+        icon: .shield,
+        color: .teal,
+        notes: "Updated team notes",
+        isDefault: nil
+    )
+    #expect(renamedWork.name == "Engineering")
+    #expect(renamedWork.icon == .shield)
+    #expect(renamedWork.color == .teal)
+
+    // 3. Save items into distinct vaults & verify per-vault filtering + cross-vault same-username isolation
+    let personalGh = try devA.saveLoginItem(
+        vaultID: personalVault.id,
+        title: "GitHub Personal",
+        domain: "github.com",
+        username: "alice@example.com",
+        password: "PersonalPassword!1"
+    )
+    let workGh = try devA.saveLoginItem(
+        vaultID: renamedWork.id,
+        title: "GitHub Engineering",
+        domain: "github.com",
+        username: "alice@example.com", // Allowed because it lives in a different vault!
+        password: "WorkPassword!2"
+    )
+    let prodServer = try devA.saveLoginItem(
+        vaultID: devopsVault.id,
+        itemKind: .server,
+        title: "Prod Bastion",
+        domain: "",
+        username: "deploy",
+        password: "BastionPassword!3",
+        devMeta: DevCredentialMeta(host: "10.0.0.10", port: "22")
+    )
+    #expect(devA.itemCount(inVault: personalVault.id) == 1)
+    #expect(devA.itemCount(inVault: renamedWork.id) == 1)
+    #expect(devA.itemCount(inVault: devopsVault.id) == 1)
+    #expect(devA.platformGroups(vaultID: renamedWork.id).count == 1)
+    #expect(devA.accounts(forDomain: "github.com", vaultID: personalVault.id).map(\.id) == [personalGh.id])
+    #expect(devA.accounts(forDomain: "github.com", vaultID: renamedWork.id).map(\.id) == [workGh.id])
+
+    // 4. Move item across vaults & verify persistence across lock/unlock
+    let movedServer = try devA.moveItem(prodServer.id, toVault: renamedWork.id)
+    #expect(movedServer.vaultID == renamedWork.id)
+    #expect(devA.itemCount(inVault: renamedWork.id) == 2)
+    #expect(devA.itemCount(inVault: devopsVault.id) == 0)
+
+    // 5. Pair Device B & sync all 3 vaults + items over real LAN KFS1
+    let (portB, _, _) = try await devB.startReceivingPairing(advertiseBonjour: false)
+    let (offer, _) = try await devA.fetchPeerPairingOffer(host: "127.0.0.1", port: portB)
+    _ = try await devA.completeXWingPairingAsSender(offer: offer, code: try #require(devB.pairingCode), host: "127.0.0.1", port: portB)
+    #expect(await devB.unlockSelectedIdentity(masterPassword: pw))
+    let portA = try await devA.startLANServer(advertiseBonjour: false)
+    _ = try await devB.syncWithLANPeer(host: "127.0.0.1", port: portA)
+    #expect(devB.vaults.count == 3)
+    #expect(devB.items.count == 3)
+    #expect(devB.vault(for: movedServer.vaultID)?.name == "Engineering")
+
+    // 6. Strategy A: Delete default vault (`personalVault`) while moving its items into `Engineering` -> promotes `Engineering` to default!
+    try devA.deleteVault(id: personalVault.id, strategy: .moveItems(targetVaultID: renamedWork.id))
+    #expect(devA.vaults.count == 2)
+    #expect(devA.vault(for: personalVault.id) == nil)
+    #expect(devA.defaultVault?.id == renamedWork.id)
+    #expect(devA.items.first(where: { $0.id == personalGh.id })?.vaultID == renamedWork.id)
+
+    // 7. Strategy B: Put a throwaway item in `DevOps` and delete `DevOps` WITH all its items
+    let doomedItem = try devA.saveLoginItem(
+        vaultID: devopsVault.id,
+        title: "Temp Key",
+        domain: "temp.internal",
+        username: "tmp",
+        password: "TmpPassword!4"
+    )
+    try devA.deleteVault(id: devopsVault.id, strategy: .deleteItems)
+    #expect(devA.vaults.count == 1)
+    #expect(devA.vault(for: devopsVault.id) == nil)
+    #expect(devA.items.first(where: { $0.id == doomedItem.id }) == nil)
+
+    // Sync tombstones to Device B -> deleted vaults & doomed item MUST vanish and NEVER resurrect!
+    _ = try await devB.syncWithLANPeer(host: "127.0.0.1", port: portA)
+    #expect(devB.vaults.count == 1)
+    #expect(devB.defaultVault?.id == renamedWork.id)
+    #expect(devB.items.first(where: { $0.id == doomedItem.id }) == nil)
+    #expect(devB.items.count == 3)
+
+    // Lock & unlock Device B from disk -> tombstones persist cleanly
+    devB.lockCurrentSession()
+    #expect(await devB.unlockSelectedIdentity(masterPassword: pw))
+    #expect(devB.vaults.count == 1)
+    #expect(devB.items.count == 3)
+
+    // 8. 1Password migration `.preserveSourceVaults` auto-creates matching source vaults
+    let opRawJSON = Data("""
+    {"accounts":[{"vaults":[
+      {"attrs":{"name":"Finance"},"items":[{"uuid":"f1","categoryUuid":"001","state":"active",
+        "overview":{"title":"Bank Portal","url":"https://bank.example.com"},
+        "details":{"loginFields":[{"designation":"username","value":"alice"},{"designation":"password","value":"BankPassword!9"}]}}]},
+      {"attrs":{"name":"ServerOps"},"items":[{"uuid":"s1","categoryUuid":"110","state":"active",
+        "overview":{"title":"Edge Node","url":"10.1.2.3"},
+        "details":{"loginFields":[{"designation":"username","value":"root"},{"designation":"password","value":"EdgePassword!9"}]}}]}
+    ]}]}
+    """.utf8)
+    let previewDTO = try RustMigrationCore.parse(providerId: "onepassword", filename: "export.json", data: opRawJSON)
+    #expect(Set(previewDTO.summary.vaultNames) == ["Finance", "ServerOps"])
+    let report = devA.commitMigration(
+        preview: previewDTO,
+        dedupPolicy: .skip,
+        vaultMode: .preserveSourceVaults
+    )
+    #expect(report.importedCount == 2)
+    #expect(report.createdVaultsCount == 2)
+    #expect(devA.vaults.contains(where: { $0.name == "Finance" }))
+    #expect(devA.vaults.contains(where: { $0.name == "ServerOps" }))
+    let financeVault = try #require(devA.vaults.first(where: { $0.name == "Finance" }))
+    #expect(devA.itemCount(inVault: financeVault.id) == 1)
 }

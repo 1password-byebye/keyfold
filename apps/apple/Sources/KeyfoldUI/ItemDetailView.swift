@@ -34,6 +34,37 @@ public struct ItemDetailView: View {
         _currentItemID = State(initialValue: itemID)
     }
 
+    @ViewBuilder
+    private func vaultMoveMenuBadge(for item: LoginItem, owningVault: VaultRecord) -> some View {
+        if vault.vaults.count > 1 {
+            Menu {
+                Section(kfTr("vault.moveTo")) {
+                    ForEach(vault.vaults) { target in
+                        Button {
+                            guard target.id != item.vaultID else { return }
+                            if (try? vault.moveItem(item.id, toVault: target.id)) != nil {
+                                showToast(kfTr("vault.movedToast", ["name": target.name]))
+                            }
+                        } label: {
+                            Label(
+                                target.id == item.vaultID ? "✓ \(target.name)" : target.name,
+                                systemImage: target.icon.sfSymbol
+                            )
+                        }
+                    }
+                }
+            } label: {
+                VaultPillBadge(vault: owningVault)
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            #endif
+        } else {
+            VaultPillBadge(vault: owningVault)
+        }
+    }
+
     private var item: LoginItem? {
         vault.items.first(where: { $0.id == currentItemID })
     }
@@ -116,6 +147,10 @@ public struct ItemDetailView: View {
                                         }
                                         .foregroundStyle(Indigo21.brand)
                                     }
+                                    if let owningVault = vault.vault(for: item.vaultID) {
+                                        vaultMoveMenuBadge(for: item, owningVault: owningVault)
+                                            .padding(.top, 2)
+                                    }
                                 }
                                 Spacer(minLength: 6)
                                 if isMulti {
@@ -146,6 +181,10 @@ public struct ItemDetailView: View {
                                     if isMulti {
                                         switchAccountPill
                                     }
+                                }
+                                if let owningVault = vault.vault(for: item.vaultID) {
+                                    vaultMoveMenuBadge(for: item, owningVault: owningVault)
+                                        .padding(.top, 4)
                                 }
                             }
                             .frame(maxWidth: .infinity)

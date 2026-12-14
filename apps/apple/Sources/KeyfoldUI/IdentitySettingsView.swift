@@ -8,6 +8,7 @@ public struct IdentitySettingsView: View {
     let onAddNewIdentity: () -> Void
 
     @State private var showSwitcher: Bool = false
+    @State private var showVaultManager: Bool = false
     @State private var showEmergencyGate: Bool = false
     @State private var emergencyGroups: [String] = []
     @State private var showEmergencyCard: Bool = false
@@ -60,6 +61,19 @@ public struct IdentitySettingsView: View {
                                         icon: "person.crop.circle",
                                         title: "管理本机身份",
                                         subtitle: "\(vault.profiles.count) 个独立身份"
+                                    )
+                                }
+                                .buttonStyle(.plain)
+
+                                InsetDivider(leading: 62)
+
+                                Button {
+                                    showVaultManager = true
+                                } label: {
+                                    settingsRow(
+                                        icon: "lock.rectangle.stack",
+                                        title: kfTr("vault.manage"),
+                                        subtitle: kfTr("vault.countSub", ["count": "\(vault.vaults.count)"])
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -149,6 +163,11 @@ public struct IdentitySettingsView: View {
                 )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showVaultManager) {
+                VaultManagerSheet(vault: vault)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showEmergencyGate) {
                 EmergencyAuthGateSheet {

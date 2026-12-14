@@ -16,7 +16,9 @@ use keyfold_crypto::{KeyGeneration, RecordParents, SealedRecord, VaultId, VaultR
 use keyfold_sync::{History, Parents as SyncParents, RevisionId as SyncRevision, Scope as SyncScope};
 use sha2::{Digest, Sha256};
 
-use crate::models::{ConflictBranch, LoginItem, SyncChannelKind, SyncRunSummary, bytes_to_hex};
+use crate::models::{
+    ConflictBranch, LoginItem, SyncChannelKind, SyncRunSummary, VaultRecord, bytes_to_hex,
+};
 use crate::storage::EncryptedVaultStorage;
 
 pub const MAX_OBJECT_BYTES: usize = 4 * 1024 * 1024;
@@ -64,14 +66,20 @@ pub trait CiphertextTransport: Send + Sync {
 
 #[derive(Clone, Debug)]
 pub struct ReconstructedVaultState {
+    pub vaults: Vec<VaultRecord>,
     pub items: Vec<LoginItem>,
     pub conflicts: Vec<ConflictBranch>,
     pub head_revision_hexes: Vec<String>,
     pub missing_parent_hex: Option<String>,
 }
 
+enum DecodedPayload {
+    Vault(VaultRecord),
+    Item(LoginItem),
+}
+
 struct AuthenticatedRecord {
-    item: LoginItem,
+    payload: DecodedPayload,
     revision_id: [u8; 32],
     parents: Vec<[u8; 32]>,
 }
@@ -294,18 +302,46 @@ fn authenticate_records(
         let plain = sealed
             .open(root_key, vid, key_gen)
             .map_err(|_| format!("记录 {oid_hex} 未通过安全检查，无法解密。"))?;
-        let mut item: LoginItem = serde_json::from_slice(&plain)
-            .map_err(|e| format!("对象 {oid_hex} JSON 解析失败：{e}"))?;
         let rev_bytes = *sealed.header.revision_id.as_bytes();
-        item.object_id_hex = oid_hex.clone();
-        item.revision_id_base64 = Base64::encode_string(&rev_bytes);
-        if item.sections.is_empty() {
-            item.sections = vec![crate::models::FieldSection {
-                id: uuid::Uuid::new_v4().to_string(),
-                name: String::new(),
-                fields: Vec::new(),
-            }];
-        }
+        let val: serde_json::Value = serde_json::from_slice(&plain)
+            .map_err(|e| format!("对象 {oid_hex} JSON 解析失败：{e}"))?;
+        let rec_type = val
+            .get("recordType")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| format!("对象 {oid_hex} 缺少 recordType"))?;
+
+        let payload = match rec_type {
+            "vault" => {
+                let mut v: VaultRecord = serde_json::from_value(val)
+                    .map_err(|e| format!("对象 {oid_hex} 保险库解析失败：{e}"))?;
+                v.record_type = "vault".to_string();
+                v.id = v.id.to_ascii_lowercase();
+                v.object_id_hex = oid_hex.clone();
+                v.revision_id_base64 = Base64::encode_string(&rev_bytes);
+                DecodedPayload::Vault(v)
+            }
+            "item" => {
+                let mut item: LoginItem = serde_json::from_value(val)
+                    .map_err(|e| format!("对象 {oid_hex} 条目解析失败：{e}"))?;
+                if item.vault_id.trim().is_empty() {
+                    return Err(format!("对象 {oid_hex} 缺少所属保险库 vaultId"));
+                }
+                item.record_type = "item".to_string();
+                item.id = item.id.to_ascii_lowercase();
+                item.vault_id = item.vault_id.to_ascii_lowercase();
+                item.object_id_hex = oid_hex.clone();
+                item.revision_id_base64 = Base64::encode_string(&rev_bytes);
+                if item.sections.is_empty() {
+                    item.sections = vec![crate::models::FieldSection {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        name: String::new(),
+                        fields: Vec::new(),
+                    }];
+                }
+                DecodedPayload::Item(item)
+            }
+            other => return Err(format!("对象 {oid_hex} 包含未知记录类型 {other}")),
+        };
 
         let parents = match sealed.header.parents {
             RecordParents::Genesis => Vec::new(),
@@ -315,7 +351,7 @@ fn authenticate_records(
         by_rev.insert(
             bytes_to_hex(&rev_bytes),
             AuthenticatedRecord {
-                item,
+                payload,
                 revision_id: rev_bytes,
                 parents,
             },
@@ -324,160 +360,255 @@ fn authenticate_records(
     Ok(by_rev.into_values().collect())
 }
 
+enum DagOutcome {
+    Resolved(Vec<String>),
+    MissingParent(String),
+}
+
+fn evaluate_entity_dag(entity_recs: &[&AuthenticatedRecord], scope: SyncScope) -> DagOutcome {
+    let by_rev: BTreeMap<String, &AuthenticatedRecord> = entity_recs
+        .iter()
+        .map(|r| (bytes_to_hex(&r.revision_id), *r))
+        .collect();
+
+    for rec in entity_recs {
+        for p in &rec.parents {
+            let p_hex = bytes_to_hex(p);
+            if !by_rev.contains_key(&p_hex) {
+                return DagOutcome::MissingParent(format!("rev_{}", &p_hex[..8.min(p_hex.len())]));
+            }
+        }
+    }
+
+    let mut roots: Vec<&AuthenticatedRecord> = entity_recs
+        .iter()
+        .copied()
+        .filter(|r| r.parents.is_empty())
+        .collect();
+    roots.sort_by_key(|r| bytes_to_hex(&r.revision_id));
+
+    let Some(genesis) = roots.first().copied() else {
+        if let Some(p) = entity_recs.first().and_then(|r| r.parents.first()) {
+            let p_hex = bytes_to_hex(p);
+            return DagOutcome::MissingParent(format!("rev_{}", &p_hex[..8.min(p_hex.len())]));
+        }
+        return DagOutcome::Resolved(Vec::new());
+    };
+
+    let gen_hex = bytes_to_hex(&genesis.revision_id);
+    let mut history = History::from_checkpoint(scope, SyncRevision(genesis.revision_id));
+    let mut observed: BTreeSet<String> = BTreeSet::new();
+    observed.insert(gen_hex.clone());
+
+    let mut extra_roots = Vec::new();
+    let mut remaining: Vec<&AuthenticatedRecord> = Vec::new();
+    for rec in entity_recs {
+        let r_hex = bytes_to_hex(&rec.revision_id);
+        if r_hex == gen_hex {
+            continue;
+        }
+        if rec.parents.is_empty() {
+            extra_roots.push(r_hex);
+        } else {
+            remaining.push(*rec);
+        }
+    }
+
+    while !remaining.is_empty() {
+        let mut progressed = false;
+        let mut next = Vec::new();
+        for rec in remaining {
+            let ready = rec
+                .parents
+                .iter()
+                .all(|p| observed.contains(&bytes_to_hex(p)));
+            if ready {
+                let sync_parents = match rec.parents.as_slice() {
+                    [p] => SyncParents::Edit(SyncRevision(*p)),
+                    [a, b, ..] => SyncParents::Merge(SyncRevision(*a), SyncRevision(*b)),
+                    [] => continue,
+                };
+                if let Err(keyfold_sync::Problem::MissingParent(missing)) =
+                    history.observe_authenticated(scope, SyncRevision(rec.revision_id), sync_parents)
+                {
+                    let m_hex = bytes_to_hex(&missing.0);
+                    let short: String = m_hex.chars().take(8).collect();
+                    return DagOutcome::MissingParent(format!("rev_{short}"));
+                }
+                observed.insert(bytes_to_hex(&rec.revision_id));
+                progressed = true;
+            } else {
+                next.push(rec);
+            }
+        }
+        if !progressed {
+            if let Some(p) = next.first().and_then(|r| {
+                r.parents
+                    .iter()
+                    .find(|p| !observed.contains(&bytes_to_hex(p.as_slice())))
+            }) {
+                let m_hex = bytes_to_hex(p.as_slice());
+                let short: String = m_hex.chars().take(8).collect();
+                return DagOutcome::MissingParent(format!("rev_{short}"));
+            }
+            break;
+        }
+        remaining = next;
+    }
+
+    let mut head_hexes: Vec<String> = history.heads().iter().map(|h| bytes_to_hex(&h.0)).collect();
+    for er in extra_roots {
+        if !head_hexes.contains(&er) {
+            head_hexes.push(er);
+        }
+    }
+    DagOutcome::Resolved(head_hexes)
+}
+
 fn evaluate_history(
     records: Vec<AuthenticatedRecord>,
     vault_id: &[u8; 16],
     generation: u32,
 ) -> ReconstructedVaultState {
     let scope = compute_sync_scope(vault_id, generation);
-    let mut grouped: BTreeMap<String, Vec<AuthenticatedRecord>> = BTreeMap::new();
-    for rec in records {
-        grouped.entry(rec.item.id.clone()).or_default().push(rec);
+    let mut vault_groups: BTreeMap<String, Vec<&AuthenticatedRecord>> = BTreeMap::new();
+    let mut item_groups: BTreeMap<String, Vec<&AuthenticatedRecord>> = BTreeMap::new();
+    for rec in &records {
+        match &rec.payload {
+            DecodedPayload::Vault(v) => vault_groups.entry(v.id.clone()).or_default().push(rec),
+            DecodedPayload::Item(it) => item_groups.entry(it.id.clone()).or_default().push(rec),
+        }
     }
 
-    let mut resolved_items = Vec::new();
-    let mut conflicts = Vec::new();
-    let mut all_heads = Vec::new();
+    let mut resolved_vaults: Vec<VaultRecord> = Vec::new();
+    let mut resolved_items: Vec<LoginItem> = Vec::new();
+    let mut conflicts: Vec<ConflictBranch> = Vec::new();
+    let mut all_heads: Vec<String> = Vec::new();
 
-    for (item_id, item_recs) in grouped {
-        let by_rev: BTreeMap<String, &AuthenticatedRecord> = item_recs
+    // 1. Evaluate Vault DAGs
+    for vault_recs in vault_groups.values() {
+        let by_rev: BTreeMap<String, &AuthenticatedRecord> = vault_recs
             .iter()
-            .map(|r| (bytes_to_hex(&r.revision_id), r))
+            .map(|r| (bytes_to_hex(&r.revision_id), *r))
             .collect();
-
-        for rec in &item_recs {
-            for p in &rec.parents {
-                let p_hex = bytes_to_hex(p);
-                if !by_rev.contains_key(&p_hex) {
-                    return ReconstructedVaultState {
-                        items: Vec::new(),
-                        conflicts: Vec::new(),
-                        head_revision_hexes: Vec::new(),
-                        missing_parent_hex: Some(format!("rev_{}", &p_hex[..8.min(p_hex.len())])),
-                    };
-                }
-            }
-        }
-
-        let mut roots: Vec<&AuthenticatedRecord> = item_recs
-            .iter()
-            .filter(|r| r.parents.is_empty())
-            .collect();
-        roots.sort_by_key(|r| bytes_to_hex(&r.revision_id));
-
-        let Some(genesis) = roots.first().copied() else {
-            if let Some(p) = item_recs.first().and_then(|r| r.parents.first()) {
-                let p_hex = bytes_to_hex(p);
+        match evaluate_entity_dag(vault_recs, scope) {
+            DagOutcome::MissingParent(short) => {
                 return ReconstructedVaultState {
+                    vaults: Vec::new(),
                     items: Vec::new(),
                     conflicts: Vec::new(),
                     head_revision_hexes: Vec::new(),
-                    missing_parent_hex: Some(format!("rev_{}", &p_hex[..8.min(p_hex.len())])),
+                    missing_parent_hex: Some(short),
                 };
             }
-            continue;
-        };
-
-        let gen_hex = bytes_to_hex(&genesis.revision_id);
-        let mut history = History::from_checkpoint(scope, SyncRevision(genesis.revision_id));
-        let mut observed: BTreeSet<String> = BTreeSet::new();
-        observed.insert(gen_hex.clone());
-
-        let mut extra_roots = Vec::new();
-        let mut remaining: Vec<&AuthenticatedRecord> = Vec::new();
-        for rec in &item_recs {
-            let r_hex = bytes_to_hex(&rec.revision_id);
-            if r_hex == gen_hex {
-                continue;
-            }
-            if rec.parents.is_empty() {
-                extra_roots.push(r_hex);
-            } else {
-                remaining.push(rec);
-            }
-        }
-
-        while !remaining.is_empty() {
-            let mut progressed = false;
-            let mut next = Vec::new();
-            for rec in remaining {
-                let ready = rec
-                    .parents
+            DagOutcome::Resolved(head_hexes) => {
+                all_heads.extend(head_hexes.iter().cloned());
+                let mut head_vaults: Vec<VaultRecord> = head_hexes
                     .iter()
-                    .all(|p| observed.contains(&bytes_to_hex(p)));
-                if ready {
-                    let sync_parents = match rec.parents.as_slice() {
-                        [p] => SyncParents::Edit(SyncRevision(*p)),
-                        [a, b, ..] => SyncParents::Merge(SyncRevision(*a), SyncRevision(*b)),
-                        [] => continue,
-                    };
-                    if let Err(keyfold_sync::Problem::MissingParent(missing)) =
-                        history.observe_authenticated(scope, SyncRevision(rec.revision_id), sync_parents)
-                    {
-                        let m_hex = bytes_to_hex(&missing.0);
-                        let short: String = m_hex.chars().take(8).collect();
-                        return ReconstructedVaultState {
-                            items: Vec::new(),
-                            conflicts: Vec::new(),
-                            head_revision_hexes: Vec::new(),
-                            missing_parent_hex: Some(format!("rev_{short}")),
-                        };
-                    }
-                    observed.insert(bytes_to_hex(&rec.revision_id));
-                    progressed = true;
-                } else {
-                    next.push(rec);
-                }
-            }
-            if !progressed {
-                if let Some(p) = next
-                    .first()
-                    .and_then(|r| r.parents.iter().find(|p| !observed.contains(&bytes_to_hex(p.as_slice()))))
+                    .filter_map(|h| match by_rev.get(h).map(|r| &r.payload) {
+                        Some(DecodedPayload::Vault(v)) => Some(v.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                head_vaults.sort_by(|a, b| {
+                    b.updated_at_ms
+                        .cmp(&a.updated_at_ms)
+                        .then_with(|| a.revision_id_base64.cmp(&b.revision_id_base64))
+                });
+                if let Some(mut primary) = head_vaults.into_iter().next()
+                    && !primary.is_deleted
                 {
-                    let m_hex = bytes_to_hex(p.as_slice());
-                    let short: String = m_hex.chars().take(8).collect();
-                    return ReconstructedVaultState {
-                        items: Vec::new(),
-                        conflicts: Vec::new(),
-                        head_revision_hexes: Vec::new(),
-                        missing_parent_hex: Some(format!("rev_{short}")),
-                    };
+                    primary.head_revision_ids = head_hexes
+                        .iter()
+                        .filter_map(|h| by_rev.get(h).map(|r| r.revision_id))
+                        .collect();
+                    resolved_vaults.push(primary);
                 }
-                break;
-            }
-            remaining = next;
-        }
-
-        let mut head_hexes: Vec<String> = history.heads().iter().map(|h| bytes_to_hex(&h.0)).collect();
-        for er in extra_roots {
-            if !head_hexes.contains(&er) {
-                head_hexes.push(er);
             }
         }
-        all_heads.extend(head_hexes.iter().cloned());
+    }
 
-        let mut head_items: Vec<LoginItem> = head_hexes
+    resolved_vaults.sort_by(|a, b| {
+        b.is_default
+            .cmp(&a.is_default)
+            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    if !resolved_vaults.is_empty() {
+        let default_idx = resolved_vaults
             .iter()
-            .filter_map(|h| by_rev.get(h).map(|r| r.item.clone()))
-            .collect();
-        head_items.sort_by(|a, b| {
-            b.updated_at_ms
-                .cmp(&a.updated_at_ms)
-                .then_with(|| a.revision_id_base64.cmp(&b.revision_id_base64))
-        });
-
-        if let Some(primary) = head_items.first().cloned() {
-            resolved_items.push(primary);
+            .position(|v| v.is_default)
+            .unwrap_or(0);
+        for (idx, v) in resolved_vaults.iter_mut().enumerate() {
+            v.is_default = idx == default_idx;
         }
-        if head_items.len() > 1
-            && let Some(first) = head_items.first()
-        {
-            conflicts.push(ConflictBranch {
-                id: item_id,
-                item_title: first.title.clone(),
-                domain: first.domain.clone(),
-                branches: head_items,
-            });
+    }
+
+    let active_vault_ids: BTreeSet<String> = resolved_vaults.iter().map(|v| v.id.clone()).collect();
+    let fallback_vault_id = resolved_vaults
+        .iter()
+        .find(|v| v.is_default)
+        .or_else(|| resolved_vaults.first())
+        .map(|v| v.id.clone());
+
+    // 2. Evaluate Item DAGs
+    for (item_id, item_recs) in item_groups {
+        let by_rev: BTreeMap<String, &AuthenticatedRecord> = item_recs
+            .iter()
+            .map(|r| (bytes_to_hex(&r.revision_id), *r))
+            .collect();
+        match evaluate_entity_dag(&item_recs, scope) {
+            DagOutcome::MissingParent(short) => {
+                return ReconstructedVaultState {
+                    vaults: Vec::new(),
+                    items: Vec::new(),
+                    conflicts: Vec::new(),
+                    head_revision_hexes: Vec::new(),
+                    missing_parent_hex: Some(short),
+                };
+            }
+            DagOutcome::Resolved(head_hexes) => {
+                all_heads.extend(head_hexes.iter().cloned());
+                let mut head_items: Vec<LoginItem> = head_hexes
+                    .iter()
+                    .filter_map(|h| match by_rev.get(h).map(|r| &r.payload) {
+                        Some(DecodedPayload::Item(it)) => Some(it.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                head_items.sort_by(|a, b| {
+                    b.updated_at_ms
+                        .cmp(&a.updated_at_ms)
+                        .then_with(|| a.revision_id_base64.cmp(&b.revision_id_base64))
+                });
+                if head_items.is_empty() {
+                    continue;
+                }
+                let live_heads: Vec<LoginItem> = head_items
+                    .iter()
+                    .filter(|i| !i.is_deleted)
+                    .cloned()
+                    .collect();
+                if live_heads.is_empty() {
+                    continue;
+                }
+                let mut primary = live_heads[0].clone();
+                if !active_vault_ids.contains(&primary.vault_id)
+                    && let Some(ref fb) = fallback_vault_id
+                {
+                    primary.vault_id = fb.clone();
+                }
+                if head_items.len() > 1 {
+                    conflicts.push(ConflictBranch {
+                        id: item_id,
+                        item_title: primary.title.clone(),
+                        domain: primary.domain.clone(),
+                        branches: head_items,
+                    });
+                }
+                resolved_items.push(primary);
+            }
         }
     }
 
@@ -490,6 +621,7 @@ fn evaluate_history(
     all_heads.sort();
 
     ReconstructedVaultState {
+        vaults: resolved_vaults,
         items: resolved_items,
         conflicts,
         head_revision_hexes: all_heads,

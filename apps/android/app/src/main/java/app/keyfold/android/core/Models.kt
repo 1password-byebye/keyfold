@@ -28,6 +28,79 @@ enum class IdentityGlyph(val label: String, val raw: String) {
     }
 }
 
+enum class VaultIcon(val raw: String) {
+    @SerializedName("lock") LOCK("lock"),
+    @SerializedName("user") USER("user"),
+    @SerializedName("work") WORK("work"),
+    @SerializedName("house") HOUSE("house"),
+    @SerializedName("server") SERVER("server"),
+    @SerializedName("creditCard") CREDIT_CARD("creditCard"),
+    @SerializedName("shield") SHIELD("shield"),
+    @SerializedName("star") STAR("star"),
+    @SerializedName("folder") FOLDER("folder");
+
+    companion object {
+        fun fromRaw(raw: String?): VaultIcon = entries.firstOrNull { it.raw == raw } ?: LOCK
+    }
+}
+
+enum class VaultColor(val raw: String, val hex: Long) {
+    @SerializedName("indigo") INDIGO("indigo", 0xFF3157EB),
+    @SerializedName("emerald") EMERALD("emerald", 0xFF10B981),
+    @SerializedName("amber") AMBER("amber", 0xFFF59E0B),
+    @SerializedName("rose") ROSE("rose", 0xFFF43F5E),
+    @SerializedName("violet") VIOLET("violet", 0xFF8B5CF6),
+    @SerializedName("teal") TEAL("teal", 0xFF14B8A6),
+    @SerializedName("slate") SLATE("slate", 0xFF64748B);
+
+    companion object {
+        fun fromRaw(raw: String?): VaultColor = entries.firstOrNull { it.raw == raw } ?: INDIGO
+    }
+}
+
+sealed class VaultDeleteStrategy {
+    data class MoveItems(val targetVaultId: String) : VaultDeleteStrategy()
+    data object DeleteItems : VaultDeleteStrategy()
+}
+
+/**
+ * Encrypted, DAG-synced vault container belonging to an account (`IdentityProfile`).
+ * Persisted as a standard `KFR1` sealed record (`"recordType": "vault"`).
+ */
+data class VaultRecord(
+    val recordType: String = "vault",
+    val id: String = UUID.randomUUID().toString().lowercase(),
+    val name: String,
+    val icon: VaultIcon = VaultIcon.LOCK,
+    val color: VaultColor = VaultColor.INDIGO,
+    val notes: String = "",
+    val isDefault: Boolean = false,
+    val isDeleted: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val revisionIDBase64: String,
+    val objectIDHex: String = "",
+    val authorDeviceName: String = "Android",
+    val keyGeneration: Int = 1,
+    @Transient val headRevisionIDs: List<ByteArray> = emptyList()
+) {
+    val revisionID: ByteArray get() = Base64.getDecoder().decode(revisionIDBase64)
+
+    @Suppress("USELESS_ELVIS")
+    fun normalized(): VaultRecord = copy(
+        recordType = "vault",
+        id = (id ?: "").lowercase(),
+        name = name ?: "",
+        icon = icon ?: VaultIcon.LOCK,
+        color = color ?: VaultColor.INDIGO,
+        notes = notes ?: "",
+        revisionIDBase64 = revisionIDBase64 ?: "",
+        objectIDHex = objectIDHex ?: "",
+        authorDeviceName = authorDeviceName ?: "Android",
+        headRevisionIDs = headRevisionIDs ?: emptyList()
+    )
+}
+
 data class TrustedPeer(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -425,7 +498,10 @@ data class DevCredentialMeta(
 }
 
 data class LoginItem(
-    val id: String = UUID.randomUUID().toString(),
+    val recordType: String = "item",
+    val id: String = UUID.randomUUID().toString().lowercase(),
+    val vaultId: String = "",
+    val isDeleted: Boolean = false,
     val itemKind: VaultItemKind? = VaultItemKind.LOGIN,
     val title: String,
     val domain: String,
@@ -437,7 +513,6 @@ data class LoginItem(
     val sections: List<FieldSection> = listOf(FieldSection(name = "", fields = emptyList())),
     val updatedAtMs: Long = System.currentTimeMillis(),
     val lastUsedAtMs: Long = System.currentTimeMillis(),
-    @SerializedName(value = "revisionIDBase64", alternate = ["revisionID"])
     val revisionIDBase64: String,
     val objectIDHex: String = "",
     val authorDeviceName: String = "Android",
@@ -449,6 +524,9 @@ data class LoginItem(
 
     @Suppress("USELESS_ELVIS")
     fun normalized(): LoginItem = copy(
+        recordType = "item",
+        id = id.lowercase(),
+        vaultId = (vaultId ?: "").lowercase(),
         itemKind = resolvedItemKind,
         domain = domain ?: "",
         username = username ?: "",
@@ -616,7 +694,12 @@ class VaultActionException(val kind: Kind, override val message: String) : Excep
         INVALID_DOMAIN,
         DUPLICATE_USERNAME,
         DUPLICATE_IDENTITY_NAME,
-        WRONG_CURRENT_PASSWORD
+        WRONG_CURRENT_PASSWORD,
+        EMPTY_VAULT_NAME,
+        DUPLICATE_VAULT_NAME,
+        CANNOT_DELETE_LAST_VAULT,
+        INVALID_TARGET_VAULT,
+        VAULT_NOT_FOUND
     }
 }
 

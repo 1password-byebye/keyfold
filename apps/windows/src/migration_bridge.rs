@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::models::{
-    DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, LoginItem, VaultItemKind,
+    DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, LoginItem, VaultColor, VaultIcon,
+    VaultItemKind,
 };
 use crate::vault::{SaveItemInput, VaultController};
 
@@ -36,6 +37,8 @@ pub struct OpCliStatus {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitMigratedItemInput {
+    #[serde(default)]
+    pub source_vault: String,
     pub item_kind: String,
     pub title: String,
     #[serde(default)]
@@ -87,6 +90,7 @@ pub struct MigrationCommitReport {
     pub updated_count: usize,
     pub skipped_count: usize,
     pub failed_count: usize,
+    pub created_vaults_count: usize,
     pub shredded_source_file: bool,
     pub errors: Vec<String>,
 }
@@ -256,11 +260,14 @@ fn annotate_preview_with_duplicates(
 }
 
 /// Encrypts and writes migrated items into the unlocked Keyfold vault with the chosen
-/// deduplication policy (`skip`, `overwrite`, or `keep_both`).
+/// deduplication policy (`skip`, `overwrite`, or `keep_both`) and vault allocation mode
+/// (`preserve` to auto-recreate 1Password source vaults, or `single` to import into one vault).
 pub fn commit_migrated_items(
     vault: &VaultController,
     items: Vec<CommitMigratedItemInput>,
     dedup_policy: &str,
+    vault_mode: &str,
+    target_vault_id: Option<&str>,
     shred_local_path: Option<&str>,
 ) -> Result<MigrationCommitReport, String> {
     let snap = vault.snapshot()?;
@@ -268,9 +275,33 @@ pub fn commit_migrated_items(
         return Err("请先解锁当前 Keyfold 身份后再执行迁移导入".to_string());
     }
 
+    let mut created_vaults_count = 0usize;
+    let mut vault_id_by_lower_name: BTreeMap<String, String> = BTreeMap::new();
+    for v in &snap.vaults {
+        vault_id_by_lower_name.insert(v.name.trim().to_ascii_lowercase(), v.id.clone());
+    }
+    let fallback_vault_id = if let Some(def) = snap.default_vault_id.clone() {
+        def
+    } else {
+        let created = vault.create_vault("个人", VaultIcon::User, VaultColor::Indigo, "", true)?;
+        created_vaults_count += 1;
+        vault_id_by_lower_name.insert(created.name.to_ascii_lowercase(), created.id.clone());
+        created.id
+    };
+
     let mut existing_map: BTreeMap<String, String> = BTreeMap::new();
     for ex in &snap.items {
-        existing_map.insert(dedup_key_for_existing(ex), ex.id.clone());
+        existing_map.insert(
+            dedup_key_parts(
+                &ex.vault_id,
+                ex.item_kind,
+                &ex.domain,
+                &ex.dev_meta.host,
+                &ex.username,
+                &ex.title,
+            ),
+            ex.id.clone(),
+        );
     }
 
     let mut report = MigrationCommitReport {
@@ -278,13 +309,49 @@ pub fn commit_migrated_items(
         updated_count: 0,
         skipped_count: 0,
         failed_count: 0,
+        created_vaults_count,
         shredded_source_file: false,
         errors: Vec::new(),
     };
 
     for item in items {
+        let resolved_vault_id = if vault_mode == "single" {
+            target_vault_id
+                .filter(|tid| snap.vaults.iter().any(|v| v.id == *tid))
+                .map(str::to_string)
+                .unwrap_or_else(|| fallback_vault_id.clone())
+        } else {
+            let src = item.source_vault.trim();
+            if src.is_empty() {
+                fallback_vault_id.clone()
+            } else {
+                let low = src.to_ascii_lowercase();
+                if let Some(existing_vid) = vault_id_by_lower_name.get(&low) {
+                    existing_vid.clone()
+                } else {
+                    let color = VaultColor::ALL[vault_id_by_lower_name.len() % VaultColor::ALL.len()];
+                    let icon = infer_vault_icon(src);
+                    match vault.create_vault(src, icon, color, "", false) {
+                        Ok(created) => {
+                            report.created_vaults_count += 1;
+                            vault_id_by_lower_name.insert(low, created.id.clone());
+                            created.id
+                        }
+                        Err(_) => fallback_vault_id.clone(),
+                    }
+                }
+            }
+        };
+
         let kind = parse_item_kind(&item.item_kind);
-        let key = dedup_key_parts(kind, &item.domain, &item.dev_meta.host, &item.username, &item.title);
+        let key = dedup_key_parts(
+            &resolved_vault_id,
+            kind,
+            &item.domain,
+            &item.dev_meta.host,
+            &item.username,
+            &item.title,
+        );
         let matched_existing_id = existing_map.get(&key).cloned();
 
         let existing_id = match dedup_policy {
@@ -302,6 +369,7 @@ pub fn commit_migrated_items(
         let sections = convert_sections(&item.sections);
         let input = SaveItemInput {
             existing_id: existing_id.clone(),
+            vault_id: Some(resolved_vault_id),
             item_kind: kind,
             title: item.title.clone(),
             domain: item.domain.clone(),
@@ -342,6 +410,23 @@ pub fn commit_migrated_items(
     }
 
     Ok(report)
+}
+
+fn infer_vault_icon(name: &str) -> VaultIcon {
+    let low = name.to_ascii_lowercase();
+    if low.contains("work") || name.contains("工作") || low.contains("company") || name.contains("公司") {
+        VaultIcon::Work
+    } else if low.contains("dev") || low.contains("ops") || low.contains("server") || low.contains("prod") || name.contains("运维") || name.contains("开发") {
+        VaultIcon::Server
+    } else if low.contains("family") || low.contains("home") || name.contains("家庭") {
+        VaultIcon::House
+    } else if low.contains("bank") || low.contains("finance") || low.contains("card") || name.contains("金融") || name.contains("财务") {
+        VaultIcon::CreditCard
+    } else if low.contains("personal") || low.contains("private") || name.contains("个人") || name.contains("私人") {
+        VaultIcon::User
+    } else {
+        VaultIcon::Folder
+    }
 }
 
 fn parse_item_kind(raw: &str) -> VaultItemKind {
@@ -394,6 +479,7 @@ fn convert_sections(raw_sections: &[CommitSectionInput]) -> Vec<FieldSection> {
 
 fn dedup_key_for_existing(item: &LoginItem) -> String {
     dedup_key_parts(
+        "",
         item.item_kind,
         &item.domain,
         &item.dev_meta.host,
@@ -404,6 +490,7 @@ fn dedup_key_for_existing(item: &LoginItem) -> String {
 
 fn dedup_key_for_migrated(item: &MigratedVaultItem) -> String {
     dedup_key_parts(
+        "",
         parse_item_kind(&item.item_kind),
         &item.domain,
         &item.dev_meta.host,
@@ -413,6 +500,7 @@ fn dedup_key_for_migrated(item: &MigratedVaultItem) -> String {
 }
 
 fn dedup_key_parts(
+    vault_scope: &str,
     kind: VaultItemKind,
     domain: &str,
     host: &str,
@@ -425,7 +513,8 @@ fn dedup_key_parts(
         _ => title.trim().to_ascii_lowercase(),
     };
     format!(
-        "{:?}|{}|{}|{}",
+        "{}|{:?}|{}|{}|{}",
+        vault_scope,
         kind,
         scope,
         username.trim().to_ascii_lowercase(),

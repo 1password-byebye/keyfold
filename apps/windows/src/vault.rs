@@ -25,8 +25,9 @@ use crate::models::{
     ChromeBridgeStatus, ChromeBrowserRegistration, ConflictBranch, CreatedIdentityReceipt,
     DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, HonestSyncState, IdentityGlyph,
     IdentityProfile, LoginItem, PairingOfferDTO, PairingSecretPayload, PlatformGroup,
-    SyncChannelKind, SyncRunSummary, SynologyHubConfig, TrustedPeer, VaultItemKind, bytes_to_hex,
-    now_unix_ms, now_unix_secs,
+    SyncChannelKind, SyncRunSummary, SynologyHubConfig, TrustedPeer, VaultColor,
+    VaultDeleteStrategy, VaultIcon, VaultItemKind, VaultRecord, bytes_to_hex, now_unix_ms,
+    now_unix_secs,
 };
 use crate::pairing::{
     EphemeralPairingSession, compute_pairing_offer_fingerprint, seal_pairing_payload,
@@ -42,6 +43,8 @@ use crate::synology::SynologyHubClient;
 #[serde(rename_all = "camelCase")]
 pub struct SaveItemInput {
     pub existing_id: Option<String>,
+    #[serde(default)]
+    pub vault_id: Option<String>,
     #[serde(default)]
     pub item_kind: VaultItemKind,
     pub title: String,
@@ -84,6 +87,8 @@ pub struct VaultSnapshot {
     pub honest_sync_state: HonestSyncState,
     pub is_unlocked: bool,
     pub is_syncing: bool,
+    pub vaults: Vec<VaultRecord>,
+    pub default_vault_id: Option<String>,
     pub items: Vec<LoginItem>,
     pub conflicts: Vec<ConflictBranch>,
     pub sync_activity_log: Vec<String>,
@@ -101,6 +106,7 @@ struct VaultState {
     profiles: Vec<IdentityProfile>,
     selected_profile_id: Option<String>,
     active_root_key: Option<VaultRootKey>,
+    vaults: Vec<VaultRecord>,
     items: Vec<LoginItem>,
     conflicts: Vec<ConflictBranch>,
     cached_heads_by_space: BTreeMap<String, Vec<String>>,
@@ -146,6 +152,7 @@ impl VaultController {
                 profiles,
                 selected_profile_id: selected,
                 active_root_key: None,
+                vaults: Vec::new(),
                 items: Vec::new(),
                 conflicts: Vec::new(),
                 cached_heads_by_space: BTreeMap::new(),
@@ -213,6 +220,13 @@ impl VaultController {
             .unwrap_or(HonestSyncState::LocalOnly);
         let chrome_bridge = self.build_chrome_bridge_status(&st);
 
+        let default_vault_id = st
+            .vaults
+            .iter()
+            .find(|v| v.is_default)
+            .or_else(|| st.vaults.first())
+            .map(|v| v.id.clone());
+
         Ok(VaultSnapshot {
             profiles: st.profiles.clone(),
             selected_profile_id: st.selected_profile_id.clone(),
@@ -220,6 +234,8 @@ impl VaultController {
             honest_sync_state: honest,
             is_unlocked: st.active_root_key.is_some(),
             is_syncing: st.is_syncing,
+            vaults: st.vaults.clone(),
+            default_vault_id,
             items: st.items.clone(),
             conflicts: st.conflicts.clone(),
             sync_activity_log: st.sync_activity_log.clone(),
@@ -278,11 +294,35 @@ impl VaultController {
     pub(crate) fn browser_status(&self) -> Result<serde_json::Value, String> {
         let st = self.lock_state()?;
         if st.active_root_key.is_none() { return Err("vault_locked".into()); }
+        let vaults: Vec<serde_json::Value> = st
+            .vaults
+            .iter()
+            .map(|v| {
+                let count = st.items.iter().filter(|i| i.vault_id == v.id).count();
+                serde_json::json!({
+                    "id": v.id,
+                    "name": v.name,
+                    "icon": v.icon.as_str(),
+                    "color": v.color.as_str(),
+                    "isDefault": v.is_default,
+                    "itemCount": count,
+                })
+            })
+            .collect();
+        let default_vault_id = st
+            .vaults
+            .iter()
+            .find(|v| v.is_default)
+            .or_else(|| st.vaults.first())
+            .map(|v| v.id.clone())
+            .unwrap_or_default();
         Ok(serde_json::json!({
             "locked": false, "activeIdentityId": st.selected_profile_id,
             "identityName": active_profile_from(&st).map(|p| &p.display_name),
             "itemCount": st.items.len(), "desktopBridge": true,
             "desktopDeviceName": self.device_name,
+            "defaultVaultId": default_vault_id,
+            "vaults": vaults,
         }))
     }
 
@@ -473,11 +513,15 @@ impl VaultController {
             self.storage.save_profiles(&st.profiles)?;
             st.selected_profile_id = Some(profile.id.clone());
             st.active_root_key = Some(root_key);
+            st.vaults.clear();
             st.items.clear();
             st.conflicts.clear();
             st.last_paired_notice = None;
             st.last_objects_digest = self.storage.objects_digest(&profile.space_id());
         }
+
+        // Seed the account's default vault ("个人") as an encrypted KFR1 genesis record.
+        let _ = self.create_vault("个人", VaultIcon::User, VaultColor::Indigo, "", true)?;
 
         let groups: Vec<String> = kit_str.split('-').skip(1).map(String::from).collect();
         Ok(CreatedIdentityReceipt {
@@ -548,6 +592,7 @@ impl VaultController {
         st.browser_access.cancel();
         // Strictly lock & zeroize root key and wipe all decrypted items in RAM!
         st.active_root_key = None;
+        st.vaults.clear();
         st.items.clear();
         st.conflicts.clear();
         st.selected_profile_id = Some(profile_id.to_string());
@@ -558,6 +603,7 @@ impl VaultController {
         if let Ok(mut st) = self.state.lock() {
             st.browser_access.cancel();
             st.active_root_key = None; // Zeroized on drop by VaultRootKey!
+            st.vaults.clear();
             st.items.clear();
             st.conflicts.clear();
             st.last_objects_digest = [0u8; 32];
@@ -624,6 +670,457 @@ impl VaultController {
         Ok((formatted, groups))
     }
 
+    // MARK: - Multi-Vault Management (1..N Vaults per Account)
+
+    pub fn list_vaults(&self) -> Vec<VaultRecord> {
+        self.refresh_from_disk_if_changed();
+        self.state.lock().map(|s| s.vaults.clone()).unwrap_or_default()
+    }
+
+    pub fn create_vault(
+        &self,
+        name: &str,
+        icon: VaultIcon,
+        color: VaultColor,
+        notes: &str,
+        mark_as_default: bool,
+    ) -> Result<VaultRecord, String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("请填写保险库名称".to_string());
+        }
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        if st
+            .vaults
+            .iter()
+            .any(|v| v.name.eq_ignore_ascii_case(trimmed))
+        {
+            return Err("已存在同名保险库，请换一个名称".to_string());
+        }
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let now = now_unix_ms();
+        let should_be_default = mark_as_default || st.vaults.is_empty();
+        let mut written = 0usize;
+
+        if should_be_default {
+            let old_defaults: Vec<VaultRecord> =
+                st.vaults.iter().filter(|v| v.is_default).cloned().collect();
+            for old_def in old_defaults {
+                let mut rev = [0u8; 32];
+                fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+                let mut demoted = old_def.clone();
+                demoted.is_default = false;
+                demoted.updated_at_ms = now;
+                demoted.revision_id_base64 = Base64::encode_string(&rev);
+                demoted.author_device_name = self.device_name.clone();
+                let parents = merge_parents_for_vault(&old_def);
+                self.seal_and_write_vault_locked(&st, &profile, &demoted, parents)?;
+                written += 1;
+            }
+        }
+
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let mut created = VaultRecord {
+            record_type: "vault".to_string(),
+            id: Uuid::new_v4().to_string(),
+            name: trimmed.to_string(),
+            icon,
+            color,
+            notes: notes.trim().to_string(),
+            is_default: should_be_default,
+            is_deleted: false,
+            created_at_ms: now,
+            updated_at_ms: now,
+            revision_id_base64: Base64::encode_string(&rev),
+            object_id_hex: String::new(),
+            author_device_name: self.device_name.clone(),
+            key_generation: profile.key_generation,
+            head_revision_ids: vec![rev],
+        };
+        let oid = self.seal_and_write_vault_locked(&st, &profile, &created, RecordParents::Genesis)?;
+        created.object_id_hex = oid;
+        written += 1;
+
+        self.refresh_state_locked(&mut st, &profile, written)?;
+        Ok(st
+            .vaults
+            .iter()
+            .find(|v| v.id == created.id)
+            .cloned()
+            .unwrap_or(created))
+    }
+
+    pub fn update_vault(
+        &self,
+        vault_id: &str,
+        name: &str,
+        icon: VaultIcon,
+        color: VaultColor,
+        notes: &str,
+        is_default: Option<bool>,
+    ) -> Result<VaultRecord, String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("请填写保险库名称".to_string());
+        }
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        let existing = st
+            .vaults
+            .iter()
+            .find(|v| v.id == vault_id)
+            .cloned()
+            .ok_or_else(|| "未找到目标保险库".to_string())?;
+        if st
+            .vaults
+            .iter()
+            .any(|v| v.id != vault_id && v.name.eq_ignore_ascii_case(trimmed))
+        {
+            return Err("已存在同名保险库，请换一个名称".to_string());
+        }
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let now = now_unix_ms();
+        let next_default = is_default.unwrap_or(existing.is_default);
+        let mut written = 0usize;
+
+        if next_default && !existing.is_default {
+            let old_defaults: Vec<VaultRecord> = st
+                .vaults
+                .iter()
+                .filter(|v| v.id != vault_id && v.is_default)
+                .cloned()
+                .collect();
+            for old_def in old_defaults {
+                let mut rev = [0u8; 32];
+                fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+                let mut demoted = old_def.clone();
+                demoted.is_default = false;
+                demoted.updated_at_ms = now;
+                demoted.revision_id_base64 = Base64::encode_string(&rev);
+                demoted.author_device_name = self.device_name.clone();
+                let parents = merge_parents_for_vault(&old_def);
+                self.seal_and_write_vault_locked(&st, &profile, &demoted, parents)?;
+                written += 1;
+            }
+        }
+
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let mut updated = existing.clone();
+        updated.name = trimmed.to_string();
+        updated.icon = icon;
+        updated.color = color;
+        updated.notes = notes.trim().to_string();
+        updated.is_default = next_default || (existing.is_default && st.vaults.len() == 1);
+        updated.updated_at_ms = now;
+        updated.revision_id_base64 = Base64::encode_string(&rev);
+        updated.author_device_name = self.device_name.clone();
+        let parents = merge_parents_for_vault(&existing);
+        let oid = self.seal_and_write_vault_locked(&st, &profile, &updated, parents)?;
+        updated.object_id_hex = oid;
+        written += 1;
+
+        self.refresh_state_locked(&mut st, &profile, written)?;
+        Ok(st
+            .vaults
+            .iter()
+            .find(|v| v.id == updated.id)
+            .cloned()
+            .unwrap_or(updated))
+    }
+
+    pub fn delete_vault(&self, vault_id: &str, strategy: VaultDeleteStrategy) -> Result<(), String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        let target = st
+            .vaults
+            .iter()
+            .find(|v| v.id == vault_id)
+            .cloned()
+            .ok_or_else(|| "未找到目标保险库".to_string())?;
+        if st.vaults.len() <= 1 {
+            return Err("至少需要保留一个保险库，无法删除最后一个".to_string());
+        }
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let now = now_unix_ms();
+        let vault_items: Vec<LoginItem> = st
+            .items
+            .iter()
+            .filter(|i| i.vault_id == vault_id)
+            .cloned()
+            .collect();
+        let mut written = 0usize;
+        let mut promoted_id: Option<String> = None;
+
+        match strategy {
+            VaultDeleteStrategy::MoveItems(dest_id) => {
+                if dest_id == vault_id || !st.vaults.iter().any(|v| v.id == dest_id) {
+                    return Err("请选择有效的目标保险库".to_string());
+                }
+                promoted_id = Some(dest_id.clone());
+                for item in vault_items {
+                    let prev = item.revision_id_bytes();
+                    let mut rev = [0u8; 32];
+                    fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+                    let mut moved = item;
+                    moved.vault_id = dest_id.clone();
+                    moved.updated_at_ms = now;
+                    moved.revision_id_base64 = Base64::encode_string(&rev);
+                    moved.author_device_name = self.device_name.clone();
+                    let parents = prev
+                        .map(|p| RecordParents::Edit(RevisionId(p)))
+                        .unwrap_or(RecordParents::Genesis);
+                    self.seal_and_write_item_locked(&st, &profile, &moved, parents)?;
+                    written += 1;
+                }
+            }
+            VaultDeleteStrategy::DeleteItems => {
+                for item in vault_items {
+                    let prev = item.revision_id_bytes();
+                    let mut rev = [0u8; 32];
+                    fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+                    let mut tombstone = item;
+                    tombstone.is_deleted = true;
+                    tombstone.updated_at_ms = now;
+                    tombstone.revision_id_base64 = Base64::encode_string(&rev);
+                    tombstone.author_device_name = self.device_name.clone();
+                    let parents = prev
+                        .map(|p| RecordParents::Edit(RevisionId(p)))
+                        .unwrap_or(RecordParents::Genesis);
+                    self.seal_and_write_item_locked(&st, &profile, &tombstone, parents)?;
+                    written += 1;
+                }
+            }
+        }
+
+        if target.is_default {
+            let promote = promoted_id
+                .as_deref()
+                .and_then(|pid| st.vaults.iter().find(|v| v.id == pid))
+                .or_else(|| st.vaults.iter().find(|v| v.id != vault_id))
+                .cloned();
+            if let Some(p_vault) = promote
+                && !p_vault.is_default
+            {
+                let mut rev = [0u8; 32];
+                fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+                let mut promoted = p_vault.clone();
+                promoted.is_default = true;
+                promoted.updated_at_ms = now;
+                promoted.revision_id_base64 = Base64::encode_string(&rev);
+                promoted.author_device_name = self.device_name.clone();
+                let parents = merge_parents_for_vault(&p_vault);
+                self.seal_and_write_vault_locked(&st, &profile, &promoted, parents)?;
+                written += 1;
+            }
+        }
+
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let mut deleted = target.clone();
+        deleted.is_deleted = true;
+        deleted.is_default = false;
+        deleted.updated_at_ms = now;
+        deleted.revision_id_base64 = Base64::encode_string(&rev);
+        deleted.author_device_name = self.device_name.clone();
+        let parents = merge_parents_for_vault(&target);
+        self.seal_and_write_vault_locked(&st, &profile, &deleted, parents)?;
+        written += 1;
+
+        self.refresh_state_locked(&mut st, &profile, written)
+    }
+
+    pub fn move_item(&self, item_id: &str, target_vault_id: &str) -> Result<LoginItem, String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        if !st.vaults.iter().any(|v| v.id == target_vault_id) {
+            return Err("请选择有效的目标保险库".to_string());
+        }
+        let old = st
+            .items
+            .iter()
+            .find(|i| i.id == item_id)
+            .cloned()
+            .ok_or_else(|| "未找到目标条目".to_string())?;
+        if old.vault_id == target_vault_id {
+            return Ok(old);
+        }
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let prev = old.revision_id_bytes();
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let mut moved = old;
+        moved.vault_id = target_vault_id.to_string();
+        moved.updated_at_ms = now_unix_ms();
+        moved.revision_id_base64 = Base64::encode_string(&rev);
+        moved.author_device_name = self.device_name.clone();
+        let parents = prev
+            .map(|p| RecordParents::Edit(RevisionId(p)))
+            .unwrap_or(RecordParents::Genesis);
+        let oid = self.seal_and_write_item_locked(&st, &profile, &moved, parents)?;
+        moved.object_id_hex = oid;
+        self.refresh_state_locked(&mut st, &profile, 1)?;
+        Ok(st
+            .items
+            .iter()
+            .find(|i| i.id == moved.id)
+            .cloned()
+            .unwrap_or(moved))
+    }
+
+    pub fn delete_item(&self, item_id: &str) -> Result<(), String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        let Some(old) = st.items.iter().find(|i| i.id == item_id).cloned() else {
+            return Ok(());
+        };
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let prev = old.revision_id_bytes();
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let mut tombstone = old;
+        tombstone.is_deleted = true;
+        tombstone.updated_at_ms = now_unix_ms();
+        tombstone.revision_id_base64 = Base64::encode_string(&rev);
+        tombstone.author_device_name = self.device_name.clone();
+        let parents = prev
+            .map(|p| RecordParents::Edit(RevisionId(p)))
+            .unwrap_or(RecordParents::Genesis);
+        self.seal_and_write_item_locked(&st, &profile, &tombstone, parents)?;
+        self.refresh_state_locked(&mut st, &profile, 1)
+    }
+
+    fn seal_and_write_vault_locked(
+        &self,
+        st: &VaultState,
+        profile: &IdentityProfile,
+        record: &VaultRecord,
+        parents: RecordParents,
+    ) -> Result<String, String> {
+        let Some(ref root_key) = st.active_root_key else {
+            return Err("保险库已锁定，请先解锁".to_string());
+        };
+        let vid = profile.vault_id_bytes().ok_or_else(|| "VaultId 无效".to_string())?;
+        let dev_id = profile.local_device_id_bytes().ok_or_else(|| "DeviceId 无效".to_string())?;
+        let rev_id = record.revision_id_bytes().ok_or_else(|| "RevisionId 无效".to_string())?;
+        let header = RecordHeader {
+            kind: RecordKind::ItemRevision,
+            vault_id: VaultId(vid),
+            key_generation: KeyGeneration::new(profile.key_generation)
+                .map_err(|_| "密钥代次无效".to_string())?,
+            revision_id: RevisionId(rev_id),
+            parents,
+            author: DeviceId(dev_id),
+        };
+        let payload = serde_json::to_vec(record).map_err(|e| format!("序列化保险库失败：{e}"))?;
+        let sealed = SealedRecord::seal(root_key, header, &payload)
+            .map_err(|e| format!("加密封装保险库失败：{e:?}"))?;
+        let sealed_bytes = sealed.to_bytes().map_err(|e| format!("无法保存加密记录（{e:?}）。"))?;
+        let oid_hex = bytes_to_hex(
+            sealed
+                .object_id()
+                .map_err(|_| "计算对象摘要失败".to_string())?
+                .as_bytes(),
+        );
+        self.storage
+            .save_sealed_object(&profile.space_id(), &oid_hex, &sealed_bytes)?;
+        Ok(oid_hex)
+    }
+
+    fn seal_and_write_item_locked(
+        &self,
+        st: &VaultState,
+        profile: &IdentityProfile,
+        item: &LoginItem,
+        parents: RecordParents,
+    ) -> Result<String, String> {
+        let Some(ref root_key) = st.active_root_key else {
+            return Err("保险库已锁定，请先解锁".to_string());
+        };
+        let vid = profile.vault_id_bytes().ok_or_else(|| "VaultId 无效".to_string())?;
+        let dev_id = profile.local_device_id_bytes().ok_or_else(|| "DeviceId 无效".to_string())?;
+        let rev_id = item.revision_id_bytes().ok_or_else(|| "RevisionId 无效".to_string())?;
+        let header = RecordHeader {
+            kind: RecordKind::ItemRevision,
+            vault_id: VaultId(vid),
+            key_generation: KeyGeneration::new(profile.key_generation)
+                .map_err(|_| "密钥代次无效".to_string())?,
+            revision_id: RevisionId(rev_id),
+            parents,
+            author: DeviceId(dev_id),
+        };
+        let payload = serde_json::to_vec(item).map_err(|e| format!("序列化条目失败：{e}"))?;
+        let sealed = SealedRecord::seal(root_key, header, &payload)
+            .map_err(|e| format!("加密封装条目失败：{e:?}"))?;
+        let sealed_bytes = sealed.to_bytes().map_err(|e| format!("无法保存加密记录（{e:?}）。"))?;
+        let oid_hex = bytes_to_hex(
+            sealed
+                .object_id()
+                .map_err(|_| "计算对象摘要失败".to_string())?
+                .as_bytes(),
+        );
+        self.storage
+            .save_sealed_object(&profile.space_id(), &oid_hex, &sealed_bytes)?;
+        Ok(oid_hex)
+    }
+
+    fn refresh_state_locked(
+        &self,
+        st: &mut VaultState,
+        profile: &IdentityProfile,
+        new_versions: usize,
+    ) -> Result<(), String> {
+        let Some(ref root_key) = st.active_root_key else {
+            return Ok(());
+        };
+        let vid = profile.vault_id_bytes().ok_or_else(|| "VaultId 无效".to_string())?;
+        let space_id = profile.space_id();
+        let reconstructed = reconstruct_vault_state(
+            root_key,
+            &vid,
+            profile.key_generation,
+            &space_id,
+            &self.storage,
+        )?;
+        st.last_objects_digest = self.storage.objects_digest(&space_id);
+        apply_reconstructed_state(st, &space_id, reconstructed, &self.storage);
+        if new_versions > 0
+            && let Some(p) = active_profile_mut(st)
+        {
+            if !p.trusted_peers.is_empty() {
+                p.pending_peer_count = p.pending_peer_count.saturating_add(new_versions);
+            }
+            if p.synology_hub.as_ref().is_some_and(|h| h.is_approved_by_dsm) {
+                p.pending_hub_count = p.pending_hub_count.saturating_add(new_versions);
+            }
+            let all = st.profiles.clone();
+            self.storage.save_profiles(&all)?;
+        }
+        Ok(())
+    }
+
     // MARK: - Queries, Grouping & Strict Web-Autofill Isolation
 
     /// Strictly returns ONLY `VaultItemKind::Login` items matching exact lowercase ASCII domain.
@@ -632,7 +1129,7 @@ impl VaultController {
         let Ok(st) = self.state.lock() else {
             return Vec::new();
         };
-        accounts_for_domain_locked(&st, domain)
+        accounts_for_domain_locked(&st, domain, None)
     }
 
     pub fn accounts_for_group_key(&self, group_key: &str) -> Vec<LoginItem> {
@@ -640,7 +1137,7 @@ impl VaultController {
         let Ok(st) = self.state.lock() else {
             return Vec::new();
         };
-        accounts_for_group_key_locked(&st, group_key)
+        accounts_for_group_key_locked(&st, group_key, None)
     }
 
     pub fn platform_groups(
@@ -648,6 +1145,16 @@ impl VaultController {
         query: &str,
         sort_alphabetical: bool,
         kind_filter: Option<VaultItemKind>,
+    ) -> Vec<PlatformGroup> {
+        self.platform_groups_in_vault(query, sort_alphabetical, kind_filter, None)
+    }
+
+    pub fn platform_groups_in_vault(
+        &self,
+        query: &str,
+        sort_alphabetical: bool,
+        kind_filter: Option<VaultItemKind>,
+        vault_id: Option<&str>,
     ) -> Vec<PlatformGroup> {
         self.refresh_from_disk_if_changed();
         let Ok(st) = self.state.lock() else {
@@ -657,6 +1164,11 @@ impl VaultController {
         let mut seen_keys = BTreeSet::new();
         let mut ordered_keys = Vec::new();
         for item in &st.items {
+            if let Some(vid) = vault_id
+                && item.vault_id != vid
+            {
+                continue;
+            }
             if let Some(kf) = kind_filter
                 && item.item_kind != kf
             {
@@ -670,7 +1182,7 @@ impl VaultController {
 
         let mut groups = Vec::new();
         for key in ordered_keys {
-            let all = accounts_for_group_key_locked(&st, &key);
+            let all = accounts_for_group_key_locked(&st, &key, vault_id);
             let filtered: Vec<LoginItem> = all
                 .into_iter()
                 .filter(|acc| kind_filter.is_none_or(|kf| acc.item_kind == kf))
@@ -754,7 +1266,7 @@ impl VaultController {
             if st.active_root_key.is_none() {
                 return Err("保险库已锁定，请先解锁".to_string());
             }
-            accounts_for_group_key_locked(&st, group_key.trim())
+            accounts_for_group_key_locked(&st, group_key.trim(), None)
         };
         if accounts.is_empty() {
             return Err("未找到目标条目".to_string());
@@ -783,7 +1295,23 @@ impl VaultController {
     // MARK: - Save / Edit Encrypted 5-Kind Item (8-Type Custom Sections)
 
     pub fn save_item(&self, input: SaveItemInput) -> Result<LoginItem, String> {
-        let (profile, existing_site, old_item) = {
+        let default_or_created_vault_id = {
+            let st = self.lock_state()?;
+            if st.active_root_key.is_none() {
+                return Err("保险库已锁定，请先解锁".to_string());
+            }
+            st.vaults
+                .iter()
+                .find(|v| v.is_default)
+                .or_else(|| st.vaults.first())
+                .map(|v| v.id.clone())
+        };
+        let fallback_vault_id = match default_or_created_vault_id {
+            Some(id) => id,
+            None => self.create_vault("个人", VaultIcon::User, VaultColor::Indigo, "", true)?.id,
+        };
+
+        let (profile, resolved_vault_id, existing_site, existing_site_any, old_item) = {
             let st = self.lock_state()?;
             if st.active_root_key.is_none() {
                 return Err("保险库已锁定，请先解锁".to_string());
@@ -791,17 +1319,34 @@ impl VaultController {
             let profile = active_profile_from(&st)
                 .cloned()
                 .ok_or_else(|| "未选择身份".to_string())?;
-            let clean_dom = input.domain.trim().to_ascii_lowercase();
-            let site = if input.item_kind == VaultItemKind::Login {
-                accounts_for_domain_locked(&st, &clean_dom)
-            } else {
-                Vec::new()
-            };
             let old = input
                 .existing_id
                 .as_deref()
                 .and_then(|id| st.items.iter().find(|i| i.id == id).cloned());
-            (profile, site, old)
+            let resolved_vid = if let Some(explicit) = input.vault_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if !st.vaults.iter().any(|v| v.id == explicit) {
+                    return Err("请选择有效的目标保险库".to_string());
+                }
+                explicit.to_string()
+            } else if let Some(ref o) = old
+                && st.vaults.iter().any(|v| v.id == o.vault_id)
+            {
+                o.vault_id.clone()
+            } else {
+                fallback_vault_id
+            };
+            let clean_dom = input.domain.trim().to_ascii_lowercase();
+            let site_in_vault = if input.item_kind == VaultItemKind::Login {
+                accounts_for_domain_locked(&st, &clean_dom, Some(&resolved_vid))
+            } else {
+                Vec::new()
+            };
+            let site_any = if input.item_kind == VaultItemKind::Login {
+                accounts_for_domain_locked(&st, &clean_dom, None)
+            } else {
+                Vec::new()
+            };
+            (profile, resolved_vid, site_in_vault, site_any, old)
         };
 
         let clean_domain = input.domain.trim().to_ascii_lowercase();
@@ -809,6 +1354,7 @@ impl VaultController {
         let clean_title = if input.item_kind == VaultItemKind::Login {
             existing_site
                 .first()
+                .or_else(|| existing_site_any.first())
                 .map(|a| a.title.clone())
                 .unwrap_or_else(|| input.title.trim().to_string())
         } else {
@@ -913,9 +1459,12 @@ impl VaultController {
         }
 
         let item = LoginItem {
+            record_type: "item".to_string(),
             id: input
                 .existing_id
                 .unwrap_or_else(|| Uuid::new_v4().to_string()),
+            vault_id: resolved_vault_id,
+            is_deleted: false,
             item_kind: input.item_kind,
             title: clean_title,
             domain: clean_domain,
@@ -1560,7 +2109,10 @@ impl VaultController {
         let now = now_unix_ms();
 
         let merged = LoginItem {
+            record_type: "item".to_string(),
             id: item_id.to_string(),
+            vault_id: branch_a.vault_id.clone(),
+            is_deleted: false,
             item_kind: item_kind.unwrap_or(branch_a.item_kind),
             title: title.trim().to_string(),
             domain: domain.trim().to_ascii_lowercase(),
@@ -1975,12 +2527,31 @@ fn active_profile_mut(st: &mut VaultState) -> Option<&mut IdentityProfile> {
     idx.and_then(|i| st.profiles.get_mut(i))
 }
 
-fn accounts_for_domain_locked(st: &VaultState, domain: &str) -> Vec<LoginItem> {
+fn merge_parents_for_vault(vault: &VaultRecord) -> RecordParents {
+    match vault.head_revision_ids.as_slice() {
+        [a, b, ..] if a != b => RecordParents::Merge(RevisionId(*a), RevisionId(*b)),
+        [a, ..] => RecordParents::Edit(RevisionId(*a)),
+        [] => vault
+            .revision_id_bytes()
+            .map(|r| RecordParents::Edit(RevisionId(r)))
+            .unwrap_or(RecordParents::Genesis),
+    }
+}
+
+fn accounts_for_domain_locked(
+    st: &VaultState,
+    domain: &str,
+    vault_id: Option<&str>,
+) -> Vec<LoginItem> {
     let normalized = domain.trim().to_ascii_lowercase();
     let mut matched: Vec<LoginItem> = st
         .items
         .iter()
-        .filter(|i| i.item_kind == VaultItemKind::Login && i.domain == normalized)
+        .filter(|i| {
+            i.item_kind == VaultItemKind::Login
+                && i.domain == normalized
+                && vault_id.is_none_or(|vid| i.vault_id == vid)
+        })
         .cloned()
         .collect();
     if let Some(default_id) = active_profile_from(st)
@@ -1994,15 +2565,19 @@ fn accounts_for_domain_locked(st: &VaultState, domain: &str) -> Vec<LoginItem> {
     matched
 }
 
-fn accounts_for_group_key_locked(st: &VaultState, group_key: &str) -> Vec<LoginItem> {
+fn accounts_for_group_key_locked(
+    st: &VaultState,
+    group_key: &str,
+    vault_id: Option<&str>,
+) -> Vec<LoginItem> {
     if let Some(item_id) = group_key.strip_prefix("item:") {
         st.items
             .iter()
-            .filter(|i| i.id == item_id)
+            .filter(|i| i.id == item_id && vault_id.is_none_or(|vid| i.vault_id == vid))
             .cloned()
             .collect()
     } else {
-        accounts_for_domain_locked(st, group_key)
+        accounts_for_domain_locked(st, group_key, vault_id)
     }
 }
 
@@ -2017,6 +2592,7 @@ fn apply_reconstructed_state(
     let has_conflict = !rec.conflicts.is_empty();
     let conflict_title = rec.conflicts.first().map(|c| c.item_title.clone());
     let missing = rec.missing_parent_hex;
+    st.vaults = rec.vaults;
     st.items = rec.items;
     st.conflicts = rec.conflicts;
 

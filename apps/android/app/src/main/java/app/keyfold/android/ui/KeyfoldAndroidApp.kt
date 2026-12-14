@@ -194,7 +194,8 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                                         onLock = {
                                             controller.lockCurrentSession()
                                             toastMessage = KeyfoldI18n.tr(context, "auth.lockedToast")
-                                        }
+                                        },
+                                        onToast = { toastMessage = it }
                                     )
 
                                     AppTab.SYNC -> SyncHubScreen(

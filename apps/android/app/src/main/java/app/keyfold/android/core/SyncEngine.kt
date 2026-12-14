@@ -42,6 +42,7 @@ interface CiphertextTransport {
 }
 
 data class ReconstructedVaultState(
+    val vaults: List<VaultRecord>,
     val items: List<LoginItem>,
     val conflicts: List<ConflictBranch>,
     val headRevisionHexes: List<String>,
@@ -57,10 +58,15 @@ object SyncEngine {
     private const val MAX_PAGES = 256
     private val gson = Gson()
 
+    private sealed class DecodedPayload {
+        data class Vault(val vault: VaultRecord) : DecodedPayload()
+        data class Item(val item: LoginItem) : DecodedPayload()
+    }
+
     private data class AuthenticatedRecord(
         val objectIdHex: String,
         val sealedBytes: ByteArray,
-        val item: LoginItem,
+        val payload: DecodedPayload,
         val revisionId: ByteArray,
         val parents: List<ByteArray>
     )
@@ -210,20 +216,21 @@ object SyncEngine {
         return summary to reconstructed
     }
 
-    // Swift's default Date encoding uses seconds since 2001-01-01. Normalize
-    // before Gson constructs LoginItem, whose non-null fields have no JVM defaults.
+    internal fun decodeVault(plaintext: ByteArray): VaultRecord {
+        val json = JsonParser.parseString(plaintext.toString(Charsets.UTF_8)).asJsonObject
+        val type = json.get("recordType")?.asString
+        if (type != "vault") throw TransportException("无效的保险库记录类型。")
+        val vault = gson.fromJson(json, VaultRecord::class.java)
+        return vault.normalized()
+    }
+
     internal fun decodeItem(plaintext: ByteArray): LoginItem {
         val json = JsonParser.parseString(plaintext.toString(Charsets.UTF_8)).asJsonObject
-        for (field in listOf("updatedAt", "lastUsedAt")) {
-            if (!json.has(field + "Ms") && json.has(field)) {
-                val seconds = json.get(field).asDouble
-                json.addProperty(field + "Ms", (seconds * 1000).roundToLong() + 978307200000L)
-            }
-        }
+        val type = json.get("recordType")?.asString
+        if (type != "item") throw TransportException("无效的条目记录类型。")
         val item = gson.fromJson(json, LoginItem::class.java)
-        // UUID strings written by Swift are upper case. A later edit must remain
-        // in the same history even when its author changes platforms.
-        return item.normalized().copy(id = item.id.lowercase())
+        if (item.vaultId.isBlank()) throw TransportException("条目缺少所属保险库标识。")
+        return item.normalized()
     }
 
     private fun authenticateRecords(
@@ -238,18 +245,107 @@ object SyncEngine {
             if (RustCryptoCore.sha256(bytes).toHexLower() != objHex) {
                 throw TransportException("本机记录未通过完整性检查。")
             }
-            val decoded = decodeItem(opened.plaintext)
             val revB64 = java.util.Base64.getEncoder().encodeToString(opened.revisionId)
-            val normalized = decoded.copy(objectIDHex = objHex, revisionIDBase64 = revB64)
+            val json = JsonParser.parseString(opened.plaintext.toString(Charsets.UTF_8)).asJsonObject
+            val payload: DecodedPayload = when (json.get("recordType")?.asString) {
+                "vault" -> {
+                    val decoded = gson.fromJson(json, VaultRecord::class.java).normalized()
+                        .copy(objectIDHex = objHex, revisionIDBase64 = revB64)
+                    DecodedPayload.Vault(decoded)
+                }
+                "item" -> {
+                    val decoded = gson.fromJson(json, LoginItem::class.java).normalized()
+                        .copy(objectIDHex = objHex, revisionIDBase64 = revB64)
+                    if (decoded.vaultId.isBlank()) {
+                        throw TransportException("条目缺少所属保险库标识。")
+                    }
+                    DecodedPayload.Item(decoded)
+                }
+                else -> throw TransportException("无法识别的记录类型。")
+            }
             byRevHex[opened.revisionId.toHexLower()] = AuthenticatedRecord(
                 objectIdHex = objHex,
                 sealedBytes = bytes,
-                item = normalized,
+                payload = payload,
                 revisionId = opened.revisionId,
                 parents = opened.parents
             )
         }
         return byRevHex.values.toList()
+    }
+
+    private sealed class DagOutcome {
+        data class Resolved(val headHexes: List<String>) : DagOutcome()
+        data class MissingParent(val shortHex: String) : DagOutcome()
+    }
+
+    private fun evaluateEntityDag(
+        entityRecs: List<AuthenticatedRecord>,
+        scope: ByteArray
+    ): DagOutcome {
+        val byRevHex = entityRecs.associateBy { it.revisionId.toHexLower() }
+        for (rec in entityRecs) {
+            for (p in rec.parents) {
+                if (!byRevHex.containsKey(p.toHexLower())) {
+                    return DagOutcome.MissingParent("rev_" + p.take(4).toByteArray().toHexLower())
+                }
+            }
+        }
+        val roots = entityRecs.filter { it.parents.isEmpty() }.sortedBy { it.revisionId.toHexLower() }
+        val genesis = roots.firstOrNull() ?: run {
+            val missing = entityRecs.firstOrNull()?.parents?.firstOrNull()
+            return if (missing != null) {
+                DagOutcome.MissingParent("rev_" + missing.take(4).toByteArray().toHexLower())
+            } else {
+                DagOutcome.Resolved(emptyList())
+            }
+        }
+
+        val headHexes = mutableListOf<String>()
+        RustSyncHistory(scope, genesis.revisionId).use { history ->
+            val observed = mutableSetOf(genesis.revisionId.toHexLower())
+            val extraRoots = mutableListOf<AuthenticatedRecord>()
+            var remaining = entityRecs.filter { it.revisionId.toHexLower() != genesis.revisionId.toHexLower() }
+                .filter { rec ->
+                    if (rec.parents.isEmpty()) {
+                        extraRoots.add(rec)
+                        false
+                    } else true
+                }
+
+            while (remaining.isNotEmpty()) {
+                var progressed = false
+                val nextRemaining = mutableListOf<AuthenticatedRecord>()
+                for (rec in remaining) {
+                    if (rec.parents.all { observed.contains(it.toHexLower()) }) {
+                        try {
+                            history.observeAuthenticated(scope, rec.revisionId, rec.parents)
+                            observed.add(rec.revisionId.toHexLower())
+                            progressed = true
+                        } catch (e: HistoryObserveException.MissingParent) {
+                            return DagOutcome.MissingParent("rev_" + e.missingParentId.take(4).toByteArray().toHexLower())
+                        }
+                    } else {
+                        nextRemaining.add(rec)
+                    }
+                }
+                if (!progressed) {
+                    val missing = nextRemaining.firstOrNull()?.parents?.firstOrNull { !observed.contains(it.toHexLower()) }
+                    if (missing != null) {
+                        return DagOutcome.MissingParent("rev_" + missing.take(4).toByteArray().toHexLower())
+                    }
+                    break
+                }
+                remaining = nextRemaining
+            }
+
+            history.heads().forEach { headHexes.add(it.toHexLower()) }
+            extraRoots.forEach { r ->
+                val h = r.revisionId.toHexLower()
+                if (!headHexes.contains(h)) headHexes.add(h)
+            }
+        }
+        return DagOutcome.Resolved(headHexes)
     }
 
     private fun evaluateHistory(
@@ -258,101 +354,94 @@ object SyncEngine {
         generation: Int
     ): ReconstructedVaultState {
         val scope = RustCryptoCore.computeSyncScope(vaultId, generation)
-        val grouped = records.groupBy { it.item.id }
 
+        val vaultGroups = linkedMapOf<String, MutableList<AuthenticatedRecord>>()
+        val itemGroups = linkedMapOf<String, MutableList<AuthenticatedRecord>>()
+        for (rec in records) {
+            when (val p = rec.payload) {
+                is DecodedPayload.Vault -> vaultGroups.getOrPut(p.vault.id) { mutableListOf() }.add(rec)
+                is DecodedPayload.Item -> itemGroups.getOrPut(p.item.id) { mutableListOf() }.add(rec)
+            }
+        }
+
+        val resolvedVaults = mutableListOf<VaultRecord>()
         val resolvedItems = mutableListOf<LoginItem>()
         val conflicts = mutableListOf<ConflictBranch>()
         val allHeads = mutableListOf<String>()
 
-        for ((itemId, itemRecs) in grouped) {
-            val byRevHex = itemRecs.associateBy { it.revisionId.toHexLower() }
-
-            // Check missing parent references upfront.
-            for (rec in itemRecs) {
-                for (p in rec.parents) {
-                    if (!byRevHex.containsKey(p.toHexLower())) {
-                        return ReconstructedVaultState(
-                            emptyList(), emptyList(), emptyList(),
-                            "rev_" + p.take(4).toByteArray().toHexLower()
-                        )
-                    }
-                }
-            }
-
-            val roots = itemRecs.filter { it.parents.isEmpty() }.sortedBy { it.revisionId.toHexLower() }
-            val genesis = roots.firstOrNull() ?: run {
-                val missing = itemRecs.firstOrNull()?.parents?.firstOrNull()
-                if (missing != null) {
-                    return ReconstructedVaultState(
-                        emptyList(), emptyList(), emptyList(),
-                        "rev_" + missing.take(4).toByteArray().toHexLower()
+        // 1. Evaluate Vault DAGs
+        for ((_, vaultRecs) in vaultGroups) {
+            val byRevHex = vaultRecs.associateBy { it.revisionId.toHexLower() }
+            when (val outcome = evaluateEntityDag(vaultRecs, scope)) {
+                is DagOutcome.MissingParent -> return ReconstructedVaultState(
+                    emptyList(), emptyList(), emptyList(), emptyList(), outcome.shortHex
+                )
+                is DagOutcome.Resolved -> {
+                    allHeads.addAll(outcome.headHexes)
+                    val headVaults = outcome.headHexes.mapNotNull { hex ->
+                        (byRevHex[hex]?.payload as? DecodedPayload.Vault)?.vault
+                    }.sortedWith(
+                        compareByDescending<VaultRecord> { it.updatedAtMs }
+                            .thenBy { it.revisionID.toHexLower() }
                     )
-                }
-                return@run null
-            } ?: continue
-
-            val headHexes = mutableListOf<String>()
-            RustSyncHistory(scope, genesis.revisionId).use { history ->
-                val observed = mutableSetOf(genesis.revisionId.toHexLower())
-                val extraRoots = mutableListOf<AuthenticatedRecord>()
-                var remaining = itemRecs.filter { it.revisionId.toHexLower() != genesis.revisionId.toHexLower() }
-                    .filter { rec ->
-                        if (rec.parents.isEmpty()) {
-                            extraRoots.add(rec)
-                            false
-                        } else true
+                    val primary = headVaults.firstOrNull()
+                    if (primary != null && !primary.isDeleted) {
+                        val headRevBytes = outcome.headHexes.mapNotNull { byRevHex[it]?.revisionId }
+                        resolvedVaults.add(primary.copy(headRevisionIDs = headRevBytes))
                     }
-
-                while (remaining.isNotEmpty()) {
-                    var progressed = false
-                    val nextRemaining = mutableListOf<AuthenticatedRecord>()
-                    for (rec in remaining) {
-                        if (rec.parents.all { observed.contains(it.toHexLower()) }) {
-                            try {
-                                history.observeAuthenticated(scope, rec.revisionId, rec.parents)
-                                observed.add(rec.revisionId.toHexLower())
-                                progressed = true
-                            } catch (e: HistoryObserveException.MissingParent) {
-                                return ReconstructedVaultState(
-                                    emptyList(), emptyList(), emptyList(),
-                                    "rev_" + e.missingParentId.take(4).toByteArray().toHexLower()
-                                )
-                            }
-                        } else {
-                            nextRemaining.add(rec)
-                        }
-                    }
-                    if (!progressed) {
-                        val missing = nextRemaining.firstOrNull()?.parents?.firstOrNull { !observed.contains(it.toHexLower()) }
-                        if (missing != null) {
-                            return ReconstructedVaultState(
-                                emptyList(), emptyList(), emptyList(),
-                                "rev_" + missing.take(4).toByteArray().toHexLower()
-                            )
-                        }
-                        break
-                    }
-                    remaining = nextRemaining
-                }
-
-                history.heads().forEach { headHexes.add(it.toHexLower()) }
-                extraRoots.forEach { r ->
-                    val h = r.revisionId.toHexLower()
-                    if (!headHexes.contains(h)) headHexes.add(h)
                 }
             }
+        }
 
-            allHeads.addAll(headHexes)
-            val headItems = headHexes.mapNotNull { byRevHex[it]?.item }
-                .sortedWith(compareByDescending<LoginItem> { it.updatedAtMs }.thenBy { it.revisionID.toHexLower() })
+        resolvedVaults.sortWith(
+            compareByDescending<VaultRecord> { it.isDefault }
+                .thenBy { it.createdAtMs }
+                .thenBy { it.name.lowercase() }
+                .thenBy { it.id }
+        )
 
-            headItems.firstOrNull()?.let { resolvedItems.add(it) }
-            if (headItems.size > 1) {
-                conflicts.add(ConflictBranch(itemId, headItems[0].title, headItems[0].domain, headItems))
+        val normalizedVaults = if (resolvedVaults.isEmpty()) {
+            emptyList()
+        } else {
+            val defaultIdx = resolvedVaults.indexOfFirst { it.isDefault }.takeIf { it >= 0 } ?: 0
+            resolvedVaults.mapIndexed { idx, v -> v.copy(isDefault = idx == defaultIdx) }
+        }
+        val activeVaultIds = normalizedVaults.mapTo(hashSetOf()) { it.id }
+        val fallbackVaultId = normalizedVaults.firstOrNull { it.isDefault }?.id ?: normalizedVaults.firstOrNull()?.id
+
+        // 2. Evaluate Item DAGs
+        for ((itemId, itemRecs) in itemGroups) {
+            val byRevHex = itemRecs.associateBy { it.revisionId.toHexLower() }
+            when (val outcome = evaluateEntityDag(itemRecs, scope)) {
+                is DagOutcome.MissingParent -> return ReconstructedVaultState(
+                    emptyList(), emptyList(), emptyList(), emptyList(), outcome.shortHex
+                )
+                is DagOutcome.Resolved -> {
+                    allHeads.addAll(outcome.headHexes)
+                    val headItems = outcome.headHexes.mapNotNull { hex ->
+                        (byRevHex[hex]?.payload as? DecodedPayload.Item)?.item
+                    }.sortedWith(
+                        compareByDescending<LoginItem> { it.updatedAtMs }
+                            .thenBy { it.revisionID.toHexLower() }
+                    )
+                    if (headItems.isEmpty()) continue
+                    val liveHeads = headItems.filter { !it.isDeleted }
+                    if (liveHeads.isEmpty()) continue
+                    val primary = liveHeads.first().let { item ->
+                        if (item.vaultId !in activeVaultIds && fallbackVaultId != null) {
+                            item.copy(vaultId = fallbackVaultId)
+                        } else item
+                    }
+                    resolvedItems.add(primary)
+                    if (headItems.size > 1) {
+                        conflicts.add(ConflictBranch(itemId, primary.title, primary.domain, headItems))
+                    }
+                }
             }
         }
 
         return ReconstructedVaultState(
+            vaults = normalizedVaults,
             items = resolvedItems.sortedByDescending { it.lastUsedAtMs },
             conflicts = conflicts.sortedBy { it.itemTitle.lowercase() },
             headRevisionHexes = allHeads.sorted(),

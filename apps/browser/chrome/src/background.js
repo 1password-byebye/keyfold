@@ -311,7 +311,20 @@ async function handleMessage(msg, sender) {
       await touchActivityAlarm();
       return callBackend('list_items', {
         query: msg.query || '',
-        itemKind: msg.itemKind || ''
+        itemKind: msg.itemKind || '',
+        vaultId: msg.vaultId || ''
+      });
+    }
+
+    case 'POPUP_CREATE_VAULT': {
+      if (isFromContentScript) throw new Error('popup_only');
+      await touchActivityAlarm();
+      return callBackend('create_vault', {
+        name: msg.name || '',
+        icon: msg.icon || 'lock',
+        color: msg.color || 'indigo',
+        notes: msg.notes || '',
+        isDefault: Boolean(msg.isDefault)
       });
     }
 

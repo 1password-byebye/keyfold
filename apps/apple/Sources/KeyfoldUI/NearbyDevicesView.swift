@@ -4,7 +4,7 @@ import SwiftUI
 
 extension VaultController {
     /// Choose actions from the current vault's contents, never from a device role.
-    var hasLocalRecords: Bool { !items.isEmpty || !conflicts.isEmpty }
+    var hasLocalRecords: Bool { !items.isEmpty || !conflicts.isEmpty || vaults.count > 1 }
 }
 
 /// One foreground browser, with distinct actions for paired peers and temporary receivers.

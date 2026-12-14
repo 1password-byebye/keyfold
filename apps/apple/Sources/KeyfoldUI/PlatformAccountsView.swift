@@ -116,9 +116,14 @@ public struct PlatformAccountsView: View {
                                     .frame(width: 39, height: 39)
 
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text("默认账号")
-                                            .font(.system(size: 13, weight: .medium))
-                                            .foregroundStyle(Indigo21.brand)
+                                        HStack(spacing: 6) {
+                                            Text("默认账号")
+                                                .font(.system(size: 13, weight: .medium))
+                                                .foregroundStyle(Indigo21.brand)
+                                            if vault.vaults.count > 1, let v = vault.vault(for: primary.vaultID) {
+                                                VaultPillBadge(vault: v)
+                                            }
+                                        }
                                         Text(primary.username)
                                             .font(.system(size: 16, weight: .semibold))
                                             .foregroundStyle(Indigo21.ink)
@@ -179,10 +184,15 @@ public struct PlatformAccountsView: View {
                                             }
                                             .frame(width: 39, height: 39)
 
-                                            Text(acc.username)
-                                                .font(.system(size: 16, weight: .semibold))
-                                                .foregroundStyle(Indigo21.ink)
-                                                .lineLimit(2)
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(acc.username)
+                                                    .font(.system(size: 16, weight: .semibold))
+                                                    .foregroundStyle(Indigo21.ink)
+                                                    .lineLimit(2)
+                                                if vault.vaults.count > 1, let v = vault.vault(for: acc.vaultID) {
+                                                    VaultPillBadge(vault: v)
+                                                }
+                                            }
                                             Spacer()
                                             Image(systemName: "chevron.right")
                                                 .font(.system(size: 12, weight: .bold))

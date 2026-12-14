@@ -1061,6 +1061,9 @@
   "migrate_shredToggle": {
     "message": "取り込みに成功したら元のファイルを上書きして削除する"
   },
+  "migrate_sourceVaultsDetected": {
+    "message": "検出された元の保管庫：{vaults}"
+  },
   "migrate_sourcesTitle": {
     "message": "インポート元"
   },
@@ -1081,6 +1084,15 @@
   },
   "migrate_title": {
     "message": "ワンクリック移行センター"
+  },
+  "migrate_vaultModeLabel": {
+    "message": "移行先の保管庫"
+  },
+  "migrate_vaultModePreserve": {
+    "message": "元の保管庫ごとに自動で作成（推奨）"
+  },
+  "migrate_vaultModeSingle": {
+    "message": "すべて指定した保管庫へ取り込む"
   },
   "otp_androidCapturing": {
     "message": "画面ウィンドウの QR コードを認識中…"
@@ -1411,6 +1423,108 @@
   },
   "sync_xwingPair": {
     "message": "デバイスのペアリング"
+  },
+  "vault_allVaults": {
+    "message": "すべての保管庫"
+  },
+  "vault_belongsTo": {
+    "message": "保管庫"
+  },
+  "vault_colorLabel": {
+    "message": "カラー"
+  },
+  "vault_countSub": {
+    "message": "{count} 個の保管庫"
+  },
+  "vault_create": {
+    "message": "保管庫を作成"
+  },
+  "vault_createdToast": {
+    "message": "保管庫「{name}」を作成しました"
+  },
+  "vault_defaultBadge": {
+    "message": "既定"
+  },
+  "vault_defaultName": {
+    "message": "パーソナル"
+  },
+  "vault_deleteBtn": {
+    "message": "削除する"
+  },
+  "vault_deleteEmptyConfirm": {
+    "message": "「{name}」には項目がありません。削除しますか？この操作はすべてのペアリング済み端末に同期されます。"
+  },
+  "vault_deleteMoveOption": {
+    "message": "項目を別の保管庫へ移動してから削除"
+  },
+  "vault_deleteNonEmptyDesc": {
+    "message": "「{name}」には {count} 件の項目があります。処理方法を選んでください："
+  },
+  "vault_deleteTargetLabel": {
+    "message": "移動先の保管庫"
+  },
+  "vault_deleteTitle": {
+    "message": "保管庫を削除"
+  },
+  "vault_deleteWithItemsConfirm": {
+    "message": "「{name}」と全 {count} 件の項目が同期端末から削除されることを理解しました"
+  },
+  "vault_deleteWithItemsOption": {
+    "message": "この {count} 件の項目もまとめて削除"
+  },
+  "vault_deletedToast": {
+    "message": "保管庫「{name}」を削除しました"
+  },
+  "vault_edit": {
+    "message": "保管庫を編集"
+  },
+  "vault_errDuplicateName": {
+    "message": "同じ名前の保管庫がすでにあります"
+  },
+  "vault_errEmptyName": {
+    "message": "保管庫名を入力してください"
+  },
+  "vault_errInvalidTarget": {
+    "message": "有効な移動先保管庫を選んでください"
+  },
+  "vault_errLastVault": {
+    "message": "最低 1 つの保管庫が必要なため削除できません"
+  },
+  "vault_iconLabel": {
+    "message": "アイコン"
+  },
+  "vault_itemCount": {
+    "message": "{count} 件"
+  },
+  "vault_manage": {
+    "message": "保管庫を管理"
+  },
+  "vault_moveTo": {
+    "message": "別の保管庫へ移動"
+  },
+  "vault_movedToast": {
+    "message": "「{name}」に移動しました"
+  },
+  "vault_nameLabel": {
+    "message": "保管庫名"
+  },
+  "vault_namePlaceholder": {
+    "message": "例：仕事、開発運用、家族"
+  },
+  "vault_notesLabel": {
+    "message": "説明（任意）"
+  },
+  "vault_notesPlaceholder": {
+    "message": "この保管庫の用途"
+  },
+  "vault_sectionTitle": {
+    "message": "保管庫"
+  },
+  "vault_setAsDefault": {
+    "message": "既定の保管庫にする"
+  },
+  "vault_updatedToast": {
+    "message": "保管庫「{name}」を更新しました"
   },
   "win_chromeInstalled": {
     "message": "✓ 登録済"

@@ -41,6 +41,183 @@ public enum IdentityGlyph: String, CaseIterable, Codable, Sendable, Equatable {
     }
 }
 
+// MARK: - Multi-Vault Support (1..N Vaults per Unlocked Account/Identity)
+
+/// Icon choices for vaults inside an account. Wire raw values match Android, Windows, and Chrome.
+public enum VaultIcon: String, CaseIterable, Codable, Sendable, Equatable {
+    case lock
+    case user
+    case work
+    case house
+    case server
+    case creditCard
+    case shield
+    case star
+    case folder
+
+    public var sfSymbol: String {
+        switch self {
+        case .lock: return "lock.fill"
+        case .user: return "person.fill"
+        case .work: return "briefcase.fill"
+        case .house: return "house.fill"
+        case .server: return "server.rack"
+        case .creditCard: return "creditcard.fill"
+        case .shield: return "checkmark.shield.fill"
+        case .star: return "star.fill"
+        case .folder: return "folder.fill"
+        }
+    }
+}
+
+/// Accent colors for vaults harmonized with Indigo 21. Wire raw values match Android, Windows, and Chrome.
+public enum VaultColor: String, CaseIterable, Codable, Sendable, Equatable {
+    case indigo
+    case emerald
+    case amber
+    case rose
+    case violet
+    case teal
+    case slate
+
+    public var hex: String {
+        switch self {
+        case .indigo: return "#3157EB"
+        case .emerald: return "#10B981"
+        case .amber: return "#F59E0B"
+        case .rose: return "#F43F5E"
+        case .violet: return "#8B5CF6"
+        case .teal: return "#14B8A6"
+        case .slate: return "#64748B"
+        }
+    }
+}
+
+/// Strategy when deleting a vault that may still contain items.
+public enum VaultDeleteStrategy: Sendable, Equatable {
+    case moveItems(targetVaultID: UUID)
+    case deleteItems
+}
+
+/// Encrypted, DAG-synced vault container belonging to an account (`IdentityProfile`).
+/// Persisted as a standard `KFR1` sealed record (`"recordType": "vault"`) inside the account space.
+public struct VaultRecord: Identifiable, Codable, Sendable, Equatable {
+    public let id: UUID
+    public var name: String
+    public var icon: VaultIcon
+    public var color: VaultColor
+    public var notes: String
+    public var isDefault: Bool
+    public var isDeleted: Bool
+    public var createdAt: Date
+    public var updatedAt: Date
+    public var revisionID: Data // 32 bytes
+    public var objectIDHex: String
+    public var authorDeviceName: String
+    public var keyGeneration: UInt32
+    /// Runtime-only current DAG head revisions populated by `SyncEngine` so concurrent vault edits merge cleanly.
+    public var headRevisionIDs: [Data]
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        icon: VaultIcon = .lock,
+        color: VaultColor = .indigo,
+        notes: String = "",
+        isDefault: Bool = false,
+        isDeleted: Bool = false,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        revisionID: Data,
+        objectIDHex: String = "",
+        authorDeviceName: String = "本机",
+        keyGeneration: UInt32 = 1,
+        headRevisionIDs: [Data] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.color = color
+        self.notes = notes
+        self.isDefault = isDefault
+        self.isDeleted = isDeleted
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.revisionID = revisionID
+        self.objectIDHex = objectIDHex
+        self.authorDeviceName = authorDeviceName
+        self.keyGeneration = keyGeneration
+        self.headRevisionIDs = headRevisionIDs.isEmpty ? [revisionID] : headRevisionIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case recordType
+        case id
+        case name
+        case icon
+        case color
+        case notes
+        case isDefault
+        case isDeleted
+        case createdAtMs
+        case updatedAtMs
+        case revisionIDBase64
+        case objectIDHex
+        case authorDeviceName
+        case keyGeneration
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let recordType = try c.decode(String.self, forKey: .recordType)
+        guard recordType == "vault" else {
+            throw DecodingError.dataCorruptedError(forKey: .recordType, in: c, debugDescription: "Expected vault recordType")
+        }
+        let idString = try c.decode(String.self, forKey: .id)
+        guard let uuid = UUID(uuidString: idString) else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "Invalid vault UUID")
+        }
+        self.id = uuid
+        self.name = try c.decode(String.self, forKey: .name)
+        self.icon = (try? c.decode(VaultIcon.self, forKey: .icon)) ?? .lock
+        self.color = (try? c.decode(VaultColor.self, forKey: .color)) ?? .indigo
+        self.notes = (try? c.decode(String.self, forKey: .notes)) ?? ""
+        self.isDefault = (try? c.decode(Bool.self, forKey: .isDefault)) ?? false
+        self.isDeleted = (try? c.decode(Bool.self, forKey: .isDeleted)) ?? false
+        let createdMs = try c.decode(Int64.self, forKey: .createdAtMs)
+        let updatedMs = try c.decode(Int64.self, forKey: .updatedAtMs)
+        self.createdAt = Date(timeIntervalSince1970: Double(createdMs) / 1000.0)
+        self.updatedAt = Date(timeIntervalSince1970: Double(updatedMs) / 1000.0)
+        let revB64 = try c.decode(String.self, forKey: .revisionIDBase64)
+        guard let revData = Data(base64Encoded: revB64), revData.count == 32 else {
+            throw DecodingError.dataCorruptedError(forKey: .revisionIDBase64, in: c, debugDescription: "Invalid revisionIDBase64")
+        }
+        self.revisionID = revData
+        self.objectIDHex = (try? c.decode(String.self, forKey: .objectIDHex)) ?? ""
+        self.authorDeviceName = (try? c.decode(String.self, forKey: .authorDeviceName)) ?? "本机"
+        self.keyGeneration = (try? c.decode(UInt32.self, forKey: .keyGeneration)) ?? 1
+        self.headRevisionIDs = [revData]
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode("vault", forKey: .recordType)
+        try c.encode(id.uuidString.lowercased(), forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(icon, forKey: .icon)
+        try c.encode(color, forKey: .color)
+        try c.encode(notes, forKey: .notes)
+        try c.encode(isDefault, forKey: .isDefault)
+        try c.encode(isDeleted, forKey: .isDeleted)
+        try c.encode(Int64((createdAt.timeIntervalSince1970 * 1000.0).rounded()), forKey: .createdAtMs)
+        try c.encode(Int64((updatedAt.timeIntervalSince1970 * 1000.0).rounded()), forKey: .updatedAtMs)
+        try c.encode(revisionID.base64EncodedString(), forKey: .revisionIDBase64)
+        try c.encode(objectIDHex, forKey: .objectIDHex)
+        try c.encode(authorDeviceName, forKey: .authorDeviceName)
+        try c.encode(keyGeneration, forKey: .keyGeneration)
+    }
+}
+
 public struct TrustedPeer: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
     public var name: String
@@ -711,6 +888,8 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
 /// Decrypted vault record held strictly in memory while the owning identity is unlocked.
 public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     public let id: UUID
+    public var vaultID: UUID
+    public var isDeleted: Bool
     public var itemKind: VaultItemKind
     public var title: String
     public var domain: String
@@ -730,6 +909,8 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
 
     public init(
         id: UUID = UUID(),
+        vaultID: UUID,
+        isDeleted: Bool = false,
         itemKind: VaultItemKind = .login,
         title: String,
         domain: String,
@@ -749,6 +930,8 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         dualSignatureVerified: Bool = true
     ) {
         self.id = id
+        self.vaultID = vaultID
+        self.isDeleted = isDeleted
         self.itemKind = itemKind
         self.title = title
         self.domain = domain
@@ -775,15 +958,46 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.dualSignatureVerified = dualSignatureVerified
     }
 
-    // Older Android records use Unix milliseconds and a separate base64 field name.
-    private enum AlternateKeys: String, CodingKey {
-        case updatedAtMs, lastUsedAtMs, revisionIDBase64
+    private enum CodingKeys: String, CodingKey {
+        case recordType
+        case id
+        case vaultId
+        case isDeleted
+        case itemKind
+        case title
+        case domain
+        case username
+        case password
+        case notes
+        case devMeta
+        case isFavorite
+        case sections
+        case updatedAtMs
+        case lastUsedAtMs
+        case revisionIDBase64
+        case objectIDHex
+        case authorDeviceName
+        case keyGeneration
+        case dualSignatureVerified
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let other = try decoder.container(keyedBy: AlternateKeys.self)
-        self.id = try c.decode(UUID.self, forKey: .id)
+        let recordType = try c.decode(String.self, forKey: .recordType)
+        guard recordType == "item" else {
+            throw DecodingError.dataCorruptedError(forKey: .recordType, in: c, debugDescription: "Expected item recordType")
+        }
+        let idStr = try c.decode(String.self, forKey: .id)
+        guard let uuid = UUID(uuidString: idStr) else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "Invalid item UUID")
+        }
+        let vaultStr = try c.decode(String.self, forKey: .vaultId)
+        guard let vaultUUID = UUID(uuidString: vaultStr) else {
+            throw DecodingError.dataCorruptedError(forKey: .vaultId, in: c, debugDescription: "Invalid vaultId UUID")
+        }
+        self.id = uuid
+        self.vaultID = vaultUUID
+        self.isDeleted = (try? c.decode(Bool.self, forKey: .isDeleted)) ?? false
         self.itemKind = (try? c.decode(VaultItemKind.self, forKey: .itemKind)) ?? .login
         self.title = try c.decode(String.self, forKey: .title)
         self.domain = (try? c.decode(String.self, forKey: .domain)) ?? ""
@@ -793,20 +1007,43 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.devMeta = (try? c.decode(DevCredentialMeta.self, forKey: .devMeta)) ?? DevCredentialMeta()
         self.isFavorite = (try? c.decode(Bool.self, forKey: .isFavorite)) ?? false
         self.sections = (try? c.decode([FieldSection].self, forKey: .sections)) ?? [FieldSection(name: "", fields: [])]
-        func date(_ key: CodingKeys, milliseconds: AlternateKeys) throws -> Date? {
-            if let value = try c.decodeIfPresent(Date.self, forKey: key) { return value }
-            return try other.decodeIfPresent(Int64.self, forKey: milliseconds).map {
-                Date(timeIntervalSince1970: Double($0) / 1000)
-            }
+        let updatedMs = try c.decode(Int64.self, forKey: .updatedAtMs)
+        let lastUsedMs = (try? c.decode(Int64.self, forKey: .lastUsedAtMs)) ?? updatedMs
+        self.updatedAt = Date(timeIntervalSince1970: Double(updatedMs) / 1000.0)
+        self.lastUsedAt = Date(timeIntervalSince1970: Double(lastUsedMs) / 1000.0)
+        let revB64 = try c.decode(String.self, forKey: .revisionIDBase64)
+        guard let revData = Data(base64Encoded: revB64), revData.count == 32 else {
+            throw DecodingError.dataCorruptedError(forKey: .revisionIDBase64, in: c, debugDescription: "Invalid revisionIDBase64")
         }
-        self.updatedAt = try date(.updatedAt, milliseconds: .updatedAtMs) ?? .distantPast
-        self.lastUsedAt = try date(.lastUsedAt, milliseconds: .lastUsedAtMs) ?? updatedAt
-        self.revisionID = try c.decodeIfPresent(Data.self, forKey: .revisionID)
-            ?? other.decode(Data.self, forKey: .revisionIDBase64)
+        self.revisionID = revData
         self.objectIDHex = (try? c.decode(String.self, forKey: .objectIDHex)) ?? ""
         self.authorDeviceName = (try? c.decode(String.self, forKey: .authorDeviceName)) ?? "本机"
         self.keyGeneration = (try? c.decode(UInt32.self, forKey: .keyGeneration)) ?? 1
         self.dualSignatureVerified = (try? c.decode(Bool.self, forKey: .dualSignatureVerified)) ?? true
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode("item", forKey: .recordType)
+        try c.encode(id.uuidString.lowercased(), forKey: .id)
+        try c.encode(vaultID.uuidString.lowercased(), forKey: .vaultId)
+        try c.encode(isDeleted, forKey: .isDeleted)
+        try c.encode(itemKind, forKey: .itemKind)
+        try c.encode(title, forKey: .title)
+        try c.encode(domain, forKey: .domain)
+        try c.encode(username, forKey: .username)
+        try c.encode(password, forKey: .password)
+        try c.encode(notes, forKey: .notes)
+        try c.encode(devMeta, forKey: .devMeta)
+        try c.encode(isFavorite, forKey: .isFavorite)
+        try c.encode(sections, forKey: .sections)
+        try c.encode(Int64((updatedAt.timeIntervalSince1970 * 1000.0).rounded()), forKey: .updatedAtMs)
+        try c.encode(Int64((lastUsedAt.timeIntervalSince1970 * 1000.0).rounded()), forKey: .lastUsedAtMs)
+        try c.encode(revisionID.base64EncodedString(), forKey: .revisionIDBase64)
+        try c.encode(objectIDHex, forKey: .objectIDHex)
+        try c.encode(authorDeviceName, forKey: .authorDeviceName)
+        try c.encode(keyGeneration, forKey: .keyGeneration)
+        try c.encode(dualSignatureVerified, forKey: .dualSignatureVerified)
     }
 
     /// Unique grouping key: exact domain for web logins; isolated item key for dev/infra records.

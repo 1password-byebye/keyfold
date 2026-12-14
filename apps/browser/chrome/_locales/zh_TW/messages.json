@@ -1061,6 +1061,9 @@
   "migrate_shredToggle": {
     "message": "匯入成功後，覆寫並刪除原本的匯出檔案"
   },
+  "migrate_sourceVaultsDetected": {
+    "message": "偵測到原保險庫：{vaults}"
+  },
   "migrate_sourcesTitle": {
     "message": "從哪裡匯入"
   },
@@ -1081,6 +1084,15 @@
   },
   "migrate_title": {
     "message": "一鍵遷移中心"
+  },
+  "migrate_vaultModeLabel": {
+    "message": "目標保險庫歸屬"
+  },
+  "migrate_vaultModePreserve": {
+    "message": "依原保險庫自動分組建立（推薦）"
+  },
+  "migrate_vaultModeSingle": {
+    "message": "全部匯入至指定保險庫"
   },
   "otp_androidCapturing": {
     "message": "正在識別螢幕視窗 QR Code…"
@@ -1411,6 +1423,108 @@
   },
   "sync_xwingPair": {
     "message": "裝置配對"
+  },
+  "vault_allVaults": {
+    "message": "全部保險庫"
+  },
+  "vault_belongsTo": {
+    "message": "所屬保險庫"
+  },
+  "vault_colorLabel": {
+    "message": "顏色"
+  },
+  "vault_countSub": {
+    "message": "{count} 個保險庫"
+  },
+  "vault_create": {
+    "message": "新增保險庫"
+  },
+  "vault_createdToast": {
+    "message": "已建立保險庫「{name}」"
+  },
+  "vault_defaultBadge": {
+    "message": "預設"
+  },
+  "vault_defaultName": {
+    "message": "個人"
+  },
+  "vault_deleteBtn": {
+    "message": "確認刪除"
+  },
+  "vault_deleteEmptyConfirm": {
+    "message": "「{name}」目前沒有記錄，確定刪除嗎？刪除會同步至所有已配對裝置。"
+  },
+  "vault_deleteMoveOption": {
+    "message": "轉移記錄至其他保險庫後再刪除"
+  },
+  "vault_deleteNonEmptyDesc": {
+    "message": "「{name}」包含 {count} 筆記錄，請選擇處理方式："
+  },
+  "vault_deleteTargetLabel": {
+    "message": "轉移目標保險庫"
+  },
+  "vault_deleteTitle": {
+    "message": "刪除保險庫"
+  },
+  "vault_deleteWithItemsConfirm": {
+    "message": "我確認要刪除「{name}」及其全部 {count} 筆記錄（同步後其他裝置也會移除）"
+  },
+  "vault_deleteWithItemsOption": {
+    "message": "連同這 {count} 筆記錄一起刪除"
+  },
+  "vault_deletedToast": {
+    "message": "已刪除保險庫「{name}」"
+  },
+  "vault_edit": {
+    "message": "編輯保險庫"
+  },
+  "vault_errDuplicateName": {
+    "message": "已存在同名保險庫，請換一個名稱"
+  },
+  "vault_errEmptyName": {
+    "message": "請填寫保險庫名稱"
+  },
+  "vault_errInvalidTarget": {
+    "message": "請選擇有效的目標保險庫"
+  },
+  "vault_errLastVault": {
+    "message": "至少需要保留一個保險庫，無法刪除最後一個"
+  },
+  "vault_iconLabel": {
+    "message": "圖示"
+  },
+  "vault_itemCount": {
+    "message": "{count} 筆記錄"
+  },
+  "vault_manage": {
+    "message": "管理保險庫"
+  },
+  "vault_moveTo": {
+    "message": "移至其他保險庫"
+  },
+  "vault_movedToast": {
+    "message": "已移至「{name}」"
+  },
+  "vault_nameLabel": {
+    "message": "保險庫名稱"
+  },
+  "vault_namePlaceholder": {
+    "message": "例如：工作、開發維運、家庭"
+  },
+  "vault_notesLabel": {
+    "message": "說明（選填）"
+  },
+  "vault_notesPlaceholder": {
+    "message": "記錄這個保險庫的用途"
+  },
+  "vault_sectionTitle": {
+    "message": "保險庫"
+  },
+  "vault_setAsDefault": {
+    "message": "設為預設保險庫"
+  },
+  "vault_updatedToast": {
+    "message": "已更新保險庫「{name}」"
   },
   "win_chromeInstalled": {
     "message": "✓ 已註冊"

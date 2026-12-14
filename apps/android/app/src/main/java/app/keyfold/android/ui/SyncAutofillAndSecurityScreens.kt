@@ -1012,6 +1012,7 @@ fun IdentitySecurityScreen(
     val context = LocalContext.current
     val profile = uiState.activeProfile ?: return
     var showEmergencyKit by remember { mutableStateOf(false) }
+    var showVaultManager by remember { mutableStateOf(false) }
     var emergencyGroups by remember { mutableStateOf<List<String>>(emptyList()) }
 
     LazyColumn(
@@ -1097,6 +1098,21 @@ fun IdentitySecurityScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { showVaultManager = true }
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(kfTr("vault.manage"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(kfTr("vault.countSub", "count" to uiState.vaults.size), color = palette.muted, fontSize = 12.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                }
+                HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
                         .clickable { onChangeMasterPassword() }
                         .padding(16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1158,6 +1174,15 @@ fun IdentitySecurityScreen(
         item {
             IndigoPrimaryButton(text = kfTr("app.lockNow"), isDanger = true, onClick = onLockNow)
         }
+    }
+
+    if (showVaultManager) {
+        VaultManagerDialog(
+            uiState = uiState,
+            controller = controller,
+            onDismiss = { showVaultManager = false },
+            onToast = onToast
+        )
     }
 
     if (showEmergencyKit) {

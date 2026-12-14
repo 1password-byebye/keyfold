@@ -73,11 +73,17 @@ public enum MigrationDedupPolicy: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+public enum MigrationVaultMode: Equatable, Sendable {
+    case preserveSourceVaults
+    case singleVault(UUID)
+}
+
 public struct MigrationCommitReport: Sendable, Equatable {
     public let importedCount: Int
     public let updatedCount: Int
     public let skippedCount: Int
     public let failedCount: Int
+    public let createdVaultsCount: Int
     public let shreddedSourceFile: Bool
     public let errors: [String]
 }
@@ -269,14 +275,33 @@ public enum OnePasswordCLIBridge {
 // MARK: - VaultController Migration Commit Extension
 
 public extension VaultController {
-    func migrationDuplicateCount(for preview: MigrationPreviewDTO) -> Int {
-        let keys = Set(items.map { Self.migrationDedupKey(item: $0) })
-        return preview.items.filter { keys.contains(Self.migrationDedupKey(dto: $0)) }.count
+    func migrationDuplicateCount(
+        for preview: MigrationPreviewDTO,
+        vaultMode: MigrationVaultMode = .preserveSourceVaults
+    ) -> Int {
+        let vaultNameByID = Dictionary(uniqueKeysWithValues: vaults.map { ($0.id, $0.name.lowercased()) })
+        let defaultName = defaultVault?.name.lowercased() ?? ""
+        let keys = Set(items.map { item in
+            let vName = vaultNameByID[item.vaultID] ?? defaultName
+            return Self.migrationDedupKey(item: item, vaultScope: vName)
+        })
+        return preview.items.filter { dto in
+            let vScope: String
+            switch vaultMode {
+            case .preserveSourceVaults:
+                let raw = dto.sourceVault.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                vScope = raw.isEmpty ? defaultName : raw
+            case .singleVault(let id):
+                vScope = vaultNameByID[id] ?? defaultName
+            }
+            return keys.contains(Self.migrationDedupKey(dto: dto, vaultScope: vScope))
+        }.count
     }
 
     func commitMigration(
         preview: MigrationPreviewDTO,
         dedupPolicy: MigrationDedupPolicy = .skip,
+        vaultMode: MigrationVaultMode = .preserveSourceVaults,
         shredSourceURL: URL? = nil
     ) -> MigrationCommitReport {
         guard isUnlocked else {
@@ -285,14 +310,63 @@ public extension VaultController {
                 updatedCount: 0,
                 skippedCount: 0,
                 failedCount: preview.items.count,
+                createdVaultsCount: 0,
                 shreddedSourceFile: false,
                 errors: ["Vault is locked"]
             )
         }
 
+        var createdVaults = 0
+        var vaultIDByLowerName: [String: UUID] = [:]
+        for v in vaults {
+            vaultIDByLowerName[v.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] = v.id
+        }
+
+        let fallbackVaultID: UUID
+        if let def = defaultVault {
+            fallbackVaultID = def.id
+        } else if let created = try? createVault(name: kfTr("vault.defaultName"), icon: .user, color: .indigo, markAsDefault: true) {
+            createdVaults += 1
+            vaultIDByLowerName[created.name.lowercased()] = created.id
+            fallbackVaultID = created.id
+        } else {
+            return MigrationCommitReport(
+                importedCount: 0,
+                updatedCount: 0,
+                skippedCount: 0,
+                failedCount: preview.items.count,
+                createdVaultsCount: 0,
+                shreddedSourceFile: false,
+                errors: ["Failed to create default vault"]
+            )
+        }
+
+        func resolveTargetVaultID(for dto: MigratedVaultItemDTO) -> UUID {
+            switch vaultMode {
+            case .singleVault(let targetID):
+                return vaults.contains(where: { $0.id == targetID }) ? targetID : fallbackVaultID
+            case .preserveSourceVaults:
+                let raw = dto.sourceVault.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.isEmpty else { return fallbackVaultID }
+                let lower = raw.lowercased()
+                if let existing = vaultIDByLowerName[lower] {
+                    return existing
+                }
+                let palette = VaultColor.allCases
+                let color = palette[vaults.count % palette.count]
+                let icon = Self.inferredVaultIcon(for: raw)
+                if let created = try? createVault(name: raw, icon: icon, color: color) {
+                    createdVaults += 1
+                    vaultIDByLowerName[lower] = created.id
+                    return created.id
+                }
+                return fallbackVaultID
+            }
+        }
+
         var existingMap: [String: UUID] = [:]
         for ex in items {
-            existingMap[Self.migrationDedupKey(item: ex)] = ex.id
+            existingMap[Self.migrationDedupKey(item: ex, vaultScope: ex.vaultID.uuidString.lowercased())] = ex.id
         }
 
         var imported = 0
@@ -302,7 +376,8 @@ public extension VaultController {
         var errors: [String] = []
 
         for dto in preview.items {
-            let key = Self.migrationDedupKey(dto: dto)
+            let targetVaultID = resolveTargetVaultID(for: dto)
+            let key = Self.migrationDedupKey(dto: dto, vaultScope: targetVaultID.uuidString.lowercased())
             let matchedID = existingMap[key]
 
             let targetExistingID: UUID?
@@ -339,7 +414,7 @@ public extension VaultController {
                     notes = lines.isEmpty ? dto.title : lines.joined(separator: "\n")
                     domain = ""
                 } else if targetExistingID == nil && dedupPolicy == .keepBoth,
-                          accounts(forDomain: domain).contains(where: { $0.username == username }) {
+                          accounts(forDomain: domain, vaultID: targetVaultID).contains(where: { $0.username == username }) {
                     username = "\(username) (1P)"
                 }
             } else if kind == .apiCredential && password.isEmpty {
@@ -383,6 +458,7 @@ public extension VaultController {
             do {
                 let saved = try saveLoginItem(
                     existingID: targetExistingID,
+                    vaultID: targetVaultID,
                     itemKind: kind,
                     title: dto.title.isEmpty ? "1Password Item" : dto.title,
                     domain: domain,
@@ -399,7 +475,7 @@ public extension VaultController {
                     existingMap[key] = saved.id
                 }
                 if dto.isFavorite && !saved.isFavorite {
-                    try? togglePlatformFavorite(domain: saved.groupKey)
+                    try? togglePlatformFavorite(domain: saved.groupKey, vaultID: targetVaultID)
                 }
             } catch {
                 failed += 1
@@ -423,9 +499,30 @@ public extension VaultController {
             updatedCount: updated,
             skippedCount: skipped,
             failedCount: failed,
+            createdVaultsCount: createdVaults,
             shreddedSourceFile: shredded,
             errors: errors
         )
+    }
+
+    private static func inferredVaultIcon(for name: String) -> VaultIcon {
+        let low = name.lowercased()
+        if low.contains("work") || low.contains("工作") || low.contains("company") || low.contains("公司") || low.contains("office") {
+            return .work
+        }
+        if low.contains("dev") || low.contains("ops") || low.contains("server") || low.contains("prod") || low.contains("运维") || low.contains("开发") {
+            return .server
+        }
+        if low.contains("family") || low.contains("home") || low.contains("家庭") {
+            return .house
+        }
+        if low.contains("bank") || low.contains("finance") || low.contains("card") || low.contains("金融") || low.contains("财务") {
+            return .creditCard
+        }
+        if low.contains("personal") || low.contains("private") || low.contains("个人") || low.contains("私人") {
+            return .user
+        }
+        return .folder
     }
 
     private static func convertMigratedSections(_ dtos: [MigratedFieldSectionDTO]) -> [FieldSection] {
@@ -446,8 +543,9 @@ public extension VaultController {
         }
     }
 
-    private static func migrationDedupKey(item: LoginItem) -> String {
+    private static func migrationDedupKey(item: LoginItem, vaultScope: String) -> String {
         migrationDedupKeyParts(
+            vaultScope: vaultScope,
             kind: item.itemKind.rawValue,
             domain: item.domain,
             host: item.devMeta.host,
@@ -456,8 +554,9 @@ public extension VaultController {
         )
     }
 
-    private static func migrationDedupKey(dto: MigratedVaultItemDTO) -> String {
+    private static func migrationDedupKey(dto: MigratedVaultItemDTO, vaultScope: String) -> String {
         migrationDedupKeyParts(
+            vaultScope: vaultScope,
             kind: dto.itemKind,
             domain: dto.domain,
             host: dto.devMeta.host,
@@ -467,6 +566,7 @@ public extension VaultController {
     }
 
     private static func migrationDedupKeyParts(
+        vaultScope: String,
         kind: String,
         domain: String,
         host: String,
@@ -481,6 +581,6 @@ public extension VaultController {
         } else {
             scope = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
-        return "\(kind)|\(scope)|\(username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|\(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+        return "\(vaultScope)|\(kind)|\(scope)|\(username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|\(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
     }
 }

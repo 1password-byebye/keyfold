@@ -26,7 +26,7 @@ use keyfold_windows::chrome_bridge::start_chrome_bridge_server;
 use keyfold_windows::desktop_server::start_desktop_ui_server;
 use keyfold_windows::models::{
     DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, HonestSyncState, IdentityGlyph,
-    SyncChannelKind, VaultItemKind, bytes_to_hex,
+    SyncChannelKind, VaultColor, VaultDeleteStrategy, VaultIcon, VaultItemKind, bytes_to_hex,
 };
 use keyfold_windows::platform_win::{build_native_host_manifest, is_valid_chrome_extension_id};
 use keyfold_windows::sync::{CiphertextTransport, ObjectPage, VerifiedSealedObject};
@@ -151,6 +151,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
     ];
     let login = vc
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::Login,
             title: "Aliyun Console".into(),
@@ -171,6 +172,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
     // 2. API Credential (AK/SK) with console domain set — MUST NEVER appear in accounts_for_domain!
     let ak = vc
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::ApiCredential,
             title: "阿里云生产 OSS".into(),
@@ -194,6 +196,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
     let ssh_pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nWIN_TEST_SSH_PEM_SECRET_BODY\n-----END OPENSSH PRIVATE KEY-----";
     let srv = vc
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::Server,
             title: "生产节点-01".into(),
@@ -216,6 +219,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
     // 4. Database
     let db = vc
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::Database,
             title: "订单主库 PG".into(),
@@ -239,6 +243,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
     // 5. Secure Note (.env)
     let note = vc
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::SecureNote,
             title: "支付网关 .env".into(),
@@ -345,6 +350,7 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
     dev_a.create_identity("个人", IdentityGlyph::User, master_pw).unwrap();
     let initial = dev_a
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::Login,
             title: "Cloudflare".into(),
@@ -377,7 +383,7 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
     let sum1 = dev_b
         .sync_with_lan_peer("127.0.0.1", port_a, Some("Windows Desktop".into()))
         .unwrap();
-    assert_eq!(sum1.downloaded_count, 1);
+    assert_eq!(sum1.downloaded_count, 2); // 1 default VaultRecord + 1 LoginItem
     assert_eq!(sum1.conflict_count, 0);
     assert_eq!(dev_b.snapshot().unwrap().items[0].password, "v1-initial-password");
     assert!(matches!(
@@ -388,6 +394,7 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
     // 3. Concurrent Offline Edits on BOTH devices -> PreserveBranches (2 heads)!
     dev_a
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: Some(initial.id.clone()),
             item_kind: VaultItemKind::Login,
             title: "Cloudflare".into(),
@@ -402,6 +409,7 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
         .unwrap();
     dev_b
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: Some(initial.id.clone()),
             item_kind: VaultItemKind::Login,
             title: "Cloudflare".into(),
@@ -500,6 +508,7 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
         .unwrap();
     let item = vc
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::Login,
             title: "Notion".into(),
@@ -519,7 +528,7 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
     let push = vc
         .sync_with_transport(&hub, SyncChannelKind::SynologyHub, None, None)
         .unwrap();
-    assert_eq!(push.uploaded_count, 1);
+    assert_eq!(push.uploaded_count, 2); // 1 default VaultRecord + 1 LoginItem
     assert!(!push.checkpoint_verified);
     assert!(matches!(
         vc.snapshot().unwrap().honest_sync_state,
@@ -595,7 +604,7 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
     let rec_sync = fresh_pc
         .sync_with_transport(&hub, SyncChannelKind::SynologyHub, None, None)
         .unwrap();
-    assert_eq!(rec_sync.downloaded_count, 1);
+    assert_eq!(rec_sync.downloaded_count, 2); // 1 default VaultRecord + 1 LoginItem
     assert_eq!(
         fresh_pc.snapshot().unwrap().items[0].password,
         "notion-win-secret"
@@ -808,6 +817,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
         .unwrap();
     let gh = desktop
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::Login,
             title: "GitHub".into(),
@@ -822,6 +832,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
         .unwrap();
     let ak = desktop
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::ApiCredential,
             title: "阿里云生产 OSS".into(),
@@ -841,6 +852,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
     let ssh_pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nDESKTOP_BRIDGE_SSH_SECRET\n-----END OPENSSH PRIVATE KEY-----";
     let srv = desktop
         .save_item(SaveItemInput {
+            vault_id: None,
             existing_id: None,
             item_kind: VaultItemKind::Server,
             title: "核心节点".into(),
@@ -1067,6 +1079,8 @@ Prod Env,,,\"\",,false,ops,STRIPE_KEY=sk_1p_secret_777,Secure Note\n";
         &vault,
         items.clone(),
         "skip",
+        "single",
+        None,
         Some(tmp_export.to_str().unwrap()),
     )
     .unwrap();
@@ -1092,11 +1106,11 @@ Prod Env,,,\"\",,false,ops,STRIPE_KEY=sk_1p_secret_777,Secure Note\n";
     }
 
     // 5. Re-importing same items with `skip` skips all 3 duplicates; `overwrite` updates all 3
-    let skip_rep = keyfold_windows::migration_bridge::commit_migrated_items(&vault, items.clone(), "skip", None).unwrap();
+    let skip_rep = keyfold_windows::migration_bridge::commit_migrated_items(&vault, items.clone(), "skip", "single", None, None).unwrap();
     assert_eq!(skip_rep.imported_count, 0);
     assert_eq!(skip_rep.skipped_count, 3);
 
-    let overwrite_rep = keyfold_windows::migration_bridge::commit_migrated_items(&vault, items, "overwrite", None).unwrap();
+    let overwrite_rep = keyfold_windows::migration_bridge::commit_migrated_items(&vault, items, "overwrite", "single", None, None).unwrap();
     assert_eq!(overwrite_rep.imported_count, 0);
     assert_eq!(overwrite_rep.updated_count, 3);
 
@@ -1114,4 +1128,281 @@ Prod Env,,,\"\",,false,ops,STRIPE_KEY=sk_1p_secret_777,Secure Note\n";
         .find(|f| f.field_type == ExtraFieldType::Otp)
         .unwrap();
     assert_eq!(otp.value, "JBSWY3DPEHPK3PXP");
+}
+
+#[test]
+fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
+    let dir_a = TempVaultDir::new("kf-win-mv-a");
+    let dir_b = TempVaultDir::new("kf-win-mv-b");
+    let dev_a = std::sync::Arc::new(
+        VaultController::open(dir_a.path().to_path_buf(), Some("WinA".into()), None).unwrap(),
+    );
+    let dev_b = VaultController::open(dir_b.path().to_path_buf(), Some("WinB".into()), None).unwrap();
+    let pw = "win-multi-vault-master-2026!";
+
+    // 1. Default vault auto-seeded on create_identity
+    dev_a.create_identity("Alice", IdentityGlyph::User, pw).unwrap();
+    let snap0 = dev_a.snapshot().unwrap();
+    assert_eq!(snap0.vaults.len(), 1);
+    let personal_id = snap0.default_vault_id.clone().unwrap();
+    assert!(snap0.vaults[0].is_default);
+
+    // Cannot delete last vault
+    assert!(dev_a.delete_vault(&personal_id, VaultDeleteStrategy::DeleteItems).is_err());
+
+    // 2. Desktop UI HTTP API multi-vault CRUD + move + groups filtering
+    let srv = start_desktop_ui_server(std::sync::Arc::clone(&dev_a)).unwrap();
+    let boot_path = srv
+        .bootstrap_url
+        .split_once(&format!("127.0.0.1:{}", srv.port))
+        .unwrap()
+        .1
+        .to_string();
+    let boot = http_request(srv.port, "GET", &boot_path, None, &[], None);
+    assert_eq!(boot.status, 200);
+    let cookie = format!("kf_sid={}", srv.session_cookie);
+    let auth = [
+        ("Cookie", cookie.as_str()),
+        ("X-Keyfold-CSRF", srv.csrf_token.as_str()),
+    ];
+
+    let create_work = http_request(
+        srv.port,
+        "POST",
+        "/api/vaults/create",
+        None,
+        &auth,
+        Some(r#"{"name":"Work","icon":"work","color":"emerald","notes":"Team","isDefault":false}"#),
+    );
+    assert_eq!(create_work.status, 200);
+    let work_json: Value = serde_json::from_str(&create_work.body).unwrap();
+    assert_eq!(work_json["ok"], true);
+    let work_id = work_json["data"]["id"].as_str().unwrap().to_string();
+
+    // Duplicate vault name rejected
+    let dup_work = http_request(
+        srv.port,
+        "POST",
+        "/api/vaults/create",
+        None,
+        &auth,
+        Some(r#"{"name":"work","icon":"lock","color":"slate","notes":"","isDefault":false}"#),
+    );
+    assert_eq!(dup_work.status, 400);
+
+    // Rename Work -> Engineering
+    let upd = http_request(
+        srv.port,
+        "POST",
+        "/api/vaults/update",
+        None,
+        &auth,
+        Some(&json!({
+            "id": work_id,
+            "name": "Engineering",
+            "icon": "shield",
+            "color": "teal",
+            "notes": "Updated",
+            "isDefault": Value::Null
+        })
+        .to_string()),
+    );
+    assert_eq!(upd.status, 200);
+    let devops = dev_a
+        .create_vault("DevOps", VaultIcon::Server, VaultColor::Amber, "Infra", false)
+        .unwrap();
+
+    // Save items in distinct vaults & verify cross-vault same-username isolation + vault filtering
+    let personal_gh = dev_a
+        .save_item(SaveItemInput {
+            vault_id: Some(personal_id.clone()),
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "GitHub Personal".into(),
+            domain: "github.com".into(),
+            username: "alice@example.com".into(),
+            password: "PersonalPw!1".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    let work_gh = dev_a
+        .save_item(SaveItemInput {
+            vault_id: Some(work_id.clone()),
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "GitHub Eng".into(),
+            domain: "github.com".into(),
+            username: "alice@example.com".into(),
+            password: "EngPw!2".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    let bastion = dev_a
+        .save_item(SaveItemInput {
+            vault_id: Some(devops.id.clone()),
+            existing_id: None,
+            item_kind: VaultItemKind::Server,
+            title: "Bastion".into(),
+            domain: String::new(),
+            username: "deploy".into(),
+            password: "BastionPw!3".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta {
+                host: "10.0.0.10".into(),
+                port: "22".into(),
+                ..DevCredentialMeta::default()
+            },
+            sections: None,
+        })
+        .unwrap();
+
+    let groups_work = http_request(
+        srv.port,
+        "POST",
+        "/api/items/groups",
+        None,
+        &auth,
+        Some(&json!({ "query": "", "sortAlphabetical": false, "vaultId": work_id }).to_string()),
+    );
+    let gw_val: Value = serde_json::from_str(&groups_work.body).unwrap();
+    assert_eq!(gw_val["data"].as_array().unwrap().len(), 1);
+    assert_eq!(gw_val["data"][0]["accounts"][0]["id"], work_gh.id);
+
+    // Move Bastion from DevOps -> Engineering via HTTP API
+    let mv = http_request(
+        srv.port,
+        "POST",
+        "/api/items/move",
+        None,
+        &auth,
+        Some(&json!({ "itemId": bastion.id, "targetVaultId": work_id }).to_string()),
+    );
+    assert_eq!(mv.status, 200);
+    assert_eq!(
+        dev_a.snapshot().unwrap().items.iter().find(|i| i.id == bastion.id).unwrap().vault_id,
+        work_id
+    );
+
+    // 3. Pair & sync over LAN to Device B
+    let (port_b, _, _) = dev_b.start_receiving_pairing(0).unwrap();
+    let (offer, _) = dev_a.fetch_peer_pairing_offer("127.0.0.1", port_b).unwrap();
+    dev_a.complete_xwing_pairing_as_sender(&offer, "127.0.0.1", port_b).unwrap();
+    dev_b.unlock_selected_identity(None, pw).unwrap();
+    let port_a = dev_a.start_lan_server(0).unwrap();
+    dev_b.sync_with_lan_peer("127.0.0.1", port_a, None).unwrap();
+    assert_eq!(dev_b.snapshot().unwrap().vaults.len(), 3);
+    assert_eq!(dev_b.snapshot().unwrap().items.len(), 3);
+
+    // 4. Delete default vault (MoveItems -> Engineering promoted to default)
+    let del_move = http_request(
+        srv.port,
+        "POST",
+        "/api/vaults/delete",
+        None,
+        &auth,
+        Some(&json!({ "id": personal_id, "mode": "move", "targetVaultId": work_id }).to_string()),
+    );
+    assert_eq!(del_move.status, 200);
+    let snap_after_move = dev_a.snapshot().unwrap();
+    assert_eq!(snap_after_move.vaults.len(), 2);
+    assert_eq!(snap_after_move.default_vault_id.as_deref(), Some(work_id.as_str()));
+    assert_eq!(
+        snap_after_move.items.iter().find(|i| i.id == personal_gh.id).unwrap().vault_id,
+        work_id
+    );
+
+    // 5. Delete DevOps WITH items -> tombstones sync cleanly to Device B and survive lock/unlock
+    let doomed = dev_a
+        .save_item(SaveItemInput {
+            vault_id: Some(devops.id.clone()),
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Temp".into(),
+            domain: "temp.internal".into(),
+            username: "tmp".into(),
+            password: "TempPw!4".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    let del_items = http_request(
+        srv.port,
+        "POST",
+        "/api/vaults/delete",
+        None,
+        &auth,
+        Some(&json!({ "id": devops.id, "mode": "delete" }).to_string()),
+    );
+    assert_eq!(del_items.status, 200);
+    assert_eq!(dev_a.snapshot().unwrap().vaults.len(), 1);
+    assert!(!dev_a.snapshot().unwrap().items.iter().any(|i| i.id == doomed.id));
+
+    dev_b.sync_with_lan_peer("127.0.0.1", port_a, None).unwrap();
+    assert_eq!(dev_b.snapshot().unwrap().vaults.len(), 1);
+    assert!(!dev_b.snapshot().unwrap().items.iter().any(|i| i.id == doomed.id));
+    dev_b.lock_current_session();
+    dev_b.unlock_selected_identity(None, pw).unwrap();
+    assert_eq!(dev_b.snapshot().unwrap().vaults.len(), 1);
+    assert_eq!(dev_b.snapshot().unwrap().items.len(), 3);
+
+    // 6. 1Password migration preserve-source-vaults mode creates matching vaults automatically
+    let commit_items = vec![
+        keyfold_windows::migration_bridge::CommitMigratedItemInput {
+            source_vault: "Finance".into(),
+            item_kind: "login".into(),
+            title: "Bank".into(),
+            domain: "bank.example.com".into(),
+            username: "alice".into(),
+            password: "BankPassword!9".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            is_favorite: false,
+            dev_meta: DevCredentialMeta::default(),
+            sections: Vec::new(),
+        },
+        keyfold_windows::migration_bridge::CommitMigratedItemInput {
+            source_vault: "ServerOps".into(),
+            item_kind: "server".into(),
+            title: "Edge Node".into(),
+            domain: String::new(),
+            username: "root".into(),
+            password: "EdgePassword!9".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            is_favorite: false,
+            dev_meta: DevCredentialMeta {
+                host: "10.1.2.3".into(),
+                port: "22".into(),
+                ..DevCredentialMeta::default()
+            },
+            sections: Vec::new(),
+        },
+    ];
+    let rep = keyfold_windows::migration_bridge::commit_migrated_items(
+        &dev_a,
+        commit_items,
+        "skip",
+        "preserve",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(rep.imported_count, 2);
+    assert_eq!(rep.created_vaults_count, 2);
+    let final_snap = dev_a.snapshot().unwrap();
+    assert!(final_snap.vaults.iter().any(|v| v.name == "Finance"));
+    assert!(final_snap.vaults.iter().any(|v| v.name == "ServerOps"));
+
+    srv.stop();
+    dev_a.stop_lan_server();
+    dev_b.stop_lan_server();
 }

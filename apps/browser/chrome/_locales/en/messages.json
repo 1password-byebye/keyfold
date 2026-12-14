@@ -1061,6 +1061,9 @@
   "migrate_shredToggle": {
     "message": "Overwrite and delete the original export file after a successful import"
   },
+  "migrate_sourceVaultsDetected": {
+    "message": "Source vaults detected: {vaults}"
+  },
   "migrate_sourcesTitle": {
     "message": "Import from"
   },
@@ -1081,6 +1084,15 @@
   },
   "migrate_title": {
     "message": "One-Click Migration Center"
+  },
+  "migrate_vaultModeLabel": {
+    "message": "Destination Vaults"
+  },
+  "migrate_vaultModePreserve": {
+    "message": "Recreate source vaults automatically (Recommended)"
+  },
+  "migrate_vaultModeSingle": {
+    "message": "Import all into one vault"
   },
   "otp_androidCapturing": {
     "message": "Scanning screen window for QR code…"
@@ -1411,6 +1423,108 @@
   },
   "sync_xwingPair": {
     "message": "Pair Devices"
+  },
+  "vault_allVaults": {
+    "message": "All Vaults"
+  },
+  "vault_belongsTo": {
+    "message": "Vault"
+  },
+  "vault_colorLabel": {
+    "message": "Color"
+  },
+  "vault_countSub": {
+    "message": "{count} vaults"
+  },
+  "vault_create": {
+    "message": "New Vault"
+  },
+  "vault_createdToast": {
+    "message": "Created vault “{name}”"
+  },
+  "vault_defaultBadge": {
+    "message": "Default"
+  },
+  "vault_defaultName": {
+    "message": "Personal"
+  },
+  "vault_deleteBtn": {
+    "message": "Delete Vault"
+  },
+  "vault_deleteEmptyConfirm": {
+    "message": "“{name}” is empty. Delete it? This syncs to all paired devices."
+  },
+  "vault_deleteMoveOption": {
+    "message": "Move items to another vault, then delete"
+  },
+  "vault_deleteNonEmptyDesc": {
+    "message": "“{name}” contains {count} items. Choose what to do with them:"
+  },
+  "vault_deleteTargetLabel": {
+    "message": "Move items to"
+  },
+  "vault_deleteTitle": {
+    "message": "Delete Vault"
+  },
+  "vault_deleteWithItemsConfirm": {
+    "message": "I understand “{name}” and all {count} items will be removed across synced devices"
+  },
+  "vault_deleteWithItemsOption": {
+    "message": "Delete vault and all {count} items"
+  },
+  "vault_deletedToast": {
+    "message": "Deleted vault “{name}”"
+  },
+  "vault_edit": {
+    "message": "Edit Vault"
+  },
+  "vault_errDuplicateName": {
+    "message": "A vault with this name already exists"
+  },
+  "vault_errEmptyName": {
+    "message": "Please enter a vault name"
+  },
+  "vault_errInvalidTarget": {
+    "message": "Please select a valid destination vault"
+  },
+  "vault_errLastVault": {
+    "message": "You must keep at least one vault"
+  },
+  "vault_iconLabel": {
+    "message": "Icon"
+  },
+  "vault_itemCount": {
+    "message": "{count} items"
+  },
+  "vault_manage": {
+    "message": "Manage Vaults"
+  },
+  "vault_moveTo": {
+    "message": "Move to Vault"
+  },
+  "vault_movedToast": {
+    "message": "Moved to “{name}”"
+  },
+  "vault_nameLabel": {
+    "message": "Vault Name"
+  },
+  "vault_namePlaceholder": {
+    "message": "e.g. Work, DevOps, Family"
+  },
+  "vault_notesLabel": {
+    "message": "Description (optional)"
+  },
+  "vault_notesPlaceholder": {
+    "message": "What this vault is for"
+  },
+  "vault_sectionTitle": {
+    "message": "Vaults"
+  },
+  "vault_setAsDefault": {
+    "message": "Set as default vault"
+  },
+  "vault_updatedToast": {
+    "message": "Updated vault “{name}”"
   },
   "win_chromeInstalled": {
     "message": "✓ Registered"

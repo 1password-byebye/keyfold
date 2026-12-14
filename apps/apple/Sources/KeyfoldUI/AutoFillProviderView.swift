@@ -346,10 +346,15 @@ public struct AutoFillProviderView: View {
             HStack(spacing: 12) {
                 PlatformLogoView(domain: item.domain, title: item.title, size: 36, itemKind: .login)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .foregroundStyle(Indigo21.ink)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(item.title)
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(Indigo21.ink)
+                            .lineLimit(1)
+                        if vault.vaults.count > 1, let v = vault.vault(for: item.vaultID) {
+                            VaultPillBadge(vault: v)
+                        }
+                    }
                     Text("\(item.username) · \(item.domain)")
                         .font(.system(size: 13))
                         .foregroundStyle(Indigo21.sub)

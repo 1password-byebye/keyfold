@@ -16,6 +16,7 @@ public struct AddLoginItemView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var itemKind: VaultItemKind
+    @State private var selectedVaultID: UUID
     @State private var title: String
     @State private var domain: String
     @State private var username: String
@@ -52,12 +53,14 @@ public struct AddLoginItemView: View {
         let editingIndex: Int?
     }
 
-    public init(vault: VaultController, mode: AccountEditorMode = .newLogin) {
+    public init(vault: VaultController, mode: AccountEditorMode = .newLogin, initialVaultID: UUID? = nil) {
         self.vault = vault
         self.mode = mode
+        let fallbackVaultID = initialVaultID ?? vault.selectedVaultID ?? vault.defaultVault?.id ?? UUID()
         switch mode {
         case .newLogin:
             _itemKind = State(initialValue: .login)
+            _selectedVaultID = State(initialValue: fallbackVaultID)
             _title = State(initialValue: "")
             _domain = State(initialValue: "")
             _username = State(initialValue: "")
@@ -69,6 +72,7 @@ public struct AddLoginItemView: View {
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .addToPlatform(t, d):
             _itemKind = State(initialValue: .login)
+            _selectedVaultID = State(initialValue: fallbackVaultID)
             _title = State(initialValue: t)
             _domain = State(initialValue: d)
             _username = State(initialValue: "")
@@ -80,6 +84,7 @@ public struct AddLoginItemView: View {
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .editAccount(item):
             _itemKind = State(initialValue: item.itemKind)
+            _selectedVaultID = State(initialValue: item.vaultID)
             _title = State(initialValue: item.title)
             _domain = State(initialValue: item.domain)
             _username = State(initialValue: item.username)
@@ -112,7 +117,7 @@ public struct AddLoginItemView: View {
 
     private var joinHintText: (text: String, highlighted: Bool) {
         let host = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let existing = vault.accounts(forDomain: host)
+        let existing = vault.accounts(forDomain: host, vaultID: selectedVaultID)
         if existing.isEmpty || existingID != nil {
             return ("只在域名完全匹配时提供自动填充。", false)
         }
@@ -145,17 +150,62 @@ public struct AddLoginItemView: View {
                         .padding(.top, 8)
                         .padding(.bottom, 8)
 
-                        // Target Identity pill
-                        if let profile = vault.activeProfile {
-                            HStack(spacing: 7) {
-                                IdentityAvatarView(glyph: profile.glyph, size: 24)
-                                Text(profile.displayName)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Indigo21.sub)
+                        // Target Identity + Vault selector pill
+                        HStack(spacing: 8) {
+                            if let profile = vault.activeProfile {
+                                HStack(spacing: 6) {
+                                    IdentityAvatarView(glyph: profile.glyph, size: 22)
+                                    Text(profile.displayName)
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundStyle(Indigo21.sub)
+                                }
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.bottom, 14)
+                            if !vault.vaults.isEmpty {
+                                Text("·")
+                                    .foregroundStyle(Indigo21.hint)
+                                let currentVault = vault.vault(for: selectedVaultID) ?? vault.defaultVault
+                                Menu {
+                                    ForEach(vault.vaults) { v in
+                                        Button {
+                                            selectedVaultID = v.id
+                                        } label: {
+                                            Label(
+                                                v.id == currentVault?.id ? "✓ \(v.name)" : v.name,
+                                                systemImage: v.icon.sfSymbol
+                                            )
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if let currentVault {
+                                            Image(systemName: currentVault.icon.sfSymbol)
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundStyle(currentVault.color.swiftUIColor)
+                                            Text(currentVault.name)
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundStyle(Indigo21.ink)
+                                        } else {
+                                            Text(kfTr("vault.belongsTo"))
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundStyle(Indigo21.ink)
+                                        }
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(Indigo21.sub)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Indigo21.card, in: Capsule())
+                                    .overlay(Capsule().stroke(Indigo21.line, lineWidth: 0.75))
+                                }
+                                #if os(macOS)
+                                .menuStyle(.borderlessButton)
+                                .fixedSize()
+                                #endif
+                            }
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 14)
 
                         // 5-Kind Selector for new entries (网站登录 / API·AK / 服务器 / 数据库 / 安全笔记)
                         if !isBoundPlatform {
@@ -766,6 +816,7 @@ public struct AddLoginItemView: View {
         do {
             _ = try vault.saveLoginItem(
                 existingID: existingID,
+                vaultID: vault.vault(for: selectedVaultID)?.id,
                 itemKind: itemKind,
                 title: title,
                 domain: domain,

@@ -1061,6 +1061,9 @@
   "migrate_shredToggle": {
     "message": "导入成功后，覆盖并删除原来的导出文件"
   },
+  "migrate_sourceVaultsDetected": {
+    "message": "检测到原保险库：{vaults}"
+  },
   "migrate_sourcesTitle": {
     "message": "从哪里导入"
   },
@@ -1081,6 +1084,15 @@
   },
   "migrate_title": {
     "message": "一键迁移中心"
+  },
+  "migrate_vaultModeLabel": {
+    "message": "目标保险库归属"
+  },
+  "migrate_vaultModePreserve": {
+    "message": "按原保险库自动分组创建（推荐）"
+  },
+  "migrate_vaultModeSingle": {
+    "message": "全部导入到指定保险库"
   },
   "otp_androidCapturing": {
     "message": "正在识别屏幕窗口二维码…"
@@ -1411,6 +1423,108 @@
   },
   "sync_xwingPair": {
     "message": "设备配对"
+  },
+  "vault_allVaults": {
+    "message": "全部保险库"
+  },
+  "vault_belongsTo": {
+    "message": "所属保险库"
+  },
+  "vault_colorLabel": {
+    "message": "颜色"
+  },
+  "vault_countSub": {
+    "message": "{count} 个保险库"
+  },
+  "vault_create": {
+    "message": "新建保险库"
+  },
+  "vault_createdToast": {
+    "message": "已创建保险库「{name}」"
+  },
+  "vault_defaultBadge": {
+    "message": "默认"
+  },
+  "vault_defaultName": {
+    "message": "个人"
+  },
+  "vault_deleteBtn": {
+    "message": "确认删除"
+  },
+  "vault_deleteEmptyConfirm": {
+    "message": "「{name}」当前没有记录，确定删除吗？删除会同步到所有已配对设备。"
+  },
+  "vault_deleteMoveOption": {
+    "message": "转移记录到其他保险库后再删除"
+  },
+  "vault_deleteNonEmptyDesc": {
+    "message": "「{name}」包含 {count} 条记录，请选择处理方式："
+  },
+  "vault_deleteTargetLabel": {
+    "message": "转移目标保险库"
+  },
+  "vault_deleteTitle": {
+    "message": "删除保险库"
+  },
+  "vault_deleteWithItemsConfirm": {
+    "message": "我确认要删除「{name}」及其全部 {count} 条记录（同步后其他设备也会移除）"
+  },
+  "vault_deleteWithItemsOption": {
+    "message": "连同这 {count} 条记录一起删除"
+  },
+  "vault_deletedToast": {
+    "message": "已删除保险库「{name}」"
+  },
+  "vault_edit": {
+    "message": "编辑保险库"
+  },
+  "vault_errDuplicateName": {
+    "message": "已存在同名保险库，请换一个名称"
+  },
+  "vault_errEmptyName": {
+    "message": "请填写保险库名称"
+  },
+  "vault_errInvalidTarget": {
+    "message": "请选择有效的目标保险库"
+  },
+  "vault_errLastVault": {
+    "message": "至少需要保留一个保险库，无法删除最后一个"
+  },
+  "vault_iconLabel": {
+    "message": "图标"
+  },
+  "vault_itemCount": {
+    "message": "{count} 条记录"
+  },
+  "vault_manage": {
+    "message": "管理保险库"
+  },
+  "vault_moveTo": {
+    "message": "移动到其他保险库"
+  },
+  "vault_movedToast": {
+    "message": "已移动到「{name}」"
+  },
+  "vault_nameLabel": {
+    "message": "保险库名称"
+  },
+  "vault_namePlaceholder": {
+    "message": "例如：工作、开发运维、家庭"
+  },
+  "vault_notesLabel": {
+    "message": "说明（可选）"
+  },
+  "vault_notesPlaceholder": {
+    "message": "记录这个保险库的用途"
+  },
+  "vault_sectionTitle": {
+    "message": "保险库"
+  },
+  "vault_setAsDefault": {
+    "message": "设为默认保险库"
+  },
+  "vault_updatedToast": {
+    "message": "已更新保险库「{name}」"
   },
   "win_chromeInstalled": {
     "message": "✓ 已注册"

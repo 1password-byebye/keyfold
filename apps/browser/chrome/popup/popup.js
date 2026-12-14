@@ -15,8 +15,19 @@ import { initI18n, onLocaleChange, t } from '../src/shared/i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
+const VAULT_COLOR_HEX = {
+  indigo: '#3E5176',
+  emerald: '#087567',
+  amber: '#C4710E',
+  rose: '#C32B41',
+  violet: '#6D44B8',
+  teal: '#0E7C86',
+  slate: '#5A6577'
+};
+
 let appState = null;
 let currentTab = 'Site';
+let vaultFilterId = 'all';
 let vaultKindFilter = 'all';
 let editorKind = 'login';
 let genMode = 'random';
@@ -26,6 +37,15 @@ let editingBaseDomain = '';
 let editingBaseUsername = '';
 let detailItem = null;
 let totpTimer = null;
+
+function vaultColorHex(color) {
+  return VAULT_COLOR_HEX[color] || VAULT_COLOR_HEX.indigo;
+}
+
+function renderVaultTag(name, color) {
+  if (!name) return '';
+  return `<span class="vault-tag"><span class="vault-dot" style="background:${vaultColorHex(color)}"></span>${esc(name)}</span>`;
+}
 
 function kindMeta(kind) {
   const k = ['login', 'apiCredential', 'server', 'database', 'secureNote'].includes(kind) ? kind : 'login';
@@ -173,8 +193,14 @@ async function refreshState(options = {}) {
     if (options.poll && next.state === appState?.state && next.sasCode === appState?.sasCode
         && next.attempt === appState?.attempt && next.activeIdentityId === appState?.activeIdentityId) return;
     if (options.poll && !next.locked) next = await sendBg({ type: 'POPUP_STATUS' });
-    if (appState?.activeIdentityId !== next.activeIdentityId) closeSheet();
+    if (appState?.activeIdentityId !== next.activeIdentityId) {
+      closeSheet();
+      vaultFilterId = 'all';
+    }
     appState = next;
+    if (vaultFilterId !== 'all' && !(appState.vaults || []).some((v) => v.id === vaultFilterId)) {
+      vaultFilterId = 'all';
+    }
     if (!welcome && !next.locked && !legacyVault) {
       const { LocalEncryptedVault } = await import('../src/shared/local_vault.js');
       legacyVault = new LocalEncryptedVault({ get: async (key) => (await chrome.storage.local.get(key))[key] });
@@ -210,6 +236,10 @@ function render() {
   }
   if (appState.locked) {
     closeSheet();
+    vaultFilterId = 'all';
+    $('vaultFilterBar').replaceChildren();
+    $('vaultFilterBar').classList.add('hidden');
+    $('quickCreateVaultForm').classList.add('hidden');
     $('siteAccountsList').replaceChildren();
     $('vaultItemsList').replaceChildren();
     $('siteStatusCard').replaceChildren();
@@ -265,9 +295,48 @@ function render() {
   $('bottomNav').classList.remove('hidden');
 
   renderSiteTab();
+  renderVaultFilterBar();
   renderSecurityTab();
   if (currentTab === 'Vault') loadVaultItems();
   if (currentTab === 'Gen') runGenerator();
+}
+
+function renderVaultFilterBar() {
+  const bar = $('vaultFilterBar');
+  if (!bar) return;
+  const vaults = appState?.vaults || [];
+  if (!vaults.length) {
+    bar.classList.add('hidden');
+    bar.replaceChildren();
+    return;
+  }
+  bar.classList.remove('hidden');
+  bar.innerHTML = [
+    `<button type="button" class="chip vault-chip ${vaultFilterId === 'all' ? 'active' : ''}" data-vid="all">${esc(t('vault.allVaults'))}</button>`,
+    ...vaults.map((v) => `
+      <button type="button" class="chip vault-chip ${vaultFilterId === v.id ? 'active' : ''}" data-vid="${esc(v.id)}">
+        <span class="vault-dot" style="background:${vaultFilterId === v.id ? '#fff' : vaultColorHex(v.color)}"></span>
+        <span>${esc(v.name)}</span>
+      </button>`),
+    `<button type="button" class="chip vault-chip" id="btnChipCreateVault" title="${esc(t('vault.create'))}">＋</button>`
+  ].join('');
+
+  bar.querySelectorAll('[data-vid]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      vaultFilterId = btn.dataset.vid || 'all';
+      renderVaultFilterBar();
+      loadVaultItems();
+    });
+  });
+  $('btnChipCreateVault')?.addEventListener('click', () => {
+    const form = $('quickCreateVaultForm');
+    form.classList.toggle('hidden');
+    if (!form.classList.contains('hidden')) {
+      $('quickVaultErr').textContent = '';
+      $('quickVaultName').value = '';
+      $('quickVaultName').focus();
+    }
+  });
 }
 
 function renderSiteTab() {
@@ -310,11 +379,13 @@ function renderSiteTab() {
     listEl.innerHTML = `<p class="empty-site">${esc(t(key))}</p>`;
     return;
   }
+  const multiVault = (appState.vaults || []).length > 1;
   listEl.innerHTML = visible.map((acc) => {
     const name = acc.username || acc.title || site.domain;
     const letter = Array.from(name)[0].toUpperCase();
     const info = [
       !shared && acc.title && acc.title !== name ? esc(acc.title) : '',
+      multiVault && acc.vaultName ? renderVaultTag(acc.vaultName, acc.vaultColor) : '',
       acc.isDefault && accounts.length > 1 ? esc(t('chrome.defaultAccount')) : '',
       acc.hasTotp ? `<span class="totp-tag"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${esc(t('otp.code'))}</span>` : ''
     ].filter(Boolean);
@@ -372,7 +443,8 @@ async function loadVaultItems() {
     const res = await sendBg({
       type: 'POPUP_LIST_ITEMS',
       query,
-      itemKind: vaultKindFilter === 'all' ? '' : vaultKindFilter
+      itemKind: vaultKindFilter === 'all' ? '' : vaultKindFilter,
+      vaultId: vaultFilterId === 'all' ? '' : vaultFilterId
     });
     const items = res.items || [];
     if (appState?.locked) return;
@@ -381,6 +453,7 @@ async function loadVaultItems() {
       listEl.innerHTML = '<div class="card"><p class="muted-sm" style="margin:0">这个分类里没有匹配的记录。</p></div>';
       return;
     }
+    const showVaultTag = vaultFilterId === 'all' && (appState?.vaults || []).length > 1;
     listEl.innerHTML = items
       .map((it) => {
         const kind = it.itemKind || 'login';
@@ -391,6 +464,7 @@ async function loadVaultItems() {
         const badge = kind !== 'login'
           ? `<span class="pill dev">${esc(km.short)}</span>`
           : (it.hasTotp ? `<span class="pill ok">${esc(t('otp.code'))}</span>` : '<span class="pill">查看 ›</span>');
+        const vTag = showVaultTag && it.vaultName ? renderVaultTag(it.vaultName, it.vaultColor) : '';
         return `
         <div class="item-card">
           <button class="item-top" data-open-id="${esc(it.id)}">
@@ -398,7 +472,10 @@ async function loadVaultItems() {
               <div class="item-title">${esc(it.title)}</div>
               <div class="item-sub">${esc(sub)}</div>
             </div>
-            ${badge}
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none">
+              ${badge}
+              ${vTag}
+            </div>
           </button>
         </div>`;
       })
@@ -470,6 +547,7 @@ async function openDetail(itemId) {
       const hasSshPem = kind === 'server' && Boolean(m.sshPrivateKey && m.sshPrivateKey.trim());
 
       $('detailContent').innerHTML = `
+        ${creds.vaultName && (appState?.vaults || []).length > 1 ? `<div style="margin-bottom:8px;display:flex;align-items:center;gap:6px"><span class="muted-sm" style="margin:0">${esc(t('vault.belongsTo'))}:</span>${renderVaultTag(creds.vaultName, creds.vaultColor)}</div>` : ''}
         ${kind !== 'login' ? `<div class="iso-note">🛡️ <strong>${esc(km.title)}</strong> · ${esc(t('kind.isolationNotice'))}</div>` : ''}
         ${
           snippet
@@ -668,6 +746,22 @@ function openEditor(prefill = {}) {
   $('editorSheet').classList.remove('hidden');
   $('editorSheet').scrollTop = 0;
   $('edKindSection').classList.toggle('hidden', Boolean(editingItemId || prefill.lockKind));
+
+  const vaults = appState?.vaults || [];
+  const edVaultGroup = $('edVaultGroup');
+  const edVault = $('edVault');
+  if (vaults.length > 0 && edVault && edVaultGroup) {
+    edVaultGroup.classList.remove('hidden');
+    const chosenVaultId = prefill.vaultId
+      || (vaultFilterId !== 'all' ? vaultFilterId : '')
+      || appState?.defaultVaultId
+      || vaults[0].id;
+    edVault.innerHTML = vaults
+      .map((v) => `<option value="${esc(v.id)}" ${v.id === chosenVaultId ? 'selected' : ''}>${esc(v.name)}${v.isDefault ? ` (${t('vault.defaultBadge')})` : ''}</option>`)
+      .join('');
+  } else if (edVaultGroup) {
+    edVaultGroup.classList.add('hidden');
+  }
 
   $('edTitle').value = prefill.title || '';
   $('edDomain').value = prefill.domain ?? (initialKind === 'login' && appState?.activeSite?.ok ? appState.activeSite.domain : '');
@@ -870,6 +964,7 @@ $('btnEdSave').addEventListener('click', async () => {
     await sendBg({
       type: 'POPUP_SAVE_ITEM',
       existingId: editingItemId || undefined,
+      vaultId: $('edVault')?.value || undefined,
       itemKind: editorKind,
       title: $('edTitle').value.trim(),
       domain: editorKind === 'login' ? $('edDomain').value.trim() : editingBaseDomain,
@@ -1026,6 +1121,32 @@ $('editorSheet')?.addEventListener('paste', async (e) => {
 
 $('siteSearch').addEventListener('input', renderSiteTab);
 $('vaultSearch').addEventListener('input', loadVaultItems);
+
+$('btnQuickVaultCancel')?.addEventListener('click', () => {
+  $('quickCreateVaultForm').classList.add('hidden');
+  $('quickVaultErr').textContent = '';
+});
+$('btnQuickVaultCreate')?.addEventListener('click', async () => {
+  const name = $('quickVaultName').value.trim();
+  if (!name) {
+    $('quickVaultErr').textContent = t('vault.errEmptyName');
+    return;
+  }
+  $('quickVaultErr').textContent = '';
+  try {
+    const res = await sendBg({ type: 'POPUP_CREATE_VAULT', name, icon: 'lock', color: 'indigo' });
+    $('quickCreateVaultForm').classList.add('hidden');
+    $('quickVaultName').value = '';
+    if (res?.vault?.id) vaultFilterId = res.vault.id;
+    showToast(t('vault.createdToast', { name }));
+    await refreshState();
+  } catch (e) {
+    $('quickVaultErr').textContent = e.message;
+  }
+});
+$('quickVaultName')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('btnQuickVaultCreate').click();
+});
 
 $('genModeRandom').addEventListener('click', () => {
   genMode = 'random';

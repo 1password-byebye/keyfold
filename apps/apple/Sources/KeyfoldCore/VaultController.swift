@@ -29,6 +29,11 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
     case duplicateUsername
     case duplicateIdentityName
     case wrongCurrentPassword
+    case emptyVaultName
+    case duplicateVaultName
+    case cannotDeleteLastVault
+    case invalidTargetVault
+    case vaultNotFound
 
     public var errorDescription: String? {
         switch self {
@@ -38,6 +43,11 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
         case .duplicateUsername: return "这个用户名已存在，请打开原账号编辑"
         case .duplicateIdentityName: return "请选择其他名称，以便区分身份"
         case .wrongCurrentPassword: return "当前主密码验证失败"
+        case .emptyVaultName: return kfTr("vault.errEmptyName")
+        case .duplicateVaultName: return kfTr("vault.errDuplicateName")
+        case .cannotDeleteLastVault: return kfTr("vault.errLastVault")
+        case .invalidTargetVault: return kfTr("vault.errInvalidTarget")
+        case .vaultNotFound: return kfTr("vault.errInvalidTarget")
         }
     }
 }
@@ -56,6 +66,8 @@ public final class VaultController: ObservableObject {
     @Published public private(set) var selectedProfileID: UUID?
     @Published public private(set) var isUnlocked: Bool = false { didSet { refreshAdvertisement() } }
     @Published public private(set) var isBusy: Bool = false
+    @Published public private(set) var vaults: [VaultRecord] = []
+    @Published public var selectedVaultID: UUID? = nil
     @Published public private(set) var items: [LoginItem] = []
     @Published public private(set) var conflicts: [ConflictBranch] = []
     @Published public private(set) var lastErrorMessage: String?
@@ -216,6 +228,8 @@ public final class VaultController: ObservableObject {
 
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(unlocked.rootKey)
+            vaults = unlocked.state.vaults
+            reconcileSelectedVault()
             items = unlocked.state.items
             conflicts = unlocked.state.conflicts
             updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
@@ -252,14 +266,328 @@ public final class VaultController: ObservableObject {
         lastErrorMessage = nil
     }
 
+    // MARK: - Multi-Vault Management (1..N Vaults per Unlocked Account)
+
+    public var defaultVault: VaultRecord? {
+        vaults.first(where: \.isDefault) ?? vaults.first
+    }
+
+    public var activeVault: VaultRecord? {
+        guard let selectedVaultID else { return nil }
+        return vaults.first(where: { $0.id == selectedVaultID })
+    }
+
+    public func vault(for id: UUID) -> VaultRecord? {
+        vaults.first(where: { $0.id == id })
+    }
+
+    public func vaultName(for id: UUID) -> String {
+        vault(for: id)?.name ?? defaultVault?.name ?? kfTr("vault.defaultName")
+    }
+
+    public func itemCount(inVault vaultID: UUID) -> Int {
+        items.filter { $0.vaultID == vaultID }.count
+    }
+
+    private func reconcileSelectedVault() {
+        if let selected = selectedVaultID, !vaults.contains(where: { $0.id == selected }) {
+            selectedVaultID = nil
+        }
+    }
+
+    private func ensureDefaultVaultID() throws -> UUID {
+        if let existing = defaultVault {
+            return existing.id
+        }
+        let created = try createVault(
+            name: kfTr("vault.defaultName"),
+            icon: .user,
+            color: .indigo,
+            notes: "",
+            markAsDefault: true
+        )
+        return created.id
+    }
+
+    @discardableResult
+    public func createVault(
+        name: String,
+        icon: VaultIcon = .lock,
+        color: VaultColor = .indigo,
+        notes: String = "",
+        markAsDefault: Bool = false
+    ) throws -> VaultRecord {
+        guard isUnlocked, let profile = activeProfile else { throw VaultActionError.locked }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw VaultActionError.emptyVaultName }
+        if vaults.contains(where: { $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }) {
+            throw VaultActionError.duplicateVaultName
+        }
+
+        let now = Date()
+        let shouldBeDefault = markAsDefault || vaults.isEmpty
+        var writtenCount = 0
+
+        if shouldBeDefault {
+            for oldDefault in vaults where oldDefault.isDefault {
+                var demoted = oldDefault
+                demoted.isDefault = false
+                demoted.updatedAt = now
+                demoted.revisionID = try RustCryptoCore.generateRootKey()
+                demoted.authorDeviceName = currentDeviceDisplayName()
+                try sealAndWriteVaultRecord(demoted, parents: mergeParents(for: oldDefault))
+                writtenCount += 1
+            }
+        }
+
+        let record = VaultRecord(
+            id: UUID(),
+            name: trimmed,
+            icon: icon,
+            color: color,
+            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
+            isDefault: shouldBeDefault,
+            isDeleted: false,
+            createdAt: now,
+            updatedAt: now,
+            revisionID: try RustCryptoCore.generateRootKey(),
+            authorDeviceName: currentDeviceDisplayName(),
+            keyGeneration: profile.keyGeneration
+        )
+        let saved = try sealAndWriteVaultRecord(record, parents: [])
+        writtenCount += 1
+        try refreshReconstructedStateIfUnlocked(newVersions: writtenCount)
+        return vaults.first(where: { $0.id == saved.id }) ?? saved
+    }
+
+    @discardableResult
+    public func updateVault(
+        id: UUID,
+        name: String,
+        icon: VaultIcon,
+        color: VaultColor,
+        notes: String,
+        isDefault: Bool? = nil
+    ) throws -> VaultRecord {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard let existing = vaults.first(where: { $0.id == id }) else {
+            throw VaultActionError.vaultNotFound
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw VaultActionError.emptyVaultName }
+        if vaults.contains(where: { $0.id != id && $0.name.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }) {
+            throw VaultActionError.duplicateVaultName
+        }
+
+        let now = Date()
+        let nextDefault = isDefault ?? existing.isDefault
+        var writtenCount = 0
+
+        if nextDefault && !existing.isDefault {
+            for oldDefault in vaults where oldDefault.id != id && oldDefault.isDefault {
+                var demoted = oldDefault
+                demoted.isDefault = false
+                demoted.updatedAt = now
+                demoted.revisionID = try RustCryptoCore.generateRootKey()
+                demoted.authorDeviceName = currentDeviceDisplayName()
+                try sealAndWriteVaultRecord(demoted, parents: mergeParents(for: oldDefault))
+                writtenCount += 1
+            }
+        }
+
+        var updated = existing
+        updated.name = trimmed
+        updated.icon = icon
+        updated.color = color
+        updated.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.isDefault = nextDefault || (existing.isDefault && vaults.count == 1)
+        updated.updatedAt = now
+        updated.revisionID = try RustCryptoCore.generateRootKey()
+        updated.authorDeviceName = currentDeviceDisplayName()
+
+        let saved = try sealAndWriteVaultRecord(updated, parents: mergeParents(for: existing))
+        writtenCount += 1
+        try refreshReconstructedStateIfUnlocked(newVersions: writtenCount)
+        return vaults.first(where: { $0.id == saved.id }) ?? saved
+    }
+
+    public func deleteVault(id: UUID, strategy: VaultDeleteStrategy) throws {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard let target = vaults.first(where: { $0.id == id }) else {
+            throw VaultActionError.vaultNotFound
+        }
+        guard vaults.count > 1 else {
+            throw VaultActionError.cannotDeleteLastVault
+        }
+
+        let now = Date()
+        let vaultItems = items.filter { $0.vaultID == id }
+        var writtenCount = 0
+        var promotedVaultID: UUID? = nil
+
+        switch strategy {
+        case .moveItems(let destinationID):
+            guard destinationID != id, vaults.contains(where: { $0.id == destinationID }) else {
+                throw VaultActionError.invalidTargetVault
+            }
+            promotedVaultID = destinationID
+            for oldItem in vaultItems {
+                var moved = oldItem
+                moved.vaultID = destinationID
+                moved.updatedAt = now
+                moved.revisionID = try RustCryptoCore.generateRootKey()
+                moved.authorDeviceName = currentDeviceDisplayName()
+                try sealAndWriteItemRecord(moved, parents: [oldItem.revisionID])
+                writtenCount += 1
+            }
+        case .deleteItems:
+            for oldItem in vaultItems {
+                var tombstone = oldItem
+                tombstone.isDeleted = true
+                tombstone.updatedAt = now
+                tombstone.revisionID = try RustCryptoCore.generateRootKey()
+                tombstone.authorDeviceName = currentDeviceDisplayName()
+                try sealAndWriteItemRecord(tombstone, parents: [oldItem.revisionID])
+                writtenCount += 1
+            }
+        }
+
+        // If deleting the default vault, promote another active vault to default.
+        if target.isDefault {
+            let candidate = promotedVaultID.flatMap { pid in vaults.first(where: { $0.id == pid }) }
+                ?? vaults.first(where: { $0.id != id })
+            if let promote = candidate, !promote.isDefault {
+                var promoted = promote
+                promoted.isDefault = true
+                promoted.updatedAt = now
+                promoted.revisionID = try RustCryptoCore.generateRootKey()
+                promoted.authorDeviceName = currentDeviceDisplayName()
+                try sealAndWriteVaultRecord(promoted, parents: mergeParents(for: promote))
+                writtenCount += 1
+            }
+        }
+
+        var deletedVault = target
+        deletedVault.isDeleted = true
+        deletedVault.isDefault = false
+        deletedVault.updatedAt = now
+        deletedVault.revisionID = try RustCryptoCore.generateRootKey()
+        deletedVault.authorDeviceName = currentDeviceDisplayName()
+        try sealAndWriteVaultRecord(deletedVault, parents: mergeParents(for: target))
+        writtenCount += 1
+
+        if selectedVaultID == id {
+            selectedVaultID = nil
+        }
+        try refreshReconstructedStateIfUnlocked(newVersions: writtenCount)
+    }
+
+    @discardableResult
+    public func moveItem(_ itemID: UUID, toVault targetVaultID: UUID) throws -> LoginItem {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard vaults.contains(where: { $0.id == targetVaultID }) else {
+            throw VaultActionError.invalidTargetVault
+        }
+        guard let oldItem = items.first(where: { $0.id == itemID }) else {
+            throw VaultActionError.emptyRequiredFields
+        }
+        if oldItem.vaultID == targetVaultID {
+            return oldItem
+        }
+        var moved = oldItem
+        moved.vaultID = targetVaultID
+        moved.updatedAt = Date()
+        moved.revisionID = try RustCryptoCore.generateRootKey()
+        moved.authorDeviceName = currentDeviceDisplayName()
+        return try persistSealedUpdate(moved, previousRevision: oldItem.revisionID)
+    }
+
+    public func deleteItem(_ itemID: UUID) throws {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard let oldItem = items.first(where: { $0.id == itemID }) else { return }
+        var tombstone = oldItem
+        tombstone.isDeleted = true
+        tombstone.updatedAt = Date()
+        tombstone.revisionID = try RustCryptoCore.generateRootKey()
+        tombstone.authorDeviceName = currentDeviceDisplayName()
+        try sealAndWriteItemRecord(tombstone, parents: [oldItem.revisionID])
+        try refreshReconstructedStateIfUnlocked(newVersions: 1)
+    }
+
+    private func mergeParents(for vault: VaultRecord) -> [Data] {
+        let heads = vault.headRevisionIDs
+        if heads.count >= 2 {
+            return [heads[0], heads[1]]
+        }
+        return [heads.first ?? vault.revisionID]
+    }
+
+    @discardableResult
+    private func sealAndWriteVaultRecord(_ input: VaultRecord, parents: [Data]) throws -> VaultRecord {
+        guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
+            throw VaultActionError.locked
+        }
+        var record = input
+        let payload = try JSONEncoder().encode(record)
+        let sealed = try rootKeyBox.withBytes { rootKey in
+            try RustCryptoCore.sealItemRecord(
+                rootKey: rootKey,
+                vaultID: profile.vaultID,
+                generation: profile.keyGeneration,
+                revisionID: record.revisionID,
+                parents: parents,
+                authorDeviceID: profile.localDeviceID,
+                plaintext: payload
+            )
+        }
+        record.objectIDHex = sealed.objectIDHex
+        try storage.saveSealedObject(
+            sealed.sealedBytes,
+            objectIDHex: sealed.objectIDHex,
+            spaceID: profile.spaceIDString
+        )
+        return record
+    }
+
+    @discardableResult
+    private func sealAndWriteItemRecord(_ input: LoginItem, parents: [Data]) throws -> LoginItem {
+        guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
+            throw VaultActionError.locked
+        }
+        var item = input
+        let payload = try JSONEncoder().encode(item)
+        let sealed = try rootKeyBox.withBytes { rootKey in
+            try RustCryptoCore.sealItemRecord(
+                rootKey: rootKey,
+                vaultID: profile.vaultID,
+                generation: profile.keyGeneration,
+                revisionID: item.revisionID,
+                parents: parents,
+                authorDeviceID: profile.localDeviceID,
+                plaintext: payload
+            )
+        }
+        item.objectIDHex = sealed.objectIDHex
+        try storage.saveSealedObject(
+            sealed.sealedBytes,
+            objectIDHex: sealed.objectIDHex,
+            spaceID: profile.spaceIDString
+        )
+        return item
+    }
+
     // MARK: - Platform Grouping & Developer Multi-Kind Support
 
     /// Returns all web login accounts matching exact `domain` inside the active identity
     /// (strictly `.login` only so AK/SK, SSH, DB & Notes never leak into autofill).
-    public func accounts(forDomain domain: String) -> [LoginItem] {
+    public func accounts(forDomain domain: String, vaultID: UUID? = nil) -> [LoginItem] {
         let normalized = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty else { return [] }
-        var matched = items.filter { $0.itemKind == .login && $0.domain == normalized }
+        var matched = items.filter { item in
+            item.itemKind == .login
+                && item.domain == normalized
+                && (vaultID == nil || item.vaultID == vaultID)
+        }
         guard !matched.isEmpty else { return [] }
         if let defaultID = activeProfile?.defaultAccountIDs[normalized],
            let idx = matched.firstIndex(where: { $0.id == defaultID }) {
@@ -270,28 +598,30 @@ public final class VaultController: ObservableObject {
     }
 
     /// Resolves accounts for either an exact login domain OR a developer item groupKey (`item:<uuid>`).
-    public func accounts(forGroupKey key: String) -> [LoginItem] {
+    public func accounts(forGroupKey key: String, vaultID: UUID? = nil) -> [LoginItem] {
         if key.hasPrefix("item:") {
             let rawUUID = String(key.dropFirst(5))
             if let uuid = UUID(uuidString: rawUUID),
-               let found = items.first(where: { $0.id == uuid }) {
+               let found = items.first(where: { $0.id == uuid && (vaultID == nil || $0.vaultID == vaultID) }) {
                 return [found]
             }
             return []
         }
-        return accounts(forDomain: key)
+        return accounts(forDomain: key, vaultID: vaultID)
     }
 
     /// Groups login credentials by exact domain and lists developer items (AK/SSH/DB/Notes) individually.
     public func platformGroups(
         matching query: String = "",
         sortOrder: VaultSortOrder = .recent,
-        kindFilter: VaultItemKind? = nil
+        kindFilter: VaultItemKind? = nil,
+        vaultID: UUID? = nil
     ) -> [PlatformGroup] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var orderedKeys: [String] = []
         var seen: Set<String> = []
         for item in items {
+            if let vaultID, item.vaultID != vaultID { continue }
             if let kindFilter, item.itemKind != kindFilter { continue }
             let key = item.groupKey
             if seen.insert(key).inserted {
@@ -300,7 +630,7 @@ public final class VaultController: ObservableObject {
         }
 
         var groups: [PlatformGroup] = orderedKeys.compactMap { key in
-            let all = accounts(forGroupKey: key)
+            let all = accounts(forGroupKey: key, vaultID: vaultID)
             let filtered = q.isEmpty ? all : all.filter { acc in
                 acc.title.lowercased().contains(q)
                     || acc.domain.lowercased().contains(q)
@@ -328,8 +658,12 @@ public final class VaultController: ObservableObject {
         return groups
     }
 
+    public func favoritePlatforms(inVault vaultID: UUID? = nil) -> [PlatformGroup] {
+        platformGroups(matching: "", sortOrder: .recent, vaultID: vaultID).filter(\.isFavorite)
+    }
+
     public var favoritePlatforms: [PlatformGroup] {
-        platformGroups(matching: "", sortOrder: .recent).filter(\.isFavorite)
+        favoritePlatforms(inVault: nil)
     }
 
     public func setDefaultAccount(_ accountID: UUID, forDomain domain: String) {
@@ -340,9 +674,9 @@ public final class VaultController: ObservableObject {
         updateProfile(profile)
     }
 
-    public func togglePlatformFavorite(domain: String) throws {
+    public func togglePlatformFavorite(domain: String, vaultID: UUID? = nil) throws {
         guard isUnlocked else { throw VaultActionError.locked }
-        let platformAccounts = accounts(forGroupKey: domain)
+        let platformAccounts = accounts(forGroupKey: domain, vaultID: vaultID)
         guard !platformAccounts.isEmpty else { return }
         let newFav = !platformAccounts.contains(where: \.isFavorite)
 
@@ -428,8 +762,20 @@ public final class VaultController: ObservableObject {
 
         selectedProfileID = profile.id
         activeRootKey = MutableSecretBox(cryptoResult.rootKey)
+        vaults = []
+        selectedVaultID = nil
         items = []
+        conflicts = []
         isUnlocked = true
+
+        // Seed the account's default vault ("个人" / "Personal") as an encrypted, synced KFR1 genesis object.
+        _ = try createVault(
+            name: kfTr("vault.defaultName"),
+            icon: .user,
+            color: .indigo,
+            notes: "",
+            markAsDefault: true
+        )
 
         let groups = cryptoResult.formattedSK
             .split(separator: "-")
@@ -525,6 +871,8 @@ public final class VaultController: ObservableObject {
 
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(unlocked.rootKey)
+            vaults = unlocked.state.vaults
+            reconcileSelectedVault()
             items = unlocked.state.items
             conflicts = unlocked.state.conflicts
             updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
@@ -565,6 +913,8 @@ public final class VaultController: ObservableObject {
         cancelReceivingPairing()
         activeRootKey?.wipe()
         activeRootKey = nil
+        vaults.removeAll(keepingCapacity: false)
+        selectedVaultID = nil
         items.removeAll(keepingCapacity: false)
         conflicts.removeAll(keepingCapacity: false)
         isUnlocked = false
@@ -579,6 +929,7 @@ public final class VaultController: ObservableObject {
 
     public func saveLoginItem(
         existingID: UUID? = nil,
+        vaultID: UUID? = nil,
         itemKind: VaultItemKind = .login,
         title: String,
         domain: String,
@@ -592,11 +943,27 @@ public final class VaultController: ObservableObject {
             throw VaultActionError.locked
         }
 
+        let oldItem = existingID.flatMap { id in items.first(where: { $0.id == id }) }
+        let resolvedVaultID: UUID
+        if let explicit = vaultID {
+            guard vaults.contains(where: { $0.id == explicit }) else {
+                throw VaultActionError.invalidTargetVault
+            }
+            resolvedVaultID = explicit
+        } else if let existingVault = oldItem?.vaultID, vaults.contains(where: { $0.id == existingVault }) {
+            resolvedVaultID = existingVault
+        } else if let current = selectedVaultID, vaults.contains(where: { $0.id == current }) {
+            resolvedVaultID = current
+        } else {
+            resolvedVaultID = try ensureDefaultVaultID()
+        }
+
         let cleanDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let existingSite = itemKind == .login ? accounts(forDomain: cleanDomain) : []
-        let cleanTitle = (itemKind == .login ? existingSite.first?.title : nil)
+        let existingSiteInVault = itemKind == .login ? accounts(forDomain: cleanDomain, vaultID: resolvedVaultID) : []
+        let existingSiteAny = itemKind == .login ? accounts(forDomain: cleanDomain) : []
+        let cleanTitle = (itemKind == .login ? (existingSiteInVault.first?.title ?? existingSiteAny.first?.title) : nil)
             ?? title.trimmingCharacters(in: .whitespacesAndNewlines)
 
         switch itemKind {
@@ -607,7 +974,7 @@ public final class VaultController: ObservableObject {
             guard Self.isValidExactDomain(cleanDomain) else {
                 throw VaultActionError.invalidDomain
             }
-            if existingSite.contains(where: { $0.username == cleanUser && $0.id != existingID }) {
+            if existingSiteInVault.contains(where: { $0.username == cleanUser && $0.id != existingID }) {
                 throw VaultActionError.duplicateUsername
             }
         case .apiCredential:
@@ -631,7 +998,6 @@ public final class VaultController: ObservableObject {
             }
         }
 
-        let oldItem = existingID.flatMap { id in items.first(where: { $0.id == id }) }
         let revBytes = try RustCryptoCore.generateRootKey()
         let now = Date()
 
@@ -644,6 +1010,8 @@ public final class VaultController: ObservableObject {
 
         let item = LoginItem(
             id: existingID ?? UUID(),
+            vaultID: resolvedVaultID,
+            isDeleted: false,
             itemKind: itemKind,
             title: cleanTitle,
             domain: cleanDomain,
@@ -651,7 +1019,7 @@ public final class VaultController: ObservableObject {
             password: password,
             notes: cleanNotes,
             devMeta: devMeta,
-            isFavorite: oldItem?.isFavorite ?? existingSite.first?.isFavorite ?? false,
+            isFavorite: oldItem?.isFavorite ?? existingSiteInVault.first?.isFavorite ?? false,
             sections: normalizedSections,
             updatedAt: now,
             lastUsedAt: now,
@@ -736,6 +1104,8 @@ public final class VaultController: ObservableObject {
             updateProfile(updated)
             return
         }
+        vaults = state.vaults
+        reconcileSelectedVault()
         items = state.items
         conflicts = state.conflicts
         updateCachedHeads(state.headRevisionHexes, for: profile.spaceIDString)
@@ -945,6 +1315,8 @@ public final class VaultController: ObservableObject {
                     checkpointVerified: false, logLines: syncActivityLog)
             }
         }
+        vaults = reconstructed.vaults
+        reconcileSelectedVault()
         items = reconstructed.items
         conflicts = reconstructed.conflicts
         updateCachedHeads(reconstructed.headRevisionHexes, for: profile.spaceIDString)
@@ -1226,7 +1598,8 @@ public final class VaultController: ObservableObject {
         notes: String,
         sections: [FieldSection],
         itemKind: VaultItemKind? = nil,
-        devMeta: DevCredentialMeta? = nil
+        devMeta: DevCredentialMeta? = nil,
+        vaultID: UUID? = nil
     ) throws -> LoginItem {
         guard isUnlocked, let profile = activeProfile else { throw VaultActionError.locked }
         guard let conflict = conflicts.first(where: { $0.id == itemID }), conflict.branches.count >= 2 else {
@@ -1237,8 +1610,18 @@ public final class VaultController: ObservableObject {
         let now = Date()
         let resolvedKind = itemKind ?? conflict.branches[0].itemKind
         let resolvedMeta = devMeta ?? conflict.branches[0].devMeta
+        let resolvedVaultID: UUID
+        if let explicit = vaultID, vaults.contains(where: { $0.id == explicit }) {
+            resolvedVaultID = explicit
+        } else if vaults.contains(where: { $0.id == conflict.branches[0].vaultID }) {
+            resolvedVaultID = conflict.branches[0].vaultID
+        } else {
+            resolvedVaultID = try ensureDefaultVaultID()
+        }
         let merged = LoginItem(
             id: itemID,
+            vaultID: resolvedVaultID,
+            isDeleted: false,
             itemKind: resolvedKind,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             domain: domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),

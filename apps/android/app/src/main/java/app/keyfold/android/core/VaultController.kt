@@ -26,6 +26,8 @@ data class VaultUiState(
     val isUnlocked: Boolean = false,
     val isBusy: Boolean = false,
     val isSyncing: Boolean = false,
+    val vaults: List<VaultRecord> = emptyList(),
+    val selectedVaultId: String? = null,
     val items: List<LoginItem> = emptyList(),
     val conflicts: List<ConflictBranch> = emptyList(),
     val lastErrorMessage: String? = null,
@@ -39,6 +41,12 @@ data class VaultUiState(
 ) {
     val activeProfile: IdentityProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
+
+    val defaultVault: VaultRecord?
+        get() = vaults.firstOrNull { it.isDefault } ?: vaults.firstOrNull()
+
+    val activeVault: VaultRecord?
+        get() = selectedVaultId?.let { id -> vaults.firstOrNull { it.id == id } }
 }
 
 /**
@@ -152,17 +160,331 @@ class VaultController(
         transientAutoLockSkipUntilMs = 0L
     }
 
+    // MARK: - Multi-Vault Management
+
+    fun selectVault(vaultId: String?) {
+        _uiState.update { state ->
+            val valid = vaultId?.takeIf { id -> state.vaults.any { it.id == id } }
+            state.copy(selectedVaultId = valid)
+        }
+    }
+
+    fun vaultById(vaultId: String): VaultRecord? =
+        _uiState.value.vaults.firstOrNull { it.id == vaultId }
+
+    fun itemCountInVault(vaultId: String): Int =
+        _uiState.value.items.count { it.vaultId == vaultId }
+
+    private fun ensureDefaultVaultId(): String {
+        _uiState.value.defaultVault?.let { return it.id }
+        val defaultName = KeyfoldI18n.tr(appContext, "vault.defaultName")
+            .takeIf { it.isNotBlank() && it != "vault.defaultName" } ?: "个人"
+        return createVault(name = defaultName, icon = VaultIcon.USER, color = VaultColor.INDIGO, notes = "", markAsDefault = true).id
+    }
+
+    private fun mergeParentsForVault(vault: VaultRecord): List<ByteArray> {
+        val heads = vault.headRevisionIDs
+        return when {
+            heads.size >= 2 -> listOf(heads[0], heads[1])
+            heads.size == 1 -> listOf(heads[0])
+            else -> listOf(vault.revisionID)
+        }
+    }
+
+    @Synchronized
+    private fun sealAndWriteVaultRecord(input: VaultRecord, parents: List<ByteArray>): VaultRecord {
+        val rootBox = activeRootKey
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || rootBox == null || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val payload = gson.toJson(input.normalized()).toByteArray(Charsets.UTF_8)
+        val sealed = rootBox.withBytes { rk ->
+            RustCryptoCore.sealItemRecord(
+                rootKey = rk,
+                vaultId = profile.vaultID,
+                generation = profile.keyGeneration,
+                revisionId = input.revisionID,
+                parents = parents,
+                authorDeviceId = profile.localDeviceID,
+                plaintext = payload
+            )
+        }
+        storage.saveSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString)
+        return input.copy(objectIDHex = sealed.objectIdHex)
+    }
+
+    @Synchronized
+    private fun sealAndWriteItemRecord(input: LoginItem, parents: List<ByteArray>): LoginItem {
+        val rootBox = activeRootKey
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || rootBox == null || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val payload = gson.toJson(input.normalized()).toByteArray(Charsets.UTF_8)
+        val sealed = rootBox.withBytes { rk ->
+            RustCryptoCore.sealItemRecord(
+                rootKey = rk,
+                vaultId = profile.vaultID,
+                generation = profile.keyGeneration,
+                revisionId = input.revisionID,
+                parents = parents,
+                authorDeviceId = profile.localDeviceID,
+                plaintext = payload
+            )
+        }
+        storage.saveSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString)
+        return input.copy(objectIDHex = sealed.objectIdHex)
+    }
+
+    @Synchronized
+    fun createVault(
+        name: String,
+        icon: VaultIcon = VaultIcon.LOCK,
+        color: VaultColor = VaultColor.INDIGO,
+        notes: String = "",
+        markAsDefault: Boolean = false
+    ): VaultRecord {
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            throw VaultActionException(VaultActionException.Kind.EMPTY_VAULT_NAME, KeyfoldI18n.tr(appContext, "vault.errEmptyName"))
+        }
+        val currentVaults = _uiState.value.vaults
+        if (currentVaults.any { it.name.equals(trimmed, ignoreCase = true) }) {
+            throw VaultActionException(VaultActionException.Kind.DUPLICATE_VAULT_NAME, KeyfoldI18n.tr(appContext, "vault.errDuplicateName"))
+        }
+
+        val now = System.currentTimeMillis()
+        val enc = Base64.getEncoder()
+        val shouldBeDefault = markAsDefault || currentVaults.isEmpty()
+        var written = 0
+
+        if (shouldBeDefault) {
+            for (oldDef in currentVaults.filter { it.isDefault }) {
+                val demoted = oldDef.copy(
+                    isDefault = false,
+                    updatedAtMs = now,
+                    revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
+                    authorDeviceName = currentDeviceDisplayName()
+                )
+                sealAndWriteVaultRecord(demoted, mergeParentsForVault(oldDef))
+                written++
+            }
+        }
+
+        val created = VaultRecord(
+            id = UUID.randomUUID().toString().lowercase(),
+            name = trimmed,
+            icon = icon,
+            color = color,
+            notes = notes.trim(),
+            isDefault = shouldBeDefault,
+            isDeleted = false,
+            createdAtMs = now,
+            updatedAtMs = now,
+            revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
+            authorDeviceName = currentDeviceDisplayName(),
+            keyGeneration = profile.keyGeneration
+        )
+        val saved = sealAndWriteVaultRecord(created, emptyList())
+        written++
+        refreshReconstructedStateIfUnlocked(newVersions = written)
+        return _uiState.value.vaults.firstOrNull { it.id == saved.id } ?: saved
+    }
+
+    @Synchronized
+    fun updateVault(
+        vaultId: String,
+        name: String,
+        icon: VaultIcon,
+        color: VaultColor,
+        notes: String,
+        isDefault: Boolean? = null
+    ): VaultRecord {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val currentVaults = _uiState.value.vaults
+        val existing = currentVaults.firstOrNull { it.id == vaultId }
+            ?: throw VaultActionException(VaultActionException.Kind.VAULT_NOT_FOUND, KeyfoldI18n.tr(appContext, "vault.errInvalidTarget"))
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            throw VaultActionException(VaultActionException.Kind.EMPTY_VAULT_NAME, KeyfoldI18n.tr(appContext, "vault.errEmptyName"))
+        }
+        if (currentVaults.any { it.id != vaultId && it.name.equals(trimmed, ignoreCase = true) }) {
+            throw VaultActionException(VaultActionException.Kind.DUPLICATE_VAULT_NAME, KeyfoldI18n.tr(appContext, "vault.errDuplicateName"))
+        }
+
+        val now = System.currentTimeMillis()
+        val enc = Base64.getEncoder()
+        val nextDefault = isDefault ?: existing.isDefault
+        var written = 0
+
+        if (nextDefault && !existing.isDefault) {
+            for (oldDef in currentVaults.filter { it.id != vaultId && it.isDefault }) {
+                val demoted = oldDef.copy(
+                    isDefault = false,
+                    updatedAtMs = now,
+                    revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
+                    authorDeviceName = currentDeviceDisplayName()
+                )
+                sealAndWriteVaultRecord(demoted, mergeParentsForVault(oldDef))
+                written++
+            }
+        }
+
+        val updated = existing.copy(
+            name = trimmed,
+            icon = icon,
+            color = color,
+            notes = notes.trim(),
+            isDefault = nextDefault || (existing.isDefault && currentVaults.size == 1),
+            updatedAtMs = now,
+            revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
+            authorDeviceName = currentDeviceDisplayName()
+        )
+        val saved = sealAndWriteVaultRecord(updated, mergeParentsForVault(existing))
+        written++
+        refreshReconstructedStateIfUnlocked(newVersions = written)
+        return _uiState.value.vaults.firstOrNull { it.id == saved.id } ?: saved
+    }
+
+    @Synchronized
+    fun deleteVault(vaultId: String, strategy: VaultDeleteStrategy) {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val currentVaults = _uiState.value.vaults
+        val target = currentVaults.firstOrNull { it.id == vaultId }
+            ?: throw VaultActionException(VaultActionException.Kind.VAULT_NOT_FOUND, KeyfoldI18n.tr(appContext, "vault.errInvalidTarget"))
+        if (currentVaults.size <= 1) {
+            throw VaultActionException(VaultActionException.Kind.CANNOT_DELETE_LAST_VAULT, KeyfoldI18n.tr(appContext, "vault.errLastVault"))
+        }
+
+        val now = System.currentTimeMillis()
+        val enc = Base64.getEncoder()
+        val vaultItems = _uiState.value.items.filter { it.vaultId == vaultId }
+        var written = 0
+        var promotedId: String? = null
+
+        when (strategy) {
+            is VaultDeleteStrategy.MoveItems -> {
+                val destId = strategy.targetVaultId
+                if (destId == vaultId || currentVaults.none { it.id == destId }) {
+                    throw VaultActionException(VaultActionException.Kind.INVALID_TARGET_VAULT, KeyfoldI18n.tr(appContext, "vault.errInvalidTarget"))
+                }
+                promotedId = destId
+                for (item in vaultItems) {
+                    val moved = item.copy(
+                        vaultId = destId,
+                        updatedAtMs = now,
+                        revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
+                        authorDeviceName = currentDeviceDisplayName()
+                    )
+                    sealAndWriteItemRecord(moved, listOf(item.revisionID))
+                    written++
+                }
+            }
+            VaultDeleteStrategy.DeleteItems -> {
+                for (item in vaultItems) {
+                    val tombstone = item.copy(
+                        isDeleted = true,
+                        updatedAtMs = now,
+                        revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
+                        authorDeviceName = currentDeviceDisplayName()
+                    )
+                    sealAndWriteItemRecord(tombstone, listOf(item.revisionID))
+                    written++
+                }
+            }
+        }
+
+        if (target.isDefault) {
+            val promote = promotedId?.let { pid -> currentVaults.firstOrNull { it.id == pid } }
+                ?: currentVaults.firstOrNull { it.id != vaultId }
+            if (promote != null && !promote.isDefault) {
+                val promoted = promote.copy(
+                    isDefault = true,
+                    updatedAtMs = now,
+                    revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
+                    authorDeviceName = currentDeviceDisplayName()
+                )
+                sealAndWriteVaultRecord(promoted, mergeParentsForVault(promote))
+                written++
+            }
+        }
+
+        val deletedVault = target.copy(
+            isDeleted = true,
+            isDefault = false,
+            updatedAtMs = now,
+            revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
+            authorDeviceName = currentDeviceDisplayName()
+        )
+        sealAndWriteVaultRecord(deletedVault, mergeParentsForVault(target))
+        written++
+
+        if (_uiState.value.selectedVaultId == vaultId) {
+            _uiState.update { it.copy(selectedVaultId = null) }
+        }
+        refreshReconstructedStateIfUnlocked(newVersions = written)
+    }
+
+    @Synchronized
+    fun moveItem(itemId: String, targetVaultId: String): LoginItem {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        if (_uiState.value.vaults.none { it.id == targetVaultId }) {
+            throw VaultActionException(VaultActionException.Kind.INVALID_TARGET_VAULT, KeyfoldI18n.tr(appContext, "vault.errInvalidTarget"))
+        }
+        val oldItem = _uiState.value.items.firstOrNull { it.id == itemId }
+            ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到记录")
+        if (oldItem.vaultId == targetVaultId) return oldItem
+        val moved = oldItem.copy(
+            vaultId = targetVaultId,
+            updatedAtMs = System.currentTimeMillis(),
+            revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
+            authorDeviceName = currentDeviceDisplayName()
+        )
+        return persistSealedUpdate(moved, previousRevision = oldItem.revisionID)
+    }
+
+    @Synchronized
+    fun deleteItem(itemId: String) {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val oldItem = _uiState.value.items.firstOrNull { it.id == itemId } ?: return
+        val tombstone = oldItem.copy(
+            isDeleted = true,
+            updatedAtMs = System.currentTimeMillis(),
+            revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
+            authorDeviceName = currentDeviceDisplayName()
+        )
+        sealAndWriteItemRecord(tombstone, listOf(oldItem.revisionID))
+        refreshReconstructedStateIfUnlocked(newVersions = 1)
+    }
+
     // MARK: - Platform Grouping & Multi-Kind Isolation
 
     /**
      * Exact-domain lookup strictly restricted to `VaultItemKind.LOGIN` so developer credentials
      * (AK/SK, SSH private keys, database passwords, secure notes) NEVER appear in web/OS autofill.
      */
-    fun accounts(forDomain: String): List<LoginItem> {
+    fun accounts(forDomain: String, vaultId: String? = null): List<LoginItem> {
         val state = _uiState.value
         val normalized = forDomain.trim().lowercase()
         val matched = state.items
-            .filter { it.resolvedItemKind == VaultItemKind.LOGIN && it.domain == normalized }
+            .filter {
+                it.resolvedItemKind == VaultItemKind.LOGIN &&
+                    it.domain == normalized &&
+                    (vaultId == null || it.vaultId == vaultId)
+            }
             .toMutableList()
         if (matched.isEmpty()) return emptyList()
         val defaultId = state.activeProfile?.defaultAccountIDs?.get(normalized)
@@ -176,32 +498,32 @@ class VaultController(
         return matched
     }
 
-    fun accountsForGroupKey(groupKey: String): List<LoginItem> {
+    fun accountsForGroupKey(groupKey: String, vaultId: String? = null): List<LoginItem> {
         if (groupKey.startsWith("item:")) {
             val targetId = groupKey.removePrefix("item:")
-            return _uiState.value.items.filter { it.id == targetId }
+            return _uiState.value.items.filter { it.id == targetId && (vaultId == null || it.vaultId == vaultId) }
         }
-        return accounts(groupKey)
+        return accounts(groupKey, vaultId)
     }
 
     fun platformGroups(
         query: String = "",
         sortOrder: VaultSortOrder = VaultSortOrder.RECENT,
-        kindFilter: VaultItemKind? = null
+        kindFilter: VaultItemKind? = null,
+        vaultId: String? = null
     ): List<PlatformGroup> {
         val q = query.trim().lowercase()
         val state = _uiState.value
-        val candidates = if (kindFilter == null) {
-            state.items
-        } else {
-            state.items.filter { it.resolvedItemKind == kindFilter }
+        val candidates = state.items.filter { item ->
+            (vaultId == null || item.vaultId == vaultId) &&
+                (kindFilter == null || item.resolvedItemKind == kindFilter)
         }
 
         val orderedKeys = linkedSetOf<String>()
         for (item in candidates) orderedKeys.add(item.groupKey)
 
         val groups = orderedKeys.mapNotNull { key ->
-            val all = accountsForGroupKey(key).filter { kindFilter == null || it.resolvedItemKind == kindFilter }
+            val all = accountsForGroupKey(key, vaultId).filter { kindFilter == null || it.resolvedItemKind == kindFilter }
             val filtered = if (q.isEmpty()) all else all.filter { acc ->
                 val meta = acc.resolvedDevMeta
                 acc.title.lowercase().contains(q)
@@ -224,8 +546,8 @@ class VaultController(
         }
     }
 
-    fun favoritePlatforms(): List<PlatformGroup> =
-        platformGroups("", VaultSortOrder.RECENT).filter { it.isFavorite }
+    fun favoritePlatforms(vaultId: String? = null): List<PlatformGroup> =
+        platformGroups("", VaultSortOrder.RECENT, null, vaultId).filter { it.isFavorite }
 
     fun setDefaultAccount(accountId: String, domain: String) {
         val profile = activeProfile ?: return
@@ -331,12 +653,17 @@ class VaultController(
                 it.copy(
                     profiles = updatedProfiles,
                     selectedProfileId = profile.id,
+                    vaults = emptyList(),
+                    selectedVaultId = null,
                     items = emptyList(),
                     conflicts = emptyList(),
                     isUnlocked = true,
                     isBusy = false
                 )
             }
+            val defaultName = KeyfoldI18n.tr(appContext, "vault.defaultName")
+                .takeIf { it.isNotBlank() && it != "vault.defaultName" } ?: "个人"
+            createVault(name = defaultName, icon = VaultIcon.USER, color = VaultColor.INDIGO, notes = "", markAsDefault = true)
             lanServer?.advertise(advertisement())
 
             val groups = formattedSk.split("-").drop(1)
@@ -452,7 +779,10 @@ class VaultController(
             )
             updateProfile(updated)
             _uiState.update {
+                val keptSelected = it.selectedVaultId?.takeIf { sel -> state.vaults.any { v -> v.id == sel } }
                 it.copy(
+                    vaults = state.vaults,
+                    selectedVaultId = keptSelected,
                     items = state.items,
                     conflicts = state.conflicts,
                     isUnlocked = true,
@@ -494,6 +824,8 @@ class VaultController(
         cancelReceivingPairing()
         _uiState.update {
             it.copy(
+                vaults = emptyList(),
+                selectedVaultId = null,
                 items = emptyList(),
                 conflicts = emptyList(),
                 isUnlocked = false
@@ -535,6 +867,7 @@ class VaultController(
 
     fun saveLoginItem(
         existingId: String? = null,
+        vaultId: String? = null,
         itemKind: VaultItemKind = VaultItemKind.LOGIN,
         title: String,
         domain: String,
@@ -549,12 +882,27 @@ class VaultController(
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
 
+        val oldItem = existingId?.let { id -> _uiState.value.items.firstOrNull { it.id == id } }
+        val activeVaults = _uiState.value.vaults
+        val resolvedVaultId: String = when {
+            vaultId != null -> {
+                if (activeVaults.none { it.id == vaultId }) {
+                    throw VaultActionException(VaultActionException.Kind.INVALID_TARGET_VAULT, KeyfoldI18n.tr(appContext, "vault.errInvalidTarget"))
+                }
+                vaultId
+            }
+            oldItem != null && activeVaults.any { it.id == oldItem.vaultId } -> oldItem.vaultId
+            _uiState.value.selectedVaultId != null && activeVaults.any { it.id == _uiState.value.selectedVaultId } -> _uiState.value.selectedVaultId!!
+            else -> ensureDefaultVaultId()
+        }
+
         val cleanDomain = domain.trim().lowercase()
         val cleanUser = username.trim()
         val cleanMeta = devMeta.safe()
-        val existingSite = if (itemKind == VaultItemKind.LOGIN) accounts(cleanDomain) else emptyList()
+        val existingSiteInVault = if (itemKind == VaultItemKind.LOGIN) accounts(cleanDomain, resolvedVaultId) else emptyList()
+        val existingSiteAny = if (itemKind == VaultItemKind.LOGIN) accounts(cleanDomain) else emptyList()
         val cleanTitle = if (itemKind == VaultItemKind.LOGIN) {
-            existingSite.firstOrNull()?.title ?: title.trim()
+            existingSiteInVault.firstOrNull()?.title ?: existingSiteAny.firstOrNull()?.title ?: title.trim()
         } else {
             title.trim()
         }
@@ -571,7 +919,7 @@ class VaultController(
                 if (!isValidExactDomain(cleanDomain)) {
                     throw VaultActionException(VaultActionException.Kind.INVALID_DOMAIN, "仅填写完整域名，例如 example.com")
                 }
-                if (existingSite.any { it.username == cleanUser && it.id != existingId }) {
+                if (existingSiteInVault.any { it.username == cleanUser && it.id != existingId }) {
                     throw VaultActionException(VaultActionException.Kind.DUPLICATE_USERNAME, "这个用户名已存在，请打开原账号编辑")
                 }
             }
@@ -607,7 +955,6 @@ class VaultController(
             }
         }
 
-        val oldItem = existingId?.let { id -> _uiState.value.items.firstOrNull { it.id == id } }
         val revBytes = RustCryptoCore.generateRootKey()
         val now = System.currentTimeMillis()
         val normalizedSections = if (!sections.isNullOrEmpty()) {
@@ -617,7 +964,9 @@ class VaultController(
         }
 
         val item = LoginItem(
-            id = existingId ?: UUID.randomUUID().toString(),
+            id = existingId ?: UUID.randomUUID().toString().lowercase(),
+            vaultId = resolvedVaultId,
+            isDeleted = false,
             itemKind = itemKind,
             title = cleanTitle,
             domain = cleanDomain,
@@ -625,7 +974,7 @@ class VaultController(
             password = password,
             notes = notes.trim(),
             devMeta = cleanMeta,
-            isFavorite = oldItem?.isFavorite ?: existingSite.firstOrNull()?.isFavorite ?: false,
+            isFavorite = oldItem?.isFavorite ?: existingSiteInVault.firstOrNull()?.isFavorite ?: false,
             sections = normalizedSections,
             updatedAtMs = now,
             lastUsedAtMs = now,
@@ -708,7 +1057,10 @@ class VaultController(
         if (newVersions > 0 && updated.missingParentHex == null) automaticLan?.changed(except = from)
         updateProfile(updated.copy(hasConflict = state.conflicts.isNotEmpty(),
             conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle))
-        _uiState.update { it.copy(items = state.items, conflicts = state.conflicts) }
+        _uiState.update {
+            val keptSelected = it.selectedVaultId?.takeIf { sel -> state.vaults.any { v -> v.id == sel } }
+            it.copy(vaults = state.vaults, selectedVaultId = keptSelected, items = state.items, conflicts = state.conflicts)
+        }
     }
 
     private fun updateCachedHeads(heads: List<String>, spaceId: String) {
@@ -931,7 +1283,14 @@ class VaultController(
                 }
                 updateProfile(updated)
                 _uiState.update {
-                    it.copy(items = reconstructed.items, conflicts = reconstructed.conflicts, syncActivityLog = summary.logLines)
+                    val keptSelected = it.selectedVaultId?.takeIf { sel -> reconstructed.vaults.any { v -> v.id == sel } }
+                    it.copy(
+                        vaults = reconstructed.vaults,
+                        selectedVaultId = keptSelected,
+                        items = reconstructed.items,
+                        conflicts = reconstructed.conflicts,
+                        syncActivityLog = summary.logLines
+                    )
                 }
             }
             summary
@@ -1147,8 +1506,13 @@ class VaultController(
         val now = System.currentTimeMillis()
         val resolvedKind = itemKind ?: conflict.branches[0].resolvedItemKind
         val resolvedMeta = (devMeta ?: conflict.branches[0].resolvedDevMeta).safe()
+        val resolvedVaultId = conflict.branches.firstOrNull { b ->
+            _uiState.value.vaults.any { it.id == b.vaultId }
+        }?.vaultId ?: ensureDefaultVaultId()
         val merged = LoginItem(
             id = itemId,
+            vaultId = resolvedVaultId,
+            isDeleted = false,
             itemKind = resolvedKind,
             title = title.trim(),
             domain = domain.trim().lowercase(),

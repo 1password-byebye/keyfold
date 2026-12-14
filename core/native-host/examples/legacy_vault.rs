@@ -141,10 +141,19 @@ impl NativeHostServer {
                 req.get_str("identityId"),
                 req.get_str("masterPassword").unwrap_or(""),
             ),
+            "create_vault" => self.vault.create_vault(
+                req.get_str("name").unwrap_or(""),
+                req.get_str("icon").unwrap_or("lock"),
+                req.get_str("color").unwrap_or("indigo"),
+                req.get_str("notes").unwrap_or(""),
+                req.get_bool("isDefault").unwrap_or(false),
+            ),
             "query_domain" => self.vault.query_domain(req.get_str("domain").unwrap_or("")),
-            "list_items" => self
-                .vault
-                .list_items(req.get_str("query").unwrap_or(""), req.get_str("itemKind")),
+            "list_items" => self.vault.list_items(
+                req.get_str("query").unwrap_or(""),
+                req.get_str("itemKind"),
+                req.get_str("vaultId"),
+            ),
             "get_credentials" => self.vault.get_credentials(
                 req.get_str("itemId").unwrap_or(""),
                 req.get_str("expectedDomain"),
@@ -165,6 +174,7 @@ impl NativeHostServer {
                 }
                 self.vault.save_item(
                     req.get_str("existingId"),
+                    req.get_str("vaultId"),
                     req.get_str("itemKind"),
                     req.get_str("title").unwrap_or(""),
                     req.get_str("domain").unwrap_or(""),

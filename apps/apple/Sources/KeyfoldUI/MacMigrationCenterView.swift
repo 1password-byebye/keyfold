@@ -19,6 +19,8 @@ struct MacMigrationCenterDetailView: View {
     @State private var pickedFileURL: URL?
     @State private var preview: MigrationPreviewDTO?
     @State private var dedupPolicy: MigrationDedupPolicy = .skip
+    @State private var preserveSourceVaults: Bool = true
+    @State private var targetVaultID: UUID?
     @State private var shredSourceAfterImport: Bool = false
     @State private var isBusy: Bool = false
     @State private var errorMessage: String?
@@ -247,8 +249,16 @@ struct MacMigrationCenterDetailView: View {
         }
     }
 
+    private var effectiveVaultMode: MigrationVaultMode {
+        if preserveSourceVaults {
+            return .preserveSourceVaults
+        }
+        let target = targetVaultID ?? vault.defaultVault?.id ?? UUID()
+        return .singleVault(target)
+    }
+
     private func previewCommitCard(_ prev: MigrationPreviewDTO) -> some View {
-        let dupCount = vault.migrationDuplicateCount(for: prev)
+        let dupCount = vault.migrationDuplicateCount(for: prev, vaultMode: effectiveVaultMode)
         return GroupedCard {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -336,6 +346,43 @@ struct MacMigrationCenterDetailView: View {
                     }
                     .labelsHidden()
                     .frame(maxWidth: 280)
+                }
+
+                // Target Vault Allocation Picker
+                VStack(alignment: .leading, spacing: 8) {
+                    if !prev.summary.vaultNames.isEmpty {
+                        Text(kfTr("migrate.sourceVaultsDetected", ["vaults": prev.summary.vaultNames.joined(separator: " · ")]))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Indigo21.brand)
+                    }
+                    HStack(spacing: 12) {
+                        Text(kfTr("migrate.vaultModeLabel"))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Indigo21.ink)
+                        Picker("", selection: $preserveSourceVaults) {
+                            Text(kfTr("migrate.vaultModePreserve")).tag(true)
+                            Text(kfTr("migrate.vaultModeSingle")).tag(false)
+                        }
+                        .labelsHidden()
+                        .frame(maxWidth: 320)
+                    }
+                    if !preserveSourceVaults && !vault.vaults.isEmpty {
+                        HStack(spacing: 12) {
+                            Text(kfTr("vault.belongsTo"))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Indigo21.sub)
+                            Picker("", selection: Binding(
+                                get: { targetVaultID ?? vault.defaultVault?.id ?? vault.vaults[0].id },
+                                set: { targetVaultID = $0 }
+                            )) {
+                                ForEach(vault.vaults) { v in
+                                    Text(v.name).tag(v.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 240)
+                        }
+                    }
                 }
 
                 if pickedFileURL != nil {
@@ -454,6 +501,7 @@ struct MacMigrationCenterDetailView: View {
         let report = vault.commitMigration(
             preview: prev,
             dedupPolicy: dedupPolicy,
+            vaultMode: effectiveVaultMode,
             shredSourceURL: shredSourceAfterImport ? pickedFileURL : nil
         )
         lastReport = report

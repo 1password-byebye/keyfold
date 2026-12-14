@@ -123,6 +123,156 @@ impl IdentityGlyph {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VaultIcon {
+    #[default]
+    Lock,
+    User,
+    Work,
+    House,
+    Server,
+    CreditCard,
+    Shield,
+    Star,
+    Folder,
+}
+
+impl VaultIcon {
+    pub fn from_raw(raw: &str) -> Self {
+        match raw.trim() {
+            "user" => Self::User,
+            "work" => Self::Work,
+            "house" => Self::House,
+            "server" => Self::Server,
+            "creditCard" => Self::CreditCard,
+            "shield" => Self::Shield,
+            "star" => Self::Star,
+            "folder" => Self::Folder,
+            _ => Self::Lock,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Lock => "lock",
+            Self::User => "user",
+            Self::Work => "work",
+            Self::House => "house",
+            Self::Server => "server",
+            Self::CreditCard => "creditCard",
+            Self::Shield => "shield",
+            Self::Star => "star",
+            Self::Folder => "folder",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VaultColor {
+    #[default]
+    Indigo,
+    Emerald,
+    Amber,
+    Rose,
+    Violet,
+    Teal,
+    Slate,
+}
+
+impl VaultColor {
+    pub const ALL: [Self; 7] = [
+        Self::Indigo,
+        Self::Emerald,
+        Self::Amber,
+        Self::Rose,
+        Self::Violet,
+        Self::Teal,
+        Self::Slate,
+    ];
+
+    pub fn from_raw(raw: &str) -> Self {
+        match raw.trim() {
+            "emerald" => Self::Emerald,
+            "amber" => Self::Amber,
+            "rose" => Self::Rose,
+            "violet" => Self::Violet,
+            "teal" => Self::Teal,
+            "slate" => Self::Slate,
+            _ => Self::Indigo,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Indigo => "indigo",
+            Self::Emerald => "emerald",
+            Self::Amber => "amber",
+            Self::Rose => "rose",
+            Self::Violet => "violet",
+            Self::Teal => "teal",
+            Self::Slate => "slate",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VaultDeleteStrategy {
+    MoveItems(String),
+    DeleteItems,
+}
+
+fn default_vault_record_type() -> String {
+    "vault".to_string()
+}
+
+fn default_item_record_type() -> String {
+    "item".to_string()
+}
+
+/// Encrypted, DAG-synced vault container belonging to an account (`IdentityProfile`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultRecord {
+    #[serde(default = "default_vault_record_type")]
+    pub record_type: String,
+    #[serde(default = "new_uuid")]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub icon: VaultIcon,
+    #[serde(default)]
+    pub color: VaultColor,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default)]
+    pub is_deleted: bool,
+    #[serde(default = "now_unix_ms")]
+    pub created_at_ms: u64,
+    #[serde(default = "now_unix_ms")]
+    pub updated_at_ms: u64,
+    #[serde(rename = "revisionIDBase64", default)]
+    pub revision_id_base64: String,
+    #[serde(rename = "objectIDHex", default)]
+    pub object_id_hex: String,
+    #[serde(default = "default_author")]
+    pub author_device_name: String,
+    #[serde(default = "default_key_gen")]
+    pub key_generation: u32,
+    #[serde(skip)]
+    pub head_revision_ids: Vec<[u8; 32]>,
+}
+
+impl VaultRecord {
+    pub fn revision_id_bytes(&self) -> Option<[u8; 32]> {
+        let raw = Base64::decode_vec(&self.revision_id_base64).ok()?;
+        raw.try_into().ok()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustedPeer {
@@ -486,8 +636,14 @@ pub struct QuickCopySnippet {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginItem {
+    #[serde(default = "default_item_record_type")]
+    pub record_type: String,
     #[serde(default = "new_uuid")]
     pub id: String,
+    #[serde(default)]
+    pub vault_id: String,
+    #[serde(default)]
+    pub is_deleted: bool,
     #[serde(default)]
     pub item_kind: VaultItemKind,
     #[serde(default)]

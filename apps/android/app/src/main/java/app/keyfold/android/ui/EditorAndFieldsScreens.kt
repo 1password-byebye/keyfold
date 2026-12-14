@@ -78,6 +78,14 @@ fun AddOrEditAccountScreen(
     val palette = LocalIndigo.current
     val initialItem = (mode as? AccountEditorMode.EditAccount)?.item
     val initialMeta = initialItem?.resolvedDevMeta ?: DevCredentialMeta()
+    val availableVaults = controller.uiState.value.vaults
+    var selectedVaultId by remember {
+        mutableStateOf(
+            initialItem?.vaultId
+                ?: controller.uiState.value.selectedVaultId
+                ?: controller.uiState.value.defaultVault?.id
+        )
+    }
 
     var itemKind by remember { mutableStateOf(initialItem?.resolvedItemKind ?: VaultItemKind.LOGIN) }
     var title by remember {
@@ -204,6 +212,44 @@ fun AddOrEditAccountScreen(
                     fontSize = 21.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+
+        // Target Vault Picker (1..N Vaults under active account)
+        if (availableVaults.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(kfTr("vault.belongsTo"), color = palette.muted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableVaults.forEach { v ->
+                        val active = selectedVaultId == v.id
+                        val accent = v.color.composeColor()
+                        Surface(
+                            onClick = { selectedVaultId = v.id; errorMsg = null },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) accent else palette.card,
+                            border = BorderStroke(0.75.dp, if (active) accent else palette.line)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(v.icon.badgeGlyph(), fontSize = 12.sp)
+                                Text(
+                                    v.name,
+                                    color = if (active) Color.White else palette.ink,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -590,6 +636,7 @@ fun AddOrEditAccountScreen(
                 }
                 val saved = controller.saveLoginItem(
                     existingId = initialItem?.id,
+                    vaultId = selectedVaultId,
                     itemKind = itemKind,
                     title = title,
                     domain = domain,

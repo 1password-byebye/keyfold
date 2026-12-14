@@ -1061,6 +1061,9 @@
   "migrate_shredToggle": {
     "message": "После успешного импорта перезаписать и удалить исходный файл экспорта"
   },
+  "migrate_sourceVaultsDetected": {
+    "message": "Обнаружены исходные хранилища: {vaults}"
+  },
   "migrate_sourcesTitle": {
     "message": "Источник импорта"
   },
@@ -1081,6 +1084,15 @@
   },
   "migrate_title": {
     "message": "Центр миграции в один клик"
+  },
+  "migrate_vaultModeLabel": {
+    "message": "Целевые хранилища"
+  },
+  "migrate_vaultModePreserve": {
+    "message": "Автоматически воссоздать исходные хранилища (Рекомендуется)"
+  },
+  "migrate_vaultModeSingle": {
+    "message": "Импортировать всё в одно хранилище"
   },
   "otp_androidCapturing": {
     "message": "Распознавание QR-кода с экрана…"
@@ -1411,6 +1423,108 @@
   },
   "sync_xwingPair": {
     "message": "Сопряжение устройств"
+  },
+  "vault_allVaults": {
+    "message": "Все хранилища"
+  },
+  "vault_belongsTo": {
+    "message": "Хранилище"
+  },
+  "vault_colorLabel": {
+    "message": "Цвет"
+  },
+  "vault_countSub": {
+    "message": "Хранилищ: {count}"
+  },
+  "vault_create": {
+    "message": "Новое хранилище"
+  },
+  "vault_createdToast": {
+    "message": "Хранилище «{name}» создано"
+  },
+  "vault_defaultBadge": {
+    "message": "По умолчанию"
+  },
+  "vault_defaultName": {
+    "message": "Личное"
+  },
+  "vault_deleteBtn": {
+    "message": "Удалить"
+  },
+  "vault_deleteEmptyConfirm": {
+    "message": "Хранилище «{name}» пусто. Удалить его? Изменение синхронизируется со всеми устройствами."
+  },
+  "vault_deleteMoveOption": {
+    "message": "Перенести записи в другое хранилище и удалить"
+  },
+  "vault_deleteNonEmptyDesc": {
+    "message": "В хранилище «{name}» записей: {count}. Выберите действие:"
+  },
+  "vault_deleteTargetLabel": {
+    "message": "Перенести в хранилище"
+  },
+  "vault_deleteTitle": {
+    "message": "Удалить хранилище"
+  },
+  "vault_deleteWithItemsConfirm": {
+    "message": "Я подтверждаю удаление «{name}» и всех записей ({count}) на синхронизированных устройствах"
+  },
+  "vault_deleteWithItemsOption": {
+    "message": "Удалить хранилище вместе со всеми записями ({count})"
+  },
+  "vault_deletedToast": {
+    "message": "Хранилище «{name}» удалено"
+  },
+  "vault_edit": {
+    "message": "Изменить хранилище"
+  },
+  "vault_errDuplicateName": {
+    "message": "Хранилище с таким названием уже существует"
+  },
+  "vault_errEmptyName": {
+    "message": "Введите название хранилища"
+  },
+  "vault_errInvalidTarget": {
+    "message": "Выберите корректное целевое хранилище"
+  },
+  "vault_errLastVault": {
+    "message": "Нельзя удалить последнее хранилище"
+  },
+  "vault_iconLabel": {
+    "message": "Значок"
+  },
+  "vault_itemCount": {
+    "message": "Записей: {count}"
+  },
+  "vault_manage": {
+    "message": "Управление хранилищами"
+  },
+  "vault_moveTo": {
+    "message": "Переместить в хранилище"
+  },
+  "vault_movedToast": {
+    "message": "Перемещено в «{name}»"
+  },
+  "vault_nameLabel": {
+    "message": "Название хранилища"
+  },
+  "vault_namePlaceholder": {
+    "message": "Напр.: Работа, DevOps, Семья"
+  },
+  "vault_notesLabel": {
+    "message": "Описание (необязательно)"
+  },
+  "vault_notesPlaceholder": {
+    "message": "Для чего это хранилище"
+  },
+  "vault_sectionTitle": {
+    "message": "Хранилища"
+  },
+  "vault_setAsDefault": {
+    "message": "Сделать основным"
+  },
+  "vault_updatedToast": {
+    "message": "Хранилище «{name}» обновлено"
   },
   "win_chromeInstalled": {
     "message": "✓ Зарегистрировано"

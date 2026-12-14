@@ -8,6 +8,7 @@ public enum MacSidebarItem: Hashable, Sendable {
     case allPlatforms
     case favorites
     case multiAccount
+    case vault(UUID)
     case logins
     case apiCredentials
     case servers
@@ -41,6 +42,9 @@ public struct KeyfoldMacRootView: View {
     @State private var showAddLoginSheet: Bool = false
     @State private var addToPlatformTarget: (title: String, domain: String)?
     @State private var editingAccount: LoginItem?
+    @State private var showCreateVaultSheet: Bool = false
+    @State private var editingVault: VaultRecord?
+    @State private var deletingVault: VaultRecord?
     @State private var showChangePasswordSheet: Bool = false
     @State private var showEmergencyKitSheet: Bool = false
     @State private var showSynologyBindSheet: Bool = false
@@ -106,8 +110,30 @@ public struct KeyfoldMacRootView: View {
                 .frame(minWidth: 520, minHeight: 600)
         }
         .sheet(isPresented: $showAddLoginSheet) {
-            AddLoginItemView(vault: vault, mode: .newLogin)
+            AddLoginItemView(vault: vault, mode: .newLogin, initialVaultID: selectedVaultFilterID)
                 .frame(minWidth: 540, minHeight: 640)
+        }
+        .sheet(isPresented: $showCreateVaultSheet) {
+            VaultEditorSheet(vault: vault) { created in
+                sidebarSelection = .vault(created.id)
+                showToast(kfTr("vault.createdToast", ["name": created.name]))
+            }
+            .frame(minWidth: 480, minHeight: 560)
+        }
+        .sheet(item: $editingVault) { target in
+            VaultEditorSheet(vault: vault, editingVault: target) { updated in
+                showToast(kfTr("vault.updatedToast", ["name": updated.name]))
+            }
+            .frame(minWidth: 480, minHeight: 560)
+        }
+        .sheet(item: $deletingVault) { target in
+            DeleteVaultSheet(vault: vault, targetVault: target) { deletedName in
+                if case .vault(target.id) = sidebarSelection {
+                    sidebarSelection = .allPlatforms
+                }
+                showToast(kfTr("vault.deletedToast", ["name": deletedName]))
+            }
+            .frame(minWidth: 480, minHeight: 420)
         }
         .sheet(isPresented: Binding(
             get: { addToPlatformTarget != nil },
@@ -157,6 +183,13 @@ public struct KeyfoldMacRootView: View {
             if notice != nil {
                 unlockPassword = ""
                 sidebarSelection = .syncCenter
+            }
+        }
+        .onChange(of: sidebarSelection) { _, next in
+            if case let .vault(vid) = next {
+                vault.selectedVaultID = vid
+            } else {
+                vault.selectedVaultID = nil
             }
         }
     }
@@ -380,12 +413,21 @@ public struct KeyfoldMacRootView: View {
 
     // MARK: - 2. Main 3-Column macOS Workspace (`NavigationSplitView`)
 
+    private var selectedVaultFilterID: UUID? {
+        if case let .vault(vid) = sidebarSelection {
+            return vid
+        }
+        return nil
+    }
+
     private var filteredPlatforms: [PlatformGroup] {
         switch sidebarSelection {
         case .favorites:
             return vault.platformGroups(matching: searchText, sortOrder: sortOrder).filter(\.isFavorite)
         case .multiAccount:
             return vault.platformGroups(matching: searchText, sortOrder: sortOrder).filter(\.isMultiAccount)
+        case let .vault(vid):
+            return vault.platformGroups(matching: searchText, sortOrder: sortOrder, vaultID: vid)
         case .logins:
             return vault.platformGroups(matching: searchText, sortOrder: sortOrder, kindFilter: .login)
         case .apiCredentials:
@@ -490,7 +532,7 @@ public struct KeyfoldMacRootView: View {
             }
 
             List(selection: $sidebarSelection) {
-                Section("保险库") {
+                Section(kfTr("vault.allVaults")) {
                     sidebarRow(.allPlatforms, title: kfTr("app.allItems"), icon: "lock.rectangle.stack", count: vault.platformGroups().count)
                     sidebarRow(.favorites, title: "个人收藏", icon: "star.fill", count: vault.favoritePlatforms.count)
                     sidebarRow(.multiAccount, title: "多账号平台", icon: "person.2.fill", count: vault.platformGroups().filter(\.isMultiAccount).count)
@@ -509,6 +551,72 @@ public struct KeyfoldMacRootView: View {
                         }
                     }
                     .tag(MacSidebarItem.conflicts)
+                }
+
+                Section {
+                    ForEach(vault.vaults) { v in
+                        HStack(spacing: 8) {
+                            VaultIconBadge(icon: v.icon, color: v.color, size: 22)
+                            Text(v.name)
+                                .lineLimit(1)
+                            if v.isDefault && vault.vaults.count > 1 {
+                                Text(kfTr("vault.defaultBadge"))
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Indigo21.brand)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Indigo21.tint, in: Capsule())
+                            }
+                            Spacer()
+                            let cnt = vault.itemCount(inVault: v.id)
+                            if cnt > 0 {
+                                Text("\(cnt)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Indigo21.sub)
+                            }
+                        }
+                        .tag(MacSidebarItem.vault(v.id))
+                        .contextMenu {
+                            Button(kfTr("vault.edit")) {
+                                editingVault = v
+                            }
+                            if !v.isDefault {
+                                Button(kfTr("vault.setAsDefault")) {
+                                    if (try? vault.updateVault(id: v.id, name: v.name, icon: v.icon, color: v.color, notes: v.notes, isDefault: true)) != nil {
+                                        showToast(kfTr("vault.updatedToast", ["name": v.name]))
+                                    }
+                                }
+                            }
+                            if vault.vaults.count > 1 {
+                                Divider()
+                                Button(kfTr("vault.deleteTitle"), role: .destructive) {
+                                    deletingVault = v
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        showCreateVaultSheet = true
+                    } label: {
+                        Label(kfTr("vault.create"), systemImage: "plus.circle")
+                            .foregroundStyle(Indigo21.brand)
+                    }
+                    .buttonStyle(.plain)
+                } header: {
+                    HStack {
+                        Text(kfTr("vault.sectionTitle"))
+                        Spacer()
+                        Button {
+                            showCreateVaultSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Indigo21.brand)
+                        }
+                        .buttonStyle(.plain)
+                        .help(kfTr("vault.create"))
+                    }
                 }
 
                 Section("按类型") {
@@ -584,6 +692,63 @@ public struct KeyfoldMacRootView: View {
 
     private var macPlatformListColumn: some View {
         VStack(spacing: 0) {
+            if let vid = selectedVaultFilterID, let currentVault = vault.vault(for: vid) {
+                HStack(spacing: 10) {
+                    VaultIconBadge(icon: currentVault.icon, color: currentVault.color, size: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(currentVault.name)
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundStyle(Indigo21.ink)
+                                .lineLimit(1)
+                            if currentVault.isDefault {
+                                Text(kfTr("vault.defaultBadge"))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(Indigo21.brand)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Indigo21.tint, in: Capsule())
+                            }
+                        }
+                        Text(currentVault.notes.isEmpty
+                             ? kfTr("vault.itemCount", ["count": "\(vault.itemCount(inVault: currentVault.id))"])
+                             : currentVault.notes)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Indigo21.sub)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        editingVault = currentVault
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Indigo21.brand)
+                            .frame(width: 26, height: 26)
+                            .background(Indigo21.tint, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(kfTr("vault.edit"))
+
+                    if vault.vaults.count > 1 {
+                        Button {
+                            deletingVault = currentVault
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Indigo21.danger)
+                                .frame(width: 26, height: 26)
+                                .background(Indigo21.dangerBg, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(kfTr("vault.deleteTitle"))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+            }
+
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -870,6 +1035,7 @@ public struct KeyfoldMacRootView: View {
                 MacPlatformInspectorView(
                     vault: vault,
                     domain: domain,
+                    vaultFilterID: selectedVaultFilterID,
                     selectedAccountID: $selectedAccountID,
                     onAddAccountToPlatform: { title, dom in
                         addToPlatformTarget = (title, dom)
@@ -906,6 +1072,7 @@ public struct KeyfoldMacRootView: View {
 private struct MacPlatformInspectorView: View {
     @ObservedObject var vault: VaultController
     let domain: String
+    var vaultFilterID: UUID? = nil
     @Binding var selectedAccountID: UUID?
     let onAddAccountToPlatform: (String, String) -> Void
     let onEditAccount: (LoginItem) -> Void
@@ -919,7 +1086,7 @@ private struct MacPlatformInspectorView: View {
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var accounts: [LoginItem] {
-        vault.accounts(forGroupKey: domain)
+        vault.accounts(forGroupKey: domain, vaultID: vaultFilterID)
     }
 
     private var activeAccount: LoginItem? {
@@ -927,6 +1094,37 @@ private struct MacPlatformInspectorView: View {
             return match
         }
         return accounts.first
+    }
+
+    @ViewBuilder
+    private func inspectorVaultControl(for account: LoginItem) -> some View {
+        if let owning = vault.vault(for: account.vaultID) {
+            if vault.vaults.count > 1 {
+                Menu {
+                    Section(kfTr("vault.moveTo")) {
+                        ForEach(vault.vaults) { target in
+                            Button {
+                                guard target.id != account.vaultID else { return }
+                                if (try? vault.moveItem(account.id, toVault: target.id)) != nil {
+                                    onToast(kfTr("vault.movedToast", ["name": target.name]))
+                                }
+                            } label: {
+                                Label(
+                                    target.id == account.vaultID ? "✓ \(target.name)" : target.name,
+                                    systemImage: target.icon.sfSymbol
+                                )
+                            }
+                        }
+                    }
+                } label: {
+                    VaultPillBadge(vault: owning)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            } else {
+                VaultPillBadge(vault: owning)
+            }
+        }
     }
 
     var body: some View {
@@ -951,19 +1149,25 @@ private struct MacPlatformInspectorView: View {
                                 .buttonStyle(.plain)
                             }
                             if account.itemKind == .login {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "globe")
-                                    Text(account.domain)
+                                HStack(spacing: 8) {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "globe")
+                                        Text(account.domain)
+                                    }
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Indigo21.sub)
+                                    inspectorVaultControl(for: account)
                                 }
-                                .font(.system(size: 14))
-                                .foregroundStyle(Indigo21.sub)
                             } else {
-                                HStack(spacing: 6) {
-                                    Image(systemName: account.itemKind.sfSymbol)
-                                    Text(account.itemKind.title)
+                                HStack(spacing: 8) {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: account.itemKind.sfSymbol)
+                                        Text(account.itemKind.title)
+                                    }
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(Indigo21.brand)
+                                    inspectorVaultControl(for: account)
                                 }
-                                .font(.system(size: 13.5, weight: .medium))
-                                .foregroundStyle(Indigo21.brand)
                             }
                         }
                         Spacer()
