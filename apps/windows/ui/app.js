@@ -1,0 +1,1452 @@
+/* Keyfold for Windows — Indigo 21 Desktop App Controller (macOS 3-Column Parity + Windows Chrome Bridge) */
+'use strict';
+
+const CSRF = document.querySelector('meta[name="kf-csrf"]')?.getAttribute('content') || '';
+const $ = (id) => document.getElementById(id);
+
+const FOLD_SVG = `<svg width="118" height="112" viewBox="0 0 300 286" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <ellipse cx="150" cy="243" rx="81" ry="13" fill="#2F425F" fill-opacity="0.18"/>
+  <path d="M133 123Q150 113 167 123L257 175Q278 187 257 200L167 252Q150 262 133 252L43 200Q22 187 43 175Z" fill="#DCE2ED" stroke="#FFFFFF" stroke-width="2"/>
+  <path d="M133 76Q150 66 167 76L257 128Q278 140 257 153L167 205Q150 215 133 205L43 153Q22 140 43 128Z" fill="#9FB1D1" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
+  <path d="M133 29Q150 19 167 29L257 81Q278 93 257 106L167 158Q150 168 133 158L43 106Q22 93 43 81Z" fill="url(#kfTop)" stroke="rgba(255,255,255,0.45)" stroke-width="1.6"/>
+  <path d="M134 96C112 88 114 72 131 65C146 58 168 61 178 71C186 79 182 90 166 96L178 117Q180 122 173 122L127 122Q120 122 122 117Z" fill="#FFFFFD"/>
+  <defs><linearGradient id="kfTop" x1="80" y1="20" x2="220" y2="165" gradientUnits="userSpaceOnUse"><stop stop-color="#637598"/><stop offset="0.55" stop-color="#3E5176"/><stop offset="1" stop-color="#2F3F5E"/></linearGradient></defs>
+</svg>`;
+
+const COMPACT_MARK = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <polygon points="12,11 21,16 12,21 3,16" fill="#DBE1EC"/>
+  <polygon points="12,7 21,12 12,17 3,12" fill="#B2C2DF"/>
+  <polygon points="12,3 21,8 12,13 3,8" fill="#3E5176"/>
+</svg>`;
+
+const GLYPH_EMOJI = { user: '👤', work: '💼', house: '🏠', shield: '🛡️', star: '⭐' };
+const KIND_INFO = {
+  login: { title: '网站登录', short: '登录', userLabel: '用户名', pwLabel: '密码', titleHint: '如 GitHub、Google' },
+  apiCredential: { title: 'API 密钥 / AK-SK', short: 'API·AK', userLabel: 'Access Key ID (AK)', pwLabel: 'Secret Key (SK) / Token', titleHint: '如 阿里云生产 OSS' },
+  server: { title: '服务器 / SSH', short: '服务器', userLabel: 'SSH 用户名', pwLabel: '登录密码 / 私钥口令', titleHint: '如 生产核心节点-01' },
+  database: { title: '数据库', short: '数据库', userLabel: '数据库用户名', pwLabel: '数据库密码', titleHint: '如 订单主库 PG' },
+  secureNote: { title: '安全笔记 / 密钥', short: '笔记', userLabel: '标识 / 标签', pwLabel: '关联口令（可选）', titleHint: '如 支付网关 .env' }
+};
+const FIELD_TYPES = [
+  { id: 'question', title: '安全问题', secret: true },
+  { id: 'password', title: '密码', secret: true },
+  { id: 'otp', title: '一次性密码 (TOTP)', secret: false },
+  { id: 'text', title: '文本', secret: false },
+  { id: 'url', title: '网址 (URL)', secret: false },
+  { id: 'email', title: '电子邮件', secret: false },
+  { id: 'tel', title: '电话', secret: false },
+  { id: 'address', title: '地址', secret: false }
+];
+
+let state = null;
+let groupsCache = [];
+let nav = 'all';
+let searchText = '';
+let sortAlpha = false;
+let selectedGroupKey = null;
+let selectedAccountId = null;
+let revealPassword = false;
+let revealSshKey = false;
+let revealedExtraIds = new Set();
+let collapsedSectionIds = new Set();
+let totpTimer = null;
+let liveTotp = null;
+let toastTimer = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+
+async function api(path, body = null) {
+  const opts = {
+    method: body === null ? 'GET' : 'POST',
+    headers: { 'X-Keyfold-CSRF': CSRF },
+    credentials: 'same-origin'
+  };
+  if (body !== null) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const resp = await fetch(path, opts);
+  const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
+  if (!data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  return data.data;
+}
+
+async function copySensitive(secret, label, accountId = null) {
+  try {
+    await api('/api/clipboard/copy', { secret, ttlSeconds: 45, accountId });
+  } catch {}
+  try {
+    await navigator.clipboard.writeText(secret);
+  } catch {}
+  showToast(`已复制${label}（已屏蔽 Windows 剪贴板历史，45 秒后自动清空）`);
+}
+
+function kindMeta(kind) {
+  return KIND_INFO[kind] || KIND_INFO.login;
+}
+
+function renderLogo(domain, title, size, kind = 'login') {
+  if (kind !== 'login') {
+    const label = { apiCredential: 'AK', server: '>_', database: 'DB', secureNote: 'ENV' }[kind] || 'KF';
+    const fs = Math.round(size * (label.length >= 3 ? 0.28 : 0.34));
+    return `<div class="logo-badge mono ${esc(kind)}" style="width:${size}px;height:${size}px;font-size:${fs}px">${label}</div>`;
+  }
+  const d = (domain || '').toLowerCase();
+  const known = [
+    ['github.com', 'GH', '#191B22'],
+    ['google.com', 'G', '#4285F4'],
+    ['apple.com', '', '#101114'],
+    ['microsoft', 'MS', '#00A4EF'],
+    ['figma.com', 'F', '#F24E1E'],
+    ['notion.so', 'N', '#17191E'],
+    ['cloudflare.com', 'CF', '#F38020'],
+    ['dropbox.com', 'DB', '#0660FF']
+  ];
+  for (const [k, txt, col] of known) {
+    if (d.includes(k)) {
+      return `<div class="logo-badge brand-white" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px;color:${col}">${txt}</div>`;
+    }
+  }
+  const ch = (title || 'K').trim().charAt(0).toUpperCase() || 'K';
+  return `<div class="logo-badge" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px">${esc(ch)}</div>`;
+}
+
+function honestStatusText(s) {
+  if (!s) return '仅保存在本机 · 配置同步 ›';
+  switch (s.kind) {
+    case 'queued': return `有 ${s.count} 项待同步 ›`;
+    case 'p2pVerified': return `✓ 已与 ${s.peerName} 直连核验 ›`;
+    case 'hubUnverified': return `群晖/自建中心已同步（未独立核验）›`;
+    case 'hubOffline': return `自建中心离线 · 数据安全留在本地 ›`;
+    case 'concurrentConflict': return `⚠ ${s.branchCount} 个并发分支冲突待合并 ›`;
+    case 'historyGapPaused': return `⚠ 历史缺口 ${s.missingParentShortHex} · 已暂停 ›`;
+    default: return '仅保存在本机 · 配置同步 ›';
+  }
+}
+
+function computeQuickCopy(acc) {
+  const kind = acc.itemKind || 'login';
+  const m = acc.devMeta || {};
+  if (kind === 'apiCredential') {
+    const p = (m.envPrefix || 'API').trim().toUpperCase() || 'API';
+    if (acc.username) {
+      const lines = [`export ${p}_ACCESS_KEY_ID='${acc.username}'`, `export ${p}_SECRET_ACCESS_KEY='${acc.password || ''}'`];
+      if (m.endpoint) lines.push(`export ${p}_REGION='${m.endpoint.trim()}'`);
+      return { label: '一键复制 export 环境变量', hint: `export ${p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY`, value: lines.join('\n') };
+    }
+    if (acc.password) return { label: '一键复制 export API_KEY', hint: `export ${p}_API_KEY='••••••'`, value: `export ${p}_API_KEY='${acc.password}'` };
+  }
+  if (kind === 'server' && m.host) {
+    const user = acc.username || 'root';
+    const pArg = m.port && m.port !== '22' ? ` -p ${m.port}` : '';
+    const jArg = m.jumpHost ? ` -J ${m.jumpHost}` : '';
+    const cmd = `ssh${jArg} ${user}@${m.host}${pArg}`;
+    return { label: '一键复制 SSH 连接命令', hint: cmd, value: cmd };
+  }
+  if (kind === 'database' && m.host) {
+    const eng = (m.dbEngine || 'PostgreSQL').toLowerCase();
+    const db = m.databaseName || '';
+    if (eng.includes('redis')) {
+      const p = m.port || '6379';
+      return { label: '一键复制 Redis DSN', hint: `redis://${acc.password ? ':••••@' : ''}${m.host}:${p}/${db || '0'}`, value: `redis://${acc.password ? `:${acc.password}@` : ''}${m.host}:${p}/${db || '0'}` };
+    }
+    if (eng.includes('mongo')) {
+      const p = m.port || '27017';
+      return { label: '一键复制 MongoDB URI', hint: `mongodb://${acc.username}:••••@${m.host}:${p}/${db}`, value: `mongodb://${acc.username}:${acc.password}@${m.host}:${p}/${db}` };
+    }
+    if (eng.includes('mysql')) {
+      const p = m.port || '3306';
+      return { label: '一键复制 MySQL DSN', hint: `mysql://${acc.username}:••••@${m.host}:${p}/${db}`, value: `mysql://${acc.username}:${acc.password}@${m.host}:${p}/${db}` };
+    }
+    const p = m.port || '5432';
+    const ssl = m.sslMode ? `?sslmode=${m.sslMode}` : '';
+    return { label: '一键复制 PostgreSQL DSN', hint: `postgresql://${acc.username}:••••@${m.host}:${p}/${db}${ssl}`, value: `postgresql://${acc.username}:${acc.password}@${m.host}:${p}/${db}${ssl}` };
+  }
+  if (kind === 'secureNote' && acc.notes) {
+    return { label: '一键复制加密笔记正文', hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${acc.notes.length} 字符`, value: acc.notes };
+  }
+  return null;
+}
+
+async function refreshAll() {
+  state = await api('/api/state');
+  if (state.isUnlocked) {
+    const kindFilter = nav.startsWith('kind:') ? nav.slice(5) : null;
+    groupsCache = await api('/api/items/groups', { query: searchText, sortAlphabetical: sortAlpha, kindFilter });
+  } else {
+    groupsCache = [];
+  }
+  render();
+}
+
+function filteredGroups() {
+  if (nav === 'favorites') return groupsCache.filter((g) => g.isFavorite);
+  if (nav === 'multi') return groupsCache.filter((g) => g.isMultiAccount);
+  return groupsCache;
+}
+
+function render() {
+  if (!state) return;
+  $('welcomeArt').innerHTML = FOLD_SVG;
+  $('unlockArt').innerHTML = FOLD_SVG;
+  $('tbMark').innerHTML = COMPACT_MARK;
+
+  if (!state.profiles || state.profiles.length === 0) {
+    $('welcomeScreen').classList.remove('hidden');
+    $('unlockScreen').classList.add('hidden');
+    $('workspace').classList.add('hidden');
+    return;
+  }
+
+  if (!state.isUnlocked) {
+    $('welcomeScreen').classList.add('hidden');
+    $('workspace').classList.add('hidden');
+    $('unlockScreen').classList.remove('hidden');
+    $('unlockIdentitySelect').innerHTML = state.profiles
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === state.selectedProfileId ? 'selected' : ''}>${GLYPH_EMOJI[p.glyph] || '👤'} ${esc(p.displayName)}</option>`)
+      .join('');
+    if (state.lastPairedNotice) {
+      $('unlockPairedNotice').textContent = `✓ ${state.lastPairedNotice}`;
+      $('unlockPairedNotice').classList.remove('hidden');
+    } else {
+      $('unlockPairedNotice').classList.add('hidden');
+    }
+    return;
+  }
+
+  // Unlocked 3-Column Desktop Workspace
+  $('welcomeScreen').classList.add('hidden');
+  $('unlockScreen').classList.add('hidden');
+  $('workspace').classList.remove('hidden');
+
+  const p = state.activeProfile;
+  const cb = state.chromeBridge || {};
+  $('sideAvatar').textContent = GLYPH_EMOJI[p?.glyph] || '👤';
+  $('sideIdName').textContent = p?.displayName || '个人';
+  $('sideSpaceId').textContent = p ? `${p.vaultIDBase64 ? `sp_${(p.id || '').slice(0, 6)}…` : ''}` : '';
+  if (p) {
+    // Show genuine short space ID
+    $('sideSpaceId').textContent = `第 ${p.keyGeneration} 代密钥`;
+  }
+  $('sideIdentitySwitch').innerHTML = state.profiles
+    .map((pr) => `<option value="${esc(pr.id)}" ${pr.id === state.selectedProfileId ? 'selected' : ''}>${esc(pr.displayName)}${pr.id === state.selectedProfileId ? '（当前）' : ''}</option>`)
+    .join('');
+
+  // Chrome Bridge Live Badge
+  const chromeOnline = cb.activeConnections > 0;
+  $('tbChromeBadge').textContent = chromeOnline
+    ? `🔐 Chrome 已加密直连 (SAS ${cb.lastSasCode || '---'})`
+    : (cb.shareSessionWithBrowser ? '🧩 Chrome 加密管道就绪' : '🧩 Chrome 共享会话已暂停');
+  $('tbChromeBadge').className = `tb-pill ${chromeOnline ? 'ok' : ''}`;
+  $('dotChrome').className = `side-dot ${chromeOnline ? 'online' : ''}`;
+
+  // Sidebar live counts
+  const items = state.items || [];
+  const loginDomains = new Set(items.filter((i) => i.itemKind === 'login').map((i) => i.domain));
+  const multiDomains = [...loginDomains].filter((d) => items.filter((i) => i.itemKind === 'login' && i.domain === d).length > 1);
+  $('cntAll').textContent = loginDomains.size + items.filter((i) => i.itemKind !== 'login').length;
+  $('cntFav').textContent = items.filter((i) => i.isFavorite).length;
+  $('cntMulti').textContent = multiDomains.length;
+  $('cntLogin').textContent = loginDomains.size;
+  $('cntApi').textContent = items.filter((i) => i.itemKind === 'apiCredential').length;
+  $('cntServer').textContent = items.filter((i) => i.itemKind === 'server').length;
+  $('cntDb').textContent = items.filter((i) => i.itemKind === 'database').length;
+  $('cntNote').textContent = items.filter((i) => i.itemKind === 'secureNote').length;
+
+  const confCount = (state.conflicts || []).length;
+  $('cntConflicts').textContent = confCount;
+  $('cntConflicts').classList.toggle('hidden', confCount === 0);
+
+  $('sideHonestStatus').textContent = honestStatusText(state.honestSyncState);
+  $('sideLanPort').textContent = state.lanListeningPort ? `● LAN KFS1 监听 :${state.lanListeningPort}` : 'LAN 监听未启动';
+
+  document.querySelectorAll('.side-item').forEach((el) => el.classList.toggle('active', el.dataset.nav === nav));
+
+  renderMiddleColumn();
+  renderDetailColumn();
+}
+
+function renderMiddleColumn() {
+  const mid = $('middleColumn');
+  if (nav === 'conflicts') {
+    const conflicts = state.conflicts || [];
+    mid.innerHTML = `
+      <div class="mid-search-bar" style="justify-content:space-between;align-items:center">
+        <strong>并发分支冲突 (${conflicts.length})</strong>
+        <button id="btnMidDemoConflict" class="btn secondary sm">模拟双分支冲突</button>
+      </div>
+      <div class="mid-list">
+        ${conflicts.length === 0
+          ? '<div class="empty-state"><div>🛡️</div><strong>没有冲突需要合并</strong><span style="font-size:12px">离线并发编辑会在此保留双方加密分支</span></div>'
+          : conflicts.map((c) => `
+            <div class="card" style="padding:12px;border-color:rgba(195,43,65,0.35);background:var(--danger-bg)">
+              <div style="font-weight:700">${esc(c.itemTitle)}</div>
+              <div style="font-size:12px;color:var(--danger);margin-top:3px">${c.branches.length} 个并行分支 · 待双父合并</div>
+            </div>`).join('')}
+      </div>`;
+    $('btnMidDemoConflict')?.addEventListener('click', async () => {
+      try {
+        await api('/api/conflicts/demo', {});
+        showToast('已构造真实双分支加密冲突');
+        await refreshAll();
+      } catch (e) { showToast(e.message); }
+    });
+    return;
+  }
+
+  if (nav === 'syncCenter' || nav === 'chromeBridge' || nav === 'identitySecurity') {
+    const p = state.activeProfile;
+    const cb = state.chromeBridge || {};
+    mid.innerHTML = `
+      <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+        <strong style="font-size:16px">${nav === 'syncCenter' ? '同步概要' : nav === 'chromeBridge' ? 'Windows Chrome 桥接' : '本机身份与保护'}</strong>
+        <div class="card">
+          <div class="row-label">当前隔离身份</div>
+          <div class="row-value">${esc(p?.displayName || '—')}</div>
+          <div class="row-label" style="margin-top:10px">Windows 本机设备名</div>
+          <div class="row-value mono" style="font-size:12.5px">${esc(state.deviceName)}</div>
+          <div class="row-label" style="margin-top:10px">零明文保险库路径</div>
+          <div class="row-value mono" style="font-size:11.5px;color:var(--sub)">${esc(state.vaultDir)}</div>
+          <div class="row-label" style="margin-top:10px">加密凭据总数</div>
+          <div class="row-value">${(state.items || []).length} 条独立 .kfobj 密文</div>
+        </div>
+        <div class="callout ok">
+          <strong>🛡️ Windows DPAPI + 零明文落盘</strong><br/>
+          256-bit Secret Key 经当前用户 Windows DPAPI (<code>KFDP1</code>) 保护；切换身份或锁定立即清零内存 <code>VaultRootKey</code>。
+        </div>
+        ${nav === 'chromeBridge' ? `
+        <div class="callout neutral">
+          <strong>🔐 零 localhost 端口暴露</strong><br/>
+          Chrome 扩展通过 Native Messaging stdio + <code>${esc(cb.ipcTransport || 'named_pipe')}</code> <code>KFNM1</code> (ECDH P-256 + AES-256-GCM) 与桌面端通讯。
+        </div>` : ''}
+      </div>`;
+    return;
+  }
+
+  const groups = filteredGroups();
+  if (!selectedGroupKey || !groups.some((g) => g.domain === selectedGroupKey)) {
+    selectedGroupKey = groups[0]?.domain || null;
+    selectedAccountId = groups[0]?.accounts?.[0]?.id || null;
+  }
+
+  mid.innerHTML = `
+    <div class="mid-search-bar">
+      <input id="midSearch" class="input" placeholder="搜索网站、AK、服务器 IP、数据库…" value="${esc(searchText)}" />
+      <select id="midSort" class="input" style="width:94px;flex:none">
+        <option value="recent" ${!sortAlpha ? 'selected' : ''}>最近</option>
+        <option value="alpha" ${sortAlpha ? 'selected' : ''}>名称</option>
+      </select>
+    </div>
+    <div class="mid-list">
+      ${groups.length === 0
+        ? `<div class="empty-state">
+             <div style="font-size:28px">🔑</div>
+             <strong>${searchText ? '未找到匹配凭据' : '当前分类暂无凭据'}</strong>
+             <button id="btnMidAdd" class="btn primary sm" style="margin-top:6px">+ 添加新凭据</button>
+           </div>`
+        : groups.map((g) => `
+          <button class="plat-row ${g.domain === selectedGroupKey ? 'active' : ''}" data-gkey="${esc(g.domain)}">
+            ${renderLogo(g.accounts[0]?.domain || g.domain, g.title, 38, g.itemKind)}
+            <div class="plat-info">
+              <div class="plat-title-row">
+                <span class="plat-title">${esc(g.title)}</span>
+                ${g.isFavorite ? '<span style="color:var(--gold);font-size:12px">★</span>' : ''}
+              </div>
+              <div class="plat-sub">${esc(g.subtitle)}</div>
+            </div>
+            ${g.isMultiAccount
+              ? `<span class="pill">${g.accounts.length} 账号</span>`
+              : (g.itemKind !== 'login' ? `<span class="pill">${esc(kindMeta(g.itemKind).short)}</span>` : '')}
+          </button>`).join('')}
+    </div>`;
+
+  $('midSearch')?.addEventListener('input', async (e) => {
+    searchText = e.target.value;
+    const pos = e.target.selectionStart;
+    await refreshAll();
+    const inp = $('midSearch');
+    if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+  });
+  $('midSort')?.addEventListener('change', async (e) => {
+    sortAlpha = e.target.value === 'alpha';
+    await refreshAll();
+  });
+  $('btnMidAdd')?.addEventListener('click', () => openItemEditorModal(null));
+  mid.querySelectorAll('[data-gkey]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectedGroupKey = btn.getAttribute('data-gkey');
+      const g = groups.find((x) => x.domain === selectedGroupKey);
+      selectedAccountId = g?.accounts?.[0]?.id || null;
+      revealPassword = false;
+      revealSshKey = false;
+      revealedExtraIds.clear();
+      renderMiddleColumn();
+      renderDetailColumn();
+    });
+  });
+}
+
+function renderDetailColumn() {
+  clearInterval(totpTimer);
+  const det = $('detailColumn');
+
+  if (nav === 'conflicts') { renderConflictWorkbench(det); return; }
+  if (nav === 'syncCenter') { renderSyncCenter(det); return; }
+  if (nav === 'chromeBridge') { renderChromeBridgePanel(det); return; }
+  if (nav === 'identitySecurity') { renderIdentitySecurity(det); return; }
+
+  const groups = filteredGroups();
+  const group = groups.find((g) => g.domain === selectedGroupKey) || groups[0];
+  if (!group) {
+    det.innerHTML = `<div class="empty-state">${FOLD_SVG}<strong>选择或新增一条加密凭据</strong><span>支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记</span></div>`;
+    return;
+  }
+
+  const acc = group.accounts.find((a) => a.id === selectedAccountId) || group.accounts[0];
+  selectedAccountId = acc.id;
+  const kind = acc.itemKind || 'login';
+  const km = kindMeta(kind);
+  const snippet = computeQuickCopy(acc);
+  const m = acc.devMeta || {};
+
+  const showUser = kind === 'login' || Boolean(acc.username);
+  const showPw = kind === 'login' || Boolean(acc.password);
+
+  const metaRows = [];
+  const addMeta = (label, val, mono = false) => {
+    const clean = String(val || '').trim();
+    if (clean) metaRows.push({ label, val: clean, mono });
+  };
+  if (kind === 'apiCredential') {
+    addMeta('云厂商 / 服务商', m.provider);
+    addMeta('Region / Endpoint', m.endpoint, true);
+    addMeta('环境变量前缀', (m.envPrefix || '').toUpperCase(), true);
+    addMeta('权限范围 (Scope)', m.scope);
+    addMeta('有效期 / 轮换提醒', m.expiresAt, true);
+    addMeta('关联控制台域名', acc.domain, true);
+  } else if (kind === 'server') {
+    addMeta('主机地址 (Host / IP)', m.host, true);
+    addMeta('端口 (Port)', m.port || '22', true);
+    addMeta('跳板机 (JumpHost)', m.jumpHost, true);
+    addMeta('SSH 公钥', m.sshPublicKey, true);
+  } else if (kind === 'database') {
+    addMeta('数据库引擎', m.dbEngine);
+    addMeta('主机地址', m.host, true);
+    addMeta('端口', m.port, true);
+    addMeta('数据库名', m.databaseName, true);
+    addMeta('SSL 模式', m.sslMode, true);
+  } else if (kind === 'secureNote') {
+    addMeta('内容格式', (m.noteFormat || 'TEXT').toUpperCase(), true);
+    addMeta('关联标识', acc.domain, true);
+  }
+  const hasSshPem = kind === 'server' && Boolean(m.sshPrivateKey && m.sshPrivateKey.trim());
+
+  // Primary OTP extraction
+  let primaryOtp = null;
+  for (const sec of (acc.sections || [])) {
+    for (const f of (sec.fields || [])) {
+      if (f.type === 'otp' && f.value?.trim()) { primaryOtp = f; break; }
+    }
+    if (primaryOtp) break;
+  }
+
+  det.innerHTML = `
+    <div class="detail-wrap">
+      <div class="detail-head">
+        <div class="detail-head-left">
+          ${renderLogo(acc.domain, acc.title, 58, kind)}
+          <div>
+            <div class="row-gap">
+              <h1 class="detail-title">${esc(acc.title)}</h1>
+              <button id="btnDetFav" class="ghost-icon" title="收藏">${group.isFavorite ? '⭐' : '☆'}</button>
+            </div>
+            <div class="detail-sub">${kind === 'login' ? `🌐 ${esc(acc.domain)}` : `🛡️ ${esc(km.title)} · 已与浏览器网页自动填充隔离`}</div>
+          </div>
+        </div>
+        <div class="detail-actions">
+          ${kind === 'login' ? '<button id="btnDetAddSame" class="btn secondary">+ 同平台账号</button>' : ''}
+          <button id="btnDetEdit" class="btn primary">编辑</button>
+        </div>
+      </div>
+
+      ${kind === 'login' && group.accounts.length > 1 ? `
+        <div>
+          <div class="row-between" style="margin-bottom:8px">
+            <span class="row-label" style="margin:0">同平台账号（${group.accounts.length}）</span>
+            ${acc.id !== group.accounts[0].id ? '<button id="btnSetDefaultAcc" class="btn link sm">设为默认账号</button>' : '<span class="pill ok">当前默认填充账号</span>'}
+          </div>
+          <div class="account-pills">
+            ${group.accounts.map((a, idx) => `
+              <button class="acc-pill ${a.id === acc.id ? 'active' : ''}" data-acc-id="${esc(a.id)}">
+                ${esc(a.username)} ${idx === 0 ? '· 默认' : ''}
+              </button>`).join('')}
+          </div>
+        </div>` : ''}
+
+      ${showUser || showPw ? `
+        <div class="card tight">
+          ${showUser ? `
+            <div class="card-row">
+              <div>
+                <div class="row-label">${esc(km.userLabel)}</div>
+                <div class="row-value ${kind !== 'login' ? 'mono' : ''}">${esc(acc.username)}</div>
+              </div>
+              <button id="btnCopyUser" class="btn secondary sm">复制</button>
+            </div>` : ''}
+          ${showPw ? `
+            <div class="card-row">
+              <div>
+                <div class="row-label">${esc(km.pwLabel)}</div>
+                <div class="row-value mono">${revealPassword ? esc(acc.password) : '••••••••••••••••'}</div>
+              </div>
+              <div class="row-gap">
+                <button id="btnRevealPw" class="btn secondary sm">${revealPassword ? '隐藏' : '显示'}</button>
+                <button id="btnCopyPw" class="btn primary sm">安全复制</button>
+              </div>
+            </div>` : ''}
+        </div>` : ''}
+
+      ${snippet ? `
+        <button id="btnQuickCopy" class="quick-copy-banner" type="button">
+          <div>
+            <div style="font-weight:750;font-size:14.5px">${esc(snippet.label)}</div>
+            <div class="mono" style="font-size:12px;color:var(--sub);margin-top:2px">${esc(snippet.hint)}</div>
+          </div>
+          <span class="pill">一键安全复制</span>
+        </button>` : ''}
+
+      ${metaRows.length > 0 || hasSshPem ? `
+        <div class="card tight">
+          ${metaRows.map((r, idx) => `
+            <div class="card-row">
+              <div>
+                <div class="row-label">${esc(r.label)}</div>
+                <div class="row-value ${r.mono ? 'mono' : ''}">${esc(r.val)}</div>
+              </div>
+              <button class="btn secondary sm" data-copy-meta="${idx}">复制</button>
+            </div>`).join('')}
+          ${hasSshPem ? `
+            <div class="card-row" style="flex-direction:column;align-items:stretch">
+              <div class="row-between">
+                <div>
+                  <div class="row-label">SSH 私钥 (PEM)</div>
+                  <div class="mono" style="font-size:12.5px;color:${revealSshKey ? 'var(--danger)' : 'var(--sub)'}">
+                    ${revealSshKey ? '已展开明文，切勿截图' : '••••••••••••••（已加密隐藏）'}
+                  </div>
+                </div>
+                <div class="row-gap">
+                  <button id="btnRevealSsh" class="btn secondary sm">${revealSshKey ? '隐藏' : '显示'}</button>
+                  <button id="btnCopySsh" class="btn primary sm">复制私钥</button>
+                </div>
+              </div>
+              ${revealSshKey ? `<div class="code-box" style="margin-top:10px;max-height:200px;overflow:auto">${esc(m.sshPrivateKey)}</div>` : ''}
+            </div>` : ''}
+        </div>` : ''}
+
+      ${primaryOtp ? `
+        <div id="otpHeroCard" class="otp-card">
+          <div>
+            <div class="row-label">${esc(primaryOtp.label || '动态验证码 (RFC 6238)')}</div>
+            <div id="otpDigits" class="otp-digits mono">------</div>
+          </div>
+          <div class="row-gap">
+            <span id="otpRem" class="pill">30s</span>
+            <span class="btn secondary sm">点击复制</span>
+          </div>
+        </div>` : ''}
+
+      ${(acc.sections || []).map((sec) => {
+        const fields = (sec.fields || []).filter((f) => !primaryOtp || f.id !== primaryOtp.id);
+        if (!fields.length) return '';
+        const collapsed = collapsedSectionIds.has(sec.id);
+        return `
+          <div>
+            ${sec.name ? `
+              <button class="btn link" data-toggle-sec="${esc(sec.id)}" style="width:100%;display:flex;justify-content:space-between;padding:4px 2px">
+                <strong>${esc(sec.name)}</strong><span>${collapsed ? '▸' : '▾'}</span>
+              </button>` : ''}
+            ${collapsed ? '' : `
+              <div class="card tight">
+                ${fields.map((f) => {
+                  const isSecret = f.type === 'password' || f.type === 'question';
+                  const shown = revealedExtraIds.has(f.id);
+                  const val = f.type === 'address' ? [f.region, f.value, f.postal].filter(Boolean).join(' ') : f.value;
+                  return `
+                    <div class="card-row">
+                      <div>
+                        <div class="row-label">${esc(f.label || f.type)}</div>
+                        <div class="row-value ${f.type === 'password' ? 'mono' : ''}">${isSecret && !shown ? '••••••••••' : esc(val)}</div>
+                      </div>
+                      <div class="row-gap">
+                        ${isSecret ? `<button class="btn secondary sm" data-reveal-field="${esc(f.id)}">${shown ? '隐藏' : '显示'}</button>` : ''}
+                        <button class="btn secondary sm" data-copy-field="${esc(f.id)}">复制</button>
+                      </div>
+                    </div>`;
+                }).join('')}
+              </div>`}
+          </div>`;
+      }).join('')}
+
+      ${acc.notes ? `
+        <div class="card">
+          <div class="row-between" style="margin-bottom:6px">
+            <span class="row-label" style="margin:0">${kind === 'secureNote' ? '加密内容' : '备注'}</span>
+            ${kind === 'secureNote' ? '<button id="btnCopyNote" class="btn secondary sm">复制正文</button>' : ''}
+          </div>
+          <div class="${kind === 'secureNote' ? 'code-box' : ''}" style="white-space:pre-wrap">${esc(acc.notes)}</div>
+        </div>` : ''}
+
+      <div class="card" style="padding:12px 16px">
+        <div class="row-between">
+          <span style="color:var(--ok);font-weight:700;font-size:13px">🛡️ 版本与加密认证通过</span>
+          <span class="mono" style="font-size:12px;color:var(--sub)">HKDF-SHA-256 + AES-256-GCM · ${esc((acc.objectIDHex || '').slice(0, 10))} · 第 ${acc.keyGeneration} 代</span>
+        </div>
+      </div>
+    </div>`;
+
+  // Wire inspector actions
+  $('btnDetFav')?.addEventListener('click', async () => {
+    try {
+      const r = await api('/api/items/favorite', { groupKey: group.domain });
+      showToast(r.isFavorite ? '已加入收藏' : '已取消收藏');
+      await refreshAll();
+    } catch (e) { showToast(e.message); }
+  });
+  $('btnDetEdit')?.addEventListener('click', () => openItemEditorModal(acc));
+  $('btnDetAddSame')?.addEventListener('click', () => openItemEditorModal(null, { title: acc.title, domain: acc.domain, lockDomain: true }));
+  $('btnSetDefaultAcc')?.addEventListener('click', async () => {
+    await api('/api/items/default-account', { accountId: acc.id, domain: acc.domain });
+    showToast(`已将 ${acc.username} 设为默认账号`);
+    await refreshAll();
+  });
+  det.querySelectorAll('[data-acc-id]').forEach((b) => {
+    b.addEventListener('click', () => {
+      selectedAccountId = b.getAttribute('data-acc-id');
+      revealPassword = false;
+      renderDetailColumn();
+    });
+  });
+  $('btnCopyUser')?.addEventListener('click', () => copySensitive(acc.username, km.userLabel, acc.id));
+  $('btnCopyPw')?.addEventListener('click', () => copySensitive(acc.password, km.pwLabel, acc.id));
+  $('btnRevealPw')?.addEventListener('click', () => { revealPassword = !revealPassword; renderDetailColumn(); });
+  $('btnQuickCopy')?.addEventListener('click', () => copySensitive(snippet.value, snippet.label, acc.id));
+  $('btnRevealSsh')?.addEventListener('click', () => { revealSshKey = !revealSshKey; renderDetailColumn(); });
+  $('btnCopySsh')?.addEventListener('click', () => copySensitive(m.sshPrivateKey, 'SSH 私钥 PEM', acc.id));
+  $('btnCopyNote')?.addEventListener('click', () => copySensitive(acc.notes, '加密正文', acc.id));
+  det.querySelectorAll('[data-copy-meta]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const row = metaRows[Number(b.getAttribute('data-copy-meta'))];
+      if (row) copySensitive(row.val, row.label, acc.id);
+    });
+  });
+  det.querySelectorAll('[data-toggle-sec]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const sid = b.getAttribute('data-toggle-sec');
+      if (collapsedSectionIds.has(sid)) collapsedSectionIds.delete(sid);
+      else collapsedSectionIds.add(sid);
+      renderDetailColumn();
+    });
+  });
+  det.querySelectorAll('[data-reveal-field]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const fid = b.getAttribute('data-reveal-field');
+      if (revealedExtraIds.has(fid)) revealedExtraIds.delete(fid);
+      else revealedExtraIds.add(fid);
+      renderDetailColumn();
+    });
+  });
+  det.querySelectorAll('[data-copy-field]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const fid = b.getAttribute('data-copy-field');
+      for (const s of (acc.sections || [])) {
+        const f = (s.fields || []).find((x) => x.id === fid);
+        if (f) {
+          const val = f.type === 'address' ? [f.region, f.value, f.postal].filter(Boolean).join(' ') : f.value;
+          copySensitive(val, f.label || f.type, acc.id);
+          return;
+        }
+      }
+    });
+  });
+
+  if (primaryOtp) {
+    const tickOtp = async () => {
+      try {
+        liveTotp = await api('/api/items/totp', { secret: primaryOtp.value });
+        const dEl = $('otpDigits');
+        const rEl = $('otpRem');
+        if (dEl) {
+          dEl.textContent = liveTotp.formatted;
+          dEl.classList.toggle('urgent', liveTotp.remainingSeconds <= 5);
+        }
+        if (rEl) rEl.textContent = `${liveTotp.remainingSeconds}s`;
+      } catch {}
+    };
+    tickOtp();
+    totpTimer = setInterval(tickOtp, 1000);
+    $('otpHeroCard')?.addEventListener('click', () => {
+      if (liveTotp?.digits) copySensitive(liveTotp.digits, '动态验证码', acc.id);
+    });
+  }
+}
+
+// MARK: - Conflict Merge Workbench (2-Parent Merge)
+function renderConflictWorkbench(det) {
+  const conflicts = state.conflicts || [];
+  det.innerHTML = `
+    <div class="detail-wrap">
+      <div>
+        <h1 class="detail-title">并发分支冲突合并工作台</h1>
+        <p class="detail-sub">Rust 历史状态机（core/sync）拒绝按时间戳静默覆盖；选择保留版本后写入带双父版本的不可变合并密文。</p>
+      </div>
+      ${conflicts.length === 0
+        ? `<div class="callout ok"><strong>✓ 所有历史分支均已收敛（SingleHead）</strong><br/>当前没有冲突。可点击左侧「模拟双分支冲突」生成两份真实加密分支进行测试。</div>`
+        : conflicts.map((c) => `
+          <div class="card">
+            <div class="row-between" style="margin-bottom:12px">
+              <strong>${esc(c.itemTitle)} · ${esc(c.domain || '开发者凭据')}</strong>
+              <span class="pill danger">${c.branches.length} 个并行分支</span>
+            </div>
+            <div class="grid-2">
+              ${c.branches.map((b, idx) => `
+                <div class="card" style="background:var(--bg)">
+                  <div class="row-between" style="margin-bottom:8px">
+                    <strong style="color:var(--brand)">分支 ${idx === 0 ? 'A' : 'B'} · ${esc(b.authorDeviceName)}</strong>
+                    <span class="mono" style="font-size:11.5px;color:var(--sub)">${esc((b.objectIDHex || '').slice(0, 8))}</span>
+                  </div>
+                  <div class="row-label">用户名 / AK</div>
+                  <div class="row-value mono" style="font-size:13px;margin-bottom:8px">${esc(b.username)}</div>
+                  <div class="row-label">密码 / Secret</div>
+                  <div class="row-value mono" style="font-size:13px;margin-bottom:8px">${esc(b.password)}</div>
+                  <div class="row-label">备注</div>
+                  <div style="font-size:13px;margin-bottom:12px;white-space:pre-wrap">${esc(b.notes || '（空）')}</div>
+                  <button class="btn primary sm" style="width:100%" data-merge-id="${esc(c.id)}" data-merge-idx="${idx}">采纳此版本并写入双父合并</button>
+                </div>`).join('')}
+            </div>
+          </div>`).join('')}
+    </div>`;
+
+  det.querySelectorAll('[data-merge-id]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const cid = btn.getAttribute('data-merge-id');
+      const idx = Number(btn.getAttribute('data-merge-idx'));
+      const c = conflicts.find((x) => x.id === cid);
+      const b = c?.branches?.[idx];
+      if (!b) return;
+      try {
+        await api('/api/conflicts/resolve', {
+          itemId: cid,
+          title: b.title,
+          domain: b.domain,
+          username: b.username,
+          password: b.password,
+          notes: b.notes,
+          sections: b.sections || [],
+          itemKind: b.itemKind,
+          devMeta: b.devMeta
+        });
+        showToast('✓ 已写入双父合并版本，冲突已收敛至 SingleHead');
+        await refreshAll();
+      } catch (e) { showToast(e.message); }
+    });
+  });
+}
+
+// MARK: - Dual-Channel Sync Center (LAN KFS1 + Synology Syncd)
+function renderSyncCenter(det) {
+  const p = state.activeProfile;
+  const hub = p?.synologyHub;
+  det.innerHTML = `
+    <div class="detail-wrap">
+      <div>
+        <h1 class="detail-title">双通道端到端加密同步中心</h1>
+        <p class="detail-sub">局域网直连（Windows ↔ Mac/iPhone/Android）与群晖自建中心交换完全相同的不可变 .kfobj 密文对象（共享 Rust KFS1 协议）。</p>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="row-between" style="margin-bottom:10px">
+            <strong>💻 局域网设备直连 (KFS1 TCP)</strong>
+            <span class="pill ok">监听 :${state.lanListeningPort || '—'}</span>
+          </div>
+          <p style="font-size:12.5px;color:var(--sub);margin:0 0 12px">填写同一局域网内 Mac / iPhone / Android / 另一台 Windows 的 IP 与端口，发起双向密文同步与检查点核验。</p>
+          <div class="row-gap">
+            <input id="lanHost" class="input mono" placeholder="192.168.1.10" value="127.0.0.1" />
+            <input id="lanPort" class="input mono" placeholder="端口" style="width:96px;flex:none" />
+          </div>
+          <div class="row-gap" style="margin-top:10px">
+            <button id="btnLanSyncNow" class="btn primary" style="flex:1">直连同步并核验</button>
+            <button id="btnOpenPairFromSync" class="btn secondary">X-Wing 配对</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between" style="margin-bottom:10px">
+            <strong>🖧 群晖 / 自建同步中心 (keyfold-syncd)</strong>
+            ${hub?.isApprovedByDSM ? '<span class="pill warn">已绑定</span>' : '<span class="pill">未绑定</span>'}
+          </div>
+          ${hub?.isApprovedByDSM ? `
+            <div class="callout warn" style="margin-bottom:12px">
+              <strong>${hub.isSimulatedOffline ? '中心当前离线 · 本机数据安全' : '已绑定 · 同步后诚实标注「未独立核验」'}</strong><br/>
+              <span class="mono" style="font-size:12px">${esc(hub.endpointURL)}</span>
+            </div>
+            <div class="row-gap">
+              <button id="btnHubSyncNow" class="btn primary" style="flex:1">立即异步同步</button>
+              <button id="btnHubUnbind" class="btn secondary">解绑</button>
+            </div>` : `
+            <p style="font-size:12.5px;color:var(--sub);margin:0 0 10px">中心仅做盲密文存储，绝不接收主密码与 Secret Key。</p>
+            <input id="hubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
+            <input id="hubToken" class="input mono" placeholder="设备 Bearer Token" style="margin-top:8px" />
+            <button id="btnHubBind" class="btn primary" style="width:100%;margin-top:10px">绑定群晖 / 自建中心</button>`}
+        </div>
+      </div>
+
+      ${(state.syncActivityLog || []).length > 0 ? `
+        <div class="card">
+          <div class="row-label">最近同步校验审计日志</div>
+          <div class="code-box">${state.syncActivityLog.map(esc).join('\n')}</div>
+        </div>` : ''}
+    </div>`;
+
+  $('btnLanSyncNow')?.addEventListener('click', async () => {
+    const host = $('lanHost').value.trim();
+    const port = Number($('lanPort').value.trim());
+    if (!host || !port) { showToast('请填写有效 IP 和端口'); return; }
+    try {
+      const sum = await api('/api/sync/lan/sync', { host, port });
+      showToast(`✓ 直连核验完成：上传 ${sum.uploadedCount}，下载 ${sum.downloadedCount}`);
+      await refreshAll();
+    } catch (e) { showToast(`同步失败：${e.message}`); }
+  });
+  $('btnOpenPairFromSync')?.addEventListener('click', openPairingModal);
+  $('btnHubBind')?.addEventListener('click', async () => {
+    const endpointUrl = $('hubUrl').value.trim();
+    const authToken = $('hubToken').value.trim();
+    if (!endpointUrl) { showToast('请输入同步中心地址'); return; }
+    try {
+      const s = await api('/api/sync/synology/safety', { endpointUrl });
+      if (s.safety === 'invalidUrl') { showToast('地址无效（非本机地址必须使用 HTTPS）'); return; }
+      await api('/api/sync/synology/bind', { endpointUrl, authToken, approveImmediately: true });
+      showToast(s.safety === 'publicExposureWarning' ? '⚠ 已绑定（建议仅在内网/VPN 使用）' : '✓ 已绑定群晖/自建同步中心');
+      await refreshAll();
+    } catch (e) { showToast(e.message); }
+  });
+  $('btnHubSyncNow')?.addEventListener('click', async () => {
+    try {
+      const sum = await api('/api/sync/synology/sync', {});
+      showToast(`✓ 同步中心完成：上传 ${sum.uploadedCount} / 下载 ${sum.downloadedCount}`);
+      await refreshAll();
+    } catch (e) { showToast(e.message); await refreshAll(); }
+  });
+  $('btnHubUnbind')?.addEventListener('click', async () => {
+    await api('/api/sync/synology/unbind', {});
+    showToast('已断开同步中心绑定（本地密钥与数据不受影响）');
+    await refreshAll();
+  });
+}
+
+// MARK: - Dedicated Windows Chrome / Edge / Brave Native Messaging & Named Pipe Bridge Panel
+function renderChromeBridgePanel(det) {
+  const cb = state.chromeBridge || {};
+  const isWin = cb.platform === 'windows';
+  det.innerHTML = `
+    <div class="detail-wrap">
+      <div>
+        <h1 class="detail-title">Windows Chrome / Edge 加密桥接中心</h1>
+        <p class="detail-sub">通过 OS 隔离的 Native Messaging stdio + Windows 命名管道 KFNM1 (ECDH P-256 + HKDF-SHA-256 + AES-256-GCM) 通讯，零 localhost 端口暴露。</p>
+      </div>
+
+      <div class="card">
+        <div class="switch-row">
+          <div>
+            <strong>允许 Chrome 扩展共享桌面已解锁会话</strong>
+            <div style="font-size:12.5px;color:var(--sub);margin-top:3px">开启后，在 Windows 桌面端解锁一次即可在 Chrome/Edge 直接自动填充；点击锁定立即同步锁定浏览器。</div>
+          </div>
+          <button id="btnToggleChromeShare" class="toggle-btn ${cb.shareSessionWithBrowser ? 'on' : ''}" type="button"></button>
+        </div>
+        <div style="margin-top:14px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="callout ${cb.activeConnections > 0 ? 'ok' : 'neutral'}">
+            <strong>实时管道状态</strong><br/>
+            ${cb.activeConnections > 0 ? `✓ 已建立 ${cb.activeConnections} 条加密桥接会话 · SAS <code class="mono">${esc(cb.lastSasCode || '---')}</code>` : '等待 Chrome 扩展通过 Native Host 接入…'}
+          </div>
+          <div class="callout neutral">
+            <strong>隔离通道地址 (${esc(cb.ipcTransport)})</strong><br/>
+            <span class="mono" style="font-size:11.5px;word-break:break-all">${esc(cb.ipcEndpoint)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <strong style="font-size:15px">一键注册 Windows 注册表（HKCU）与 Native Messaging Manifest</strong>
+        <p style="font-size:12.5px;color:var(--sub);margin:6px 0 12px">
+          在 Chrome / Edge 打开 <code>chrome://extensions</code> → 开启开发者模式 → 加载已解压的 <code>apps/browser/chrome</code>，复制 32 位扩展 ID 填入下方即可一键写入当前用户注册表（无需管理员权限）：
+        </p>
+        <div class="row-gap">
+          <input id="chromeExtId" class="input mono" placeholder="32 位小写扩展 ID（例如 abcdefghijklmnopqrstuvwxyzabcdef）" />
+          <button id="btnChromeReg" class="btn primary" style="flex:none">一键注册</button>
+          <button id="btnChromeUnreg" class="btn danger" style="flex:none">卸载注册</button>
+        </div>
+
+        <div style="margin-top:14px">
+          ${(cb.browsers || []).map((b) => `
+            <div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--line)">
+              <div>
+                <strong>${esc(b.browser)}</strong>
+                <div class="mono" style="font-size:11.5px;color:var(--sub)">${esc(b.targetPath)}</div>
+              </div>
+              <span class="pill ${b.installed ? 'ok' : ''}">${b.installed ? '✓ 已注册' : '未注册'}</span>
+            </div>`).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-between" style="margin-bottom:8px">
+          <strong>命令行 / PowerShell 自动化部署脚本</strong>
+          <button id="btnCopyPs1" class="btn secondary sm">复制命令</button>
+        </div>
+        <div id="ps1Cmd" class="code-box">${isWin ? `.\\scripts\\install-chrome-native-host.ps1 <YOUR_32_CHAR_EXTENSION_ID>` : `./scripts/install-chrome-native-host.sh <YOUR_32_CHAR_EXTENSION_ID>`}</div>
+        <div style="font-size:12px;color:var(--sub);margin-top:8px">
+          Native Host 路径：<code class="mono">${esc(cb.nativeHostBinary)}</code><br/>
+          Manifest 路径：<code class="mono">${esc(cb.manifestPath)}</code>
+        </div>
+      </div>
+    </div>`;
+
+  $('btnToggleChromeShare')?.addEventListener('click', async () => {
+    try {
+      await api('/api/chrome/share-session', { enabled: !cb.shareSessionWithBrowser });
+      showToast(!cb.shareSessionWithBrowser ? '✓ 已开启 Chrome 桌面会话加密共享' : '已关闭 Chrome 桌面会话共享');
+      await refreshAll();
+    } catch (e) { showToast(e.message); }
+  });
+  $('btnChromeReg')?.addEventListener('click', async () => {
+    const extId = $('chromeExtId').value.trim();
+    try {
+      await api('/api/chrome/register', { extensionId: extId });
+      showToast('✓ 已写入 Chrome/Edge/Brave Native Messaging 注册表与 Manifest');
+      await refreshAll();
+    } catch (e) { showToast(e.message); }
+  });
+  $('btnChromeUnreg')?.addEventListener('click', async () => {
+    await api('/api/chrome/unregister', {});
+    showToast('已移除 Chrome Native Messaging 注册');
+    await refreshAll();
+  });
+  $('btnCopyPs1')?.addEventListener('click', () => copySensitive($('ps1Cmd').textContent, '安装命令'));
+}
+
+// MARK: - Identity & Security Settings
+function renderIdentitySecurity(det) {
+  const p = state.activeProfile;
+  det.innerHTML = `
+    <div class="detail-wrap">
+      <h1 class="detail-title">身份与安全设置</h1>
+      <div class="card tight">
+        <div class="card-row" style="cursor:pointer" id="secChangePw">
+          <div><strong>🔑 修改主密码</strong><div style="font-size:12.5px;color:var(--sub)">仅重包 KFW1 根密钥信封，零重加密条目</div></div>
+          <span>›</span>
+        </div>
+        <div class="card-row" style="cursor:pointer" id="secViewKit">
+          <div><strong>🪪 查看 14 组离线应急卡（KF1-…）</strong><div style="font-size:12.5px;color:var(--sub)">由 Windows DPAPI 本机保护，建议纸质抄录保管</div></div>
+          <span>›</span>
+        </div>
+        <div class="card-row" style="cursor:pointer" id="secOpenPair">
+          <div><strong>📡 配对新设备（X-Wing 混合抗量子会话）</strong><div style="font-size:12.5px;color:var(--sub)">ML-KEM-768 + X25519 · 6 组指纹核对</div></div>
+          <span>›</span>
+        </div>
+        <div class="card-row" style="cursor:pointer" id="secNewId">
+          <div><strong>👤 创建新的独立隔离身份</strong><div style="font-size:12.5px;color:var(--sub)">独立随机根密钥、独立密文空间、切换即清零</div></div>
+          <span>›</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row-label">已授权的可信设备（${(p?.trustedPeers?.length || 0) + 1}）</div>
+        <div class="row-between" style="padding:8px 0">
+          <strong>💻 ${esc(state.deviceName)}（本机）</strong>
+          <span class="pill ok">当前会话</span>
+        </div>
+        ${(p?.trustedPeers || []).map((peer) => `
+          <div class="row-between" style="padding:8px 0;border-top:1px solid var(--line)">
+            <span>📱 ${esc(peer.name)}</span>
+            <span class="mono" style="font-size:12px;color:var(--sub)">${esc(peer.mldsa65Fingerprint)}</span>
+          </div>`).join('')}
+      </div>
+
+      <button id="secLockNow" class="btn danger" style="max-width:280px">🔒 立即锁定并擦除内存根密钥</button>
+    </div>`;
+
+  $('secChangePw')?.addEventListener('click', openChangePasswordModal);
+  $('secViewKit')?.addEventListener('click', openEmergencyKitModal);
+  $('secOpenPair')?.addEventListener('click', openPairingModal);
+  $('secNewId')?.addEventListener('click', openCreateIdentityModal);
+  $('secLockNow')?.addEventListener('click', doLock);
+}
+
+// MARK: - Modals (Create Identity, 5-Kind + 8-Field Editor, X-Wing Pairing, Recovery, Change PW, Kit)
+function showModal(title, html) {
+  $('modalTitle').textContent = title;
+  $('modalBody').innerHTML = html;
+  $('modalBackdrop').classList.remove('hidden');
+}
+function closeModal() {
+  $('modalBackdrop').classList.add('hidden');
+}
+
+function openCreateIdentityModal() {
+  showModal('创建新的本地隔离身份', `
+    <label class="field-label">身份名称</label>
+    <input id="ciName" class="input" placeholder="例如：个人、工作、运维" value="${state?.profiles?.length ? '' : '个人'}" />
+    <label class="field-label">图标</label>
+    <div class="chip-bar" id="ciGlyphs">
+      ${Object.entries(GLYPH_EMOJI).map(([k, em], i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-g="${k}">${em} ${k}</button>`).join('')}
+    </div>
+    <label class="field-label">设定主密码</label>
+    <input id="ciPw" type="password" class="input" placeholder="建议 14 位以上或易记词组" />
+    <label class="field-label">确认主密码</label>
+    <input id="ciPw2" type="password" class="input" placeholder="再次输入主密码" />
+    <p id="ciErr" class="err-text"></p>
+    <button id="btnCiSubmit" class="btn primary lg" style="margin-top:8px">生成 DPAPI 密钥并创建身份</button>
+  `);
+  let glyph = 'user';
+  document.querySelectorAll('#ciGlyphs .chip').forEach((b) => b.addEventListener('click', () => {
+    glyph = b.dataset.g;
+    document.querySelectorAll('#ciGlyphs .chip').forEach((x) => x.classList.toggle('active', x === b));
+  }));
+  $('btnCiSubmit').addEventListener('click', async () => {
+    const displayName = $('ciName').value.trim();
+    const pw = $('ciPw').value;
+    const pw2 = $('ciPw2').value;
+    if (!displayName || !pw) { $('ciErr').textContent = '请填写身份名称与主密码'; return; }
+    if (pw !== pw2) { $('ciErr').textContent = '两次输入的主密码不一致'; return; }
+    $('btnCiSubmit').disabled = true;
+    $('btnCiSubmit').textContent = '正在执行 Argon2id 64 MiB 密钥派生…';
+    try {
+      const receipt = await api('/api/identities/create', { displayName, glyph, masterPassword: pw });
+      showModal('🛡️ 请纸质抄录 14 组离线应急卡', `
+        <p style="font-size:13px;color:var(--sub);margin:0 0 12px">此 256-bit Secret Key 已受 Windows DPAPI 保护；请立即离线抄写，切勿上传云相册：</p>
+        <div class="kit-grid">${receipt.emergencyKitGroups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
+        <div class="code-box" style="margin-top:10px">${esc(receipt.emergencyKitString)}</div>
+        <button id="btnKitSaved" class="btn primary lg" style="margin-top:12px">我已离线抄录，进入保险库</button>
+      `);
+      $('btnKitSaved').addEventListener('click', async () => {
+        closeModal();
+        showToast('✓ 身份已创建，所有凭据均以零明文 AES-256-GCM 落盘');
+        await refreshAll();
+      });
+    } catch (e) {
+      $('ciErr').textContent = e.message;
+      $('btnCiSubmit').disabled = false;
+      $('btnCiSubmit').textContent = '生成 DPAPI 密钥并创建身份';
+    }
+  });
+}
+
+function openItemEditorModal(existing, prefill = {}) {
+  const isEdit = Boolean(existing);
+  let kind = existing?.itemKind || prefill.itemKind || (nav.startsWith('kind:') ? nav.slice(5) : 'login');
+  const m = existing?.devMeta || {};
+  let customSections = structuredClone(existing?.sections?.length ? existing.sections : [{ id: crypto.randomUUID(), name: '', fields: [] }]);
+
+  const renderForm = () => {
+    const km = kindMeta(kind);
+    showModal(isEdit ? `编辑${km.short}` : `新增${km.short}`, `
+      ${!isEdit && !prefill.lockDomain ? `
+        <div class="chip-bar" id="edKindBar">
+          ${Object.entries(KIND_INFO).map(([k, v]) => `<button type="button" class="chip ${k === kind ? 'active' : ''}" data-ek="${k}">${v.short}</button>`).join('')}
+        </div>` : ''}
+
+      <label class="field-label">名称</label>
+      <input id="edTitle" class="input" placeholder="${esc(km.titleHint)}" value="${esc(existing?.title || prefill.title || '')}" ${prefill.lockDomain ? 'disabled' : ''} />
+
+      ${kind === 'login' || kind === 'apiCredential' || kind === 'secureNote' ? `
+        <label class="field-label">${kind === 'login' ? '精确匹配域名（必填）' : '关联域名（可选，不参与网页自动填充）'}</label>
+        <input id="edDomain" class="input mono" placeholder="如 github.com" value="${esc(existing?.domain || prefill.domain || '')}" ${prefill.lockDomain ? 'disabled' : ''} />` : ''}
+
+      <label class="field-label">${esc(km.userLabel)}</label>
+      <input id="edUser" class="input ${kind !== 'login' ? 'mono' : ''}" value="${esc(existing?.username || '')}" />
+
+      ${kind !== 'secureNote' ? `
+        <label class="field-label">${esc(km.pwLabel)}</label>
+        <div class="row-gap">
+          <input id="edPw" class="input mono" value="${esc(existing?.password || '')}" />
+          <button id="btnEdGen" type="button" class="btn secondary" style="flex:none">随机生成</button>
+          <button id="btnEdPhrase" type="button" class="btn secondary" style="flex:none">词组</button>
+        </div>` : ''}
+
+      ${kind === 'apiCredential' ? `
+        <div class="card" style="margin-top:12px;background:var(--wash)">
+          <strong style="font-size:12.5px;color:var(--brand)">API / AK-SK 结构化配置</strong>
+          <div class="grid-2" style="gap:8px">
+            <div><label class="field-label">云厂商 / 服务商</label><input id="edProvider" class="input" value="${esc(m.provider || '')}" placeholder="Aliyun / AWS" /></div>
+            <div><label class="field-label">Region / Endpoint</label><input id="edEndpoint" class="input mono" value="${esc(m.endpoint || '')}" placeholder="cn-hangzhou" /></div>
+            <div><label class="field-label">环境变量前缀</label><input id="edEnvPrefix" class="input mono" value="${esc(m.envPrefix || '')}" placeholder="OSS / AWS" /></div>
+            <div><label class="field-label">轮换 / 有效期</label><input id="edExpiresAt" class="input mono" value="${esc(m.expiresAt || '')}" placeholder="2027-01-01" /></div>
+          </div>
+          <label class="field-label">权限范围 (Scope)</label>
+          <input id="edScope" class="input" value="${esc(m.scope || '')}" placeholder="oss:PutObject,oss:GetObject" />
+        </div>` : ''}
+
+      ${kind === 'server' ? `
+        <div class="card" style="margin-top:12px;background:var(--wash)">
+          <strong style="font-size:12.5px;color:var(--brand)">服务器 / SSH 配置</strong>
+          <div class="row-gap">
+            <div style="flex:2"><label class="field-label">主机 / IP</label><input id="edHost" class="input mono" value="${esc(m.host || '')}" placeholder="10.24.0.15" /></div>
+            <div style="flex:1"><label class="field-label">端口</label><input id="edPort" class="input mono" value="${esc(m.port || '22')}" placeholder="22" /></div>
+          </div>
+          <label class="field-label">跳板机 JumpHost（可选）</label>
+          <input id="edJump" class="input mono" value="${esc(m.jumpHost || '')}" placeholder="bastion.internal" />
+          <label class="field-label">SSH 私钥 PEM（默认隐藏，AES-256-GCM 加密）</label>
+          <textarea id="edSshPriv" class="input mono" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----">${esc(m.sshPrivateKey || '')}</textarea>
+          <label class="field-label">SSH 公钥（可选）</label>
+          <input id="edSshPub" class="input mono" value="${esc(m.sshPublicKey || '')}" />
+        </div>` : ''}
+
+      ${kind === 'database' ? `
+        <div class="card" style="margin-top:12px;background:var(--wash)">
+          <strong style="font-size:12.5px;color:var(--brand)">数据库连接配置</strong>
+          <div class="grid-2" style="gap:8px">
+            <div><label class="field-label">数据库引擎</label>
+              <select id="edDbEng" class="input">
+                ${['PostgreSQL', 'MySQL', 'Redis', 'MongoDB'].map((e) => `<option value="${e}" ${(m.dbEngine || 'PostgreSQL') === e ? 'selected' : ''}>${e}</option>`).join('')}
+              </select>
+            </div>
+            <div><label class="field-label">SSL 模式</label><input id="edSsl" class="input mono" value="${esc(m.sslMode || '')}" placeholder="require" /></div>
+            <div><label class="field-label">主机地址</label><input id="edHost" class="input mono" value="${esc(m.host || '')}" placeholder="pg-prod.internal" /></div>
+            <div><label class="field-label">端口</label><input id="edPort" class="input mono" value="${esc(m.port || '5432')}" placeholder="5432" /></div>
+          </div>
+          <label class="field-label">数据库名</label>
+          <input id="edDbName" class="input mono" value="${esc(m.databaseName || '')}" placeholder="orders_prod" />
+        </div>` : ''}
+
+      ${kind === 'secureNote' ? `
+        <label class="field-label">加密正文格式</label>
+        <select id="edNoteFmt" class="input">
+          ${['env', 'pem', 'json', 'yaml', 'text'].map((f) => `<option value="${f}" ${(m.noteFormat || 'env') === f ? 'selected' : ''}>${f.toUpperCase()}</option>`).join('')}
+        </select>` : ''}
+
+      <div class="card" style="margin-top:12px;background:var(--wash)">
+        <div class="row-between">
+          <strong style="font-size:12.5px;color:var(--brand)">扩展自定义字段（8 类，含 TOTP / 安全问题 / 地址）</strong>
+          <div class="row-gap">
+            <select id="edNewFieldType" class="input" style="width:130px;padding:4px 8px;font-size:12px">
+              ${FIELD_TYPES.map((t) => `<option value="${t.id}">${t.title}</option>`).join('')}
+            </select>
+            <button id="btnAddCustomField" type="button" class="btn secondary sm">+ 添加字段</button>
+          </div>
+        </div>
+        <div id="customFieldsWrap" style="margin-top:8px;display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+
+      <label class="field-label">${kind === 'secureNote' ? '加密正文（.env / PEM / 授权码等）' : '备注（可选）'}</label>
+      <textarea id="edNotes" class="input ${kind === 'secureNote' ? 'mono' : ''}" rows="${kind === 'secureNote' ? 5 : 2}">${esc(existing?.notes || '')}</textarea>
+      <p id="edErr" class="err-text"></p>
+      <button id="btnEdSave" class="btn primary lg" style="margin-top:6px">AES-256-GCM 加密保存</button>
+    `);
+
+    const renderCustomFields = () => {
+      const wrap = $('customFieldsWrap');
+      const fields = customSections[0].fields;
+      if (!fields.length) {
+        wrap.innerHTML = '<span style="font-size:12px;color:var(--sub)">暂无扩展字段，可在右上角选择类型（如 TOTP 动态验证码、安全问题等）添加。</span>';
+        return;
+      }
+      wrap.innerHTML = fields.map((f, idx) => `
+        <div class="row-gap" style="background:var(--card);padding:8px;border-radius:10px;border:1px solid var(--line)">
+          <input class="input" style="width:115px;flex:none" data-cf-lbl="${idx}" placeholder="字段名" value="${esc(f.label)}" />
+          <input class="input mono" data-cf-val="${idx}" placeholder="${f.type === 'otp' ? 'Base32 密钥' : '字段内容'}" value="${esc(f.value)}" />
+          <button type="button" class="ghost-icon" data-cf-del="${idx}">✕</button>
+        </div>`).join('');
+      wrap.querySelectorAll('[data-cf-lbl]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfLbl)].label = e.target.value; }));
+      wrap.querySelectorAll('[data-cf-val]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfVal)].value = e.target.value; }));
+      wrap.querySelectorAll('[data-cf-del]').forEach((b) => b.addEventListener('click', () => { fields.splice(Number(b.dataset.cfDel), 1); renderCustomFields(); }));
+    };
+    renderCustomFields();
+
+    document.querySelectorAll('#edKindBar .chip').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.ek; renderForm(); }));
+    $('btnEdGen')?.addEventListener('click', async () => {
+      const r = await api('/api/generator', { mode: 'random', length: 22, includeSymbols: true });
+      $('edPw').value = r.password;
+    });
+    $('btnEdPhrase')?.addEventListener('click', async () => {
+      const r = await api('/api/generator', { mode: 'passphrase', wordCount: 4 });
+      $('edPw').value = r.password;
+    });
+    $('edDbEng')?.addEventListener('change', (e) => {
+      const def = { PostgreSQL: '5432', MySQL: '3306', Redis: '6379', MongoDB: '27017' };
+      if ($('edPort')) $('edPort').value = def[e.target.value] || '5432';
+    });
+    $('btnAddCustomField')?.addEventListener('click', () => {
+      const t = $('edNewFieldType').value;
+      const meta = FIELD_TYPES.find((x) => x.id === t);
+      customSections[0].fields.push({ id: crypto.randomUUID(), type: t, label: meta?.title || t, value: '', region: '', postal: '' });
+      renderCustomFields();
+    });
+    $('btnEdSave').addEventListener('click', async () => {
+      $('edErr').textContent = '';
+      const devMeta = {
+        provider: $('edProvider')?.value?.trim() || '',
+        endpoint: $('edEndpoint')?.value?.trim() || '',
+        envPrefix: ($('edEnvPrefix')?.value?.trim() || '').toUpperCase(),
+        expiresAt: $('edExpiresAt')?.value?.trim() || '',
+        scope: $('edScope')?.value?.trim() || '',
+        host: $('edHost')?.value?.trim() || '',
+        port: $('edPort')?.value?.trim() || '',
+        sshPrivateKey: $('edSshPriv')?.value?.trim() || '',
+        sshPublicKey: $('edSshPub')?.value?.trim() || '',
+        jumpHost: $('edJump')?.value?.trim() || '',
+        dbEngine: $('edDbEng')?.value || '',
+        databaseName: $('edDbName')?.value?.trim() || '',
+        sslMode: $('edSsl')?.value?.trim() || '',
+        noteFormat: $('edNoteFmt')?.value || ''
+      };
+      try {
+        const saved = await api('/api/items/save', {
+          existingId: existing?.id || null,
+          itemKind: kind,
+          title: $('edTitle').value.trim(),
+          domain: $('edDomain')?.value?.trim() || '',
+          username: $('edUser').value.trim(),
+          password: $('edPw')?.value || '',
+          notes: $('edNotes').value.trim(),
+          devMeta,
+          sections: customSections
+        });
+        closeModal();
+        selectedGroupKey = saved.itemKind === 'login' ? saved.domain : `item:${saved.id}`;
+        selectedAccountId = saved.id;
+        showToast('✓ 已通过共享 Rust 核心 AES-256-GCM 加密落盘');
+        await refreshAll();
+      } catch (e) {
+        $('edErr').textContent = e.message;
+      }
+    });
+  };
+  renderForm();
+}
+
+function openPairingModal() {
+  let fetched = null;
+  showModal('面对面 X-Wing 抗量子配对 (ML-KEM-768 + X25519)', `
+    <div class="chip-bar">
+      <button id="tabPairRecv" class="chip active">本机接收（新设备）</button>
+      <button id="tabPairSend" class="chip">向新设备发送当前身份</button>
+    </div>
+    <div id="pairRecvPane">
+      <p style="font-size:13px;color:var(--sub)">开启 3 分钟一次性 X-Wing 接收窗口后，请在 Mac / iPhone / Android 输入本机 IP 与端口，当面核对 6 组指纹。</p>
+      <div id="pairRecvStatus"></div>
+      <button id="btnStartPairRecv" class="btn primary lg" style="margin-top:10px">开启 3 分钟 X-Wing 接收窗口</button>
+    </div>
+    <div id="pairSendPane" class="hidden">
+      <p style="font-size:13px;color:var(--sub)">输入新设备局域网 IP 和端口，核对 6 组指纹完全一致后发送 DPAPI Secret Key 与 KFW1 根密钥信封（绝不传主密码）。</p>
+      <div class="row-gap">
+        <input id="psHost" class="input mono" placeholder="192.168.1.20" value="127.0.0.1" />
+        <input id="psPort" class="input mono" placeholder="端口" style="width:100px;flex:none" />
+      </div>
+      <button id="btnFetchOffer" class="btn secondary lg" style="margin-top:10px">1. 获取新设备公钥与 6 组指纹</button>
+      <div id="pairSendVerify" class="hidden" style="margin-top:12px">
+        <div class="callout ok"><strong>请当面核对 6 组指纹完全一致：</strong><div id="psFp" class="mono" style="font-size:17px;font-weight:800;margin-top:6px"></div></div>
+        <button id="btnConfirmPairSend" class="btn primary lg" style="margin-top:10px">2. 指纹一致 · X-Wing 加密发送</button>
+      </div>
+      <p id="psErr" class="err-text"></p>
+    </div>
+  `);
+
+  $('tabPairRecv').addEventListener('click', () => {
+    $('tabPairRecv').classList.add('active'); $('tabPairSend').classList.remove('active');
+    $('pairRecvPane').classList.remove('hidden'); $('pairSendPane').classList.add('hidden');
+  });
+  $('tabPairSend').addEventListener('click', () => {
+    $('tabPairSend').classList.add('active'); $('tabPairRecv').classList.remove('active');
+    $('pairSendPane').classList.remove('hidden'); $('pairRecvPane').classList.add('hidden');
+  });
+  $('btnStartPairRecv').addEventListener('click', async () => {
+    try {
+      const r = await api('/api/sync/pairing/start', {});
+      $('pairRecvStatus').innerHTML = `
+        <div class="callout ok" style="margin-top:10px">
+          <strong>监听端口 :${r.port}（3 分钟单次有效）</strong>
+          <div class="mono" style="font-size:18px;font-weight:800;margin-top:6px">${esc(r.fingerprint)}</div>
+        </div>`;
+      showToast(`X-Wing 接收窗口已开启 (:${r.port})`);
+    } catch (e) { showToast(e.message); }
+  });
+  $('btnFetchOffer').addEventListener('click', async () => {
+    $('psErr').textContent = '';
+    try {
+      const r = await api('/api/sync/pairing/fetch-offer', { host: $('psHost').value.trim(), port: Number($('psPort').value.trim()) });
+      fetched = r.offer;
+      $('psFp').textContent = r.fingerprint;
+      $('pairSendVerify').classList.remove('hidden');
+    } catch (e) { $('psErr').textContent = e.message; }
+  });
+  $('btnConfirmPairSend').addEventListener('click', async () => {
+    if (!fetched) return;
+    try {
+      const r = await api('/api/sync/pairing/send', { host: $('psHost').value.trim(), port: Number($('psPort').value.trim()), offer: fetched });
+      closeModal();
+      showToast(`✓ 已通过 X-Wing 抗量子通道发送给 ${r.peerName}`);
+      await refreshAll();
+    } catch (e) { $('psErr').textContent = e.message; }
+  });
+}
+
+function openRecoveryModal() {
+  showModal('使用 14 组离线应急卡恢复身份', `
+    <label class="field-label">恢复后的身份名称</label>
+    <input id="rcName" class="input" value="恢复的个人库" />
+    <label class="field-label">14 组离线应急卡（KF1-…）</label>
+    <textarea id="rcKit" class="input mono" rows="2" placeholder="KF1-XXXX-XXXX-..."></textarea>
+    <label class="field-label">主密码</label>
+    <input id="rcPw" type="password" class="input" />
+    <label class="field-label">群晖 / 自建同步中心地址（可选，若为空则填下方 KFW1 Base64）</label>
+    <input id="rcHubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
+    <div class="grid-2" style="gap:8px">
+      <div><label class="field-label">匿名空间 ID</label><input id="rcSpace" class="input mono" placeholder="sp_..." /></div>
+      <div><label class="field-label">设备 Token</label><input id="rcTok" class="input mono" placeholder="keyfold-dev-token" /></div>
+    </div>
+    <label class="field-label">或粘贴本地 root-key.kfwrap (Base64)</label>
+    <textarea id="rcWrap" class="input mono" rows="2"></textarea>
+    <p id="rcErr" class="err-text"></p>
+    <button id="btnRcSubmit" class="btn primary lg" style="margin-top:8px">离线校验应急卡并恢复</button>
+  `);
+  $('btnRcSubmit').addEventListener('click', async () => {
+    $('rcErr').textContent = '';
+    try {
+      await api('/api/identities/recover', {
+        displayName: $('rcName').value.trim(),
+        glyph: 'shield',
+        emergencyKit: $('rcKit').value.trim(),
+        masterPassword: $('rcPw').value,
+        endpointUrl: $('rcHubUrl').value.trim() || null,
+        spaceId: $('rcSpace').value.trim() || null,
+        authToken: $('rcTok').value.trim() || null,
+        wrappedRootBase64: $('rcWrap').value.trim() || null
+      });
+      closeModal();
+      showToast('✓ 应急卡校验通过，保险库已恢复并解锁');
+      await refreshAll();
+    } catch (e) { $('rcErr').textContent = e.message; }
+  });
+}
+
+function openChangePasswordModal() {
+  showModal('修改主密码（仅重包 KFW1 根密钥）', `
+    <label class="field-label">当前主密码</label>
+    <input id="cpOld" type="password" class="input" />
+    <label class="field-label">新主密码</label>
+    <input id="cpNew" type="password" class="input" />
+    <label class="field-label">确认新主密码</label>
+    <input id="cpNew2" type="password" class="input" />
+    <p id="cpErr" class="err-text"></p>
+    <button id="btnCpSave" class="btn primary lg" style="margin-top:8px">验证并更新主密码</button>
+  `);
+  $('btnCpSave').addEventListener('click', async () => {
+    if ($('cpNew').value !== $('cpNew2').value) { $('cpErr').textContent = '两次新密码不一致'; return; }
+    try {
+      await api('/api/identities/change-password', { currentPassword: $('cpOld').value, newPassword: $('cpNew').value });
+      closeModal();
+      showToast('✓ 主密码已更新，根密钥已重新封装');
+    } catch (e) { $('cpErr').textContent = e.message; }
+  });
+}
+
+async function openEmergencyKitModal() {
+  try {
+    const r = await api('/api/identities/emergency-kit');
+    showModal('离线应急卡（KF1）', `
+      <div class="kit-grid">${r.groups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
+      <div class="code-box" style="margin-top:10px">${esc(r.emergencyKitString)}</div>
+      <div class="callout warn" style="margin-top:10px">请纸质抄录并与主密码分开保管，切勿截图存入云相册。</div>
+    `);
+  } catch (e) { showToast(e.message); }
+}
+
+async function doLock() {
+  await api('/api/identities/lock', {});
+  closeModal();
+  revealPassword = false;
+  revealSshKey = false;
+  showToast('🔒 已锁定并清零内存根密钥');
+  await refreshAll();
+}
+
+// MARK: - Global Event Wiring & Keyboard Shortcuts (Ctrl+N, Ctrl+L, Ctrl+Shift+S, Ctrl+F)
+$('btnWelcomeCreate').addEventListener('click', openCreateIdentityModal);
+$('btnWelcomePair').addEventListener('click', openPairingModal);
+$('btnWelcomeRecover').addEventListener('click', openRecoveryModal);
+$('btnUnlockCreate').addEventListener('click', openCreateIdentityModal);
+$('btnUnlockPair').addEventListener('click', openPairingModal);
+$('btnUnlockRecover').addEventListener('click', openRecoveryModal);
+$('btnToggleUnlockPw').addEventListener('click', () => {
+  const inp = $('unlockPassword');
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+});
+$('unlockIdentitySelect').addEventListener('change', async (e) => {
+  await api('/api/identities/switch', { profileId: e.target.value });
+  $('unlockPassword').value = '';
+  await refreshAll();
+});
+$('btnUnlockSubmit').addEventListener('click', async () => {
+  $('unlockErr').textContent = '';
+  const pw = $('unlockPassword').value;
+  if (!pw) { $('unlockErr').textContent = '请输入主密码'; return; }
+  $('btnUnlockSubmit').disabled = true;
+  $('btnUnlockSubmit').textContent = '正在执行 Argon2id 解包根密钥…';
+  try {
+    await api('/api/identities/unlock', { identityId: $('unlockIdentitySelect').value, masterPassword: pw });
+    $('unlockPassword').value = '';
+    await refreshAll();
+  } catch (e) {
+    $('unlockErr').textContent = e.message;
+  } finally {
+    $('btnUnlockSubmit').disabled = false;
+    $('btnUnlockSubmit').textContent = '离线解锁保险库';
+  }
+});
+$('unlockPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnUnlockSubmit').click(); });
+
+$('btnTbNew').addEventListener('click', () => openItemEditorModal(null));
+$('btnTbSync').addEventListener('click', async () => { nav = 'syncCenter'; await refreshAll(); });
+$('btnTbTheme').addEventListener('click', () => { document.body.classList.toggle('dark'); });
+$('btnTbLock').addEventListener('click', doLock);
+
+$('sideIdentitySwitch').addEventListener('change', async (e) => {
+  await api('/api/identities/switch', { profileId: e.target.value });
+  await refreshAll();
+});
+$('btnSideCreateId').addEventListener('click', openCreateIdentityModal);
+$('btnSidePair').addEventListener('click', openPairingModal);
+$('sideSyncCard').addEventListener('click', async () => {
+  nav = (state?.conflicts?.length > 0) ? 'conflicts' : 'syncCenter';
+  await refreshAll();
+});
+document.querySelectorAll('.side-item').forEach((el) => {
+  el.addEventListener('click', async () => {
+    nav = el.dataset.nav;
+    await refreshAll();
+  });
+});
+
+$('btnModalClose').addEventListener('click', closeModal);
+$('modalBackdrop').addEventListener('click', (e) => { if (e.target === $('modalBackdrop')) closeModal(); });
+
+window.addEventListener('keydown', (e) => {
+  if (!state?.isUnlocked) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); openItemEditorModal(null); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') { e.preventDefault(); doLock(); }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); nav = 'syncCenter'; refreshAll(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); $('midSearch')?.focus(); }
+  if (e.key === 'Escape') closeModal();
+});
+
+refreshAll();

@@ -191,6 +191,7 @@ pub struct VaultBridge {
     active_profile_id: Option<String>,
     active_root_key: Option<VaultRootKey>,
     items: Vec<BridgeLoginItem>,
+    last_objects_digest: [u8; 32],
 }
 
 impl std::fmt::Debug for VaultBridge {
@@ -216,6 +217,7 @@ impl VaultBridge {
             active_profile_id,
             active_root_key: None,
             items: Vec::new(),
+            last_objects_digest: [0u8; 32],
         }
     }
 
@@ -226,9 +228,40 @@ impl VaultBridge {
     pub fn lock(&mut self) {
         self.active_root_key = None; // Zeroized automatically on Drop by VaultRootKey!
         self.items.clear();
+        self.last_objects_digest = [0u8; 32];
     }
 
-    pub fn status_json(&self, sas_code: &str) -> JsonValue {
+    /// Hot-reloads `profiles.json` and any new `.kfobj` written on disk by Keyfold Desktop App.
+    pub fn refresh_from_disk_if_changed(&mut self) {
+        let loaded = load_profiles(&self.root_dir);
+        if !loaded.is_empty() {
+            self.profiles = loaded;
+            if self.active_profile_id.is_none() {
+                self.active_profile_id = self.profiles.first().map(|p| p.id.clone());
+            }
+        }
+        let Some(root_key) = self.active_root_key.as_ref() else {
+            return;
+        };
+        let Some(profile) = self
+            .active_profile_id
+            .as_ref()
+            .and_then(|id| self.profiles.iter().find(|p| &p.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let digest = compute_objects_dir_digest(&self.root_dir, &profile.space_id());
+        if digest != self.last_objects_digest
+            && let Ok(items) = reconstruct_items(&self.root_dir, &profile, root_key)
+        {
+            self.items = items;
+            self.last_objects_digest = digest;
+        }
+    }
+
+    pub fn status_json(&mut self, sas_code: &str) -> JsonValue {
+        self.refresh_from_disk_if_changed();
         let identities = JsonValue::Array(self.profiles.iter().map(BridgeProfile::to_json).collect());
         obj(vec![
             ("locked", JsonValue::Bool(!self.is_unlocked())),
@@ -240,6 +273,7 @@ impl VaultBridge {
             ("identities", identities),
             ("itemCount", JsonValue::Number(self.items.len() as i64)),
             ("sasCode", jstr(sas_code)),
+            ("desktopBridge", JsonValue::Bool(false)),
             ("cipherSuite", jstr("ECDH-P256 + HKDF-SHA-256 + AES-256-GCM (KFNM1)")),
         ])
     }
@@ -338,6 +372,7 @@ impl VaultBridge {
             .map_err(|_| "auth_failed")?;
 
         let items = reconstruct_items(&self.root_dir, &profile, &root_key)?;
+        self.last_objects_digest = compute_objects_dir_digest(&self.root_dir, &profile.space_id());
         self.active_profile_id = Some(profile.id.clone());
         self.active_root_key = Some(root_key);
         self.items = items;
@@ -350,7 +385,8 @@ impl VaultBridge {
     }
 
     /// Returns ONLY non-secret metadata matching exact lowercase ASCII domain (`itemKind == "login"` ONLY).
-    pub fn query_domain(&self, domain: &str) -> Result<JsonValue, &'static str> {
+    pub fn query_domain(&mut self, domain: &str) -> Result<JsonValue, &'static str> {
+        self.refresh_from_disk_if_changed();
         if !self.is_unlocked() {
             return Err("vault_locked");
         }
@@ -368,7 +404,8 @@ impl VaultBridge {
         ]))
     }
 
-    pub fn list_items(&self, query: &str, kind_filter: Option<&str>) -> Result<JsonValue, &'static str> {
+    pub fn list_items(&mut self, query: &str, kind_filter: Option<&str>) -> Result<JsonValue, &'static str> {
+        self.refresh_from_disk_if_changed();
         if !self.is_unlocked() {
             return Err("vault_locked");
         }
@@ -396,10 +433,11 @@ impl VaultBridge {
 
     /// Returns full credentials + live RFC 6238 TOTP strictly bound to `expected_domain` when supplied.
     pub fn get_credentials(
-        &self,
+        &mut self,
         item_id: &str,
         expected_domain: Option<&str>,
     ) -> Result<JsonValue, &'static str> {
+        self.refresh_from_disk_if_changed();
         if !self.is_unlocked() {
             return Err("vault_locked");
         }
@@ -441,7 +479,8 @@ impl VaultBridge {
         ]))
     }
 
-    pub fn check_capture(&self, domain: &str, username: &str, password: &str) -> Result<JsonValue, &'static str> {
+    pub fn check_capture(&mut self, domain: &str, username: &str, password: &str) -> Result<JsonValue, &'static str> {
+        self.refresh_from_disk_if_changed();
         if !self.is_unlocked() {
             return Err("vault_locked");
         }
@@ -619,6 +658,7 @@ impl VaultBridge {
         let object_id_hex = bytes_to_hex(sealed.object_id().map_err(|_| "oid_failed")?.as_bytes());
 
         save_sealed_object(&self.root_dir, &profile.space_id(), &object_id_hex, &sealed_bytes)?;
+        self.last_objects_digest = compute_objects_dir_digest(&self.root_dir, &profile.space_id());
         let saved_item = BridgeLoginItem {
             object_id_hex,
             ..new_item
@@ -911,13 +951,33 @@ fn save_secret_key(root: &Path, vault_id: &[u8; 16], sk: &SecretKey) -> Result<(
         let _ = fs::create_dir_all(dir);
         enforce_private_dir(dir);
     }
-    atomic_write(&p, sk.as_bytes())
+    let protected = crate::dpapi::protect_secret_key(sk.as_bytes())?;
+    atomic_write(&p, &protected)
 }
 
 fn load_secret_key(root: &Path, vault_id: &[u8; 16]) -> Result<SecretKey, &'static str> {
     let bytes = fs::read(secret_key_path(root, vault_id)).map_err(|_| "secret_key_missing")?;
-    let arr: [u8; 32] = bytes.try_into().map_err(|_| "secret_key_corrupt")?;
-    Ok(SecretKey::from_bytes(arr))
+    let unwrapped = crate::dpapi::unprotect_secret_key(&bytes)?;
+    Ok(SecretKey::from_bytes(*unwrapped))
+}
+
+fn compute_objects_dir_digest(root: &Path, space_id: &str) -> [u8; 32] {
+    let dir = root.join("spaces").join(space_id).join("objects");
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".kfobj"))
+        .collect();
+    names.sort();
+    let mut hasher = Sha256::new();
+    for n in names {
+        hasher.update(n.as_bytes());
+        hasher.update(b"\n");
+    }
+    hasher.finalize().into()
 }
 
 fn save_wrapped_root(root: &Path, space_id: &str, bytes: &[u8]) -> Result<(), &'static str> {

@@ -5,13 +5,17 @@
 //! ECDH P-256 + HKDF-SHA-256 + AES-256-GCM authenticated tunnel with monotonic
 //! sequence numbers.
 
+pub mod desktop_ipc;
+pub mod dpapi;
 pub mod json;
 pub mod tunnel;
 pub mod vault;
 
+use std::env;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
+use desktop_ipc::{DesktopBridgeClient, default_desktop_ipc_endpoint, ipc_transport_label};
 use json::{JsonValue, jstr, obj, parse_json};
 use tunnel::TunnelSession;
 use vault::VaultBridge;
@@ -19,17 +23,64 @@ use vault::VaultBridge;
 /// Chrome Native Messaging specification hard cap (1 MiB).
 pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
 
+/// Resolves the canonical cross-platform vault directory shared by Desktop App and Native Host:
+/// - Windows: `%LOCALAPPDATA%\Keyfold`
+/// - macOS:   `~/Library/Application Support/Keyfold`
+/// - Linux:   `~/.local/share/keyfold`
+pub fn default_vault_dir() -> PathBuf {
+    if let Ok(explicit) = env::var("KEYFOLD_VAULT_DIR")
+        && !explicit.trim().is_empty()
+    {
+        return PathBuf::from(explicit);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA")
+            && !local_app_data.trim().is_empty()
+        {
+            return PathBuf::from(local_app_data).join("Keyfold");
+        }
+        if let Ok(profile) = env::var("USERPROFILE")
+            && !profile.trim().is_empty()
+        {
+            return PathBuf::from(profile)
+                .join("AppData")
+                .join("Local")
+                .join("Keyfold");
+        }
+    }
+    if let Ok(home) = env::var("HOME") {
+        #[cfg(target_os = "macos")]
+        {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Keyfold");
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            return PathBuf::from(home).join(".local").join("share").join("keyfold");
+        }
+    }
+    PathBuf::from("./keyfold-vault")
+}
+
 #[derive(Debug)]
 pub struct NativeHostServer {
     vault: VaultBridge,
     session: Option<TunnelSession>,
+    desktop_ipc_endpoint: String,
+    desktop_client: Option<DesktopBridgeClient>,
 }
 
 impl NativeHostServer {
     pub fn new(vault_dir: PathBuf) -> Self {
+        let desktop_ipc_endpoint = default_desktop_ipc_endpoint(&vault_dir);
         Self {
             vault: VaultBridge::open(vault_dir),
             session: None,
+            desktop_ipc_endpoint,
+            desktop_client: None,
         }
     }
 
@@ -85,6 +136,7 @@ impl NativeHostServer {
                         Err(err) => {
                             // Fail closed: tear down session and lock vault on replay/tamper!
                             self.session = None;
+                            self.desktop_client = None;
                             self.vault.lock();
                             return error_frame(err);
                         }
@@ -123,6 +175,43 @@ impl NativeHostServer {
         }
     }
 
+    fn try_dispatch_via_desktop_bridge(&mut self, req: &JsonValue, browser_sas: &str) -> Option<JsonValue> {
+        // Only try attaching to Desktop Bridge if local standalone vault isn't actively unlocked.
+        if self.desktop_client.is_none()
+            && !self.vault.is_unlocked()
+            && let Ok(client) = DesktopBridgeClient::connect(&self.desktop_ipc_endpoint)
+        {
+            self.desktop_client = Some(client);
+        }
+        let client = self.desktop_client.as_mut()?;
+        match client.call_rpc(req) {
+            Ok(mut reply) => {
+                // If the desktop app explicitly has browser session sharing disabled, fall back cleanly.
+                if reply.get_bool("ok") == Some(false)
+                    && reply.get_str("error") == Some("desktop_bridge_disabled")
+                {
+                    self.desktop_client = None;
+                    return None;
+                }
+                if req.get_str("op") == Some("status")
+                    && let JsonValue::Object(ref mut map) = reply
+                    && let Some(JsonValue::Object(data_map)) = map.get_mut("data")
+                {
+                    data_map.insert("desktopBridge".to_string(), JsonValue::Bool(true));
+                    data_map.insert("desktopTransport".to_string(), jstr(ipc_transport_label()));
+                    data_map.insert("desktopSasCode".to_string(), jstr(client.sas_code()));
+                    data_map.insert("sasCode".to_string(), jstr(browser_sas));
+                }
+                Some(reply)
+            }
+            Err(_) => {
+                // Desktop app closed or restarted — tear down client cleanly and fall back to local vault.
+                self.desktop_client = None;
+                None
+            }
+        }
+    }
+
     fn dispatch_rpc(&mut self, req: &JsonValue) -> JsonValue {
         let req_id = req.get_str("id").unwrap_or("").to_string();
         let op = req.get_str("op").unwrap_or("");
@@ -131,6 +220,10 @@ impl NativeHostServer {
             .as_ref()
             .map(|s| s.sas_code().to_string())
             .unwrap_or_default();
+
+        if let Some(desktop_reply) = self.try_dispatch_via_desktop_bridge(req, &sas) {
+            return desktop_reply;
+        }
 
         let result: Result<JsonValue, &'static str> = match op {
             "status" => Ok(self.vault.status_json(&sas)),

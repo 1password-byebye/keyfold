@@ -1,0 +1,910 @@
+//! End-to-end integration test suite for Keyfold for Windows:
+//! 1. Multi-identity isolation, 5 credential kinds, 8 custom field types, zero-plaintext disk scan, autofill isolation
+//! 2. Real TCP KFS1 LAN direct sync, X-Wing HPKE face-to-face pairing, concurrent conflict & 2-parent merge
+//! 3. Honest Synology Hub status, MissingParent history gap protection & offline 14-group Emergency Kit recovery
+//! 4. Hardened Desktop UI server (Host guard, single-use bootstrap token, HttpOnly cookie, CSRF header, CSP, API roundtrip)
+//! 5. Real LIVE Chrome Native Host (`keyfold-native-host`) <-> Keyfold Windows Desktop `KFNM1` Encrypted Pipe Bridge!
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use base64ct::{Base64, Encoding};
+use keyfold_crypto::{
+    DeviceId, KeyGeneration, RecordHeader, RecordKind, RecordParents, RevisionId, SealedRecord,
+    SecretKey, VaultId, WrappedRootKey, fill_random,
+};
+use keyfold_native_host::NativeHostServer;
+use keyfold_native_host::tunnel::PendingClientHandshake;
+use keyfold_windows::chrome_bridge::start_chrome_bridge_server;
+use keyfold_windows::desktop_server::start_desktop_ui_server;
+use keyfold_windows::models::{
+    DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, HonestSyncState, IdentityGlyph,
+    SyncChannelKind, VaultItemKind, bytes_to_hex,
+};
+use keyfold_windows::platform_win::{build_native_host_manifest, is_valid_chrome_extension_id};
+use keyfold_windows::sync::{CiphertextTransport, ObjectPage, VerifiedSealedObject};
+use keyfold_windows::synology::{SynologyNetworkSafety, evaluate_network_safety};
+use keyfold_windows::vault::{SaveItemInput, VaultController};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+struct TempVaultDir(PathBuf);
+
+impl TempVaultDir {
+    fn new(prefix: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempVaultDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                walk_files(&p, out);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+}
+
+struct SimpleHttpResp {
+    status: u16,
+    headers: BTreeMap<String, String>,
+    body: String,
+}
+
+fn http_request(
+    port: u16,
+    method: &str,
+    target: &str,
+    host_override: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    body: Option<&str>,
+) -> SimpleHttpResp {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+
+    let host_hdr = host_override
+        .map(String::from)
+        .unwrap_or_else(|| format!("127.0.0.1:{port}"));
+    let body_bytes = body.unwrap_or("").as_bytes();
+    let mut req = format!(
+        "{method} {target} HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body_bytes.len()
+    );
+    if body.is_some() {
+        req.push_str("Content-Type: application/json\r\n");
+    }
+    for (k, v) in extra_headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    stream.write_all(body_bytes).unwrap();
+    stream.flush().unwrap();
+
+    let mut resp_bytes = Vec::new();
+    stream.read_to_end(&mut resp_bytes).unwrap();
+    let sep = resp_bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = std::str::from_utf8(&resp_bytes[..sep]).unwrap();
+    let body_str = String::from_utf8_lossy(&resp_bytes[sep + 4..]).to_string();
+
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().unwrap();
+    let status: u16 = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let mut headers = BTreeMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+    SimpleHttpResp {
+        status,
+        headers,
+        body: body_str,
+    }
+}
+
+#[test]
+fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() {
+    let dir = TempVaultDir::new("kf-win-core");
+    let vc = VaultController::open(dir.path().to_path_buf(), Some("Surface Pro 11".into()), None)
+        .unwrap();
+
+    let p1 = vc
+        .create_identity("个人", IdentityGlyph::User, "win-master-pw-1!")
+        .unwrap();
+    assert!(p1.emergency_kit_string.starts_with("KF1-"));
+    assert_eq!(p1.emergency_kit_groups.len(), 14);
+
+    // 1. Standard web login with all 8 custom field types
+    let all_eight = vec![
+        ExtraField { id: Uuid::new_v4().to_string(), field_type: ExtraFieldType::Question, label: "出生地".into(), value: "Hangzhou".into(), region: "".into(), postal: "".into() },
+        ExtraField { id: Uuid::new_v4().to_string(), field_type: ExtraFieldType::Password, label: "恢复口令".into(), value: "Recovery#Win88".into(), region: "".into(), postal: "".into() },
+        ExtraField { id: Uuid::new_v4().to_string(), field_type: ExtraFieldType::Otp, label: "2FA".into(), value: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into(), region: "".into(), postal: "".into() },
+        ExtraField { id: Uuid::new_v4().to_string(), field_type: ExtraFieldType::Text, label: "工号".into(), value: "KF-WIN-01".into(), region: "".into(), postal: "".into() },
+        ExtraField { id: Uuid::new_v4().to_string(), field_type: ExtraFieldType::Url, label: "管理后台".into(), value: "https://admin.aliyun.com".into(), region: "".into(), postal: "".into() },
+        ExtraField { id: Uuid::new_v4().to_string(), field_type: ExtraFieldType::Email, label: "备用邮箱".into(), value: "backup@example.com".into(), region: "".into(), postal: "".into() },
+        ExtraField { id: Uuid::new_v4().to_string(), field_type: ExtraFieldType::Tel, label: "绑定手机".into(), value: "+86 13800138000".into(), region: "".into(), postal: "".into() },
+        ExtraField { id: Uuid::new_v4().to_string(), field_type: ExtraFieldType::Address, label: "账单地址".into(), value: "西湖大道 1 号".into(), region: "杭州".into(), postal: "310000".into() },
+    ];
+    let login = vc
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Aliyun Console".into(),
+            domain: "aliyun.com".into(),
+            username: "admin@company.dev".into(),
+            password: "ConsoleSecret#Win1".into(),
+            totp_secret: String::new(),
+            notes: "ConsoleNoteSecret99".into(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: Some(vec![FieldSection {
+                id: Uuid::new_v4().to_string(),
+                name: "全部 8 类扩展字段".into(),
+                fields: all_eight,
+            }]),
+        })
+        .unwrap();
+
+    // 2. API Credential (AK/SK) with console domain set — MUST NEVER appear in accounts_for_domain!
+    let ak = vc
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::ApiCredential,
+            title: "阿里云生产 OSS".into(),
+            domain: "aliyun.com".into(),
+            username: "LTAI5tWinProdAK001".into(),
+            password: "WinSuperSecretSK998877".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta {
+                provider: "Aliyun OSS".into(),
+                endpoint: "cn-hangzhou".into(),
+                env_prefix: "OSS".into(),
+                scope: "oss:PutObject".into(),
+                ..Default::default()
+            },
+            sections: None,
+        })
+        .unwrap();
+
+    // 3. Server / SSH with PEM key
+    let ssh_pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nWIN_TEST_SSH_PEM_SECRET_BODY\n-----END OPENSSH PRIVATE KEY-----";
+    let srv = vc
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::Server,
+            title: "生产节点-01".into(),
+            domain: String::new(),
+            username: "deploy".into(),
+            password: String::new(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta {
+                host: "10.24.0.15".into(),
+                port: "2222".into(),
+                jump_host: "bastion.internal".into(),
+                ssh_private_key: ssh_pem.into(),
+                ..Default::default()
+            },
+            sections: None,
+        })
+        .unwrap();
+
+    // 4. Database
+    let db = vc
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::Database,
+            title: "订单主库 PG".into(),
+            domain: String::new(),
+            username: "orders_rw".into(),
+            password: "WinPgSecret#88".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta {
+                db_engine: "PostgreSQL".into(),
+                host: "pg-prod.internal".into(),
+                port: "5432".into(),
+                database_name: "orders_prod".into(),
+                ssl_mode: "require".into(),
+                ..Default::default()
+            },
+            sections: None,
+        })
+        .unwrap();
+
+    // 5. Secure Note (.env)
+    let note = vc
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::SecureNote,
+            title: "支付网关 .env".into(),
+            domain: String::new(),
+            username: "prod-env".into(),
+            password: String::new(),
+            totp_secret: String::new(),
+            notes: "STRIPE_WEBHOOK_SECRET=whsec_win_secret_123".into(),
+            dev_meta: DevCredentialMeta {
+                note_format: "env".into(),
+                ..Default::default()
+            },
+            sections: None,
+        })
+        .unwrap();
+
+    // Strict Web-Autofill Isolation
+    let aliyun_autofill = vc.accounts_for_domain("aliyun.com");
+    assert_eq!(aliyun_autofill.len(), 1);
+    assert_eq!(aliyun_autofill[0].id, login.id);
+    assert_eq!(aliyun_autofill[0].item_kind, VaultItemKind::Login);
+
+    // Quick-copy developer snippets
+    assert!(
+        ak.quick_copy_snippet()
+            .unwrap()
+            .value
+            .contains("export OSS_SECRET_ACCESS_KEY='WinSuperSecretSK998877'")
+    );
+    assert_eq!(
+        srv.quick_copy_snippet().unwrap().value,
+        "ssh -J bastion.internal deploy@10.24.0.15 -p 2222"
+    );
+    assert_eq!(
+        db.quick_copy_snippet().unwrap().value,
+        "postgresql://orders_rw:WinPgSecret#88@pg-prod.internal:5432/orders_prod?sslmode=require"
+    );
+    assert_eq!(
+        note.quick_copy_snippet().unwrap().value,
+        "STRIPE_WEBHOOK_SECRET=whsec_win_secret_123"
+    );
+
+    // Create second isolated identity & verify strict wipe on switch
+    let _p2 = vc
+        .create_identity("工作", IdentityGlyph::Work, "win-work-pw-2!")
+        .unwrap();
+    assert_eq!(vc.snapshot().unwrap().items.len(), 0);
+
+    vc.switch_identity(&p1.profile.id).unwrap();
+    assert!(!vc.snapshot().unwrap().is_unlocked);
+    assert!(vc.unlock_selected_identity(None, "wrong-pw").is_err());
+    vc.unlock_selected_identity(None, "win-master-pw-1!").unwrap();
+    assert_eq!(vc.snapshot().unwrap().items.len(), 5);
+
+    // Master Password rotation (zero re-encryption of items)
+    vc.change_master_password("win-master-pw-1!", "win-rotated-pw-9!")
+        .unwrap();
+    vc.lock_current_session();
+    assert!(vc.unlock_selected_identity(None, "win-master-pw-1!").is_err());
+    vc.unlock_selected_identity(None, "win-rotated-pw-9!").unwrap();
+    let reloaded_srv = vc
+        .snapshot()
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|i| i.id == srv.id)
+        .unwrap();
+    assert_eq!(reloaded_srv.dev_meta.ssh_private_key, ssh_pem);
+
+    // Zero plaintext disk scan across ALL persisted files!
+    let forbidden = [
+        "ConsoleSecret#Win1",
+        "Recovery#Win88",
+        "ConsoleNoteSecret99",
+        "LTAI5tWinProdAK001",
+        "WinSuperSecretSK998877",
+        "WIN_TEST_SSH_PEM_SECRET_BODY",
+        "WinPgSecret#88",
+        "whsec_win_secret_123",
+    ];
+    let mut files = Vec::new();
+    walk_files(dir.path(), &mut files);
+    for f in files {
+        let raw = fs::read(&f).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        for needle in forbidden {
+            assert!(!text.contains(needle), "Plaintext '{needle}' leaked in {:?}", f);
+        }
+    }
+}
+
+#[test]
+fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
+    let dir_a = TempVaultDir::new("kf-win-peer-a");
+    let dir_b = TempVaultDir::new("kf-win-peer-b");
+    let dev_a =
+        VaultController::open(dir_a.path().to_path_buf(), Some("Windows Desktop".into()), None)
+            .unwrap();
+    let dev_b =
+        VaultController::open(dir_b.path().to_path_buf(), Some("MacBook Pro".into()), None)
+            .unwrap();
+
+    let master_pw = "xwing-lan-master-2026!";
+    dev_a.create_identity("个人", IdentityGlyph::User, master_pw).unwrap();
+    let initial = dev_a
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Cloudflare".into(),
+            domain: "cloudflare.com".into(),
+            username: "ops@example.com".into(),
+            password: "v1-initial-password".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+
+    // 1. Real TCP X-Wing HPKE Face-to-Face Pairing
+    let (port_b, _offer_b, receiver_fp) = dev_b.start_receiving_pairing(0).unwrap();
+    let (fetched_offer, sender_fp) = dev_a.fetch_peer_pairing_offer("127.0.0.1", port_b).unwrap();
+    assert_eq!(receiver_fp, sender_fp);
+
+    let peer_name = dev_a
+        .complete_xwing_pairing_as_sender(&fetched_offer, "127.0.0.1", port_b)
+        .unwrap();
+    assert_eq!(peer_name, "MacBook Pro");
+
+    // Device B received DPAPI Secret Key + KFW1, remains locked until Master Password is entered!
+    assert!(!dev_b.snapshot().unwrap().is_unlocked);
+    dev_b.unlock_selected_identity(None, master_pw).unwrap();
+
+    // 2. Real TCP KFS1 Ciphertext Sync
+    let port_a = dev_a.start_lan_server(0).unwrap();
+    let sum1 = dev_b
+        .sync_with_lan_peer("127.0.0.1", port_a, Some("Windows Desktop".into()))
+        .unwrap();
+    assert_eq!(sum1.downloaded_count, 1);
+    assert_eq!(sum1.conflict_count, 0);
+    assert_eq!(dev_b.snapshot().unwrap().items[0].password, "v1-initial-password");
+    assert!(matches!(
+        dev_b.snapshot().unwrap().honest_sync_state,
+        HonestSyncState::P2pVerified { .. }
+    ));
+
+    // 3. Concurrent Offline Edits on BOTH devices -> PreserveBranches (2 heads)!
+    dev_a
+        .save_item(SaveItemInput {
+            existing_id: Some(initial.id.clone()),
+            item_kind: VaultItemKind::Login,
+            title: "Cloudflare".into(),
+            domain: "cloudflare.com".into(),
+            username: "ops@example.com".into(),
+            password: "v2-from-windows".into(),
+            totp_secret: String::new(),
+            notes: "win edit".into(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    dev_b
+        .save_item(SaveItemInput {
+            existing_id: Some(initial.id.clone()),
+            item_kind: VaultItemKind::Login,
+            title: "Cloudflare".into(),
+            domain: "cloudflare.com".into(),
+            username: "ops@example.com".into(),
+            password: "v2-from-mac".into(),
+            totp_secret: String::new(),
+            notes: "mac edit".into(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+
+    let conflict_sum = dev_b
+        .sync_with_lan_peer("127.0.0.1", port_a, Some("Windows Desktop".into()))
+        .unwrap();
+    assert_eq!(conflict_sum.conflict_count, 1);
+    let snap_b = dev_b.snapshot().unwrap();
+    assert_eq!(snap_b.conflicts.len(), 1);
+    assert_eq!(snap_b.conflicts[0].branches.len(), 2);
+
+    // 4. Explicit 2-Parent Merge -> converges back to SingleHead on BOTH devices!
+    let conflict = &snap_b.conflicts[0];
+    dev_b
+        .resolve_conflict(
+            &conflict.id,
+            "Cloudflare".into(),
+            "cloudflare.com".into(),
+            "ops@example.com".into(),
+            "v3-merged-final".into(),
+            "Merged Windows + Mac".into(),
+            conflict.branches[0].sections.clone(),
+            Some(VaultItemKind::Login),
+            None,
+        )
+        .unwrap();
+    assert!(dev_b.snapshot().unwrap().conflicts.is_empty());
+
+    let converge_sum = dev_b
+        .sync_with_lan_peer("127.0.0.1", port_a, Some("Windows Desktop".into()))
+        .unwrap();
+    assert_eq!(converge_sum.conflict_count, 0);
+    assert_eq!(dev_a.snapshot().unwrap().items[0].password, "v3-merged-final");
+    assert!(dev_a.snapshot().unwrap().conflicts.is_empty());
+
+    dev_a.stop_lan_server();
+    dev_b.stop_lan_server();
+}
+
+#[test]
+fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery() {
+    assert_eq!(
+        evaluate_network_safety("https://nas.home.arpa:8443"),
+        SynologyNetworkSafety::PrivateOrVpn
+    );
+    assert_eq!(
+        evaluate_network_safety("http://127.0.0.1:8443"),
+        SynologyNetworkSafety::PrivateOrVpn
+    );
+    assert_eq!(
+        evaluate_network_safety("http://192.168.1.20:8443"),
+        SynologyNetworkSafety::InvalidUrl
+    );
+    assert_eq!(
+        evaluate_network_safety("https://sync.public-example.com"),
+        SynologyNetworkSafety::PublicExposureWarning
+    );
+
+    struct MockHub(Mutex<BTreeMap<String, Vec<u8>>>);
+    impl CiphertextTransport for MockHub {
+        fn list(&self, _after: Option<&str>) -> Result<ObjectPage, String> {
+            let ids: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
+            Ok(ObjectPage { ids, next: None })
+        }
+        fn put(&self, obj: &VerifiedSealedObject) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(obj.id_hex.clone(), obj.bytes.clone());
+            Ok(())
+        }
+        fn fetch(&self, oid: &str, _limit: usize) -> Result<Vec<u8>, String> {
+            self.0
+                .lock()
+                .unwrap()
+                .get(oid)
+                .cloned()
+                .ok_or_else(|| "missing".to_string())
+        }
+    }
+
+    let dir = TempVaultDir::new("kf-win-hub");
+    let vc = VaultController::open(dir.path().to_path_buf(), Some("WinPC".into()), None).unwrap();
+    let receipt = vc
+        .create_identity("家庭", IdentityGlyph::House, "family-win-pw!")
+        .unwrap();
+    let item = vc
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Notion".into(),
+            domain: "notion.so".into(),
+            username: "home@example.com".into(),
+            password: "notion-win-secret".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+
+    vc.bind_synology_hub("https://nas.home.arpa:8443", "dev-token", true)
+        .unwrap();
+    let hub = MockHub(Mutex::new(BTreeMap::new()));
+    let push = vc
+        .sync_with_transport(&hub, SyncChannelKind::SynologyHub, None, None)
+        .unwrap();
+    assert_eq!(push.uploaded_count, 1);
+    assert!(!push.checkpoint_verified);
+    assert!(matches!(
+        vc.snapshot().unwrap().honest_sync_state,
+        HonestSyncState::HubUnverified { .. }
+    ));
+
+    // Inject an orphan child revision with missing parent -> MUST pause sync atomically!
+    let wrapped = vc
+        .storage()
+        .load_wrapped_root_key(&receipt.profile.space_id())
+        .unwrap();
+    let sk = SecretKey::from_emergency_kit_string(&receipt.emergency_kit_string).unwrap();
+    let vid = receipt.profile.vault_id_bytes().unwrap();
+    let rk = WrappedRootKey::from_bytes(&wrapped)
+        .unwrap()
+        .open_with_password("family-win-pw!", &sk, VaultId(vid))
+        .unwrap();
+
+    let mut orphan_rev = [0u8; 32];
+    let mut missing_parent = [0u8; 32];
+    fill_random(&mut orphan_rev).unwrap();
+    fill_random(&mut missing_parent).unwrap();
+    let mut orphan_item = item.clone();
+    orphan_item.revision_id_base64 = Base64::encode_string(&orphan_rev);
+    orphan_item.password = "tampered-orphan".into();
+    let sealed_orphan = SealedRecord::seal(
+        &rk,
+        RecordHeader {
+            kind: RecordKind::ItemRevision,
+            vault_id: VaultId(vid),
+            key_generation: KeyGeneration::INITIAL,
+            revision_id: RevisionId(orphan_rev),
+            parents: RecordParents::Edit(RevisionId(missing_parent)),
+            author: DeviceId(receipt.profile.local_device_id_bytes().unwrap()),
+        },
+        &serde_json::to_vec(&orphan_item).unwrap(),
+    )
+    .unwrap();
+    let orphan_oid = bytes_to_hex(sealed_orphan.object_id().unwrap().as_bytes());
+    hub.0
+        .lock()
+        .unwrap()
+        .insert(orphan_oid.clone(), sealed_orphan.to_bytes().unwrap());
+
+    let gap = vc
+        .sync_with_transport(&hub, SyncChannelKind::SynologyHub, None, None)
+        .unwrap();
+    assert!(gap.missing_parent_hex.is_some());
+    assert_eq!(gap.downloaded_count, 0);
+    assert_eq!(vc.snapshot().unwrap().items[0].password, "notion-win-secret");
+    assert!(matches!(
+        vc.snapshot().unwrap().honest_sync_state,
+        HonestSyncState::HistoryGapPaused { .. }
+    ));
+
+    // Remove orphan and recover onto a brand-new Windows PC using ONLY 14-group KF1 Emergency Kit!
+    hub.0.lock().unwrap().remove(&orphan_oid);
+    let fresh_dir = TempVaultDir::new("kf-win-recovered");
+    let fresh_pc =
+        VaultController::open(fresh_dir.path().to_path_buf(), Some("New Win11".into()), None)
+            .unwrap();
+    fresh_pc
+        .recover_identity(
+            "恢复的家庭库",
+            IdentityGlyph::House,
+            &receipt.emergency_kit_string,
+            "family-win-pw!",
+            &wrapped,
+            None,
+            None,
+        )
+        .unwrap();
+    let rec_sync = fresh_pc
+        .sync_with_transport(&hub, SyncChannelKind::SynologyHub, None, None)
+        .unwrap();
+    assert_eq!(rec_sync.downloaded_count, 1);
+    assert_eq!(
+        fresh_pc.snapshot().unwrap().items[0].password,
+        "notion-win-secret"
+    );
+}
+
+#[test]
+fn test_hardened_desktop_ui_server_bootstrap_csrf_and_api_roundtrip() {
+    let dir = TempVaultDir::new("kf-win-ui");
+    let vc =
+        VaultController::open(dir.path().to_path_buf(), Some("WinUI Test".into()), None).unwrap();
+    let srv = start_desktop_ui_server(vc).unwrap();
+    let boot_path = srv
+        .bootstrap_url
+        .split_once(&format!("127.0.0.1:{}", srv.port))
+        .unwrap()
+        .1;
+
+    // 1. DNS Rebinding protection: wrong Host header MUST fail 403!
+    let r_bad_host = http_request(srv.port, "GET", boot_path, Some("evil.attacker:80"), &[], None);
+    assert_eq!(r_bad_host.status, 403);
+
+    // 2. Unauthenticated /api/state MUST fail 401
+    let r_unauth = http_request(srv.port, "GET", "/api/state", None, &[], None);
+    assert_eq!(r_unauth.status, 401);
+
+    // 3. First bootstrap succeeds and issues HttpOnly; SameSite=Strict cookie + CSP + X-Frame-Options
+    let r_boot = http_request(srv.port, "GET", boot_path, None, &[], None);
+    assert_eq!(r_boot.status, 200);
+    let set_cookie = r_boot.headers.get("set-cookie").unwrap().clone();
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Strict"));
+    assert!(r_boot.headers.contains_key("content-security-policy"));
+    assert_eq!(
+        r_boot.headers.get("x-frame-options").map(String::as_str),
+        Some("DENY")
+    );
+    assert!(r_boot.body.contains(&srv.csrf_token));
+
+    // 4. Replaying single-use bootstrap token MUST fail 401!
+    let r_replay = http_request(srv.port, "GET", boot_path, None, &[], None);
+    assert_eq!(r_replay.status, 401);
+
+    let cookie_kv = set_cookie.split(';').next().unwrap();
+
+    // 5. Valid cookie WITHOUT X-Keyfold-CSRF header MUST fail 401!
+    let r_no_csrf = http_request(
+        srv.port,
+        "GET",
+        "/api/state",
+        None,
+        &[("Cookie", cookie_kv)],
+        None,
+    );
+    assert_eq!(r_no_csrf.status, 401);
+
+    // 6. Valid cookie + X-Keyfold-CSRF succeeds cleanly on GET & POST API roundtrips!
+    let auth_headers = [("Cookie", cookie_kv), ("X-Keyfold-CSRF", &srv.csrf_token)];
+    let r_ok = http_request(srv.port, "GET", "/api/state", None, &auth_headers, None);
+    assert_eq!(r_ok.status, 200);
+    let body: Value = serde_json::from_str(&r_ok.body).unwrap();
+    assert_eq!(body["ok"], true);
+
+    let r_create = http_request(
+        srv.port,
+        "POST",
+        "/api/identities/create",
+        None,
+        &auth_headers,
+        Some(
+            &json!({
+                "displayName": "WinUI测试身份",
+                "glyph": "work",
+                "masterPassword": "ui-test-password-1!"
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(r_create.status, 200);
+    let created: Value = serde_json::from_str(&r_create.body).unwrap();
+    assert_eq!(created["ok"], true);
+    assert_eq!(created["data"]["emergencyKitGroups"].as_array().unwrap().len(), 14);
+
+    let r_save = http_request(
+        srv.port,
+        "POST",
+        "/api/items/save",
+        None,
+        &auth_headers,
+        Some(
+            &json!({
+                "itemKind": "apiCredential",
+                "title": "AWS Prod AK",
+                "username": "AKIAWINUI0001",
+                "password": "secret_ui_api_value",
+                "devMeta": { "provider": "AWS", "envPrefix": "AWS" }
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(r_save.status, 200);
+    let saved: Value = serde_json::from_str(&r_save.body).unwrap();
+    assert_eq!(saved["ok"], true);
+    assert_eq!(saved["data"]["itemKind"], "apiCredential");
+}
+
+#[test]
+fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge() {
+    let dir = TempVaultDir::new("kf-win-chrome-bridge");
+    let ipc_endpoint = keyfold_native_host::desktop_ipc::default_desktop_ipc_endpoint(dir.path());
+    let desktop = VaultController::open(
+        dir.path().to_path_buf(),
+        Some("Windows Workstation".into()),
+        Some(ipc_endpoint),
+    )
+    .unwrap();
+
+    // 1. Start live KFNM1 encrypted pipe bridge inside Keyfold for Windows Desktop!
+    let _bridge_handle = start_chrome_bridge_server(desktop.clone()).unwrap();
+
+    // 2. Unlock Desktop App and store a Web Login + AK/SK + SSH Server with PEM private key
+    desktop
+        .create_identity("个人", IdentityGlyph::User, "desktop-bridge-master!")
+        .unwrap();
+    let gh = desktop
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "GitHub".into(),
+            domain: "github.com".into(),
+            username: "win_dev@example.com".into(),
+            password: "GitHubDesktopSecret!99".into(),
+            totp_secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    let ak = desktop
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::ApiCredential,
+            title: "阿里云生产 OSS".into(),
+            domain: "aliyun.com".into(),
+            username: "LTAI5tBridgeDesktopAK".into(),
+            password: "DesktopBridgeSecretSK!".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta {
+                provider: "Aliyun OSS".into(),
+                env_prefix: "OSS".into(),
+                ..Default::default()
+            },
+            sections: None,
+        })
+        .unwrap();
+    let ssh_pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nDESKTOP_BRIDGE_SSH_SECRET\n-----END OPENSSH PRIVATE KEY-----";
+    let srv = desktop
+        .save_item(SaveItemInput {
+            existing_id: None,
+            item_kind: VaultItemKind::Server,
+            title: "核心节点".into(),
+            domain: String::new(),
+            username: "root".into(),
+            password: String::new(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta {
+                host: "10.0.0.5".into(),
+                port: "22".into(),
+                ssh_private_key: ssh_pem.into(),
+                ..Default::default()
+            },
+            sections: None,
+        })
+        .unwrap();
+
+    // 3. Drive a REAL `keyfold-native-host` (identical binary Chrome Extension spawns over stdio!)
+    let mut host = NativeHostServer::new(dir.path().to_path_buf());
+
+    // Chrome Web Crypto -> Native Host KFNM1 Handshake
+    let pending = PendingClientHandshake::initiate().unwrap();
+    let hello = json!({
+        "v": 1,
+        "type": "hello",
+        "client_epk_b64": pending.client_epk_b64,
+        "client_nonce_b64": pending.client_nonce_b64,
+    });
+    let hello_reply: Value =
+        serde_json::from_str(&host.handle_raw_message(&hello.to_string())).unwrap();
+    assert_eq!(hello_reply["type"], "hello_ok");
+    let mut chrome_tunnel = pending
+        .finish(
+            hello_reply["host_epk_b64"].as_str().unwrap(),
+            hello_reply["host_nonce_b64"].as_str().unwrap(),
+        )
+        .unwrap();
+
+    let mut call_chrome = |req: Value| -> Value {
+        let env = chrome_tunnel
+            .seal_to_host(req.to_string().as_bytes())
+            .unwrap();
+        let wire = json!({
+            "v": 1, "type": "enc", "seq": env.seq, "iv_b64": env.iv_b64, "ct_b64": env.ct_b64
+        });
+        let raw_resp: Value =
+            serde_json::from_str(&host.handle_raw_message(&wire.to_string())).unwrap();
+        assert_eq!(raw_resp["type"], "enc");
+        let pt = chrome_tunnel
+            .open_from_host(
+                raw_resp["seq"].as_u64().unwrap(),
+                raw_resp["iv_b64"].as_str().unwrap(),
+                raw_resp["ct_b64"].as_str().unwrap(),
+            )
+            .unwrap();
+        serde_json::from_slice(&pt).unwrap()
+    };
+
+    // A. Status: Chrome is INSTANTLY unlocked via Windows Desktop encrypted pipe!
+    let st = call_chrome(json!({ "id": "1", "op": "status" }));
+    assert_eq!(st["ok"], true);
+    assert_eq!(st["data"]["locked"], false);
+    assert_eq!(st["data"]["desktopBridge"], true);
+    assert!(st["data"]["desktopSasCode"].as_str().unwrap().contains(' '));
+    assert_eq!(st["data"]["itemCount"], 3);
+
+    // B. Autofill query_domain: GitHub returned; Aliyun AK/SK STRICTLY BLOCKED from web autofill!
+    let q_gh = call_chrome(json!({ "id": "2", "op": "query_domain", "domain": "github.com" }));
+    assert_eq!(q_gh["data"]["accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(q_gh["data"]["accounts"][0]["username"], "win_dev@example.com");
+
+    let q_ali = call_chrome(json!({ "id": "3", "op": "query_domain", "domain": "aliyun.com" }));
+    assert_eq!(q_ali["data"]["accounts"].as_array().unwrap().len(), 0);
+
+    let blocked_ak = call_chrome(json!({
+        "id": "4", "op": "get_credentials", "itemId": ak.id, "expectedDomain": "aliyun.com"
+    }));
+    assert_eq!(blocked_ak["ok"], false);
+    assert_eq!(blocked_ak["error"], "domain_mismatch_blocked");
+
+    // C. Explicit get_credentials for GitHub returns password + live 6-digit Rust TOTP!
+    let creds = call_chrome(json!({
+        "id": "5", "op": "get_credentials", "itemId": gh.id, "expectedDomain": "github.com"
+    }));
+    assert_eq!(creds["ok"], true);
+    assert_eq!(creds["data"]["password"], "GitHubDesktopSecret!99");
+    assert_eq!(creds["data"]["totpCode"].as_str().unwrap().len(), 6);
+
+    // D. list_items redacts sshPrivateKey; explicit get_credentials without expectedDomain reveals full PEM
+    let list_srv = call_chrome(json!({ "id": "6", "op": "list_items", "itemKind": "server" }));
+    assert_eq!(list_srv["data"]["items"].as_array().unwrap().len(), 1);
+    assert!(list_srv["data"]["items"][0]["devMeta"]["sshPrivateKey"].is_null());
+
+    let full_srv = call_chrome(json!({ "id": "7", "op": "get_credentials", "itemId": srv.id }));
+    assert_eq!(full_srv["data"]["devMeta"]["sshPrivateKey"], ssh_pem);
+
+    // E. Save a new password captured from Chrome -> IMMEDIATELY appears in Windows Desktop App!
+    let cap_save = call_chrome(json!({
+        "id": "8",
+        "op": "save_item",
+        "itemKind": "login",
+        "title": "GitLab",
+        "domain": "gitlab.com",
+        "username": "captured_from_chrome@example.com",
+        "password": "CapturedPassword#2026"
+    }));
+    assert_eq!(cap_save["ok"], true);
+    let desktop_gitlab = desktop.accounts_for_domain("gitlab.com");
+    assert_eq!(desktop_gitlab.len(), 1);
+    assert_eq!(desktop_gitlab[0].password, "CapturedPassword#2026");
+
+    // F. Disable desktop session sharing -> Chrome MUST fail-closed (no longer inherits unlocked session!)
+    desktop.set_share_session_with_browser(false).unwrap();
+    let after_disable = call_chrome(json!({ "id": "9", "op": "status" }));
+    assert_eq!(after_disable["ok"], true);
+    assert_eq!(after_disable["data"]["locked"], true);
+
+    // G. Re-enable sharing & then lock Windows Desktop App -> Chrome IMMEDIATELY sees locked state!
+    desktop.set_share_session_with_browser(true).unwrap();
+    let re_enabled = call_chrome(json!({ "id": "10", "op": "status" }));
+    assert_eq!(re_enabled["data"]["locked"], false);
+    assert_eq!(re_enabled["data"]["desktopBridge"], true);
+
+    desktop.lock_current_session();
+    let after_lock = call_chrome(json!({ "id": "11", "op": "query_domain", "domain": "github.com" }));
+    assert_eq!(after_lock["ok"], false);
+    assert_eq!(after_lock["error"], "vault_locked");
+}
+
+#[test]
+fn test_chrome_manifest_validation_and_extension_id_guard() {
+    assert!(is_valid_chrome_extension_id("abcdefghijklmnopabcdefghijklmnop"));
+    assert!(!is_valid_chrome_extension_id("abcdefghijklmnopqrstuvwxyzabcdef")); // q..z invalid in Chrome IDs
+    assert!(!is_valid_chrome_extension_id("invalid-ext-id"));
+    assert!(!is_valid_chrome_extension_id("ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP"));
+    assert!(
+        build_native_host_manifest(Path::new(r"C:\Keyfold\keyfold-native-host.exe"), "bad").is_err()
+    );
+
+    let manifest = build_native_host_manifest(
+        Path::new(r"C:\Users\dev\AppData\Local\Keyfold\native-host\keyfold-native-host.exe"),
+        "abcdefghijklmnopabcdefghijklmnop",
+    )
+    .unwrap();
+    let parsed: Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(parsed["name"], "app.keyfold.native_host");
+    assert_eq!(parsed["type"], "stdio");
+    assert_eq!(
+        parsed["allowed_origins"][0],
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnop/"
+    );
+}

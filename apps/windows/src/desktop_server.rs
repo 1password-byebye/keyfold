@@ -1,0 +1,908 @@
+//! Hardened local Indigo 21 Desktop UI server for Keyfold for Windows.
+//!
+//! Pure-std HTTP/1.1 server (`std::net::TcpListener`, zero third-party web framework bloat)
+//! enforcing strict desktop security boundaries:
+//! - Binds strictly to `127.0.0.1:0` (ephemeral loopback port).
+//! - Single-use 256-bit CSPRNG bootstrap nonce exchanged on initial window open for an
+//!   `HttpOnly; SameSite=Strict` session cookie + `X-Keyfold-CSRF` header token.
+//! - Rejects ANY request with mismatched `Host` (blocks DNS rebinding).
+//! - Rejects ANY `/api/*` request with missing/wrong `kf_sid` cookie OR `X-Keyfold-CSRF` header.
+//! - Note: Chrome Extension communication NEVER touches this HTTP server — it uses Chrome
+//!   Native Messaging stdio + Windows Named Pipe `KFNM1` (`chrome_bridge.rs`).
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use base64ct::{Base64, Encoding};
+use keyfold_crypto::fill_random;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::models::{
+    DevCredentialMeta, FieldSection, IdentityGlyph, PairingOfferDTO, VaultItemKind, bytes_to_hex,
+};
+use crate::platform_win;
+use crate::synology::evaluate_network_safety;
+use crate::vault::{SaveItemInput, VaultController};
+
+const INDEX_HTML: &str = include_str!("../ui/index.html");
+const STYLES_CSS: &str = include_str!("../ui/styles.css");
+const APP_JS: &str = include_str!("../ui/app.js");
+
+const MAX_HEADER_BYTES: usize = 32 * 1024;
+const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+
+const CSP_HEADER: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+struct UiServerState {
+    vault: Arc<VaultController>,
+    expected_host: String,
+    bootstrap_token: String,
+    bootstrap_consumed: AtomicBool,
+    session_cookie: String,
+    csrf_token: String,
+}
+
+pub struct DesktopUiServerHandle {
+    pub port: u16,
+    pub bootstrap_url: String,
+    pub session_cookie: String,
+    pub csrf_token: String,
+    running: Arc<AtomicBool>,
+}
+
+impl std::fmt::Debug for DesktopUiServerHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesktopUiServerHandle")
+            .field("port", &self.port)
+            .finish()
+    }
+}
+
+impl DesktopUiServerHandle {
+    pub fn stop(&self) {
+        self.running.store(false, Ordering::SeqCst);
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+    }
+}
+
+impl Drop for DesktopUiServerHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct HttpRequest {
+    method: String,
+    path: String,
+    query: String,
+    headers: BTreeMap<String, String>,
+    body: Vec<u8>,
+}
+
+struct HttpResponse {
+    status: u16,
+    reason: &'static str,
+    content_type: &'static str,
+    extra_headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl HttpResponse {
+    fn text(status: u16, reason: &'static str, content_type: &'static str, body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status,
+            reason,
+            content_type,
+            extra_headers: Vec::new(),
+            body: body.into(),
+        }
+    }
+
+    fn json_val(status: u16, reason: &'static str, val: &Value) -> Self {
+        let bytes = serde_json::to_vec(val).unwrap_or_else(|_| b"{\"ok\":false,\"error\":\"encode\"}".to_vec());
+        Self::text(status, reason, "application/json; charset=utf-8", bytes)
+    }
+
+    fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.extra_headers.push((name.into(), value.into()));
+        self
+    }
+}
+
+fn random_hex_32() -> Result<String, String> {
+    let mut buf = [0u8; 32];
+    fill_random(&mut buf).map_err(|_| "CSPRNG 生成会话令牌失败".to_string())?;
+    Ok(bytes_to_hex(&buf))
+}
+
+pub fn start_desktop_ui_server(
+    vault: Arc<VaultController>,
+) -> Result<DesktopUiServerHandle, String> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("无法绑定本机 UI 端口：{e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("无法读取 UI 端口：{e}"))?
+        .port();
+
+    let bootstrap_token = random_hex_32()?;
+    let session_cookie = random_hex_32()?;
+    let csrf_token = random_hex_32()?;
+    let expected_host = format!("127.0.0.1:{port}");
+    let bootstrap_url = format!("http://{expected_host}/?bootstrap={bootstrap_token}");
+
+    let state = Arc::new(UiServerState {
+        vault,
+        expected_host,
+        bootstrap_token,
+        bootstrap_consumed: AtomicBool::new(false),
+        session_cookie: session_cookie.clone(),
+        csrf_token: csrf_token.clone(),
+    });
+    let running = Arc::new(AtomicBool::new(true));
+    let running_bg = Arc::clone(&running);
+
+    thread::spawn(move || {
+        while running_bg.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if !running_bg.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let st = Arc::clone(&state);
+                    thread::spawn(move || {
+                        handle_connection(stream, st);
+                    });
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    Ok(DesktopUiServerHandle {
+        port,
+        bootstrap_url,
+        session_cookie,
+        csrf_token,
+        running,
+    })
+}
+
+fn handle_connection(mut stream: TcpStream, state: Arc<UiServerState>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_nodelay(true);
+
+    let resp = match read_http_request(&mut stream) {
+        Ok(req) => route_request(&req, &state),
+        Err((status, reason, msg)) => HttpResponse::json_val(
+            status,
+            reason,
+            &json!({ "ok": false, "error": msg }),
+        ),
+    };
+    let _ = write_http_response(&mut stream, &resp);
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, (u16, &'static str, String)> {
+    let mut raw = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
+    let header_end = loop {
+        if let Some(pos) = find_header_end(&raw) {
+            break pos;
+        }
+        if raw.len() >= MAX_HEADER_BYTES {
+            return Err((431, "Request Header Fields Too Large", "headers_too_large".into()));
+        }
+        let n = stream
+            .read(&mut chunk)
+            .map_err(|_| (400, "Bad Request", "read_failed".into()))?;
+        if n == 0 {
+            return Err((400, "Bad Request", "empty_request".into()));
+        }
+        if let Some(slice) = chunk.get(..n) {
+            raw.extend_from_slice(slice);
+        }
+    };
+
+    let header_bytes = raw
+        .get(..header_end)
+        .ok_or_else(|| (400, "Bad Request", "invalid_header_bounds".into()))?;
+    let header_str = std::str::from_utf8(header_bytes)
+        .map_err(|_| (400, "Bad Request", "invalid_utf8_headers".into()))?;
+
+    let mut lines = header_str.split("\r\n");
+    let req_line = lines
+        .next()
+        .ok_or_else(|| (400, "Bad Request", "missing_request_line".into()))?;
+    let mut parts = req_line.split_whitespace();
+    let method = parts
+        .next()
+        .ok_or_else(|| (400, "Bad Request", "missing_method".into()))?
+        .to_string();
+    let target = parts
+        .next()
+        .ok_or_else(|| (400, "Bad Request", "missing_target".into()))?;
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (target.to_string(), String::new()),
+    };
+
+    let mut headers = BTreeMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_string();
+            headers
+                .entry(key)
+                .and_modify(|existing: &mut String| {
+                    existing.push_str("; ");
+                    existing.push_str(&val);
+                })
+                .or_insert(val);
+        }
+    }
+
+    if headers.contains_key("transfer-encoding") {
+        return Err((400, "Bad Request", "chunked_not_supported".into()));
+    }
+
+    let content_length: usize = match headers.get("content-length") {
+        Some(v) => v
+            .parse::<usize>()
+            .map_err(|_| (400, "Bad Request", "invalid_content_length".into()))?,
+        None => 0,
+    };
+    if content_length > MAX_BODY_BYTES {
+        return Err((413, "Payload Too Large", "body_too_large".into()));
+    }
+
+    let body_start = header_end.saturating_add(4);
+    let mut body = raw
+        .get(body_start..)
+        .map(|s| s.to_vec())
+        .unwrap_or_default();
+    if body.len() > content_length {
+        body.truncate(content_length);
+    }
+    while body.len() < content_length {
+        let remaining = content_length.saturating_sub(body.len());
+        let to_read = remaining.min(chunk.len());
+        let Some(dst) = chunk.get_mut(..to_read) else {
+            break;
+        };
+        let n = stream
+            .read(dst)
+            .map_err(|_| (400, "Bad Request", "incomplete_body".into()))?;
+        if n == 0 {
+            return Err((400, "Bad Request", "unexpected_eof".into()));
+        }
+        if let Some(slice) = chunk.get(..n) {
+            body.extend_from_slice(slice);
+        }
+    }
+
+    Ok(HttpRequest {
+        method,
+        path,
+        query,
+        headers,
+        body,
+    })
+}
+
+fn write_http_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\n",
+        resp.status,
+        resp.reason,
+        resp.content_type,
+        resp.body.len()
+    );
+    for (k, v) in &resp.extra_headers {
+        head.push_str(k);
+        head.push_str(": ");
+        head.push_str(v);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&resp.body)?;
+    stream.flush()
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn extract_cookie(headers: &BTreeMap<String, String>, name: &str) -> Option<String> {
+    let raw = headers.get("cookie")?;
+    for part in raw.split(';') {
+        if let Some((k, v)) = part.trim().split_once('=')
+            && k.trim() == name
+        {
+            return Some(v.trim().to_string());
+        }
+    }
+    None
+}
+
+fn extract_query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == name
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn verify_host(headers: &BTreeMap<String, String>, state: &UiServerState) -> bool {
+    headers
+        .get("host")
+        .is_some_and(|h| h == &state.expected_host)
+}
+
+fn verify_api_auth(req: &HttpRequest, state: &UiServerState) -> Result<(), HttpResponse> {
+    if !verify_host(&req.headers, state) {
+        return Err(HttpResponse::json_val(
+            403,
+            "Forbidden",
+            &json!({ "ok": false, "error": "invalid_host" }),
+        ));
+    }
+    let cookie_ok = extract_cookie(&req.headers, "kf_sid")
+        .is_some_and(|c| ct_eq(&c, &state.session_cookie));
+    let csrf_ok = req
+        .headers
+        .get("x-keyfold-csrf")
+        .is_some_and(|t| ct_eq(t, &state.csrf_token));
+    if !cookie_ok || !csrf_ok {
+        return Err(HttpResponse::json_val(
+            401,
+            "Unauthorized",
+            &json!({ "ok": false, "error": "unauthorized_ui_session" }),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_json<T: DeserializeOwned>(req: &HttpRequest) -> Result<T, HttpResponse> {
+    serde_json::from_slice(&req.body).map_err(|e| {
+        HttpResponse::json_val(
+            400,
+            "Bad Request",
+            &json!({ "ok": false, "error": format!("请求 JSON 解析失败：{e}") }),
+        )
+    })
+}
+
+fn api_result<T: serde::Serialize>(res: Result<T, String>) -> HttpResponse {
+    match res {
+        Ok(data) => HttpResponse::json_val(200, "OK", &json!({ "ok": true, "data": data })),
+        Err(err) => HttpResponse::json_val(400, "Bad Request", &json!({ "ok": false, "error": err })),
+    }
+}
+
+fn serve_index(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
+    if !verify_host(&req.headers, state) {
+        return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
+    }
+
+    let has_valid_cookie = extract_cookie(&req.headers, "kf_sid")
+        .is_some_and(|c| ct_eq(&c, &state.session_cookie));
+
+    let mut set_cookie_header: Option<String> = None;
+    if !has_valid_cookie {
+        let Some(provided) = extract_query_param(&req.query, "bootstrap") else {
+            return HttpResponse::text(
+                401,
+                "Unauthorized",
+                "text/plain; charset=utf-8",
+                "Keyfold Desktop UI requires single-use bootstrap capability token.",
+            );
+        };
+        if !ct_eq(provided, &state.bootstrap_token)
+            || state.bootstrap_consumed.swap(true, Ordering::SeqCst)
+        {
+            return HttpResponse::text(
+                401,
+                "Unauthorized",
+                "text/plain; charset=utf-8",
+                "Bootstrap token invalid or already consumed.",
+            );
+        }
+        set_cookie_header = Some(format!(
+            "kf_sid={}; HttpOnly; SameSite=Strict; Path=/",
+            state.session_cookie
+        ));
+    }
+
+    let html = INDEX_HTML.replace("__KEYFOLD_CSRF__", &state.csrf_token);
+    let mut resp = HttpResponse::text(200, "OK", "text/html; charset=utf-8", html)
+        .with_header("Content-Security-Policy", CSP_HEADER);
+    if let Some(cookie) = set_cookie_header {
+        resp = resp.with_header("Set-Cookie", cookie);
+    }
+    resp
+}
+
+fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
+    // Static UI assets (still guarded by strict Host verification!)
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/") => return serve_index(req, state),
+        ("GET", "/styles.css") => {
+            if !verify_host(&req.headers, state) {
+                return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
+            }
+            return HttpResponse::text(200, "OK", "text/css; charset=utf-8", STYLES_CSS);
+        }
+        ("GET", "/app.js") => {
+            if !verify_host(&req.headers, state) {
+                return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
+            }
+            return HttpResponse::text(200, "OK", "application/javascript; charset=utf-8", APP_JS);
+        }
+        _ => {}
+    }
+
+    // All /api/* endpoints strictly require Host + HttpOnly Cookie + X-Keyfold-CSRF
+    if let Err(err_resp) = verify_api_auth(req, state) {
+        return err_resp;
+    }
+
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/state") => api_result(state.vault.snapshot()),
+        ("POST", "/api/identities/create") => match parse_json::<CreateIdentityReq>(req) {
+            Ok(body) => {
+                let glyph = IdentityGlyph::from_raw(&body.glyph);
+                api_result(
+                    state
+                        .vault
+                        .create_identity(&body.display_name, glyph, &body.master_password),
+                )
+            }
+            Err(r) => r,
+        },
+        ("POST", "/api/identities/unlock") => match parse_json::<UnlockReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .unlock_selected_identity(body.identity_id.as_deref(), &body.master_password),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/identities/switch") => match parse_json::<SwitchReq>(req) {
+            Ok(body) => api_result(state.vault.switch_identity(&body.profile_id)),
+            Err(r) => r,
+        },
+        ("POST", "/api/identities/lock") => {
+            state.vault.lock_current_session();
+            api_result::<Value>(Ok(json!({ "locked": true })))
+        }
+        ("POST", "/api/identities/change-password") => match parse_json::<ChangePwReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .change_master_password(&body.current_password, &body.new_password)
+                    .map(|()| json!({ "rotated": true })),
+            ),
+            Err(r) => r,
+        },
+        ("GET", "/api/identities/emergency-kit") => {
+            api_result(state.vault.load_emergency_kit().map(|(full, groups)| {
+                json!({ "emergencyKitString": full, "groups": groups })
+            }))
+        }
+        ("POST", "/api/identities/recover") => match parse_json::<RecoverReq>(req) {
+            Ok(body) => handle_recover_identity(body, state),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/groups") => match parse_json::<GroupQueryReq>(req) {
+            Ok(body) => {
+                let kf = body
+                    .kind_filter
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty() && *s != "all")
+                    .map(|s| VaultItemKind::from_raw(Some(s)));
+                let groups =
+                    state
+                        .vault
+                        .platform_groups(&body.query, body.sort_alphabetical, kf);
+                api_result(Ok(groups))
+            }
+            Err(r) => r,
+        },
+        ("POST", "/api/items/save") => match parse_json::<SaveItemInput>(req) {
+            Ok(input) => api_result(state.vault.save_item(input)),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/favorite") => match parse_json::<FavReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .toggle_platform_favorite(&body.group_key)
+                    .map(|fav| json!({ "isFavorite": fav })),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/default-account") => match parse_json::<DefaultAccountReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .set_default_account(&body.account_id, &body.domain)
+                    .map(|()| json!({ "updated": true })),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/totp") => match parse_json::<TotpReq>(req) {
+            Ok(body) => api_result(VaultController::compute_live_totp(&body.secret).map(
+                |(digits, formatted, remaining)| {
+                    json!({
+                        "digits": digits,
+                        "formatted": formatted,
+                        "remainingSeconds": remaining
+                    })
+                },
+            )),
+            Err(r) => r,
+        },
+        ("POST", "/api/clipboard/copy") => match parse_json::<CopyReq>(req) {
+            Ok(body) => {
+                if let Some(ref id) = body.account_id {
+                    state.vault.mark_account_used(id);
+                }
+                api_result(
+                    platform_win::copy_sensitive_ephemeral(&body.secret, body.ttl_seconds)
+                        .map(|()| json!({ "copied": true, "ttlSeconds": body.ttl_seconds })),
+                )
+            }
+            Err(r) => r,
+        },
+        ("POST", "/api/generator") => match parse_json::<GenReq>(req) {
+            Ok(body) => api_result(
+                VaultController::generate_password(
+                    &body.mode,
+                    body.length,
+                    body.include_symbols,
+                    body.word_count,
+                )
+                .map(|pw| json!({ "password": pw })),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/conflicts/demo") => api_result(
+            state
+                .vault
+                .trigger_concurrent_conflict_demo()
+                .map(|()| json!({ "created": true })),
+        ),
+        ("POST", "/api/conflicts/resolve") => match parse_json::<ResolveConflictReq>(req) {
+            Ok(body) => api_result(state.vault.resolve_conflict(
+                &body.item_id,
+                body.title,
+                body.domain,
+                body.username,
+                body.password,
+                body.notes,
+                body.sections,
+                body.item_kind,
+                body.dev_meta,
+            )),
+            Err(r) => r,
+        },
+        ("POST", "/api/sync/lan/sync") => match parse_json::<LanSyncReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .sync_with_lan_peer(&body.host, body.port, body.peer_name),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/sync/pairing/start") => api_result(
+            state
+                .vault
+                .start_receiving_pairing(0)
+                .map(|(port, offer, fp)| json!({ "port": port, "offer": offer, "fingerprint": fp })),
+        ),
+        ("POST", "/api/sync/pairing/cancel") => {
+            state.vault.cancel_receiving_pairing();
+            api_result::<Value>(Ok(json!({ "cancelled": true })))
+        }
+        ("POST", "/api/sync/pairing/fetch-offer") => match parse_json::<PairHostReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .fetch_peer_pairing_offer(&body.host, body.port)
+                    .map(|(offer, fp)| json!({ "offer": offer, "fingerprint": fp })),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/sync/pairing/send") => match parse_json::<PairSendReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .complete_xwing_pairing_as_sender(&body.offer, &body.host, body.port)
+                    .map(|peer| json!({ "peerName": peer })),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/sync/synology/safety") => match parse_json::<SafetyReq>(req) {
+            Ok(body) => api_result(Ok(json!({
+                "safety": evaluate_network_safety(&body.endpoint_url),
+            }))),
+            Err(r) => r,
+        },
+        ("POST", "/api/sync/synology/bind") => match parse_json::<SynologyBindReq>(req) {
+            Ok(body) => api_result(state.vault.bind_synology_hub(
+                &body.endpoint_url,
+                &body.auth_token,
+                body.approve_immediately,
+            )),
+            Err(r) => r,
+        },
+        ("POST", "/api/sync/synology/sync") => api_result(state.vault.run_synology_async_sync()),
+        ("POST", "/api/sync/synology/unbind") => api_result(
+            state
+                .vault
+                .unbind_synology_hub()
+                .map(|()| json!({ "unbound": true })),
+        ),
+        ("POST", "/api/chrome/share-session") => match parse_json::<ShareSessionReq>(req) {
+            Ok(body) => api_result(state.vault.set_share_session_with_browser(body.enabled)),
+            Err(r) => r,
+        },
+        ("POST", "/api/chrome/register") => match parse_json::<ChromeRegisterReq>(req) {
+            Ok(body) => {
+                let bin = body
+                    .custom_binary
+                    .filter(|s| !s.trim().is_empty())
+                    .map(PathBuf::from);
+                api_result(state.vault.register_chrome_host(&body.extension_id, bin))
+            }
+            Err(r) => r,
+        },
+        ("POST", "/api/chrome/unregister") => api_result(state.vault.unregister_chrome_host()),
+        _ => HttpResponse::json_val(
+            404,
+            "Not Found",
+            &json!({ "ok": false, "error": "not_found" }),
+        ),
+    }
+}
+
+fn handle_recover_identity(body: RecoverReq, state: &UiServerState) -> HttpResponse {
+    let glyph = IdentityGlyph::from_raw(&body.glyph);
+    if let Some(ep) = body.endpoint_url.filter(|s| !s.trim().is_empty()) {
+        let space = body.space_id.unwrap_or_default();
+        let tok = body.auth_token.unwrap_or_default();
+        return api_result(state.vault.recover_identity_from_hub(
+            &body.display_name,
+            glyph,
+            &body.emergency_kit,
+            &body.master_password,
+            &space,
+            &ep,
+            &tok,
+        ));
+    }
+
+    let Some(b64) = body.wrapped_root_base64 else {
+        return api_result::<Value>(Err(
+            "请提供 KFW1 根密钥信封 Base64，或填写群晖/自建同步中心地址与空间 ID".to_string(),
+        ));
+    };
+    let Ok(bytes) = Base64::decode_vec(b64.trim()) else {
+        return api_result::<Value>(Err("KFW1 Base64 格式无效".to_string()));
+    };
+    api_result(state.vault.recover_identity(
+        &body.display_name,
+        glyph,
+        &body.emergency_kit,
+        &body.master_password,
+        &bytes,
+        None,
+        None,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateIdentityReq {
+    display_name: String,
+    #[serde(default)]
+    glyph: String,
+    master_password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnlockReq {
+    identity_id: Option<String>,
+    master_password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SwitchReq {
+    profile_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChangePwReq {
+    current_password: String,
+    new_password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoverReq {
+    display_name: String,
+    #[serde(default)]
+    glyph: String,
+    emergency_kit: String,
+    master_password: String,
+    wrapped_root_base64: Option<String>,
+    space_id: Option<String>,
+    endpoint_url: Option<String>,
+    auth_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupQueryReq {
+    #[serde(default)]
+    query: String,
+    #[serde(default)]
+    sort_alphabetical: bool,
+    kind_filter: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FavReq {
+    group_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DefaultAccountReq {
+    account_id: String,
+    domain: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TotpReq {
+    secret: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyReq {
+    secret: String,
+    #[serde(default = "default_ttl")]
+    ttl_seconds: u64,
+    account_id: Option<String>,
+}
+
+fn default_ttl() -> u64 {
+    45
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GenReq {
+    #[serde(default = "default_gen_mode")]
+    mode: String,
+    #[serde(default = "default_gen_len")]
+    length: usize,
+    #[serde(default = "default_true")]
+    include_symbols: bool,
+    #[serde(default = "default_words")]
+    word_count: usize,
+}
+
+fn default_gen_mode() -> String {
+    "random".to_string()
+}
+fn default_gen_len() -> usize {
+    22
+}
+fn default_true() -> bool {
+    true
+}
+fn default_words() -> usize {
+    4
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResolveConflictReq {
+    item_id: String,
+    title: String,
+    domain: String,
+    username: String,
+    password: String,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    sections: Vec<FieldSection>,
+    item_kind: Option<VaultItemKind>,
+    dev_meta: Option<DevCredentialMeta>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LanSyncReq {
+    host: String,
+    port: u16,
+    peer_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PairHostReq {
+    host: String,
+    port: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PairSendReq {
+    host: String,
+    port: u16,
+    offer: PairingOfferDTO,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SafetyReq {
+    endpoint_url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SynologyBindReq {
+    endpoint_url: String,
+    #[serde(default)]
+    auth_token: String,
+    #[serde(default = "default_true")]
+    approve_immediately: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareSessionReq {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChromeRegisterReq {
+    extension_id: String,
+    custom_binary: Option<String>,
+}

@@ -1,0 +1,860 @@
+//! Cross-platform Keyfold vault data models for Keyfold for Windows.
+//!
+//! 100% JSON-compatible with Apple (`Models.swift`), Android (`Models.kt`),
+//! and Rust Native Host (`core/native-host/src/vault.rs`) so encrypted `KFR1`
+//! objects sync transparently across macOS, iOS, Android, Chrome, and Windows.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64ct::{Base64, Encoding};
+use serde::{Deserialize, Serialize};
+use url::Url;
+use uuid::Uuid;
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn bytes_to_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+pub fn hex_to_bytes(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let raw = hex.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        let pair = std::str::from_utf8(raw.get(i..i + 2)?).ok()?;
+        let b = u8::from_str_radix(pair, 16).ok()?;
+        out.push(b);
+        i += 2;
+    }
+    Some(out)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum HonestSyncState {
+    LocalOnly,
+    Queued {
+        count: usize,
+    },
+    P2pVerified {
+        #[serde(rename = "peerName")]
+        peer_name: String,
+        #[serde(rename = "verifiedAtMs")]
+        verified_at_ms: u64,
+    },
+    HubUnverified {
+        #[serde(rename = "endpointHost")]
+        endpoint_host: String,
+        #[serde(rename = "pendingUploads")]
+        pending_uploads: usize,
+        #[serde(rename = "lastSyncAtMs")]
+        last_sync_at_ms: Option<u64>,
+    },
+    HubOffline {
+        #[serde(rename = "endpointHost")]
+        endpoint_host: String,
+        #[serde(rename = "pendingUploads")]
+        pending_uploads: usize,
+    },
+    ConcurrentConflict {
+        #[serde(rename = "branchCount")]
+        branch_count: usize,
+        #[serde(rename = "itemTitle")]
+        item_title: String,
+    },
+    HistoryGapPaused {
+        #[serde(rename = "missingParentShortHex")]
+        missing_parent_short_hex: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum IdentityGlyph {
+    #[default]
+    User,
+    Work,
+    House,
+    Shield,
+    Star,
+}
+
+impl IdentityGlyph {
+    pub fn from_raw(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "work" => Self::Work,
+            "house" => Self::House,
+            "shield" => Self::Shield,
+            "star" => Self::Star,
+            _ => Self::User,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Work => "work",
+            Self::House => "house",
+            Self::Shield => "shield",
+            Self::Star => "star",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustedPeer {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "deviceIDHex")]
+    pub device_id_hex: String,
+    pub p256_fingerprint: String,
+    pub mldsa65_fingerprint: String,
+    pub last_verified_at_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SynologyHubConfig {
+    #[serde(rename = "endpointURL")]
+    pub endpoint_url: String,
+    pub tls_fingerprint: String,
+    pub device_auth_public_key_fingerprint: String,
+    #[serde(default = "default_hub_token")]
+    pub auth_token: String,
+    #[serde(rename = "isApprovedByDSM", default)]
+    pub is_approved_by_dsm: bool,
+    #[serde(default)]
+    pub is_simulated_offline: bool,
+    pub last_synced_at_ms: Option<u64>,
+}
+
+fn default_hub_token() -> String {
+    "keyfold-dev-token".to_string()
+}
+
+impl SynologyHubConfig {
+    pub fn host_display(&self) -> String {
+        if let Ok(url) = Url::parse(&self.endpoint_url)
+            && let Some(host) = url.host_str()
+        {
+            return match url.port() {
+                Some(p) => format!("{host}:{p}"),
+                None => host.to_string(),
+            };
+        }
+        self.endpoint_url.clone()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityProfile {
+    pub id: String,
+    #[serde(rename = "vaultIDBase64", alias = "vaultID")]
+    pub vault_id_base64: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub glyph: IdentityGlyph,
+    #[serde(default = "default_key_gen")]
+    pub key_generation: u32,
+    #[serde(rename = "localDeviceIDBase64", alias = "localDeviceID")]
+    pub local_device_id_base64: String,
+    #[serde(default = "now_unix_ms")]
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub trusted_peers: Vec<TrustedPeer>,
+    #[serde(default)]
+    pub synology_hub: Option<SynologyHubConfig>,
+    #[serde(default)]
+    pub last_peer_verified_at_ms: Option<u64>,
+    #[serde(default)]
+    pub pending_peer_count: usize,
+    #[serde(default)]
+    pub pending_hub_count: usize,
+    #[serde(default)]
+    pub has_conflict: bool,
+    #[serde(default)]
+    pub conflict_item_title: Option<String>,
+    #[serde(default)]
+    pub missing_parent_hex: Option<String>,
+    #[serde(rename = "defaultAccountIDs", default)]
+    pub default_account_ids: BTreeMap<String, String>,
+}
+
+fn default_key_gen() -> u32 {
+    1
+}
+
+impl IdentityProfile {
+    pub fn vault_id_bytes(&self) -> Option<[u8; 16]> {
+        let raw = Base64::decode_vec(&self.vault_id_base64).ok()?;
+        raw.try_into().ok()
+    }
+
+    pub fn local_device_id_bytes(&self) -> Option<[u8; 16]> {
+        let raw = Base64::decode_vec(&self.local_device_id_base64).ok()?;
+        raw.try_into().ok()
+    }
+
+    pub fn space_id(&self) -> String {
+        match self.vault_id_bytes() {
+            Some(v) => format!("sp_{}", bytes_to_hex(&v)),
+            None => "sp_invalid".to_string(),
+        }
+    }
+
+    pub fn short_space_id(&self) -> String {
+        let full = self.space_id();
+        if full.len() > 14 {
+            format!("{}…{}", &full[..9], &full[full.len() - 4..])
+        } else {
+            full
+        }
+    }
+
+    pub fn total_queue_count(&self) -> usize {
+        self.pending_peer_count.max(self.pending_hub_count)
+    }
+
+    pub fn honest_sync_state(&self) -> HonestSyncState {
+        if let Some(ref missing) = self.missing_parent_hex {
+            return HonestSyncState::HistoryGapPaused {
+                missing_parent_short_hex: missing.clone(),
+            };
+        }
+        if self.has_conflict {
+            return HonestSyncState::ConcurrentConflict {
+                branch_count: 2,
+                item_title: self
+                    .conflict_item_title
+                    .clone()
+                    .unwrap_or_else(|| "账号".to_string()),
+            };
+        }
+        if let Some(ref hub) = self.synology_hub
+            && hub.is_approved_by_dsm
+            && hub.is_simulated_offline
+        {
+            return HonestSyncState::HubOffline {
+                endpoint_host: hub.host_display(),
+                pending_uploads: self.pending_hub_count,
+            };
+        }
+        if self.total_queue_count() > 0
+            && (!self.trusted_peers.is_empty()
+                || self
+                    .synology_hub
+                    .as_ref()
+                    .is_some_and(|h| h.is_approved_by_dsm))
+        {
+            return HonestSyncState::Queued {
+                count: self.total_queue_count(),
+            };
+        }
+        if let Some(peer) = self.trusted_peers.first()
+            && let Some(verified_at) = self.last_peer_verified_at_ms
+        {
+            if let Some(ref hub) = self.synology_hub
+                && let Some(hub_at) = hub.last_synced_at_ms
+                && hub_at > verified_at
+            {
+                return HonestSyncState::HubUnverified {
+                    endpoint_host: hub.host_display(),
+                    pending_uploads: self.pending_hub_count,
+                    last_sync_at_ms: Some(hub_at),
+                };
+            }
+            return HonestSyncState::P2pVerified {
+                peer_name: peer.name.clone(),
+                verified_at_ms: verified_at,
+            };
+        }
+        if let Some(ref hub) = self.synology_hub
+            && hub.is_approved_by_dsm
+        {
+            return HonestSyncState::HubUnverified {
+                endpoint_host: hub.host_display(),
+                pending_uploads: self.pending_hub_count,
+                last_sync_at_ms: hub.last_synced_at_ms,
+            };
+        }
+        HonestSyncState::LocalOnly
+    }
+}
+
+/// All 8 custom account field types matching Apple & Android.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtraFieldType {
+    #[serde(alias = "QUESTION")]
+    Question,
+    #[serde(alias = "PASSWORD")]
+    Password,
+    #[serde(alias = "OTP")]
+    Otp,
+    #[serde(alias = "TEXT")]
+    Text,
+    #[serde(alias = "URL")]
+    Url,
+    #[serde(alias = "EMAIL")]
+    Email,
+    #[serde(alias = "TEL")]
+    Tel,
+    #[serde(alias = "ADDRESS")]
+    Address,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraField {
+    #[serde(default = "new_uuid")]
+    pub id: String,
+    #[serde(rename = "type")]
+    pub field_type: ExtraFieldType,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub region: String,
+    #[serde(default)]
+    pub postal: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldSection {
+    #[serde(default = "new_uuid")]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub fields: Vec<ExtraField>,
+}
+
+fn new_uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+
+/// 5 unified cross-platform vault item kinds.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VaultItemKind {
+    #[default]
+    Login,
+    ApiCredential,
+    Server,
+    Database,
+    SecureNote,
+}
+
+impl VaultItemKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::ApiCredential => "apiCredential",
+            Self::Server => "server",
+            Self::Database => "database",
+            Self::SecureNote => "secureNote",
+        }
+    }
+
+    pub fn from_raw(raw: Option<&str>) -> Self {
+        match raw.unwrap_or("login").trim() {
+            "apiCredential" => Self::ApiCredential,
+            "server" => Self::Server,
+            "database" => Self::Database,
+            "secureNote" => Self::SecureNote,
+            _ => Self::Login,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DevCredentialMeta {
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub env_prefix: String,
+    #[serde(default)]
+    pub expires_at: String,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: String,
+    #[serde(default)]
+    pub ssh_private_key: String,
+    #[serde(default)]
+    pub ssh_public_key: String,
+    #[serde(default)]
+    pub jump_host: String,
+    #[serde(default)]
+    pub db_engine: String,
+    #[serde(default)]
+    pub database_name: String,
+    #[serde(default)]
+    pub ssl_mode: String,
+    #[serde(default)]
+    pub note_format: String,
+}
+
+impl DevCredentialMeta {
+    pub fn to_string_map(&self, include_secrets: bool) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let mut put = |k: &str, v: &str| {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                out.insert(k.to_string(), trimmed.to_string());
+            }
+        };
+        put("provider", &self.provider);
+        put("endpoint", &self.endpoint);
+        put("envPrefix", &self.env_prefix);
+        put("expiresAt", &self.expires_at);
+        put("scope", &self.scope);
+        put("host", &self.host);
+        put("port", &self.port);
+        if include_secrets {
+            put("sshPrivateKey", &self.ssh_private_key);
+        }
+        put("sshPublicKey", &self.ssh_public_key);
+        put("jumpHost", &self.jump_host);
+        put("dbEngine", &self.db_engine);
+        put("databaseName", &self.database_name);
+        put("sslMode", &self.ssl_mode);
+        put("noteFormat", &self.note_format);
+        out
+    }
+
+    pub fn from_string_map(map: &BTreeMap<String, String>) -> Self {
+        let get = |k: &str| map.get(k).cloned().unwrap_or_default();
+        Self {
+            provider: get("provider"),
+            endpoint: get("endpoint"),
+            env_prefix: get("envPrefix"),
+            expires_at: get("expiresAt"),
+            scope: get("scope"),
+            host: get("host"),
+            port: get("port"),
+            ssh_private_key: get("sshPrivateKey"),
+            ssh_public_key: get("sshPublicKey"),
+            jump_host: get("jumpHost"),
+            db_engine: get("dbEngine"),
+            database_name: get("databaseName"),
+            ssl_mode: get("sslMode"),
+            note_format: get("noteFormat"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickCopySnippet {
+    pub label: String,
+    pub masked_hint: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginItem {
+    #[serde(default = "new_uuid")]
+    pub id: String,
+    #[serde(default)]
+    pub item_kind: VaultItemKind,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub domain: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub dev_meta: DevCredentialMeta,
+    #[serde(default)]
+    pub is_favorite: bool,
+    #[serde(default)]
+    pub sections: Vec<FieldSection>,
+    #[serde(default = "now_unix_ms")]
+    pub updated_at_ms: u64,
+    #[serde(default = "now_unix_ms")]
+    pub last_used_at_ms: u64,
+    #[serde(rename = "revisionIDBase64", alias = "revisionID", default)]
+    pub revision_id_base64: String,
+    #[serde(rename = "objectIDHex", default)]
+    pub object_id_hex: String,
+    #[serde(default = "default_author")]
+    pub author_device_name: String,
+    #[serde(default = "default_key_gen")]
+    pub key_generation: u32,
+    #[serde(default = "default_true")]
+    pub dual_signature_verified: bool,
+}
+
+fn default_author() -> String {
+    "Windows".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl LoginItem {
+    pub fn revision_id_bytes(&self) -> Option<[u8; 32]> {
+        let raw = Base64::decode_vec(&self.revision_id_base64).ok()?;
+        raw.try_into().ok()
+    }
+
+    pub fn short_revision_hex(&self) -> String {
+        match self.revision_id_bytes() {
+            Some(rev) => format!("rev_{}", bytes_to_hex(&rev[..4])),
+            None => "rev_00000000".to_string(),
+        }
+    }
+
+    pub fn group_key(&self) -> String {
+        if self.item_kind == VaultItemKind::Login {
+            self.domain.clone()
+        } else {
+            format!("item:{}", self.id)
+        }
+    }
+
+    pub fn primary_totp_secret(&self) -> Option<String> {
+        for sec in &self.sections {
+            for f in &sec.fields {
+                if f.field_type == ExtraFieldType::Otp && !f.value.trim().is_empty() {
+                    return Some(f.value.trim().to_string());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn subtitle_text(&self) -> String {
+        let m = &self.dev_meta;
+        match self.item_kind {
+            VaultItemKind::Login => self.username.clone(),
+            VaultItemKind::ApiCredential => {
+                let parts: Vec<&str> = [m.provider.trim(), self.username.trim()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if parts.is_empty() {
+                    "API / AK-SK 密钥".to_string()
+                } else {
+                    parts.join(" · ")
+                }
+            }
+            VaultItemKind::Server => {
+                let host = if m.host.trim().is_empty() {
+                    self.domain.trim()
+                } else {
+                    m.host.trim()
+                };
+                let port = if m.port.trim().is_empty() {
+                    "22"
+                } else {
+                    m.port.trim()
+                };
+                if self.username.trim().is_empty() {
+                    format!("{host}:{port}")
+                } else {
+                    format!("{}@{host}:{port}", self.username.trim())
+                }
+            }
+            VaultItemKind::Database => {
+                let eng = if m.db_engine.trim().is_empty() {
+                    "Database"
+                } else {
+                    m.db_engine.trim()
+                };
+                if m.database_name.trim().is_empty() {
+                    format!("{eng} · {}", m.host.trim())
+                } else {
+                    format!("{eng} · {}/{}", m.host.trim(), m.database_name.trim())
+                }
+            }
+            VaultItemKind::SecureNote => {
+                let fmt = if m.note_format.trim().is_empty() {
+                    "加密文本".to_string()
+                } else {
+                    m.note_format.trim().to_ascii_uppercase()
+                };
+                format!("安全笔记 · {fmt}")
+            }
+        }
+    }
+
+    pub fn quick_copy_snippet(&self) -> Option<QuickCopySnippet> {
+        let m = &self.dev_meta;
+        match self.item_kind {
+            VaultItemKind::Login => None,
+            VaultItemKind::ApiCredential => {
+                let p = {
+                    let t = m.env_prefix.trim().to_ascii_uppercase();
+                    if t.is_empty() { "API".to_string() } else { t }
+                };
+                if !self.username.trim().is_empty() {
+                    let mut lines = vec![
+                        format!("export {p}_ACCESS_KEY_ID='{}'", self.username.trim()),
+                        format!("export {p}_SECRET_ACCESS_KEY='{}'", self.password),
+                    ];
+                    if !m.endpoint.trim().is_empty() {
+                        lines.push(format!("export {p}_REGION='{}'", m.endpoint.trim()));
+                    }
+                    Some(QuickCopySnippet {
+                        label: "复制 export 环境变量".to_string(),
+                        masked_hint: format!("export {p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY"),
+                        value: lines.join("\n"),
+                    })
+                } else if !self.password.is_empty() {
+                    Some(QuickCopySnippet {
+                        label: "复制 export API_KEY".to_string(),
+                        masked_hint: format!("export {p}_API_KEY='••••••'"),
+                        value: format!("export {p}_API_KEY='{}'", self.password),
+                    })
+                } else {
+                    None
+                }
+            }
+            VaultItemKind::Server => {
+                let host = m.host.trim();
+                if host.is_empty() {
+                    return None;
+                }
+                let user = if self.username.trim().is_empty() {
+                    "root"
+                } else {
+                    self.username.trim()
+                };
+                let port = m.port.trim();
+                let port_arg = if !port.is_empty() && port != "22" {
+                    format!(" -p {port}")
+                } else {
+                    String::new()
+                };
+                let jump_arg = if !m.jump_host.trim().is_empty() {
+                    format!(" -J {}", m.jump_host.trim())
+                } else {
+                    String::new()
+                };
+                let cmd = format!("ssh{jump_arg} {user}@{host}{port_arg}");
+                Some(QuickCopySnippet {
+                    label: "复制 SSH 连接命令".to_string(),
+                    masked_hint: cmd.clone(),
+                    value: cmd,
+                })
+            }
+            VaultItemKind::Database => {
+                let host = m.host.trim();
+                if host.is_empty() {
+                    return None;
+                }
+                let eng = m.db_engine.to_ascii_lowercase();
+                let port = m.port.trim();
+                let db = m.database_name.trim();
+                if eng.contains("redis") {
+                    let p = if port.is_empty() { "6379" } else { port };
+                    let auth = if self.password.is_empty() {
+                        String::new()
+                    } else {
+                        format!(":{}@", self.password)
+                    };
+                    let masked_auth = if self.password.is_empty() { "" } else { ":••••@" };
+                    let db_num = if db.is_empty() { "0" } else { db };
+                    Some(QuickCopySnippet {
+                        label: "复制 Redis DSN".to_string(),
+                        masked_hint: format!("redis://{masked_auth}{host}:{p}/{db_num}"),
+                        value: format!("redis://{auth}{host}:{p}/{db_num}"),
+                    })
+                } else if eng.contains("mongo") {
+                    let p = if port.is_empty() { "27017" } else { port };
+                    Some(QuickCopySnippet {
+                        label: "复制 MongoDB URI".to_string(),
+                        masked_hint: format!("mongodb://{}:••••@{host}:{p}/{db}", self.username),
+                        value: format!("mongodb://{}:{}@{host}:{p}/{db}", self.username, self.password),
+                    })
+                } else if eng.contains("mysql") {
+                    let p = if port.is_empty() { "3306" } else { port };
+                    Some(QuickCopySnippet {
+                        label: "复制 MySQL DSN".to_string(),
+                        masked_hint: format!("mysql://{}:••••@{host}:{p}/{db}", self.username),
+                        value: format!("mysql://{}:{}@{host}:{p}/{db}", self.username, self.password),
+                    })
+                } else {
+                    let p = if port.is_empty() { "5432" } else { port };
+                    let ssl = if m.ssl_mode.trim().is_empty() {
+                        String::new()
+                    } else {
+                        format!("?sslmode={}", m.ssl_mode.trim())
+                    };
+                    Some(QuickCopySnippet {
+                        label: "复制 PostgreSQL DSN".to_string(),
+                        masked_hint: format!(
+                            "postgresql://{}:••••@{host}:{p}/{db}{ssl}",
+                            self.username
+                        ),
+                        value: format!(
+                            "postgresql://{}:{}@{host}:{p}/{db}{ssl}",
+                            self.username, self.password
+                        ),
+                    })
+                }
+            }
+            VaultItemKind::SecureNote => {
+                if self.notes.is_empty() {
+                    None
+                } else {
+                    Some(QuickCopySnippet {
+                        label: "复制加密笔记正文".to_string(),
+                        masked_hint: format!("加密正文 · {} 字符", self.notes.chars().count()),
+                        value: self.notes.clone(),
+                    })
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformGroup {
+    pub domain: String,
+    pub item_kind: VaultItemKind,
+    pub title: String,
+    pub subtitle: String,
+    pub is_favorite: bool,
+    pub is_multi_account: bool,
+    pub most_recent_use_ms: u64,
+    pub accounts: Vec<LoginItem>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictBranch {
+    pub id: String,
+    pub item_title: String,
+    pub domain: String,
+    pub branches: Vec<LoginItem>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SyncChannelKind {
+    PeerDirect,
+    SynologyHub,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncRunSummary {
+    pub channel: SyncChannelKind,
+    pub uploaded_count: usize,
+    pub downloaded_count: usize,
+    pub skipped_count: usize,
+    pub conflict_count: usize,
+    pub missing_parent_hex: Option<String>,
+    pub checkpoint_verified: bool,
+    pub log_lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncPersistenceState {
+    #[serde(rename = "uploadedPeerObjectIDs", default)]
+    pub uploaded_peer_object_ids: BTreeSet<String>,
+    #[serde(rename = "uploadedHubObjectIDs", default)]
+    pub uploaded_hub_object_ids: BTreeSet<String>,
+    #[serde(default)]
+    pub last_verified_head_hexes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedIdentityReceipt {
+    pub profile: IdentityProfile,
+    pub emergency_kit_string: String,
+    pub emergency_kit_groups: Vec<String>,
+}
+
+/// Wire-compatible X-Wing pairing offer matching Apple & Android `PairingOfferDTO`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingOfferDTO {
+    pub receiver_device_name: String,
+    #[serde(rename = "receiverDeviceIDHex")]
+    pub receiver_device_id_hex: String,
+    pub xwing_public_key_base64: String,
+    pub session_nonce_base64: String,
+    pub expires_at_unix: u64,
+}
+
+/// Wire-compatible X-Wing encrypted secret payload matching Apple & Android `PairingSecretPayload`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingSecretPayload {
+    #[serde(rename = "vaultID")]
+    pub vault_id: String,
+    pub display_name: String,
+    pub glyph_raw: String,
+    pub key_generation: u32,
+    pub secret_key: String,
+    pub wrapped_root_key: String,
+    pub sender_device_name: String,
+    #[serde(rename = "senderDeviceIDHex")]
+    pub sender_device_id_hex: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChromeBrowserRegistration {
+    pub browser: String,
+    pub target_path: String,
+    pub installed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChromeBridgeStatus {
+    pub share_session_with_browser: bool,
+    pub ipc_endpoint: String,
+    pub ipc_transport: String,
+    pub active_connections: usize,
+    pub last_sas_code: Option<String>,
+    pub native_host_binary: String,
+    pub manifest_path: String,
+    pub browsers: Vec<ChromeBrowserRegistration>,
+    pub platform: String,
+}

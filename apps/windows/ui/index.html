@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="kf-csrf" content="__KEYFOLD_CSRF__" />
+  <title>Keyfold for Windows</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- 1. Welcome Screen (No local identities yet) -->
+  <section id="welcomeScreen" class="auth-screen hidden">
+    <div class="ambient-waves"></div>
+    <div class="auth-card">
+      <div class="fold-artwork" id="welcomeArt"></div>
+      <h1 class="brand-h1">Keyfold</h1>
+      <p class="brand-sub">所有钥匙，一处收纳。</p>
+      <p class="brand-meta">Windows 本地优先 · 零云账号 · 共享 Rust 抗量子加密核心 · DPAPI + Chrome 加密桥接</p>
+      <div class="auth-actions">
+        <button id="btnWelcomeCreate" class="btn primary lg">创建新身份</button>
+        <button id="btnWelcomePair" class="btn secondary lg">面对面 X-Wing 配对接收（从 Mac / iPhone / Android 导入）</button>
+        <button id="btnWelcomeRecover" class="btn link">使用 14 组离线应急卡 / 群晖同步中心恢复</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Unlock Screen -->
+  <section id="unlockScreen" class="auth-screen hidden">
+    <div class="ambient-waves"></div>
+    <div class="auth-card">
+      <div class="fold-artwork" id="unlockArt"></div>
+      <h1 class="brand-h1">Keyfold</h1>
+      <p class="brand-sub">所有钥匙，一处收纳。</p>
+
+      <div class="unlock-identity-row">
+        <select id="unlockIdentitySelect" class="pill-select"></select>
+      </div>
+
+      <div id="unlockPairedNotice" class="callout ok hidden"></div>
+
+      <div class="input-with-btn">
+        <input id="unlockPassword" type="password" class="input lg" placeholder="输入主密码（按 Enter 解锁）" autocomplete="current-password" />
+        <button id="btnToggleUnlockPw" class="ghost-icon" type="button" title="显示/隐藏">👁</button>
+      </div>
+      <p id="unlockErr" class="err-text"></p>
+      <button id="btnUnlockSubmit" class="btn primary lg">离线解锁保险库</button>
+
+      <div class="unlock-links">
+        <button id="btnUnlockCreate" class="btn link">创建其他身份</button>
+        <button id="btnUnlockPair" class="btn link">X-Wing 配对接收</button>
+        <button id="btnUnlockRecover" class="btn link muted">应急卡恢复</button>
+      </div>
+      <div class="offline-guarantee">🔒 仅在本机离线解包 DPAPI Secret Key + VaultRootKey，主密码绝不上传</div>
+    </div>
+  </section>
+
+  <!-- 3. Main 3-Column Windows Desktop Workspace (macOS KeyfoldMacRootView Parity) -->
+  <div id="workspace" class="workspace hidden">
+    <header class="win-toolbar">
+      <div class="tb-left">
+        <span class="tb-mark" id="tbMark"></span>
+        <span class="tb-title">Keyfold for Windows</span>
+        <span id="tbChromeBadge" class="tb-pill">Chrome 桥接待命</span>
+      </div>
+      <div class="tb-right">
+        <button id="btnTbNew" class="tb-btn primary" title="新增凭据 (Ctrl+N)">＋ 新建凭据</button>
+        <button id="btnTbSync" class="tb-btn" title="同步中心 (Ctrl+Shift+S)">↻ 同步中心</button>
+        <button id="btnTbTheme" class="tb-btn" title="切换浅色/深色外观">◐ 外观</button>
+        <button id="btnTbLock" class="tb-btn danger" title="立即锁定并擦除内存根密钥 (Ctrl+L)">🔒 锁定</button>
+      </div>
+    </header>
+
+    <div class="split-body">
+      <!-- Column 1: Sidebar -->
+      <aside class="col-sidebar">
+        <div class="identity-box">
+          <div class="identity-top">
+            <div id="sideAvatar" class="id-avatar">👤</div>
+            <div class="id-meta">
+              <div id="sideIdName" class="id-name">个人</div>
+              <div id="sideSpaceId" class="id-space">sp_…</div>
+            </div>
+            <select id="sideIdentitySwitch" class="id-switch" title="切换隔离身份"></select>
+          </div>
+          <div class="id-quick-row">
+            <button id="btnSideCreateId" class="mini-btn">+ 新身份</button>
+            <button id="btnSidePair" class="mini-btn">X-Wing 配对</button>
+          </div>
+        </div>
+
+        <nav class="side-nav">
+          <div class="side-section">保险库</div>
+          <button class="side-item active" data-nav="all">
+            <span>🔐 全部凭据</span><span class="side-count" id="cntAll">0</span>
+          </button>
+          <button class="side-item" data-nav="favorites">
+            <span>⭐ 个人收藏</span><span class="side-count" id="cntFav">0</span>
+          </button>
+          <button class="side-item" data-nav="multi">
+            <span>👥 多账号平台</span><span class="side-count" id="cntMulti">0</span>
+          </button>
+          <button class="side-item" data-nav="conflicts">
+            <span>⚡ 版本冲突</span><span class="side-count danger-badge hidden" id="cntConflicts">0</span>
+          </button>
+
+          <div class="side-section">按类型</div>
+          <button class="side-item" data-nav="kind:login">
+            <span>🌐 网站登录</span><span class="side-count" id="cntLogin">0</span>
+          </button>
+          <button class="side-item" data-nav="kind:apiCredential">
+            <span>🔑 API 密钥 / AK-SK</span><span class="side-count" id="cntApi">0</span>
+          </button>
+          <button class="side-item" data-nav="kind:server">
+            <span>🖥️ 服务器 / SSH</span><span class="side-count" id="cntServer">0</span>
+          </button>
+          <button class="side-item" data-nav="kind:database">
+            <span>🗄️ 数据库</span><span class="side-count" id="cntDb">0</span>
+          </button>
+          <button class="side-item" data-nav="kind:secureNote">
+            <span>📄 安全笔记</span><span class="side-count" id="cntNote">0</span>
+          </button>
+
+          <div class="side-section">同步与安全</div>
+          <button class="side-item" data-nav="syncCenter">
+            <span>🔄 同步中心</span>
+          </button>
+          <button class="side-item" data-nav="chromeBridge">
+            <span>🧩 Chrome 浏览器桥接</span><span class="side-dot" id="dotChrome"></span>
+          </button>
+          <button class="side-item" data-nav="identitySecurity">
+            <span>🛡️ 身份与安全</span>
+          </button>
+        </nav>
+
+        <div class="side-footer" id="sideSyncCard">
+          <div id="sideHonestStatus" class="honest-link">仅保存在本机 · 配置同步 ›</div>
+          <div id="sideLanPort" class="lan-badge">LAN KFS1 监听中</div>
+        </div>
+      </aside>
+
+      <!-- Column 2: Middle List / Context Column -->
+      <section class="col-middle" id="middleColumn"></section>
+
+      <!-- Column 3: Inspector / Workbench Column -->
+      <main class="col-detail" id="detailColumn"></main>
+    </div>
+  </div>
+
+  <!-- Universal Modal Container -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div id="modalDialog" class="modal-dialog">
+      <div class="modal-head">
+        <h2 id="modalTitle">标题</h2>
+        <button id="btnModalClose" class="ghost-icon" type="button">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

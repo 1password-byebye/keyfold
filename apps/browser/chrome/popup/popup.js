@@ -196,12 +196,19 @@ async function refreshState() {
 function render() {
   if (!appState) return;
   const isNative = appState.backendMode === 'native_kfnm1';
+  const isDesktopBridge = Boolean(appState.desktopBridge);
+  const isWindows = /Windows/i.test(navigator.userAgent || '');
+
   $('channelPill').textContent = isNative
-    ? `🔐 Rust Native Host · KFNM1 (SAS ${appState.sasCode || '---'})`
+    ? (isDesktopBridge
+        ? `🔐 已直连桌面端加密会话 · KFNM1 (SAS ${appState.sasCode || '---'})`
+        : `🔐 Rust Native Host · KFNM1 (SAS ${appState.sasCode || '---'})`)
     : '🔒 浏览器本地零明文加密库（未连接 Native Host）';
 
   const extId = chrome.runtime.id || '<CHROME_EXTENSION_ID>';
-  $('installCmdBox').textContent = `./scripts/install-chrome-native-host.sh ${extId}`;
+  $('installCmdBox').textContent = isWindows
+    ? `.\\scripts\\install-chrome-native-host.ps1 ${extId}`
+    : `./scripts/install-chrome-native-host.sh ${extId}`;
   $('autoLockSelect').value = String(appState.autoLockMinutes || 5);
 
   if (appState.locked) {
@@ -675,10 +682,12 @@ async function runGenerator() {
 
 function renderSecurityTab() {
   const isNative = appState.backendMode === 'native_kfnm1';
+  const isDesktopBridge = Boolean(appState.desktopBridge);
   $('bridgeDetails').innerHTML = `
-    <div class="spec-row"><span>通讯后端</span><strong>${isNative ? 'Rust keyfold-native-host' : '浏览器本地加密库'}</strong></div>
-    <div class="spec-row"><span>隧道协议</span><strong>${isNative ? 'KFNM1 (ECDH P-256 + AES-256-GCM)' : 'Web Crypto PBKDF2 600k + AES-256-GCM'}</strong></div>
+    <div class="spec-row"><span>通讯后端</span><strong>${isDesktopBridge ? `桌面端实时桥接 (${esc(appState.desktopDeviceName || 'Keyfold Desktop')})` : (isNative ? 'Rust keyfold-native-host' : '浏览器本地加密库')}</strong></div>
+    <div class="spec-row"><span>隧道协议</span><strong>${isNative ? (isDesktopBridge ? `KFNM1 + ${esc(appState.desktopTransport || 'Named Pipe')}` : 'KFNM1 (ECDH P-256 + AES-256-GCM)') : 'Web Crypto PBKDF2 600k + AES-256-GCM'}</strong></div>
     <div class="spec-row"><span>会话核对码 (SAS)</span><strong style="font-family:ui-monospace,monospace">${esc(appState.sasCode || '未建立 Native 隧道')}</strong></div>
+    ${isDesktopBridge && appState.desktopSasCode ? `<div class="spec-row"><span>桌面管道 SAS</span><strong style="font-family:ui-monospace,monospace">${esc(appState.desktopSasCode)}</strong></div>` : ''}
     <div class="spec-row"><span>防重放与隔离</span><strong>单调递增 64-bit seq · Closed Shadow DOM</strong></div>
     <div class="spec-row"><span>域名防钓鱼</span><strong>严格精确 HTTPS · 阻断 Punycode/跨源 iframe</strong></div>
   `;

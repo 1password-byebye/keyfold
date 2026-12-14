@@ -1,0 +1,45 @@
+[package]
+name = "keyfold-windows"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Keyfold for Windows — Local-first post-quantum password manager & Chrome Native Messaging bridge"
+
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
+
+[dependencies]
+base64ct = { version = "1.8", features = ["alloc"] }
+getrandom = "0.4"
+keyfold-crypto = { path = "../../core/crypto" }
+keyfold-native-host = { path = "../../core/native-host" }
+keyfold-sync = { path = "../../core/sync" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.11"
+url = "2.5"
+uuid = { version = "1.23", features = ["v4"] }
+webpki-roots = "1.0"
+zeroize = { version = "1.9", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Pipes",
+] }

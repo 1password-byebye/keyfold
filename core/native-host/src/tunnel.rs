@@ -166,6 +166,142 @@ impl TunnelSession {
     }
 }
 
+/// Client-side pending `KFNM1` ECDH P-256 handshake state (used by `keyfold-native-host`
+/// to establish an E2E encrypted pipe session with the running Keyfold Windows Desktop App).
+pub struct PendingClientHandshake {
+    secret: EphemeralSecret,
+    client_epk_bytes: Vec<u8>,
+    client_nonce: [u8; 16],
+    pub client_epk_b64: String,
+    pub client_nonce_b64: String,
+}
+
+impl std::fmt::Debug for PendingClientHandshake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingClientHandshake")
+            .field("client_epk_len", &self.client_epk_bytes.len())
+            .finish()
+    }
+}
+
+impl PendingClientHandshake {
+    pub fn initiate() -> Result<Self, &'static str> {
+        let secret = EphemeralSecret::try_generate_from_rng(&mut OsGetRandomRng)
+            .map_err(|_| "rng_failed")?;
+        let pk = secret.public_key();
+        let point = pk.to_sec1_point(false);
+        let epk_bytes = point.as_bytes().to_vec();
+        if epk_bytes.len() != 65 {
+            return Err("client_epk_encode_failed");
+        }
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).map_err(|_| "rng_failed")?;
+        Ok(Self {
+            secret,
+            client_epk_b64: Base64::encode_string(&epk_bytes),
+            client_nonce_b64: Base64::encode_string(&nonce),
+            client_epk_bytes: epk_bytes,
+            client_nonce: nonce,
+        })
+    }
+
+    pub fn finish(
+        self,
+        host_epk_b64: &str,
+        host_nonce_b64: &str,
+    ) -> Result<TunnelClient, &'static str> {
+        let host_epk_bytes = Base64::decode_vec(host_epk_b64).map_err(|_| "invalid_host_epk_b64")?;
+        let host_nonce = Base64::decode_vec(host_nonce_b64).map_err(|_| "invalid_host_nonce_b64")?;
+        if host_epk_bytes.len() != 65 || host_nonce.len() != 16 {
+            return Err("invalid_handshake_lengths");
+        }
+        let host_pk = PublicKey::from_sec1_bytes(&host_epk_bytes).map_err(|_| "invalid_p256_point")?;
+        let shared = self.secret.diffie_hellman(&host_pk);
+        let derived = derive_session_material(
+            shared.raw_secret_bytes().as_slice(),
+            &self.client_epk_bytes,
+            &host_epk_bytes,
+            &self.client_nonce,
+            &host_nonce,
+        )?;
+        Ok(TunnelClient {
+            ext_to_host_key: derived.ext_to_host,
+            host_to_ext_key: derived.host_to_ext,
+            next_c2h_seq: 1,
+            next_h2c_seq: 1,
+            sas_code: derived.sas_code,
+        })
+    }
+}
+
+/// Client-side `KFNM1` encrypted tunnel session (symmetric counterpart to `TunnelSession`).
+pub struct TunnelClient {
+    ext_to_host_key: Zeroizing<[u8; 32]>,
+    host_to_ext_key: Zeroizing<[u8; 32]>,
+    next_c2h_seq: u64,
+    next_h2c_seq: u64,
+    sas_code: String,
+}
+
+impl std::fmt::Debug for TunnelClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TunnelClient")
+            .field("next_c2h_seq", &self.next_c2h_seq)
+            .field("next_h2c_seq", &self.next_h2c_seq)
+            .field("sas_code", &self.sas_code)
+            .finish()
+    }
+}
+
+impl TunnelClient {
+    pub fn sas_code(&self) -> &str {
+        &self.sas_code
+    }
+
+    pub fn seal_to_host(&mut self, plaintext: &[u8]) -> Result<EncryptedEnvelope, &'static str> {
+        let seq = self.next_c2h_seq;
+        let mut iv = [0u8; 12];
+        getrandom::fill(&mut iv).map_err(|_| "rng_failed")?;
+        let aad = build_aad(b"C2H", seq);
+        let cipher = Aes256Gcm::new_from_slice(self.ext_to_host_key.as_slice())
+            .map_err(|_| "cipher_init_failed")?;
+        let ct = cipher
+            .encrypt(&Nonce::from(iv), Payload { msg: plaintext, aad: &aad })
+            .map_err(|_| "tunnel_encrypt_failed")?;
+        self.next_c2h_seq = self.next_c2h_seq.saturating_add(1);
+        Ok(EncryptedEnvelope {
+            seq,
+            iv_b64: Base64::encode_string(&iv),
+            ct_b64: Base64::encode_string(&ct),
+        })
+    }
+
+    pub fn open_from_host(
+        &mut self,
+        seq: u64,
+        iv_b64: &str,
+        ct_b64: &str,
+    ) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+        if seq != self.next_h2c_seq {
+            return Err("replay_or_out_of_order_seq");
+        }
+        let iv = Base64::decode_vec(iv_b64).map_err(|_| "invalid_iv_b64")?;
+        let ct = Base64::decode_vec(ct_b64).map_err(|_| "invalid_ct_b64")?;
+        if iv.len() != 12 || ct.len() < 16 {
+            return Err("invalid_cipher_lengths");
+        }
+        let aad = build_aad(b"H2C", seq);
+        let cipher = Aes256Gcm::new_from_slice(self.host_to_ext_key.as_slice())
+            .map_err(|_| "cipher_init_failed")?;
+        let nonce_arr: [u8; 12] = iv.as_slice().try_into().map_err(|_| "invalid_iv")?;
+        let pt = cipher
+            .decrypt(&Nonce::from(nonce_arr), Payload { msg: &ct, aad: &aad })
+            .map_err(|_| "tunnel_auth_failed")?;
+        self.next_h2c_seq = self.next_h2c_seq.saturating_add(1);
+        Ok(Zeroizing::new(pt))
+    }
+}
+
 pub fn build_aad(dir: &[u8; 3], seq: u64) -> [u8; 18] {
     let s = seq.to_be_bytes();
     [

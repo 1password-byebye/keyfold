@@ -1,0 +1,617 @@
+//! Per-user local IPC `KFNM1` Encrypted Bridge Server (Windows Named Pipe / Unix Domain Socket).
+//!
+//! Connects `keyfold-native-host.exe` (launched by Chrome/Edge/Brave) directly to the running
+//! Keyfold for Windows Desktop App over an ephemeral ECDH P-256 + HKDF-SHA-256 + AES-256-GCM
+//! tunnel — ZERO localhost TCP/HTTP ports exposed!
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+
+use keyfold_native_host::MAX_NATIVE_MESSAGE_BYTES;
+use keyfold_native_host::tunnel::TunnelSession;
+use serde_json::{Value, json};
+
+use crate::models::{DevCredentialMeta, IdentityGlyph, VaultItemKind};
+use crate::vault::{SaveItemInput, VaultController};
+
+pub struct ChromeBridgeServerHandle {
+    pub endpoint: String,
+    running: Arc<AtomicBool>,
+}
+
+impl std::fmt::Debug for ChromeBridgeServerHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChromeBridgeServerHandle")
+            .field("endpoint", &self.endpoint)
+            .finish()
+    }
+}
+
+impl ChromeBridgeServerHandle {
+    pub fn stop(&self) {
+        self.running.store(false, Ordering::SeqCst);
+        #[cfg(unix)]
+        {
+            let _ = std::os::unix::net::UnixStream::connect(&self.endpoint);
+        }
+        #[cfg(windows)]
+        {
+            let _ = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&self.endpoint);
+        }
+    }
+}
+
+impl Drop for ChromeBridgeServerHandle {
+    fn drop(&mut self) {
+        self.stop();
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(&self.endpoint);
+        }
+    }
+}
+
+/// Starts the per-user encrypted IPC bridge listener:
+/// - Windows: Win32 Named Pipe `\\.\pipe\keyfold-desktop-v1-<user>` with `PIPE_REJECT_REMOTE_CLIENTS`
+/// - Unix: `chmod 0600` Unix domain socket `<vault_dir>/keyfold-desktop.sock`
+pub fn start_chrome_bridge_server(
+    vault: Arc<VaultController>,
+) -> Result<ChromeBridgeServerHandle, String> {
+    let endpoint = vault.ipc_endpoint().to_string();
+    let running = Arc::new(AtomicBool::new(true));
+
+    #[cfg(windows)]
+    {
+        start_windows_pipe_loop(endpoint.clone(), vault, Arc::clone(&running))?;
+    }
+
+    #[cfg(unix)]
+    {
+        start_unix_socket_loop(endpoint.clone(), vault, Arc::clone(&running))?;
+    }
+
+    Ok(ChromeBridgeServerHandle { endpoint, running })
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn start_windows_pipe_loop(
+    pipe_name: String,
+    vault: Arc<VaultController>,
+    running: Arc<AtomicBool>,
+) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+    use std::ptr;
+
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+
+    fn wide_nul(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let wide_name = wide_nul(&pipe_name);
+    let create_pipe = move || {
+        unsafe {
+            CreateNamedPipeW(
+                wide_name.as_ptr(),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_UNLIMITED_INSTANCES,
+                65_536,
+                65_536,
+                0,
+                ptr::null(),
+            )
+        }
+    };
+
+    // Pre-create initial instance synchronously so callers know the pipe is live immediately.
+    let first_handle = create_pipe();
+    if first_handle == INVALID_HANDLE_VALUE {
+        return Err(format!("无法创建 Windows Named Pipe ({pipe_name})"));
+    }
+    // Pass raw handle address as usize across thread boundary (HANDLE is `*mut c_void`, which is !Send).
+    let first_handle_addr = first_handle as usize;
+
+    let wide_loop = wide_nul(&pipe_name);
+    thread::spawn(move || {
+        let mut handle: HANDLE = first_handle_addr as HANDLE;
+        while running.load(Ordering::SeqCst) {
+            let connected = unsafe {
+                let r = ConnectNamedPipe(handle, ptr::null_mut());
+                r != 0 || GetLastError() == ERROR_PIPE_CONNECTED
+            };
+            if !running.load(Ordering::SeqCst) {
+                unsafe { let _ = CloseHandle(handle); }
+                break;
+            }
+            if connected {
+                let file = unsafe { std::fs::File::from_raw_handle(handle as *mut _) };
+                let v = Arc::clone(&vault);
+                thread::spawn(move || {
+                    let _ = serve_kfnm1_stream(file, v);
+                });
+            } else {
+                unsafe { let _ = CloseHandle(handle); }
+            }
+
+            handle = unsafe {
+                CreateNamedPipeW(
+                    wide_loop.as_ptr(),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                    PIPE_UNLIMITED_INSTANCES,
+                    65_536,
+                    65_536,
+                    0,
+                    ptr::null(),
+                )
+            };
+            if handle == INVALID_HANDLE_VALUE {
+                break;
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(unix)]
+fn start_unix_socket_loop(
+    sock_path: String,
+    vault: Arc<VaultController>,
+    running: Arc<AtomicBool>,
+) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    let _ = std::fs::remove_file(&sock_path);
+    if let Some(parent) = std::path::Path::new(&sock_path).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let listener = UnixListener::bind(&sock_path)
+        .map_err(|e| format!("无法监听本地加密套接字 ({sock_path})：{e}"))?;
+    let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
+
+    thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if !running.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(stream) = incoming else { continue };
+            let v = Arc::clone(&vault);
+            thread::spawn(move || {
+                let _ = serve_kfnm1_stream(stream, v);
+            });
+        }
+        let _ = std::fs::remove_file(&sock_path);
+    });
+    Ok(())
+}
+
+fn serve_kfnm1_stream<S: Read + Write>(mut stream: S, vault: Arc<VaultController>) -> Result<(), String> {
+    let mut session: Option<TunnelSession> = None;
+    let mut counted = false;
+
+    while let Ok(Some(raw)) = read_le_frame(&mut stream) {
+        let Ok(msg) = serde_json::from_slice::<Value>(&raw) else {
+            let _ = write_le_frame(&mut stream, &error_frame("malformed_json"));
+            break;
+        };
+        let msg_type = msg.get("type").and_then(Value::as_str).unwrap_or("");
+        match msg_type {
+            "hello" => {
+                let Some(client_epk) = msg.get("client_epk_b64").and_then(Value::as_str) else {
+                    let _ = write_le_frame(&mut stream, &error_frame("missing_client_epk"));
+                    break;
+                };
+                let Some(client_nonce) = msg.get("client_nonce_b64").and_then(Value::as_str) else {
+                    let _ = write_le_frame(&mut stream, &error_frame("missing_client_nonce"));
+                    break;
+                };
+                match TunnelSession::accept_handshake(client_epk, client_nonce) {
+                    Ok(hs) => {
+                        if !counted {
+                            vault.note_chrome_bridge_connected(&hs.sas_code);
+                            counted = true;
+                        }
+                        let resp = json!({
+                            "v": 1,
+                            "type": "hello_ok",
+                            "protocol": "KFNM1",
+                            "host_epk_b64": hs.host_epk_b64,
+                            "host_nonce_b64": hs.host_nonce_b64,
+                            "sas_code": hs.sas_code,
+                        });
+                        session = Some(hs.session);
+                        if write_le_frame(&mut stream, &resp).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = write_le_frame(&mut stream, &error_frame(e));
+                        break;
+                    }
+                }
+            }
+            "enc" => {
+                let (Some(seq), Some(iv_b64), Some(ct_b64)) = (
+                    msg.get("seq").and_then(Value::as_u64),
+                    msg.get("iv_b64").and_then(Value::as_str),
+                    msg.get("ct_b64").and_then(Value::as_str),
+                ) else {
+                    let _ = write_le_frame(&mut stream, &error_frame("missing_enc_fields"));
+                    break;
+                };
+                let Some(sess) = session.as_mut() else {
+                    let _ = write_le_frame(&mut stream, &error_frame("handshake_required"));
+                    break;
+                };
+                let pt = match sess.open_from_extension(seq, iv_b64, ct_b64) {
+                    Ok(pt) => pt,
+                    Err(e) => {
+                        let _ = write_le_frame(&mut stream, &error_frame(e));
+                        break;
+                    }
+                };
+                let inner_reply = match serde_json::from_slice::<Value>(&pt) {
+                    Ok(req) => dispatch_bridge_rpc(&vault, &req, sess.sas_code()),
+                    Err(_) => json!({ "ok": false, "error": "invalid_inner_json" }),
+                };
+                let Ok(reply_bytes) = serde_json::to_vec(&inner_reply) else {
+                    break;
+                };
+                let Ok(env) = sess.seal_to_extension(&reply_bytes) else {
+                    break;
+                };
+                let wire = json!({
+                    "v": 1,
+                    "type": "enc",
+                    "seq": env.seq,
+                    "iv_b64": env.iv_b64,
+                    "ct_b64": env.ct_b64,
+                });
+                if write_le_frame(&mut stream, &wire).is_err() {
+                    break;
+                }
+            }
+            _ => {
+                let _ = write_le_frame(&mut stream, &error_frame("unsupported_frame_type"));
+                break;
+            }
+        }
+    }
+
+    if counted {
+        vault.note_chrome_bridge_disconnected();
+    }
+    Ok(())
+}
+
+fn dispatch_bridge_rpc(vault: &VaultController, req: &Value, sas: &str) -> Value {
+    let req_id = req.get("id").and_then(Value::as_str).unwrap_or("");
+    if !vault.is_browser_session_sharing_enabled() {
+        return json!({
+            "id": req_id,
+            "ok": false,
+            "error": "desktop_bridge_disabled",
+        });
+    }
+
+    let op = req.get("op").and_then(Value::as_str).unwrap_or("");
+    let res: Result<Value, String> = match op {
+        "status" => vault.snapshot().map(|snap| {
+            let identities: Vec<Value> = snap
+                .profiles
+                .iter()
+                .map(|p| {
+                    json!({
+                        "id": p.id,
+                        "displayName": p.display_name,
+                        "glyph": p.glyph.as_str(),
+                        "spaceId": p.space_id(),
+                        "keyGeneration": p.key_generation,
+                    })
+                })
+                .collect();
+            json!({
+                "locked": !snap.is_unlocked,
+                "vaultDir": snap.vault_dir,
+                "activeIdentityId": snap.selected_profile_id,
+                "identities": identities,
+                "itemCount": snap.items.len(),
+                "sasCode": sas,
+                "desktopBridge": true,
+                "desktopDeviceName": snap.device_name,
+                "cipherSuite": "Windows Desktop Pipe + KFNM1 (ECDH-P256 + AES-256-GCM)",
+            })
+        }),
+        "lock" => {
+            vault.lock_current_session();
+            Ok(json!({ "locked": true }))
+        }
+        "create_identity" => {
+            let name = req.get("displayName").and_then(Value::as_str).unwrap_or("");
+            let glyph = IdentityGlyph::from_raw(req.get("glyph").and_then(Value::as_str).unwrap_or("user"));
+            let pw = req.get("masterPassword").and_then(Value::as_str).unwrap_or("");
+            vault.create_identity(name, glyph, pw).map(|r| {
+                json!({
+                    "profile": {
+                        "id": r.profile.id,
+                        "displayName": r.profile.display_name,
+                        "glyph": r.profile.glyph.as_str(),
+                        "spaceId": r.profile.space_id(),
+                        "keyGeneration": r.profile.key_generation,
+                    },
+                    "emergencyKit": r.emergency_kit_string,
+                })
+            })
+        }
+        "unlock" => {
+            let id = req.get("identityId").and_then(Value::as_str);
+            let pw = req.get("masterPassword").and_then(Value::as_str).unwrap_or("");
+            vault.unlock_selected_identity(id, pw).map(|p| {
+                let count = vault.snapshot().map(|s| s.items.len()).unwrap_or(0);
+                json!({
+                    "unlocked": true,
+                    "profile": {
+                        "id": p.id,
+                        "displayName": p.display_name,
+                        "glyph": p.glyph.as_str(),
+                        "spaceId": p.space_id(),
+                        "keyGeneration": p.key_generation,
+                    },
+                    "itemCount": count,
+                })
+            })
+        }
+        "query_domain" => match vault.snapshot() {
+            Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
+            Ok(_) => {
+                let dom = req
+                    .get("domain")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                if !VaultController::is_valid_exact_domain(&dom) && dom != "localhost" {
+                    Err("invalid_domain".to_string())
+                } else {
+                    let accounts: Vec<Value> = vault
+                        .accounts_for_domain(&dom)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, acc)| {
+                            json!({
+                                "id": acc.id,
+                                "itemKind": "login",
+                                "title": acc.title,
+                                "domain": acc.domain,
+                                "username": acc.username,
+                                "subtitle": acc.subtitle_text(),
+                                "devMeta": {},
+                                "hasTotp": acc.primary_totp_secret().is_some(),
+                                "isDefault": idx == 0,
+                                "updatedAtMs": acc.updated_at_ms,
+                            })
+                        })
+                        .collect();
+                    Ok(json!({ "domain": dom, "accounts": accounts }))
+                }
+            }
+            Err(e) => Err(e),
+        },
+        "list_items" => match vault.snapshot() {
+            Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
+            Ok(_) => {
+                let query = req.get("query").and_then(Value::as_str).unwrap_or("");
+                let kf_raw = req.get("itemKind").and_then(Value::as_str).unwrap_or("").trim();
+                let kf = if kf_raw.is_empty() || kf_raw == "all" {
+                    None
+                } else {
+                    Some(VaultItemKind::from_raw(Some(kf_raw)))
+                };
+                let groups = vault.platform_groups(query, false, kf);
+                let mut out = Vec::new();
+                for g in groups {
+                    for acc in g.accounts {
+                        let meta_map = acc.dev_meta.to_string_map(false);
+                        out.push(json!({
+                            "id": acc.id,
+                            "itemKind": acc.item_kind.as_str(),
+                            "title": acc.title,
+                            "domain": acc.domain,
+                            "username": acc.username,
+                            "subtitle": acc.subtitle_text(),
+                            "devMeta": meta_map,
+                            "hasTotp": acc.primary_totp_secret().is_some(),
+                            "isDefault": false,
+                            "updatedAtMs": acc.updated_at_ms,
+                        }));
+                    }
+                }
+                Ok(json!({ "items": out }))
+            }
+            Err(e) => Err(e),
+        },
+        "get_credentials" => match vault.snapshot() {
+            Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
+            Ok(s) => {
+                let item_id = req.get("itemId").and_then(Value::as_str).unwrap_or("");
+                let expected = req.get("expectedDomain").and_then(Value::as_str);
+                match s.items.into_iter().find(|i| i.id == item_id) {
+                    None => Err("item_not_found".to_string()),
+                    Some(item) => {
+                        if let Some(exp) = expected {
+                            let clean = exp.trim().to_ascii_lowercase();
+                            if item.item_kind != VaultItemKind::Login || item.domain != clean {
+                                return json!({
+                                    "id": req_id,
+                                    "ok": false,
+                                    "error": "domain_mismatch_blocked",
+                                });
+                            }
+                        }
+                        vault.mark_account_used(&item.id);
+                        let (totp_code, totp_rem) = item
+                            .primary_totp_secret()
+                            .and_then(|sec| VaultController::compute_live_totp(&sec).ok())
+                            .map(|(digits, _, rem)| (Value::String(digits), rem))
+                            .unwrap_or((Value::Null, 0));
+                        Ok(json!({
+                            "id": item.id,
+                            "itemKind": item.item_kind.as_str(),
+                            "title": item.title,
+                            "domain": item.domain,
+                            "username": item.username,
+                            "password": item.password,
+                            "notes": item.notes,
+                            "devMeta": item.dev_meta.to_string_map(true),
+                            "totpCode": totp_code,
+                            "totpRemaining": totp_rem,
+                            "hasTotp": item.primary_totp_secret().is_some(),
+                        }))
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        },
+        "check_capture" => match vault.snapshot() {
+            Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
+            Ok(_) => {
+                let dom = req
+                    .get("domain")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let user = req.get("username").and_then(Value::as_str).unwrap_or("").trim();
+                let pw = req.get("password").and_then(Value::as_str).unwrap_or("");
+                if user.is_empty() || pw.is_empty() {
+                    Ok(json!({ "action": "ignore" }))
+                } else if let Some(ex) = vault
+                    .accounts_for_domain(&dom)
+                    .into_iter()
+                    .find(|a| a.username == user)
+                {
+                    if ex.password == pw {
+                        Ok(json!({ "action": "unchanged" }))
+                    } else {
+                        Ok(json!({
+                            "action": "update",
+                            "existingId": ex.id,
+                            "title": ex.title,
+                            "domain": dom,
+                        }))
+                    }
+                } else {
+                    Ok(json!({ "action": "new", "domain": dom }))
+                }
+            }
+            Err(e) => Err(e),
+        },
+        "save_item" => {
+            let mut dm_map = BTreeMap::new();
+            if let Some(obj) = req.get("devMeta").and_then(Value::as_object) {
+                for (k, v) in obj {
+                    if let Some(s) = v.as_str() {
+                        dm_map.insert(k.clone(), s.to_string());
+                    }
+                }
+            }
+            let input = SaveItemInput {
+                existing_id: req.get("existingId").and_then(Value::as_str).map(String::from),
+                item_kind: VaultItemKind::from_raw(req.get("itemKind").and_then(Value::as_str)),
+                title: req.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+                domain: req.get("domain").and_then(Value::as_str).unwrap_or("").to_string(),
+                username: req.get("username").and_then(Value::as_str).unwrap_or("").to_string(),
+                password: req.get("password").and_then(Value::as_str).unwrap_or("").to_string(),
+                totp_secret: req.get("totpSecret").and_then(Value::as_str).unwrap_or("").to_string(),
+                notes: req.get("notes").and_then(Value::as_str).unwrap_or("").to_string(),
+                dev_meta: DevCredentialMeta::from_string_map(&dm_map),
+                sections: None,
+            };
+            vault.save_item(input).map(|saved| {
+                json!({
+                    "saved": true,
+                    "item": {
+                        "id": saved.id,
+                        "itemKind": saved.item_kind.as_str(),
+                        "title": saved.title,
+                        "domain": saved.domain,
+                        "username": saved.username,
+                        "subtitle": saved.subtitle_text(),
+                        "devMeta": saved.dev_meta.to_string_map(false),
+                        "hasTotp": saved.primary_totp_secret().is_some(),
+                        "updatedAtMs": saved.updated_at_ms,
+                    }
+                })
+            })
+        }
+        "generate_password" => {
+            let mode = req.get("mode").and_then(Value::as_str).unwrap_or("random");
+            let length = req.get("length").and_then(Value::as_u64).unwrap_or(22) as usize;
+            let include_symbols = req
+                .get("includeSymbols")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let word_count = req.get("wordCount").and_then(Value::as_u64).unwrap_or(4) as usize;
+            VaultController::generate_password(mode, length, include_symbols, word_count)
+                .map(|pw| json!({ "password": pw }))
+        }
+        _ => Err("unknown_op".to_string()),
+    };
+
+    match res {
+        Ok(data) => json!({ "id": req_id, "ok": true, "data": data }),
+        Err(err) => json!({ "id": req_id, "ok": false, "error": err }),
+    }
+}
+
+fn error_frame(code: &str) -> Value {
+    json!({
+        "v": 1,
+        "type": "error",
+        "error": code,
+    })
+}
+
+fn read_le_frame<R: Read>(reader: &mut R) -> Result<Option<Vec<u8>>, String> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    }
+    let len = u32::from_le_bytes(len_buf) as usize;
+    if len == 0 || len > MAX_NATIVE_MESSAGE_BYTES {
+        return Err("length_out_of_bounds".to_string());
+    }
+    let mut body = vec![0u8; len];
+    reader.read_exact(&mut body).map_err(|e| e.to_string())?;
+    Ok(Some(body))
+}
+
+fn write_le_frame<W: Write>(writer: &mut W, value: &Value) -> Result<(), String> {
+    let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    let len = u32::try_from(body.len()).map_err(|_| "frame_too_large".to_string())?;
+    writer
+        .write_all(&len.to_le_bytes())
+        .map_err(|e| e.to_string())?;
+    writer.write_all(&body).map_err(|e| e.to_string())?;
+    writer.flush().map_err(|e| e.to_string())
+}

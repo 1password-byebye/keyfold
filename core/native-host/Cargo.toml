@@ -3,10 +3,18 @@ name = "keyfold-native-host"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
-description = "Zero-unsafe E2E encrypted Chrome Native Messaging bridge (KFNM1) backed by shared Keyfold Rust core"
+description = "E2E encrypted Chrome Native Messaging bridge (KFNM1) with Windows DPAPI & Desktop Named Pipe IPC backed by shared Keyfold Rust core"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
 
 [dependencies]
 aes-gcm = "0.11"
@@ -18,3 +26,6 @@ keyfold-sync = { path = "../sync" }
 p256 = { version = "0.14", features = ["ecdh", "getrandom"] }
 sha2 = "0.11"
 zeroize = { version = "1.9", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
