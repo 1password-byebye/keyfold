@@ -791,11 +791,11 @@ fn handle_recover_identity(body: RecoverReq, state: &UiServerState) -> HttpRespo
 
     let Some(b64) = body.wrapped_root_base64 else {
         return api_result::<Value>(Err(
-            "请提供 KFW1 根密钥信封 Base64，或填写群晖/自建同步中心地址与空间 ID".to_string(),
+            "请粘贴备份文件的内容，或填写同步中心地址和空间 ID。".to_string(),
         ));
     };
     let Ok(bytes) = Base64::decode_vec(b64.trim()) else {
-        return api_result::<Value>(Err("KFW1 Base64 格式无效".to_string()));
+        return api_result::<Value>(Err("备份格式有误，请粘贴 root-key.kfwrap 的 Base64 内容。".to_string()));
     };
     api_result(state.vault.recover_identity(
         &body.display_name,

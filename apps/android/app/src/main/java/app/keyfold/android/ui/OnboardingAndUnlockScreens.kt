@@ -298,7 +298,7 @@ fun UnlockScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.brand)
-                    Text("64 MiB Argon2id + AES-256-GCM 离线校验…", color = palette.muted, fontSize = 12.sp)
+                    Text("正在检查主密码…", color = palette.muted, fontSize = 12.sp)
                 }
             }
 
@@ -389,10 +389,10 @@ fun CreateIdentityWizardScreen(
         when (step) {
             1 -> {
                 GroupedCard {
-                    Text("身份名称与标识", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("身份名称和图标", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "每个身份拥有独立的随机 VaultID、256-bit Secret Key 与隔离密文目录，切换时自动清零前一个身份的根密钥。",
+                        "每个身份都有自己的主密码和记录。你可以用不同身份分开管理工作和生活。",
                         color = palette.sub,
                         fontSize = 13.sp,
                         lineHeight = 18.sp
@@ -450,7 +450,7 @@ fun CreateIdentityWizardScreen(
                     Text("设定主密码", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "主密码仅在您的脑中保管，与本机 Android Keystore 中的 256-bit Secret Key 共同通过 Argon2id 解包根密钥。",
+                        "请牢记主密码，Keyfold 无法帮你找回。请把主密码和应急卡分开保管。",
                         color = palette.sub,
                         fontSize = 13.sp,
                         lineHeight = 18.sp
@@ -500,7 +500,7 @@ fun CreateIdentityWizardScreen(
                             errorMsg = null
                         }
                     ) {
-                        Text("使用 Rust CSPRNG 生成易记主密码词组", color = palette.brand, fontSize = 13.sp)
+                        Text("生成易记的主密码", color = palette.brand, fontSize = 13.sp)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
@@ -518,7 +518,7 @@ fun CreateIdentityWizardScreen(
                 }
 
                 IndigoPrimaryButton(
-                    text = if (isCreating) "正在生成 256-bit 密钥与应急卡…" else "生成离线身份与应急卡",
+                    text = if (isCreating) kfTr("auth.creating") else "创建身份和应急卡",
                     enabled = !isCreating && password.isNotEmpty() && password == confirmPassword
                 ) {
                     isCreating = true
@@ -546,8 +546,8 @@ fun CreateIdentityWizardScreen(
                         highlightIndex = 2 // Group 3 verification
                     )
                     DesignCallout(
-                        title = "请立即抄写 14 组离线应急卡",
-                        body = "本机 Android Keystore 已使用硬件密钥安全保存 Secret Key。若日后更换或遗失全部设备，需同时使用「主密码 + 此应急卡」才能离线恢复数据。",
+                        title = kfTr("auth.emergencyKitTitle"),
+                        body = "如果原来的设备都无法使用，恢复记录时需要这张应急卡、主密码和加密备份。",
                         tone = CalloutTone.PENDING
                     )
                     GroupedCard {
@@ -620,12 +620,12 @@ fun RecoveryScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
             }
-            Text("离线应急卡恢复", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("用应急卡恢复", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
 
         DesignCallout(
             title = "全设备丢失恢复通道",
-            body = "输入 14 组应急卡（KF1-…）与主密码，从自建同步中心或本地备份拉取 115 字节 KFW1 根密钥信封并完全在本地离线解包。",
+            body = "请准备好应急卡和主密码，再选择从同步中心还是本机备份恢复。",
             tone = CalloutTone.NEUTRAL
         )
 
@@ -633,7 +633,7 @@ fun RecoveryScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("从自建中心拉取", "离线 KFW1 备份").forEachIndexed { idx, label ->
+            listOf("同步中心", "本机备份").forEachIndexed { idx, label ->
                 val sel = mode == idx
                 Surface(
                     onClick = { mode = idx; errorMsg = null },
@@ -666,7 +666,7 @@ fun RecoveryScreen(
             OutlinedTextField(
                 value = emergencyKit,
                 onValueChange = { emergencyKit = it; errorMsg = null },
-                label = { Text("14 组应急卡（KF1-XXXX-…）") },
+                label = { Text("应急卡上的 14 组字符（KF1-…）") },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -703,7 +703,7 @@ fun RecoveryScreen(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     onValueChange = { authToken = it },
-                    label = { Text("设备 Bearer 凭证") },
+                    label = { Text("设备令牌（不要填主密码）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -711,7 +711,7 @@ fun RecoveryScreen(
                 OutlinedTextField(
                     value = wrappedBase64,
                     onValueChange = { wrappedBase64 = it },
-                    label = { Text("root-key.kfwrap (Base64)") },
+                    label = { Text("备份文件 root-key.kfwrap 的内容（Base64）") },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -723,7 +723,7 @@ fun RecoveryScreen(
         }
 
         IndigoPrimaryButton(
-            text = if (busy) "正在离线验证并解包…" else "验证并恢复保险库",
+            text = if (busy) "正在恢复…" else "验证并恢复保险库",
             enabled = !busy && emergencyKit.isNotBlank() && masterPassword.isNotEmpty()
         ) {
             busy = true
@@ -750,7 +750,7 @@ fun RecoveryScreen(
                     }
                     onRecovered()
                 } catch (e: Exception) {
-                    errorMsg = e.message ?: "恢复失败：请核对主密码与 24 位校验码"
+                    errorMsg = e.message ?: "恢复失败，请检查主密码和应急卡。"
                 } finally {
                     busy = false
                 }
@@ -791,8 +791,8 @@ fun ChangeMasterPasswordScreen(
         }
 
         DesignCallout(
-            title = "无缝重封装根密钥",
-            body = "修改主密码会使用新的 Argon2id 盐值与 AES-GCM Nonce 重新封装 VaultRootKey（KFW1），无需重新加密全部历史条目，且应急卡 Secret Key 保持不变。",
+            title = "应急卡仍然有效",
+            body = "修改后用新主密码解锁。已保存的记录不会改变。",
             tone = CalloutTone.NEUTRAL
         )
 
@@ -828,7 +828,7 @@ fun ChangeMasterPasswordScreen(
         if (err != null) Text(err!!, color = palette.danger, fontSize = 13.sp)
 
         IndigoPrimaryButton(
-            text = if (busy) "Argon2id 重新封装中…" else "保存新主密码",
+            text = if (busy) "正在更新…" else "保存新主密码",
             enabled = !busy && currentPw.isNotEmpty() && newPw.isNotEmpty() && newPw == confirmPw
         ) {
             busy = true
@@ -864,9 +864,9 @@ fun IdentitySwitcherContent(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("本机隔离身份", color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Text("这台设备上的身份", color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
         Text(
-            "切换身份时将立即清零上一个身份的根密钥，所有身份数据严格按独立 VaultID 隔离。",
+            "每个身份的记录分开保存。切换身份时，之前的保险库会自动锁定。",
             color = palette.sub,
             fontSize = 12.5.sp
         )
@@ -890,7 +890,7 @@ fun IdentitySwitcherContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(p.displayName, color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${p.shortSpaceID} · Gen ${p.keyGeneration}",
+                            "同步空间 ID · ${p.shortSpaceID}",
                             color = palette.muted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.5.sp
@@ -913,7 +913,7 @@ fun IdentitySwitcherContent(
 
         Spacer(modifier = Modifier.height(4.dp))
         IndigoPrimaryButton(text = "+ 创建新的本地身份", onClick = onCreateNew)
-        IndigoSecondaryButton(text = "用离线应急卡恢复身份", onClick = onRecover)
+        IndigoSecondaryButton(text = kfTr("auth.recoverOffline"), onClick = onRecover)
         Spacer(modifier = Modifier.height(14.dp))
     }
 }

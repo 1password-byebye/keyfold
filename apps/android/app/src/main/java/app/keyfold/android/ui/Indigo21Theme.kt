@@ -647,11 +647,11 @@ fun InlineSyncStatusLink(state: HonestSyncState, onClick: () -> Unit) {
     val (dotColor, label) = when (state) {
         is HonestSyncState.LocalOnly -> palette.hint to "仅保存在本机 · 配置同步 ›"
         is HonestSyncState.Queued -> palette.pending to "有 ${state.count} 项待同步 ›"
-        is HonestSyncState.P2pVerified -> palette.ok to "已与 ${state.peerName} 直连核验 ›"
-        is HonestSyncState.HubUnverified -> palette.pending to "自建中心已同步（未独立核验）›"
-        is HonestSyncState.HubOffline -> palette.pending to "自建中心离线 · 数据安全留在本地 ›"
-        is HonestSyncState.ConcurrentConflict -> palette.danger to "${state.branchCount} 个并发分支冲突待合并 ›"
-        is HonestSyncState.HistoryGapPaused -> palette.danger to "历史缺口 ${state.missingParentShortHex} · 已暂停 ›"
+        is HonestSyncState.P2pVerified -> palette.ok to "已与 ${state.peerName} 核对 ›"
+        is HonestSyncState.HubUnverified -> palette.pending to "已同步，待与其他设备核对›"
+        is HonestSyncState.HubOffline -> palette.pending to "同步中心离线，更改已保存在本机 ›"
+        is HonestSyncState.ConcurrentConflict -> palette.danger to "${state.branchCount} 处版本冲突待处理 ›"
+        is HonestSyncState.HistoryGapPaused -> palette.danger to "记录不完整，同步已暂停 ›"
     }
     Row(
         modifier = Modifier
@@ -826,7 +826,7 @@ fun EmergencyKeyCard(
             }
 
             Text(
-                "256-bit Secret Key + 24-bit SHA-256 校验码 · 请离线抄写保管，切勿上传网盘或截图",
+                kfTr("auth.emergencyKitSub"),
                 color = Color.White.copy(alpha = 0.78f),
                 fontSize = 11.sp,
                 lineHeight = 16.sp
@@ -1019,7 +1019,7 @@ fun PrivacyShieldOverlay() {
         ) {
             KeyfoldBrandIcon(width = 112.dp)
             Text("Keyfold 已锁定保护", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("退入后台时已清零内存中的根密钥", color = palette.muted, fontSize = 13.sp)
+            Text("切到后台后，保险库已自动锁定", color = palette.muted, fontSize = 13.sp)
         }
     }
 }

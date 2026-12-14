@@ -568,7 +568,7 @@ struct IOSScreenWindowQRScannerSheet: View {
         let recorder = RPScreenRecorder.shared()
         guard recorder.isAvailable else {
             isError = true
-            feedbackMessage = "当前设备或模拟器不支持 ReplayKit 屏幕捕获，请使用上方「选取屏幕窗口截图」。"
+            feedbackMessage = "这台设备不支持直接扫描屏幕，请选择一张截图。"
             return
         }
         recorder.isMicrophoneEnabled = false

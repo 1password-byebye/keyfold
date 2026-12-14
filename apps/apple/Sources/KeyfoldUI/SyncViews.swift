@@ -100,13 +100,13 @@ public struct SyncHubView: View {
                             if vault.hasLocalRecords {
                                 DisclosureGroup("同步摘要") {
                                     VStack(alignment: .leading, spacing: 8) {
-                                        Text("本机待发送 \(profile.pendingPeerCount) 个版本 · 未合并冲突 \(vault.conflicts.count) 处")
-                                        Text(profile.lastPeerVerifiedAt == nil ? "尚未直连核验" : "上次直连核验通过")
+                                        Text("待同步 \(profile.pendingPeerCount) 项 · 待确认 \(vault.conflicts.count) 项")
+                                        Text(profile.lastPeerVerifiedAt == nil ? "还没和其他设备核对" : "上次核对时记录一致")
                                         ForEach(vault.syncActivityLog, id: \.self) { line in
                                             Text(line).font(.caption.monospaced())
                                         }
                                         #if DEBUG
-                                        Button("生成双分支冲突测试", role: .destructive) {
+                                        Button("模拟版本冲突", role: .destructive) {
                                             showConflictConfirmation = true
                                         }
                                         .confirmationDialog("在当前身份中写入测试冲突？", isPresented: $showConflictConfirmation) {
@@ -169,9 +169,9 @@ public struct SyncHubView: View {
     private func statusCallout(for profile: IdentityProfile) -> some View {
         switch profile.honestSyncState {
         case .hubUnverified:
-            DesignCallout(icon: "cloud", title: "群晖已同步 · 未独立核验", message: "与另一台可信设备直连，核对是否缺少更改。", tone: .pending)
+            DesignCallout(icon: "cloud", title: "已同步到群晖，待与其他设备核对", message: "请与另一台已配对的设备直接同步，检查是否缺少更改。", tone: .pending)
         case .p2pVerified(let peer, _):
-            DesignCallout(icon: "checkmark.shield", title: "已与 \(peer) 直连核验", message: "上次直连时，两台设备的版本记录一致。", tone: .ok)
+            DesignCallout(icon: "checkmark.shield", title: "已与 \(peer) 核对", message: "上次同步时，两台设备的记录一致。", tone: .ok)
         case .localOnly:
             if vault.hasLANPeers {
                 DesignCallout(icon: "checkmark.shield", title: "已配对，等待首次同步", message: "请保持两台设备解锁，连接后会自动同步。", tone: .brand)
@@ -184,9 +184,9 @@ public struct SyncHubView: View {
         case .hubOffline:
             DesignCallout(icon: "cloud", title: "群晖离线 · 已保存到本机", message: "待网络恢复后，可再次发起群晖同步。", tone: .pending)
         case .historyGapPaused:
-            DesignCallout(icon: "exclamationmark.triangle", title: "历史记录不完整 · 同步已暂停", message: "保留本机副本。请先与可信设备核对缺失的版本。", tone: .danger)
+            DesignCallout(icon: "exclamationmark.triangle", title: "历史记录不完整 · 同步已暂停", message: "本机记录已保留。请与另一台已配对的设备核对。", tone: .danger)
         case .concurrentConflict:
-            DesignCallout(icon: "exclamationmark.triangle", title: "存在冲突 · 两个版本均已保留", message: "两台设备都修改了同一条记录，需手动合并。", tone: .danger)
+            DesignCallout(icon: "exclamationmark.triangle", title: "存在冲突 · 两个版本均已保留", message: "两台设备都修改了同一条记录，请选择要保留的版本。", tone: .danger)
         }
     }
 }
@@ -231,7 +231,7 @@ public struct SynologyBindView: View {
 
                     GroupedCard {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("中心地址（支持内网 HTTPS 或本机 127.0.0.1 调试）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                            Text("同步中心地址（请使用 HTTPS）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
                             TextField("https://nas.home.arpa:8443", text: $endpointURL)
                                 .font(.system(size: 15.5, design: .monospaced))
                                 #if os(iOS)
@@ -243,8 +243,8 @@ public struct SynologyBindView: View {
                         .padding(.horizontal, 17).padding(.vertical, 13)
                         InsetDivider()
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("独立设备接入令牌（严禁填写保险库主密码）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                            SecureField("KEYFOLD_AUTH_TOKEN", text: $authToken)
+                            Text("设备令牌（不要填主密码）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                            SecureField("粘贴同步中心为这台设备生成的令牌", text: $authToken)
                                 .font(.system(size: 15.5, design: .monospaced))
                         }
                         .padding(.horizontal, 17).padding(.vertical, 13)
@@ -267,7 +267,7 @@ public struct SynologyBindView: View {
                         )
                     }
 
-                    Button("测试 /v0/health 连通性") {
+                    Button("测试连接") {
                         Task { await testHealth() }
                     }
                     .font(.system(size: 15, weight: .semibold))
@@ -289,7 +289,7 @@ public struct SynologyBindView: View {
                         DesignCallout(
                             icon: "server.rack",
                             title: "确认设备授权",
-                            message: "请在 DSM / keyfold-syncd 确认本设备独立令牌已配置后完成绑定。",
+                            message: "请到同步中心确认已为这台设备设置令牌，再完成绑定。",
                             tone: .pending
                         )
                         IndigoPrimaryButton("确认完成绑定") {
@@ -299,8 +299,8 @@ public struct SynologyBindView: View {
                     } else {
                         DesignCallout(
                             icon: "key",
-                            title: "零明文盲中继",
-                            message: "同步中心只保存不可变 .kfobj 密文，看不到主密码、Secret Key 或任何域名。",
+                            title: "同步时如何保护密码",
+                            message: kfTr("sync.hubZeroKnowledge"),
                             tone: .brand
                         )
                         IndigoPrimaryButton("指纹一致，绑定同步中心", disabled: netSafety == .invalidURL || authToken.isEmpty) {
@@ -327,7 +327,7 @@ public struct SynologyBindView: View {
         let client = SynologyHubClient(baseURL: url, spaceID: profile.spaceIDString, deviceAuthTokenProvider: { token })
         do {
             let ok = try await client.checkHealth()
-            healthNote = ok ? "✓ 已连上 Keyfold Syncd (Protocol v0)" : "服务端返回异常状态"
+            healthNote = ok ? "✓ 已连接到同步中心" : "同步中心暂时无法使用。"
         } catch {
             healthNote = "连接失败：\(error.localizedDescription)"
         }
@@ -360,11 +360,11 @@ public struct SynologySyncView: View {
                         SyncDeviceArtView(isServerTarget: true).frame(maxWidth: .infinity)
 
                         if profile.missingParentHex != nil {
-                            DesignCallout(icon: "exclamationmark.triangle", title: "历史记录不完整 · 同步已暂停", message: "已保留本机副本，请与可信设备核对。", tone: .danger)
+                            DesignCallout(icon: "exclamationmark.triangle", title: "历史记录不完整 · 同步已暂停", message: "本机记录已保留。请与另一台已配对的设备核对。", tone: .danger)
                         } else if hub.isSimulatedOffline {
                             DesignCallout(icon: "cloud", title: "群晖离线 · 已保存到本机", message: "待网络恢复后，可再次发起群晖同步。", tone: .pending)
                         } else {
-                            DesignCallout(icon: "cloud", title: "群晖已同步 · 未独立核验", message: "自建中心无法独立核验历史，请定期与可信设备直连核对。", tone: .pending)
+                            DesignCallout(icon: "cloud", title: "已同步到群晖，待与其他设备核对", message: "请定期和其他已配对的设备直接同步，检查是否有遗漏。", tone: .pending)
                         }
 
                         Text("连接信息").font(.system(size: 19, weight: .semibold)).foregroundStyle(Indigo21.ink)
@@ -393,7 +393,7 @@ public struct SynologySyncView: View {
                         IndigoPrimaryButton(hub.isSimulatedOffline ? "重新连接" : "立即同步", systemImage: "arrow.triangle.2.circlepath") {
                             Task {
                                 await vault.runSynologyAsyncSync()
-                                showToast("群晖已同步，尚未独立核验")
+                                showToast("已与群晖同步，尚未和其他设备核对。")
                             }
                         }
                     }
@@ -411,7 +411,7 @@ public struct SynologySyncView: View {
         #endif
         .confirmationDialog("管理连接", isPresented: $showManageOptions, titleVisibility: .visible) {
             Button("模拟离线（更改保存在本机）") { vault.toggleSynologyOfflineDemo() }
-            Button("模拟历史缺口（暂停同步，保留本机副本）", role: .destructive) { vault.triggerHistoryGapDemo() }
+            Button("模拟记录缺失（将暂停同步，保留本机记录）", role: .destructive) { vault.triggerHistoryGapDemo() }
             Button("解除群晖绑定", role: .destructive) { showUnbindConfirm = true }
             Button("取消", role: .cancel) {}
         }
@@ -471,7 +471,7 @@ public struct HistoryGapDetailView: View {
                     .frame(width: 80, height: 80)
 
                     Text("同步已暂停").font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
-                    Text("群晖返回的历史缺少一个前序版本。已保留本机记录，不会覆盖你的更改。")
+                    Text("群晖上的记录不完整。同步已暂停，你在本机的更改已保留。")
                         .font(.system(size: 15.5)).foregroundStyle(Indigo21.sub).multilineTextAlignment(.center)
 
                     GroupedCard {
@@ -482,7 +482,7 @@ public struct HistoryGapDetailView: View {
                         row("本机副本", "已保留")
                     }
 
-                    Text("请与另一台可信设备直连，核对并补齐缺少的记录后再继续同步。")
+                    Text("请先与另一台已配对的设备直接同步，补齐记录后再与群晖同步。")
                         .font(.system(size: 14)).foregroundStyle(Indigo21.sub)
 
                     Button { dismiss() } label: {
@@ -534,7 +534,7 @@ public struct ConflictDetailView: View {
                     HStack {
                         IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
                         Spacer()
-                        Text("版本冲突合并").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
+                        Text(kfTr("sync.conflictsTitle")).font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
                         Spacer()
                         Color.clear.frame(width: 44, height: 44)
                     }
@@ -543,13 +543,13 @@ public struct ConflictDetailView: View {
                     if vault.conflicts.isEmpty {
                         DesignCallout(
                             icon: "checkmark.shield",
-                            title: "当前没有待合并冲突",
-                            message: "所有记录的历史分支均已收敛为单一头部（SingleHead）。",
+                            title: kfTr("sync.conflictsClean"),
+                            message: "如果两台设备修改了同一条记录，你可以在这里比较两个版本。",
                             tone: .ok
                         )
                     } else {
-                        Text("两台设备同时做了更改").font(.system(size: 26, weight: .bold)).foregroundStyle(Indigo21.ink)
-                        Text("Rust 历史引擎（core/sync）已完整保留所有并发分支，不会按时间戳覆盖。选择任一版本将写入带双父版本的合并密文。")
+                        Text("选择要保留的版本").font(.system(size: 26, weight: .bold)).foregroundStyle(Indigo21.ink)
+                        Text(kfTr("sync.conflictsSub"))
                             .font(.system(size: 15)).foregroundStyle(Indigo21.sub)
 
                         ForEach(vault.conflicts) { conflict in
@@ -558,7 +558,7 @@ public struct ConflictDetailView: View {
                                     PlatformLogoView(domain: conflict.domain, title: conflict.itemTitle, size: 34)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(conflict.itemTitle).font(.system(size: 17, weight: .bold)).foregroundStyle(Indigo21.ink)
-                                        Text("\(conflict.domain) · \(conflict.branches.count) 个并行分支").font(.system(size: 13)).foregroundStyle(Indigo21.danger)
+                                        Text("\(conflict.domain) · \(conflict.branches.count) 个版本").font(.system(size: 13)).foregroundStyle(Indigo21.danger)
                                     }
                                 }
 
@@ -600,7 +600,7 @@ public struct ConflictDetailView: View {
                                                     .font(.system(size: 13))
                                                     .foregroundStyle(Indigo21.sub)
                                             }
-                                            IndigoSecondaryButton("采纳此分支并写入双父合并") {
+                                            IndigoSecondaryButton(kfTr("sync.conflictsAdopt")) {
                                                 do {
                                                     _ = try vault.resolveConflict(
                                                         itemID: conflict.id,
@@ -611,7 +611,7 @@ public struct ConflictDetailView: View {
                                                         notes: branch.notes,
                                                         sections: branch.sections
                                                     )
-                                                    toast = "已生成双父合并密文，冲突已解决"
+                                                    toast = kfTr("sync.resolved")
                                                 } catch {
                                                     toast = error.localizedDescription
                                                 }

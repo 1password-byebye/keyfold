@@ -107,7 +107,7 @@ fun SyncHubScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("端到端同步", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Text(kfTr("sync.title"), color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "两台设备解锁并打开同步页后，会自动识别已配对设备。选择设备即可同步。",
                     color = palette.sub,
@@ -130,11 +130,11 @@ fun SyncHubScreen(
                         else "已配对，等待首次同步" to "请保持两台设备解锁，连接后会自动同步。"
                     is HonestSyncState.Queued -> "有 ${st.count} 个版本待同步" to
                         if (profile.pendingPeerCount > 0) "已配对的设备上线并解锁后，会自动同步。" else "请与自建中心同步。"
-                    is HonestSyncState.P2pVerified -> "已与 ${st.peerName} 直连核验" to "已通过设备身份校验，两端的最新修订一致。"
-                    is HonestSyncState.HubUnverified -> "自建中心已同步（未独立核验）" to "已与 ${st.endpointHost} 完成盲密文交换。由于自建中心不可信，Keyfold 诚实标注为「未独立核验」，建议定期局域网直连核对。"
-                    is HonestSyncState.HubOffline -> "自建中心暂时离线" to "无法连接 ${st.endpointHost}，但所有本地数据完整可用，恢复连接后自动幂等补传。"
-                    is HonestSyncState.ConcurrentConflict -> "发现 ${st.branchCount} 处并发分支冲突" to "Rust core/sync 检测到多设备离线编辑，已保留全部密文分支，请下方手动双父合并。"
-                    is HonestSyncState.HistoryGapPaused -> "历史缺口 ${st.missingParentShortHex} · 已暂停" to "远端缺少前序父版本，为防止静默回滚或省略攻击，Keyfold 已拒绝覆盖本机副本。"
+                    is HonestSyncState.P2pVerified -> "已与 ${st.peerName} 核对" to "上次同步时，两台设备的记录一致。"
+                    is HonestSyncState.HubUnverified -> "已同步，待与其他设备核对" to "已与 ${st.endpointHost} 同步。请定期和其他已配对的设备直接同步，检查是否有遗漏。"
+                    is HonestSyncState.HubOffline -> "自建中心暂时离线" to "暂时无法连接 ${st.endpointHost}。更改已保存在本机，恢复连接后可继续同步。"
+                    is HonestSyncState.ConcurrentConflict -> "有 ${st.branchCount} 处版本冲突" to "不同设备修改了同一条记录。各个版本都已保留，请在下方选择。"
+                    is HonestSyncState.HistoryGapPaused -> "记录不完整，同步已暂停" to "本机记录已保留。请与另一台已配对的设备直接同步，补齐缺少的记录。"
                 }
                 DesignCallout(title = title, body = body, tone = tone)
             }
@@ -144,7 +144,7 @@ fun SyncHubScreen(
         if (uiState.conflicts.isNotEmpty()) {
             item {
                 GroupedCard {
-                    Text("待手动合并的并发冲突（PreserveBranches）", color = palette.danger, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("请选择要保留的版本", color = palette.danger, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(10.dp))
                     uiState.conflicts.forEach { conflict ->
                         Surface(
@@ -161,7 +161,7 @@ fun SyncHubScreen(
                             ) {
                                 Column {
                                     Text("${conflict.itemTitle} (${conflict.domain})", color = palette.ink, fontWeight = FontWeight.Bold)
-                                    Text("${conflict.branches.size} 个并行密文版本 · 点击对比并双父合并", color = palette.danger, fontSize = 12.sp)
+                                    Text("${conflict.branches.size} 个版本 · 点此比较", color = palette.danger, fontSize = 12.sp)
                                 }
                                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.danger)
                             }
@@ -177,18 +177,18 @@ fun SyncHubScreen(
                 GroupedCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.Warning, contentDescription = null, tint = palette.danger)
-                        Text("历史缺口防护已触发 (${profile.missingParentHex})", color = palette.danger, fontWeight = FontWeight.Bold)
+                        Text("缺少部分更改", color = palette.danger, fontWeight = FontWeight.Bold)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "请先与持有完整历史的可信设备（Mac / iPhone）执行一次局域网直连补全父对象，或在测试完成后解除该演示标记。",
+                        "请与保留完整记录的设备同步。只有在模拟记录缺失时，才需要手动结束演示。",
                         color = palette.sub,
                         fontSize = 12.5.sp
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    IndigoSecondaryButton(text = "清除演示历史缺口状态") {
+                    IndigoSecondaryButton(text = "结束记录缺失演示") {
                         controller.clearHistoryGapDemo()
-                        onToast("已清除历史缺口状态")
+                        onToast("演示已结束")
                     }
                 }
             }
@@ -227,7 +227,7 @@ fun SyncHubScreen(
                     TextButton(onClick = {
                         if (port != null) {
                             controller.stopLANServer()
-                            onToast("已停止局域网监听")
+                            onToast("已暂停局域网同步")
                         } else {
                             runCatching {
                                 controller.prepareForLANSync()
@@ -235,7 +235,7 @@ fun SyncHubScreen(
                             }.onFailure { onToast("启动失败：${it.message}") }
                         }
                     }, enabled = port != null || allowed.isNotEmpty()) {
-                        Text(if (port != null) "停止" else "开启监听", color = palette.brand, fontWeight = FontWeight.Bold)
+                        Text(if (port != null) "暂停" else "开启同步", color = palette.brand, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -252,7 +252,7 @@ fun SyncHubScreen(
                                 scope.launch {
                                     runCatching {
                                         val s = controller.syncWithLANPeer(peer.host, peer.port, serviceName = peer.id)
-                                        onToast(if (s.checkpointVerified) "直连已核验，上传 ${s.uploadedCount} / 下载 ${s.downloadedCount}" else "检查点未一致，请重新同步")
+                                        onToast(if (s.checkpointVerified) "已核对，上传 ${s.uploadedCount} 项，下载 ${s.downloadedCount} 项" else "两台设备的记录还不一致，请再次同步。")
                                     }.onFailure { onToast("直连失败：${it.message}") }
                                 }
                             },
@@ -280,7 +280,7 @@ fun SyncHubScreen(
                         when {
                             allowed.isEmpty() && !hasRecords -> "本机还没有记录。请先开启接收，再在存有记录的设备上选择本机代号。"
                             allowed.isEmpty() -> "在另一台设备上选择「从其他设备接收」，然后在本机选择它显示的代号。"
-                            port == null -> "自动同步已暂停。开启监听后会继续同步。"
+                            port == null -> "自动同步已暂停，重新开启后会继续同步。"
                             isBrowsing -> kfTr("sync.autoWaiting")
                             else -> "没有发现已配对的设备，请检查本地网络权限。"
                         },
@@ -324,7 +324,7 @@ fun SyncHubScreen(
                             scope.launch {
                                 runCatching {
                                     val summary = controller.syncWithLANPeer(manualHost.trim(), p)
-                                    onToast(if (summary.checkpointVerified) "直连已核验 ↑${summary.uploadedCount} ↓${summary.downloadedCount}" else "检查点未一致，请重新同步")
+                                    onToast(if (summary.checkpointVerified) "已核对，上传 ${summary.uploadedCount} 项，下载 ${summary.downloadedCount} 项" else "两台设备的记录还不一致，请再次同步。")
                                 }.onFailure { onToast("直连失败：${it.message}") }
                             }
                         }
@@ -341,11 +341,11 @@ fun SyncHubScreen(
                 TextButton(
                     onClick = {
                         controller.triggerConcurrentConflictDemo()
-                        onToast("已构造真实双分支加密冲突，请点击上方卡片合并")
+                        onToast("已生成两个测试版本，请在上方选择要保留的版本。")
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("诊断工具：构造真实双分支并发冲突（验证 PreserveBranches）", color = palette.muted, fontSize = 12.sp)
+                    Text("模拟版本冲突（会生成两个测试版本）", color = palette.muted, fontSize = 12.sp)
                 }
             }
         }
@@ -360,8 +360,8 @@ fun SyncHubScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("群晖 / 自建盲密文中心", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text("Protocol v0 · 服务端永远只存 SHA-256 盲密文", color = palette.muted, fontSize = 12.sp)
+                        Text(kfTr("sync.hubTitle"), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(kfTr("sync.hubZeroKnowledge"), color = palette.muted, fontSize = 12.sp)
                     }
                     SyncDeviceArt(isNas = true)
                 }
@@ -370,15 +370,15 @@ fun SyncHubScreen(
                 OutlinedTextField(
                     value = hubUrl,
                     onValueChange = { hubUrl = it; healthStatus = null },
-                    label = { Text("HTTPS 内网 / VPN 地址（或本机 http://10.0.2.2:8443）") },
+                    label = { Text("同步中心地址（请使用 HTTPS）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 val (safetyText, safetyColor) = when (safety) {
-                    SynologyNetworkSafety.PRIVATE_OR_VPN -> "✓ 私有内网 / VPN / 本地回环地址（安全建议通过）" to palette.ok
-                    SynologyNetworkSafety.PUBLIC_EXPOSURE_WARNING -> "⚠ 检测到公网域名，强烈建议改用 Tailscale / WireGuard 内网访问" to palette.pending
-                    SynologyNetworkSafety.INVALID_URL -> "✗ 远程地址必须使用 HTTPS（明文 HTTP 仅允许回环测试）" to palette.danger
+                    SynologyNetworkSafety.PRIVATE_OR_VPN -> "使用本机或内网地址" to palette.ok
+                    SynologyNetworkSafety.PUBLIC_EXPOSURE_WARNING -> "这个地址可能对外开放，建议通过内网或 VPN 连接。" to palette.pending
+                    SynologyNetworkSafety.INVALID_URL -> "请检查地址。连接其他设备时必须使用 HTTPS。" to palette.danger
                 }
                 Text(safetyText, color = safetyColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
 
@@ -388,7 +388,7 @@ fun SyncHubScreen(
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     onValueChange = { hubToken = it },
-                    label = { Text("独立设备 Bearer 凭证（非主密码）") },
+                    label = { Text("设备令牌（不要填主密码）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -403,14 +403,14 @@ fun SyncHubScreen(
                 if (hub == null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IndigoSecondaryButton(
-                            text = "检测 /v0/health",
+                            text = "测试连接",
                             modifier = Modifier.weight(1f)
                         ) {
                             scope.launch {
                                 val ok = runCatching {
                                     SynologyHubClient(hubUrl, profile?.spaceIDString ?: "sp_check", { hubToken }).checkHealth()
                                 }.getOrDefault(false)
-                                healthStatus = if (ok) "✓ /v0/health 200 OK · 自建中心在线" else "✗ 无法连接到 /v0/health"
+                                healthStatus = if (ok) "已连接到同步中心" else "连接失败，请检查地址和网络。"
                             }
                         }
                         IndigoPrimaryButton(
@@ -420,19 +420,19 @@ fun SyncHubScreen(
                         ) {
                             controller.initiateSynologyBinding(hubUrl, hubToken)
                             controller.approveSynologyBinding()
-                            onToast("已绑定自建同步中心，可立即上传盲密文")
+                            onToast("已连接同步中心，可以开始同步了。")
                         }
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IndigoPrimaryButton(
-                            text = if (uiState.isSyncing) "同步中…" else "立即盲密文同步",
+                            text = if (uiState.isSyncing) "同步中…" else kfTr("sync.now"),
                             enabled = !uiState.isSyncing,
                             modifier = Modifier.weight(1f)
                         ) {
                             scope.launch {
                                 controller.runSynologyAsyncSync()
-                                onToast("自建中心同步流程已执行，请查看下方日志")
+                                onToast("请在下方查看同步结果。")
                             }
                         }
                         IndigoSecondaryButton(
@@ -449,10 +449,10 @@ fun SyncHubScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         TextButton(onClick = { controller.toggleSynologyOfflineDemo() }) {
-                            Text("模拟离线容错", color = palette.muted, fontSize = 12.sp)
+                            Text("模拟同步中心离线", color = palette.muted, fontSize = 12.sp)
                         }
                         TextButton(onClick = { controller.triggerHistoryGapDemo() }) {
-                            Text("模拟历史缺口阻断", color = palette.muted, fontSize = 12.sp)
+                            Text("模拟记录缺失（将暂停同步）", color = palette.muted, fontSize = 12.sp)
                         }
                     }
                 }
@@ -463,7 +463,7 @@ fun SyncHubScreen(
         if (uiState.syncActivityLog.isNotEmpty()) {
             item {
                 GroupedCard {
-                    Text("最近一次同步审计日志", color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text("最近的同步记录", color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(8.dp))
                     uiState.syncActivityLog.forEach { line ->
                         Text(
@@ -554,7 +554,7 @@ fun FaceToFacePairingScreen(
                 Text("在本机接收", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "请在存有记录的设备上选择本机代号，确认 6 组指纹一致后，在那台设备上输入配对码。",
+                    "请在存有记录的设备上选择本机代号，确认 6 组核对码一致后，在那台设备上输入配对码。",
                     color = palette.sub,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
@@ -574,7 +574,7 @@ fun FaceToFacePairingScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("确认两台设备上的 6 组指纹完全一致", color = palette.brandMid, fontSize = 12.sp)
+                            Text("确认两台设备上的 6 组核对码完全一致", color = palette.brandMid, fontSize = 12.sp)
                             Text(
                                 fp,
                                 color = Color.White,
@@ -583,7 +583,7 @@ fun FaceToFacePairingScreen(
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
-                            Text("正在监听局域网 TCP 端口：$port（单次有效，3 分钟过期）", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                            Text("本机端口 $port · 仅可使用一次，3 分钟后失效", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
                         }
                     }
                     Spacer(modifier = Modifier.height(12.dp))
@@ -611,7 +611,7 @@ fun FaceToFacePairingScreen(
                 Text("选择要同步的设备", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "在另一台设备上选择「从其他设备接收」。选择它显示的代号，核对 6 组指纹，再输入配对码。",
+                    "在另一台设备上选择「从其他设备接收」。选择它显示的代号，核对 6 组核对码，再输入配对码。",
                     color = palette.sub,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
@@ -723,12 +723,12 @@ fun FaceToFacePairingScreen(
                             }
                         }
                         IndigoSecondaryButton(
-                            text = "指纹不一致",
+                            text = "核对码不一致",
                             modifier = Modifier.weight(0.65f)
                         ) {
                             fetchedOffer = null
                             fetchedFingerprint = null
-                            errorMsg = "安全指纹核对不一致，已中止本次配对"
+                            errorMsg = "两台设备上的核对码不同，已取消配对。"
                         }
                     }
                 }
@@ -776,14 +776,14 @@ fun ConflictMergeScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
             }
             Column {
-                Text("手动双父合并冲突", color = palette.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text("处理版本冲突", color = palette.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Text("${conflict.itemTitle} · ${conflict.domain}", color = palette.muted, fontSize = 12.5.sp)
             }
         }
 
         DesignCallout(
-            title = "零静默覆盖原则（Rust core/sync PreserveBranches）",
-            body = "系统保留了两个并行密文分支。下方选择要保留的基准版本并可微调最终值，保存后将写入一条包含两个父修订号（parents = [A, B]）的加密合并记录。",
+            title = "两个版本都已保留",
+            body = "请选一个版本。你可以先修改内容，确认后再保存。",
             tone = CalloutTone.PENDING
         )
 
@@ -802,7 +802,7 @@ fun ConflictMergeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "分支 ${if (idx == 0) "A" else "B"} · ${branch.authorDeviceName}",
+                            "版本 ${if (idx == 0) "A" else "B"} · ${branch.authorDeviceName}",
                             color = palette.brand,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.5.sp
@@ -818,12 +818,12 @@ fun ConflictMergeScreen(
         }
 
         GroupedCard {
-            Text("合并后的最终内容", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("要保存的内容", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = mergedPassword,
                 onValueChange = { mergedPassword = it },
-                label = { Text("合并后的密码") },
+                label = { Text("密码") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -831,7 +831,7 @@ fun ConflictMergeScreen(
             OutlinedTextField(
                 value = mergedNotes,
                 onValueChange = { mergedNotes = it },
-                label = { Text("合并后的备注") },
+                label = { Text("备注") },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -840,7 +840,7 @@ fun ConflictMergeScreen(
         if (errorMsg != null) Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
 
         val chosen = if (selectedBase == 0) branchA else branchB
-        IndigoPrimaryButton(text = "写入双父合并版本（SingleHead）") {
+        IndigoPrimaryButton(text = "保存这个版本") {
             try {
                 controller.resolveConflict(
                     itemId = conflict.id,
@@ -895,9 +895,9 @@ fun AutofillPreviewScreen(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("精确域名自动填充", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                Text("网页自动填充", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "严格全等域名匹配，零模糊子域匹配，零网络图标泄露，自动拦截同形字钓鱼网站。",
+                    "只有网站域名和记录完全一致时，才会提示填写账号。",
                     color = palette.sub,
                     fontSize = 13.sp
                 )
@@ -906,12 +906,12 @@ fun AutofillPreviewScreen(
 
         item {
             GroupedCard {
-                Text("实时域名安全模拟校验", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Text("测试网站是否匹配", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = testDomain,
                     onValueChange = { testDomain = it },
-                    label = { Text("输入目标页面域名") },
+                    label = { Text("输入网站域名") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -939,20 +939,20 @@ fun AutofillPreviewScreen(
         item {
             when {
                 hasNonAscii -> DesignCallout(
-                    title = "已阻断：检测到非 ASCII 同形字钓鱼域名",
-                    body = "目标域名「$cleanTest」包含非标准 ASCII 字符（IDN Homograph 攻击特征），Keyfold 拒绝自动填充任何密码。",
+                    title = "已阻止自动填充",
+                    body = "“$cleanTest”中有不支持的字符，可能与其他网址看起来很像。请仔细核对网址。",
                     tone = CalloutTone.DANGER
                 )
 
                 !validFormat -> DesignCallout(
-                    title = "域名格式无效，禁止填充",
-                    body = "仅对标准精确域名执行匹配，拒绝 IP、含路径 URL 或异常主机名。",
+                    title = "请检查网站域名",
+                    body = "只填写网站域名，例如 github.com。请去掉网址开头的 https:// 和域名后面的内容。",
                     tone = CalloutTone.DANGER
                 )
 
                 matchedAccounts.isEmpty() -> DesignCallout(
-                    title = "零模糊匹配 · 未找到 $cleanTest 的凭据",
-                    body = "Keyfold 绝不会把父域、兄弟子域或相似域名（例如 github.com.evil.net）的密码填充到当前站点。",
+                    title = "没有找到 $cleanTest 的登录记录",
+                    body = "为避免填错密码，Keyfold 不会在这里填写其他网站的账号，即使两个网址很像。",
                     tone = CalloutTone.NEUTRAL
                 )
 
@@ -960,7 +960,7 @@ fun AutofillPreviewScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.Check, contentDescription = null, tint = palette.ok)
                         Text(
-                            "精确匹配通过 · 找到 ${matchedAccounts.size} 个可用账号",
+                            "找到 ${matchedAccounts.size} 个匹配的账号",
                             color = palette.ok,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.5.sp
@@ -987,7 +987,7 @@ fun AutofillPreviewScreen(
                                 )
                                 Text(acc.domain, color = palette.muted, fontSize = 12.sp)
                             }
-                            Text("安全填入", color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("复制密码", color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                         if (idx < matchedAccounts.lastIndex) HorizontalDivider(color = palette.line, thickness = 0.5.dp)
                     }
@@ -1038,7 +1038,7 @@ fun IdentitySecurityScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(profile.displayName, color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "空间 ID：${profile.shortSpaceID} · Gen ${profile.keyGeneration}",
+                            "同步空间 ID · ${profile.shortSpaceID}",
                             color = palette.muted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp
@@ -1076,13 +1076,13 @@ fun IdentitySecurityScreen(
                 Text("Android 本机防护状态", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(10.dp))
                 val hasKey = controller.hasLocalSecretKey(profile)
-                SecuritySpecRow("Secret Key 存储", if (hasKey) "Android Keystore AES-256-GCM 硬件封装" else "缺失（需应急卡恢复）", if (hasKey) palette.ok else palette.danger)
+                SecuritySpecRow("本机解锁信息", if (hasKey) "由 Android 保护" else "缺失（需应急卡恢复）", if (hasKey) palette.ok else palette.danger)
                 HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
-                SecuritySpecRow("防截屏与后台遮罩", "FLAG_SECURE + 退入后台立即清零根密钥", palette.ok)
+                SecuritySpecRow("屏幕保护", "禁止截屏，切到后台自动锁定", palette.ok)
                 HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
-                SecuritySpecRow("云端备份排除", "allowBackup=false · 零明文落盘", palette.ok)
+                SecuritySpecRow("系统云备份", "不包含保险库数据", palette.ok)
                 HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
-                SecuritySpecRow("共享密码核心", "Rust core/crypto + core/sync (JNI)", palette.brand)
+                SecuritySpecRow("本机记录", "加密保存", palette.brand)
             }
         }
 
@@ -1124,7 +1124,7 @@ fun IdentitySecurityScreen(
                 ) {
                     Column {
                         Text(kfTr("auth.emergencyKit"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("256-bit Secret Key + 24-bit SHA-256", color = palette.muted, fontSize = 12.sp)
+                        Text("换设备或恢复记录时使用", color = palette.muted, fontSize = 12.sp)
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
                 }
@@ -1137,7 +1137,7 @@ fun IdentitySecurityScreen(
                 Text(kfTr("win.trustedDevices", "count" to profile.trustedPeers.size), color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 if (profile.trustedPeers.isEmpty()) {
-                    Text(kfTr("sync.lanDesc"), color = palette.muted, fontSize = 13.sp)
+                    Text("还没有配对的设备。请在“同步”中添加。", color = palette.muted, fontSize = 13.sp)
                 } else {
                     profile.trustedPeers.forEachIndexed { idx, peer ->
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {

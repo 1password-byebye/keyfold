@@ -128,7 +128,7 @@ function honestStatusText(s) {
     case 'hubUnverified': return `${t('sync.state.hubUnverified')} ›`;
     case 'hubOffline': return `${t('sync.state.hubOffline')} ›`;
     case 'concurrentConflict': return `⚠ ${t('sync.state.conflict')} (${s.branchCount}) ›`;
-    case 'historyGapPaused': return `⚠ ${t('sync.state.gap')} (${s.missingParentShortHex}) ›`;
+    case 'historyGapPaused': return `⚠ ${t('sync.state.gap')} ›`;
     default: return `${t('sync.state.localOnly')} ›`;
   }
 }
@@ -242,11 +242,7 @@ function render() {
   const cb = state.chromeBridge || {};
   $('sideAvatar').textContent = GLYPH_EMOJI[p?.glyph] || '👤';
   $('sideIdName').textContent = p?.displayName || '个人';
-  $('sideSpaceId').textContent = p ? `${p.vaultIDBase64 ? `sp_${(p.id || '').slice(0, 6)}…` : ''}` : '';
-  if (p) {
-    // Show genuine short space ID
-    $('sideSpaceId').textContent = `第 ${p.keyGeneration} 代密钥`;
-  }
+  $('sideSpaceId').textContent = p ? t('auth.activeIdentity') : '';
   $('sideIdentitySwitch').innerHTML = state.profiles
     .map((pr) => `<option value="${esc(pr.id)}" ${pr.id === state.selectedProfileId ? 'selected' : ''}>${esc(pr.displayName)}${pr.id === state.selectedProfileId ? '（当前）' : ''}</option>`)
     .join('');
@@ -271,7 +267,7 @@ function render() {
   $('cntConflicts').classList.toggle('hidden', confCount === 0);
 
   $('sideHonestStatus').textContent = honestStatusText(state.honestSyncState);
-  $('sideLanPort').textContent = state.lanListeningPort ? `● LAN KFS1 监听 :${state.lanListeningPort}` : 'LAN 监听未启动';
+  $('sideLanPort').textContent = state.lanListeningPort ? t('sync.lanListening', { port: state.lanListeningPort }) : '尚未开启局域网同步';
 
   document.querySelectorAll('.side-item').forEach((el) => el.classList.toggle('active', el.dataset.nav === nav));
 
@@ -285,22 +281,22 @@ function renderMiddleColumn() {
     const conflicts = state.conflicts || [];
     mid.innerHTML = `
       <div class="mid-search-bar" style="justify-content:space-between;align-items:center">
-        <strong>并发分支冲突 (${conflicts.length})</strong>
-        <button id="btnMidDemoConflict" class="btn secondary sm">模拟双分支冲突</button>
+        <strong>${esc(t('sync.conflictsTitle'))} (${conflicts.length})</strong>
+        <button id="btnMidDemoConflict" class="btn secondary sm">${esc(t('sync.conflictsDemo'))}</button>
       </div>
       <div class="mid-list">
         ${conflicts.length === 0
-          ? '<div class="empty-state"><div>🛡️</div><strong>没有冲突需要合并</strong><span style="font-size:12px">离线并发编辑会在此保留双方加密分支</span></div>'
+          ? '<div class="empty-state"><div>🛡️</div><strong>没有需要处理的版本冲突</strong><span style="font-size:12px">如果不同设备修改了同一条记录，你可以在这里比较两个版本。</span></div>'
           : conflicts.map((c) => `
             <div class="card" style="padding:12px;border-color:rgba(195,43,65,0.35);background:var(--danger-bg)">
               <div style="font-weight:700">${esc(c.itemTitle)}</div>
-              <div style="font-size:12px;color:var(--danger);margin-top:3px">${c.branches.length} 个并行分支 · 待双父合并</div>
+              <div style="font-size:12px;color:var(--danger);margin-top:3px">${c.branches.length} 个版本待确认</div>
             </div>`).join('')}
       </div>`;
     $('btnMidDemoConflict')?.addEventListener('click', async () => {
       try {
         await api('/api/conflicts/demo', {});
-        showToast('已构造真实双分支加密冲突');
+        showToast('已生成两个测试版本，请选择要保留的版本。');
         await refreshAll();
       } catch (e) { showToast(e.message); }
     });
@@ -314,18 +310,18 @@ function renderMiddleColumn() {
       <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
         <strong style="font-size:16px">${nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'migration' ? t('migrate.title') : t('win.navSecurity')}</strong>
         <div class="card">
-          <div class="row-label">当前隔离身份</div>
+          <div class="row-label">${esc(t('auth.activeIdentity'))}</div>
           <div class="row-value">${esc(p?.displayName || '—')}</div>
           <div class="row-label" style="margin-top:10px">Windows 本机设备名</div>
           <div class="row-value mono" style="font-size:12.5px">${esc(state.deviceName)}</div>
-          <div class="row-label" style="margin-top:10px">零明文保险库路径</div>
+          <div class="row-label" style="margin-top:10px">保险库保存位置</div>
           <div class="row-value mono" style="font-size:11.5px;color:var(--sub)">${esc(state.vaultDir)}</div>
-          <div class="row-label" style="margin-top:10px">加密凭据总数</div>
-          <div class="row-value">${(state.items || []).length} 条独立 .kfobj 密文</div>
+          <div class="row-label" style="margin-top:10px">记录总数</div>
+          <div class="row-value">${(state.items || []).length} 条记录</div>
         </div>
         <div class="callout ok">
-          <strong>🛡️ Windows DPAPI + 零明文落盘</strong><br/>
-          256-bit Secret Key 经当前用户 Windows DPAPI (<code>KFDP1</code>) 保护；切换身份或锁定立即清零内存 <code>VaultRootKey</code>。
+          <strong>🛡️ 记录已加密保存在这台电脑上</strong><br/>
+          Windows 会保护本机的解锁信息。切换身份时，之前的保险库会自动锁定。
         </div>
       </div>`;
     return;
@@ -339,7 +335,7 @@ function renderMiddleColumn() {
 
   mid.innerHTML = `
     <div class="mid-search-bar">
-      <input id="midSearch" class="input" placeholder="搜索网站、AK、服务器 IP、数据库…" value="${esc(searchText)}" />
+      <input id="midSearch" class="input" placeholder="${esc(t('win.searchPlaceholder'))}" value="${esc(searchText)}" />
       <select id="midSort" class="input" style="width:94px;flex:none">
         <option value="recent" ${!sortAlpha ? 'selected' : ''}>最近</option>
         <option value="alpha" ${sortAlpha ? 'selected' : ''}>名称</option>
@@ -349,8 +345,8 @@ function renderMiddleColumn() {
       ${groups.length === 0
         ? `<div class="empty-state">
              <div style="font-size:28px">🔑</div>
-             <strong>${searchText ? '未找到匹配凭据' : '当前分类暂无凭据'}</strong>
-             <button id="btnMidAdd" class="btn primary sm" style="margin-top:6px">+ 添加新凭据</button>
+             <strong>${searchText ? '没有找到匹配的记录' : '这个分类还没有记录'}</strong>
+             <button id="btnMidAdd" class="btn primary sm" style="margin-top:6px">+ 添加记录</button>
            </div>`
         : groups.map((g) => `
           <button class="plat-row ${g.domain === selectedGroupKey ? 'active' : ''}" data-gkey="${esc(g.domain)}">
@@ -408,7 +404,7 @@ function renderDetailColumn() {
   const groups = filteredGroups();
   const group = groups.find((g) => g.domain === selectedGroupKey) || groups[0];
   if (!group) {
-    det.innerHTML = `<div class="empty-state"><img src="/keyfold.svg" width="112" height="112" alt=""><strong>选择或新增一条加密凭据</strong><span>支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记</span></div>`;
+    det.innerHTML = `<div class="empty-state"><img src="/keyfold.svg" width="112" height="112" alt=""><strong>${esc(t('win.emptySelectTitle'))}</strong><span>${esc(t('win.emptySelectSub'))}</span></div>`;
     return;
   }
 
@@ -470,7 +466,7 @@ function renderDetailColumn() {
               <h1 class="detail-title">${esc(acc.title)}</h1>
               <button id="btnDetFav" class="ghost-icon" title="收藏">${group.isFavorite ? '⭐' : '☆'}</button>
             </div>
-            <div class="detail-sub">${kind === 'login' ? `🌐 ${esc(acc.domain)}` : `🛡️ ${esc(km.title)} · 已与浏览器网页自动填充隔离`}</div>
+            <div class="detail-sub">${kind === 'login' ? `🌐 ${esc(acc.domain)}` : `🛡️ ${esc(km.title)} · 不会自动填入网页`}</div>
           </div>
         </div>
         <div class="detail-actions">
@@ -541,7 +537,7 @@ function renderDetailColumn() {
                 <div>
                   <div class="row-label">SSH 私钥 (PEM)</div>
                   <div class="mono" style="font-size:12.5px;color:${revealSshKey ? 'var(--danger)' : 'var(--sub)'}">
-                    ${revealSshKey ? '已展开明文，切勿截图' : '••••••••••••••（已加密隐藏）'}
+                    ${revealSshKey ? '私钥已显示，请勿截图' : '••••••••••••••（已加密隐藏）'}
                   </div>
                 </div>
                 <div class="row-gap">
@@ -556,7 +552,7 @@ function renderDetailColumn() {
       ${primaryOtp ? `
         <div id="otpHeroCard" class="otp-card">
           <div>
-            <div class="row-label">${esc(primaryOtp.label || '动态验证码 (RFC 6238)')}</div>
+            <div class="row-label">${esc(primaryOtp.label || t('otp.labelDefault'))}</div>
             <div id="otpDigits" class="otp-digits mono">------</div>
           </div>
           <div class="row-gap">
@@ -608,8 +604,8 @@ function renderDetailColumn() {
 
       <div class="card" style="padding:12px 16px">
         <div class="row-between">
-          <span style="color:var(--ok);font-weight:700;font-size:13px">🛡️ 版本与加密认证通过</span>
-          <span class="mono" style="font-size:12px;color:var(--sub)">HKDF-SHA-256 + AES-256-GCM · ${esc((acc.objectIDHex || '').slice(0, 10))} · 第 ${acc.keyGeneration} 代</span>
+          <span style="color:var(--ok);font-weight:700;font-size:13px">🛡️ ${esc(t('app.savedEncrypted'))}</span>
+          <span class="mono" style="font-size:12px;color:var(--sub)">版本 ${esc((acc.objectIDHex || '').slice(0, 10))}</span>
         </div>
       </div>
     </div>`;
@@ -707,7 +703,7 @@ function renderConflictWorkbench(det) {
     <div class="detail-wrap">
       <div>
         <h1 class="detail-title">${esc(t('sync.conflictsTitle'))}</h1>
-        <p class="detail-sub">${esc(t('sync.conflictsSub'))}</p>
+        ${conflicts.length ? `<p class="detail-sub">${esc(t('sync.conflictsSub'))}</p>` : ''}
       </div>
       ${conflicts.length === 0
         ? `<div class="callout ok"><strong>${esc(t('sync.conflictsClean'))}</strong></div>`
@@ -755,7 +751,7 @@ function renderConflictWorkbench(det) {
           itemKind: b.itemKind,
           devMeta: b.devMeta
         });
-        showToast('✓ 已写入双父合并版本，冲突已收敛至 SingleHead');
+        showToast(t('sync.resolved'));
         await refreshAll();
       } catch (e) { showToast(e.message); }
     });
@@ -815,7 +811,7 @@ function renderSyncCenter(det) {
             </div>` : `
             <p style="font-size:12.5px;color:var(--sub);margin:0 0 10px">${esc(t('sync.hubZeroKnowledge'))}</p>
             <input id="hubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
-            <input id="hubToken" class="input mono" placeholder="Bearer Token" style="margin-top:8px" />
+            <input id="hubToken" class="input mono" placeholder="设备令牌（不要填主密码）" style="margin-top:8px" />
             <button id="btnHubBind" class="btn primary" style="width:100%;margin-top:10px">${esc(t('sync.hubBind'))}</button>`}
         </div>
       </div>
@@ -833,7 +829,7 @@ function renderSyncCenter(det) {
     if (!host || !port) { showToast('请填写有效 IP 和端口'); return; }
     try {
       const sum = await api('/api/sync/lan/sync', { host, port });
-      showToast(`✓ 直连核验完成：上传 ${sum.uploadedCount}，下载 ${sum.downloadedCount}`);
+      showToast(`已上传 ${sum.uploadedCount} 项，下载 ${sum.downloadedCount} 项`);
       await refreshAll();
     } catch (e) { showToast(`同步失败：${e.message}`); }
   });
@@ -853,13 +849,13 @@ function renderSyncCenter(det) {
   $('btnHubSyncNow')?.addEventListener('click', async () => {
     try {
       const sum = await api('/api/sync/synology/sync', {});
-      showToast(`✓ 同步中心完成：上传 ${sum.uploadedCount} / 下载 ${sum.downloadedCount}`);
+      showToast(`已上传 ${sum.uploadedCount} 项，下载 ${sum.downloadedCount} 项`);
       await refreshAll();
     } catch (e) { showToast(e.message); await refreshAll(); }
   });
   $('btnHubUnbind')?.addEventListener('click', async () => {
     await api('/api/sync/synology/unbind', {});
-    showToast('已断开同步中心绑定（本地密钥与数据不受影响）');
+    showToast('已解除绑定，本机记录已保留。');
     await refreshAll();
   });
 }
@@ -995,8 +991,8 @@ function renderChromeBridgePanel(det) {
             <span title="${esc(b.targetPath)}">${esc(b.browser)}</span>
             <span class="pill ${b.installed ? 'ok' : ''}">${esc(t(b.installed ? 'win.chromeInstalled' : 'win.chromeNotInstalled'))}</span>
           </div>`).join('')}
-        <p>Native Host · <code>${esc(cb.nativeHostBinary)}</code><br/>
-        IPC (${esc(cb.ipcTransport)}) · <code>${esc(cb.ipcEndpoint)}</code></p>
+        <p>连接组件 · <code>${esc(cb.nativeHostBinary)}</code><br/>
+        通信地址 (${esc(cb.ipcTransport)}) · <code>${esc(cb.ipcEndpoint)}</code></p>
       </details>
     </div>`;
 
@@ -1202,11 +1198,11 @@ async function readOtpFromSystemOrBrowserClipboard() {
       if (txt) return await api('/api/otp/parse', { text: txt });
     } catch {}
   }
-  throw nativeErr || new Error('剪贴板中未找到有效的 TOTP 密钥或二维码图片');
+  throw nativeErr || new Error('剪贴板里没有可用的验证码密钥或二维码图片。');
 }
 
 function openCreateIdentityModal() {
-  showModal('创建新的本地隔离身份', `
+  showModal(t('auth.createNew'), `
     <label class="field-label">身份名称</label>
     <input id="ciName" class="input" placeholder="例如：个人、工作、运维" value="${state?.profiles?.length ? '' : '个人'}" />
     <label class="field-label">图标</label>
@@ -1218,7 +1214,7 @@ function openCreateIdentityModal() {
     <label class="field-label">确认主密码</label>
     <input id="ciPw2" type="password" class="input" placeholder="再次输入主密码" />
     <p id="ciErr" class="err-text"></p>
-    <button id="btnCiSubmit" class="btn primary lg" style="margin-top:8px">生成 DPAPI 密钥并创建身份</button>
+    <button id="btnCiSubmit" class="btn primary lg" style="margin-top:8px"${esc(t('auth.createNew'))}</button>
   `);
   let glyph = 'user';
   document.querySelectorAll('#ciGlyphs .chip').forEach((b) => b.addEventListener('click', () => {
@@ -1232,24 +1228,24 @@ function openCreateIdentityModal() {
     if (!displayName || !pw) { $('ciErr').textContent = '请填写身份名称与主密码'; return; }
     if (pw !== pw2) { $('ciErr').textContent = '两次输入的主密码不一致'; return; }
     $('btnCiSubmit').disabled = true;
-    $('btnCiSubmit').textContent = '正在执行 Argon2id 64 MiB 密钥派生…';
+    $('btnCiSubmit').textContent = t('auth.creating');
     try {
       const receipt = await api('/api/identities/create', { displayName, glyph, masterPassword: pw });
-      showModal('🛡️ 请纸质抄录 14 组离线应急卡', `
-        <p style="font-size:13px;color:var(--sub);margin:0 0 12px">此 256-bit Secret Key 已受 Windows DPAPI 保护；请立即离线抄写，切勿上传云相册：</p>
+      showModal(t('auth.emergencyKitTitle'), `
+        <p style="font-size:13px;color:var(--sub);margin:0 0 12px">${esc(t('auth.emergencyKitSub'))}</p>
         <div class="kit-grid">${receipt.emergencyKitGroups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
         <div class="code-box" style="margin-top:10px">${esc(receipt.emergencyKitString)}</div>
-        <button id="btnKitSaved" class="btn primary lg" style="margin-top:12px">我已离线抄录，进入保险库</button>
+        <button id="btnKitSaved" class="btn primary lg" style="margin-top:12px">${esc(t('auth.emergencyKitSaved'))}</button>
       `);
       $('btnKitSaved').addEventListener('click', async () => {
         closeModal();
-        showToast('✓ 身份已创建，所有凭据均以零明文 AES-256-GCM 落盘');
+        showToast(t('auth.created'));
         await refreshAll();
       });
     } catch (e) {
       $('ciErr').textContent = e.message;
       $('btnCiSubmit').disabled = false;
-      $('btnCiSubmit').textContent = '生成 DPAPI 密钥并创建身份';
+      $('btnCiSubmit').textContent = t('auth.createNew');
     }
   });
 }
@@ -1510,7 +1506,7 @@ function openItemEditorModal(existing, prefill = {}) {
       if (!wrap) return;
       const fields = customSections[0].fields;
       if (!fields.length) {
-        wrap.innerHTML = '<span style="font-size:12px;color:var(--sub)">暂无扩展字段，可在上方一键读取剪贴板 TOTP，或在右上角添加其他字段。</span>';
+        wrap.innerHTML = '<span style="font-size:12px;color:var(--sub)">可以在上方粘贴验证码密钥，或在右上角添加更多信息。</span>';
         return;
       }
       wrap.innerHTML = fields.map((f, idx) => `
@@ -1637,7 +1633,7 @@ function openItemEditorModal(existing, prefill = {}) {
         closeModal();
         selectedGroupKey = saved.itemKind === 'login' ? saved.domain : `item:${saved.id}`;
         selectedAccountId = saved.id;
-        showToast('✓ 已通过共享 Rust 核心 AES-256-GCM 加密落盘');
+        showToast(t('app.savedEncrypted'));
         await refreshAll();
       } catch (e) {
         $('edErr').textContent = e.message;
@@ -1654,14 +1650,14 @@ function openPairingModal() {
   }
   let fetched = null;
   showModal(t('sync.pairTabSend'), `
-    <p style="font-size:13px;color:var(--sub)">在另一台设备上开启接收，在这里输入它的局域网 IP 和端口。请当面核对 6 组指纹。</p>
+    <p style="font-size:13px;color:var(--sub)">在另一台设备上开启接收，在这里输入它的局域网 IP 和端口。请当面核对 6 组核对码。</p>
     <div class="row-gap">
       <input id="psHost" class="input mono" placeholder="192.168.1.20" />
       <input id="psPort" class="input mono" placeholder="端口" style="width:100px;flex:none" />
     </div>
     <button id="btnFetchOffer" class="btn secondary lg" style="margin-top:10px">${esc(t('sync.pairFetchOffer'))}</button>
     <div id="pairSendVerify" class="hidden" style="margin-top:12px">
-      <div class="callout ok"><strong>确认两台设备的 6 组指纹完全一致</strong><div id="psFp" class="mono" style="font-size:17px;font-weight:800;margin-top:6px"></div></div>
+      <div class="callout ok"><strong>确认两台设备的 6 组核对码完全一致</strong><div id="psFp" class="mono" style="font-size:17px;font-weight:800;margin-top:6px"></div></div>
       <button id="btnConfirmPairSend" class="btn primary lg" style="margin-top:10px">${esc(t('sync.pairConfirmSend'))}</button>
     </div>
     <p id="psErr" class="err-text"></p>
@@ -1689,7 +1685,7 @@ function openPairingModal() {
 
 function openReceivePairing() {
   showModal(t('auth.receivePairing'), `
-    <p style="font-size:13px;color:var(--sub)">开启接收后，在存有记录的设备上输入本机 IP 和端口，再核对两台设备的 6 组指纹。</p>
+    <p style="font-size:13px;color:var(--sub)">开启接收后，在存有记录的设备上输入本机 IP 和端口，再核对两台设备的 6 组核对码。</p>
     <div id="pairRecvStatus"></div>
     <button id="btnStartPairRecv" class="btn primary lg" style="margin-top:10px">${esc(t('sync.pairStartRecv'))}</button>
   `);
@@ -1698,7 +1694,7 @@ function openReceivePairing() {
       const r = await api('/api/sync/pairing/start', {});
       $('pairRecvStatus').innerHTML = `
         <div class="callout ok" style="margin-top:10px">
-          <strong>监听端口 :${r.port}（3 分钟单次有效）</strong>
+          <strong>本机端口 ${r.port} · 仅可使用一次，3 分钟后失效</strong>
           <div class="mono" style="font-size:18px;font-weight:800;margin-top:6px">${esc(r.fingerprint)}</div>
         </div>`;
       showToast(`已开启接收 (:${r.port})`);
@@ -1707,23 +1703,23 @@ function openReceivePairing() {
 }
 
 function openRecoveryModal() {
-  showModal('使用 14 组离线应急卡恢复身份', `
+  showModal(t('auth.recoverOffline'), `
     <label class="field-label">恢复后的身份名称</label>
     <input id="rcName" class="input" value="恢复的个人库" />
-    <label class="field-label">14 组离线应急卡（KF1-…）</label>
+    <label class="field-label">应急卡上的 14 组字符（KF1-…）</label>
     <textarea id="rcKit" class="input mono" rows="2" placeholder="KF1-XXXX-XXXX-..."></textarea>
     <label class="field-label">主密码</label>
     <input id="rcPw" type="password" class="input" />
-    <label class="field-label">群晖 / 自建同步中心地址（可选，若为空则填下方 KFW1 Base64）</label>
+    <label class="field-label">同步中心地址（用本机备份恢复时可留空）</label>
     <input id="rcHubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
     <div class="grid-2" style="gap:8px">
-      <div><label class="field-label">匿名空间 ID</label><input id="rcSpace" class="input mono" placeholder="sp_..." /></div>
-      <div><label class="field-label">设备 Token</label><input id="rcTok" class="input mono" placeholder="keyfold-dev-token" /></div>
+      <div><label class="field-label">同步空间 ID</label><input id="rcSpace" class="input mono" placeholder="sp_..." /></div>
+      <div><label class="field-label">设备令牌（不要填主密码）</label><input id="rcTok" class="input mono" placeholder="keyfold-dev-token" /></div>
     </div>
-    <label class="field-label">或粘贴本地 root-key.kfwrap (Base64)</label>
+    <label class="field-label">或粘贴备份文件 root-key.kfwrap 的内容（Base64）</label>
     <textarea id="rcWrap" class="input mono" rows="2"></textarea>
     <p id="rcErr" class="err-text"></p>
-    <button id="btnRcSubmit" class="btn primary lg" style="margin-top:8px">离线校验应急卡并恢复</button>
+    <button id="btnRcSubmit" class="btn primary lg" style="margin-top:8px">验证并恢复</button>
   `);
   $('btnRcSubmit').addEventListener('click', async () => {
     $('rcErr').textContent = '';
@@ -1739,14 +1735,14 @@ function openRecoveryModal() {
         wrappedRootBase64: $('rcWrap').value.trim() || null
       });
       closeModal();
-      showToast('✓ 应急卡校验通过，保险库已恢复并解锁');
+      showToast('保险库已恢复并解锁。');
       await refreshAll();
     } catch (e) { $('rcErr').textContent = e.message; }
   });
 }
 
 function openChangePasswordModal() {
-  showModal('修改主密码（仅重包 KFW1 根密钥）', `
+  showModal(t('auth.changePassword'), `
     <label class="field-label">当前主密码</label>
     <input id="cpOld" type="password" class="input" />
     <label class="field-label">新主密码</label>
@@ -1761,7 +1757,7 @@ function openChangePasswordModal() {
     try {
       await api('/api/identities/change-password', { currentPassword: $('cpOld').value, newPassword: $('cpNew').value });
       closeModal();
-      showToast('✓ 主密码已更新，根密钥已重新封装');
+      showToast(t('auth.passwordChanged'));
     } catch (e) { $('cpErr').textContent = e.message; }
   });
 }
@@ -1769,10 +1765,10 @@ function openChangePasswordModal() {
 async function openEmergencyKitModal() {
   try {
     const r = await api('/api/identities/emergency-kit');
-    showModal('离线应急卡（KF1）', `
+    showModal(t('auth.emergencyKit'), `
       <div class="kit-grid">${r.groups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
       <div class="code-box" style="margin-top:10px">${esc(r.emergencyKitString)}</div>
-      <div class="callout warn" style="margin-top:10px">请纸质抄录并与主密码分开保管，切勿截图存入云相册。</div>
+      <div class="callout warn" style="margin-top:10px">${esc(t('auth.emergencyKitSub'))}</div>
     `);
   } catch (e) { showToast(e.message); }
 }
@@ -1876,7 +1872,7 @@ async function renderMigrationCenter(det) {
             </div>
 
             <div style="display:flex;gap:8px;align-items:center">
-              <input id="migLocalPath" class="input mono" placeholder="可选：粘贴本地 .1pux/.csv 绝对路径以支持导入后安全粉碎…" value="${esc(migrationState.localPath)}" />
+              <input id="migLocalPath" class="input mono" placeholder="如需导入后删除文件，请粘贴文件的完整路径" value="${esc(migrationState.localPath)}" />
               <button id="btnMigReadLocalPath" class="btn secondary sm" style="flex:none">从路径读取</button>
             </div>
           ` : `
@@ -1928,7 +1924,7 @@ async function renderMigrationCenter(det) {
                   <span style="color:var(--sub);margin-left:8px">${esc(it.domain || it.devMeta?.host || it.username || '')}</span>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;flex:none">
-                  ${it.totpSecret ? '<span class="pill ok">TOTP</span>' : ''}
+                  ${it.totpSecret ? `<span class="pill ok">${esc(t('otp.code'))}</span>` : ''}
                   ${it.isDuplicate ? '<span class="pill">DUP</span>' : ''}
                   <span class="pill">${esc(kindMeta(it.itemKind).short)}</span>
                 </div>
@@ -2133,7 +2129,7 @@ $('btnUnlockSubmit').addEventListener('click', async () => {
   const pw = $('unlockPassword').value;
   if (!pw) { $('unlockErr').textContent = '请输入主密码'; return; }
   $('btnUnlockSubmit').disabled = true;
-  $('btnUnlockSubmit').textContent = '正在执行 Argon2id 解包根密钥…';
+  $('btnUnlockSubmit').textContent = t('auth.unlocking');
   try {
     await api('/api/identities/unlock', { identityId: $('unlockIdentitySelect').value, masterPassword: pw });
     $('unlockPassword').value = '';
@@ -2142,7 +2138,7 @@ $('btnUnlockSubmit').addEventListener('click', async () => {
     $('unlockErr').textContent = e.message;
   } finally {
     $('btnUnlockSubmit').disabled = false;
-    $('btnUnlockSubmit').textContent = '离线解锁保险库';
+    $('btnUnlockSubmit').textContent = t('auth.unlockBtn');
   }
 });
 $('unlockPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnUnlockSubmit').click(); });

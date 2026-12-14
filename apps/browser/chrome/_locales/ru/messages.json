@@ -1,12 +1,12 @@
 {
   "extName": {
-    "message": "Keyfold — Менеджер паролей со сквозным шифрованием"
+    "message": "Менеджер паролей Keyfold"
   },
   "extShortName": {
     "message": "Keyfold"
   },
   "extDescription": {
-    "message": "Локальный менеджер паролей без открытого текста с точным совпадением домена. Защищённый мост ECDH P-256 + AES-256-GCM с локальным Rust-ядром Keyfold для автозаполнения, сохранения и офлайн-TOTP."
+    "message": "Сохраняйте пароли и получайте коды подтверждения. Keyfold предлагает автозаполнение только при точном совпадении домена."
   },
   "app_add": {
     "message": "Добавить"
@@ -60,7 +60,7 @@
     "message": "Блокировка"
   },
   "app_lockNow": {
-    "message": "Заблокировать и очистить ключи в ОЗУ"
+    "message": "Заблокировать"
   },
   "app_name": {
     "message": "Keyfold"
@@ -80,6 +80,9 @@
   "app_save": {
     "message": "Сохранить"
   },
+  "app_savedEncrypted": {
+    "message": "Запись зашифрована и сохранена"
+  },
   "app_search": {
     "message": "Поиск"
   },
@@ -96,13 +99,13 @@
     "message": "Да"
   },
   "auth_activeIdentity": {
-    "message": "Текущий изолированный профиль"
+    "message": "Текущий профиль"
   },
   "auth_changePassword": {
     "message": "Изменить мастер-пароль"
   },
   "auth_changePasswordSub": {
-    "message": "Переупаковывает только конверт KFW1 без перешифровки записей"
+    "message": "Ваша аварийная карта останется действительной."
   },
   "auth_confirmPassword": {
     "message": "Подтвердите мастер-пароль"
@@ -111,34 +114,40 @@
     "message": "Повторите мастер-пароль"
   },
   "auth_createFirst": {
-    "message": "Создать первый локальный профиль"
+    "message": "Создать первый профиль"
   },
   "auth_createNew": {
-    "message": "Создать новый изолированный профиль"
+    "message": "Создать профиль"
+  },
+  "auth_created": {
+    "message": "Профиль создан"
+  },
+  "auth_creating": {
+    "message": "Создание профиля…"
   },
   "auth_currentPassword": {
     "message": "Текущий мастер-пароль"
   },
   "auth_emergencyKit": {
-    "message": "Показать аварийную карту (14 групп KF1-…)"
+    "message": "Посмотреть аварийную карту"
   },
   "auth_emergencyKitSaved": {
-    "message": "Я записал карту офлайн — войти в хранилище"
+    "message": "Записано. Открыть хранилище"
   },
   "auth_emergencyKitSub": {
-    "message": "Этот 256-битный Secret Key хранится в системной защите устройства. Запишите его офлайн и не загружайте в облако:"
+    "message": "Запишите на бумаге и храните отдельно от мастер-пароля. Не делайте снимки экрана и не загружайте карту в облако."
   },
   "auth_emergencyKitTitle": {
-    "message": "Запишите аварийную карту (14 групп) на бумагу"
+    "message": "Запишите все 14 групп символов аварийной карты"
   },
   "auth_errEmptyNameOrPw": {
-    "message": "Укажите имя профиля и мастер-пароль"
+    "message": "Укажите имя профиля и мастер-пароль."
   },
   "auth_errPwMismatch": {
     "message": "Введённые мастер-пароли не совпадают"
   },
   "auth_errWrongPw": {
-    "message": "Ошибка проверки мастер-пароля или локального Secret Key"
+    "message": "Не удалось разблокировать. Проверьте профиль и мастер-пароль."
   },
   "auth_identityIcon": {
     "message": "Значок"
@@ -150,7 +159,7 @@
     "message": "Напр.: Личный, Работа, Серверы"
   },
   "auth_lockedToast": {
-    "message": "Хранилище заблокировано, корневой ключ удалён из ОЗУ"
+    "message": "Хранилище заблокировано"
   },
   "auth_masterPassword": {
     "message": "Мастер-пароль"
@@ -158,38 +167,44 @@
   "auth_masterPasswordPlaceholder": {
     "message": "Введите мастер-пароль…"
   },
+  "auth_missingKey": {
+    "message": "На устройстве нет данных для разблокировки. Воспользуйтесь аварийной картой."
+  },
   "auth_newPassword": {
     "message": "Новый мастер-пароль"
+  },
+  "auth_passwordChanged": {
+    "message": "Мастер-пароль изменён. Аварийная карта по-прежнему действует."
   },
   "auth_receivePairing": {
     "message": "Получить с другого устройства"
   },
   "auth_recoverOffline": {
-    "message": "Офлайн-восстановление по 14 группам ключа"
+    "message": "Восстановить с аварийной картой"
   },
   "auth_switchIdentity": {
-    "message": "Сменить локальный профиль"
+    "message": "Сменить профиль"
   },
   "auth_unlockBtn": {
-    "message": "Разблокировать офлайн"
+    "message": "Разблокировать хранилище"
   },
   "auth_unlockSubtitle": {
-    "message": "Введите мастер-пароль для офлайн-расшифровки локального корневого ключа"
+    "message": "Мастер-пароль проверяется на этом устройстве и никуда не отправляется."
   },
   "auth_unlockTitle": {
     "message": "Разблокировать Keyfold"
   },
   "auth_unlockWinSub": {
-    "message": "Введите мастер-пароль вместе с Secret Key под защитой Windows DPAPI"
+    "message": "Мастер-пароль проверяется на этом устройстве и никуда не отправляется."
   },
   "auth_unlocking": {
-    "message": "Вычисление ключа Argon2id (64 MiB)…"
+    "message": "Разблокировка…"
   },
   "auth_welcomeMeta": {
-    "message": "Локальное хранение · Без облачного аккаунта · Постквантовое Rust-ядро · Ноль открытого текста"
+    "message": "Пароли хранятся на этом устройстве в зашифрованном виде. Регистрация не нужна."
   },
   "auth_welcomeWinMeta": {
-    "message": "Windows локально · Без облака · Общее постквантовое Rust-ядро · DPAPI + шифрованный мост Chrome"
+    "message": "Пароли хранятся на этом устройстве в зашифрованном виде. Регистрация не нужна."
   },
   "autofill_allLoginsSection": {
     "message": "Другие веб-логины"
@@ -198,10 +213,10 @@
     "message": "Сначала включите быструю разблокировку в приложении Keyfold или введите мастер-пароль"
   },
   "autofill_biometryReason": {
-    "message": "Пройдите биометрию, чтобы разблокировать автозаполнение Keyfold"
+    "message": "Разблокируйте Keyfold для автозаполнения"
   },
   "autofill_biometrySub": {
-    "message": "Хранит копию корневого ключа в общей связке ключей под защитой биометрии — расширение открывается мгновенно без расхода памяти KDF"
+    "message": "Разблокируйте Keyfold и заполняйте пароли с помощью Face ID или Touch ID."
   },
   "autofill_biometryTitle": {
     "message": "Быстрая разблокировка Face ID / Touch ID"
@@ -231,7 +246,7 @@
     "message": "Для этого домена логинов нет. Воспользуйтесь поиском или смените профиль."
   },
   "autofill_noProfiles": {
-    "message": "Локальный профиль не найден. Сначала откройте приложение Keyfold."
+    "message": "Сначала откройте Keyfold и создайте профиль."
   },
   "autofill_openSettings": {
     "message": "Открыть настройки автозаполнения"
@@ -264,7 +279,7 @@
     "message": "Автозаполнение заблокировано"
   },
   "chrome_channelChecking": {
-    "message": "Проверка канала…"
+    "message": "Проверка подключения…"
   },
   "chrome_channelDesktop": {
     "message": "Связь с ПК"
@@ -277,6 +292,12 @@
   },
   "chrome_chooseAccount": {
     "message": "Выберите аккаунт"
+  },
+  "chrome_connectionMode": {
+    "message": "Подключение"
+  },
+  "chrome_connectorCode": {
+    "message": "Код подключения"
   },
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
@@ -317,6 +338,12 @@
   "chrome_defaultAccount": {
     "message": "Основной"
   },
+  "chrome_desktopCode": {
+    "message": "Код приложения"
+  },
+  "chrome_deviceName": {
+    "message": "Подключённое устройство"
+  },
   "chrome_fillNow": {
     "message": "Заполнить"
   },
@@ -324,13 +351,16 @@
     "message": "Создать пароль"
   },
   "chrome_installTitle": {
-    "message": "Установить локальный Rust Native Host"
+    "message": "Установить компонент связи с приложением"
   },
   "chrome_newForSite": {
     "message": "Добавить аккаунт для сайта"
   },
   "chrome_noMatches": {
     "message": "Нет подходящих аккаунтов"
+  },
+  "chrome_reconnectFallback": {
+    "message": "Нет подключения к приложению. Используется хранилище браузера."
   },
   "chrome_reconnectNative": {
     "message": "Подключиться заново"
@@ -339,10 +369,10 @@
     "message": "Подключение и защита"
   },
   "chrome_sheetDetail": {
-    "message": "Детали записи"
+    "message": "Сведения о записи"
   },
   "chrome_sheetEdit": {
-    "message": "Редактирование"
+    "message": "Изменить запись"
   },
   "chrome_sheetNew": {
     "message": "Новая запись"
@@ -369,7 +399,7 @@
     "message": "напр. AKIA... (можно пустым для токена)"
   },
   "dev_apiSection": {
-    "message": "Параметры API / AK-SK"
+    "message": "Настройки ключа API"
   },
   "dev_copySshPem": {
     "message": "Копировать приватный ключ SSH PEM"
@@ -453,7 +483,7 @@
     "message": "Скрыто и зашифровано (нажмите «Показать» или «Копировать ключ»)"
   },
   "dev_sshPrivateKey": {
-    "message": "Приватный ключ SSH PEM (скрыт по умолчанию, AES-256-GCM)"
+    "message": "Закрытый ключ SSH (PEM, по умолчанию скрыт)"
   },
   "dev_sshPrivateKeyShort": {
     "message": "Приватный ключ SSH PEM (необязательно)"
@@ -465,10 +495,10 @@
     "message": "Режим SSL"
   },
   "ext_description": {
-    "message": "Локальный менеджер паролей без открытого текста с точным совпадением домена. Защищённый мост ECDH P-256 + AES-256-GCM с локальным Rust-ядром Keyfold для автозаполнения, сохранения и офлайн-TOTP."
+    "message": "Сохраняйте пароли и получайте коды подтверждения. Keyfold предлагает автозаполнение только при точном совпадении домена."
   },
   "ext_name": {
-    "message": "Keyfold — Менеджер паролей со сквозным шифрованием"
+    "message": "Менеджер паролей Keyfold"
   },
   "ext_shortName": {
     "message": "Keyfold"
@@ -579,7 +609,7 @@
     "message": "Выбрать группу"
   },
   "field_customSectionHeader": {
-    "message": "Дополнительные поля (8 типов: TOTP, вопрос, адрес…)"
+    "message": "Дополнительные сведения"
   },
   "field_dissolveGroup": {
     "message": "Расформировать группу"
@@ -606,7 +636,7 @@
     "message": "Сгруппируйте связанные поля"
   },
   "field_otp": {
-    "message": "Одноразовый код (TOTP)"
+    "message": "Код подтверждения"
   },
   "field_password": {
     "message": "Пароль"
@@ -648,7 +678,7 @@
     "message": "Спецсимволы"
   },
   "gen_title": {
-    "message": "Генератор паролей Rust CSPRNG"
+    "message": "Генератор паролей"
   },
   "gen_usePassword": {
     "message": "Использовать пароль"
@@ -672,7 +702,7 @@
     "message": "Автозаполнение доступно только при точном совпадении домена."
   },
   "kind_isolationNotice": {
-    "message": "Ключи разработчика и инфраструктуры строго изолированы от веб-автозаполнения браузера."
+    "message": "Такие записи не используются для автозаполнения на сайтах."
   },
   "kind_login": {
     "message": "Веб-вход"
@@ -765,7 +795,7 @@
     "message": "Выбрать другой файл"
   },
   "migrate_cliDesc": {
-    "message": "Если в 1Password 8 включена интеграция с CLI, нажмите ниже — после Touch ID / Windows Hello записи загрузятся напрямую в память без открытых файлов на диске."
+    "message": "Включите интеграцию с 1Password CLI в 1Password 8 и подтвердите личность по запросу. Экспортировать файл не нужно."
   },
   "migrate_cliDetected": {
     "message": "✓ Найден 1Password CLI: {path}"
@@ -780,19 +810,19 @@
     "message": "Безопасное чтение записей через 1Password CLI…"
   },
   "migrate_cliTitle": {
-    "message": "Прямой импорт через 1Password CLI (op) без файлов на диске"
+    "message": "Импорт через 1Password CLI"
   },
   "migrate_comingSoonNotice": {
-    "message": "Слот провайдера зарезервирован в общем Rust-реестре миграции; сейчас доступен перенос из 1Password."
+    "message": "Пока доступен только импорт из 1Password."
   },
   "migrate_commitBtn": {
-    "message": "Зашифровать и импортировать ({count} записей) AES-256-GCM"
+    "message": "Импортировать записи ({count})"
   },
   "migrate_commitSuccess": {
     "message": "✓ Миграция завершена! Добавлено: {imported}, обновлено: {updated}, пропущено дублей: {skipped}."
   },
   "migrate_committing": {
-    "message": "Шифрование записей в Rust-хранилище…"
+    "message": "Шифрование и сохранение записей…"
   },
   "migrate_dedupKeepBoth": {
     "message": "Сохранять все как новые"
@@ -807,7 +837,7 @@
     "message": "Пропускать существующие (Рекомендуется)"
   },
   "migrate_dropSub": {
-    "message": "100% офлайн-разбор в ОЗУ: поддержка 1Password 8 (.1pux) и 1Password 7/8 (.csv)"
+    "message": "Файл читается на устройстве и никуда не отправляется."
   },
   "migrate_dropTitle": {
     "message": "Перетащите .1pux / .csv сюда или нажмите для выбора"
@@ -816,10 +846,10 @@
     "message": "1. Откройте 1Password 8 Desktop и выберите Файл → Экспорт → Хранилище."
   },
   "migrate_guideStep2": {
-    "message": "2. Выберите формат «1Password Unencrypted Export (.1pux)» (сохраняет TOTP, AK/SK, SSH-ключи, БД и разделы) или .csv."
+    "message": "2. Выберите .1pux, чтобы сохранить коды и дополнительные поля, или .csv. Файл не зашифрован. Храните его в безопасном месте."
   },
   "migrate_guideStep3": {
-    "message": "3. Перетащите файл ниже или выберите его; после импорта можно безопасно затереть и удалить временный файл."
+    "message": "3. Перетащите файл ниже или выберите его. Убедитесь, что импорт прошёл успешно, и удалите файл экспорта."
   },
   "migrate_guideTitle": {
     "message": "Экспорт из 1Password за 3 шага"
@@ -837,46 +867,46 @@
     "message": "Предпросмотр миграции и категории"
   },
   "migrate_previewTotp": {
-    "message": "Включает {count} ключей TOTP / 2FA"
+    "message": "Записей с кодами подтверждения — {count}"
   },
   "migrate_provider_apple": {
     "message": "Apple Passwords"
   },
   "migrate_provider_appleDesc": {
-    "message": "Зарезервировано: предстоящая поддержка CSV и Apple Credential Exchange (CXF) из macOS / iOS"
+    "message": "Импорт из этого источника пока недоступен"
   },
   "migrate_provider_bitwarden": {
     "message": "Bitwarden / Vaultwarden"
   },
   "migrate_provider_bitwardenDesc": {
-    "message": "Зарезервировано: предстоящий импорт JSON / CSV"
+    "message": "Импорт из этого источника пока недоступен"
   },
   "migrate_provider_chrome": {
     "message": "Пароли Chrome / Edge"
   },
   "migrate_provider_chromeDesc": {
-    "message": "Зарезервировано: предстоящий импорт CSV из браузера"
+    "message": "Импорт из этого источника пока недоступен"
   },
   "migrate_provider_keepass": {
     "message": "KeePass / KeePassXC"
   },
   "migrate_provider_keepassDesc": {
-    "message": "Зарезервировано: предстоящий импорт KDBX / XML"
+    "message": "Импорт из этого источника пока недоступен"
   },
   "migrate_provider_onepassword": {
     "message": "1Password"
   },
   "migrate_provider_onepasswordDesc": {
-    "message": "Полная поддержка .1pux (AK/SK, SSH, БД, TOTP и разделы), .csv и прямой импорт через 1Password CLI (op) без записи на диск"
+    "message": "Используйте файл .1pux или .csv либо импортируйте напрямую через 1Password CLI."
   },
   "migrate_shredSuccess": {
-    "message": "✓ Временный файл экспорта перезаписан нулями и удалён."
+    "message": "Файл экспорта перезаписан и удалён."
   },
   "migrate_shredToggle": {
-    "message": "Перезаписать нулями и надёжно уничтожить временный файл после импорта"
+    "message": "После успешного импорта перезаписать и удалить исходный файл экспорта"
   },
   "migrate_sourcesTitle": {
-    "message": "Выберите источник (реестр платформ расширяем)"
+    "message": "Источник импорта"
   },
   "migrate_statusAvailable": {
     "message": "Доступно сейчас"
@@ -885,10 +915,10 @@
     "message": "Зарезервировано · Скоро"
   },
   "migrate_subtitle": {
-    "message": "Быстрый перенос для новых пользователей: 100% офлайн-разбор в общем Rust-ядре без выхода в сеть с немедленным шифрованием AES-256-GCM."
+    "message": "Проверьте записи перед сохранением в текущем хранилище. Они будут зашифрованы."
   },
   "migrate_tabCli": {
-    "message": "Прямой импорт 1Password CLI (op) без диска"
+    "message": "Напрямую через 1Password CLI"
   },
   "migrate_tabFile": {
     "message": "Импорт файла .1pux / .csv (Рекомендуется)"
@@ -912,43 +942,46 @@
     "message": "Доступ к захвату окна экрана отменён"
   },
   "otp_androidErrTimeout": {
-    "message": "В захваченном окне не найден корректный QR-код TOTP"
+    "message": "QR-код не найден. Откройте его на экране и повторите попытку."
   },
   "otp_androidLiveTitle": {
-    "message": "Вариант 1 · Считать экран или окно одного приложения"
+    "message": "Сканировать экран или приложение"
   },
   "otp_androidPickPhotoSub": {
-    "message": "Выберите скриншот через системный выбор фото для мгновенного распознавания ZXing"
+    "message": "Выберите изображение с QR-кодом."
   },
   "otp_androidPickPhotoTitle": {
-    "message": "Вариант 2 · Распознать готовый скриншот (без разрешений)"
+    "message": "Выбрать снимок или изображение"
   },
   "otp_androidStartCapture": {
     "message": "Выбрать окно / экран и считать QR"
   },
   "otp_base32Label": {
-    "message": "Ключ Base32 или ссылка otpauth://"
+    "message": "Ключ настройки или ссылка"
   },
   "otp_cameraGrantBtn": {
     "message": "Разрешить камеру"
   },
   "otp_cameraNotTotp": {
-    "message": "QR-код найден, но это не корректный секрет TOTP / otpauth://"
+    "message": "Этот QR-код не подходит. Отсканируйте код из настроек двухэтапной проверки на сайте."
   },
   "otp_cameraPermDesc": {
-    "message": "Кадры распознаются локально в памяти и никогда не сохраняются и не отправляются."
+    "message": "Код считывается на устройстве. Изображения не сохраняются и не отправляются."
   },
   "otp_cameraPermTitle": {
-    "message": "Требуется доступ к камере"
+    "message": "Разрешите доступ к камере для сканирования"
   },
   "otp_cameraPrompt": {
-    "message": "Наведите рамку на QR-код двухфакторной аутентификации (TOTP)"
+    "message": "Поместите QR-код двухэтапной проверки в рамку"
   },
   "otp_cameraTitle": {
-    "message": "Офлайн-сканер QR TOTP"
+    "message": "Сканировать QR-код"
   },
   "otp_captureScreenMac": {
     "message": "Скан экрана"
+  },
+  "otp_code": {
+    "message": "Код"
   },
   "otp_errCameraUnavailable": {
     "message": "Камера недоступна. Проверьте разрешение или используйте буфер / QR с экрана."
@@ -957,37 +990,37 @@
     "message": "Захват отменён"
   },
   "otp_errClipboardEmpty": {
-    "message": "Буфер обмена пуст. Скопируйте ключ TOTP, ссылку otpauth:// или скриншот QR."
+    "message": "Сначала скопируйте ключ настройки, ссылку или изображение QR-кода."
   },
   "otp_errClipboardInvalid": {
-    "message": "В буфере не найден корректный ключ Base32, ссылка otpauth:// или QR-код."
+    "message": "В буфере обмена нет подходящего ключа, ссылки или QR-кода."
   },
   "otp_errNoQrInImage": {
-    "message": "На изображении не найден корректный QR-код TOTP."
+    "message": "QR-код для двухэтапной проверки не найден. Попробуйте более чёткое изображение."
   },
   "otp_errNoQrInTab": {
     "message": "В видимой области вкладки не найден QR-код."
   },
   "otp_fieldPlaceholder": {
-    "message": "Введите ключ, otpauth:// или импортируйте ниже"
+    "message": "Введите ключ или ссылку либо отсканируйте QR-код"
   },
   "otp_hintChrome": {
-    "message": "Чтение текста или QR-скриншота из буфера, сканирование текущей вкладки или вставка Ctrl+V"
+    "message": "Отсканируйте QR-код на странице или вставьте изображение, ключ настройки или ссылку."
   },
   "otp_hintWin": {
-    "message": "Скопируйте Base32, ссылку otpauth:// или сделайте скриншот QR (Win+Shift+S), затем нажмите «Буфер» или Ctrl+V."
+    "message": "Вставьте ключ или ссылку с сайта. Можно выделить QR-код с помощью Win+Shift+S и вставить его с помощью Ctrl+V."
   },
   "otp_importImageFile": {
     "message": "Файл QR"
   },
   "otp_importedNoPreview": {
-    "message": "✓ Ключ TOTP импортирован ({source})"
+    "message": "Ключ добавлен из источника «{source}»"
   },
   "otp_importedSuccess": {
-    "message": "✓ TOTP импортирован ({source}) · Код {code} ({seconds} с)"
+    "message": "Источник — {source}. Код {code} обновится через {seconds} с."
   },
   "otp_invalidFormat": {
-    "message": "✗ Неверный формат (поддерживаются Base32 и otpauth://totp/)"
+    "message": "Вставьте ключ настройки или ссылку с сайта. Одноразовый код не подойдёт."
   },
   "otp_iosAutoReturn": {
     "message": "Скопировать скриншот в другом приложении → автопоиск при возврате"
@@ -1002,25 +1035,25 @@
     "message": "Без сохранения в Фото: сделайте скриншот, нажмите «Скопировать и удалить» и вернитесь"
   },
   "otp_iosDropSub": {
-    "message": "Работает в Split View и при перетаскивании между приложениями"
+    "message": "Перетащите сюда изображение QR-кода для распознавания."
   },
   "otp_iosDropTitle": {
     "message": "Перетащите сюда QR-код из соседнего окна"
   },
   "otp_iosPickScreenshot": {
-    "message": "Выбрать скриншот экрана (рекомендуется)"
+    "message": "Выбрать снимок экрана (рекомендуется)"
   },
   "otp_iosPickScreenshotSub": {
-    "message": "Фильтрует системный альбом «Снимки экрана» через приватный выбор одного фото"
+    "message": "Keyfold откроет только выбранный снимок."
   },
   "otp_iosReplayKit": {
-    "message": "Сканировать текущее окно экрана (ReplayKit)"
+    "message": "Сканировать экран"
   },
   "otp_iosReplayKitActive": {
-    "message": "Захват кадра экрана и распознавание…"
+    "message": "Поиск QR-кода…"
   },
   "otp_iosReplayKitSub": {
-    "message": "Захватывает один кадр офлайн через ReplayKit и сразу останавливается"
+    "message": "После распознавания сканирование остановится."
   },
   "otp_labelDefault": {
     "message": "Одноразовый код"
@@ -1041,16 +1074,16 @@
     "message": "Камера QR"
   },
   "otp_screenSheetSub": {
-    "message": "Распознаётся 100% офлайн в ОЗУ и сразу удаляется. Ни один пиксель не сохраняется и не отправляется."
+    "message": "Код считывается на устройстве. Изображения не сохраняются и не отправляются."
   },
   "otp_screenSheetTitle": {
-    "message": "Считать QR-код из окна экрана"
+    "message": "Распознать QR-код на экране"
   },
   "otp_screenWindowQr": {
     "message": "QR с экрана"
   },
   "otp_sectionTitle": {
-    "message": "Быстрый импорт одноразового кода (TOTP / 2FA)"
+    "message": "Добавить код подтверждения"
   },
   "otp_srcActiveTab": {
     "message": "QR на странице"
@@ -1083,31 +1116,31 @@
     "message": "QR из окна экрана"
   },
   "perm_android_screenQrBody": {
-    "message": "Останавливается автоматически сразу после распознавания; кадры на диск не сохраняются"
+    "message": "После распознавания сканирование остановится. Изображения не сохраняются."
   },
   "perm_android_screenQrChannel": {
-    "message": "Офлайн-распознавание QR-кодов с экрана"
+    "message": "Сканирование экрана"
   },
   "perm_android_screenQrTitle": {
-    "message": "Keyfold считывает QR-код из окна экрана"
+    "message": "Поиск QR-кода на экране"
   },
   "perm_ios_camera": {
-    "message": "Keyfold использует камеру для офлайн-сканирования QR-кодов двухфакторной аутентификации (TOTP). Кадры обрабатываются только локально и не сохраняются и не передаются."
+    "message": "Камера нужна для сканирования QR-кода двухэтапной проверки. Видео обрабатывается на устройстве, не записывается и не отправляется."
   },
   "perm_ios_faceId": {
-    "message": "Keyfold использует Face ID для разблокировки Secret Key в локальной связке ключей и офлайн-открытия хранилища."
+    "message": "Используйте Face ID для разблокировки Keyfold, чтобы каждый раз не вводить мастер-пароль."
   },
   "perm_ios_localNetwork": {
-    "message": "Keyfold использует локальную сеть для поиска доверенных устройств Apple при очном сопряжении и сквозной зашифрованной синхронизации."
+    "message": "Поиск ваших устройств в этой сети для сопряжения и синхронизации паролей."
   },
   "perm_mac_localNetwork": {
-    "message": "Keyfold использует Bonjour только в локальной сети для обнаружения ваших устройств при зашифрованной синхронизации без передачи открытого текста."
+    "message": "Поиск ваших устройств в этой сети для сопряжения и синхронизации паролей."
   },
   "perm_mac_screenCapture": {
-    "message": "Keyfold захватывает выбранную область экрана только при нажатии «Скан экрана» для офлайн-распознавания QR-кода TOTP. Скриншоты не сохраняются и не отправляются."
+    "message": "При сканировании экрана Keyfold считывает QR-код из выбранной области на этом Mac. Изображение не записывается и не отправляется."
   },
   "sync_auditLog": {
-    "message": "Журнал проверок синхронизации"
+    "message": "История синхронизации"
   },
   "sync_autoLAN": {
     "message": "Сохранённые изменения автоматически синхронизируются с сопряжёнными устройствами в сети."
@@ -1116,34 +1149,34 @@
     "message": "Поиск сопряжённых устройств. Для автоматической синхронизации разблокируйте Keyfold на обоих устройствах в одной локальной сети."
   },
   "sync_conflictsAdopt": {
-    "message": "Принять эту ветку и записать слияние"
+    "message": "Оставить эту версию"
   },
   "sync_conflictsClean": {
-    "message": "✓ Все ветки сошлись (SingleHead)"
+    "message": "Нет конфликтов версий"
   },
   "sync_conflictsDemo": {
     "message": "Смоделировать конфликт"
   },
   "sync_conflictsSub": {
-    "message": "Конечный автомат истории Rust не допускает тихой перезаписи по времени. Выберите версию для записи слияния с двумя родителями."
+    "message": "Запись изменили на разных устройствах. Сравните изменения и выберите версию, которую хотите сохранить."
   },
   "sync_conflictsTitle": {
-    "message": "Объединение конфликтующих веток"
+    "message": "Конфликты версий"
   },
   "sync_getRecords": {
     "message": "Получить записи"
   },
   "sync_hubBind": {
-    "message": "Привязать узел Synology"
+    "message": "Подключить сервер"
   },
   "sync_hubBound": {
     "message": "Подключён"
   },
   "sync_hubSyncNow": {
-    "message": "Синхронизировать сейчас"
+    "message": "Синхронизировать"
   },
   "sync_hubTitle": {
-    "message": "Synology / свой узел (keyfold-syncd)"
+    "message": "Synology или свой сервер"
   },
   "sync_hubUnbindBtn": {
     "message": "Отвязать"
@@ -1152,28 +1185,28 @@
     "message": "Не подключён"
   },
   "sync_hubZeroKnowledge": {
-    "message": "Только слепое хранение шифротекста — мастер-пароль и Secret Key никогда не передаются."
+    "message": "Сервер хранит зашифрованные данные и не может прочитать ваши пароли."
   },
   "sync_lanDesc": {
-    "message": "Введите локальный IP и порт устройства Mac, iPhone, Android или Windows для двусторонней проверенной синхронизации."
+    "message": "Подключите оба устройства к одной сети. Введите IP-адрес и порт с другого устройства."
   },
   "sync_lanListening": {
-    "message": "Порт :{port}"
+    "message": "Порт устройства {port}"
   },
   "sync_lanSyncNow": {
-    "message": "Синхронизировать и проверить"
+    "message": "Подключить вручную"
   },
   "sync_lanTitle": {
-    "message": "Прямая синхронизация LAN (KFS1 TCP)"
+    "message": "Синхронизация с устройствами рядом"
   },
   "sync_now": {
     "message": "Синхронизировать"
   },
   "sync_pairConfirmSend": {
-    "message": "Отпечаток совпадает, разрешить синхронизацию"
+    "message": "Коды совпадают. Разрешить синхронизацию"
   },
   "sync_pairFetchOffer": {
-    "message": "Подключиться и сверить отпечаток"
+    "message": "Подключить и сверить код"
   },
   "sync_pairModalTitle": {
     "message": "Подключение другого устройства"
@@ -1187,35 +1220,38 @@
   "sync_pairTabSend": {
     "message": "Синхронизировать с другим устройством"
   },
+  "sync_resolved": {
+    "message": "Выбранная версия сохранена"
+  },
   "sync_state_conflict": {
-    "message": "Конфликт параллельных веток"
+    "message": "Выберите версию"
   },
   "sync_state_gap": {
-    "message": "Пропуск истории · Приостановлено"
+    "message": "Не хватает изменений. Синхронизация приостановлена."
   },
   "sync_state_hubOffline": {
-    "message": "Узел офлайн · Данные в безопасности"
+    "message": "Сервер недоступен. Изменения сохранены на устройстве."
   },
   "sync_state_hubUnverified": {
-    "message": "Синхр. с узлом · Не проверено"
+    "message": "Синхронизировано, требуется сверка с другим устройством"
   },
   "sync_state_localOnly": {
     "message": "Только локально"
   },
   "sync_state_p2pVerified": {
-    "message": "Проверено P2P"
+    "message": "Записи на устройствах совпадают"
   },
   "sync_state_pending": {
     "message": "Ожидают синхр.: {count}"
   },
   "sync_subtitle": {
-    "message": "Прямая синхронизация по LAN (Windows ↔ Mac/iPhone/Android) и узел Synology обмениваются идентичными шифрообъектами .kfobj по протоколу Rust KFS1."
+    "message": "Синхронизируйте устройства в одной сети напрямую или через свой сервер."
   },
   "sync_tab": {
     "message": "Синхр."
   },
   "sync_title": {
-    "message": "Двухканальный центр E2E-синхронизации"
+    "message": "Синхронизация"
   },
   "sync_xwingPair": {
     "message": "Сопряжение устройств"
@@ -1227,10 +1263,10 @@
     "message": "Не зарегистрировано"
   },
   "win_chromePipeConnected": {
-    "message": "Подключений: {count} · Код {sas}"
+    "message": "Подключений {count} · Код сверки {sas}"
   },
   "win_chromePipeLive": {
-    "message": "Состояние канала"
+    "message": "Подключение расширения"
   },
   "win_chromePipeWaiting": {
     "message": "Ожидание подключения. После установки нажмите значок Keyfold на панели браузера."
@@ -1260,7 +1296,7 @@
     "message": "Текущая сессия"
   },
   "win_emptySelectSub": {
-    "message": "Все логины, ключи API AK/SK, приватные SSH-ключи и пароли БД хранятся локально в шифротексте AES-256-GCM."
+    "message": "Логины, пароли и заметки хранятся на этом устройстве в зашифрованном виде."
   },
   "win_emptySelectTitle": {
     "message": "Выберите запись для просмотра"
@@ -1269,7 +1305,7 @@
     "message": "Расширения браузера"
   },
   "win_navConflicts": {
-    "message": "Слияние конфликтов"
+    "message": "Конфликты версий"
   },
   "win_navSecurity": {
     "message": "Профиль и безопасность"
@@ -1278,19 +1314,19 @@
     "message": "Синхронизация и защита"
   },
   "win_navSyncCenter": {
-    "message": "Центр синхронизации"
+    "message": "Синхронизация устройств"
   },
   "win_navVault": {
     "message": "Категории хранилища"
   },
   "win_saveEncrypted": {
-    "message": "Зашифровать и сохранить (AES-256-GCM)"
+    "message": "Зашифровать и сохранить"
   },
   "win_searchPlaceholder": {
-    "message": "Поиск сайтов, AK, IP серверов, БД или заметок…"
+    "message": "Поиск сайтов, аккаунтов, заметок…"
   },
   "win_securityTitle": {
-    "message": "Настройки профиля и безопасности"
+    "message": "Профиль и безопасность"
   },
   "win_sortAlpha": {
     "message": "По имени A–Z"
@@ -1302,6 +1338,6 @@
     "message": "(Это устройство)"
   },
   "win_trustedDevices": {
-    "message": "Доверенные устройства ({count})"
+    "message": "Разрешённые устройства ({count})"
   }
 }

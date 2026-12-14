@@ -1,12 +1,12 @@
 {
   "extName": {
-    "message": "Keyfold — End-to-End Encrypted Password Manager"
+    "message": "Keyfold Password Manager"
   },
   "extShortName": {
     "message": "Keyfold"
   },
   "extDescription": {
-    "message": "Zero-plaintext, exact-domain personal password manager. Communicates securely with the local Keyfold Rust core over ECDH P-256 + AES-256-GCM native messaging for autofill, password capture, and offline TOTP."
+    "message": "Save passwords, fill logins and generate verification codes. Keyfold only offers logins when the domain matches exactly."
   },
   "app_add": {
     "message": "Add"
@@ -15,7 +15,7 @@
     "message": "All"
   },
   "app_allItems": {
-    "message": "All Items"
+    "message": "All items"
   },
   "app_back": {
     "message": "Back"
@@ -60,7 +60,7 @@
     "message": "Lock"
   },
   "app_lockNow": {
-    "message": "Lock Now & Wipe Keys in RAM"
+    "message": "Lock now"
   },
   "app_name": {
     "message": "Keyfold"
@@ -80,6 +80,9 @@
   "app_save": {
     "message": "Save"
   },
+  "app_savedEncrypted": {
+    "message": "Saved and encrypted"
+  },
   "app_search": {
     "message": "Search"
   },
@@ -96,13 +99,13 @@
     "message": "Yes"
   },
   "auth_activeIdentity": {
-    "message": "Active Isolated Identity"
+    "message": "Current profile"
   },
   "auth_changePassword": {
     "message": "Change Master Password"
   },
   "auth_changePasswordSub": {
-    "message": "Re-wraps only the KFW1 root envelope without re-encrypting items"
+    "message": "Your emergency kit will still work."
   },
   "auth_confirmPassword": {
     "message": "Confirm Master Password"
@@ -111,46 +114,52 @@
     "message": "Re-enter Master Password"
   },
   "auth_createFirst": {
-    "message": "Create First Local Identity"
+    "message": "Create your first profile"
   },
   "auth_createNew": {
-    "message": "Create New Isolated Identity"
+    "message": "Create a profile"
+  },
+  "auth_created": {
+    "message": "Profile created"
+  },
+  "auth_creating": {
+    "message": "Creating profile…"
   },
   "auth_currentPassword": {
     "message": "Current Master Password"
   },
   "auth_emergencyKit": {
-    "message": "View 14-Group Emergency Kit (KF1-…)"
+    "message": "View emergency kit"
   },
   "auth_emergencyKitSaved": {
-    "message": "I Have Saved It Offline — Enter Vault"
+    "message": "I’ve written it down. Open vault"
   },
   "auth_emergencyKitSub": {
-    "message": "This 256-bit Secret Key is protected locally by OS secure storage. Write it on paper offline and never upload to cloud photos:"
+    "message": "Write it on paper and keep it separate from your master password. Don’t take a screenshot or upload it to the cloud."
   },
   "auth_emergencyKitTitle": {
-    "message": "Write Down Your 14-Group Emergency Kit Offline"
+    "message": "Write down all 14 groups on your emergency kit"
   },
   "auth_errEmptyNameOrPw": {
-    "message": "Please enter an identity name and master password"
+    "message": "Enter a profile name and master password."
   },
   "auth_errPwMismatch": {
     "message": "Master passwords do not match"
   },
   "auth_errWrongPw": {
-    "message": "Master password or local Secret Key verification failed"
+    "message": "Couldn’t unlock. Check your profile and master password."
   },
   "auth_identityIcon": {
     "message": "Icon"
   },
   "auth_identityName": {
-    "message": "Identity Name"
+    "message": "Profile name"
   },
   "auth_identityNamePlaceholder": {
     "message": "e.g. Personal, Work, Ops"
   },
   "auth_lockedToast": {
-    "message": "Vault locked and in-memory root key wiped"
+    "message": "Vault locked"
   },
   "auth_masterPassword": {
     "message": "Master Password"
@@ -158,38 +167,44 @@
   "auth_masterPasswordPlaceholder": {
     "message": "Enter Master Password…"
   },
+  "auth_missingKey": {
+    "message": "This device is missing the information needed to unlock. Use your emergency kit to recover access."
+  },
   "auth_newPassword": {
     "message": "New Master Password"
+  },
+  "auth_passwordChanged": {
+    "message": "Master password changed. Your emergency kit still works."
   },
   "auth_receivePairing": {
     "message": "Receive from Another Device"
   },
   "auth_recoverOffline": {
-    "message": "Recover Offline with 14-Group Emergency Kit"
+    "message": "Recover with emergency kit"
   },
   "auth_switchIdentity": {
-    "message": "Switch Local Identity"
+    "message": "Switch profile"
   },
   "auth_unlockBtn": {
-    "message": "Unlock Vault Offline"
+    "message": "Unlock vault"
   },
   "auth_unlockSubtitle": {
-    "message": "Enter your Master Password to unwrap the local root key offline"
+    "message": "Your master password is checked on this device and never uploaded."
   },
   "auth_unlockTitle": {
     "message": "Unlock Keyfold"
   },
   "auth_unlockWinSub": {
-    "message": "Enter your Master Password to unwrap the root key alongside your Windows DPAPI Secret Key"
+    "message": "Your master password is checked on this device and never uploaded."
   },
   "auth_unlocking": {
-    "message": "Deriving key with Argon2id (64 MiB)…"
+    "message": "Unlocking…"
   },
   "auth_welcomeMeta": {
-    "message": "Local-First · Zero Cloud Account · Shared Rust Post-Quantum Crypto Core · Zero Plaintext on Disk"
+    "message": "Your passwords are encrypted on this device. No sign-up required."
   },
   "auth_welcomeWinMeta": {
-    "message": "Windows Local-First · Zero Cloud Account · Shared Rust Post-Quantum Core · DPAPI + Chrome Encrypted Bridge"
+    "message": "Your passwords are encrypted on this device. No sign-up required."
   },
   "autofill_allLoginsSection": {
     "message": "Other Website Logins"
@@ -198,10 +213,10 @@
     "message": "Enable Face ID / Touch ID Quick Unlock in the Keyfold app first, or unlock with your Master Password"
   },
   "autofill_biometryReason": {
-    "message": "Authenticate with biometrics to unlock Keyfold AutoFill credentials"
+    "message": "Unlock Keyfold to fill your password"
   },
   "autofill_biometrySub": {
-    "message": "Protects a root-key copy with hardware biometrics in the shared Keychain so AutoFill unlocks instantly with zero KDF RAM overhead"
+    "message": "Use Face ID or Touch ID to unlock Keyfold and fill passwords."
   },
   "autofill_biometryTitle": {
     "message": "Face ID / Touch ID Quick Unlock"
@@ -231,7 +246,7 @@
     "message": "No login saved for this domain. Search below or switch identity."
   },
   "autofill_noProfiles": {
-    "message": "No local identity found. Open the Keyfold app first to create or restore a vault."
+    "message": "Open Keyfold and create a profile first."
   },
   "autofill_openSettings": {
     "message": "Open AutoFill Settings"
@@ -264,7 +279,7 @@
     "message": "Autofill blocked"
   },
   "chrome_channelChecking": {
-    "message": "Checking secure tunnel…"
+    "message": "Checking connection…"
   },
   "chrome_channelDesktop": {
     "message": "Desktop connected"
@@ -277,6 +292,12 @@
   },
   "chrome_chooseAccount": {
     "message": "Choose account"
+  },
+  "chrome_connectionMode": {
+    "message": "Connection"
+  },
+  "chrome_connectorCode": {
+    "message": "Connection code"
   },
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
@@ -317,6 +338,12 @@
   "chrome_defaultAccount": {
     "message": "Default"
   },
+  "chrome_desktopCode": {
+    "message": "Desktop code"
+  },
+  "chrome_deviceName": {
+    "message": "Connected device"
+  },
   "chrome_fillNow": {
     "message": "Fill"
   },
@@ -324,13 +351,16 @@
     "message": "Generate password"
   },
   "chrome_installTitle": {
-    "message": "Install Local Rust Native Host (Shared Desktop Vault)"
+    "message": "Install desktop connector"
   },
   "chrome_newForSite": {
     "message": "Add account for this site"
   },
   "chrome_noMatches": {
     "message": "No matching accounts"
+  },
+  "chrome_reconnectFallback": {
+    "message": "No local app connection. You’re still using the browser vault."
   },
   "chrome_reconnectNative": {
     "message": "Reconnect"
@@ -339,13 +369,13 @@
     "message": "Connection & security"
   },
   "chrome_sheetDetail": {
-    "message": "Item Details"
+    "message": "Item details"
   },
   "chrome_sheetEdit": {
-    "message": "Edit Item"
+    "message": "Edit item"
   },
   "chrome_sheetNew": {
-    "message": "New Item"
+    "message": "New item"
   },
   "chrome_tabGen": {
     "message": "Generator"
@@ -369,7 +399,7 @@
     "message": "e.g. AKIA... (optional for single API token)"
   },
   "dev_apiSection": {
-    "message": "API / AK-SK Configuration"
+    "message": "API key settings"
   },
   "dev_copySshPem": {
     "message": "Copy SSH Private Key PEM"
@@ -453,7 +483,7 @@
     "message": "Hidden & Encrypted (click Show or Copy Private Key)"
   },
   "dev_sshPrivateKey": {
-    "message": "SSH Private Key PEM (Hidden by default, AES-256-GCM encrypted)"
+    "message": "SSH private key (PEM, hidden by default)"
   },
   "dev_sshPrivateKeyShort": {
     "message": "SSH Private Key PEM (Optional)"
@@ -465,10 +495,10 @@
     "message": "SSL Mode"
   },
   "ext_description": {
-    "message": "Zero-plaintext, exact-domain personal password manager. Communicates securely with the local Keyfold Rust core over ECDH P-256 + AES-256-GCM native messaging for autofill, password capture, and offline TOTP."
+    "message": "Save passwords, fill logins and generate verification codes. Keyfold only offers logins when the domain matches exactly."
   },
   "ext_name": {
-    "message": "Keyfold — End-to-End Encrypted Password Manager"
+    "message": "Keyfold Password Manager"
   },
   "ext_shortName": {
     "message": "Keyfold"
@@ -579,7 +609,7 @@
     "message": "Choose Group"
   },
   "field_customSectionHeader": {
-    "message": "Custom Fields (8 Types: TOTP, Security Question, Address…)"
+    "message": "Additional details"
   },
   "field_dissolveGroup": {
     "message": "Dissolve Group"
@@ -606,7 +636,7 @@
     "message": "Organize related fields together"
   },
   "field_otp": {
-    "message": "One-Time Password (TOTP)"
+    "message": "Verification code"
   },
   "field_password": {
     "message": "Password"
@@ -648,7 +678,7 @@
     "message": "Include Symbols"
   },
   "gen_title": {
-    "message": "Rust CSPRNG Password Generator"
+    "message": "Password generator"
   },
   "gen_usePassword": {
     "message": "Use Password"
@@ -672,7 +702,7 @@
     "message": "Autofill is offered only on an exact domain match."
   },
   "kind_isolationNotice": {
-    "message": "Developer and infrastructure credentials are strictly isolated from browser web autofill."
+    "message": "These items won’t be filled into web pages."
   },
   "kind_login": {
     "message": "Web Login"
@@ -765,7 +795,7 @@
     "message": "Choose Another File"
   },
   "migrate_cliDesc": {
-    "message": "If 1Password 8 Desktop has \"Integrate with 1Password CLI\" enabled, click below to authenticate via Touch ID / Windows Hello and stream items directly into RAM with zero plaintext files written to disk."
+    "message": "Enable “Integrate with 1Password CLI” in 1Password 8 and authenticate when prompted. No export file is needed."
   },
   "migrate_cliDetected": {
     "message": "✓ Detected 1Password CLI: {path}"
@@ -780,19 +810,19 @@
     "message": "Reading items securely via 1Password CLI…"
   },
   "migrate_cliTitle": {
-    "message": "Zero-Disk Direct Import via 1Password CLI (op)"
+    "message": "Import with 1Password CLI"
   },
   "migrate_comingSoonNotice": {
-    "message": "This provider slot is reserved in the shared Rust migration registry; 1Password is active in this release."
+    "message": "Only 1Password imports are available right now."
   },
   "migrate_commitBtn": {
-    "message": "Encrypt & Import ({count} items) with AES-256-GCM"
+    "message": "Import {count} items"
   },
   "migrate_commitSuccess": {
     "message": "✓ Migration complete! Added {imported}, updated {updated}, skipped {skipped} duplicates."
   },
   "migrate_committing": {
-    "message": "Encrypting items into Rust vault…"
+    "message": "Encrypting and saving items…"
   },
   "migrate_dedupKeepBoth": {
     "message": "Keep all as new items"
@@ -807,7 +837,7 @@
     "message": "Skip existing duplicates (Recommended)"
   },
   "migrate_dropSub": {
-    "message": "100% offline in-memory parser supporting 1Password 8 (.1pux) and 1Password 7/8 (.csv)"
+    "message": "Keyfold reads the file on this device without uploading it."
   },
   "migrate_dropTitle": {
     "message": "Drop .1pux or .csv here, or click to select"
@@ -816,10 +846,10 @@
     "message": "1. Open 1Password 8 Desktop and click File → Export → Choose Vault."
   },
   "migrate_guideStep2": {
-    "message": "2. Choose \"1Password Unencrypted Export (.1pux)\" (recommended — preserves TOTP, AK/SK, SSH keys, DBs & custom sections) or .csv."
+    "message": "2. Choose .1pux to keep verification codes and custom fields, or choose .csv. The export is unencrypted. Keep it private."
   },
   "migrate_guideStep3": {
-    "message": "3. Drop or choose the exported file below; optionally zero-overwrite and shred the temporary plaintext file once encrypted."
+    "message": "3. Drag the file below or select it. Delete the export after you confirm the import worked."
   },
   "migrate_guideTitle": {
     "message": "Export from 1Password in 3 Quick Steps"
@@ -837,46 +867,46 @@
     "message": "Migration Preview & Category Breakdown"
   },
   "migrate_previewTotp": {
-    "message": "Includes {count} TOTP / 2FA secrets"
+    "message": "Items with verification codes · {count}"
   },
   "migrate_provider_apple": {
     "message": "Apple Passwords"
   },
   "migrate_provider_appleDesc": {
-    "message": "Reserved provider slot: upcoming support for macOS/iOS Passwords CSV & Apple Credential Exchange (CXF)"
+    "message": "Import from this service isn’t available yet"
   },
   "migrate_provider_bitwarden": {
     "message": "Bitwarden / Vaultwarden"
   },
   "migrate_provider_bitwardenDesc": {
-    "message": "Reserved provider slot: upcoming JSON / CSV & collection import"
+    "message": "Import from this service isn’t available yet"
   },
   "migrate_provider_chrome": {
     "message": "Chrome / Edge Passwords"
   },
   "migrate_provider_chromeDesc": {
-    "message": "Reserved provider slot: upcoming one-click browser CSV import"
+    "message": "Import from this service isn’t available yet"
   },
   "migrate_provider_keepass": {
     "message": "KeePass / KeePassXC"
   },
   "migrate_provider_keepassDesc": {
-    "message": "Reserved provider slot: upcoming KDBX / XML import"
+    "message": "Import from this service isn’t available yet"
   },
   "migrate_provider_onepassword": {
     "message": "1Password"
   },
   "migrate_provider_onepasswordDesc": {
-    "message": "Full support for .1pux (preserves AK/SK, SSH, Databases, TOTP & custom sections), .csv, and zero-disk live 1Password CLI (op)"
+    "message": "Use a .1pux or .csv file, or import directly with 1Password CLI."
   },
   "migrate_shredSuccess": {
-    "message": "✓ Temporary export file zero-overwritten and securely deleted."
+    "message": "Export file overwritten and deleted."
   },
   "migrate_shredToggle": {
-    "message": "Zero-overwrite and securely shred the temporary export file after import"
+    "message": "Overwrite and delete the original export file after a successful import"
   },
   "migrate_sourcesTitle": {
-    "message": "Choose Source (Extensible Multi-Platform Registry)"
+    "message": "Import from"
   },
   "migrate_statusAvailable": {
     "message": "Ready Now"
@@ -885,10 +915,10 @@
     "message": "Reserved · Coming Soon"
   },
   "migrate_subtitle": {
-    "message": "Frictionless onboarding for new users: parsed 100% offline in the shared Rust engine, never touches the network, encrypted directly into AES-256-GCM records."
+    "message": "Review your items before saving them encrypted in this vault."
   },
   "migrate_tabCli": {
-    "message": "Zero-Disk Live 1Password CLI (op)"
+    "message": "Direct import (1Password CLI)"
   },
   "migrate_tabFile": {
     "message": "Import .1pux / .csv File (Recommended)"
@@ -912,43 +942,46 @@
     "message": "Screen window capture permission cancelled"
   },
   "otp_androidErrTimeout": {
-    "message": "No valid TOTP QR code detected in the captured screen window"
+    "message": "No verification QR code found. Open the code on screen and try again."
   },
   "otp_androidLiveTitle": {
-    "message": "Option 1 · Capture Screen / Single App Window Live"
+    "message": "Scan the screen or one app"
   },
   "otp_androidPickPhotoSub": {
-    "message": "Select a screenshot via Android Photo Picker for instant offline ZXing decoding"
+    "message": "Select an image with a QR code."
   },
   "otp_androidPickPhotoTitle": {
-    "message": "Option 2 · Decode Existing Screenshot (Zero Permissions)"
+    "message": "Choose a screenshot or image"
   },
   "otp_androidStartCapture": {
     "message": "Choose App Window / Screen & Read QR"
   },
   "otp_base32Label": {
-    "message": "Base32 Secret or otpauth:// URI"
+    "message": "Setup key or verification link"
   },
   "otp_cameraGrantBtn": {
     "message": "Grant Camera Access"
   },
   "otp_cameraNotTotp": {
-    "message": "QR code detected, but it is not a valid TOTP / otpauth:// secret"
+    "message": "This QR code can’t set up verification codes. Scan the one from the site’s two-step verification settings."
   },
   "otp_cameraPermDesc": {
-    "message": "Frames are decoded locally in RAM and never recorded, saved, or uploaded."
+    "message": "Keyfold reads the code on this device. Images aren’t saved or uploaded."
   },
   "otp_cameraPermTitle": {
-    "message": "Camera Permission Required"
+    "message": "Allow camera access to scan codes"
   },
   "otp_cameraPrompt": {
-    "message": "Align the 2FA / TOTP QR code inside the frame"
+    "message": "Place the two-step verification QR code inside the frame"
   },
   "otp_cameraTitle": {
-    "message": "Offline TOTP QR Scanner"
+    "message": "Scan QR code"
   },
   "otp_captureScreenMac": {
     "message": "Screen Capture"
+  },
+  "otp_code": {
+    "message": "Code"
   },
   "otp_errCameraUnavailable": {
     "message": "Camera unavailable. Check permissions or use Clipboard / Screen QR."
@@ -957,37 +990,37 @@
     "message": "Capture cancelled"
   },
   "otp_errClipboardEmpty": {
-    "message": "Clipboard is empty. Copy a TOTP secret, otpauth:// URI, or QR screenshot first."
+    "message": "Copy a setup key, verification link or QR code image first."
   },
   "otp_errClipboardInvalid": {
-    "message": "No valid Base32 secret, otpauth:// URI, or QR image found on clipboard."
+    "message": "No valid setup key, link or QR code image found in the clipboard."
   },
   "otp_errNoQrInImage": {
-    "message": "No valid TOTP QR code detected in image."
+    "message": "No two-step verification QR code found. Try a clearer image."
   },
   "otp_errNoQrInTab": {
     "message": "No QR code detected in the visible area of this tab."
   },
   "otp_fieldPlaceholder": {
-    "message": "Enter secret, otpauth:// URI, or import below"
+    "message": "Enter a setup key or link, or scan a QR code"
   },
   "otp_hintChrome": {
-    "message": "Read text/QR image from clipboard, scan the active webpage QR, or press Ctrl+V to paste a QR image"
+    "message": "Scan the QR code on this page or paste an image, setup key or link."
   },
   "otp_hintWin": {
-    "message": "Copy a Base32 secret, otpauth:// URI, or press Win+Shift+S to screenshot a QR code, then click Clipboard or press Ctrl+V."
+    "message": "Paste the setup key or link from the site. You can also capture the QR code with Win+Shift+S and paste it with Ctrl+V."
   },
   "otp_importImageFile": {
     "message": "QR Image"
   },
   "otp_importedNoPreview": {
-    "message": "✓ Imported TOTP secret from {source}"
+    "message": "Setup key added from {source}"
   },
   "otp_importedSuccess": {
-    "message": "✓ Imported TOTP from {source} · Live {code} ({seconds}s left)"
+    "message": "Added from {source}. Code {code} refreshes in {seconds}s."
   },
   "otp_invalidFormat": {
-    "message": "✗ Invalid secret format (supports Base32 or otpauth://totp/)"
+    "message": "Paste the setup key or link from the site. A temporary code won’t work."
   },
   "otp_iosAutoReturn": {
     "message": "Copy Screenshot in Another App → Auto-Detect on Return"
@@ -1002,25 +1035,25 @@
     "message": "No Photos saved: screenshot another app, tap Copy & Delete, then return to Keyfold"
   },
   "otp_iosDropSub": {
-    "message": "Works in Split View or cross-app drag-and-drop to extract TOTP offline"
+    "message": "Drop the QR code image here to read it."
   },
   "otp_iosDropTitle": {
     "message": "Drag & Drop a QR Code from Another Window Here"
   },
   "otp_iosPickScreenshot": {
-    "message": "Pick Screen Screenshot (Recommended)"
+    "message": "Choose a screenshot (recommended)"
   },
   "otp_iosPickScreenshotSub": {
-    "message": "Filters system Screenshots directly via single-image privacy picker"
+    "message": "Only the screenshot you select is opened."
   },
   "otp_iosReplayKit": {
-    "message": "Scan Current Screen Window Live (ReplayKit)"
+    "message": "Scan this screen"
   },
   "otp_iosReplayKitActive": {
-    "message": "Capturing screen frame & decoding…"
+    "message": "Looking for a QR code…"
   },
   "otp_iosReplayKitSub": {
-    "message": "Captures a single frame offline via ReplayKit and stops immediately once decoded"
+    "message": "Scanning stops when a QR code is found."
   },
   "otp_labelDefault": {
     "message": "One-Time Code"
@@ -1041,16 +1074,16 @@
     "message": "Scan QR"
   },
   "otp_screenSheetSub": {
-    "message": "Decoded 100% offline in memory and discarded immediately. Zero pixels saved or uploaded."
+    "message": "Keyfold reads the code on this device. Images aren’t saved or uploaded."
   },
   "otp_screenSheetTitle": {
-    "message": "Read QR Code from Screen Window"
+    "message": "Scan a QR code on screen"
   },
   "otp_screenWindowQr": {
     "message": "Screen QR"
   },
   "otp_sectionTitle": {
-    "message": "One-Time Password (TOTP / 2FA) Quick Import"
+    "message": "Add a verification code"
   },
   "otp_srcActiveTab": {
     "message": "Active Page QR"
@@ -1083,31 +1116,31 @@
     "message": "Live Screen Window QR"
   },
   "perm_android_screenQrBody": {
-    "message": "Stops automatically as soon as decoded; zero frames saved to disk"
+    "message": "Scanning stops when a code is found. No images are saved."
   },
   "perm_android_screenQrChannel": {
-    "message": "Offline Screen Window QR Recognition"
+    "message": "Screen scanning"
   },
   "perm_android_screenQrTitle": {
-    "message": "Keyfold is reading a QR code from the screen window"
+    "message": "Scanning your screen for a QR code"
   },
   "perm_ios_camera": {
-    "message": "Keyfold uses the camera to scan two-factor authentication (TOTP) QR codes offline. Frames are analyzed locally in memory and never recorded or uploaded."
+    "message": "Scan a QR code to set up two-step verification. Keyfold processes the image on this device without recording or uploading it."
   },
   "perm_ios_faceId": {
-    "message": "Keyfold uses Face ID to release your local Keychain Secret Key and unlock your vault offline."
+    "message": "Use Face ID to unlock Keyfold without typing your master password every time."
   },
   "perm_ios_localNetwork": {
-    "message": "Keyfold uses your local network to discover paired nearby Apple devices for face-to-face pairing and end-to-end encrypted direct sync."
+    "message": "Find your other devices on this network to pair them and sync your passwords."
   },
   "perm_mac_localNetwork": {
-    "message": "Keyfold uses Bonjour strictly on your local network to discover your other devices for end-to-end encrypted sync without uploading plaintext."
+    "message": "Find your other devices on this network to pair them and sync your passwords."
   },
   "perm_mac_screenCapture": {
-    "message": "Keyfold captures your selected screen region only when you click Screen QR Scan to decode a TOTP QR code offline. No video or screenshots are stored or uploaded."
+    "message": "When you scan your screen, Keyfold reads the QR code in the selected area on your Mac. It never records or uploads the image."
   },
   "sync_auditLog": {
-    "message": "Recent Sync Verification Audit Log"
+    "message": "Recent sync activity"
   },
   "sync_autoLAN": {
     "message": "Changes sync automatically to paired devices that are online."
@@ -1116,34 +1149,34 @@
     "message": "Looking for paired devices. Unlock Keyfold on both devices on the same local network to sync automatically."
   },
   "sync_conflictsAdopt": {
-    "message": "Adopt This Branch & Write 2-Parent Merge"
+    "message": "Keep this version"
   },
   "sync_conflictsClean": {
-    "message": "✓ All branches converged (SingleHead)"
+    "message": "No conflicts to resolve"
   },
   "sync_conflictsDemo": {
-    "message": "Simulate 2-Branch Conflict"
+    "message": "Simulate a conflict"
   },
   "sync_conflictsSub": {
-    "message": "The Rust history state machine refuses silent timestamp overwrites. Pick a branch to write an immutable 2-parent merge record."
+    "message": "The same item was edited on different devices. Compare the changes and choose which version to keep."
   },
   "sync_conflictsTitle": {
-    "message": "Concurrent Conflict Merge Workbench"
+    "message": "Version conflicts"
   },
   "sync_getRecords": {
     "message": "Get Records"
   },
   "sync_hubBind": {
-    "message": "Bind Synology / Self-Hosted Hub"
+    "message": "Connect to server"
   },
   "sync_hubBound": {
     "message": "Bound"
   },
   "sync_hubSyncNow": {
-    "message": "Sync Hub Now"
+    "message": "Sync Now"
   },
   "sync_hubTitle": {
-    "message": "Synology / Self-Hosted Hub (keyfold-syncd)"
+    "message": "Synology or your own sync server"
   },
   "sync_hubUnbindBtn": {
     "message": "Unbind"
@@ -1152,28 +1185,28 @@
     "message": "Unbound"
   },
   "sync_hubZeroKnowledge": {
-    "message": "Blind ciphertext storage only — never receives your Master Password or Secret Key."
+    "message": "The server stores encrypted data and can’t read your passwords."
   },
   "sync_lanDesc": {
-    "message": "Enter the LAN IP and port of your Mac, iPhone, Android, or Windows device to run bidirectional verified ciphertext sync."
+    "message": "Connect both devices to the same network and enter the IP address and port shown on the other device."
   },
   "sync_lanListening": {
-    "message": "Listening :{port}"
+    "message": "This device’s port {port}"
   },
   "sync_lanSyncNow": {
-    "message": "Direct Sync & Verify"
+    "message": "Connect manually"
   },
   "sync_lanTitle": {
-    "message": "LAN Direct Peer Sync (KFS1 TCP)"
+    "message": "Sync with nearby devices"
   },
   "sync_now": {
     "message": "Sync Now"
   },
   "sync_pairConfirmSend": {
-    "message": "Fingerprint Matches, Allow Sync"
+    "message": "Codes match. Allow sync"
   },
   "sync_pairFetchOffer": {
-    "message": "Connect and Check Fingerprint"
+    "message": "Connect and compare codes"
   },
   "sync_pairModalTitle": {
     "message": "Connect Another Device"
@@ -1187,35 +1220,38 @@
   "sync_pairTabSend": {
     "message": "Sync to Another Device"
   },
+  "sync_resolved": {
+    "message": "Selected version saved"
+  },
   "sync_state_conflict": {
-    "message": "Concurrent Branch Conflict"
+    "message": "Review different versions"
   },
   "sync_state_gap": {
-    "message": "History Gap Detected · Paused"
+    "message": "Missing changes. Sync paused."
   },
   "sync_state_hubOffline": {
-    "message": "Hub Offline · Local Data Safe"
+    "message": "Server offline. Changes saved on this device."
   },
   "sync_state_hubUnverified": {
-    "message": "Hub Synced · Unverified"
+    "message": "Synced, not yet checked against another device"
   },
   "sync_state_localOnly": {
     "message": "Local Only"
   },
   "sync_state_p2pVerified": {
-    "message": "Peer Verified"
+    "message": "Devices match"
   },
   "sync_state_pending": {
     "message": "{count} Pending Sync"
   },
   "sync_subtitle": {
-    "message": "LAN direct peer sync (Windows ↔ Mac/iPhone/Android) and Synology Hub exchange identical immutable .kfobj ciphertexts over Rust KFS1."
+    "message": "Sync directly with other devices on this network or use your own sync server."
   },
   "sync_tab": {
     "message": "Sync"
   },
   "sync_title": {
-    "message": "Dual-Channel E2E Sync Center"
+    "message": "Sync"
   },
   "sync_xwingPair": {
     "message": "Pair Devices"
@@ -1227,10 +1263,10 @@
     "message": "Not Registered"
   },
   "win_chromePipeConnected": {
-    "message": "Connected sessions: {count} · Code {sas}"
+    "message": "Connections {count} · Verification code {sas}"
   },
   "win_chromePipeLive": {
-    "message": "Live Pipe Status"
+    "message": "Extension connection"
   },
   "win_chromePipeWaiting": {
     "message": "Waiting for a connection. After installation, click Keyfold in the browser toolbar."
@@ -1260,37 +1296,37 @@
     "message": "Current Session"
   },
   "win_emptySelectSub": {
-    "message": "All web logins, API AK/SK, SSH private keys, and database credentials are stored locally as zero-plaintext AES-256-GCM ciphertext."
+    "message": "Your logins, passwords and notes are encrypted on this device."
   },
   "win_emptySelectTitle": {
-    "message": "Select an item to view details"
+    "message": "Select an item to see its details"
   },
   "win_navChromeBridge": {
     "message": "Browser extensions"
   },
   "win_navConflicts": {
-    "message": "Conflict Merge Workbench"
+    "message": "Version conflicts"
   },
   "win_navSecurity": {
-    "message": "Identity & Security"
+    "message": "Profile and security"
   },
   "win_navSync": {
     "message": "Sync & Security"
   },
   "win_navSyncCenter": {
-    "message": "Dual-Channel Sync Center"
+    "message": "Sync devices"
   },
   "win_navVault": {
     "message": "Vault Categories"
   },
   "win_saveEncrypted": {
-    "message": "Encrypt & Save (AES-256-GCM)"
+    "message": "Save and encrypt"
   },
   "win_searchPlaceholder": {
-    "message": "Search sites, AK, server IPs, databases, or notes…"
+    "message": "Search sites, accounts, notes and more…"
   },
   "win_securityTitle": {
-    "message": "Identity & Security Settings"
+    "message": "Profile and security"
   },
   "win_sortAlpha": {
     "message": "Name A–Z"
@@ -1302,6 +1338,6 @@
     "message": "(This Device)"
   },
   "win_trustedDevices": {
-    "message": "Authorized Trusted Devices ({count})"
+    "message": "Authorized devices ({count})"
   }
 }

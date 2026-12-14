@@ -475,7 +475,7 @@ public struct AddLoginItemView: View {
                             .padding(.top, 16)
                         }
 
-                        Text("所有凭据与自定义字段将使用 Rust HKDF-SHA-256 与 AES-256-GCM 认证加密落盘。")
+                        Text("这条记录里的所有信息都会加密保存。")
                             .font(.system(size: 13))
                             .foregroundStyle(Indigo21.sub)
                             .padding(.horizontal, 6)
@@ -908,7 +908,7 @@ public struct PasswordGeneratorView: View {
                     .frame(minHeight: 54)
                 }
 
-                Text("由 Rust 核心使用操作系统 CSPRNG 无偏抽样生成。")
+                Text("密码在这台设备上随机生成。")
                     .font(.system(size: 14))
                     .foregroundStyle(Indigo21.sub)
                     .frame(maxWidth: .infinity, alignment: .leading)

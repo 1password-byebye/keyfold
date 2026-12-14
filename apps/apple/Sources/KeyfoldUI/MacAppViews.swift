@@ -77,7 +77,7 @@ public struct KeyfoldMacRootView: View {
                 onCompleted: {
                     showCreateWizard = false
                     sidebarSelection = .allPlatforms
-                    showToast("身份已创建，所有条目将经 Rust 零明文加密落盘")
+                    showToast(kfTr("auth.created"))
                 }
             )
             .frame(minWidth: 520, minHeight: 620)
@@ -273,9 +273,9 @@ public struct KeyfoldMacRootView: View {
                                 .foregroundStyle(Indigo21.sub)
                             Group {
                                 if revealUnlockPassword {
-                                    TextField("输入主密码（按 Return 解锁）", text: $unlockPassword)
+                                    TextField("输入主密码，按回车键解锁", text: $unlockPassword)
                                 } else {
-                                    SecureField("输入主密码（按 Return 解锁）", text: $unlockPassword)
+                                    SecureField("输入主密码，按回车键解锁", text: $unlockPassword)
                                 }
                             }
                             .textFieldStyle(.plain)
@@ -323,7 +323,7 @@ public struct KeyfoldMacRootView: View {
                             }
                         }
 
-                        IndigoPrimaryButton("解锁保险库", systemImage: "lock.open", isLoading: vault.isBusy) {
+                        IndigoPrimaryButton(kfTr("auth.unlockBtn"), systemImage: "lock.open", isLoading: vault.isBusy) {
                             Task { await performMacUnlock() }
                         }
 
@@ -346,7 +346,7 @@ public struct KeyfoldMacRootView: View {
 
                 HStack(spacing: 6) {
                     Image(systemName: "lock")
-                    Text("仅在本机离线解包 VaultRootKey，主密码绝不上传")
+                    Text(kfTr("auth.unlockSubtitle"))
                 }
                 .font(.system(size: 12.5))
                 .foregroundStyle(Indigo21.muted)
@@ -419,7 +419,7 @@ public struct KeyfoldMacRootView: View {
                 } label: {
                     Label("锁定", systemImage: "lock")
                 }
-                .help("立即锁定并擦除内存根密钥 (⌘L)")
+                .help("\(kfTr("app.lockNow")) (⌘L)")
             }
         }
     }
@@ -478,7 +478,7 @@ public struct KeyfoldMacRootView: View {
 
             List(selection: $sidebarSelection) {
                 Section("保险库") {
-                    sidebarRow(.allPlatforms, title: "全部凭据", icon: "lock.rectangle.stack", count: vault.platformGroups().count)
+                    sidebarRow(.allPlatforms, title: kfTr("app.allItems"), icon: "lock.rectangle.stack", count: vault.platformGroups().count)
                     sidebarRow(.favorites, title: "个人收藏", icon: "star.fill", count: vault.favoritePlatforms.count)
                     sidebarRow(.multiAccount, title: "多账号平台", icon: "person.2.fill", count: vault.platformGroups().filter(\.isMultiAccount).count)
 
@@ -603,7 +603,7 @@ public struct KeyfoldMacRootView: View {
                     Image(systemName: "key.fill")
                         .font(.system(size: 32))
                         .foregroundStyle(Indigo21.brandPale)
-                    Text(searchText.isEmpty ? "当前分类还没有凭据" : "未找到匹配条目")
+                    Text(searchText.isEmpty ? "这个分类还没有记录" : "没有找到匹配的记录")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Indigo21.ink)
                     if searchText.isEmpty {
@@ -688,13 +688,13 @@ public struct KeyfoldMacRootView: View {
     private var macConflictListColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("并发分支冲突")
+                Text(kfTr("sync.conflictsTitle"))
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(Indigo21.ink)
                 Spacer()
-                Button("模拟双分支冲突") {
+                Button(kfTr("sync.conflictsDemo")) {
                     vault.triggerConcurrentConflictDemo()
-                    showToast("已构造真实双分支加密冲突")
+                    showToast("已生成两个测试版本，请选择要保留的版本。")
                 }
                 .font(.system(size: 12, weight: .semibold))
                 .buttonStyle(.bordered)
@@ -708,10 +708,10 @@ public struct KeyfoldMacRootView: View {
                     Image(systemName: "checkmark.shield.fill")
                         .font(.system(size: 36))
                         .foregroundStyle(Indigo21.ok)
-                    Text("没有冲突需要合并")
+                    Text(kfTr("sync.conflictsClean"))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Indigo21.ink)
-                    Text("当 Mac 与 iPhone 离线同时修改同一账号时，Rust 历史引擎（core/sync）会保留双方分支在这里逐项核对。")
+                    Text("如果两台设备修改了同一条记录，你可以在这里比较两个版本。")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Indigo21.sub)
                         .multilineTextAlignment(.center)
@@ -726,7 +726,7 @@ public struct KeyfoldMacRootView: View {
                                 PlatformLogoView(domain: conflict.domain, title: conflict.itemTitle, size: 36)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(conflict.itemTitle).font(.system(size: 14, weight: .bold)).foregroundStyle(Indigo21.ink)
-                                    Text("\(conflict.branches.count) 个并行分支 · 待双父合并")
+                                    Text("\(conflict.branches.count) 个版本待确认")
                                         .font(.system(size: 12)).foregroundStyle(Indigo21.danger)
                                 }
                                 Spacer()
@@ -755,7 +755,7 @@ public struct KeyfoldMacRootView: View {
 
                     GroupedCard {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("匿名空间").font(.system(size: 12)).foregroundStyle(Indigo21.sub)
+                            Text("同步空间 ID").font(.system(size: 12)).foregroundStyle(Indigo21.sub)
                             Text(profile.spaceIDString)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(Indigo21.ink)
@@ -773,9 +773,9 @@ public struct KeyfoldMacRootView: View {
                         .padding(.horizontal, 14).frame(height: 44)
                         InsetDivider()
                         HStack {
-                            Text("加密对象总数").font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
+                            Text("记录总数").font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
                             Spacer()
-                            Text("\(vault.items.count) 条账号").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Indigo21.ink)
+                            Text("\(vault.items.count) 条").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Indigo21.ink)
                         }
                         .padding(.horizontal, 14).frame(height: 44)
                     }
@@ -804,7 +804,7 @@ public struct KeyfoldMacRootView: View {
                             Text(profile.displayName)
                                 .font(.system(size: 18, weight: .bold))
                                 .foregroundStyle(Indigo21.ink)
-                            Text("第 \(profile.keyGeneration) 代密钥 · \(profile.shortSpaceID)")
+                            Text("同步空间 ID · \(profile.shortSpaceID)")
                                 .font(.system(size: 12.5, design: .monospaced))
                                 .foregroundStyle(Indigo21.sub)
                         }
@@ -814,8 +814,8 @@ public struct KeyfoldMacRootView: View {
 
                     DesignCallout(
                         icon: "checkmark.shield",
-                        title: "零明文存储架构",
-                        message: "仅在解锁态将单一身份根密钥载入内存；切换身份或锁定立即覆写归零。",
+                        title: "每个身份的记录分开保存",
+                        message: "切换身份时，之前的保险库会自动锁定。",
                         tone: .ok
                     )
                 }
@@ -1202,11 +1202,11 @@ private struct MacPlatformInspectorView: View {
                     // Version & Security Metadata
                     GroupedCard {
                         HStack {
-                            Label("版本与加密认证", systemImage: "checkmark.shield")
+                            Label("记录保护", systemImage: "checkmark.shield")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(Indigo21.ok)
                             Spacer()
-                            Text("HKDF-SHA-256 + AES-256-GCM · \(account.shortRevisionHex) · 第 \(account.keyGeneration) 代")
+                            Text(kfTr("app.savedEncrypted"))
                                 .font(.system(size: 12.5, design: .monospaced))
                                 .foregroundStyle(Indigo21.sub)
                         }
@@ -1250,12 +1250,14 @@ private struct MacConflictWorkbenchView: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("并发分支冲突合并工作台")
+                        Text(kfTr("sync.conflictsTitle"))
                             .font(.system(size: 26, weight: .bold))
                             .foregroundStyle(Indigo21.ink)
-                        Text("Rust 历史状态机（core/sync）拒绝按时间戳静默覆盖；选择保留版本后将写入带双父版本的不可变合并密文。")
-                            .font(.system(size: 14.5))
-                            .foregroundStyle(Indigo21.sub)
+                        if !vault.conflicts.isEmpty {
+                            Text(kfTr("sync.conflictsSub"))
+                                .font(.system(size: 14.5))
+                                .foregroundStyle(Indigo21.sub)
+                        }
                     }
                     Spacer()
                 }
@@ -1263,8 +1265,8 @@ private struct MacConflictWorkbenchView: View {
                 if vault.conflicts.isEmpty {
                     DesignCallout(
                         icon: "checkmark.shield",
-                        title: "所有历史分支均已收敛（SingleHead）",
-                        message: "当前没有需要手动处理的冲突。如需测试，可在左侧点击「模拟双分支冲突」生成两份真实加密分支。",
+                        title: kfTr("sync.conflictsClean"),
+                        message: "如果不同设备都改了同一条记录，两个版本会出现在这里。",
                         tone: .ok
                     )
                 } else {
@@ -1274,7 +1276,7 @@ private struct MacConflictWorkbenchView: View {
                                 PlatformLogoView(domain: conflict.domain, title: conflict.itemTitle, size: 42)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(conflict.itemTitle).font(.system(size: 20, weight: .bold)).foregroundStyle(Indigo21.ink)
-                                    Text("\(conflict.domain) · \(conflict.branches.count) 个并行分支").font(.system(size: 13)).foregroundStyle(Indigo21.danger)
+                                    Text("\(conflict.domain) · \(conflict.branches.count) 个版本").font(.system(size: 13)).foregroundStyle(Indigo21.danger)
                                 }
                             }
 
@@ -1284,7 +1286,7 @@ private struct MacConflictWorkbenchView: View {
                                     GroupedCard {
                                         VStack(alignment: .leading, spacing: 12) {
                                             HStack {
-                                                Text(idx == 0 ? "分支 A · \(branch.authorDeviceName)" : "分支 B · \(branch.authorDeviceName)")
+                                                Text(idx == 0 ? "版本 A · \(branch.authorDeviceName)" : "版本 B · \(branch.authorDeviceName)")
                                                     .font(.system(size: 15, weight: .bold))
                                                     .foregroundStyle(Indigo21.brand)
                                                 Spacer()
@@ -1312,9 +1314,9 @@ private struct MacConflictWorkbenchView: View {
                                             }
                                             diffField("备注", value: branch.notes.isEmpty ? "（空）" : branch.notes)
 
-                                            IndigoPrimaryButton("采纳此版本并写入双父合并") {
+                                            IndigoPrimaryButton(kfTr("sync.conflictsAdopt")) {
                                                 do {
-                                                    let merged = try vault.resolveConflict(
+                                                    _ = try vault.resolveConflict(
                                                         itemID: conflict.id,
                                                         title: branch.title,
                                                         domain: branch.domain,
@@ -1325,7 +1327,7 @@ private struct MacConflictWorkbenchView: View {
                                                         itemKind: branch.itemKind,
                                                         devMeta: branch.devMeta
                                                     )
-                                                    onToast("已写入双父合并版本 \(merged.shortRevisionHex)，冲突已收敛")
+                                                    onToast(kfTr("sync.resolved"))
                                                 } catch {
                                                     onToast(error.localizedDescription)
                                                 }
@@ -1378,26 +1380,26 @@ private struct MacSyncCenterDetailView: View {
                         if let hub = vault.activeProfile?.synologyHub, hub.isApprovedByDSM {
                             DesignCallout(
                                 icon: hub.isSimulatedOffline ? "wifi.slash" : "cloud",
-                                title: hub.isSimulatedOffline ? "中心当前离线 · 本机数据安全" : "群晖已绑定 · 同步后标记为未独立核验",
+                                title: hub.isSimulatedOffline ? "同步中心离线，更改已保存在本机" : "群晖已绑定 · 同步后请与其他设备核对",
                                 message: hub.endpointURL,
                                 tone: .pending
                             )
 
                             HStack(spacing: 10) {
-                                IndigoPrimaryButton("立即异步同步", systemImage: "arrow.triangle.2.circlepath", isLoading: vault.isSyncing) {
+                                IndigoPrimaryButton(kfTr("sync.now"), systemImage: "arrow.triangle.2.circlepath", isLoading: vault.isSyncing) {
                                     Task {
                                         await vault.runSynologyAsyncSync()
-                                        onToast("已完成与自建中心的同步交互")
+                                        onToast("已与同步中心同步，请与其他设备核对记录。")
                                     }
                                 }
                                 Button("解绑") {
                                     vault.unbindSynologyHub()
-                                    onToast("已断开与同步中心的绑定（不撤销设备密钥）")
+                                    onToast("已解除绑定。要撤销这台设备的访问权限，请到同步中心操作。")
                                 }
                                 .buttonStyle(.bordered)
                             }
                         } else {
-                            Text("尚未绑定群晖 DSM 或自建 keyfold-syncd 服务。中心只做盲密文存储，绝不接收主密码与 Secret Key。")
+                            Text("还没有连接同步中心。可以使用群晖或自己的服务器同步加密记录。")
                                 .font(.system(size: 13.5))
                                 .foregroundStyle(Indigo21.sub)
 
@@ -1411,9 +1413,9 @@ private struct MacSyncCenterDetailView: View {
 
                 #if DEBUG
                 if vault.hasLocalRecords {
-                    Button("生成双分支冲突测试") {
+                    Button(kfTr("sync.conflictsDemo")) {
                         vault.triggerConcurrentConflictDemo()
-                        onToast("已生成双分支冲突，请切换到「版本冲突」查看")
+                        onToast("已生成两个测试版本，请在“版本冲突”中查看。")
                     }
                     .buttonStyle(.plain).font(.caption).foregroundStyle(Indigo21.sub)
                 }
@@ -1422,7 +1424,7 @@ private struct MacSyncCenterDetailView: View {
                 // Live Sync Activity Log
                 if !vault.syncActivityLog.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("最近同步校验日志").font(.system(size: 15, weight: .semibold)).foregroundStyle(Indigo21.ink)
+                        Text("最近的同步记录").font(.system(size: 15, weight: .semibold)).foregroundStyle(Indigo21.ink)
                         GroupedCard {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(vault.syncActivityLog, id: \.self) { line in
@@ -1566,7 +1568,7 @@ private struct MacEmergencyKitSheet: View {
                     tone: .pending
                 )
             } else {
-                Text("无法从本机钥匙串读取 Secret Key。")
+                Text("无法读取应急卡，请确认已解锁当前身份。")
                     .foregroundStyle(Indigo21.danger)
             }
             Spacer()

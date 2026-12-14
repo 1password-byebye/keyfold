@@ -14,17 +14,17 @@ public enum SyncEngineError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .locked:
-            return "保险库已锁定，无法执行认证同步"
+            return "请先解锁保险库，再同步。"
         case .busy:
             return "正在同步，请稍后再试"
         case .paginationLoopDetected:
-            return "远端分页游标出现循环，已安全终止同步"
+            return "一直收到相同的数据，已停止同步。请稍后再试。"
         case .tooManyPages:
-            return "远端对象页数超出安全上限，已暂停同步"
+            return "收到的数据过多，同步已暂停。"
         case .remoteObjectRejected(let reason):
-            return "远端对象未通过端到端密码认证：\(reason)"
+            return "收到的记录未通过安全检查，已拒绝保存。（\(reason)）"
         case .historyGapDetected(let missing):
-            return "检测到缺失的前序历史版本（\(missing)），已暂停同步并保留本机副本"
+            return "缺少版本 \(missing)，同步已暂停。本机记录已保留。"
         }
     }
 }
@@ -142,7 +142,7 @@ public enum SyncEngine {
                 syncState.uploadedHubObjectIDs.insert(hexID)
             }
         }
-        logs.append("[1/4] 本地密文对象推送：上传 \(uploadedCount) 个，幂等跳过 \(skippedCount) 个（同密文不可变对象）")
+        logs.append("[1/4] 已上传 \(uploadedCount) 项，跳过 \(skippedCount) 项已有内容。")
 
         // Step 3 & 4: Fetch missing remote objects (size cap + SHA-256 check), then authenticate via Rust AEAD BEFORE persisting!
         let missingRemoteIDs = remoteIDs.filter { !localIDSet.contains($0.digest.hexLowercased) }
@@ -164,7 +164,7 @@ public enum SyncEngine {
             }
             fetchedVerified.append((hex, obj.bytes))
         }
-        logs.append("[2/4] 远端清单拉取：下载并验签 \(fetchedVerified.count) 个新密文对象（SHA-256 + AES-256-GCM AAD 通过）")
+        logs.append("[2/4] 已下载并检查 \(fetchedVerified.count) 项更新。")
 
         // Step 5: Evaluate combined DAG via Rust `core/sync::History` BEFORE committing remote objects!
         try Task.checkCancellation()
@@ -187,7 +187,7 @@ public enum SyncEngine {
 
         if let missingParent = reconstructed.missingParentHex {
             // Protocol invariant: missing parent PAUSES sync and keeps local verified state untouched!
-            logs.append("[3/4] ✗ [core/sync] MissingParent(\(missingParent)) → 已暂停同步，保留本机已验证副本")
+            logs.append("[3/4] 缺少版本 \(missingParent)，同步已暂停。本机记录已保留。")
             let localOnlyReconstructed = try reconstructVaultState(
                 rootKey: rootKey,
                 vaultID: vaultID,
@@ -225,9 +225,9 @@ public enum SyncEngine {
         }
 
         if reconstructed.conflicts.isEmpty {
-            logs.append("[3/4] [core/sync] 历史校验通过（SingleHead，\(reconstructed.items.count) 条账号无冲突）")
+            logs.append("[3/4] 已检查 \(reconstructed.items.count) 条记录，没有版本冲突。")
         } else {
-            logs.append("[3/4] [core/sync] PreserveBranches：检测到 \(reconstructed.conflicts.count) 处并发冲突，所有分支版本均已完整保留")
+            logs.append("[3/4] 有 \(reconstructed.conflicts.count) 条记录在多台设备上被修改。所有版本均已保留，请选择要使用的版本。")
         }
 
         // Step 6: Optional direct-peer checkpoint verification (hubs NEVER grant verified status).
@@ -236,12 +236,12 @@ public enum SyncEngine {
             checkpointVerified = try await checkpointVerifier?(reconstructed.headRevisionHexes) ?? false
             if checkpointVerified {
                 syncState.lastVerifiedHeadHexes = reconstructed.headRevisionHexes
-                logs.append("[4/4] ✓ 端到端直连检查点核对一致，状态已升级为「已与对端直连核验」")
+                logs.append("[4/4] 两台设备上的记录一致。")
             } else {
-                logs.append("[4/4] ⚠ 对端检查点存在差异，等待再次同步核对")
+                logs.append("[4/4] 两台设备的记录还不一致，请再次同步。")
             }
         } else {
-            logs.append("[4/4] ✓ 自建中心同步完成（按诚实状态原则标注为「未独立核验」，请定期直连可信设备核对）")
+            logs.append("[4/4] 已与同步中心同步，尚未和其他设备核对。请定期与已配对的设备直接同步。")
         }
 
         try storage.saveSyncState(syncState, spaceID: spaceID)

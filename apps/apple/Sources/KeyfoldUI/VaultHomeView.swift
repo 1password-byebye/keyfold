@@ -143,7 +143,7 @@ public struct VaultHomeView: View {
                         // All Platforms header + sort switcher
                         HStack(alignment: .firstTextBaseline) {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (selectedKindFilter?.title ?? "全部凭据") : "搜索结果")
+                                Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (selectedKindFilter?.title ?? kfTr("app.allItems")) : "搜索结果")
                                     .font(.system(size: 19, weight: .semibold))
                                     .foregroundStyle(Indigo21.ink)
                                 Text("\(platforms.count)")

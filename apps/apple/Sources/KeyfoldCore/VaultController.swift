@@ -538,13 +538,13 @@ public final class VaultController: ObservableObject {
             scheduleAutoFillIndexSync()
             return true
         } catch KeyfoldCryptoError.authenticationFailed {
-            lastErrorMessage = "主密码或本机 Secret Key 验证失败，无法解包根密钥"
+            lastErrorMessage = kfTr("auth.errWrongPw")
             return false
         } catch KeychainError.itemNotFound {
-            lastErrorMessage = "本机钥匙串缺少此身份的 Secret Key，请使用离线应急卡恢复"
+            lastErrorMessage = kfTr("auth.missingKey")
             return false
         } catch {
-            lastErrorMessage = "离线解锁失败：\(error.localizedDescription)"
+            lastErrorMessage = "无法解锁。\(error.localizedDescription)"
             return false
         }
     }
@@ -938,7 +938,7 @@ public final class VaultController: ObservableObject {
             try refreshReconstructedStateIfUnlocked()
             if Set(cachedHeadsBySpace[profile.spaceIDString] ?? []) != Set(reconstructed.headRevisionHexes) {
                 automaticLAN.changed()
-                syncActivityLog = ["同步期间有新的更改，等待再次核验。"]
+                syncActivityLog = ["同步时有新的更改，将在下次同步时核对。"]
                 return SyncRunSummary(channel: channel, uploadedCount: summary.uploadedCount,
                     downloadedCount: summary.downloadedCount, skippedCount: summary.skippedCount,
                     conflictCount: conflicts.count, missingParentHex: activeProfile?.missingParentHex,
@@ -1261,7 +1261,7 @@ public final class VaultController: ObservableObject {
             previousRevision: conflict.branches[0].revisionID,
             additionalParentRevision: conflict.branches[1].revisionID
         )
-        syncActivityLog.append("[合并完成] 写入双父版本合并记录 \(saved.shortRevisionHex) → [core/sync] SingleHead")
+        syncActivityLog.append("已保存所选版本 \(saved.shortRevisionHex)，冲突已解决。")
         return saved
     }
 
@@ -1395,8 +1395,8 @@ public final class VaultController: ObservableObject {
                 try storage.saveSealedObject(sealedRemote.sealedBytes, objectIDHex: sealedRemote.objectIDHex, spaceID: profile.spaceIDString)
                 try refreshReconstructedStateIfUnlocked(newVersions: 2)
                 syncActivityLog = [
-                    "[冲突] 收到 \(remoteName) 离线分支 \(remoteBranch.shortRevisionHex) 与本机 \(localBranch.shortRevisionHex)",
-                    "[core/sync] PreserveBranches (heads = 2) · 两个加密版本均已保留，请手动合并"
+                    "\(remoteName) 上的版本 \(remoteBranch.shortRevisionHex) 与本机版本 \(localBranch.shortRevisionHex) 不同。",
+                    "两个版本都已保留，请选择要使用的版本。"
                 ]
                 return
             } catch {
@@ -1406,8 +1406,8 @@ public final class VaultController: ObservableObject {
 
         profile.hasConflict = true
         syncActivityLog = [
-            "[冲突] 收到离线分支 rev_84c1e20d",
-            "[core/sync] PreserveBranches (heads = 2) · 两个版本均已保留"
+            "收到不同的版本 rev_84c1e20d。",
+            "两个版本都已保留。"
         ]
         updateProfile(profile)
     }
@@ -1467,7 +1467,7 @@ public final class VaultController: ObservableObject {
             profile.synologyHub = hub
             syncActivityLog = [
                 "[离线保护] 无法连接自建中心 \(hub.hostDisplay)：\(error.localizedDescription)",
-                "[本地优先] 所有加密数据已安全保存在本机，网络恢复后可补传"
+                "更改已保存在本机，网络恢复后可继续同步。"
             ]
             updateProfile(profile)
         }
@@ -1485,7 +1485,7 @@ public final class VaultController: ObservableObject {
         profile.missingParentHex = "rev_84c1e20d"
         syncActivityLog = [
             "[保护阻断] 群晖返回历史缺少前序版本 rev_84c1e20d",
-            "[core/sync] MissingParent → 已暂停同步，保留本机已验证副本"
+            "缺少部分记录，同步已暂停。本机记录已保留。"
         ]
         updateProfile(profile)
     }

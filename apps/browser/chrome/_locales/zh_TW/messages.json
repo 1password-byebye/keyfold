@@ -1,12 +1,12 @@
 {
   "extName": {
-    "message": "Keyfold — 端對端加密密碼管理器"
+    "message": "Keyfold 密碼管理器"
   },
   "extShortName": {
     "message": "Keyfold"
   },
   "extDescription": {
-    "message": "零明文、精確網域匹配的個人密碼管理器。透過 ECDH P-256 + AES-256-GCM 加密原生橋接與本機 Keyfold 核心安全通訊，一鍵自動填寫、儲存密碼與離線識別 TOTP。"
+    "message": "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。只有網站網域完全相符時，才會提示填寫帳號。"
   },
   "app_add": {
     "message": "新增"
@@ -15,7 +15,7 @@
     "message": "全部"
   },
   "app_allItems": {
-    "message": "全部憑證"
+    "message": "所有記錄"
   },
   "app_back": {
     "message": "返回"
@@ -60,7 +60,7 @@
     "message": "鎖定"
   },
   "app_lockNow": {
-    "message": "立即鎖定並清零記憶體金鑰"
+    "message": "立即鎖定"
   },
   "app_name": {
     "message": "Keyfold"
@@ -80,6 +80,9 @@
   "app_save": {
     "message": "儲存"
   },
+  "app_savedEncrypted": {
+    "message": "已加密儲存"
+  },
   "app_search": {
     "message": "搜尋"
   },
@@ -96,13 +99,13 @@
     "message": "是"
   },
   "auth_activeIdentity": {
-    "message": "目前隔離身分"
+    "message": "目前身分"
   },
   "auth_changePassword": {
     "message": "變更主密碼"
   },
   "auth_changePasswordSub": {
-    "message": "僅重封 KFW1 根金鑰信封，零重新加密項目"
+    "message": "原本的應急卡仍然有效。"
   },
   "auth_confirmPassword": {
     "message": "確認主密碼"
@@ -111,34 +114,40 @@
     "message": "再次輸入主密碼"
   },
   "auth_createFirst": {
-    "message": "建立第一個本機身分"
+    "message": "建立第一個身分"
   },
   "auth_createNew": {
-    "message": "建立新的獨立隔離身分"
+    "message": "建立新身分"
+  },
+  "auth_created": {
+    "message": "已建立身分"
+  },
+  "auth_creating": {
+    "message": "正在建立身分…"
   },
   "auth_currentPassword": {
     "message": "目前主密碼"
   },
   "auth_emergencyKit": {
-    "message": "檢視 14 組離線應急卡（KF1-…）"
+    "message": "查看應急卡"
   },
   "auth_emergencyKitSaved": {
-    "message": "我已離線抄錄，進入保險庫"
+    "message": "已抄好，進入保險庫"
   },
   "auth_emergencyKitSub": {
-    "message": "此 256-bit Secret Key 僅由本機系統安全儲存保護；請立即離線抄寫，切勿上傳雲端相簿："
+    "message": "請抄在紙上，和主密碼分開保管。不要截圖或上傳到雲端。"
   },
   "auth_emergencyKitTitle": {
-    "message": "請離線紙本抄錄 14 組應急卡"
+    "message": "請抄下應急卡上的 14 組字元"
   },
   "auth_errEmptyNameOrPw": {
-    "message": "請填寫身分名稱與主密碼"
+    "message": "請填寫身分名稱和主密碼。"
   },
   "auth_errPwMismatch": {
     "message": "兩次輸入的主密碼不一致"
   },
   "auth_errWrongPw": {
-    "message": "主密碼或本機 Secret Key 驗證失敗"
+    "message": "無法解鎖，請檢查所選身分和主密碼。"
   },
   "auth_identityIcon": {
     "message": "圖示"
@@ -150,7 +159,7 @@
     "message": "例如：個人、工作、維運"
   },
   "auth_lockedToast": {
-    "message": "已鎖定保險庫並清零記憶體根金鑰"
+    "message": "保險庫已鎖定"
   },
   "auth_masterPassword": {
     "message": "主密碼"
@@ -158,38 +167,44 @@
   "auth_masterPasswordPlaceholder": {
     "message": "輸入主密碼…"
   },
+  "auth_missingKey": {
+    "message": "這台裝置缺少解鎖資訊，請用應急卡復原。"
+  },
   "auth_newPassword": {
     "message": "新主密碼"
+  },
+  "auth_passwordChanged": {
+    "message": "主密碼已更新，應急卡仍然有效。"
   },
   "auth_receivePairing": {
     "message": "從其他裝置接收"
   },
   "auth_recoverOffline": {
-    "message": "使用 14 組應急卡離線還原"
+    "message": "用應急卡復原"
   },
   "auth_switchIdentity": {
-    "message": "切換本機身分"
+    "message": "切換身分"
   },
   "auth_unlockBtn": {
-    "message": "離線解鎖保險庫"
+    "message": "解鎖保險庫"
   },
   "auth_unlockSubtitle": {
-    "message": "輸入主密碼以離線解封本機根金鑰"
+    "message": "主密碼只在這台裝置上驗證，不會上傳。"
   },
   "auth_unlockTitle": {
     "message": "解鎖 Keyfold"
   },
   "auth_unlockWinSub": {
-    "message": "輸入主密碼，結合 Windows DPAPI 保護的 Secret Key 離線解封根金鑰"
+    "message": "主密碼只在這台裝置上驗證，不會上傳。"
   },
   "auth_unlocking": {
-    "message": "正在執行 Argon2id 64 MiB 金鑰衍生…"
+    "message": "正在解鎖…"
   },
   "auth_welcomeMeta": {
-    "message": "本機優先 · 零雲端帳號 · 共用 Rust 抗量子加密核心 · 零明文落碟"
+    "message": "無需註冊帳號，密碼會加密儲存在這台裝置上。"
   },
   "auth_welcomeWinMeta": {
-    "message": "Windows 本機優先 · 零雲端帳號 · 共用 Rust 抗量子加密核心 · DPAPI + Chrome 加密橋接"
+    "message": "無需註冊帳號，密碼會加密儲存在這台裝置上。"
   },
   "autofill_allLoginsSection": {
     "message": "其他網站登入"
@@ -198,10 +213,10 @@
     "message": "請先在 Keyfold 主應用的「身分與安全」開啟生物辨識快速解鎖，或輸入主密碼解鎖"
   },
   "autofill_biometryReason": {
-    "message": "驗證本機生物辨識以解鎖 Keyfold 自動填寫憑證"
+    "message": "解鎖 Keyfold 以自動填寫密碼"
   },
   "autofill_biometrySub": {
-    "message": "在共用鑰匙圈中以硬體生物辨識保護根金鑰副本，自動填寫擴充零 KDF 記憶體秒開"
+    "message": "開啟後，你可以用臉部或指紋解鎖 Keyfold 並自動填寫密碼。"
   },
   "autofill_biometryTitle": {
     "message": "Face ID / Touch ID 快速解鎖"
@@ -231,7 +246,7 @@
     "message": "找不到目前網站的登入帳號，可在下方搜尋或切換至其他身分。"
   },
   "autofill_noProfiles": {
-    "message": "尚未建立本機保險庫身分，請先開啟 Keyfold 主應用完成初始化。"
+    "message": "請先開啟 Keyfold，建立一個身分。"
   },
   "autofill_openSettings": {
     "message": "前往系統自動填寫設定"
@@ -264,7 +279,7 @@
     "message": "已阻止自動填入"
   },
   "chrome_channelChecking": {
-    "message": "偵測安全通道…"
+    "message": "正在檢查連線…"
   },
   "chrome_channelDesktop": {
     "message": "桌面已連接"
@@ -277,6 +292,12 @@
   },
   "chrome_chooseAccount": {
     "message": "選擇帳號"
+  },
+  "chrome_connectionMode": {
+    "message": "目前連線"
+  },
+  "chrome_connectorCode": {
+    "message": "連線核對碼"
   },
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
@@ -317,6 +338,12 @@
   "chrome_defaultAccount": {
     "message": "預設"
   },
+  "chrome_desktopCode": {
+    "message": "桌面版核對碼"
+  },
+  "chrome_deviceName": {
+    "message": "已連接的裝置"
+  },
   "chrome_fillNow": {
     "message": "填入"
   },
@@ -324,13 +351,16 @@
     "message": "產生強密碼"
   },
   "chrome_installTitle": {
-    "message": "安裝本機 Rust Native Host（共享桌面庫）"
+    "message": "安裝桌面連線元件"
   },
   "chrome_newForSite": {
     "message": "新增網站帳號"
   },
   "chrome_noMatches": {
     "message": "沒有相符的帳號"
+  },
+  "chrome_reconnectFallback": {
+    "message": "未連接到本機應用程式，將繼續使用瀏覽器保險庫。"
   },
   "chrome_reconnectNative": {
     "message": "重新連線"
@@ -339,13 +369,13 @@
     "message": "連線與安全"
   },
   "chrome_sheetDetail": {
-    "message": "憑證詳情"
+    "message": "記錄詳細資訊"
   },
   "chrome_sheetEdit": {
-    "message": "編輯憑證"
+    "message": "編輯記錄"
   },
   "chrome_sheetNew": {
-    "message": "新增憑證"
+    "message": "新增記錄"
   },
   "chrome_tabGen": {
     "message": "產生密碼"
@@ -369,7 +399,7 @@
     "message": "如：LTAI5t... / AKIA...（單一 Token 可留空）"
   },
   "dev_apiSection": {
-    "message": "API / AK-SK 結構化設定"
+    "message": "API 金鑰設定"
   },
   "dev_copySshPem": {
     "message": "複製 SSH 私鑰 PEM"
@@ -453,7 +483,7 @@
     "message": "已加密隱藏（點擊「顯示」或直接「複製私鑰」）"
   },
   "dev_sshPrivateKey": {
-    "message": "SSH 私鑰 PEM（預設隱藏，AES-256-GCM 加密）"
+    "message": "SSH 私鑰（PEM 格式，預設隱藏）"
   },
   "dev_sshPrivateKeyShort": {
     "message": "SSH 私鑰 PEM（選填）"
@@ -465,10 +495,10 @@
     "message": "SSL 模式"
   },
   "ext_description": {
-    "message": "零明文、精確網域匹配的個人密碼管理器。透過 ECDH P-256 + AES-256-GCM 加密原生橋接與本機 Keyfold 核心安全通訊，一鍵自動填寫、儲存密碼與離線識別 TOTP。"
+    "message": "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。只有網站網域完全相符時，才會提示填寫帳號。"
   },
   "ext_name": {
-    "message": "Keyfold — 端對端加密密碼管理器"
+    "message": "Keyfold 密碼管理器"
   },
   "ext_shortName": {
     "message": "Keyfold"
@@ -579,7 +609,7 @@
     "message": "選擇所屬群組"
   },
   "field_customSectionHeader": {
-    "message": "擴充自訂欄位（8 類，含 TOTP / 安全問題 / 地址）"
+    "message": "更多資訊"
   },
   "field_dissolveGroup": {
     "message": "解散群組"
@@ -606,7 +636,7 @@
     "message": "將相關欄位整理在一起"
   },
   "field_otp": {
-    "message": "一次性密碼 (TOTP)"
+    "message": "動態驗證碼"
   },
   "field_password": {
     "message": "密碼"
@@ -648,7 +678,7 @@
     "message": "包含特殊符號"
   },
   "gen_title": {
-    "message": "Rust CSPRNG 密碼產生器"
+    "message": "密碼產生器"
   },
   "gen_usePassword": {
     "message": "填入密碼"
@@ -672,7 +702,7 @@
     "message": "僅在網域完全匹配時提供自動填寫。"
   },
   "kind_isolationNotice": {
-    "message": "開發者與基礎設施憑證不參與瀏覽器網頁自動填寫，徹底隔離防誤填。"
+    "message": "這類記錄不會自動填入網頁。"
   },
   "kind_login": {
     "message": "網站登入"
@@ -765,7 +795,7 @@
     "message": "重新選擇檔案"
   },
   "migrate_cliDesc": {
-    "message": "若本機已安裝 1Password 8 並開啟「與 1Password CLI 整合」，點擊下方按鈕將觸發 Touch ID / Windows Hello 驗證，直接從記憶體管道讀取全部項目，硬碟零明文殘留。"
+    "message": "在 1Password 8 中開啟「與 1Password CLI 整合」，然後依提示驗證身分。這個方式不用匯出檔案。"
   },
   "migrate_cliDetected": {
     "message": "✓ 已偵測到 1Password CLI：{path}"
@@ -780,19 +810,19 @@
     "message": "正在透過 1Password CLI 安全讀取項目…"
   },
   "migrate_cliTitle": {
-    "message": "透過 1Password CLI (op) 零明文落盤直導"
+    "message": "透過 1Password CLI 匯入"
   },
   "migrate_comingSoonNotice": {
-    "message": "該遷移來源已預留標準 Rust 解析介面，目前版本優先開放 1Password 一鍵遷移。"
+    "message": "目前只支援從 1Password 匯入。"
   },
   "migrate_commitBtn": {
-    "message": "一鍵 AES-256-GCM 加密匯入（{count} 筆）"
+    "message": "匯入 {count} 筆記錄"
   },
   "migrate_commitSuccess": {
     "message": "✓ 遷移完成！新增 {imported} 筆、更新 {updated} 筆、略過重複 {skipped} 筆。"
   },
   "migrate_committing": {
-    "message": "正在逐筆加密寫入 Rust 保險庫…"
+    "message": "正在加密儲存記錄…"
   },
   "migrate_dedupKeepBoth": {
     "message": "全部保留為新項目"
@@ -807,7 +837,7 @@
     "message": "略過已存在項目（推薦）"
   },
   "migrate_dropSub": {
-    "message": "全程離線記憶體解析，自動識別 1Password 8 (.1pux) 與 1Password 7/8 (.csv)"
+    "message": "檔案只在這台裝置上讀取，不會上傳。"
   },
   "migrate_dropTitle": {
     "message": "拖放 .1pux / .csv 檔案到此處，或點擊選擇"
@@ -816,10 +846,10 @@
     "message": "1. 開啟 1Password 8 桌面端，點擊選單「檔案 → 匯出 → 選擇保險庫」。"
   },
   "migrate_guideStep2": {
-    "message": "2. 格式優先選擇「1Password 未加密匯出 (.1pux)」（完整保留 TOTP、AK/SK、SSH 私鑰、資料庫與自訂分組），或通用 .csv。"
+    "message": "2. 建議選 .1pux，可保留驗證碼和自訂欄位等資訊。也可以選 .csv。匯出檔案沒有加密，請妥善保管。"
   },
   "migrate_guideStep3": {
-    "message": "3. 將匯出檔案拖入下方區域或點擊選擇；匯入完成後可一鍵安全粉碎該暫存明文檔。"
+    "message": "3. 將檔案拖到下方，或點選檔案。確認匯入成功後，請刪除匯出檔案。"
   },
   "migrate_guideTitle": {
     "message": "3 步從 1Password 匯出完整資料"
@@ -837,46 +867,46 @@
     "message": "遷移預覽與分類核對"
   },
   "migrate_previewTotp": {
-    "message": "含 {count} 筆動態驗證碼 (TOTP)"
+    "message": "含動態驗證碼的記錄有 {count} 筆"
   },
   "migrate_provider_apple": {
     "message": "Apple 密碼 (Passwords)"
   },
   "migrate_provider_appleDesc": {
-    "message": "已預留介面：後續支援 macOS / iOS 密碼匯出 CSV 與 Apple Credential Exchange (CXF)"
+    "message": "暫不支援從這裡匯入"
   },
   "migrate_provider_bitwarden": {
     "message": "Bitwarden / Vaultwarden"
   },
   "migrate_provider_bitwardenDesc": {
-    "message": "已預留介面：後續支援 JSON / CSV 與組織集合遷移"
+    "message": "暫不支援從這裡匯入"
   },
   "migrate_provider_chrome": {
     "message": "Chrome / Edge 密碼"
   },
   "migrate_provider_chromeDesc": {
-    "message": "已預留介面：後續支援瀏覽器匯出 CSV 一鍵遷移"
+    "message": "暫不支援從這裡匯入"
   },
   "migrate_provider_keepass": {
     "message": "KeePass / KeePassXC"
   },
   "migrate_provider_keepassDesc": {
-    "message": "已預留介面：後續支援 KDBX / XML 遷移"
+    "message": "暫不支援從這裡匯入"
   },
   "migrate_provider_onepassword": {
     "message": "1Password"
   },
   "migrate_provider_onepasswordDesc": {
-    "message": "完整支援 .1pux（保留 AK/SK、SSH、資料庫、TOTP 與自訂分組）、.csv 與 1Password CLI (op) 零落盤直連"
+    "message": "支援 .1pux 和 .csv 檔案。也可以透過 1Password CLI 直接匯入。"
   },
   "migrate_shredSuccess": {
-    "message": "✓ 已將暫存匯出檔案覆寫清零並徹底刪除。"
+    "message": "已覆寫並刪除匯出檔案。"
   },
   "migrate_shredToggle": {
-    "message": "匯入完成後，立即覆寫清零並安全粉碎該暫存匯出檔案"
+    "message": "匯入成功後，覆寫並刪除原本的匯出檔案"
   },
   "migrate_sourcesTitle": {
-    "message": "選擇遷移來源（已預留多平台擴充）"
+    "message": "從哪裡匯入"
   },
   "migrate_statusAvailable": {
     "message": "立即可用"
@@ -885,10 +915,10 @@
     "message": "預留 · 即將支援"
   },
   "migrate_subtitle": {
-    "message": "新用戶零門檻遷入：全程本機 Rust 引擎解析，明文絕不觸網，一鍵 AES-256-GCM 加密寫入目前保險庫。"
+    "message": "先預覽要匯入的記錄，確認後再加密儲存到目前的保險庫。"
   },
   "migrate_tabCli": {
-    "message": "1Password 桌面端 CLI 零落盤直導"
+    "message": "直接匯入（1Password CLI）"
   },
   "migrate_tabFile": {
     "message": "匯入 .1pux / .csv 檔案（推薦）"
@@ -912,43 +942,46 @@
     "message": "已取消螢幕視窗授權"
   },
   "otp_androidErrTimeout": {
-    "message": "未在目前螢幕視窗中偵測到有效的 TOTP QR Code"
+    "message": "螢幕上找不到兩步驟驗證的 QR Code，請開啟 QR Code 後重試。"
   },
   "otp_androidLiveTitle": {
-    "message": "方式一 · 即時讀取螢幕 / 單一應用程式視窗"
+    "message": "掃描螢幕或單一應用程式"
   },
   "otp_androidPickPhotoSub": {
-    "message": "直接選擇剛截好的螢幕截圖，ZXing 離線秒級識別"
+    "message": "選取一張含有 QR Code 的圖片。"
   },
   "otp_androidPickPhotoTitle": {
-    "message": "方式二 · 從已有截圖 / 圖片識別（零權限）"
+    "message": "從截圖或圖片中辨識"
   },
   "otp_androidStartCapture": {
     "message": "選擇應用程式視窗 / 螢幕並讀取 QR Code"
   },
   "otp_base32Label": {
-    "message": "Base32 金鑰或 otpauth:// 連結"
+    "message": "設定金鑰或驗證連結"
   },
   "otp_cameraGrantBtn": {
     "message": "請求相機權限"
   },
   "otp_cameraNotTotp": {
-    "message": "偵測到 QR Code，但不是有效的 TOTP / otpauth:// 金鑰"
+    "message": "這個 QR Code 無法設定動態驗證碼。請掃描網站提供的兩步驟驗證 QR Code。"
   },
   "otp_cameraPermDesc": {
-    "message": "畫面僅於本機記憶體即時解析，不會錄製、儲存或上傳。"
+    "message": "只在本機辨識，不儲存或上傳畫面。"
   },
   "otp_cameraPermTitle": {
-    "message": "需要相機權限以離線掃描 QR Code"
+    "message": "請允許 Keyfold 使用相機掃碼"
   },
   "otp_cameraPrompt": {
-    "message": "將兩步驟驗證（2FA / TOTP）QR Code 對準取景框"
+    "message": "將兩步驟驗證的 QR Code 放入框內"
   },
   "otp_cameraTitle": {
-    "message": "離線掃碼識別 TOTP"
+    "message": "掃描 QR Code"
   },
   "otp_captureScreenMac": {
     "message": "截圖掃碼"
+  },
+  "otp_code": {
+    "message": "驗證碼"
   },
   "otp_errCameraUnavailable": {
     "message": "目前裝置無法開啟相機，請檢查相機權限或改用「讀剪貼簿 / 螢幕視窗碼」"
@@ -957,37 +990,37 @@
     "message": "已取消擷取"
   },
   "otp_errClipboardEmpty": {
-    "message": "剪貼簿為空，請先複製 TOTP 金鑰、otpauth:// 連結或 QR Code 圖片"
+    "message": "請先複製設定金鑰、驗證連結或 QR Code 圖片。"
   },
   "otp_errClipboardInvalid": {
-    "message": "剪貼簿中沒有有效的 Base32 金鑰、otpauth:// 連結或 QR Code 圖片"
+    "message": "剪貼簿裡沒有可用的設定金鑰、驗證連結或 QR Code 圖片。"
   },
   "otp_errNoQrInImage": {
-    "message": "圖片中未識別出有效的 TOTP QR Code"
+    "message": "圖片裡找不到兩步驟驗證的 QR Code，請換一張清晰的圖片。"
   },
   "otp_errNoQrInTab": {
     "message": "目前網頁可見區域未偵測到 QR Code"
   },
   "otp_fieldPlaceholder": {
-    "message": "輸入金鑰、otpauth:// 連結或由下方匯入"
+    "message": "輸入設定金鑰或連結，也可以掃碼"
   },
   "otp_hintChrome": {
-    "message": "支援讀取剪貼簿文字/截圖 QR Code、掃描目前網頁碼，或直接 Ctrl+V 貼上圖片"
+    "message": "可以掃描目前網頁上的 QR Code，或貼上圖片、設定金鑰或連結。"
   },
   "otp_hintWin": {
-    "message": "支援複製 Base32 金鑰、otpauth:// 連結，或直接 Win+Shift+S 截圖 QR Code 後點「讀剪貼簿」或按 Ctrl+V 貼上。"
+    "message": "貼上網站提供的設定金鑰或連結。也可以按 Win+Shift+S 擷取 QR Code，再按 Ctrl+V 貼上。"
   },
   "otp_importImageFile": {
     "message": "選 QR 圖片"
   },
   "otp_importedNoPreview": {
-    "message": "✓ 已從{source}匯入 TOTP 金鑰"
+    "message": "已從{source}匯入驗證碼金鑰"
   },
   "otp_importedSuccess": {
-    "message": "✓ 已從{source}匯入 TOTP · 目前 {code}（剩餘 {seconds}s）"
+    "message": "已從{source}匯入。驗證碼 {code}，{seconds} 秒後更新。"
   },
   "otp_invalidFormat": {
-    "message": "✗ 金鑰格式無效（支援 Base32 或 otpauth://totp/ 連結）"
+    "message": "請貼上網站提供的設定金鑰或連結，不要填臨時驗證碼。"
   },
   "otp_iosAutoReturn": {
     "message": "切至其他視窗拷貝截圖 → 切回自動識別"
@@ -1002,25 +1035,25 @@
     "message": "無需儲存相簿：在其他 App 截圖後點「拷貝並刪除」再切回即可"
   },
   "otp_iosDropSub": {
-    "message": "在分割畫面或長按網頁 QR Code 拖動時放開，自動離線擷取 TOTP 金鑰"
+    "message": "把 QR Code 圖片拖到這裡，放開後自動辨識。"
   },
   "otp_iosDropTitle": {
     "message": "支援將鄰近視窗的 QR Code 直接拖放到這裡"
   },
   "otp_iosPickScreenshot": {
-    "message": "選取螢幕視窗截圖（推薦）"
+    "message": "選取截圖（建議）"
   },
   "otp_iosPickScreenshotSub": {
-    "message": "直接篩選系統「截圖」分類，單張授權即刻離線識別"
+    "message": "只讀取你選取的那張截圖。"
   },
   "otp_iosReplayKit": {
-    "message": "直接掃描目前螢幕視窗（ReplayKit）"
+    "message": "掃描目前的螢幕"
   },
   "otp_iosReplayKitActive": {
-    "message": "正在擷取螢幕影格並識別…"
+    "message": "正在尋找 QR Code…"
   },
   "otp_iosReplayKitSub": {
-    "message": "透過系統螢幕擷取單幀即時解析 QR Code，識別後立刻停止"
+    "message": "找到 QR Code 後會自動停止。"
   },
   "otp_labelDefault": {
     "message": "動態驗證碼"
@@ -1041,16 +1074,16 @@
     "message": "相機掃碼"
   },
   "otp_screenSheetSub": {
-    "message": "全部透過本機離線識別，畫面僅於記憶體解析並立即銷毀，零像素上傳或落碟。"
+    "message": "只在本機辨識，不儲存或上傳畫面。"
   },
   "otp_screenSheetTitle": {
-    "message": "讀取螢幕視窗裡的 QR Code"
+    "message": "辨識螢幕上的 QR Code"
   },
   "otp_screenWindowQr": {
     "message": "螢幕視窗碼"
   },
   "otp_sectionTitle": {
-    "message": "一次性驗證碼 (TOTP / 2FA) 快速匯入"
+    "message": "加入動態驗證碼"
   },
   "otp_srcActiveTab": {
     "message": "目前網頁 QR Code"
@@ -1083,31 +1116,31 @@
     "message": "螢幕視窗即時 QR Code"
   },
   "perm_android_screenQrBody": {
-    "message": "識別完成後將立即自動停止，零畫面落碟"
+    "message": "辨識後自動停止，不儲存畫面。"
   },
   "perm_android_screenQrChannel": {
-    "message": "螢幕視窗 QR Code 離線識別"
+    "message": "螢幕掃碼"
   },
   "perm_android_screenQrTitle": {
-    "message": "Keyfold 正在識別螢幕視窗 QR Code"
+    "message": "正在辨識螢幕上的 QR Code"
   },
   "perm_ios_camera": {
-    "message": "Keyfold 使用相機離線掃描兩步驟驗證（TOTP）QR Code，畫面僅於本機即時解析，不會錄製或上傳。"
+    "message": "用相機掃描兩步驟驗證的 QR Code。畫面只在本機處理，不會錄製或上傳。"
   },
   "perm_ios_faceId": {
-    "message": "Keyfold 使用 Face ID 放行本機鑰匙圈中的 Secret Key，以離線解鎖個人保險庫。"
+    "message": "用 Face ID 解鎖 Keyfold，省去每次輸入主密碼的步驟。"
   },
   "perm_ios_localNetwork": {
-    "message": "Keyfold 使用區域網路探索附近已配對的 Apple 裝置，用於面對面配對與端對端密文直連同步。"
+    "message": "尋找同一網路上的其他裝置，方便配對和同步密碼。"
   },
   "perm_mac_localNetwork": {
-    "message": "Keyfold 僅於區域網路內使用 Bonjour 探索您的其他裝置，用於端對端加密同步，不會上傳任何明文資料。"
+    "message": "尋找同一網路上的其他裝置，方便配對和同步密碼。"
   },
   "perm_mac_screenCapture": {
-    "message": "Keyfold 僅於您主動點擊「截圖掃碼」時擷取所選螢幕區域，用於離線解析兩步驟驗證（TOTP）QR Code，不會錄製或上傳任何畫面。"
+    "message": "按一下「截圖掃碼」後，Keyfold 會讀取所選區域裡的 QR Code。畫面只在本機處理，不會錄製或上傳。"
   },
   "sync_auditLog": {
-    "message": "最近同步校驗稽核日誌"
+    "message": "最近的同步記錄"
   },
   "sync_autoLAN": {
     "message": "儲存變更後，會自動同步到在線上的已配對裝置。"
@@ -1116,34 +1149,34 @@
     "message": "正在尋找已配對的裝置。在同一區域網路內解鎖兩端的 Keyfold，記錄就會自動同步。"
   },
   "sync_conflictsAdopt": {
-    "message": "採納此版本並寫入雙父合併"
+    "message": "保留這個版本"
   },
   "sync_conflictsClean": {
-    "message": "✓ 所有歷史分支均已收斂（SingleHead）"
+    "message": "沒有需要處理的版本衝突"
   },
   "sync_conflictsDemo": {
-    "message": "模擬雙分支衝突"
+    "message": "模擬版本衝突"
   },
   "sync_conflictsSub": {
-    "message": "Rust 歷史狀態機拒絕按時間戳靜默覆寫；選擇保留版本後寫入帶雙父版本的不可變合併密文。"
+    "message": "同一筆記錄在不同裝置上被修改了。請比較內容，選擇要保留的版本。"
   },
   "sync_conflictsTitle": {
-    "message": "並行分支衝突合併工作台"
+    "message": "版本衝突"
   },
   "sync_getRecords": {
     "message": "取回記錄"
   },
   "sync_hubBind": {
-    "message": "綁定群暉 / 自建中心"
+    "message": "連接同步中心"
   },
   "sync_hubBound": {
     "message": "已綁定"
   },
   "sync_hubSyncNow": {
-    "message": "立即非同步同步"
+    "message": "立即同步"
   },
   "sync_hubTitle": {
-    "message": "群暉 / 自建同步中心 (keyfold-syncd)"
+    "message": "群暉或自架同步中心"
   },
   "sync_hubUnbindBtn": {
     "message": "解除綁定"
@@ -1152,28 +1185,28 @@
     "message": "未綁定"
   },
   "sync_hubZeroKnowledge": {
-    "message": "中心僅做盲密文儲存，絕不接收主密碼與 Secret Key。"
+    "message": "同步中心只儲存加密後的資料，無法查看你的密碼。"
   },
   "sync_lanDesc": {
-    "message": "填寫同一區域網路內 Mac / iPhone / Android / Windows 的 IP 與連接埠，發起雙向密文同步與檢查點核驗。"
+    "message": "將兩台裝置連上同一網路，輸入另一台裝置上顯示的 IP 位址和連接埠。"
   },
   "sync_lanListening": {
-    "message": "監聽 :{port}"
+    "message": "本機連接埠 {port}"
   },
   "sync_lanSyncNow": {
-    "message": "直連同步並核驗"
+    "message": "手動連接裝置"
   },
   "sync_lanTitle": {
-    "message": "區域網路裝置直連 (KFS1 TCP)"
+    "message": "與附近的裝置同步"
   },
   "sync_now": {
     "message": "立即同步"
   },
   "sync_pairConfirmSend": {
-    "message": "指紋一致，允許同步"
+    "message": "核對碼一致，允許同步"
   },
   "sync_pairFetchOffer": {
-    "message": "連接並核對指紋"
+    "message": "連接並核對"
   },
   "sync_pairModalTitle": {
     "message": "連接另一台裝置"
@@ -1187,35 +1220,38 @@
   "sync_pairTabSend": {
     "message": "同步至其他裝置"
   },
+  "sync_resolved": {
+    "message": "所選版本已儲存"
+  },
   "sync_state_conflict": {
-    "message": "存在並行分支衝突"
+    "message": "有不同版本待確認"
   },
   "sync_state_gap": {
-    "message": "偵測到歷史缺口 · 已暫停同步"
+    "message": "缺少部分記錄，同步已暫停"
   },
   "sync_state_hubOffline": {
-    "message": "中心離線 · 本機資料安全"
+    "message": "同步中心離線，變更已儲存在本機"
   },
   "sync_state_hubUnverified": {
-    "message": "已同步中心 · 未獨立核驗"
+    "message": "已同步，尚未與其他裝置核對"
   },
   "sync_state_localOnly": {
     "message": "僅存本機"
   },
   "sync_state_p2pVerified": {
-    "message": "已直連核驗"
+    "message": "兩台裝置的記錄一致"
   },
   "sync_state_pending": {
     "message": "有 {count} 項待同步"
   },
   "sync_subtitle": {
-    "message": "區域網路直連（Windows ↔ Mac/iPhone/Android）與群暉自建中心交換完全相同的不可變 .kfobj 密文物件（共用 Rust KFS1 協定）。"
+    "message": "可以直接與同一網路上的裝置同步，也可以使用自己的同步中心。"
   },
   "sync_tab": {
     "message": "同步"
   },
   "sync_title": {
-    "message": "雙通道端對端加密同步中心"
+    "message": "同步"
   },
   "sync_xwingPair": {
     "message": "裝置配對"
@@ -1227,10 +1263,10 @@
     "message": "未註冊"
   },
   "win_chromePipeConnected": {
-    "message": "已連線 {count} 個擴充功能工作階段 · 核對碼 {sas}"
+    "message": "目前連線數 {count} · 核對碼 {sas}"
   },
   "win_chromePipeLive": {
-    "message": "即時管道狀態"
+    "message": "擴充功能連線狀態"
   },
   "win_chromePipeWaiting": {
     "message": "尚未連線。安裝後可點選瀏覽器工具列中的 Keyfold 圖示。"
@@ -1260,37 +1296,37 @@
     "message": "目前工作階段"
   },
   "win_emptySelectSub": {
-    "message": "所有網站登入、API AK/SK、伺服器 SSH 私鑰與資料庫連線均以零明文 AES-256-GCM 加密儲存於本機。"
+    "message": "帳號、密碼和筆記都會加密儲存在這台裝置上。"
   },
   "win_emptySelectTitle": {
-    "message": "選擇一條憑證檢視詳情"
+    "message": "選擇一筆記錄查看詳細資訊"
   },
   "win_navChromeBridge": {
     "message": "瀏覽器擴充功能"
   },
   "win_navConflicts": {
-    "message": "衝突合併工作台"
+    "message": "版本衝突"
   },
   "win_navSecurity": {
-    "message": "身分與安全設定"
+    "message": "身分與安全"
   },
   "win_navSync": {
     "message": "同步與安全"
   },
   "win_navSyncCenter": {
-    "message": "雙通道同步中心"
+    "message": "同步裝置"
   },
   "win_navVault": {
     "message": "保險庫分類"
   },
   "win_saveEncrypted": {
-    "message": "AES-256-GCM 加密儲存"
+    "message": "加密儲存"
   },
   "win_searchPlaceholder": {
-    "message": "搜尋網站、AK、伺服器 IP、資料庫或筆記…"
+    "message": "搜尋網站、帳號或筆記等…"
   },
   "win_securityTitle": {
-    "message": "身分與安全設定"
+    "message": "身分與安全"
   },
   "win_sortAlpha": {
     "message": "依名稱 A-Z"
@@ -1302,6 +1338,6 @@
     "message": "（本機）"
   },
   "win_trustedDevices": {
-    "message": "已授權的可信裝置（{count}）"
+    "message": "已授權的裝置（{count}）"
   }
 }

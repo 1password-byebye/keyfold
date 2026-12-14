@@ -172,7 +172,7 @@ struct PairingReceiversList: View {
                         Image(systemName: "antenna.radiowaves.left.and.right")
                         Text(String(peer.displayName.suffix(8))).font(.body.monospaced().bold())
                         Spacer()
-                        Text("核对指纹").font(.subheadline.weight(.medium))
+                        Text("核对两台设备上的字符").font(.subheadline.weight(.medium))
                         Image(systemName: "chevron.right").font(.caption.bold())
                     }
                     .foregroundStyle(Indigo21.brand)

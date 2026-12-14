@@ -179,7 +179,7 @@ function render() {
   channel.textContent = isNative
     ? `${t(isDesktopBridge ? 'chrome.channelDesktop' : 'chrome.channelNative')} · ${sas || '—'}`
     : t('chrome.channelLocal');
-  channel.title = isNative ? `${appState.desktopDeviceName || 'Native Host'} · SAS ${sas || '—'}` : channel.textContent;
+  channel.title = isNative ? `${appState.desktopDeviceName || t('chrome.channelNative')} · ${t(isDesktopBridge ? 'chrome.desktopCode' : 'chrome.connectorCode')} ${sas || '—'}` : channel.textContent;
   channel.classList.toggle('connected', isNative);
   $('btnAddTop').title = t('app.add');
   $('btnLockTop').title = t('app.lock');
@@ -285,7 +285,7 @@ function renderSiteTab() {
     const info = [
       !shared && acc.title && acc.title !== name ? esc(acc.title) : '',
       acc.isDefault && accounts.length > 1 ? esc(t('chrome.defaultAccount')) : '',
-      acc.hasTotp ? '<span class="totp-tag"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>TOTP</span>' : ''
+      acc.hasTotp ? `<span class="totp-tag"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${esc(t('otp.code'))}</span>` : ''
     ].filter(Boolean);
     return `<div class="site-row">
       <button class="account" data-open-id="${esc(acc.id)}" title="${esc(t('chrome.sheetDetail'))} · ${esc(name)}">
@@ -347,7 +347,7 @@ async function loadVaultItems() {
     if (appState?.locked) return;
     const listEl = $('vaultItemsList');
     if (items.length === 0) {
-      listEl.innerHTML = '<div class="card"><p class="muted-sm" style="margin:0">当前分类没有匹配的加密凭据。</p></div>';
+      listEl.innerHTML = '<div class="card"><p class="muted-sm" style="margin:0">这个分类里没有匹配的记录。</p></div>';
       return;
     }
     listEl.innerHTML = items
@@ -359,7 +359,7 @@ async function loadVaultItems() {
           : (it.subtitle || it.username || km.title);
         const badge = kind !== 'login'
           ? `<span class="pill dev">${esc(km.short)}</span>`
-          : (it.hasTotp ? '<span class="pill ok">TOTP</span>' : '<span class="pill">查看 ›</span>');
+          : (it.hasTotp ? `<span class="pill ok">${esc(t('otp.code'))}</span>` : '<span class="pill">查看 ›</span>');
         return `
         <div class="item-card">
           <button class="item-top" data-open-id="${esc(it.id)}">
@@ -526,7 +526,7 @@ async function openDetail(itemId) {
             ? `<div class="card">
                 <div class="row-between">
                   <div>
-                    <div class="field-label">${esc(t('otp.labelDefault'))} (RFC 6238)</div>
+                    <div class="field-label">${esc(t('otp.labelDefault'))}</div>
                     <div id="dtTotpDigits" style="font-family:ui-monospace,monospace;font-size:24px;font-weight:700;color:#3E5176">${esc(creds.totpCode || '------')}</div>
                   </div>
                   <div class="row-gap">
@@ -685,11 +685,10 @@ function renderSecurityTab() {
   const isNative = appState.backendMode === 'native_kfnm1';
   const isDesktopBridge = Boolean(appState.desktopBridge);
   const rows = [
-    [t(isDesktopBridge ? 'chrome.channelDesktop' : isNative ? 'chrome.channelNative' : 'chrome.channelLocal'),
-      isDesktopBridge ? appState.desktopDeviceName : isNative ? 'Native Host' : 'Web Crypto'],
-    ['AES-256-GCM', isNative ? 'KFNM1 · ECDH P-256' : 'PBKDF2 · SHA-256'],
-    ['SAS · Native Host', appState.sasCode],
-    ['SAS · Desktop', isDesktopBridge && appState.desktopSasCode]
+    [t('chrome.connectionMode'), t(isDesktopBridge ? 'chrome.channelDesktop' : isNative ? 'chrome.channelNative' : 'chrome.channelLocal')],
+    [t('chrome.deviceName'), isDesktopBridge && appState.desktopDeviceName],
+    [t('chrome.connectorCode'), isNative && appState.sasCode],
+    [t('chrome.desktopCode'), isDesktopBridge && appState.desktopSasCode]
   ];
   $('bridgeDetails').innerHTML = rows.filter(([, value]) => value)
     .map(([key, value]) => `<div class="spec-row"><span>${esc(key)}</span><strong>${esc(value)}</strong></div>`).join('');
@@ -880,7 +879,7 @@ $('btnEdSave').addEventListener('click', async () => {
       devMeta
     });
     closeSheet();
-    showToast('✓ 已加密保存至保险库');
+    showToast(t('app.savedEncrypted'));
     await refreshState();
   } catch (e) {
     $('edErr').textContent = `保存失败：${e.message}`;
@@ -1057,7 +1056,7 @@ $('btnCopyGen').addEventListener('click', () => copySecret($('genPreview').textC
 
 $('btnReconnectNative').addEventListener('click', async () => {
   const res = await sendBg({ type: 'POPUP_RECONNECT_NATIVE' });
-  showToast(res.connected ? `✓ Native Host 隧道已建立 (SAS ${res.sasCode})` : '未检测到本地 Native Host，继续使用本地加密模式');
+  showToast(res.connected ? `${t('chrome.channelNative')} · ${t('chrome.connectorCode')} ${res.sasCode}` : t('chrome.reconnectFallback'));
   await refreshState();
 });
 

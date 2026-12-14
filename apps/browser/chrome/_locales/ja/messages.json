@@ -1,12 +1,12 @@
 {
   "extName": {
-    "message": "Keyfold — エンドツーエンド暗号化パスワードマネージャー"
+    "message": "Keyfold パスワードマネージャー"
   },
   "extShortName": {
     "message": "Keyfold"
   },
   "extDescription": {
-    "message": "ゼロ平文・完全一致ドメイン保護の個人用パスワードマネージャー。ECDH P-256 + AES-256-GCM 暗号化ネイティブブリッジでローカルの Rust コアと安全に通信し、自動入力・保存・オフライン TOTP を提供します。"
+    "message": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。ドメインが完全に一致する場合のみ入力候補を表示します。"
   },
   "app_add": {
     "message": "追加"
@@ -60,7 +60,7 @@
     "message": "ロック"
   },
   "app_lockNow": {
-    "message": "今すぐロックしてメモリ鍵を消去"
+    "message": "今すぐロック"
   },
   "app_name": {
     "message": "Keyfold"
@@ -80,6 +80,9 @@
   "app_save": {
     "message": "保存"
   },
+  "app_savedEncrypted": {
+    "message": "暗号化して保存しました"
+  },
   "app_search": {
     "message": "検索"
   },
@@ -96,13 +99,13 @@
     "message": "はい"
   },
   "auth_activeIdentity": {
-    "message": "現在の分離 ID"
+    "message": "現在のプロフィール"
   },
   "auth_changePassword": {
     "message": "マスターパスワードを変更"
   },
   "auth_changePasswordSub": {
-    "message": "KFW1 ルート鍵エンベロープのみ再暗号化（項目の再暗号化不要）"
+    "message": "今の緊急キットは引き続き使えます。"
   },
   "auth_confirmPassword": {
     "message": "マスターパスワード（確認）"
@@ -111,46 +114,52 @@
     "message": "もう一度マスターパスワードを入力"
   },
   "auth_createFirst": {
-    "message": "最初のローカル ID を作成"
+    "message": "最初のプロフィールを作成"
   },
   "auth_createNew": {
-    "message": "新しい分離ローカル ID を作成"
+    "message": "プロフィールを作成"
+  },
+  "auth_created": {
+    "message": "プロフィールを作成しました"
+  },
+  "auth_creating": {
+    "message": "プロフィールを作成中…"
   },
   "auth_currentPassword": {
     "message": "現在のマスターパスワード"
   },
   "auth_emergencyKit": {
-    "message": "14 グループ緊急キット（KF1-…）を表示"
+    "message": "緊急キットを表示"
   },
   "auth_emergencyKitSaved": {
-    "message": "オフラインで控えました・保管庫へ進む"
+    "message": "書き留めて保管庫を開く"
   },
   "auth_emergencyKitSub": {
-    "message": "この 256-bit Secret Key は端末の安全領域で保護されています。クラウド写真へ保存せず必ず紙にオフライン保管してください："
+    "message": "紙に書き留めてマスターパスワードと別に保管してください。スクリーンショットの撮影やクラウドへの保存は避けてください。"
   },
   "auth_emergencyKitTitle": {
-    "message": "14 グループ緊急キットを紙に控え保管してください"
+    "message": "緊急キットの14組の文字をすべて書き留めてください"
   },
   "auth_errEmptyNameOrPw": {
-    "message": "ID 名とマスターパスワードを入力してください"
+    "message": "プロフィール名とマスターパスワードを入力してください。"
   },
   "auth_errPwMismatch": {
     "message": "入力されたマスターパスワードが一致しません"
   },
   "auth_errWrongPw": {
-    "message": "マスターパスワードまたは端末の Secret Key の検証に失敗しました"
+    "message": "解除できません。プロフィールとマスターパスワードを確認してください。"
   },
   "auth_identityIcon": {
     "message": "アイコン"
   },
   "auth_identityName": {
-    "message": "ID 名"
+    "message": "プロフィール名"
   },
   "auth_identityNamePlaceholder": {
     "message": "例：個人、仕事、運用"
   },
   "auth_lockedToast": {
-    "message": "保管庫をロックし、メモリ内のルート鍵を消去しました"
+    "message": "保管庫をロックしました"
   },
   "auth_masterPassword": {
     "message": "マスターパスワード"
@@ -158,38 +167,44 @@
   "auth_masterPasswordPlaceholder": {
     "message": "マスターパスワードを入力…"
   },
+  "auth_missingKey": {
+    "message": "この端末にロック解除に必要な情報がありません。緊急キットで復元してください。"
+  },
   "auth_newPassword": {
     "message": "新しいマスターパスワード"
+  },
+  "auth_passwordChanged": {
+    "message": "マスターパスワードを変更しました。緊急キットは引き続き使えます。"
   },
   "auth_receivePairing": {
     "message": "ほかのデバイスから受け取る"
   },
   "auth_recoverOffline": {
-    "message": "14 グループ緊急キットでオフライン復元"
+    "message": "緊急キットで復元"
   },
   "auth_switchIdentity": {
-    "message": "ローカル ID を切り替え"
+    "message": "プロフィールを切り替え"
   },
   "auth_unlockBtn": {
-    "message": "オフラインでロック解除"
+    "message": "保管庫のロックを解除"
   },
   "auth_unlockSubtitle": {
-    "message": "マスターパスワードを入力してローカルのルート鍵をオフライン復号します"
+    "message": "マスターパスワードはこの端末でのみ確認し、外部には送信しません。"
   },
   "auth_unlockTitle": {
     "message": "Keyfold のロックを解除"
   },
   "auth_unlockWinSub": {
-    "message": "マスターパスワードと Windows DPAPI 保護の Secret Key でルート鍵をオフライン復号します"
+    "message": "マスターパスワードはこの端末でのみ確認し、外部には送信しません。"
   },
   "auth_unlocking": {
-    "message": "Argon2id (64 MiB) で鍵を導出中…"
+    "message": "ロックを解除中…"
   },
   "auth_welcomeMeta": {
-    "message": "ローカル優先 · クラウド不要 · 共有 Rust 耐量子暗号コア · ディスク上ゼロ平文"
+    "message": "アカウント登録は不要です。パスワードはこの端末に暗号化して保存されます。"
   },
   "auth_welcomeWinMeta": {
-    "message": "Windows ローカル優先 · クラウド不要 · 共有 Rust 耐量子コア · DPAPI + Chrome 暗号化ブリッジ"
+    "message": "アカウント登録は不要です。パスワードはこの端末に暗号化して保存されます。"
   },
   "autofill_allLoginsSection": {
     "message": "その他の Web ログイン"
@@ -198,10 +213,10 @@
     "message": "先に Keyfold 本体の「ID とセキュリティ」で生体認証クイック解除を有効にするか、マスターパスワードで解除してください"
   },
   "autofill_biometryReason": {
-    "message": "生体認証で Keyfold 自動入力の認証情報をロック解除します"
+    "message": "Keyfoldのロックを解除してパスワードを自動入力"
   },
   "autofill_biometrySub": {
-    "message": "共有キーチェーンにハードウェア生体認証保護のルート鍵を保持し、自動入力拡張を KDF メモリ 0 で高速解除します"
+    "message": "Face IDまたはTouch IDでKeyfoldのロックを解除してパスワードを自動入力できます。"
   },
   "autofill_biometryTitle": {
     "message": "Face ID / Touch ID クイック解除"
@@ -231,7 +246,7 @@
     "message": "このドメインに一致するログインがありません。検索するか ID を切り替えてください。"
   },
   "autofill_noProfiles": {
-    "message": "ローカル ID がありません。先に Keyfold 本体で保管庫を作成してください。"
+    "message": "先にKeyfoldを開き、プロフィールを作成してください。"
   },
   "autofill_openSettings": {
     "message": "自動入力設定を開く"
@@ -264,7 +279,7 @@
     "message": "自動入力をブロックしました"
   },
   "chrome_channelChecking": {
-    "message": "安全チャネルを確認中…"
+    "message": "接続を確認中…"
   },
   "chrome_channelDesktop": {
     "message": "PC に接続済み"
@@ -277,6 +292,12 @@
   },
   "chrome_chooseAccount": {
     "message": "アカウントを選択"
+  },
+  "chrome_connectionMode": {
+    "message": "接続先"
+  },
+  "chrome_connectorCode": {
+    "message": "接続確認コード"
   },
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
@@ -317,6 +338,12 @@
   "chrome_defaultAccount": {
     "message": "既定"
   },
+  "chrome_desktopCode": {
+    "message": "デスクトップ照合コード"
+  },
+  "chrome_deviceName": {
+    "message": "接続中の端末"
+  },
   "chrome_fillNow": {
     "message": "入力"
   },
@@ -324,13 +351,16 @@
     "message": "パスワードを生成"
   },
   "chrome_installTitle": {
-    "message": "ローカル Rust Native Host を導入（デスクトップ共有）"
+    "message": "デスクトップ接続用のツールをインストール"
   },
   "chrome_newForSite": {
     "message": "このサイトにアカウントを追加"
   },
   "chrome_noMatches": {
     "message": "一致するアカウントはありません"
+  },
+  "chrome_reconnectFallback": {
+    "message": "アプリに接続できないため、ブラウザの保管庫を引き続き使います。"
   },
   "chrome_reconnectNative": {
     "message": "再接続"
@@ -339,13 +369,13 @@
     "message": "接続とセキュリティ"
   },
   "chrome_sheetDetail": {
-    "message": "項目詳細"
+    "message": "項目の詳細"
   },
   "chrome_sheetEdit": {
     "message": "項目を編集"
   },
   "chrome_sheetNew": {
-    "message": "新規項目"
+    "message": "項目を追加"
   },
   "chrome_tabGen": {
     "message": "パスワード生成"
@@ -369,7 +399,7 @@
     "message": "例：AKIA...（単一トークンは空欄可）"
   },
   "dev_apiSection": {
-    "message": "API / AK-SK 詳細設定"
+    "message": "APIキー設定"
   },
   "dev_copySshPem": {
     "message": "SSH 秘密鍵 PEM をコピー"
@@ -453,7 +483,7 @@
     "message": "暗号化済み・非表示（「表示」または「秘密鍵をコピー」）"
   },
   "dev_sshPrivateKey": {
-    "message": "SSH 秘密鍵 PEM（既定で非表示・AES-256-GCM 暗号化）"
+    "message": "SSH秘密鍵（PEM形式、通常は非表示）"
   },
   "dev_sshPrivateKeyShort": {
     "message": "SSH 秘密鍵 PEM（任意）"
@@ -465,10 +495,10 @@
     "message": "SSL モード"
   },
   "ext_description": {
-    "message": "ゼロ平文・完全一致ドメイン保護の個人用パスワードマネージャー。ECDH P-256 + AES-256-GCM 暗号化ネイティブブリッジでローカルの Rust コアと安全に通信し、自動入力・保存・オフライン TOTP を提供します。"
+    "message": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。ドメインが完全に一致する場合のみ入力候補を表示します。"
   },
   "ext_name": {
-    "message": "Keyfold — エンドツーエンド暗号化パスワードマネージャー"
+    "message": "Keyfold パスワードマネージャー"
   },
   "ext_shortName": {
     "message": "Keyfold"
@@ -579,7 +609,7 @@
     "message": "グループを選択"
   },
   "field_customSectionHeader": {
-    "message": "カスタムフィールド（8 種類：TOTP / 秘密の質問 / 住所など）"
+    "message": "その他の情報"
   },
   "field_dissolveGroup": {
     "message": "グループを解除"
@@ -606,7 +636,7 @@
     "message": "関連するフィールドを整理します"
   },
   "field_otp": {
-    "message": "ワンタイムパスワード (TOTP)"
+    "message": "確認コード"
   },
   "field_password": {
     "message": "パスワード"
@@ -648,7 +678,7 @@
     "message": "記号を含める"
   },
   "gen_title": {
-    "message": "Rust CSPRNG パスワード生成器"
+    "message": "パスワード生成"
   },
   "gen_usePassword": {
     "message": "このパスワードを使用"
@@ -672,7 +702,7 @@
     "message": "ドメインが完全一致する場合のみ自動入力を提供します。"
   },
   "kind_isolationNotice": {
-    "message": "開発者・インフラ認証情報はブラウザの自動入力から完全に隔離されます。"
+    "message": "この種類の項目はウェブページに自動入力されません。"
   },
   "kind_login": {
     "message": "Web ログイン"
@@ -765,7 +795,7 @@
     "message": "別のファイルを選択"
   },
   "migrate_cliDesc": {
-    "message": "1Password 8 で「1Password CLI と統合」が有効な場合、Touch ID / Windows Hello 認証後にメモリパイプから直接読み込み、ディスクに平文を一切残しません。"
+    "message": "1Password 8で「1Password CLIとの統合」を有効にし、画面の案内に従って認証してください。ファイルの書き出しは不要です。"
   },
   "migrate_cliDetected": {
     "message": "✓ 1Password CLI を検出：{path}"
@@ -780,19 +810,19 @@
     "message": "1Password CLI から安全に項目を読み込み中…"
   },
   "migrate_cliTitle": {
-    "message": "1Password CLI (op) によるゼロディスク直接移行"
+    "message": "1Password CLIから取り込む"
   },
   "migrate_comingSoonNotice": {
-    "message": "この移行元は共有 Rust 移行レジストリに予約済みです。現在は 1Password 移行が利用可能です。"
+    "message": "現在は1Passwordからの取り込みにのみ対応しています。"
   },
   "migrate_commitBtn": {
-    "message": "AES-256-GCM で一括暗号化移行（{count} 件）"
+    "message": "{count}件を取り込む"
   },
   "migrate_commitSuccess": {
     "message": "✓ 移行完了！新規 {imported} 件・更新 {updated} 件・重複スキップ {skipped} 件。"
   },
   "migrate_committing": {
-    "message": "Rust 保管庫へ暗号化書き込み中…"
+    "message": "項目を暗号化して保存中…"
   },
   "migrate_dedupKeepBoth": {
     "message": "すべて新規項目として保持"
@@ -807,7 +837,7 @@
     "message": "既存の重複をスキップ（推奨）"
   },
   "migrate_dropSub": {
-    "message": "完全オフラインのメモリ内解析（1Password 8 .1pux および 1Password 7/8 .csv 対応）"
+    "message": "ファイルはこの端末でのみ読み取り、アップロードしません。"
   },
   "migrate_dropTitle": {
     "message": ".1pux / .csv をここにドロップ、またはクリックして選択"
@@ -816,10 +846,10 @@
     "message": "1. 1Password 8 デスクトップを開き、「ファイル → エクスポート → 保管庫を選択」をクリックします。"
   },
   "migrate_guideStep2": {
-    "message": "2. 形式は「1Password 非暗号化エクスポート (.1pux)」（TOTP・AK/SK・SSH 鍵・DB・カスタムセクションを完全保持）または .csv を選択します。"
+    "message": "2. 確認コードやカスタム項目を残すには.1puxを選びます。.csvも使えます。書き出したファイルは暗号化されないので、大切に保管してください。"
   },
   "migrate_guideStep3": {
-    "message": "3. 出力ファイルを下へドロップまたは選択します。移行完了後に一時平文ファイルを安全に完全消去できます。"
+    "message": "3. 下にファイルをドラッグするか、選択します。取り込みを確認したら、書き出したファイルを削除してください。"
   },
   "migrate_guideTitle": {
     "message": "1Password から 3 ステップでエクスポート"
@@ -837,46 +867,46 @@
     "message": "移行プレビューとカテゴリ確認"
   },
   "migrate_previewTotp": {
-    "message": "TOTP / 2FA 秘密鍵 {count} 件を含む"
+    "message": "確認コードを含む項目は{count}件です"
   },
   "migrate_provider_apple": {
     "message": "Apple パスワード"
   },
   "migrate_provider_appleDesc": {
-    "message": "予約済みプロバイダ：macOS / iOS パスワード CSV および Apple Credential Exchange (CXF) に今後対応予定"
+    "message": "このサービスからはまだ取り込めません"
   },
   "migrate_provider_bitwarden": {
     "message": "Bitwarden / Vaultwarden"
   },
   "migrate_provider_bitwardenDesc": {
-    "message": "予約済みプロバイダ：JSON / CSV 移行に今後対応予定"
+    "message": "このサービスからはまだ取り込めません"
   },
   "migrate_provider_chrome": {
     "message": "Chrome / Edge パスワード"
   },
   "migrate_provider_chromeDesc": {
-    "message": "予約済みプロバイダ：ブラウザ出力 CSV からの一括移行に今後対応予定"
+    "message": "このサービスからはまだ取り込めません"
   },
   "migrate_provider_keepass": {
     "message": "KeePass / KeePassXC"
   },
   "migrate_provider_keepassDesc": {
-    "message": "予約済みプロバイダ：KDBX / XML 移行に今後対応予定"
+    "message": "このサービスからはまだ取り込めません"
   },
   "migrate_provider_onepassword": {
     "message": "1Password"
   },
   "migrate_provider_onepasswordDesc": {
-    "message": ".1pux（AK/SK・SSH・DB・TOTP・カスタムセクション保持）、.csv、1Password CLI (op) ゼロディスク直接移行に対応"
+    "message": ".1pux、.csvファイル、または1Password CLIから直接取り込めます。"
   },
   "migrate_shredSuccess": {
-    "message": "✓ 一時エクスポートファイルをゼロ上書きし完全削除しました。"
+    "message": "元のファイルを上書きして削除しました。"
   },
   "migrate_shredToggle": {
-    "message": "移行完了後、一時エクスポートファイルをゼロ上書きして完全消去する"
+    "message": "取り込みに成功したら元のファイルを上書きして削除する"
   },
   "migrate_sourcesTitle": {
-    "message": "移行元を選択（他プラットフォーム拡張予約済み）"
+    "message": "インポート元"
   },
   "migrate_statusAvailable": {
     "message": "利用可能"
@@ -885,10 +915,10 @@
     "message": "予約済み · 近日対応"
   },
   "migrate_subtitle": {
-    "message": "新規ユーザー向けの安全な一括移行：共有 Rust エンジンで完全オフライン解析し、AES-256-GCM で暗号化して保管庫へ直接保存します。"
+    "message": "取り込む項目を確認してから、現在の保管庫に暗号化して保存できます。"
   },
   "migrate_tabCli": {
-    "message": "1Password CLI (op) ゼロディスク直結"
+    "message": "直接取り込む（1Password CLI）"
   },
   "migrate_tabFile": {
     "message": ".1pux / .csv ファイルから移行（推奨）"
@@ -912,43 +942,46 @@
     "message": "画面ウィンドウの取得許可がキャンセルされました"
   },
   "otp_androidErrTimeout": {
-    "message": "取得した画面ウィンドウから有効な TOTP QR コードが見つかりませんでした"
+    "message": "認証用QRコードが見つかりません。画面に表示して再試行してください。"
   },
   "otp_androidLiveTitle": {
-    "message": "方法 1 · 画面 / 単一アプリウィンドウをリアルタイム読取"
+    "message": "画面またはアプリをスキャン"
   },
   "otp_androidPickPhotoSub": {
-    "message": "Android フォトピッカーからスクショを選択し ZXing で即座オフライン認識"
+    "message": "QRコードが写っている画像を選んでください。"
   },
   "otp_androidPickPhotoTitle": {
-    "message": "方法 2 · 既存のスクリーンショットから認識（権限不要）"
+    "message": "スクリーンショットや画像から読み取る"
   },
   "otp_androidStartCapture": {
     "message": "アプリウィンドウ / 画面を選択して QR を読取"
   },
   "otp_base32Label": {
-    "message": "Base32 シークレットまたは otpauth:// URI"
+    "message": "設定キーまたは認証用リンク"
   },
   "otp_cameraGrantBtn": {
     "message": "カメラ権限を許可"
   },
   "otp_cameraNotTotp": {
-    "message": "QR コードを検出しましたが、有効な TOTP / otpauth:// ではありません"
+    "message": "このQRコードは使えません。サイトの2段階認証設定にあるQRコードを読み取ってください。"
   },
   "otp_cameraPermDesc": {
-    "message": "映像は端末メモリ内でのみリアルタイム解析され、録画・保存・送信されません。"
+    "message": "この端末でのみ読み取ります。画像は保存も送信もしません。"
   },
   "otp_cameraPermTitle": {
-    "message": "カメラ権限が必要です"
+    "message": "QRコードを読み取るためにカメラの使用を許可してください"
   },
   "otp_cameraPrompt": {
-    "message": "2FA / TOTP の QR コードを枠内に合わせてください"
+    "message": "2段階認証用のQRコードを枠内に合わせてください"
   },
   "otp_cameraTitle": {
-    "message": "オフライン TOTP QR スキャン"
+    "message": "QRコードをスキャン"
   },
   "otp_captureScreenMac": {
     "message": "画面キャプチャ"
+  },
+  "otp_code": {
+    "message": "確認コード"
   },
   "otp_errCameraUnavailable": {
     "message": "カメラを使用できません。権限を確認するかクリップボード／画面QRをご利用ください。"
@@ -957,37 +990,37 @@
     "message": "キャプチャをキャンセルしました"
   },
   "otp_errClipboardEmpty": {
-    "message": "クリップボードが空です。TOTP キー、otpauth://、または QR 画像をコピーしてください。"
+    "message": "先に設定キー、認証用リンク、QRコードの画像のいずれかをコピーしてください。"
   },
   "otp_errClipboardInvalid": {
-    "message": "クリップボードに有効な Base32 キー、otpauth://、または QR 画像が見つかりません。"
+    "message": "クリップボードに有効な設定キー、リンク、QRコードの画像がありません。"
   },
   "otp_errNoQrInImage": {
-    "message": "画像から有効な TOTP QR コードを検出できませんでした。"
+    "message": "2段階認証用のQRコードが見つかりません。鮮明な画像を選んでください。"
   },
   "otp_errNoQrInTab": {
     "message": "現在のページ表示領域から QR コードを検出できませんでした。"
   },
   "otp_fieldPlaceholder": {
-    "message": "シークレット、otpauth:// または下から取り込み"
+    "message": "設定キーかリンクを入力、またはQRコードをスキャン"
   },
   "otp_hintChrome": {
-    "message": "クリップボードの文字・QR画像、表示中ページの QR、または Ctrl+V 貼り付けに対応しています"
+    "message": "このページのQRコードをスキャンするか、画像、設定キー、リンクを貼り付けてください。"
   },
   "otp_hintWin": {
-    "message": "Base32 キーや otpauth:// をコピー、または Win+Shift+S で QR を切り取って「クリップボード」または Ctrl+V で取り込めます。"
+    "message": "サイトの設定キーかリンクを貼り付けてください。Win+Shift+SでQRコードを撮影し、Ctrl+Vで貼り付けることもできます。"
   },
   "otp_importImageFile": {
     "message": "QR画像を選択"
   },
   "otp_importedNoPreview": {
-    "message": "✓ {source}から TOTP シークレットを取り込みました"
+    "message": "{source}から設定キーを追加しました"
   },
   "otp_importedSuccess": {
-    "message": "✓ {source}から TOTP を取込済 · 現在 {code}（残り {seconds}秒）"
+    "message": "{source}から追加しました。確認コード {code} はあと{seconds}秒で更新されます。"
   },
   "otp_invalidFormat": {
-    "message": "✗ 無効な形式です（Base32 または otpauth://totp/ に対応）"
+    "message": "一時的な確認コードではなく、サイトに表示された設定キーかリンクを貼り付けてください。"
   },
   "otp_iosAutoReturn": {
     "message": "別アプリでスクショをコピー → 戻ると自動認識"
@@ -1002,25 +1035,25 @@
     "message": "写真に保存不要：別アプリでスクショ後に「コピーして削除」して戻ってください"
   },
   "otp_iosDropSub": {
-    "message": "Split View や他アプリからのドロップでオフライン TOTP 抽出に対応"
+    "message": "QRコードの画像をここにドロップすると読み取ります。"
   },
   "otp_iosDropTitle": {
     "message": "別ウィンドウの QR コードをここへドラッグ＆ドロップ"
   },
   "otp_iosPickScreenshot": {
-    "message": "スクリーンショットから選択（推奨）"
+    "message": "スクリーンショットを選択（推奨）"
   },
   "otp_iosPickScreenshotSub": {
-    "message": "システムの「スクリーンショット」を直接表示し、選択画像1枚のみオフライン解析します"
+    "message": "選択した画像だけを読み取ります。"
   },
   "otp_iosReplayKit": {
-    "message": "現在の画面ウィンドウを直接スキャン（ReplayKit）"
+    "message": "この画面をスキャン"
   },
   "otp_iosReplayKitActive": {
-    "message": "画面フレームを取得して解析中…"
+    "message": "QRコードを検索中…"
   },
   "otp_iosReplayKitSub": {
-    "message": "システム画面キャプチャで1フレームをオフライン解析し、完了後すぐ停止します"
+    "message": "QRコードが見つかると自動的に停止します。"
   },
   "otp_labelDefault": {
     "message": "ワンタイムコード"
@@ -1041,16 +1074,16 @@
     "message": "カメラ読取"
   },
   "otp_screenSheetSub": {
-    "message": "端末内メモリで完全オフライン解析後に即座破棄されます。画像は一切保存・送信されません。"
+    "message": "この端末でのみ読み取ります。画像は保存も送信もしません。"
   },
   "otp_screenSheetTitle": {
-    "message": "画面ウィンドウ内の QR コードを読み取る"
+    "message": "画面のQRコードを読み取る"
   },
   "otp_screenWindowQr": {
     "message": "画面ウィンドウQR"
   },
   "otp_sectionTitle": {
-    "message": "ワンタイムコード (TOTP / 2FA) クイック取込"
+    "message": "確認コードを追加"
   },
   "otp_srcActiveTab": {
     "message": "表示中ページのQR"
@@ -1083,31 +1116,31 @@
     "message": "画面ウィンドウリアルタイムQR"
   },
   "perm_android_screenQrBody": {
-    "message": "読み取り完了後に自動停止し、画像は一切保存されません"
+    "message": "読み取ると自動的に停止します。画像は保存しません。"
   },
   "perm_android_screenQrChannel": {
-    "message": "画面ウィンドウ QR コードオフライン認識"
+    "message": "画面の読み取り"
   },
   "perm_android_screenQrTitle": {
-    "message": "Keyfold が画面ウィンドウの QR コードを読み取り中"
+    "message": "画面のQRコードを読み取り中"
   },
   "perm_ios_camera": {
-    "message": "Keyfold は 2 要素認証（TOTP）の QR コードをオフラインでスキャンするためにカメラを使用します。映像は端末内でのみ解析され、録画・送信されません。"
+    "message": "2段階認証用のQRコードを読み取ります。映像はこの端末でのみ処理し、録画やアップロードはしません。"
   },
   "perm_ios_faceId": {
-    "message": "Keyfold はキーチェーン内の Secret Key を保護解除して保管庫をオフラインでロック解除するために Face ID を使用します。"
+    "message": "Face IDでKeyfoldのロックを解除すると、毎回マスターパスワードを入力する必要がありません。"
   },
   "perm_ios_localNetwork": {
-    "message": "Keyfold は対面ペアリングおよびエンドツーエンド暗号化直接同期のために、ローカルネットワーク上のペアリング済み Apple デバイスを検出します。"
+    "message": "同じネットワーク上の端末を見つけてペアリングし、パスワードを同期します。"
   },
   "perm_mac_localNetwork": {
-    "message": "Keyfold は平文データを送信せずにエンドツーエンド暗号化同期を行うため、ローカルネットワーク内のみで Bonjour を使用して他のデバイスを検出します。"
+    "message": "同じネットワーク上の端末を見つけてペアリングし、パスワードを同期します。"
   },
   "perm_mac_screenCapture": {
-    "message": "Keyfold は「画面キャプチャスキャン」を選択した際に、指定領域の TOTP QR コードをオフライン解析するためだけに画面を取得します。録画や送信は行いません。"
+    "message": "画面の選択範囲からQRコードを読み取ります。処理はMac上で行い、映像を録画したりアップロードしたりしません。"
   },
   "sync_auditLog": {
-    "message": "最近の同期検証監査ログ"
+    "message": "最近の同期履歴"
   },
   "sync_autoLAN": {
     "message": "保存した変更は、オンラインのペアリング済みデバイスに自動で同期されます。"
@@ -1116,34 +1149,34 @@
     "message": "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上の両方のデバイスで Keyfold のロックを解除すると、自動的に同期されます。"
   },
   "sync_conflictsAdopt": {
-    "message": "この版を採用して双親マージを書き込む"
+    "message": "このバージョンを残す"
   },
   "sync_conflictsClean": {
-    "message": "✓ すべての履歴ブランチが収束しています（SingleHead）"
+    "message": "確認が必要な競合はありません"
   },
   "sync_conflictsDemo": {
-    "message": "2 ブランチ競合をシミュレート"
+    "message": "競合をシミュレート"
   },
   "sync_conflictsSub": {
-    "message": "Rust 履歴ステートマシンはタイムスタンプによる暗黙上書きを拒否します。採用版を選んで双親マージ暗号文を書き込みます。"
+    "message": "同じ項目が複数の端末で変更されました。内容を比べて、残すバージョンを選んでください。"
   },
   "sync_conflictsTitle": {
-    "message": "同時編集コンフリクト統合ワークベンチ"
+    "message": "変更の競合"
   },
   "sync_getRecords": {
     "message": "データを取得"
   },
   "sync_hubBind": {
-    "message": "Synology / 自前ハブを接続"
+    "message": "同期サーバーに接続"
   },
   "sync_hubBound": {
     "message": "接続済"
   },
   "sync_hubSyncNow": {
-    "message": "今すぐ非同期同期"
+    "message": "今すぐ同期"
   },
   "sync_hubTitle": {
-    "message": "Synology / 自前同期ハブ (keyfold-syncd)"
+    "message": "Synologyまたは自分の同期サーバー"
   },
   "sync_hubUnbindBtn": {
     "message": "接続解除"
@@ -1152,28 +1185,28 @@
     "message": "未接続"
   },
   "sync_hubZeroKnowledge": {
-    "message": "暗号文の保管専用です。マスターパスワードや Secret Key は一切送信されません。"
+    "message": "サーバーには暗号化したデータのみが保存され、パスワードを読み取ることはできません。"
   },
   "sync_lanDesc": {
-    "message": "同一 LAN 上の Mac / iPhone / Android / Windows の IP とポートを入力して双方向暗号同期を実行します。"
+    "message": "両方の端末を同じネットワークに接続し、もう一方の端末に表示されるIPアドレスとポートを入力してください。"
   },
   "sync_lanListening": {
-    "message": "待受 :{port}"
+    "message": "この端末のポート {port}"
   },
   "sync_lanSyncNow": {
-    "message": "直接同期して検証"
+    "message": "手動で接続"
   },
   "sync_lanTitle": {
-    "message": "LAN デバイス直接同期 (KFS1 TCP)"
+    "message": "近くの端末と同期"
   },
   "sync_now": {
     "message": "今すぐ同期"
   },
   "sync_pairConfirmSend": {
-    "message": "指紋が一致したので同期を許可"
+    "message": "コードの一致を確認して同期を許可"
   },
   "sync_pairFetchOffer": {
-    "message": "接続して指紋を確認"
+    "message": "接続してコードを確認"
   },
   "sync_pairModalTitle": {
     "message": "ほかのデバイスと接続"
@@ -1187,35 +1220,38 @@
   "sync_pairTabSend": {
     "message": "ほかのデバイスに同期"
   },
+  "sync_resolved": {
+    "message": "選択したバージョンを保存しました"
+  },
   "sync_state_conflict": {
-    "message": "同時編集の競合あり"
+    "message": "異なるバージョンを確認"
   },
   "sync_state_gap": {
-    "message": "履歴欠損を検出 · 同期一時停止"
+    "message": "一部の変更がないため同期を一時停止しました"
   },
   "sync_state_hubOffline": {
-    "message": "ハブオフライン · ローカル保護済"
+    "message": "サーバーはオフラインです。変更はこの端末に保存されています。"
   },
   "sync_state_hubUnverified": {
-    "message": "ハブ同期済 · 未独立検証"
+    "message": "同期済み・他の端末との照合待ち"
   },
   "sync_state_localOnly": {
     "message": "ローカルのみ"
   },
   "sync_state_p2pVerified": {
-    "message": "直接同期・検証済"
+    "message": "端末間で記録が一致"
   },
   "sync_state_pending": {
     "message": "{count} 件の未同期変更"
   },
   "sync_subtitle": {
-    "message": "LAN 直接同期（Windows ↔ Mac/iPhone/Android）と Synology 自前ハブは同一の不変 .kfobj 暗号オブジェクトを Rust KFS1 で交換します。"
+    "message": "同じネットワークの端末と直接同期するか、自分の同期サーバーを使えます。"
   },
   "sync_tab": {
     "message": "同期"
   },
   "sync_title": {
-    "message": "デュアルチャネル E2E 暗号化同期センター"
+    "message": "同期"
   },
   "sync_xwingPair": {
     "message": "デバイスのペアリング"
@@ -1227,10 +1263,10 @@
     "message": "未登録"
   },
   "win_chromePipeConnected": {
-    "message": "接続中のセッション {count} 件 · 確認コード {sas}"
+    "message": "接続数 {count} · 照合コード {sas}"
   },
   "win_chromePipeLive": {
-    "message": "パイプ接続状態"
+    "message": "拡張機能の接続状況"
   },
   "win_chromePipeWaiting": {
     "message": "未接続です。インストール後、ブラウザのツールバーで Keyfold をクリックしてください。"
@@ -1260,37 +1296,37 @@
     "message": "現在のセッション"
   },
   "win_emptySelectSub": {
-    "message": "Web ログイン、API AK/SK、SSH 秘密鍵、DB 接続情報はすべて AES-256-GCM 暗号文としてローカルに保存されます。"
+    "message": "アカウント、パスワード、メモはこの端末に暗号化して保存されます。"
   },
   "win_emptySelectTitle": {
-    "message": "項目を選択して詳細を表示"
+    "message": "項目を選択すると詳細を表示します"
   },
   "win_navChromeBridge": {
     "message": "ブラウザ拡張機能"
   },
   "win_navConflicts": {
-    "message": "競合マージ作業台"
+    "message": "変更の競合"
   },
   "win_navSecurity": {
-    "message": "ID とセキュリティ"
+    "message": "プロフィールとセキュリティ"
   },
   "win_navSync": {
     "message": "同期とセキュリティ"
   },
   "win_navSyncCenter": {
-    "message": "デュアル同期センター"
+    "message": "端末を同期"
   },
   "win_navVault": {
     "message": "保管庫カテゴリ"
   },
   "win_saveEncrypted": {
-    "message": "AES-256-GCM で暗号化保存"
+    "message": "暗号化して保存"
   },
   "win_searchPlaceholder": {
-    "message": "サイト、AK、サーバー IP、DB、ノートを検索…"
+    "message": "サイト、アカウント、メモなどを検索…"
   },
   "win_securityTitle": {
-    "message": "ID とセキュリティ設定"
+    "message": "プロフィールとセキュリティ"
   },
   "win_sortAlpha": {
     "message": "名前順 A–Z"
@@ -1302,6 +1338,6 @@
     "message": "（この端末）"
   },
   "win_trustedDevices": {
-    "message": "認可済み信頼デバイス（{count}）"
+    "message": "許可した端末（{count}）"
   }
 }

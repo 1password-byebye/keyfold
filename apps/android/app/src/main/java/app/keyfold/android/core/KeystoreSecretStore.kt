@@ -87,13 +87,13 @@ class AndroidKeystoreSecretStore(context: Context) : SecretKeyStore {
     override fun loadSecretKey(vaultId: ByteArray): ByteArray {
         val target = blobFileFor(vaultId)
         if (!target.exists()) {
-            throw KeystoreNotFoundException("本机 Android Keystore 缺少此身份的 Secret Key，请使用离线应急卡恢复")
+            throw KeystoreNotFoundException("这台设备缺少解锁信息，请用应急卡恢复。")
         }
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val key = (ks.getKey(aliasFor(vaultId), null) as? SecretKey)
-            ?: throw KeystoreNotFoundException("本机 Keystore 密钥句柄已失效，请使用离线应急卡恢复")
+            ?: throw KeystoreNotFoundException("这台设备的解锁信息已失效，请用应急卡恢复。")
         val blob = target.readBytes()
-        if (blob.size < 14) throw KeystoreNotFoundException("Keystore 封装文件已损坏")
+        if (blob.size < 14) throw KeystoreNotFoundException("本机的解锁信息已损坏，请用应急卡恢复。")
         val ivLen = blob[0].toInt() and 0xFF
         val iv = blob.copyOfRange(1, 1 + ivLen)
         val ct = blob.copyOfRange(1 + ivLen, blob.size)

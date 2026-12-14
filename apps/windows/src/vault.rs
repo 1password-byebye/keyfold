@@ -361,8 +361,8 @@ impl VaultController {
         let mut device_id = [0u8; 16];
         fill_random(&mut vault_id).map_err(|_| "随机数生成失败".to_string())?;
         fill_random(&mut device_id).map_err(|_| "随机数生成失败".to_string())?;
-        let secret_key = SecretKey::generate().map_err(|_| "生成 Secret Key 失败".to_string())?;
-        let root_key = VaultRootKey::generate().map_err(|_| "生成根密钥失败".to_string())?;
+        let secret_key = SecretKey::generate().map_err(|_| "无法生成应急卡，请重试。".to_string())?;
+        let root_key = VaultRootKey::generate().map_err(|_| "无法创建保险库，请重试。".to_string())?;
         let kit_str = secret_key.to_emergency_kit_string();
         let wrapped = WrappedRootKey::seal_with_password(
             &root_key,
@@ -372,10 +372,10 @@ impl VaultController {
             KeyGeneration::INITIAL,
             Argon2Params::RECOMMENDED,
         )
-        .map_err(|e| format!("封装根密钥失败：{e:?}"))?;
+        .map_err(|e| format!("无法设置主密码（{e:?}）。"))?;
         let wrapped_bytes = wrapped
             .to_bytes()
-            .map_err(|e| format!("编码根密钥信封失败：{e:?}"))?;
+            .map_err(|e| format!("无法保存解锁信息（{e:?}）。"))?;
 
         let profile = IdentityProfile {
             id: Uuid::new_v4().to_string(),
@@ -447,10 +447,10 @@ impl VaultController {
         let secret_key = self.storage.load_secret_key(&vid)?;
         let wrapped_bytes = self.storage.load_wrapped_root_key(&space_id)?;
         let wrapped =
-            WrappedRootKey::from_bytes(&wrapped_bytes).map_err(|_| "根密钥信封损坏".to_string())?;
+            WrappedRootKey::from_bytes(&wrapped_bytes).map_err(|_| "解锁信息已损坏，请使用备份和应急卡恢复。".to_string())?;
         let root_key = wrapped
             .open_with_password(master_password, &secret_key, VaultId(vid))
-            .map_err(|_| "主密码或本机 DPAPI Secret Key 验证失败，无法解包根密钥".to_string())?;
+            .map_err(|_| "无法解锁，请检查所选身份和主密码。".to_string())?;
 
         let reconstructed = reconstruct_vault_state(
             &root_key,
@@ -519,7 +519,7 @@ impl VaultController {
         let sk = self.storage.load_secret_key(&vid)?;
         let existing_bytes = self.storage.load_wrapped_root_key(&space_id)?;
         let existing =
-            WrappedRootKey::from_bytes(&existing_bytes).map_err(|_| "根密钥信封损坏".to_string())?;
+            WrappedRootKey::from_bytes(&existing_bytes).map_err(|_| "解锁信息已损坏，请使用备份和应急卡恢复。".to_string())?;
         let rk = existing
             .open_with_password(current_password, &sk, VaultId(vid))
             .map_err(|_| "当前主密码验证失败".to_string())?;
@@ -532,10 +532,10 @@ impl VaultController {
             existing.key_generation,
             Argon2Params::RECOMMENDED,
         )
-        .map_err(|_| "重新封装根密钥失败".to_string())?;
+        .map_err(|_| "无法更新主密码，请重试。".to_string())?;
         let out_bytes = rewrapped
             .to_bytes()
-            .map_err(|_| "编码新根密钥信封失败".to_string())?;
+            .map_err(|_| "无法保存新的解锁信息，请重试。".to_string())?;
         self.storage.save_wrapped_root_key(&space_id, &out_bytes)
     }
 
@@ -927,7 +927,7 @@ impl VaultController {
             .map_err(|e| format!("加密封装条目失败：{e:?}"))?;
         let sealed_bytes = sealed
             .to_bytes()
-            .map_err(|e| format!("编码密文对象失败：{e:?}"))?;
+            .map_err(|e| format!("无法保存加密记录（{e:?}）。"))?;
         let oid_hex = bytes_to_hex(
             sealed
                 .object_id()
@@ -1229,11 +1229,11 @@ impl VaultController {
             .try_into()
             .map_err(|_| "VaultId 长度必须为 16 字节".to_string())?;
         let sk_arr: [u8; 32] = Base64::decode_vec(&payload.secret_key)
-            .map_err(|_| "无效 SecretKey".to_string())?
+            .map_err(|_| "配对信息有误，请重新配对。".to_string())?
             .try_into()
-            .map_err(|_| "SecretKey 长度必须为 32 字节".to_string())?;
+            .map_err(|_| "收到的配对信息不完整，请重新配对。".to_string())?;
         let wrapped = Base64::decode_vec(&payload.wrapped_root_key)
-            .map_err(|_| "无效 KFW1 根密钥信封".to_string())?;
+            .map_err(|_| "无法读取收到的解锁信息，请重新配对。".to_string())?;
         let sk = SecretKey::from_bytes(sk_arr);
         self.storage.save_secret_key(&vid, &sk)?;
 
@@ -1298,7 +1298,7 @@ impl VaultController {
         st.items.clear();
         st.conflicts.clear();
         st.last_paired_notice = Some(format!(
-            "已通过 X-Wing 抗量子通道接收身份「{}」，请输入主密码离线解锁",
+            "已接收身份「{}」，请输入主密码解锁。",
             profile.display_name
         ));
         if let Some(old) = st.active_pairing.take() {
@@ -1436,11 +1436,11 @@ impl VaultController {
         apply_reconstructed_state(&mut st, &space_id, reconstructed, &self.storage);
         st.sync_activity_log = vec![
             format!(
-                "[冲突] 收到 MacBook Pro 离线分支 {} 与本机 {}",
+                "MacBook Pro 上的版本 {} 与本机版本 {} 不同。",
                 remote_branch.short_revision_hex(),
                 local_branch.short_revision_hex()
             ),
-            "[core/sync] PreserveBranches (heads = 2) · 两个加密版本均已保留，请手动双父合并"
+            "两个版本都已保留，请选择要使用的版本。"
                 .to_string(),
         ];
         Ok(())
@@ -1521,7 +1521,7 @@ impl VaultController {
         let saved = self.persist_sealed_update(merged, Some(rev_a), Some(rev_b), true)?;
         if let Ok(mut st) = self.state.lock() {
             st.sync_activity_log.push(format!(
-                "[合并完成] 写入双父版本合并记录 {} → [core/sync] SingleHead",
+                "已保存所选版本 {}，冲突已解决。",
                 saved.short_revision_hex()
             ));
         }
@@ -1546,13 +1546,13 @@ impl VaultController {
             return Err("请填写身份名称与主密码".to_string());
         }
         let sk = SecretKey::from_emergency_kit_string(emergency_kit)
-            .map_err(|_| "14 组离线应急卡校验失败，请检查字符拼写".to_string())?;
+            .map_err(|_| "应急卡内容有误，请核对全部 14 组字符。".to_string())?;
         let wrapped = WrappedRootKey::from_bytes(wrapped_root_bytes)
-            .map_err(|_| "无效的 KFW1 根密钥信封".to_string())?;
+            .map_err(|_| "无法读取备份中的解锁信息，请检查备份文件。".to_string())?;
         let vid = wrapped.vault_id.0;
         let root_key = wrapped
             .open_with_password(master_password, &sk, VaultId(vid))
-            .map_err(|_| "主密码与应急卡不匹配，无法解包根密钥".to_string())?;
+            .map_err(|_| "恢复失败，请确认主密码、应急卡和备份属于同一身份。".to_string())?;
 
         self.storage.save_secret_key(&vid, &sk)?;
         let mut dev_id = [0u8; 16];
@@ -1721,7 +1721,7 @@ impl VaultController {
                     }
                     st.sync_activity_log = vec![
                         format!("[离线保护] 无法连接自建中心 {}：{err}", hub.host_display()),
-                        "[本地优先] 所有加密数据已安全留在 Windows 本机，网络恢复后自动补传".to_string(),
+                        "更改已保存在本机，网络恢复后可继续同步。".to_string(),
                     ];
                     let all = st.profiles.clone();
                     let _ = self.storage.save_profiles(&all);
@@ -1747,7 +1747,7 @@ impl VaultController {
 
     pub fn compute_live_totp(secret: &str) -> Result<(String, String, u64), String> {
         let code = compute_totp(secret.trim(), now_unix_secs(), 30, TotpAlgorithm::Sha1)
-            .map_err(|_| "无效的 Base32 TOTP 密钥或 otpauth:// 链接".to_string())?;
+            .map_err(|_| "验证码密钥或链接无效，请重新复制。".to_string())?;
         let formatted = match (code.digits.get(..3), code.digits.get(3..)) {
             (Some(a), Some(b)) if code.digits.len() == 6 => format!("{a} {b}"),
             _ => code.digits.clone(),
@@ -1757,9 +1757,9 @@ impl VaultController {
 
     pub fn import_otp_from_text(raw: &str, source: &str) -> Result<OtpImportResult, String> {
         let parsed = parse_otp_input(raw)
-            .map_err(|_| "未找到有效的 TOTP 密钥（支持 otpauth:// 链接或 Base32 密钥）".to_string())?;
+            .map_err(|_| "没有找到有效的验证码密钥或设置链接。".to_string())?;
         let code = compute_totp(&parsed.secret, now_unix_secs(), parsed.period, parsed.algorithm)
-            .map_err(|_| "无法计算 TOTP 验证码".to_string())?;
+            .map_err(|_| "无法生成动态验证码。".to_string())?;
         let formatted = match (code.digits.get(..3), code.digits.get(3..)) {
             (Some(a), Some(b)) if code.digits.len() == 6 => format!("{a} {b}"),
             _ => code.digits.clone(),

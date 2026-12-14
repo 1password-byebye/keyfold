@@ -21,11 +21,11 @@
       <div class="brand-artwork"><img src="/keyfold.svg" alt="" width="112" height="112" /></div>
       <h1 class="brand-h1">Keyfold</h1>
       <p class="brand-sub" data-i18n="app.tagline">所有钥匙，一处收纳。</p>
-      <p class="brand-meta" data-i18n="auth.welcomeWinMeta">Windows 本地优先 · 零云账号 · 共享 Rust 抗量子加密核心 · DPAPI + Chrome 加密桥接</p>
+      <p class="brand-meta" data-i18n="auth.welcomeWinMeta">无需注册账号，密码会加密保存在这台设备上。</p>
       <div class="auth-actions">
-        <button id="btnWelcomeCreate" class="btn primary lg" data-i18n="auth.createFirst">创建第一个本地身份</button>
+        <button id="btnWelcomeCreate" class="btn primary lg" data-i18n="auth.createFirst">创建第一个身份</button>
         <button id="btnWelcomePair" class="btn secondary lg" data-i18n="auth.receivePairing">从其他设备接收</button>
-        <button id="btnWelcomeRecover" class="btn link" data-i18n="auth.recoverOffline">用 14 组应急卡离线恢复</button>
+        <button id="btnWelcomeRecover" class="btn link" data-i18n="auth.recoverOffline">用应急卡恢复</button>
       </div>
     </div>
   </section>
@@ -52,14 +52,14 @@
         <button id="btnToggleUnlockPw" class="ghost-icon" type="button" data-i18n-title="app.show" title="显示/隐藏">👁</button>
       </div>
       <p id="unlockErr" class="err-text"></p>
-      <button id="btnUnlockSubmit" class="btn primary lg" data-i18n="auth.unlockBtn">离线解锁保险库</button>
+      <button id="btnUnlockSubmit" class="btn primary lg" data-i18n="auth.unlockBtn">解锁保险库</button>
 
       <div class="unlock-links">
-        <button id="btnUnlockCreate" class="btn link" data-i18n="auth.createNew">创建新的独立隔离身份</button>
+        <button id="btnUnlockCreate" class="btn link" data-i18n="auth.createNew">创建新身份</button>
         <button id="btnUnlockPair" class="btn link" data-i18n="auth.receivePairing">从其他设备接收</button>
-        <button id="btnUnlockRecover" class="btn link muted" data-i18n="auth.recoverOffline">用 14 组应急卡离线恢复</button>
+        <button id="btnUnlockRecover" class="btn link muted" data-i18n="auth.recoverOffline">用应急卡恢复</button>
       </div>
-      <div class="offline-guarantee">🔒 <span data-i18n="auth.unlockWinSub">输入主密码，联合 Windows DPAPI 保护的 Secret Key 离线解包根密钥</span></div>
+      <div class="offline-guarantee">🔒 <span data-i18n="auth.unlockWinSub">主密码只在这台设备上验证，不会上传。</span></div>
     </div>
   </section>
 
@@ -74,7 +74,7 @@
       <div class="tb-right">
         <select class="tb-btn kf-lang-select" aria-label="Language" style="padding:4px 8px"></select>
         <button id="btnTbNew" class="tb-btn primary" title="Ctrl+N">＋ <span data-i18n="app.add">新增</span></button>
-        <button id="btnTbSync" class="tb-btn" title="Ctrl+Shift+S">↻ <span data-i18n="win.navSyncCenter">双通道同步中心</span></button>
+        <button id="btnTbSync" class="tb-btn" title="Ctrl+Shift+S">↻ <span data-i18n="win.navSyncCenter">同步设备</span></button>
         <button id="btnTbTheme" class="tb-btn" title="Theme">◐</button>
         <button id="btnTbLock" class="tb-btn danger" title="Ctrl+L">🔒 <span data-i18n="app.lock">锁定</span></button>
       </div>
@@ -90,7 +90,7 @@
               <div id="sideIdName" class="id-name">个人</div>
               <div id="sideSpaceId" class="id-space">sp_…</div>
             </div>
-            <select id="sideIdentitySwitch" class="id-switch" title="切换隔离身份"></select>
+            <select id="sideIdentitySwitch" class="id-switch" title="切换身份"></select>
           </div>
           <div class="id-quick-row">
             <button id="btnSideCreateId" class="mini-btn">+ 新身份</button>
@@ -101,7 +101,7 @@
         <nav class="side-nav">
           <div class="side-section" data-i18n="win.navVault">保险库分类</div>
           <button class="side-item active" data-nav="all">
-            <span>🔐 <span data-i18n="app.allItems">全部凭据</span></span><span class="side-count" id="cntAll">0</span>
+            <span>🔐 <span data-i18n="app.allItems">全部记录</span></span><span class="side-count" id="cntAll">0</span>
           </button>
           <button class="side-item" data-nav="favorites">
             <span>⭐ <span data-i18n="app.favorites">收藏</span></span><span class="side-count" id="cntFav">0</span>
@@ -110,10 +110,10 @@
             <span>👥 Multi</span><span class="side-count" id="cntMulti">0</span>
           </button>
           <button class="side-item" data-nav="conflicts">
-            <span>⚡ <span data-i18n="win.navConflicts">冲突合并工作台</span></span><span class="side-count danger-badge hidden" id="cntConflicts">0</span>
+            <span>⚡ <span data-i18n="win.navConflicts">版本冲突</span></span><span class="side-count danger-badge hidden" id="cntConflicts">0</span>
           </button>
 
-          <div class="side-section" data-i18n="app.all">按类型</div>
+          <div class="side-section" data-i18n="app.all">全部</div>
           <button class="side-item" data-nav="kind:login">
             <span>🌐 <span data-i18n="kind.login">网站登录</span></span><span class="side-count" id="cntLogin">0</span>
           </button>
@@ -132,7 +132,7 @@
 
           <div class="side-section" data-i18n="win.navSync">同步与安全</div>
           <button class="side-item" data-nav="syncCenter">
-            <span>🔄 <span data-i18n="win.navSyncCenter">双通道同步中心</span></span>
+            <span>🔄 <span data-i18n="win.navSyncCenter">同步设备</span></span>
           </button>
           <button class="side-item" data-nav="chromeBridge">
             <span>🧩 <span data-i18n="win.navChromeBridge">浏览器扩展</span></span><span class="side-dot" id="dotChrome"></span>
@@ -141,13 +141,13 @@
             <span>📥 <span data-i18n="migrate.navTitle">从 1Password 迁移</span></span>
           </button>
           <button class="side-item" data-nav="identitySecurity">
-            <span>🛡️ <span data-i18n="win.navSecurity">身份与安全设置</span></span>
+            <span>🛡️ <span data-i18n="win.navSecurity">身份与安全</span></span>
           </button>
         </nav>
 
         <div class="side-footer" id="sideSyncCard">
           <div id="sideHonestStatus" class="honest-link">仅保存在本机 · 配置同步 ›</div>
-          <div id="sideLanPort" class="lan-badge">LAN KFS1 监听中</div>
+          <div id="sideLanPort" class="lan-badge">局域网同步</div>
         </div>
       </aside>
 

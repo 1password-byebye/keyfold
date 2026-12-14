@@ -72,9 +72,9 @@ fn recv_kfs1(stream: &mut TcpStream) -> Result<(FrameEnvelope, Vec<u8>), String>
         .read_exact(&mut body)
         .map_err(|e| format!("读取协议帧正文失败：{e}"))?;
     let decoded =
-        decode_wire_frame_body(&body).map_err(|_| "对端返回了无法解析的 KFS1 协议帧".to_string())?;
+        decode_wire_frame_body(&body).map_err(|_| "无法读取另一台设备发来的数据，请确认两台设备的 Keyfold 都已更新。".to_string())?;
     let env: FrameEnvelope = serde_json::from_slice(&decoded.header_json)
-        .map_err(|_| "对端 KFS1 协议头 JSON 无效".to_string())?;
+        .map_err(|_| "另一台设备发来的连接信息格式有误。".to_string())?;
     Ok((env, decoded.payload))
 }
 
@@ -338,7 +338,7 @@ impl LanPeerTransport {
         if resp.ok != Some(true) {
             return Err(resp
                 .error
-                .unwrap_or_else(|| "对端未开启 X-Wing 接收配对窗口".to_string()));
+                .unwrap_or_else(|| "请在另一台设备上选择“从其他设备接收”。".to_string()));
         }
         resp.pairing_offer
             .ok_or_else(|| "对端未返回有效配对信息".to_string())

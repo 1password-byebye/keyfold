@@ -410,7 +410,7 @@ public struct AutoFillProviderView: View {
                         }
                         if let otp = item.primaryOTPField,
                            let live = try? RustCryptoCore.computeTotp(base32Secret: otp.value) {
-                            insertChip("TOTP \(live.formatted)") {
+                            insertChip("\(kfTr("otp.labelDefault")) \(live.formatted)") {
                                 completeTextInsert(live.digits)
                             }
                         }

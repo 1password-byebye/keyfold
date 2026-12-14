@@ -979,7 +979,7 @@ private fun CustomFieldEditorDialog(
 
                 if (field.type == ExtraFieldType.PASSWORD || field.type == ExtraFieldType.QUESTION) {
                     TextButton(onClick = { value = RustCryptoCore.generatePassword(18, false) }) {
-                        Text("用 Rust CSPRNG 生成随机高强度内容", color = palette.brand, fontSize = 12.5.sp)
+                        Text("随机生成", color = palette.brand, fontSize = 12.5.sp)
                     }
                 }
 

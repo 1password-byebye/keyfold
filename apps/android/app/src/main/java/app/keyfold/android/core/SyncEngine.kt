@@ -14,7 +14,7 @@ data class SealedObject(val idHex: String, val bytes: ByteArray) {
     companion object {
         fun verified(sealedBytes: ByteArray, limit: Int): SealedObject {
             if (sealedBytes.isEmpty() || sealedBytes.size > limit) {
-                throw TransportException("密文对象体积超过限制 (${sealedBytes.size} bytes)")
+                throw TransportException("记录过大，无法同步（${sealedBytes.size} 字节）。")
             }
             val digestHex = RustCryptoCore.sha256(sealedBytes).toHexLower()
             return SealedObject(digestHex, sealedBytes)
@@ -35,7 +35,7 @@ interface CiphertextTransport {
         val raw = fetch(objectIdHex, limit)
         val obj = SealedObject.verified(raw, limit)
         if (obj.idHex != objectIdHex.lowercase()) {
-            throw TransportException("远端密文对象 SHA-256 摘要不匹配，已拒收")
+            throw TransportException("收到的记录未通过完整性检查，已拒绝保存。")
         }
         return obj
     }
@@ -128,12 +128,12 @@ object SyncEngine {
             }
             val raw = storage.loadSealedObject(hex, spaceId) ?: continue
             val sealedObj = SealedObject.verified(raw, MAX_OBJECT_BYTES)
-            if (sealedObj.idHex != hex) throw TransportException("本机密文内容摘要不匹配，已暂停同步")
+            if (sealedObj.idHex != hex) throw TransportException("本机记录未通过完整性检查，同步已暂停。")
             transport.put(sealedObj)
             uploadedCount++
             uploadedSet.add(hex)
         }
-        logs.add("[1/4] 本地密文推送：上传 $uploadedCount 个，幂等跳过 $skippedCount 个（同密文不可变对象）")
+        logs.add("[1/4] 已上传 $uploadedCount 项，跳过 $skippedCount 项已有内容。")
 
         // Step 3 & 4: Fetch missing objects (size cap + SHA-256), then authenticate via Rust AES-256-GCM BEFORE saving!
         val missingIds = remoteIds.filter { !localSet.contains(it) }
@@ -143,7 +143,7 @@ object SyncEngine {
             RustCryptoCore.openItemRecord(rootKey, vaultId, generation, obj.bytes)
             verifiedRemote.add(obj.idHex to obj.bytes)
         }
-        logs.add("[2/4] 远端密文拉取：下载并验签 ${verifiedRemote.size} 个对象（SHA-256 + AES-256-GCM AAD 通过）")
+        logs.add("[2/4] 已下载并检查 ${verifiedRemote.size} 项更新。")
 
         // Step 5: Evaluate combined history DAG via Rust `core/sync::History` BEFORE committing!
         val existingLocal = storage.loadAllSealedObjects(spaceId)
@@ -153,7 +153,7 @@ object SyncEngine {
         val reconstructed = evaluateHistory(combinedAuth, vaultId, generation)
 
         if (reconstructed.missingParentHex != null) {
-            logs.add("[3/4] ✗ [core/sync] MissingParent(${reconstructed.missingParentHex}) → 已暂停同步，保留本机副本")
+            logs.add("[3/4] 缺少版本 ${reconstructed.missingParentHex}，同步已暂停。本机记录已保留。")
             val localOnly = reconstructVaultState(rootKey, vaultId, generation, spaceId, storage)
             val summary = SyncRunSummary(
                 channel = channel,
@@ -176,23 +176,23 @@ object SyncEngine {
         }
 
         if (reconstructed.conflicts.isEmpty()) {
-            logs.add("[3/4] [core/sync] 历史校验通过（SingleHead，${reconstructed.items.size} 条账号无冲突）")
+            logs.add("[3/4] 已检查 ${reconstructed.items.size} 条记录，没有版本冲突。")
         } else {
-            logs.add("[3/4] [core/sync] PreserveBranches：保留 ${reconstructed.conflicts.size} 处并发分支冲突，等待手动双父合并")
+            logs.add("[3/4] 有 ${reconstructed.conflicts.size} 条记录在多台设备上被修改。所有版本均已保留，请选择要使用的版本。")
         }
 
         var checkpointVerified = false
         val updatedState = if (channel == SyncChannelKind.PEER_DIRECT) {
             checkpointVerified = checkpointVerifier?.invoke(reconstructed.headRevisionHexes) ?: false
             if (checkpointVerified) {
-                logs.add("[4/4] ✓ 直连检查点核对一致，状态已升级为「已与对端直连核验」")
+                logs.add("[4/4] 两台设备上的记录一致。")
                 syncState.copy(lastVerifiedHeadHexes = reconstructed.headRevisionHexes)
             } else {
-                logs.add("[4/4] ⚠ 对端检查点存在差异，等待再次同步核对")
+                logs.add("[4/4] 两台设备的记录还不一致，请再次同步。")
                 syncState
             }
         } else {
-            logs.add("[4/4] ✓ 自建中心同步完成（诚实标注为「未独立核验」，请定期与可信设备直连核对）")
+            logs.add("[4/4] 已与同步中心同步，尚未和其他设备核对。请定期与已配对的设备直接同步。")
             syncState
         }
         storage.saveSyncState(updatedState, spaceId)
@@ -236,7 +236,7 @@ object SyncEngine {
         for ((objHex, bytes) in sealedObjects) {
             val opened = RustCryptoCore.openItemRecord(rootKey, vaultId, generation, bytes)
             if (RustCryptoCore.sha256(bytes).toHexLower() != objHex) {
-                throw TransportException("本机密文内容摘要不匹配")
+                throw TransportException("本机记录未通过完整性检查。")
             }
             val decoded = decodeItem(opened.plaintext)
             val revB64 = java.util.Base64.getEncoder().encodeToString(opened.revisionId)

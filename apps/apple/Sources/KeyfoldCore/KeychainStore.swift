@@ -11,19 +11,19 @@ public enum KeychainError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .itemNotFound:
-            return "本机钥匙串中未找到该身份的密钥"
+            return "这台设备缺少解锁信息，请用应急卡恢复。"
         case .accessControlCreationFailed:
-            return "无法创建本机钥匙串访问控制策略"
+            return "无法设置快速解锁，请检查系统的安全设置。"
         case .biometryUnavailable:
             return "当前设备未启用 Face ID / Touch ID 或锁屏密码，无法开启生物识别快速解锁"
         case .osStatus(let status):
             if status == errSecMissingEntitlement {
-                return "应用缺少钥匙串签名权限（-34018），请使用带签名与 entitlements 的构建运行"
+                return "Keyfold 没有访问系统钥匙串的权限，请检查应用签名和权限设置（-34018）。"
             }
             if status == errSecUserCanceled || status == errSecAuthFailed {
                 return "生物识别或系统密码验证未通过"
             }
-            return "本机钥匙串写入/读取失败（OSStatus \(status)）"
+            return "无法访问系统钥匙串（错误码 \(status)）。"
         }
     }
 }

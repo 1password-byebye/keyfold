@@ -82,7 +82,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                     onFinished = {
                         modalRoute = ModalRoute.None
                         selectedTab = AppTab.VAULT
-                        toastMessage = "新身份已创建并离线加密就绪"
+                        toastMessage = KeyfoldI18n.tr(context, "auth.created")
                     }
                 )
 
@@ -101,7 +101,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                     onBack = { modalRoute = ModalRoute.None },
                     onSuccess = {
                         modalRoute = ModalRoute.None
-                        toastMessage = "主密码已更新，根密钥已重新封装"
+                        toastMessage = KeyfoldI18n.tr(context, "auth.passwordChanged")
                     }
                 )
 
@@ -148,7 +148,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                         modalRoute = route.returnDomain?.let { ModalRoute.PlatformAccounts(it) } ?: ModalRoute.None
                     },
                     onSaved = { saved ->
-                        toastMessage = "已通过 Rust 核心 AES-256-GCM 加密保存"
+                        toastMessage = KeyfoldI18n.tr(context, "app.savedEncrypted")
                         modalRoute = ModalRoute.AccountDetail(saved.id, route.returnDomain)
                     }
                 )
@@ -159,7 +159,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                     onBack = { modalRoute = ModalRoute.None },
                     onMerged = {
                         modalRoute = ModalRoute.None
-                        toastMessage = "双父合并完成，历史已收敛至 SingleHead"
+                        toastMessage = KeyfoldI18n.tr(context, "sync.resolved")
                     }
                 )
 
@@ -193,7 +193,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                                         onOpenAccount = { acc -> modalRoute = ModalRoute.AccountDetail(acc.id) },
                                         onLock = {
                                             controller.lockCurrentSession()
-                                            toastMessage = "已锁定并清零内存根密钥"
+                                            toastMessage = KeyfoldI18n.tr(context, "auth.lockedToast")
                                         }
                                     )
 
@@ -218,7 +218,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                                         onChangeMasterPassword = { modalRoute = ModalRoute.ChangeMasterPassword },
                                         onLockNow = {
                                             controller.lockCurrentSession()
-                                            toastMessage = "已锁定并清零内存根密钥"
+                                            toastMessage = KeyfoldI18n.tr(context, "auth.lockedToast")
                                         },
                                         onToast = { toastMessage = it }
                                     )

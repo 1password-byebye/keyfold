@@ -142,7 +142,7 @@ public struct UnlockView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "lock")
                         .font(.system(size: 12, weight: .semibold))
-                    Text("仅在本机解锁，主密码不会上传")
+                    Text(kfTr("auth.unlockSubtitle"))
                         .font(.system(size: 13))
                 }
                 .foregroundStyle(Indigo21.muted)

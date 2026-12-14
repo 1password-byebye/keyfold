@@ -444,7 +444,7 @@
             ${showTitles && acc.title ? `<small>${escHtml(acc.title)}</small>` : ''}
           </span>
           ${acc.isDefault && accounts.length > 1 ? `<span class="kf-tag">${escHtml(tr('chrome_defaultAccount', '默认'))}</span>` : ''}
-          ${acc.hasTotp ? '<span class="kf-tag code">TOTP</span>' : ''}
+          ${acc.hasTotp ? `<span class="kf-tag code">${escHtml(tr('otp_code', '验证码'))}</span>` : ''}
           <span class="kf-row-action">${escHtml(tr('chrome_fillNow', '填写'))}</span>
         </button>`;
       }).join('');
@@ -604,7 +604,7 @@
           <input id="kf-cap-user" type="text" value="${escHtml(username)}" />
         </div>
         <div style="font-size:11.5px;color:#5B5F5F">
-          🔐 AES-256-GCM · <code>${escHtml(domain)}</code>
+          🔐 ${escHtml(tr('win_saveEncrypted', '加密保存'))} · <code>${escHtml(domain)}</code>
         </div>
         <div class="kf-actions">
           <button class="kf-btn-ghost" type="button" id="kf-cap-dismiss">${escHtml(tr('chrome_content_notNow', '暂不'))}</button>

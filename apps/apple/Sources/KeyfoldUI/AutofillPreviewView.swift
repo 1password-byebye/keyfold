@@ -63,7 +63,7 @@ public struct AutofillPreviewView: View {
                         .padding(.vertical, 10)
                         .background(Indigo21.card, in: Capsule())
 
-                        Button(simulateBlockedLookalike ? "正常域名" : "测钓鱼拦截") {
+                        Button(simulateBlockedLookalike ? "返回原网站" : "试试相似网址") {
                             withAnimation { simulateBlockedLookalike.toggle() }
                         }
                         .font(.system(size: 12, weight: .semibold))
@@ -267,7 +267,7 @@ public struct AutofillPreviewView: View {
                 .padding(.horizontal, 16).frame(minHeight: 54)
             }
 
-            IndigoSecondaryButton("返回正常域名") {
+            IndigoSecondaryButton("返回原网站") {
                 withAnimation { simulateBlockedLookalike = false }
             }
         }
@@ -278,7 +278,7 @@ public struct AutofillPreviewView: View {
             Text("没有匹配的登录信息")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(Indigo21.ink)
-            Text("当前身份「\(vault.activeProfile?.displayName ?? "")」没有保存 \(targetDomain) 的密码。其他身份与子域名不会混入候选列表。")
+            Text("当前身份「\(vault.activeProfile?.displayName ?? "")」没有保存 \(targetDomain) 的密码。只会列出当前身份下网址完全匹配的账号。")
                 .font(.system(size: 14.5))
                 .foregroundStyle(Indigo21.sub)
                 .multilineTextAlignment(.center)

@@ -221,13 +221,13 @@ fun VaultHomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                "发现 ${uiState.conflicts.size} 处并发分支冲突",
+                                "发现 ${uiState.conflicts.size} 处版本冲突",
                                 color = palette.danger,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "所有离线版本均已加密保留，点击前往手动双父合并",
+                                "各个版本都已保留，点此选择要保留的版本。",
                                 color = palette.sub,
                                 fontSize = 12.sp
                             )
@@ -276,7 +276,7 @@ fun VaultHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    "${selectedKind?.title ?: "全部凭据"}（${groups.size}）",
+                    "${selectedKind?.title ?: kfTr("app.allItems")}（${groups.size}）",
                     color = palette.muted,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
@@ -313,20 +313,20 @@ fun VaultHomeScreen(
                     ) {
                         KeyfoldCompactMark(size = 40.dp)
                         Text(
-                            if (query.isBlank()) "当前分类尚无加密凭据" else "未找到匹配的凭据",
+                            if (query.isBlank()) "这个分类还没有记录" else "没有找到匹配的记录",
                             color = palette.ink,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            "支持网站登录、API AK/SK、服务器 SSH 私钥、数据库与安全笔记，均以独立 AES-256-GCM 密文对象落盘。",
+                            kfTr("win.emptySelectSub"),
                             color = palette.sub,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
                         )
                         if (query.isBlank()) {
                             Spacer(modifier = Modifier.height(6.dp))
-                            IndigoPrimaryButton(text = "+ 添加新凭据", onClick = onAddLogin)
+                            IndigoPrimaryButton(text = "+ 添加记录", onClick = onAddLogin)
                         }
                     }
                 }
@@ -604,7 +604,7 @@ fun PlatformAccountsScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(primary.username, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text("点击查看全部字段、动态验证码与密文版本", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                    Text("点此查看账号详情和验证码", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -653,7 +653,7 @@ fun PlatformAccountsScreen(
         primary.primaryOTPField?.let { otpField ->
             OTPHeroCard(
                 secret = otpField.value,
-                label = "默认账号动态验证码 · ${otpField.label.ifBlank { "TOTP" }}",
+                label = "${otpField.label.ifBlank { "动态验证码" }}",
                 onCopy = { code ->
                     SecureClipboardHelper.copySensitive(context, "Keyfold OTP", code)
                     onToast("已复制 6 位动态验证码（45 秒后清空）")
@@ -676,7 +676,7 @@ fun PlatformAccountsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(acc.username, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                acc.shortRevisionHex + if (acc.primaryOTPField != null) " · 含 TOTP" else "",
+                                if (acc.primaryOTPField != null) "已设置动态验证码" else "查看账号详情",
                                 color = palette.muted,
                                 fontSize = 12.sp
                             )
@@ -802,7 +802,7 @@ fun AccountDetailScreen(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.title, color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    if (kind == VaultItemKind.LOGIN) "精确域名匹配 · ${item.domain}" else "${kind.title} · 已与网页自动填充隔离",
+                    if (kind == VaultItemKind.LOGIN) "只在此网站自动填充 · ${item.domain}" else "${kind.title} · 不会自动填入网页",
                     color = if (kind == VaultItemKind.LOGIN) palette.muted else palette.brand,
                     fontFamily = if (kind == VaultItemKind.LOGIN) FontFamily.Monospace else FontFamily.Default,
                     fontSize = 12.5.sp,
@@ -936,7 +936,7 @@ fun AccountDetailScreen(
         item.primaryOTPField?.let { otp ->
             OTPHeroCard(
                 secret = otp.value,
-                label = otp.label.ifBlank { "动态验证码 (RFC 6238)" },
+                label = otp.label.ifBlank { "动态验证码" },
                 onCopy = { digits ->
                     SecureClipboardHelper.copySensitive(context, "Keyfold OTP", digits)
                     onToast("已复制动态验证码（45 秒后自动清空）")
@@ -1023,9 +1023,9 @@ fun AccountDetailScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
-                    Text("版本与加密校验", color = palette.brand, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("记录安全", color = palette.brand, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${item.shortRevisionHex} · Gen ${item.keyGeneration} · AES-256-GCM 验签通过",
+                        kfTr("app.savedEncrypted"),
                         color = palette.muted,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.5.sp
@@ -1039,19 +1039,19 @@ fun AccountDetailScreen(
     if (showSecuritySheet) {
         AlertDialog(
             onDismissRequest = { showSecuritySheet = false },
-            title = { Text("条目加密与版本详情") },
+            title = { Text("记录与版本详情") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("修订号：${item.shortRevisionHex}", fontFamily = FontFamily.Monospace, fontSize = 12.5.sp)
+                    Text("版本号 ${item.shortRevisionHex}", fontFamily = FontFamily.Monospace, fontSize = 12.5.sp)
                     Text(
-                        "不可变对象 ID：${item.objectIDHex.take(16)}…${item.objectIDHex.takeLast(8)}",
+                        "记录 ID ${item.objectIDHex.take(16)}…${item.objectIDHex.takeLast(8)}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp
                     )
-                    Text("写入设备：${item.authorDeviceName}", fontSize = 13.sp)
-                    Text("密钥代次：Generation ${item.keyGeneration}", fontSize = 13.sp)
+                    Text("保存设备 ${item.authorDeviceName}", fontSize = 13.sp)
+                    Text("密钥版本 ${item.keyGeneration}", fontSize = 13.sp)
                     Text(
-                        "底层算法：共享 Rust 核心 KFR1 信封 · HKDF-SHA-256 独立条目密钥 + AES-256-GCM AAD 全头认证。",
+                        "这条记录已加密，检查时没有发现内容被篡改。",
                         color = palette.sub,
                         fontSize = 12.5.sp
                     )

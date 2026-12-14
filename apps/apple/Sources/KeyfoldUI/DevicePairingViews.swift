@@ -48,7 +48,7 @@ struct ReceiveIdentityView: View {
                         .font(.caption).foregroundStyle(Indigo21.sub)
                     }.padding(16)
                 }
-                Text("确认两台设备的 6 组指纹完全一致后，在存有记录的设备上输入配对码。本机无需输入。")
+                Text("确认两台设备的 6 组核对码完全一致后，在存有记录的设备上输入配对码。本机无需输入。")
                     .font(.subheadline).foregroundStyle(Indigo21.sub)
                 if let port = vault.lanListeningPort {
                     DisclosureGroup("另一台设备找不到本机？") {
@@ -103,11 +103,11 @@ struct AuthorizeDeviceView: View {
                               message: "请保持本机解锁。在「\(completedPeer)」上输入主密码后，记录会自动同步。", tone: .ok)
                 IndigoPrimaryButton("完成") { dismiss() }
             } else if let selection {
-                Text("核对「\(selection.offer.receiverDeviceName)」上的 6 组指纹")
+                Text("核对「\(selection.offer.receiverDeviceName)」上的 6 组核对码")
                     .font(.title3.bold())
                 Text("设备代号 " + String(selection.offer.serviceName.suffix(8))).monospaced()
                 GroupedCard { PairingFingerprint(fingerprint: selection.fingerprint) }
-                Text("确认 6 组指纹一致后，输入另一台设备上显示的配对码。两端解锁后会自动同步「\(vault.activeProfile?.displayName ?? "")」的记录。")
+                Text("确认 6 组核对码一致后，输入另一台设备上显示的配对码。两端解锁后会自动同步「\(vault.activeProfile?.displayName ?? "")」的记录。")
                     .foregroundStyle(Indigo21.sub)
                 SecureField("8 位配对码", text: $code)
                     .font(.title3.monospaced())
@@ -119,7 +119,7 @@ struct AuthorizeDeviceView: View {
                                     disabled: code.utf8.count != 8 || !code.utf8.allSatisfy { (48...57).contains($0) }) {
                     Task { await authorize(selection) }
                 }
-                Button("指纹不一致，取消配对", role: .destructive) { dismiss() }
+                Button("核对码不一致，取消配对", role: .destructive) { dismiss() }
                     .frame(maxWidth: .infinity).disabled(busy)
             } else {
                 Text("准备同步「\(vault.activeProfile?.displayName ?? "")」")
@@ -228,7 +228,7 @@ private struct PairingFingerprint: View {
     var body: some View {
         let groups = fingerprint.components(separatedBy: " · ")
         VStack(spacing: 8) {
-            Text("安全指纹").font(.subheadline).foregroundStyle(Indigo21.sub)
+            Text("核对码").font(.subheadline).foregroundStyle(Indigo21.sub)
             Text(groups.count == 6
                  ? groups.prefix(3).joined(separator: "  ") + "\n" + groups.suffix(3).joined(separator: "  ")
                  : fingerprint)

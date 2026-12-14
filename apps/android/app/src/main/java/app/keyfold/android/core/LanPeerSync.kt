@@ -360,10 +360,10 @@ private object LanFrameCodec {
         val decoded = try {
             RustCryptoCore.decodeWireFrame(body)
         } catch (_: Exception) {
-            throw LanPeerException("对端返回了无法解析的 KFS1 协议帧")
+            throw LanPeerException("无法读取另一台设备发来的数据，请确认两台设备的 Keyfold 都已更新。")
         }
         val env = gson.fromJson(String(decoded.headerJson, Charsets.UTF_8), FrameEnvelope::class.java)
-            ?: throw LanPeerException("对端协议头 JSON 无效")
+            ?: throw LanPeerException("另一台设备发来的连接信息格式有误。")
         return env to decoded.payload
     }
 
@@ -383,7 +383,7 @@ private object LanFrameCodec {
         input.readFully(lenBytes)
         val totalLen = ByteBuffer.wrap(lenBytes).order(ByteOrder.BIG_ENDIAN).int
         if (totalLen < 4 || totalLen > limit) {
-            throw LanPeerException("协议帧长度超出 4 MiB 安全上限 ($totalLen)")
+            throw LanPeerException("收到的数据过大，已停止传输（$totalLen 字节）。")
         }
         val body = ByteArray(totalLen)
         input.readFully(body)

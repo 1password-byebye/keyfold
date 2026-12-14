@@ -279,7 +279,7 @@ public struct ItemDetailView: View {
                             .padding(.top, 10)
                         }
 
-                        // Version & Security Card (`版本与安全 · 签名已核验 ›`)
+                        // Version & Security Card (`版本与安全 · 记录已验证 ›`)
                         Button {
                             showVersionSheet = true
                         } label: {
@@ -291,7 +291,7 @@ public struct ItemDetailView: View {
                                     .font(.system(size: 16, weight: .medium))
                                     .foregroundStyle(Indigo21.ink)
                                 Spacer()
-                                Text("签名已核验")
+                                Text("记录已验证")
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundStyle(Indigo21.ok)
                                 Image(systemName: "chevron.right")
@@ -746,14 +746,14 @@ private struct VersionSecuritySheet: View {
                 HStack {
                     Text("本机签名").font(.system(size: 15)).foregroundStyle(Indigo21.sub)
                     Spacer()
-                    Text("双签名已核验")
+                    Text("记录已验证")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Indigo21.ok)
                 }
                 .padding(.horizontal, 16).frame(minHeight: 54)
             }
 
-            Text("已核对 P-256 与 ML-DSA-65 签名，并使用 HKDF-SHA-256 独立版本密钥 + AES-256-GCM 认证加密。")
+            Text("这条记录已加密，检查时没有发现内容被篡改。")
                 .font(.system(size: 14))
                 .foregroundStyle(Indigo21.sub)
                 .padding(.horizontal, 4)
@@ -939,7 +939,7 @@ public struct DevItemMetadataDetailSection: View {
                                     Text("SSH 私钥 (PEM)")
                                         .font(.system(size: 13))
                                         .foregroundStyle(Indigo21.sub)
-                                    Text(revealSSHKey ? "已展开明文，切勿截图" : "••••••••••••••（已加密隐藏）")
+                                    Text(revealSSHKey ? "私钥已显示，请勿截图" : "••••••••••••••（已加密隐藏）")
                                         .font(.system(size: 13, design: .monospaced))
                                         .foregroundStyle(revealSSHKey ? Indigo21.danger : Indigo21.ink)
                                 }
@@ -984,7 +984,7 @@ public struct DevItemMetadataDetailSection: View {
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: 12))
                     .foregroundStyle(Indigo21.ok)
-                Text("仅用于本机及可信设备加密保管，已与浏览器 / 网页自动填充严格隔离")
+                Text("这类记录会加密保存，不会自动填入网页。")
                     .font(.system(size: 12))
                     .foregroundStyle(Indigo21.sub)
             }

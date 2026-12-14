@@ -463,9 +463,9 @@ class VaultController(
             true
         } catch (e: KeyfoldCryptoException) {
             val msg = if (e.code == KF_ERR_AUTH_FAILED) {
-                "主密码或本机 Secret Key 验证失败，无法解包根密钥"
+                KeyfoldI18n.tr(appContext, "auth.errWrongPw")
             } else {
-                "离线解锁失败：${e.message}"
+                "无法解锁。${e.message}"
             }
             _uiState.update { it.copy(isBusy = false, lastErrorMessage = msg) }
             false
@@ -473,7 +473,7 @@ class VaultController(
             _uiState.update { it.copy(isBusy = false, lastErrorMessage = e.message) }
             false
         } catch (e: Exception) {
-            _uiState.update { it.copy(isBusy = false, lastErrorMessage = "离线解锁失败：${e.message}") }
+            _uiState.update { it.copy(isBusy = false, lastErrorMessage = "无法解锁。${e.message}") }
             false
         }
     }
@@ -906,7 +906,7 @@ class VaultController(
                     refreshReconstructedStateIfUnlocked()
                     if (snapshot != currentHeads().orEmpty().toSet()) {
                         automaticLan?.changed()
-                        val log = listOf("同步期间有新的更改，等待再次核验。")
+                        val log = listOf("同步时有新的更改，将在下次同步时核对。")
                         _uiState.update { it.copy(syncActivityLog = log) }
                         return summary.copy(checkpointVerified = false, logLines = log)
                     }
@@ -1172,7 +1172,7 @@ class VaultController(
             additionalParentRevision = conflict.branches[1].revisionID
         )
         _uiState.update {
-            it.copy(syncActivityLog = it.syncActivityLog + "[合并完成] 写入双父版本合并记录 ${saved.shortRevisionHex} → [core/sync] SingleHead")
+            it.copy(syncActivityLog = it.syncActivityLog + "已保存所选版本 ${saved.shortRevisionHex}，冲突已解决。")
         }
         return saved
     }
@@ -1237,8 +1237,8 @@ class VaultController(
                 _uiState.update {
                     it.copy(
                         syncActivityLog = listOf(
-                            "[冲突] 收到 $remoteName 离线分支 ${remoteBranch.shortRevisionHex} 与本机 ${localBranch.shortRevisionHex}",
-                            "[core/sync] PreserveBranches (heads = 2) · 两个加密版本均已保留，请手动合并"
+                            "$remoteName 上的版本 ${remoteBranch.shortRevisionHex} 与本机版本 ${localBranch.shortRevisionHex} 不同。",
+                            "两个版本都已保留，请选择要使用的版本。"
                         )
                     )
                 }
@@ -1423,7 +1423,7 @@ class VaultController(
                 it.copy(
                     syncActivityLog = listOf(
                         "[离线保护] 无法连接自建中心 ${hub.hostDisplay}：${e.message}",
-                        "[本地优先] 所有加密数据已安全保存在本机，网络恢复后可补传"
+                        "更改已保存在本机，网络恢复后可继续同步。"
                     )
                 )
             }
@@ -1443,7 +1443,7 @@ class VaultController(
             it.copy(
                 syncActivityLog = listOf(
                     "[保护阻断] 群晖返回历史缺少前序版本 rev_84c1e20d",
-                    "[core/sync] MissingParent → 已暂停同步，保留本机已验证副本"
+                    "缺少部分记录，同步已暂停。本机记录已保留。"
                 )
             )
         }

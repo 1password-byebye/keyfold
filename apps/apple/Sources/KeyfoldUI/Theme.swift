@@ -636,7 +636,7 @@ public struct EmergencyKeyCardView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                     Spacer()
-                    Text("256-bit Secret Key")
+                    Text("应急卡密钥")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.78))
                 }
@@ -657,7 +657,7 @@ public struct EmergencyKeyCardView: View {
                     }
                 }
 
-                Text("共 \(groups.count) 组 · 含 24 位 SHA-256 校验码")
+                Text("共 \(groups.count) 组，请按顺序抄写")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.82))
             }
@@ -783,9 +783,9 @@ public struct InlineSyncStatusLink: View {
     private var info: (icon: String, text: String, color: Color) {
         switch state {
         case .hubUnverified:
-            return ("cloud", "群晖已同步 · 未独立核验", Indigo21.pending)
-        case .p2pVerified:
-            return ("checkmark.shield", "已与 Mac 直连核验", Indigo21.ok)
+            return ("cloud", "已同步到群晖，待与其他设备核对", Indigo21.pending)
+        case .p2pVerified(let peer, _):
+            return ("checkmark.shield", "已与 \(peer) 核对", Indigo21.ok)
         case .localOnly:
             return ("iphone", "仅保存在本机", Indigo21.sub)
         case .queued:

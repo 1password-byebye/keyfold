@@ -287,7 +287,7 @@ public struct CreateIdentityWizardView: View {
                 Text("设置主密码")
                     .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(Indigo21.ink)
-                Text("离线恢复保险库时，需要主密码和应急卡中的密钥。")
+                Text("恢复保险库时，需要主密码、应急卡和加密备份。")
                     .font(.system(size: 16))
                     .foregroundStyle(Indigo21.sub)
             }
@@ -498,7 +498,7 @@ public struct ChangeMasterPasswordView: View {
                         Text("设置新主密码")
                             .font(.system(size: 28, weight: .bold))
                             .foregroundStyle(Indigo21.ink)
-                        Text("仅重新包装本机保险库根密钥，无需重加密全部条目。")
+                        Text("修改后用新主密码解锁。已保存的记录和应急卡不变。")
                             .font(.system(size: 16))
                             .foregroundStyle(Indigo21.sub)
                     }
@@ -631,10 +631,10 @@ public struct RecoveryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("找回应急材料")
+                            Text("恢复保险库")
                                 .font(.system(size: 28, weight: .bold))
                                 .foregroundStyle(Indigo21.ink)
-                            Text("使用对应身份的加密备份（或自建同步中心）、离线应急卡和主密码，在这台设备上恢复。")
+                            Text("请准备好应急卡和主密码。恢复记录还需要加密备份或同步中心。")
                                 .font(.system(size: 16))
                                 .foregroundStyle(Indigo21.sub)
                         }
@@ -652,7 +652,7 @@ public struct RecoveryView: View {
                             InsetDivider()
 
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("离线应急卡密钥（KF1-…）")
+                                Text("应急卡上的字符（以 KF1- 开头）")
                                     .font(.system(size: 13))
                                     .foregroundStyle(Indigo21.sub)
                                 TextField("粘贴或输入 14 组应急卡字符", text: $emergencyKeyInput)
@@ -677,7 +677,7 @@ public struct RecoveryView: View {
                         }
 
                         if vault != nil {
-                            Text("可选：从自建中心 / 群晖拉取密文恢复")
+                            Text("从同步中心恢复（可选）")
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(Indigo21.ink)
 
@@ -694,7 +694,7 @@ public struct RecoveryView: View {
                                 .padding(.horizontal, 17).padding(.vertical, 12)
                                 InsetDivider()
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("匿名空间 ID（sp_...）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    Text("同步空间 ID（以 sp_ 开头）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
                                     TextField("sp_0123456789abcdef...", text: $spaceID)
                                         .font(.system(size: 14.5, design: .monospaced))
                                         #if os(iOS)
@@ -705,7 +705,7 @@ public struct RecoveryView: View {
                                 .padding(.horizontal, 17).padding(.vertical, 12)
                                 InsetDivider()
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("中心接入令牌").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    Text("设备令牌（不要填主密码）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
                                     SecureField("KEYFOLD_AUTH_TOKEN", text: $hubToken)
                                         .font(.system(size: 14.5, design: .monospaced))
                                 }
@@ -716,12 +716,12 @@ public struct RecoveryView: View {
                         DesignCallout(
                             icon: "exclamationmark.triangle",
                             title: "请核对备份时间",
-                            message: "备份或自建中心副本可能缺少后续更改。恢复后请与可信设备直连核验。",
+                            message: "备份里可能没有最新的更改。恢复后，请和另一台已配对的设备核对记录。",
                             tone: .pending
                         )
 
                         IndigoPrimaryButton(
-                            hubURL.isEmpty ? "校验应急卡格式" : "校验并从中心恢复保险库",
+                            hubURL.isEmpty ? "检查应急卡" : "从同步中心恢复",
                             systemImage: "checkmark.shield",
                             isLoading: isWorking
                         ) {
@@ -751,14 +751,14 @@ public struct RecoveryView: View {
         do {
             _ = try RustCryptoCore.parseSecretKey(emergencyKeyInput)
         } catch {
-            statusText = "应急卡格式或 24 位校验码有误，请核对抄录字符"
+            statusText = "应急卡内容有误，请核对全部 14 组字符。"
             return
         }
 
         let cleanURL = hubURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanSpace = spaceID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let vault, !cleanURL.isEmpty, !cleanSpace.isEmpty, let url = URL(string: cleanURL) else {
-            statusText = "✓ 应急卡 24 位校验码验证通过！填写自建中心地址与空间 ID 可直接拉取密文恢复"
+            statusText = "应急卡格式正确。要从同步中心恢复，请填写地址、空间 ID 和设备令牌。"
             return
         }
 

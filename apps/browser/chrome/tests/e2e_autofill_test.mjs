@@ -178,7 +178,7 @@ async function pickAccount(page, cdp, flow) {
   assert.equal(rows.some((r) => r.name.value.includes(guest.username)), !otpOnly);
   const row = rows.find((r) => r.name.value.includes(session.account.username));
   assert(row, 'Missing chosen account');
-  assert.equal(row.name.value.includes('TOTP'), Boolean(session.account.key));
+  assert.equal(/验证码|Code/.test(row.name.value), Boolean(session.account.key));
   if (out && flow === 'together') await page.screenshot({ path: path.join(out, 'accounts.png') });
   if (out && flow === 'challenge' && otpOnly) await page.screenshot({ path: path.join(out, 'otp-accounts.png') });
   assert(await page.locator('input').evaluateAll((els) => els.every((el) => !el.value)));

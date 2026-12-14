@@ -515,7 +515,7 @@ struct CustomFieldEditorSheet: View {
         switch fieldType {
         case .question: return "答案在详情中默认隐藏，点眼睛图标可查看。"
         case .password: return "密码在详情中默认隐藏，点眼睛图标可查看。"
-        case .otp: return "详情中将每 30 秒通过 Rust 核心离线计算六位验证码。"
+        case .otp: return "保存后，可在记录详情里查看自动更新的验证码。"
         case .url: return "这里只保存网址，不会改变自动填充匹配的域名。"
         default: return nil
         }

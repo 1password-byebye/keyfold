@@ -224,11 +224,11 @@ public enum LANPeerError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .connectionFailed(let msg): return "局域网连接失败：\(msg)"
-        case .malformedFrame: return "对端返回了无法解析的协议帧"
-        case .frameTooLarge: return "消息体积超过 4 MiB 安全上限"
-        case .remoteError(let msg): return "对端拒绝请求：\(msg)"
-        case .pairingNotActive: return "对端尚未开启当面配对接收窗口"
-        case .fingerprintMismatch: return "设备身份校验未通过，请确认双方已配对并已解锁"
+        case .malformedFrame: return "无法读取另一台设备发来的数据，请确认两台设备的 Keyfold 都已更新。"
+        case .frameTooLarge: return "单次传输的数据过大，已停止传输。"
+        case .remoteError(let msg): return "另一台设备拒绝了连接。（\(msg)）"
+        case .pairingNotActive: return "请在另一台设备上选择“从其他设备接收”。"
+        case .fingerprintMismatch: return "无法确认设备身份。请检查两台设备是否已配对并解锁。"
         }
     }
 }

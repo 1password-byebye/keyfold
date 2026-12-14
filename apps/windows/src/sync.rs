@@ -37,7 +37,7 @@ pub struct VerifiedSealedObject {
 impl VerifiedSealedObject {
     pub fn verify(bytes: Vec<u8>, limit: usize) -> Result<Self, String> {
         if bytes.is_empty() || bytes.len() > limit {
-            return Err(format!("密文对象体积超过安全上限 ({} bytes)", bytes.len()));
+            return Err(format!("记录过大，无法同步（{} 字节）。", bytes.len()));
         }
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
         Ok(Self {
@@ -56,7 +56,7 @@ pub trait CiphertextTransport: Send + Sync {
         let raw = self.fetch(object_id_hex, limit)?;
         let verified = VerifiedSealedObject::verify(raw, limit)?;
         if verified.id_hex != object_id_hex.to_ascii_lowercase() {
-            return Err("远端密文对象 SHA-256 摘要不匹配，已拒收".to_string());
+            return Err("收到的记录未通过完整性检查，已拒绝保存。".to_string());
         }
         Ok(verified)
     }
@@ -134,7 +134,7 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
         uploaded_set.insert(oid.clone());
     }
     logs.push(format!(
-        "[1/4] 本地密文推送：上传 {uploaded_count} 个，幂等跳过 {skipped_count} 个（不可变内容寻址对象）"
+        "[1/4] 已上传 {uploaded_count} 项，跳过 {skipped_count} 项已有内容。"
     ));
 
     // Step 2: Paginate remote inventory with anti-loop and page caps.
@@ -179,14 +179,14 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
     for oid in missing_ids {
         let obj = transport.fetch_matching(&oid, MAX_OBJECT_BYTES)?;
         let sealed = SealedRecord::from_bytes(&obj.bytes)
-            .map_err(|_| "远端对象 KFR1 信封解析失败".to_string())?;
+            .map_err(|_| "无法读取收到的加密记录。".to_string())?;
         let _ = sealed
             .open(root_key, vid, key_gen)
-            .map_err(|_| "远端对象 AES-256-GCM AAD 认证失败，已拒收".to_string())?;
+            .map_err(|_| "收到的记录未通过安全检查，已拒绝保存。".to_string())?;
         verified_remote.push((obj.id_hex, obj.bytes));
     }
     logs.push(format!(
-        "[2/4] 远端密文拉取：下载并验签 {} 个对象（SHA-256 + AES-256-GCM AAD 通过）",
+        "[2/4] 已下载并检查 {} 项更新。",
         verified_remote.len()
     ));
 
@@ -198,7 +198,7 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
 
     if let Some(ref missing_hex) = reconstructed.missing_parent_hex {
         logs.push(format!(
-            "[3/4] ✗ [core/sync] MissingParent({missing_hex}) → 已暂停同步，保留本机已验证副本"
+            "[3/4] 缺少版本 {missing_hex}，同步已暂停。本机记录已保留。"
         ));
         let mut local_only =
             reconstruct_vault_state(root_key, vault_id, generation, space_id, storage)?;
@@ -224,12 +224,12 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
 
     if reconstructed.conflicts.is_empty() {
         logs.push(format!(
-            "[3/4] [core/sync] 历史校验通过（SingleHead，{} 条凭据无冲突）",
+            "[3/4] 已检查 {} 条记录，没有版本冲突。",
             reconstructed.items.len()
         ));
     } else {
         logs.push(format!(
-            "[3/4] [core/sync] PreserveBranches：保留 {} 处并发分支冲突，等待手动双父合并",
+            "[3/4] 有 {} 条记录在多台设备上被修改。所有版本均已保留，请选择要使用的版本。",
             reconstructed.conflicts.len()
         ));
     }
@@ -248,16 +248,16 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
                 None => true,
             };
             if ok {
-                logs.push("[4/4] ✓ 直连检查点核对一致，状态已升级为「已与对端直连核验」".to_string());
+                logs.push("[4/4] 两台设备上的记录一致。".to_string());
                 sync_state.last_verified_head_hexes = reconstructed.head_revision_hexes.clone();
             } else {
-                logs.push("[4/4] ⚠ 对端检查点存在差异，请再次发起直连同步".to_string());
+                logs.push("[4/4] 两台设备的记录还不一致，请再次同步。".to_string());
             }
             ok
         }
         SyncChannelKind::SynologyHub => {
             logs.push(
-                "[4/4] ✓ 自建中心同步完成（诚实标注为「未独立核验」，请定期与可信设备直连核对）"
+                "[4/4] 已与同步中心同步，尚未和其他设备核对。请定期与已配对的设备直接同步。"
                     .to_string(),
             );
             false
@@ -290,10 +290,10 @@ fn authenticate_records(
 
     for (oid_hex, bytes) in sealed_objects {
         let sealed = SealedRecord::from_bytes(bytes)
-            .map_err(|_| format!("对象 {oid_hex} KFR1 格式无效"))?;
+            .map_err(|_| format!("记录 {oid_hex} 的格式有误。"))?;
         let plain = sealed
             .open(root_key, vid, key_gen)
-            .map_err(|_| format!("对象 {oid_hex} 认证解密失败"))?;
+            .map_err(|_| format!("记录 {oid_hex} 未通过安全检查，无法解密。"))?;
         let mut item: LoginItem = serde_json::from_slice(&plain)
             .map_err(|e| format!("对象 {oid_hex} JSON 解析失败：{e}"))?;
         let rev_bytes = *sealed.header.revision_id.as_bytes();

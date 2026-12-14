@@ -35,16 +35,16 @@ class KeyfoldCryptoException(val code: Int) : Exception(errorMessage(code)) {
     companion object {
         private fun errorMessage(code: Int): String = when (code) {
             KF_ERR_INVALID_PASSWORD -> "主密码格式或长度无效"
-            KF_ERR_INVALID_SECRET_KEY -> "应急卡 Secret Key 格式或 24 位校验码错误"
-            KF_ERR_INVALID_KDF_PARAMS -> "Argon2id 参数不符合安全下限要求"
+            KF_ERR_INVALID_SECRET_KEY -> "应急卡内容有误，请核对全部 14 组字符。"
+            KF_ERR_INVALID_KDF_PARAMS -> "当前加密设置不符合安全要求。"
             KF_ERR_INVALID_GENERATION -> "密钥代次无效"
-            KF_ERR_MALFORMED_ENCODING -> "密文包编码格式错误"
-            KF_ERR_AUTH_FAILED -> "认证失败：主密码、Secret Key 或密文校验未通过"
-            KF_ERR_SCOPE_MISMATCH -> "密文作用域与当前身份或密钥代次不匹配"
+            KF_ERR_MALFORMED_ENCODING -> "无法读取这份加密数据。"
+            KF_ERR_AUTH_FAILED -> "验证失败，请检查主密码、应急卡和备份是否匹配。"
+            KF_ERR_SCOPE_MISMATCH -> "这条记录与当前身份或密钥不匹配。"
             KF_ERR_PAIRING_EXPIRED -> "配对会话已过期，请重新发起"
             KF_ERR_PAIRING_CONSUMED -> "配对会话已使用，请重新生成"
             KF_ERR_INVALID_TOTP -> "动态验证码密钥格式无效（需为 Base32）"
-            else -> "底层加密核心返回错误 ($code)"
+            else -> "无法完成加密操作（错误码 $code）。"
         }
     }
 }

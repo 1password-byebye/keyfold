@@ -278,7 +278,7 @@ struct MacMigrationCenterDetailView: View {
                     statPill("🖥️ \(VaultItemKind.server.shortTitle): \(prev.summary.serverCount)")
                     statPill("🗄️ \(VaultItemKind.database.shortTitle): \(prev.summary.databaseCount)")
                     statPill("📄 \(VaultItemKind.secureNote.shortTitle): \(prev.summary.secureNoteCount)")
-                    statPill("⏱️ TOTP: \(prev.summary.totpCount)", highlight: true)
+                    statPill("\(kfTr("otp.labelDefault")) · \(prev.summary.totpCount)", highlight: true)
                     if dupCount > 0 {
                         statPill("DUP: \(dupCount)")
                     }
@@ -300,7 +300,7 @@ struct MacMigrationCenterDetailView: View {
                                     .lineLimit(1)
                                 Spacer()
                                 if !it.totpSecret.isEmpty {
-                                    Text("TOTP")
+                                    Text(kfTr("otp.labelDefault"))
                                         .font(.system(size: 10, weight: .bold))
                                         .foregroundStyle(Indigo21.ok)
                                         .padding(.horizontal, 6)

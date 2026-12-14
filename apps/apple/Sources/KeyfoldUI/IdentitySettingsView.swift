@@ -45,7 +45,7 @@ public struct IdentitySettingsView: View {
                                 Text(profile.displayName)
                                     .font(.system(size: 19, weight: .semibold))
                                     .foregroundStyle(Indigo21.ink)
-                                Text("第 \(profile.keyGeneration) 代密钥 · \(profile.shortSpaceID)")
+                                Text("同步空间 ID · \(profile.shortSpaceID)")
                                     .font(.system(size: 13.5, design: .monospaced))
                                     .foregroundStyle(Indigo21.sub)
                             }

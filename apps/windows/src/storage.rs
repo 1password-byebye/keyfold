@@ -63,7 +63,7 @@ impl EncryptedVaultStorage {
             .root_dir
             .join("bridge-keys")
             .join(format!("{}.ksk", bytes_to_hex(vault_id)));
-        let raw = fs::read(&target).map_err(|_| "本机未找到该身份的 DPAPI Secret Key".to_string())?;
+        let raw = fs::read(&target).map_err(|_| "这台电脑缺少解锁信息，请使用应急卡恢复。".to_string())?;
         let unwrapped = platform_win::unprotect_secret_key(&raw)?;
         Ok(SecretKey::from_bytes(*unwrapped))
     }
@@ -88,7 +88,7 @@ impl EncryptedVaultStorage {
             .join("spaces")
             .join(space_id)
             .join("root-key.kfwrap");
-        fs::read(&p).map_err(|_| "未找到该身份的 root-key.kfwrap 根密钥信封".to_string())
+        fs::read(&p).map_err(|_| "缺少解锁所需的备份文件 root-key.kfwrap。".to_string())
     }
 
     pub fn save_sealed_object(
