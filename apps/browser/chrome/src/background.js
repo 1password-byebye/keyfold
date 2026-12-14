@@ -59,8 +59,8 @@ async function callBackend(op, params = {}) {
     // A popup closes as soon as the user switches to the desktop. Finish
     // enrollment on the same tunnel even when the popup is no longer visible.
     clearTimeout(approvalTimer);
-    if (status.state === 'pending') {
-      approvalTimer = setTimeout(() => callBackend('status').catch(() => {}), 1200);
+    if (['pending', 'code'].includes(status.state)) {
+      approvalTimer = setTimeout(() => callBackend('status').catch(() => {}), status.state === 'code' ? 10000 : 1200);
     }
     if (status.locked || status.activeIdentityId !== activeIdentity) {
       recentChoices.clear();
@@ -125,7 +125,15 @@ async function connectOnStartup() {
   await callBackend('status');
 }
 
-chrome.runtime.onInstalled.addListener(connectOnStartup);
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  // The first-run tab stays open when the user switches to the desktop.
+  if (reason === 'install') {
+    chrome.tabs.create({ url: chrome.runtime.getURL('popup/popup.html#connect') })
+      .catch(connectOnStartup);
+  } else {
+    connectOnStartup();
+  }
+});
 chrome.runtime.onStartup.addListener(connectOnStartup);
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
@@ -159,7 +167,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 async function handleMessage(msg, sender) {
   await loadSettings();
-  const popup = sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('popup/popup.html');
+  const popupURL = chrome.runtime.getURL('popup/popup.html');
+  const welcome = sender.url === popupURL + '#connect';
+  const popup = sender.id === chrome.runtime.id && (sender.url === popupURL || welcome);
   const isFromContentScript = !popup && Boolean(sender.tab);
   if (msg.type.startsWith('POPUP_') && !popup) throw new Error('popup_only');
   if (isFromContentScript && sender.frameId !== 0) throw new Error('tab_context_required');
@@ -268,9 +278,10 @@ async function handleMessage(msg, sender) {
     case 'POPUP_POLL':
     case 'POPUP_STATUS': {
       const st = await callBackend('status', {
-        request: Boolean(msg.request), retry: Boolean(msg.retry), reset: Boolean(msg.reset)
+        request: Boolean(msg.request), retry: Boolean(msg.retry), reset: Boolean(msg.reset),
+        code: msg.code, attempt: msg.attempt
       });
-      if (st.locked || msg.type === 'POPUP_POLL') return st;
+      if (st.locked || welcome || msg.type === 'POPUP_POLL') return st;
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       const site = await popupSite(tab);
       let siteAccounts = [];

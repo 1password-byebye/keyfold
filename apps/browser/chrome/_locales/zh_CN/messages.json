@@ -273,10 +273,34 @@
     "message": "允许 {browser} 使用你的密码吗？"
   },
   "bridge_auto": {
-    "message": "完成后会自动连接。"
+    "message": "正在自动连接…"
+  },
+  "bridge_code": {
+    "message": "输入 6 位连接码"
+  },
+  "bridge_codeHelp": {
+    "message": "在 Keyfold 扩展中输入此码，即可让这个浏览器使用已解锁的密码。2 分钟内有效。请勿在网页上输入。"
+  },
+  "bridge_codeHint": {
+    "message": "请在电脑上的 Keyfold 查看连接码。只需输入一次。"
+  },
+  "bridge_codeTitle": {
+    "message": "连接 {browser}"
   },
   "bridge_compare": {
     "message": "请核对两边的数字。只有在你发起连接且数字相同时，才点「允许」。"
+  },
+  "bridge_connect": {
+    "message": "连接"
+  },
+  "bridge_connectedHint": {
+    "message": "现在可以使用电脑上的密码了。以后打开并解锁 Keyfold，这个浏览器就会自动连接。"
+  },
+  "bridge_cooldown": {
+    "message": "暂时无法连接"
+  },
+  "bridge_cooldownHint": {
+    "message": "连接码已输错 3 次。请稍等 30 秒，再重新连接。"
   },
   "bridge_copied": {
     "message": "已复制 {copied} 条，重复 {skipped} 条，失败 {failed} 条。"
@@ -314,11 +338,14 @@
   "bridge_forgetConfirm": {
     "message": "所有浏览器都要重新获得你的允许才能使用密码。继续吗？"
   },
+  "bridge_found": {
+    "message": "已找到桌面端"
+  },
   "bridge_getDesktop": {
     "message": "获取 Keyfold 桌面版"
   },
   "bridge_guide": {
-    "message": "点击工具栏中的 Keyfold，在电脑上核对数字并允许连接。"
+    "message": "安装后，打开并解锁电脑上的 Keyfold，在扩展中输入电脑上显示的 6 位连接码。"
   },
   "bridge_local": {
     "message": "仅在这台电脑上连接，通信全程加密。"
@@ -329,6 +356,9 @@
   "bridge_lockedHint": {
     "message": "在桌面端解锁 Keyfold，就能使用已有的密码。"
   },
+  "bridge_manualMac": {
+    "message": "暂时无法自动连接。点“开始安装”，按提示允许 Keyfold 设置连接。"
+  },
   "bridge_migrate": {
     "message": "导入这个浏览器以前保存的记录"
   },
@@ -336,13 +366,13 @@
     "message": "复制到电脑上的「{name}」。跳过重复记录，保留浏览器中的原件。"
   },
   "bridge_missing": {
-    "message": "连接到电脑上的 Keyfold"
+    "message": "打开电脑上的 Keyfold"
   },
   "bridge_missingHint": {
-    "message": "还没找到桌面端。请先安装并打开 Keyfold。"
+    "message": "还没找到桌面端。请确认这台电脑上已安装并打开最新版 Keyfold。"
   },
   "bridge_notConnected": {
-    "message": "等待连接"
+    "message": "尚未连接"
   },
   "bridge_offline": {
     "message": "打开电脑上的 Keyfold"
@@ -388,6 +418,9 @@
   },
   "bridge_unverifiedHint": {
     "message": "请更新桌面端和扩展后重试。"
+  },
+  "bridge_wrongCode": {
+    "message": "连接码不对，请核对后重新输入。"
   },
   "chrome_accountCount": {
     "message": "{count} 个账号"
@@ -663,7 +696,7 @@
     "message": "请先解锁 Keyfold。"
   },
   "extension_macLocal": {
-    "message": "安装后，点击浏览器工具栏中的 Keyfold，在 Mac 上确认连接。之后只需在 Mac 上解锁一次。"
+    "message": "安装后，在扩展中输入 Mac 上显示的 6 位连接码。以后解锁 Keyfold 就会自动连接。"
   },
   "extension_macSystem": {
     "message": "Safari 可直接使用 Mac 保险库中的密码。开启系统自动填充后，选择 Keyfold 即可，无需另装插件。"
@@ -1386,13 +1419,13 @@
     "message": "未注册"
   },
   "win_chromePipeConnected": {
-    "message": "当前连接数 {count} · 核对码 {sas}"
+    "message": "已连接 {count} 个浏览器会话"
   },
   "win_chromePipeLive": {
     "message": "扩展连接状态"
   },
   "win_chromePipeWaiting": {
-    "message": "尚未连接。安装后可点击浏览器工具栏中的 Keyfold 图标。"
+    "message": "打开浏览器中的 Keyfold。首次连接时，在扩展中输入电脑上显示的 6 位连接码。"
   },
   "win_chromeRegBtn": {
     "message": "注册到所有浏览器"

@@ -868,7 +868,7 @@ let checkingConnection = false;
 
 function renderConnection(cb) {
   const connected = cb.shareSessionWithBrowser && cb.activeConnections > 0;
-  const label = t('win.chromePipeConnected', { count: cb.activeConnections, sas: cb.lastSasCode || '---' });
+  const label = t('win.chromePipeConnected', { count: cb.activeConnections });
   $('tbChromeBadge').textContent = connected ? label :
     t(cb.browsers?.some((entry) => entry.installed) ? 'win.navChromeBridge' : 'win.chromeTitle');
   $('tbChromeBadge').classList.toggle('ok', connected);
@@ -894,21 +894,26 @@ async function updateConnection() {
       return;
     }
     const pending = status.pending;
-    if ($('allowBrowser') && !pending) closeModal();
+    if ($('denyBrowser') && $('denyBrowser').dataset.request !== pending?.request) {
+      modalCleanup = null;
+      closeModal();
+    }
     if (pending && $('modalBackdrop').classList.contains('hidden')) {
-      const { request, code, browser } = pending;
+      const { request, code, browser, enterInBrowser } = pending;
       let decided = false;
       const decide = (allow) => {
         if (decided) return;
         decided = true;
         api('/api/chrome/decide', { request, allow }).catch(() => showToast(t('bridge.expired')));
       };
-      showModal(t('bridge.allowTitle', { browser }),
-        `<p>${esc(t('bridge.compare'))}</p><h2 style="text-align:center;letter-spacing:4px">${esc(code)}</h2>
+      showModal(t(enterInBrowser ? 'bridge.codeTitle' : 'bridge.allowTitle', { browser }),
+        `<h2 id="desktopCode" style="text-align:center;letter-spacing:5px;font-size:32px;font-variant-numeric:tabular-nums">${esc(code)}</h2>
+          <p>${esc(t(enterInBrowser ? 'bridge.codeHelp' : 'bridge.compare'))}</p>
           <div class="row-between"><button id="denyBrowser" class="btn secondary">${esc(t('bridge.deny'))}</button>
-          <button id="allowBrowser" class="btn primary">${esc(t('bridge.allow'))}</button></div>`);
+          ${enterInBrowser ? '' : `<button id="allowBrowser" class="btn primary">${esc(t('bridge.allow'))}</button>`}</div>`);
       modalCleanup = () => decide(false);
-      $('allowBrowser').onclick = () => { decide(true); closeModal(); };
+      $('denyBrowser').dataset.request = request;
+      if (!enterInBrowser) $('allowBrowser').onclick = () => { decide(true); closeModal(); };
       $('denyBrowser').onclick = closeModal;
     }
     if (status.activeConnections > cb.activeConnections && $('extensionSteps')) {
@@ -1149,6 +1154,7 @@ function closeModal() {
     modalCleanup = null;
   }
   $('modalBackdrop').classList.add('hidden');
+  if ($('desktopCode')) $('modalBody').replaceChildren();
 }
 
 function bytesToBase64Chunked(u8) {

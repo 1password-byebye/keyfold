@@ -50,6 +50,7 @@ public final class MacBrowserBridge: ObservableObject {
     public struct Prompt: Identifiable {
         public let id: UUID
         public let code: String
+        public let enterInBrowser: Bool
         public let browser: String
         fileprivate let client: String
         fileprivate let expires: ContinuousClock.Instant
@@ -57,6 +58,7 @@ public final class MacBrowserBridge: ObservableObject {
 
     private struct Connection {
         var tunnel: BrowserTunnel
+        let requiresCode: Bool
         var requested = false
         var authorized = false
     }
@@ -70,13 +72,23 @@ public final class MacBrowserBridge: ObservableObject {
             if !enabled { invalidate() }
         }
     }
+    private var discovery: BrowserDiscovery?
+    @Published public private(set) var autoConnectAvailable = false
+    private var failedAttempts = 0
+    private var retryAfter: ContinuousClock.Instant?
     private var connections: [UUID: Connection] = [:]
     private weak var vault: VaultController?
     private let grants: any BrowserGrantStore
 
     init(grants: any BrowserGrantStore) { self.grants = grants }
 
-    public func start(_ vault: VaultController) {
+    func discoveryReady(_ ready: Bool) { autoConnectAvailable = ready }
+
+    public func start(_ vault: VaultController, origins: Set<String>) {
+        self.vault = vault
+        if discovery == nil {
+            discovery = try? BrowserDiscovery(bridge: self, origins: origins)
+        }
         guard !available else { return }
         do {
             try start(vault, at: BrowserSocket.path)
@@ -96,7 +108,7 @@ public final class MacBrowserBridge: ObservableObject {
     public func decide(_ prompt: Prompt, allow: Bool) throws {
         guard pending?.id == prompt.id else { return }
         defer { pending = nil }
-        guard allow, enabled, vault?.isUnlocked == true, let session = connections[prompt.id],
+        guard allow, !prompt.enterInBrowser, enabled, vault?.isUnlocked == true, let session = connections[prompt.id],
               prompt.expires > .now else { return }
         try grants.add(session.tunnel.pairingKey, for: prompt.client)
     }
@@ -123,12 +135,12 @@ public final class MacBrowserBridge: ObservableObject {
         if active != connected { connected = active }
     }
 
-    func receive(_ data: Data, from id: UUID) throws -> Data {
+    func receive(_ data: Data, from id: UUID, requiresCode: Bool = false) throws -> Data {
         guard let frame = try JSONSerialization.jsonObject(with: data) as? BrowserJSON
         else { throw BrowserError.invalid_frame }
         guard var session = connections[id] else {
             let tunnel = try BrowserTunnel(hello: frame)
-            connections[id] = Connection(tunnel: tunnel)
+            connections[id] = Connection(tunnel: tunnel, requiresCode: requiresCode)
             return try JSONSerialization.data(withJSONObject: tunnel.reply)
         }
         let request = try session.tunnel.open(frame)
@@ -162,27 +174,60 @@ public final class MacBrowserBridge: ObservableObject {
               let proof = Data(base64Encoded: request.string("proof"))
         else { throw BrowserError.invalid_client }
         let saved = try grants.read(client)
-        let key = saved ?? session.tunnel.pairingKey
+        var key = saved ?? session.tunnel.pairingKey
+        let confirm = request["confirm"] as? Bool == true && saved == nil
+        if confirm {
+            guard let prompt = pending, prompt.id == id, prompt.enterInBrowser, prompt.expires > .now,
+                  client == prompt.client, prompt.browser == browser else { return ["state": "denied"] }
+            // This random code is never in the hello, the request or the reply.
+            // A fresh pairing key is already bound to both ephemeral keys and nonces.
+            let tag = HMAC<SHA256>.authenticationCode(
+                for: Data(("keyfold/browser/v1/code/" + prompt.code).utf8), using: key)
+            key = SymmetricKey(data: Data(tag))
+        }
         func message(_ role: String) -> Data {
             Data("keyfold/browser/v1/\(role)/\(client)/\(browser)/".utf8) + session.tunnel.binding
         }
         guard HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: message("extension"), using: key)
-        else { return ["state": "revoked"] }
-        if saved != nil {
+        else {
+            guard confirm else { return ["state": "revoked"] }
+            failedAttempts += 1
+            if failedAttempts >= 3 {
+                pending = nil
+                failedAttempts = 0
+                retryAfter = .now.advanced(by: .seconds(30))
+                return ["state": "cooldown"]
+            }
+            return ["state": "incorrect"]
+        }
+        if confirm {
+            defer { pending = nil }
+            try grants.add(key, for: client)
+            failedAttempts = 0
+        }
+        if saved != nil || confirm {
             let tag = HMAC<SHA256>.authenticationCode(for: message("desktop"), using: key)
             session.authorized = true
             return ["state": "ready", "proof": Data(tag).base64EncodedString()]
         }
-        if session.requested { return ["state": pending?.id == id ? "pending" : "denied"] }
+        if let retryAfter, retryAfter > .now { return ["state": "cooldown"] }
+        if session.requested {
+            guard let prompt = pending, prompt.id == id, prompt.expires > .now,
+                  prompt.client == client, prompt.browser == browser else { return ["state": "denied"] }
+            return ["state": prompt.enterInBrowser ? "code" : "pending"]
+        }
         guard pending == nil, request["request"] as? Bool == true else { return ["state": "pair"] }
+        // Older extensions can still use the native host + desktop approval.
+        let enterInBrowser = session.requiresCode || request["pairByCode"] as? Bool == true
+        let code = enterInBrowser ? String(format: "%06d", Int.random(in: 0..<1_000_000)) : session.tunnel.code
         session.requested = true
-        pending = Prompt(id: id, code: session.tunnel.code, browser: browser, client: client,
-                         expires: .now.advanced(by: .seconds(120)))
+        pending = Prompt(id: id, code: code, enterInBrowser: enterInBrowser, browser: browser,
+                         client: client, expires: .now.advanced(by: .seconds(120)))
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(120))
             if self?.pending?.id == id { self?.pending = nil }
         }
-        return ["state": "pending"]
+        return ["state": enterInBrowser ? "code" : "pending"]
     }
 }
 #endif

@@ -27,12 +27,21 @@ async function browserName() {
   return brands.some(({ brand }) => brand === 'Chromium') ? 'Chromium' : 'Chrome';
 }
 
+function hmacKey(bytes) {
+  return crypto.subtle.importKey('raw', bytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+
+async function enrollKey(key, code) {
+  const data = new TextEncoder().encode('keyfold/browser/v1/code/' + code);
+  const bytes = new Uint8Array(await crypto.subtle.sign('HMAC', key, data));
+  try { return await hmacKey(bytes); } finally { bytes.fill(0); }
+}
+
 async function makeProfile(tunnel) {
   const existing = await pairingStore((store) => store.get('desktop'));
   if (existing) return { ...existing, saved: true };
   const clientId = Array.from(randomBytes(16), (v) => v.toString(16).padStart(2, '0')).join('');
-  const key = await crypto.subtle.importKey('raw', tunnel.pairingKey,
-    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  const key = await hmacKey(tunnel.pairingKey);
   return { clientId, key };
 }
 
@@ -47,11 +56,11 @@ export class DesktopLink {
     this.#link = undefined;
     if (link) {
       link.tunnel.onDisconnect();
-      try { link.port.disconnect(); } catch {}
+      try { link.close(); } catch {}
     }
   }
 
-  async #open() {
+  async #openNative() {
     const port = chrome.runtime.connectNative('app.keyfold.native_host');
     const tunnel = new Kfnm1TunnelClient((frame) => port.postMessage(frame));
     port.onMessage.addListener((frame) => tunnel.onHostFrame(frame));
@@ -59,8 +68,43 @@ export class DesktopLink {
       const unavailable = chrome.runtime.lastError?.message;
       tunnel.onDisconnect(unavailable ? 'missing' : 'desktop_offline');
     });
-    this.#link = { port, tunnel };
+    this.#link = { tunnel, close: () => port.disconnect() };
     await tunnel.handshake();
+  }
+
+  async #openLocal() {
+    const socket = new WebSocket('ws://127.0.0.1:42851/', 'keyfold.kfnm1.v1');
+    const tunnel = new Kfnm1TunnelClient((frame) => socket.send(JSON.stringify(frame)));
+    this.#link = { tunnel, local: true, close: () => socket.close() };
+    socket.onmessage = ({ data }) => {
+      try {
+        if (typeof data !== 'string' || data.length > 1048576) throw new Error();
+        tunnel.onHostFrame(JSON.parse(data));
+      } catch { tunnel.onDisconnect('unverified'); socket.close(); }
+    };
+    socket.onclose = () => tunnel.onDisconnect('desktop_offline');
+    const timeout = setTimeout(() => socket.close(), 2500);
+    try {
+      await new Promise((resolve, reject) => {
+        socket.onopen = resolve;
+        socket.onerror = () => reject(new Error('missing'));
+      });
+      if (socket.protocol !== 'keyfold.kfnm1.v1') throw new Error('unverified');
+      await tunnel.handshake();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async #open() {
+    try {
+      await this.#openNative();
+    } catch (err) {
+      this.#close();
+      if (!/Macintosh/.test(navigator.userAgent)) throw err;
+      await this.#openLocal();
+    }
+    const { tunnel } = this.#link;
     const profile = await makeProfile(tunnel);
     const browser = await browserName();
     const message = (role) => concatBytes(
@@ -69,7 +113,7 @@ export class DesktopLink {
     );
     tunnel.pairingKey.fill(0);
     const proof = bytesToBase64(new Uint8Array(await crypto.subtle.sign('HMAC', profile.key, message('extension'))));
-    Object.assign(this.#link, { profile, browser, proof, challenge: message('desktop') });
+    Object.assign(this.#link, { profile, browser, proof, signing: message('extension'), challenge: message('desktop') });
   }
 
   // One connection attempt at a time, even when the popup and tabs wake the worker together.
@@ -79,7 +123,7 @@ export class DesktopLink {
     return task;
   }
 
-  async #check({ request = false, retry = false, reset = false } = {}) {
+  async #check({ request = false, retry = false, reset = false, code, attempt } = {}) {
     if (retry) {
       this.#close();
       if (reset) await pairingStore((store) => store.delete('desktop'));
@@ -97,37 +141,58 @@ export class DesktopLink {
         try {
           const status = await tunnel.call('status');
           if (status.desktopBridge === true && status.locked === false) {
-            return { ...status, state: 'ready', sasCode: tunnel.sasCode };
+            return { ...status, state: 'ready' };
           }
         } catch (err) {
           if (!['vault_locked', 'approval_required'].includes(err.message)) throw err;
         }
         this.#link.authorized = false;
       }
-      const reply = await tunnel.call('connect', { clientId: profile.clientId, browser, proof, request });
-      this.#link.authorized = false;
+      // Never replay a one-time code on a new connection. Send only proof of
+      // the derived key to the desktop, and require a proof in return.
+      const confirm = Boolean(profile.byCode && attempt === profile.clientId &&
+        !profile.saved && typeof code === 'string' && /^[0-9]{6}$/.test(code));
+      const key = confirm ? await enrollKey(profile.key, code) : profile.key;
+      const tag = confirm ? bytesToBase64(new Uint8Array(
+        await crypto.subtle.sign('HMAC', key, this.#link.signing))) : proof;
+      const reply = await tunnel.call('connect', {
+        clientId: profile.clientId, browser, proof: tag, request, pairByCode: true, confirm
+      });
       if (reply.state !== 'ready') {
-        const state = ['locked', 'pair', 'pending', 'disabled', 'revoked', 'denied'].includes(reply.state)
-          ? reply.state : 'missing';
-        // A grant can be revoked while its original pairing tunnel is still open.
-        if (profile.saved && ['denied', 'pair'].includes(state)) return { locked: true, state: 'revoked' };
-        if (state === 'pending' && request) profile.requested = true;
+        const state = ['locked', 'pair', 'pending', 'disabled', 'revoked', 'denied', 'code', 'incorrect', 'cooldown']
+          .includes(reply.state) ? reply.state : 'unverified';
+        if (profile.saved && ['denied', 'pair', 'code', 'pending'].includes(state)) {
+          return { locked: true, state: 'revoked' };
+        }
+        if (state === 'code' || state === 'incorrect') {
+          if (request && !profile.saved) profile.byCode = true;
+          return { locked: true, state: 'code', incorrect: state === 'incorrect', attempt: profile.clientId };
+        }
+        // Compatibility with older desktop apps is limited to Native Messaging.
+        if (state === 'pending') {
+          if (this.#link.local || profile.byCode) throw new Error('unverified');
+          if (request) profile.requested = true;
+        }
         return { locked: true, state, sasCode: state === 'pending' ? tunnel.sasCode : null };
       }
-      if (!await crypto.subtle.verify('HMAC', profile.key, base64ToBytes(reply.proof), challenge)) {
+      if (!profile.saved && !confirm && (!profile.requested || profile.byCode || this.#link.local)) {
+        throw new Error('unverified');
+      }
+      if (!await crypto.subtle.verify('HMAC', key, base64ToBytes(reply.proof), challenge)) {
         throw new Error('unverified');
       }
       if (!profile.saved) {
-        if (!profile.requested) throw new Error('unverified');
-        const { clientId, key } = profile;
+        const { clientId } = profile;
         await pairingStore((store) => store.put({ clientId, key }, 'desktop'));
         profile.saved = true;
+        profile.key = key;
+        this.#link.proof = tag;
       }
       const status = await tunnel.call('status');
       if (status.desktopBridge !== true || status.locked !== false) return { locked: true, state: 'locked' };
       this.#link.authorized = true;
       this.#retryAt = 0;
-      return { ...status, state: 'ready', sasCode: tunnel.sasCode };
+      return { ...status, state: 'ready' };
     } catch (err) {
       this.#close();
       this.#retryAt = Date.now() + 2000;

@@ -259,6 +259,10 @@ impl VaultController {
             st.browser_access.cancel();
         } else if flag.exists() {
             std::fs::remove_file(flag).map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            if let Err(err) = crate::prepare_browser_connections(self.storage.root_dir()) {
+                eprintln!("无法自动配置浏览器连接：{err}");
+            }
         }
         st.share_session_with_browser = enabled;
         Ok(self.build_chrome_bridge_status(&st))

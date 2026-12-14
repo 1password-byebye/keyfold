@@ -159,21 +159,23 @@ async function copySecret(text, label) {
   showToast(`✓ ${t('app.copied', { label })}`);
 }
 
+const welcome = location.hash === '#connect';
+document.documentElement.classList.toggle('welcome', welcome);
 let refreshing = false;
 let legacyVault;
 let legacyIdentities = [];
 
 async function refreshState(options = {}) {
-  if (refreshing) return;
+  if (refreshing && options.poll) return;
   refreshing = true;
   try {
     let next = await sendBg({ type: options.poll ? 'POPUP_POLL' : 'POPUP_STATUS', ...options });
     if (options.poll && next.state === appState?.state && next.sasCode === appState?.sasCode
-        && next.activeIdentityId === appState?.activeIdentityId) return;
+        && next.attempt === appState?.attempt && next.activeIdentityId === appState?.activeIdentityId) return;
     if (options.poll && !next.locked) next = await sendBg({ type: 'POPUP_STATUS' });
     if (appState?.activeIdentityId !== next.activeIdentityId) closeSheet();
     appState = next;
-    if (!next.locked && !legacyVault) {
+    if (!welcome && !next.locked && !legacyVault) {
       const { LocalEncryptedVault } = await import('../src/shared/local_vault.js');
       legacyVault = new LocalEncryptedVault({ get: async (key) => (await chrome.storage.local.get(key))[key] });
       legacyIdentities = (await legacyVault.status()).identities;
@@ -190,14 +192,22 @@ async function refreshState(options = {}) {
 function render() {
   if (!appState) return;
   const channel = $('channelPill');
-  channel.textContent = t(appState.locked ? 'bridge.notConnected' : 'chrome.channelDesktop');
+  channel.textContent = t(!appState.locked ? 'chrome.channelDesktop' :
+    ['locked', 'pending', 'code', 'pair'].includes(appState.state) ? 'bridge.found' : 'bridge.notConnected');
   channel.classList.toggle('connected', !appState.locked);
+  channel.classList.toggle('found', ['code', 'pending', 'locked', 'pair'].includes(appState.state));
   $('btnAddTop').title = t('app.add');
   $('btnLockTop').title = t('app.lock');
   $('topLangSelect').parentElement.title = t('lang.label');
 
   $('autoLockSelect').value = String(appState.autoLockMinutes || 5);
 
+  $('welcomeDone').classList.toggle('hidden', !welcome || appState.locked);
+  if (appState.state !== 'code') $('pairInput').value = '';
+  if (welcome && !appState.locked) {
+    $('lockedView').classList.add('hidden');
+    return;
+  }
   if (appState.locked) {
     closeSheet();
     $('siteAccountsList').replaceChildren();
@@ -227,10 +237,17 @@ function render() {
     $('pairCode').classList.toggle('hidden', !code);
     $('pairCode').textContent = code || '';
     const manual = ['denied', 'revoked', 'pair'].includes(state);
-    $('connectHelp').classList.toggle('hidden', manual);
-    $('connectHelp').textContent = t(code ? 'bridge.compare' :
-      ['missing', 'unverified'].includes(state) ? 'bridge.setup' : 'bridge.auto');
-    $('btnConnect').classList.toggle('hidden', Boolean(code));
+    const entering = state === 'code';
+    $('pairForm').classList.toggle('hidden', !entering);
+    if (entering) {
+      $('pairInput').value = '';
+      $('pairError').classList.toggle('hidden', !appState.incorrect);
+      $('submitCode').disabled = true;
+      $('pairInput').focus();
+    }
+    $('connectHelp').classList.toggle('hidden', manual || entering || state === 'cooldown');
+    $('connectHelp').textContent = t(code ? 'bridge.compare' : 'bridge.auto');
+    $('btnConnect').classList.toggle('hidden', Boolean(code) || entering || state === 'cooldown');
     $('getDesktop').classList.toggle('hidden', state !== 'missing');
     $('btnConnect').textContent = t(manual
       ? 'bridge.request' : 'chrome.reconnectNative');
@@ -700,8 +717,7 @@ async function runGenerator() {
 function renderSecurityTab() {
   const rows = [
     [t('chrome.connectionMode'), t('chrome.channelDesktop')],
-    [t('chrome.deviceName'), appState.desktopDeviceName],
-    [t('chrome.desktopCode'), appState.sasCode]
+    [t('chrome.deviceName'), appState.desktopDeviceName]
   ];
   $('bridgeDetails').innerHTML = rows.filter(([, value]) => value)
     .map(([key, value]) => `<div class="spec-row"><span>${esc(key)}</span><strong>${esc(value)}</strong></div>`).join('');
@@ -730,6 +746,22 @@ function switchTab(name) {
 document.querySelectorAll('.nav-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
+
+$('finishWelcome').onclick = () => window.close();
+
+$('pairInput').oninput = ({ target }) => {
+  target.value = target.value.replace(/\D/g, '').slice(0, 6);
+  $('pairError').classList.add('hidden');
+  $('submitCode').disabled = target.value.length !== 6;
+};
+$('pairForm').onsubmit = (event) => {
+  event.preventDefault();
+  const code = $('pairInput').value;
+  if (appState.state !== 'code' || !/^[0-9]{6}$/.test(code)) return;
+  $('submitCode').disabled = true;
+  $('pairInput').value = '';
+  refreshState({ request: true, code, attempt: appState.attempt });
+};
 
 $('btnConnect').onclick = () => refreshState({
   request: true, retry: true, reset: appState.state === 'revoked'
@@ -1036,5 +1068,8 @@ $('autoLockSelect').addEventListener('change', async () => {
     if (appState) render();
   });
   await refreshState({ request: true });
-  setInterval(() => refreshState({ poll: true, request: appState?.state !== 'denied' }), 1000);
+  const timer = setInterval(() => {
+    if (welcome && !appState?.locked) { clearInterval(timer); return; }
+    refreshState({ poll: true, request: !['denied', 'revoked'].includes(appState?.state) });
+  }, 1000);
 })();

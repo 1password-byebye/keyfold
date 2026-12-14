@@ -4,6 +4,8 @@ mod browser_access;
 pub mod chrome_bridge;
 pub mod desktop_server;
 mod extension;
+#[cfg(windows)]
+pub use extension::prepare_browser_connections;
 pub mod lan_peer;
 pub mod migration_bridge;
 pub mod models;

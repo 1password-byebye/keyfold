@@ -236,32 +236,49 @@ try {
     args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext]
   });
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-  let popup = await ctx.newPage();
-  popup.setDefaultTimeout(9500);
-  popup.on('pageerror', (e) => console.error('Popup error:', e.message));
-  const popupUrl = new URL('popup/popup.html', worker.url()).href.replace('/src/popup/', '/popup/');
-  await popup.goto(popupUrl);
-  await popup.locator('#pairCode').waitFor({ state: 'visible' });
+  const popupUrl = new URL('../popup/popup.html', worker.url()).href;
+  const welcome = await until(() => ctx.pages().find((p) => p.url() === popupUrl + '#connect'),
+    'Installation must open a connection page');
+  welcome.setDefaultTimeout(9500);
+  await welcome.waitForSelector('#pairInput:visible');
   await app.waitForSelector('#denyBrowser');
-  assert((await app.locator('#modalBody').innerText()).includes(await popup.locator('#pairCode').innerText()));
-  if (out) await popup.screenshot({ path: path.join(out, 'pair.png'), clip:{x:0,y:0,width:392,height:496} });
+  assert.equal(await app.locator('#allowBrowser').count(), 0, 'Cannot approve a code request with a click');
   await app.click('#denyBrowser');
-  await popup.waitForSelector('#btnConnect:visible');
-  assert.equal(await popup.locator('#unlockedView').isVisible(), false);
+  await welcome.waitForSelector('#btnConnect:visible');
+  assert.equal(await welcome.locator('#welcomeDone').isVisible(), false);
+  await welcome.close();
+  async function toolbar() {
+    const popup = await ctx.newPage();
+    popup.setDefaultTimeout(9500);
+    popup.on('pageerror', (e) => console.error('Popup error:', e.message));
+    await popup.goto(popupUrl);
+    return popup;
+  }
+  let popup = await toolbar();
   await popup.click('#btnConnect');
-  await app.waitForSelector('#allowBrowser');
-  await popup.close(); // Switching to the real desktop closes an action popup.
-  await app.click('#allowBrowser');
-  await app.waitForSelector('#extensionConnection.ok');
-  popup = await ctx.newPage();
-  popup.setDefaultTimeout(9500);
-  await popup.goto(popupUrl);
+  await popup.waitForSelector('#pairInput:visible');
+  if (out) await popup.screenshot({ path: path.join(out, 'pair.png'), clip:{x:0,y:0,width:392,height:496} });
+  await popup.close(); // Switching to the desktop closes an action popup.
+  await app.waitForSelector('#desktopCode:visible');
+  const code = await app.innerText('#desktopCode');
+  assert.match(code, /^[0-9]{6}$/);
+  popup = await toolbar();
+  await popup.fill('#pairInput', code === '000000' ? '000001' : '000000');
+  await popup.click('#submitCode');
+  await popup.waitForSelector('#pairError:visible');
+  assert.equal(await popup.locator('#unlockedView').isVisible(), false);
+  await popup.fill('#pairInput', code);
+  await popup.click('#submitCode');
   await popup.waitForSelector('#unlockedView:visible');
+  await app.waitForSelector('#extensionConnection.ok');
+  await app.waitForSelector('#desktopCode', { state: 'hidden' });
   await app.evaluate(() => api('/api/chrome/forget', {}));
   await popup.waitForSelector('#lockedView:visible');
   assert.match(await popup.innerText('#lockedTitle'), /重新授权|Approval needed/);
   await popup.click('#btnConnect');
-  await app.click('#allowBrowser');
+  await app.waitForSelector('#desktopCode:visible');
+  await popup.fill('#pairInput', await app.innerText('#desktopCode'));
+  await popup.click('#submitCode');
   await popup.waitForSelector('#unlockedView:visible');
   await popup.click('[data-tab=Security]');
   await popup.click('#btnReconnectNative');
@@ -271,7 +288,7 @@ try {
   await popup.close();
   console.log('PASS no access before approval, rejection, approval, automatic reconnect');
   console.log('Connected to the bundled desktop host. Test server', site);
-  const page = ctx.pages()[0];
+  const page = ctx.pages()[0] || await ctx.newPage();
   page.setDefaultTimeout(6000);
   const cdp = await ctx.newCDPSession(page);
   const snap = (name) => out && page.screenshot({ path: path.join(out, name + '.png') });

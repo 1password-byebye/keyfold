@@ -273,10 +273,34 @@
     "message": "Allow {browser} to use your passwords?"
   },
   "bridge_auto": {
-    "message": "Keyfold will connect automatically when ready."
+    "message": "Connecting automatically…"
+  },
+  "bridge_code": {
+    "message": "Enter the 6-digit code"
+  },
+  "bridge_codeHelp": {
+    "message": "Enter this code in the Keyfold extension to let this browser use unlocked passwords. It expires in 2 minutes. Never enter it on a website."
+  },
+  "bridge_codeHint": {
+    "message": "Find the code in Keyfold on this computer. You only need it the first time."
+  },
+  "bridge_codeTitle": {
+    "message": "Connect {browser}"
   },
   "bridge_compare": {
     "message": "Choose Allow only if you started this connection and both codes match."
+  },
+  "bridge_connect": {
+    "message": "Connect"
+  },
+  "bridge_connectedHint": {
+    "message": "Your passwords are ready to use. This browser will reconnect whenever you open and unlock Keyfold."
+  },
+  "bridge_cooldown": {
+    "message": "Too many attempts"
+  },
+  "bridge_cooldownHint": {
+    "message": "After 3 incorrect codes, wait 30 seconds before trying again."
   },
   "bridge_copied": {
     "message": "Copied {copied}, skipped {skipped} duplicates, failed {failed}."
@@ -314,11 +338,14 @@
   "bridge_forgetConfirm": {
     "message": "All browsers will need your approval again. Continue?"
   },
+  "bridge_found": {
+    "message": "Desktop app found"
+  },
   "bridge_getDesktop": {
     "message": "Get Keyfold for desktop"
   },
   "bridge_guide": {
-    "message": "Select Keyfold in the toolbar. Compare the codes and allow the connection on your computer."
+    "message": "Open and unlock Keyfold on this computer, then enter its 6-digit code in the extension."
   },
   "bridge_local": {
     "message": "Encrypted connection on this computer only."
@@ -329,6 +356,9 @@
   "bridge_lockedHint": {
     "message": "Unlock the Keyfold desktop app to use your passwords."
   },
+  "bridge_manualMac": {
+    "message": "Automatic connection is unavailable. Click Start installation and allow Keyfold to set up the connection."
+  },
   "bridge_migrate": {
     "message": "Import older Keyfold records from this browser"
   },
@@ -336,13 +366,13 @@
     "message": "Copy to “{name}” on this computer. Duplicates are skipped and originals stay in this browser."
   },
   "bridge_missing": {
-    "message": "Connect to Keyfold on this computer"
+    "message": "Open Keyfold on this computer"
   },
   "bridge_missingHint": {
-    "message": "Install and open the Keyfold desktop app to get started."
+    "message": "We’re looking for the desktop app. Make sure the latest Keyfold is installed and running on this computer."
   },
   "bridge_notConnected": {
-    "message": "Waiting for desktop"
+    "message": "Not connected"
   },
   "bridge_offline": {
     "message": "Open Keyfold on your computer"
@@ -388,6 +418,9 @@
   },
   "bridge_unverifiedHint": {
     "message": "Update both Keyfold and its extension, then try again."
+  },
+  "bridge_wrongCode": {
+    "message": "That code didn’t match. Check it and try again."
   },
   "chrome_accountCount": {
     "message": "Accounts · {count}"
@@ -663,7 +696,7 @@
     "message": "Unlock Keyfold first."
   },
   "extension_macLocal": {
-    "message": "After installation, select Keyfold in the browser toolbar and approve the connection on your Mac. Then just unlock on your Mac."
+    "message": "Enter the 6-digit code shown on your Mac in the extension. After that, unlock Keyfold to reconnect automatically."
   },
   "extension_macSystem": {
     "message": "Use your Mac vault in Safari. Enable system AutoFill and select Keyfold. No separate extension is required."
@@ -1386,13 +1419,13 @@
     "message": "Not Registered"
   },
   "win_chromePipeConnected": {
-    "message": "Connections {count} · Verification code {sas}"
+    "message": "Connected browser sessions · {count}"
   },
   "win_chromePipeLive": {
     "message": "Extension connection"
   },
   "win_chromePipeWaiting": {
-    "message": "Waiting for a connection. After installation, click Keyfold in the browser toolbar."
+    "message": "Open Keyfold in your browser. For the first connection, enter the 6-digit code from this computer in the extension."
   },
   "win_chromeRegBtn": {
     "message": "Register for all browsers"

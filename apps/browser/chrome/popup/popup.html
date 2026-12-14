@@ -39,12 +39,27 @@
     </div>
     <div class="card connect-card">
       <div id="pairCode" class="hidden" aria-live="polite"></div>
+      <form id="pairForm" class="hidden" autocomplete="off">
+        <input id="pairInput" class="input" type="text" inputmode="numeric" autocomplete="off"
+               spellcheck="false" aria-labelledby="lockedTitle" aria-describedby="pairError" placeholder="000000" maxlength="7" required />
+        <p id="pairError" class="hidden" role="alert" data-i18n="bridge.wrongCode"></p>
+        <button id="submitCode" class="btn primary" type="submit" data-i18n="bridge.connect" disabled>连接</button>
+      </form>
       <p id="connectHelp"></p>
       <button id="btnConnect" class="btn primary" data-i18n="chrome.reconnectNative">重新连接</button>
       <a id="getDesktop" class="btn link hidden" target="_blank" rel="noopener noreferrer"
          href="https://github.com/1password-byebye/keyfold" data-i18n="bridge.getDesktop">获取桌面版</a>
     </div>
     <p class="local-note" data-i18n="bridge.local">仅在这台电脑上连接，通信全程加密。</p>
+  </main>
+
+  <main id="welcomeDone" class="view hidden">
+    <div class="hero">
+      <img src="../icons/icon128.png" alt="" class="hero-icon" />
+      <h1 data-i18n="chrome.channelDesktop"></h1>
+      <p data-i18n="bridge.connectedHint"></p>
+    </div>
+    <button id="finishWelcome" class="btn primary" data-i18n="app.done"></button>
   </main>
 
   <!-- Unlocked Main View -->

@@ -41,6 +41,13 @@ fn main() {
         }
     };
 
+    #[cfg(windows)]
+    if !headless && _chrome_bridge.is_some()
+        && let Err(err) = keyfold_windows::prepare_browser_connections(&vault_dir)
+    {
+        eprintln!("无法自动配置浏览器连接：{err}");
+    }
+
     // 3. Start hardened local Indigo 21 Desktop UI host (ephemeral 127.0.0.1 + one-time 256-bit capability token).
     let ui_server = match start_desktop_ui_server(vault.clone()) {
         Ok(s) => s,

@@ -72,13 +72,22 @@ func macBrowserChromiumRoundTrip() async throws {
     try process.run()
     defer { if process.isRunning { process.terminate() } }
     let deadline = ContinuousClock.now.advanced(by: .seconds(45))
+    let discoveryConfig = home.appendingPathComponent("discover")
     let approval = home.appendingPathComponent("approval")
+    var discovery: BrowserDiscovery?
+    defer { discovery?.stop() }
+    var lastPrompt: UUID?
     var revoked = false
     while process.isRunning && ContinuousClock.now < deadline {
-        if let prompt = bridge.pending, let code = try? String(contentsOf: approval, encoding: .utf8) {
-            try #require(prompt.code == code)
-            try bridge.decide(prompt, allow: true)
-            try FileManager.default.removeItem(at: approval)
+        if discovery == nil, let config = try? String(contentsOf: discoveryConfig, encoding: .utf8) {
+            let lines = config.components(separatedBy: "\n")
+            let port = try #require(UInt16(lines[0]))
+            discovery = try BrowserDiscovery(bridge: bridge, origins: [lines[1]], port: port)
+        }
+        if let prompt = bridge.pending, prompt.id != lastPrompt {
+            try #require(prompt.enterInBrowser && prompt.code.count == 6 && grants.entries.isEmpty)
+            lastPrompt = prompt.id
+            try prompt.code.write(to: approval, atomically: true, encoding: .utf8)
         }
         if !revoked && FileManager.default.fileExists(atPath: home.appendingPathComponent("forget").path) {
             try bridge.forget()
@@ -88,6 +97,7 @@ func macBrowserChromiumRoundTrip() async throws {
     }
     try #require(!process.isRunning)
     #expect(process.terminationStatus == 0)
+    #expect(bridge.autoConnectAvailable)
     #expect(revoked && grants.entries.isEmpty)
     #expect(vault.items.contains { $0.username == "migrated" && $0.primaryOTPField != nil })
 }

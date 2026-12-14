@@ -104,7 +104,7 @@ pub fn resolve_native_host_binary(vault_dir: &Path) -> PathBuf {
     }
 }
 
-/// Materialize only after an explicit setup request. Reusing the same bytes
+/// Reusing the same bytes on startup and during manual setup
 /// avoids replacing a helper that another browser currently has open.
 pub(crate) fn prepare_native_host(vault_dir: &Path) -> Result<PathBuf, String> {
     let path = resolve_native_host_binary(vault_dir);
@@ -140,6 +140,19 @@ fn browser_manifest_path(vault_dir: &Path, browser: Browser) -> PathBuf {
     vault_dir.join("native-host").join(browser.name()).join(format!("{NATIVE_HOST_NAME}.json"))
 }
 
+/// Leave a working, manually selected host (including custom builds) alone.
+#[cfg(windows)]
+pub(crate) fn has_custom_host(root: &Path, browser: Browser) -> bool {
+    WIN_BROWSER_KEYS.iter()
+        .find(|(name, _)| *name == browser.name())
+        .and_then(|(_, key)| windows_registry::CURRENT_USER.open(*key).ok())
+        .and_then(|entry| entry.get_string("").ok())
+        .is_some_and(|value| {
+            let path = Path::new(&value);
+            path != browser_manifest_path(root, browser) && path.is_file()
+        })
+}
+
 pub(crate) fn register_browser_host(
     vault_dir: &Path,
     browser: Browser,
@@ -160,12 +173,20 @@ pub(crate) fn register_browser_host(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    crate::storage::atomic_write(&path, manifest.as_bytes())?;
+    if fs::read(&path).as_deref().ok() != Some(manifest.as_bytes()) {
+        crate::storage::atomic_write(&path, manifest.as_bytes())?;
+    }
     #[cfg(windows)]
     {
         let (_, key) = WIN_BROWSER_KEYS.iter()
             .find(|(name, _)| *name == browser.name())
             .ok_or("extension.registerFailed")?;
+        if windows_registry::CURRENT_USER.open(*key)
+            .and_then(|entry| entry.get_string(""))
+            .is_ok_and(|value| Path::new(&value) == path)
+        {
+            return Ok(());
+        }
         windows_registry::CURRENT_USER.create(*key)
             .and_then(|entry| entry.set_string("", path.to_string_lossy().as_ref()))
             .map_err(|_| "extension.registerFailed")?;
@@ -229,6 +250,8 @@ pub fn register_chrome_native_host(
 }
 
 pub fn unregister_chrome_native_host(vault_dir: &Path) -> Result<Vec<ChromeBrowserRegistration>, String> {
+    #[cfg(windows)]
+    crate::storage::atomic_write(&vault_dir.join("disable-browser-registration"), b"disabled")?;
     let manifest_path = native_host_manifest_path(vault_dir);
     let _ = fs::remove_file(&manifest_path);
 

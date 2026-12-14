@@ -110,11 +110,13 @@ public enum MacExtensionRegistration {
         })
     }
 
+    static let allowedOrigins: Set<String> = Set(MacExtensionBrowser.allCases.compactMap { browser in
+        guard browser != .safari, let id = try? extensionID(browser) else { return nil }
+        return "chrome-extension://\(id)"
+    })
+
     public static func accepts(_ origin: String) -> Bool {
-        [.chrome, .edge, .brave, .chromium].contains { (browser: MacExtensionBrowser) in
-            guard let id = try? extensionID(browser) else { return false }
-            return origin == "chrome-extension://\(id)/"
-        }
+        allowedOrigins.contains { origin == $0 + "/" }
     }
 
     // Use the macOS folder picker to get a one-time sandbox grant. No script,
@@ -155,6 +157,44 @@ public enum MacExtensionRegistration {
     }
 }
 
+struct MacBrowserPrompt: View {
+    let prompt: MacBrowserBridge.Prompt
+    let decide: (Bool) -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            KeyfoldBrandIcon(width: 56)
+            Text(kfTr(prompt.enterInBrowser ? "bridge.codeTitle" : "bridge.allowTitle",
+                      ["browser": prompt.browser]))
+                .font(.title2.bold())
+                .foregroundStyle(Indigo21.ink)
+            Text(verbatim: prompt.code)
+                .font(.system(size: 36, weight: .semibold, design: .monospaced))
+                .tracking(5)
+                .foregroundStyle(Indigo21.brandBase)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 14))
+                .privacySensitive()
+            Text(kfTr(prompt.enterInBrowser ? "bridge.codeHelp" : "bridge.compare"))
+                .foregroundStyle(Indigo21.sub)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                if !prompt.enterInBrowser {
+                    IndigoPrimaryButton(kfTr("bridge.allow")) { decide(true) }
+                }
+                IndigoSecondaryButton(kfTr("bridge.deny")) { decide(false) }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(30)
+        .frame(width: 396)
+        .background(Indigo21.bg)
+        .interactiveDismissDisabled()
+    }
+}
+
 struct MacBrowserExtensionView: View {
     @ObservedObject var vault: VaultController
     let browser: MacExtensionBrowser
@@ -177,9 +217,12 @@ struct MacBrowserExtensionView: View {
                     Text(kfTr("extension.macLocal")).foregroundStyle(Indigo21.sub)
                     installer
                     Toggle(kfTr("win.chromeShareTitle"), isOn: $bridge.enabled)
-                    Text(kfTr(!bridge.available ? "extension.registerFailed" :
-                        (bridge.connected ? "chrome.channelDesktop" : "win.chromePipeWaiting")))
-                        .font(.callout).foregroundStyle(.secondary)
+                    if bridge.enabled {
+                        Text(kfTr(bridge.connected ? "chrome.channelDesktop" :
+                            (bridge.autoConnectAvailable ? "win.chromePipeWaiting" :
+                             (bridge.available ? "bridge.manualMac" : "extension.registerFailed"))))
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     Button(kfTr("bridge.forget")) { confirmForget = true }
                         .confirmationDialog(kfTr("bridge.forgetConfirm"), isPresented: $confirmForget, titleVisibility: .visible) {
                             Button(kfTr("bridge.forget"), role: .destructive) {
@@ -233,8 +276,11 @@ struct MacBrowserExtensionView: View {
                         preparing = true
                         defer { preparing = false }
                         do {
-                            guard bridge.available else { throw URLError(.cannotConnectToHost) }
-                            guard try await MacExtensionRegistration.install(browser) else { return }
+                            // Only ask for a folder if automatic discovery cannot bind locally.
+                            if !bridge.autoConnectAvailable {
+                                guard bridge.available else { throw URLError(.cannotConnectToHost) }
+                                guard try await MacExtensionRegistration.install(browser) else { return }
+                            }
                         } catch {
                             onToast(kfTr("extension.registerFailed"))
                             return

@@ -267,6 +267,39 @@ pub(crate) struct InstallResult {
     revealed: bool,
 }
 
+/// Prepare the bridge for the current OS user only. No browser is launched,
+/// no extension is installed, and this does not grant access to any vault.
+#[cfg(any(windows, test))]
+fn registration_plan(root: &Path) -> Result<Vec<(Browser, String)>, String> {
+    if root.join("disable-browser-registration").exists() || root.join("disable-browser-sharing").exists() {
+        return Ok(Vec::new());
+    }
+    let config = Distribution::bundled()?;
+    Browser::ALL.into_iter().map(|browser| {
+        let id = match config.listing(browser)? {
+            Some((id, _)) => id.to_owned(),
+            None => config.unpacked_id()?,
+        };
+        Ok((browser, id))
+    }).collect()
+}
+
+#[cfg(windows)]
+pub fn prepare_browser_connections(root: &Path) -> Result<(), String> {
+    let plan = registration_plan(root)?;
+    if plan.is_empty() { return Ok(()); }
+    let binary = platform_win::prepare_native_host(root)?;
+    let mut result = Ok(());
+    for (browser, id) in plan {
+        if !platform_win::has_custom_host(root, browser)
+            && let Err(error) = platform_win::register_browser_host(root, browser, &binary, &id)
+        {
+            result = Err(error);
+        }
+    }
+    result
+}
+
 pub(crate) fn install(root: &Path, browser: Browser) -> Result<InstallResult, String> {
     let distribution = Distribution::bundled()?;
     let binary = platform_win::prepare_native_host(root)?;
@@ -284,6 +317,8 @@ pub(crate) fn install(root: &Path, browser: Browser) -> Result<InstallResult, St
     };
     // Register first, so the extension's onInstalled handshake can succeed immediately.
     platform_win::register_browser_host(root, browser, &binary, &id)?;
+    #[cfg(windows)]
+    let _ = fs::remove_file(root.join("disable-browser-registration"));
     let browser_opened = browser
         .executable()
         .is_some_and(|path| Command::new(path).arg(&page).spawn().is_ok());
@@ -299,6 +334,29 @@ pub(crate) fn install(root: &Path, browser: Browser) -> Result<InstallResult, St
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_install_registers_only_product_ids_and_respects_opt_out() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        let config = Distribution::bundled().unwrap();
+        let plan = registration_plan(&root).unwrap();
+        assert_eq!(plan.len(), Browser::ALL.len());
+        for (browser, id) in plan {
+            assert!(platform_win::is_valid_chrome_extension_id(&id));
+            if let Some((store, _)) = config.listing(browser).unwrap() {
+                assert_eq!(store, id);
+            } else {
+                assert_eq!(config.unpacked_id().unwrap(), id);
+            }
+        }
+        for flag in ["disable-browser-registration", "disable-browser-sharing"] {
+            fs::write(root.join(flag), b"disabled").unwrap();
+            assert!(registration_plan(&root).unwrap().is_empty());
+            fs::remove_file(root.join(flag)).unwrap();
+        }
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn use_only_exact_store_listings_and_prefer_edge_for_edge() {

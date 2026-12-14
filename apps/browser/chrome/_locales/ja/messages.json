@@ -273,10 +273,34 @@
     "message": "{browser} にパスワードの使用を許可しますか？"
   },
   "bridge_auto": {
-    "message": "準備ができると自動接続します。"
+    "message": "自動接続しています…"
+  },
+  "bridge_code": {
+    "message": "6 桁の接続コードを入力"
+  },
+  "bridge_codeHelp": {
+    "message": "Keyfold 拡張機能にこのコードを入力すると、このブラウザでロック解除済みのパスワードを使えます。有効期限は 2 分です。ウェブサイトには入力しないでください。"
+  },
+  "bridge_codeHint": {
+    "message": "このパソコンの Keyfold に表示されたコードを入力してください。入力は初回のみです。"
+  },
+  "bridge_codeTitle": {
+    "message": "{browser} を接続"
   },
   "bridge_compare": {
     "message": "自分で接続を開始し、両方の数字が一致した場合のみ「許可」を選んでください。"
+  },
+  "bridge_connect": {
+    "message": "接続"
+  },
+  "bridge_connectedHint": {
+    "message": "パスワードを使えるようになりました。次回からは Keyfold を開いてロックを解除すると自動的に接続します。"
+  },
+  "bridge_cooldown": {
+    "message": "試行回数が上限に達しました"
+  },
+  "bridge_cooldownHint": {
+    "message": "コードを 3 回間違えました。30 秒後にもう一度接続してください。"
   },
   "bridge_copied": {
     "message": "コピー {copied} 件、重複 {skipped} 件、失敗 {failed} 件。"
@@ -314,11 +338,14 @@
   "bridge_forgetConfirm": {
     "message": "すべてのブラウザで再度許可が必要になります。続けますか？"
   },
+  "bridge_found": {
+    "message": "デスクトップ版が見つかりました"
+  },
   "bridge_getDesktop": {
     "message": "デスクトップ版を入手"
   },
   "bridge_guide": {
-    "message": "ツールバーの Keyfold を選び、パソコンで数字を確認して接続を許可します。"
+    "message": "インストール後、パソコンの Keyfold を開いてロックを解除し、表示された 6 桁のコードを拡張機能に入力してください。"
   },
   "bridge_local": {
     "message": "このパソコン内だけで暗号化して通信します。"
@@ -329,6 +356,9 @@
   "bridge_lockedHint": {
     "message": "デスクトップ版 Keyfold のロックを解除するとパスワードを使えます。"
   },
+  "bridge_manualMac": {
+    "message": "自動接続できません。「インストールを開始」をクリックし、接続の設定を許可してください。"
+  },
   "bridge_migrate": {
     "message": "ブラウザに保存済みのデータを読み込む"
   },
@@ -336,13 +366,13 @@
     "message": "このパソコンの「{name}」にコピーします。重複はスキップし、ブラウザの元データは残します。"
   },
   "bridge_missing": {
-    "message": "パソコンの Keyfold に接続"
+    "message": "パソコンで Keyfold を開く"
   },
   "bridge_missingHint": {
-    "message": "まずデスクトップ版 Keyfold をインストールして開いてください。"
+    "message": "デスクトップ版を探しています。このパソコンに最新版の Keyfold をインストールして開いてください。"
   },
   "bridge_notConnected": {
-    "message": "接続待ち"
+    "message": "未接続"
   },
   "bridge_offline": {
     "message": "パソコンで Keyfold を開く"
@@ -388,6 +418,9 @@
   },
   "bridge_unverifiedHint": {
     "message": "デスクトップ版と拡張機能を更新してやり直してください。"
+  },
+  "bridge_wrongCode": {
+    "message": "コードが違います。確認して再入力してください。"
   },
   "chrome_accountCount": {
     "message": "{count} 件"
@@ -663,7 +696,7 @@
     "message": "先に Keyfold をロック解除してください。"
   },
   "extension_macLocal": {
-    "message": "インストール後、ブラウザのツールバーで Keyfold を選択し、Mac で接続を許可してください。以降は Mac でのロック解除だけで使えます。"
+    "message": "Mac に表示された 6 桁のコードを拡張機能に入力してください。次回からは Keyfold のロックを解除すると自動接続します。"
   },
   "extension_macSystem": {
     "message": "Safari ではシステムの自動入力を有効にし、Keyfold を選ぶだけで Mac の保管庫を使用できます。追加の拡張機能は不要です。"
@@ -1386,13 +1419,13 @@
     "message": "未登録"
   },
   "win_chromePipeConnected": {
-    "message": "接続数 {count} · 照合コード {sas}"
+    "message": "ブラウザの接続数 {count}"
   },
   "win_chromePipeLive": {
     "message": "拡張機能の接続状況"
   },
   "win_chromePipeWaiting": {
-    "message": "未接続です。インストール後、ブラウザのツールバーで Keyfold をクリックしてください。"
+    "message": "ブラウザで Keyfold を開きます。初回のみ、パソコンに表示された 6 桁のコードを拡張機能に入力してください。"
   },
   "win_chromeRegBtn": {
     "message": "全ブラウザに登録"

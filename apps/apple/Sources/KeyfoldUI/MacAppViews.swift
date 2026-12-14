@@ -72,21 +72,16 @@ public struct KeyfoldMacRootView: View {
         }
         .background(Indigo21.bg)
         .environment(\.locale, i18n.effectiveFoundationLocale)
-        .onAppear { browserBridge.start(vault) }
+        .onAppear { browserBridge.start(vault, origins: MacExtensionRegistration.allowedOrigins) }
         .onChange(of: vault.isUnlocked) { _, unlocked in
             if !unlocked { browserBridge.invalidate() }
         }
         .onReceive(browserBridge.$pending) { browserPrompt = $0 }
-        .alert(item: $browserPrompt) { prompt in
-            Alert(title: Text(kfTr("bridge.allowTitle", ["browser": prompt.browser])),
-                  message: Text(prompt.code + "\n\n" + kfTr("bridge.compare")),
-                  primaryButton: .cancel(Text(kfTr("bridge.deny"))) {
-                      try? browserBridge.decide(prompt, allow: false)
-                  },
-                  secondaryButton: .default(Text(kfTr("bridge.allow"))) {
-                      do { try browserBridge.decide(prompt, allow: true) }
-                      catch { showToast(kfTr("extension.registerFailed")) }
-                  })
+        .sheet(item: $browserPrompt) { prompt in
+            MacBrowserPrompt(prompt: prompt) { allow in
+                do { try browserBridge.decide(prompt, allow: allow) }
+                catch { showToast(kfTr("extension.registerFailed")) }
+            }
         }
         .sheet(isPresented: $showCreateWizard) {
             CreateIdentityWizardView(
