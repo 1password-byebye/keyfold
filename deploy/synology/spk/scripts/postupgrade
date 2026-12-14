@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+umask 0077
+
+VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/keyfold-sync/var}"
+UPGRADE_DIR="${SYNOPKG_TEMP_UPGRADE_FOLDER:-}"
+
+if [ -n "${UPGRADE_DIR}" ] && [ -d "${UPGRADE_DIR}/var_backup" ]; then
+    mkdir -p "${VAR_DIR}"
+    chmod 700 "${VAR_DIR}"
+    for item in data syncd.env admin.secret; do
+        if [ -e "${UPGRADE_DIR}/var_backup/${item}" ] && [ ! -e "${VAR_DIR}/${item}" ]; then
+            cp -a "${UPGRADE_DIR}/var_backup/${item}" "${VAR_DIR}/"
+        fi
+    done
+    [ -f "${VAR_DIR}/admin.secret" ] && chmod 600 "${VAR_DIR}/admin.secret"
+    [ -f "${VAR_DIR}/syncd.env" ] && chmod 600 "${VAR_DIR}/syncd.env"
+fi
+
+exit 0

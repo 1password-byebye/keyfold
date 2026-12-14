@@ -13,6 +13,7 @@ xcuserdata/
 *.p8
 *.pem
 *.spk
+dist/
 apps/android/.gradle/
 apps/android/build/
 apps/android/app/build/

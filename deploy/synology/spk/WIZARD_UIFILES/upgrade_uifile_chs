@@ -1,0 +1,10 @@
+[
+    {
+        "step_title": "升级 Keyfold 同步中心",
+        "items": [
+            {
+                "desc": "升级过程将自动完整保留 /var/packages/keyfold-sync/var 下的全部只追加密文空间、KFW1 根密钥信封、已授权设备哈希与管理台密钥，无需重新配对客户端。"
+            }
+        ]
+    }
+]

@@ -1,0 +1,15 @@
+{
+    ".url": {
+        "SYNO.SDS.KeyfoldSync": {
+            "type": "url",
+            "allUsers": false,
+            "title": "Keyfold 同步中心",
+            "desc": "零明文盲密文数据同步中心管理台（设备接入审批、全盘 SHA-256 巡检与密文归档）",
+            "icon": "images/icon_{0}.png",
+            "protocol": "http",
+            "port": "18443",
+            "url": "/",
+            "allowMultiInstance": false
+        }
+    }
+}

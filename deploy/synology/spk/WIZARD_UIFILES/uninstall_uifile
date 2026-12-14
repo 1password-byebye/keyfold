@@ -1,0 +1,18 @@
+[
+    {
+        "step_title": "Uninstall Keyfold Sync",
+        "items": [
+            {
+                "type": "multiselect",
+                "desc": "Data Preservation Policy (Recommended: KEEP encrypted ciphertext objects)",
+                "subitems": [
+                    {
+                        "key": "wizard_keep_data",
+                        "desc": "Keep all encrypted ciphertext objects (.kfobj), KFW1 root-wraps, and device registry for future re-installation or recovery",
+                        "defaultValue": true
+                    }
+                ]
+            }
+        ]
+    }
+]

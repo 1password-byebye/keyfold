@@ -1,0 +1,62 @@
+[
+    {
+        "step_title": "Keyfold Sync Security Configuration",
+        "items": [
+            {
+                "desc": "Keyfold Sync stores ONLY client-encrypted immutable ciphertext (KFR1/KFW1). It NEVER receives your Master Password or Emergency Kit Secret Key. A 256-bit Admin Console secret will be generated automatically inside /var/packages/keyfold-sync/var/admin.secret (chmod 0600)."
+            },
+            {
+                "type": "textfield",
+                "desc": "Sync Data Plane Port (Protocol v0, default 8443)",
+                "subitems": [
+                    {
+                        "key": "wizard_sync_port",
+                        "desc": "Sync API Port",
+                        "defaultValue": "8443",
+                        "validator": {
+                            "allowBlank": false,
+                            "regex": {
+                                "expr": "/^[1-9][0-9]{3,4}$/",
+                                "errorText": "Enter a valid TCP port (1024-65535)."
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "type": "singleselect",
+                "desc": "Sync API Bind Policy (Recommend 127.0.0.1 behind DSM HTTPS Reverse Proxy)",
+                "subitems": [
+                    {
+                        "key": "wizard_bind_loopback",
+                        "desc": "127.0.0.1 only (Recommended — use DSM HTTPS Reverse Proxy)",
+                        "defaultValue": true
+                    },
+                    {
+                        "key": "wizard_bind_lan",
+                        "desc": "0.0.0.0 (LAN / VPN direct bind — protect with DSM Firewall)",
+                        "defaultValue": false
+                    }
+                ]
+            },
+            {
+                "type": "textfield",
+                "desc": "Per-Space Storage Quota in MiB (default 512 MiB)",
+                "subitems": [
+                    {
+                        "key": "wizard_quota_mib",
+                        "desc": "Quota (MiB)",
+                        "defaultValue": "512",
+                        "validator": {
+                            "allowBlank": false,
+                            "regex": {
+                                "expr": "/^[1-9][0-9]{1,4}$/",
+                                "errorText": "Enter an integer between 10 and 99999 MiB."
+                            }
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+]

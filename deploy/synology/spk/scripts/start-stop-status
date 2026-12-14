@@ -1,0 +1,97 @@
+#!/bin/sh
+set -eu
+umask 0077
+
+PKG_DEST="${SYNOPKG_PKGDEST:-/var/packages/keyfold-sync/target}"
+VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/keyfold-sync/var}"
+BIN="${PKG_DEST}/bin/keyfold-syncd"
+ENV_FILE="${VAR_DIR}/syncd.env"
+PID_FILE="${VAR_DIR}/keyfold-syncd.pid"
+LOG_FILE="${VAR_DIR}/service.log"
+
+load_env() {
+    if [ -f "${ENV_FILE}" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "${ENV_FILE}"
+        set +a
+    fi
+    export KEYFOLD_DATA_DIR="${KEYFOLD_DATA_DIR:-${VAR_DIR}/data}"
+    export KEYFOLD_ADMIN_SECRET_FILE="${KEYFOLD_ADMIN_SECRET_FILE:-${VAR_DIR}/admin.secret}"
+    export KEYFOLD_BIND="${KEYFOLD_BIND:-127.0.0.1:8443}"
+    export KEYFOLD_ADMIN_BIND="${KEYFOLD_ADMIN_BIND:-0.0.0.0:18443}"
+}
+
+is_running() {
+    if [ -f "${PID_FILE}" ]; then
+        PID="$(cat "${PID_FILE}" 2>/dev/null || true)"
+        if [ -n "${PID}" ] && kill -0 "${PID}" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+start_service() {
+    if is_running; then
+        return 0
+    fi
+    mkdir -p "${VAR_DIR}/data/spaces"
+    chmod 700 "${VAR_DIR}" "${VAR_DIR}/data" "${VAR_DIR}/data/spaces"
+    load_env
+
+    "${BIN}" >> "${LOG_FILE}" 2>&1 &
+    NEW_PID=$!
+    printf '%s\n' "${NEW_PID}" > "${PID_FILE}"
+    chmod 600 "${PID_FILE}" "${LOG_FILE}" 2>/dev/null || true
+
+    # Wait briefly to verify clean startup.
+    sleep 1
+    if ! kill -0 "${NEW_PID}" 2>/dev/null; then
+        rm -f "${PID_FILE}"
+        return 1
+    fi
+    return 0
+}
+
+stop_service() {
+    if ! is_running; then
+        rm -f "${PID_FILE}"
+        return 0
+    fi
+    PID="$(cat "${PID_FILE}")"
+    kill -TERM "${PID}" 2>/dev/null || true
+    WAIT=0
+    while kill -0 "${PID}" 2>/dev/null && [ "${WAIT}" -lt 10 ]; do
+        sleep 1
+        WAIT=$((WAIT + 1))
+    done
+    if kill -0 "${PID}" 2>/dev/null; then
+        kill -KILL "${PID}" 2>/dev/null || true
+    fi
+    rm -f "${PID_FILE}"
+    return 0
+}
+
+case "${1:-}" in
+    start)
+        start_service
+        ;;
+    stop)
+        stop_service
+        ;;
+    status)
+        if is_running; then
+            exit 0
+        else
+            exit 3
+        fi
+        ;;
+    log)
+        printf '%s\n' "${LOG_FILE}"
+        exit 0
+        ;;
+    *)
+        exit 1
+        ;;
+esac

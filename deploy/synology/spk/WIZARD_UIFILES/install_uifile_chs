@@ -1,0 +1,62 @@
+[
+    {
+        "step_title": "Keyfold 零明文同步中心安全配置",
+        "items": [
+            {
+                "desc": "安全边界声明：Keyfold 同步中心仅存储客户端 AES-256-GCM 加密后的不可变密文（KFR1/KFW1），绝不接收主密码或离线应急卡。安装完成后将自动在 /var/packages/keyfold-sync/var/admin.secret（权限 0600）生成 256-bit 管理台密钥。"
+            },
+            {
+                "type": "textfield",
+                "desc": "密文同步数据面端口（Protocol v0，默认 8443；独立管理台固定运行于 18443）",
+                "subitems": [
+                    {
+                        "key": "wizard_sync_port",
+                        "desc": "同步端口",
+                        "defaultValue": "8443",
+                        "validator": {
+                            "allowBlank": false,
+                            "regex": {
+                                "expr": "/^[1-9][0-9]{3,4}$/",
+                                "errorText": "请输入有效 TCP 端口号（1024-65535）。"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "type": "singleselect",
+                "desc": "同步接口监听范围（强烈建议仅监听本机回环并配合 DSM 反向代理启用 HTTPS TLS 1.3）",
+                "subitems": [
+                    {
+                        "key": "wizard_bind_loopback",
+                        "desc": "仅监听 127.0.0.1（推荐：通过 DSM 反向代理启用 HTTPS 证书）",
+                        "defaultValue": true
+                    },
+                    {
+                        "key": "wizard_bind_lan",
+                        "desc": "监听局域网 0.0.0.0（请务必在 DSM 防火墙限制仅允许家庭内网或 VPN 访问）",
+                        "defaultValue": false
+                    }
+                ]
+            },
+            {
+                "type": "textfield",
+                "desc": "单个匿名空间的密文存储配额上限（MiB，默认 512）",
+                "subitems": [
+                    {
+                        "key": "wizard_quota_mib",
+                        "desc": "单空间配额 (MiB)",
+                        "defaultValue": "512",
+                        "validator": {
+                            "allowBlank": false,
+                            "regex": {
+                                "expr": "/^[1-9][0-9]{1,4}$/",
+                                "errorText": "请输入 10 至 99999 之间的整数。"
+                            }
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+]

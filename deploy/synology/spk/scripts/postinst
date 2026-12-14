@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+umask 0077
+
+VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/keyfold-sync/var}"
+DATA_DIR="${VAR_DIR}/data"
+ENV_FILE="${VAR_DIR}/syncd.env"
+ADMIN_SECRET_FILE="${VAR_DIR}/admin.secret"
+
+mkdir -p "${DATA_DIR}/spaces"
+chmod 700 "${VAR_DIR}" "${DATA_DIR}" "${DATA_DIR}/spaces"
+
+# Generate cryptographically random 256-bit Admin Console secret on first install (never logged).
+if [ ! -s "${ADMIN_SECRET_FILE}" ]; then
+    RAW_HEX="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+    printf 'kfa_%s\n' "${RAW_HEX}" > "${ADMIN_SECRET_FILE}"
+    chmod 600 "${ADMIN_SECRET_FILE}"
+fi
+
+# Apply install wizard settings on fresh install; preserve existing env on upgrade.
+if [ ! -f "${ENV_FILE}" ]; then
+    SYNC_PORT="${wizard_sync_port:-8443}"
+    if [ "${wizard_bind_lan:-false}" = "true" ]; then
+        BIND_HOST="0.0.0.0"
+    else
+        BIND_HOST="127.0.0.1"
+    fi
+    QUOTA_MIB="${wizard_quota_mib:-512}"
+    QUOTA_BYTES=$((QUOTA_MIB * 1024 * 1024))
+
+    cat > "${ENV_FILE}" <<EOF
+KEYFOLD_BIND=${BIND_HOST}:${SYNC_PORT}
+KEYFOLD_ADMIN_BIND=0.0.0.0:18443
+KEYFOLD_DATA_DIR=${DATA_DIR}
+KEYFOLD_ADMIN_SECRET_FILE=${ADMIN_SECRET_FILE}
+KEYFOLD_MAX_SPACE_BYTES=${QUOTA_BYTES}
+EOF
+    chmod 600 "${ENV_FILE}"
+fi
+
+exit 0

@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+umask 0077
+
+# Preserve all encrypted ciphertext spaces, KFW1 root wraps, device hashes, and admin secrets across upgrade.
+VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/keyfold-sync/var}"
+UPGRADE_DIR="${SYNOPKG_TEMP_UPGRADE_FOLDER:-}"
+
+if [ -n "${UPGRADE_DIR}" ] && [ -d "${VAR_DIR}" ]; then
+    mkdir -p "${UPGRADE_DIR}/var_backup"
+    chmod 700 "${UPGRADE_DIR}/var_backup"
+    for item in data syncd.env admin.secret; do
+        if [ -e "${VAR_DIR}/${item}" ]; then
+            cp -a "${VAR_DIR}/${item}" "${UPGRADE_DIR}/var_backup/"
+        fi
+    done
+fi
+
+exit 0

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+umask 0077
+
+# Pre-installation validation (runs under least-privilege DSM 7.x package context).
+exit 0

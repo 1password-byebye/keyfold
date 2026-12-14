@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+umask 0077
+
+VAR_DIR="${SYNOPKG_PKGVAR:-/var/packages/keyfold-sync/var}"
+
+# Protect user ciphertext by default unless the admin explicitly unchecked "keep data".
+if [ "${wizard_keep_data:-true}" = "false" ]; then
+    rm -rf "${VAR_DIR}/data" "${VAR_DIR}/admin.secret" "${VAR_DIR}/syncd.env" "${VAR_DIR}/keyfold-syncd.pid"
+fi
+
+exit 0

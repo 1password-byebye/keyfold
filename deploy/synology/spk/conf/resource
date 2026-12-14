@@ -1,0 +1,6 @@
+{
+    "port-config": {
+        "protocol-file": "conf/keyfold-sync.sc"
+    },
+    "systemd-unit": {}
+}

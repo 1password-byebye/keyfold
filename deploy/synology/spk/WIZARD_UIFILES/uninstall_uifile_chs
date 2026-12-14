@@ -1,0 +1,18 @@
+[
+    {
+        "step_title": "卸载 Keyfold 同步中心",
+        "items": [
+            {
+                "type": "multiselect",
+                "desc": "加密数据保护选项（强烈建议保持勾选，防止误删不可变密文副本）",
+                "subitems": [
+                    {
+                        "key": "wizard_keep_data",
+                        "desc": "保留全部加密密文对象（.kfobj）、KFW1 根密钥信封与设备审批记录以便日后重装恢复",
+                        "defaultValue": true
+                    }
+                ]
+            }
+        ]
+    }
+]

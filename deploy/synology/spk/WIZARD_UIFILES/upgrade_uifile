@@ -1,0 +1,10 @@
+[
+    {
+        "step_title": "Upgrade Keyfold Sync",
+        "items": [
+            {
+                "desc": "All existing encrypted ciphertext spaces, KFW1 root wraps, device hashes, and admin secrets inside /var/packages/keyfold-sync/var will be preserved automatically during upgrade."
+            }
+        ]
+    }
+]
