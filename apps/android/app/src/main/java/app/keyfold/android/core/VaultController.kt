@@ -49,6 +49,7 @@ class VaultController(
 
     val nsdLocator: NsdPeerLocator = NsdPeerLocator(appContext)
 
+    private var catalogError: Exception? = null
     private var activeRootKey: MutableSecretBox? = null
     private var lanServer: LanPeerSyncServer? = null
 
@@ -67,7 +68,8 @@ class VaultController(
 
     fun reloadProfiles() {
         try {
-            val loaded = storage.loadProfiles()
+            val loaded = storage.loadProfiles(secretStore)
+            catalogError = null
             _uiState.update { state ->
                 state.copy(
                     profiles = loaded,
@@ -75,6 +77,7 @@ class VaultController(
                 )
             }
         } catch (e: Exception) {
+            catalogError = e
             _uiState.update { it.copy(lastErrorMessage = "无法读取本机身份目录：${e.message}") }
         }
     }
@@ -233,6 +236,7 @@ class VaultController(
         glyph: IdentityGlyph,
         masterPassword: String
     ): CreatedIdentityReceipt {
+        catalogError?.let { throw it }
         val trimmed = displayName.trim()
         if (trimmed.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_LENGTH)
         if (_uiState.value.profiles.any { it.displayName == trimmed }) {
@@ -279,7 +283,7 @@ class VaultController(
             storage.saveWrappedRootKey(wrappedRoot, profile.spaceIDString)
 
             val updatedProfiles = _uiState.value.profiles + profile
-            storage.saveProfiles(updatedProfiles)
+            storage.saveProfiles(updatedProfiles, secretStore)
 
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(rootKey)
@@ -768,6 +772,9 @@ class VaultController(
                 Arrays.fill(rootKeyCopy, 0)
             }
 
+            if (!_uiState.value.isUnlocked || activeRootKey !== rootBox || activeProfile?.id != profile.id) {
+                throw VaultActionException(VaultActionException.Kind.LOCKED, "同步期间已锁定或切换身份")
+            }
             updateCachedHeads(reconstructed.headRevisionHexes, profile.spaceIDString)
             var updated = (activeProfile ?: profile).copy(
                 hasConflict = reconstructed.conflicts.isNotEmpty(),
@@ -777,7 +784,9 @@ class VaultController(
 
             if (summary.missingParentHex == null) {
                 val now = System.currentTimeMillis()
-                if (channel == SyncChannelKind.PEER_DIRECT) {
+                if (channel == SyncChannelKind.PEER_DIRECT && !summary.checkpointVerified) {
+                    updated = updated.copy(lastPeerVerifiedAtMs = null)
+                } else if (channel == SyncChannelKind.PEER_DIRECT) {
                     val resolvedName = peerName ?: updated.trustedPeers.firstOrNull()?.name ?: "局域网设备"
                     val peers = updated.trustedPeers.toMutableList()
                     val existingIdx = peers.indexOfFirst { it.name == resolvedName }
@@ -829,7 +838,7 @@ class VaultController(
             peerName = peerDisplayName,
             checkpointVerifier = { localHeads ->
                 val (_, remoteHeads) = transport.exchangeCheckpoint(localHeads)
-                localHeads.toSet() == remoteHeads.toSet() || remoteHeads.isNotEmpty() || localHeads.isEmpty()
+                localHeads.toSet() == remoteHeads.toSet()
             }
         )
         runCatching {
@@ -945,6 +954,7 @@ class VaultController(
     }
 
     fun importPairedPayload(payload: PairingSecretPayload) {
+        catalogError?.let { throw it }
         val vaultId = payload.vaultIDBytes
         val secretKey = payload.secretKeyBytes
         val wrappedRoot = payload.wrappedRootKeyBytes
@@ -992,7 +1002,7 @@ class VaultController(
         }
 
         storage.saveWrappedRootKey(wrappedRoot, targetProfile.spaceIDString)
-        storage.saveProfiles(existingList)
+        storage.saveProfiles(existingList, secretStore)
         cancelReceivingPairing()
         _uiState.update {
             it.copy(
@@ -1145,6 +1155,7 @@ class VaultController(
         synologyEndpoint: String? = null,
         synologyToken: String? = null
     ): IdentityProfile {
+        catalogError?.let { throw it }
         val trimmed = displayName.trim()
         if (trimmed.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_LENGTH)
         if (masterPassword.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_PASSWORD)
@@ -1197,7 +1208,7 @@ class VaultController(
             }
 
             storage.saveWrappedRootKey(wrappedRootKeyEnvelope, profile.spaceIDString)
-            storage.saveProfiles(list)
+            storage.saveProfiles(list, secretStore)
 
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(rootKey)
@@ -1251,7 +1262,7 @@ class VaultController(
             synologyEndpoint = endpointUrl.trim(),
             synologyToken = authToken
         )
-        runCatching { syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB) }
+        syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB)
         return profile
     }
 
@@ -1285,11 +1296,7 @@ class VaultController(
     suspend fun runSynologyAsyncSync() {
         val profile = activeProfile ?: return
         val hub = profile.synologyHub ?: return
-        if (!hub.isApprovedByDSM) return
-        if (hub.isSimulatedOffline) {
-            updateProfile(profile.copy(synologyHub = hub.copy(isSimulatedOffline = false)))
-            return
-        }
+        if (!_uiState.value.isUnlocked || !hub.isApprovedByDSM) return
 
         val client = SynologyHubClient(
             baseUrl = hub.endpointURL,
@@ -1302,6 +1309,7 @@ class VaultController(
             }
             syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB)
         } catch (e: Exception) {
+            if (!_uiState.value.isUnlocked || activeProfile?.id != profile.id) return
             updateProfile(profile.copy(synologyHub = hub.copy(isSimulatedOffline = true)))
             _uiState.update {
                 it.copy(
@@ -1353,14 +1361,19 @@ class VaultController(
     fun hasLocalSecretKey(profile: IdentityProfile): Boolean = secretStore.hasSecretKey(profile.vaultID)
 
     private fun updateProfile(updated: IdentityProfile) {
+        if (catalogError != null) return
         _uiState.update { state ->
             val idx = state.profiles.indexOfFirst { it.id == updated.id }
             if (idx < 0) state
             else {
                 val list = state.profiles.toMutableList()
                 list[idx] = updated
-                runCatching { storage.saveProfiles(list) }
-                state.copy(profiles = list)
+                try {
+                    storage.saveProfiles(list, secretStore)
+                    state.copy(profiles = list)
+                } catch (e: Exception) {
+                    state.copy(profiles = list, lastErrorMessage = "本机身份设置保存失败：${e.message}")
+                }
             }
         }
     }

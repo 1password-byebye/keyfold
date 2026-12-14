@@ -89,34 +89,10 @@ public enum SyncEngine {
         var logs: [String] = []
         var syncState = storage.loadSyncState(spaceID: spaceID)
 
-        // Step 1: Enumerate local immutable `.kfobj` objects and push anything not yet uploaded to this channel.
+        // A different peer or a replacement hub may have no copies of previously
+        // uploaded objects. Only this destination's current inventory can skip PUTs.
         let localObjectIDs = try storage.listSealedObjectIDs(spaceID: spaceID)
         let localIDSet = Set(localObjectIDs)
-        let knownUploaded = (channel == .peerDirect)
-            ? syncState.uploadedPeerObjectIDs
-            : syncState.uploadedHubObjectIDs
-
-        var uploadedCount = 0
-        var skippedCount = 0
-
-        for hexID in localObjectIDs {
-            if knownUploaded.contains(hexID) {
-                skippedCount += 1
-                continue
-            }
-            let rawBytes = try storage.loadSealedObject(objectIDHex: hexID, spaceID: spaceID)
-            let sealedObj = try SealedObject(sealedBytes: rawBytes, limit: maxObjectBytes)
-            try await transport.put(sealedObj)
-            uploadedCount += 1
-            if channel == .peerDirect {
-                syncState.uploadedPeerObjectIDs.insert(hexID)
-            } else {
-                syncState.uploadedHubObjectIDs.insert(hexID)
-            }
-        }
-        logs.append("[1/4] 本地密文对象推送：上传 \(uploadedCount) 个，幂等跳过 \(skippedCount) 个（同密文不可变对象）")
-
-        // Step 2: Paginate remote candidate object IDs with loop & page-count caps.
         var remoteIDs: [ObjectID] = []
         var seenRemoteHex: Set<String> = []
         var seenCursors: Set<Data> = []
@@ -143,6 +119,27 @@ public enum SyncEngine {
             }
             cursor = nextCursor
         }
+
+        var uploadedCount = 0
+        var skippedCount = 0
+
+        for hexID in localObjectIDs {
+            if seenRemoteHex.contains(hexID) {
+                skippedCount += 1
+                continue
+            }
+            let rawBytes = try storage.loadSealedObject(objectIDHex: hexID, spaceID: spaceID)
+            let sealedObj = try SealedObject(sealedBytes: rawBytes, limit: maxObjectBytes)
+            guard sealedObj.id.digest.hexLowercased == hexID else { throw TransportError.mismatchedContent }
+            try await transport.put(sealedObj)
+            uploadedCount += 1
+            if channel == .peerDirect {
+                syncState.uploadedPeerObjectIDs.insert(hexID)
+            } else {
+                syncState.uploadedHubObjectIDs.insert(hexID)
+            }
+        }
+        logs.append("[1/4] 本地密文对象推送：上传 \(uploadedCount) 个，幂等跳过 \(skippedCount) 个（同密文不可变对象）")
 
         // Step 3 & 4: Fetch missing remote objects (size cap + SHA-256 check), then authenticate via Rust AEAD BEFORE persisting!
         let missingRemoteIDs = remoteIDs.filter { !localIDSet.contains($0.digest.hexLowercased) }
@@ -228,11 +225,7 @@ public enum SyncEngine {
         // Step 6: Optional direct-peer checkpoint verification (hubs NEVER grant verified status).
         var checkpointVerified = false
         if channel == .peerDirect {
-            if let checkpointVerifier {
-                checkpointVerified = try await checkpointVerifier(reconstructed.headRevisionHexes)
-            } else {
-                checkpointVerified = true
-            }
+            checkpointVerified = try await checkpointVerifier?(reconstructed.headRevisionHexes) ?? false
             if checkpointVerified {
                 syncState.lastVerifiedHeadHexes = reconstructed.headRevisionHexes
                 logs.append("[4/4] ✓ 端到端直连检查点核对一致，状态已升级为「已与对端直连核验」")
@@ -276,6 +269,7 @@ public enum SyncEngine {
                 expectedGeneration: generation,
                 sealedBytes: bytes
             )
+            guard Data(SHA256.hash(data: bytes)).hexLowercased == objHex else { throw TransportError.mismatchedContent }
             var item = try decoder.decode(LoginItem.self, from: opened.plaintext)
             item.objectIDHex = objHex
             item.revisionID = opened.revisionID

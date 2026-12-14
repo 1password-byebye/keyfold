@@ -427,6 +427,13 @@ class KeyfoldAndroidCoreTest {
         val hubSummary = controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
         assertEquals(1, hubSummary.uploadedCount)
         assertNull(hubSummary.missingParentHex)
+        assertEquals(0, controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB).uploadedCount)
+        // The same channel can point to another, empty, server.
+        blindHubObjects.clear()
+        assertEquals(1, controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB).uploadedCount)
+        val mismatch = controller.syncWithTransport(hubTransport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { false })
+        assertFalse(mismatch.checkpointVerified)
+        assertNull(controller.activeProfile?.lastPeerVerifiedAtMs)
         // Honest status MUST be HubUnverified, NEVER P2pVerified!
         assertTrue(controller.activeProfile?.honestSyncState is HonestSyncState.HubUnverified)
 

@@ -209,6 +209,8 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
     public var missingParentHex: String?
     /// Per exact domain default account ID (`domain -> LoginItem.id`).
     public var defaultAccountIDs: [String: UUID]
+    // Present only in the on-disk catalog, never sent to a peer.
+    var sealedLocalSettings: Data?
 
     public init(
         id: UUID = UUID(),
@@ -298,6 +300,15 @@ public enum ExtraFieldType: String, CaseIterable, Codable, Sendable, Equatable {
     case email
     case tel
     case address
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let field = Self(rawValue: raw.lowercased()) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown extra field type")
+        }
+        self = field
+    }
 
     public var title: String {
         switch self {
@@ -767,8 +778,14 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.dualSignatureVerified = dualSignatureVerified
     }
 
+    // Older Android records use Unix milliseconds and a separate base64 field name.
+    private enum AlternateKeys: String, CodingKey {
+        case updatedAtMs, lastUsedAtMs, revisionIDBase64
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let other = try decoder.container(keyedBy: AlternateKeys.self)
         self.id = try c.decode(UUID.self, forKey: .id)
         self.itemKind = (try? c.decode(VaultItemKind.self, forKey: .itemKind)) ?? .login
         self.title = try c.decode(String.self, forKey: .title)
@@ -779,9 +796,16 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.devMeta = (try? c.decode(DevCredentialMeta.self, forKey: .devMeta)) ?? DevCredentialMeta()
         self.isFavorite = (try? c.decode(Bool.self, forKey: .isFavorite)) ?? false
         self.sections = (try? c.decode([FieldSection].self, forKey: .sections)) ?? [FieldSection(name: "", fields: [])]
-        self.updatedAt = (try? c.decode(Date.self, forKey: .updatedAt)) ?? Date()
-        self.lastUsedAt = (try? c.decode(Date.self, forKey: .lastUsedAt)) ?? Date()
-        self.revisionID = try c.decode(Data.self, forKey: .revisionID)
+        func date(_ key: CodingKeys, milliseconds: AlternateKeys) throws -> Date? {
+            if let value = try c.decodeIfPresent(Date.self, forKey: key) { return value }
+            return try other.decodeIfPresent(Int64.self, forKey: milliseconds).map {
+                Date(timeIntervalSince1970: Double($0) / 1000)
+            }
+        }
+        self.updatedAt = try date(.updatedAt, milliseconds: .updatedAtMs) ?? .distantPast
+        self.lastUsedAt = try date(.lastUsedAt, milliseconds: .lastUsedAtMs) ?? updatedAt
+        self.revisionID = try c.decodeIfPresent(Data.self, forKey: .revisionID)
+            ?? other.decode(Data.self, forKey: .revisionIDBase64)
         self.objectIDHex = (try? c.decode(String.self, forKey: .objectIDHex)) ?? ""
         self.authorDeviceName = (try? c.decode(String.self, forKey: .authorDeviceName)) ?? "本机"
         self.keyGeneration = (try? c.decode(UInt32.self, forKey: .keyGeneration)) ?? 1

@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import Security
+#endif
 
 /// Shared Apple platform identifiers for App Group storage and Keychain Access Group
 /// between the main Keyfold app (`app.keyfold`) and AutoFill Credential Provider
@@ -16,6 +19,13 @@ public enum KeyfoldAppGroup {
     /// Resolves the shared App Group container directory (`.../Keyfold`) when the
     /// process is signed with the App Group entitlement, or `nil` in CLI/test contexts.
     public static func sharedVaultDirectoryURL() -> URL? {
+        #if os(macOS)
+        // macOS can return a URL even if an ad-hoc build cannot access it.
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(
+                task, "com.apple.security.application-groups" as CFString, nil
+              ) as? [String], groups.contains(identifier) else { return nil }
+        #endif
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: identifier
         ) else {
@@ -55,7 +65,14 @@ public final class EncryptedVaultStorage: Sendable {
             base = try KeyfoldAppGroup.legacyApplicationSupportDirectoryURL()
         }
         self.rootDirectory = base
-        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        #if os(macOS)
+        if rootDirectory == nil {
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: base.path)
+        }
+        #endif
         try excludeFromBackup(base)
     }
 
@@ -75,12 +92,16 @@ public final class EncryptedVaultStorage: Sendable {
             return
         }
         try fm.createDirectory(at: sharedDir, withIntermediateDirectories: true)
-        try? fm.copyItem(at: legacyProfiles, to: sharedProfiles)
         let legacySpaces = legacyDir.appendingPathComponent("spaces", isDirectory: true)
         let sharedSpaces = sharedDir.appendingPathComponent("spaces", isDirectory: true)
         if fm.fileExists(atPath: legacySpaces.path) && !fm.fileExists(atPath: sharedSpaces.path) {
-            try? fm.copyItem(at: legacySpaces, to: sharedSpaces)
+            let stage = sharedDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? fm.removeItem(at: stage) }
+            try fm.copyItem(at: legacySpaces, to: stage)
+            try fm.moveItem(at: stage, to: sharedSpaces)
         }
+        // Publish the catalog only once the encrypted spaces have been copied.
+        try fm.copyItem(at: legacyProfiles, to: sharedProfiles)
     }
 
     private func excludeFromBackup(_ url: URL) throws {
@@ -95,27 +116,83 @@ public final class EncryptedVaultStorage: Sendable {
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         #else
         try data.write(to: url, options: [.atomic])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         #endif
         try excludeFromBackup(url)
     }
 
-    // MARK: - Local Non-Sensitive Profile Catalog
+    // MARK: - Local Profile Catalog
 
     private var profilesURL: URL {
         rootDirectory.appendingPathComponent("profiles.json")
     }
 
-    public func loadProfiles() throws -> [IdentityProfile] {
-        guard FileManager.default.fileExists(atPath: profilesURL.path) else {
-            return []
-        }
-        let data = try Data(contentsOf: profilesURL)
-        return try JSONDecoder().decode([IdentityProfile].self, from: data)
+    private struct LocalSettings: Codable {
+        let hub: SynologyHubConfig?
+        let defaults: [String: UUID]
     }
 
-    public func saveProfiles(_ profiles: [IdentityProfile]) throws {
-        let data = try JSONEncoder().encode(profiles)
-        try writeProtected(data, to: profilesURL)
+    // A separate device-local key, never the paired Secret Key or vault root key.
+    // This account is longer than any 16-byte vault ID. Neither this key nor
+    // the sealed settings are included in .kfobj enumeration or hub uploads.
+    private static func settingsKeyID(_ profile: IdentityProfile) -> Data {
+        Data("keyfold/local-settings/v1".utf8) + profile.vaultID + profile.localDeviceID
+    }
+
+    public func loadProfiles(using keys: any SecretKeyStore) throws -> [IdentityProfile] {
+        guard FileManager.default.fileExists(atPath: profilesURL.path) else { return [] }
+        let data = try Data(contentsOf: profilesURL)
+        let decoder = JSONDecoder()
+        var profiles = try decoder.decode([IdentityProfile].self, from: data)
+        var migrate = false
+        for i in profiles.indices {
+            let profile = profiles[i]
+            if profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty || profile.conflictItemTitle != nil {
+                migrate = true
+            }
+            guard let sealed = profile.sealedLocalSettings else { continue }
+            var key = try keys.loadSecretKey(forVaultID: Self.settingsKeyID(profile))
+            defer { key.resetBytes(in: 0..<key.count) }
+            let opened = try RustCryptoCore.openItemRecord(
+                rootKey: key, expectedVaultID: profile.vaultID,
+                expectedGeneration: profile.keyGeneration, sealedBytes: sealed
+            )
+            let settings = try decoder.decode(LocalSettings.self, from: opened.plaintext)
+            profiles[i].synologyHub = settings.hub
+            profiles[i].defaultAccountIDs = settings.defaults
+            profiles[i].sealedLocalSettings = nil
+        }
+        // Only replace the legacy catalog once all profiles can be read and sealed.
+        if migrate { try saveProfiles(profiles, using: keys) }
+        return profiles
+    }
+
+    public func saveProfiles(_ profiles: [IdentityProfile], using keys: any SecretKeyStore) throws {
+        let encoder = JSONEncoder()
+        let catalog = try profiles.map { profile in
+            var entry = profile
+            entry.conflictItemTitle = nil // Reconstructed from authenticated objects on unlock.
+            guard profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty else { return entry }
+            let account = Self.settingsKeyID(profile)
+            var key: Data
+            do {
+                key = try keys.loadSecretKey(forVaultID: account)
+            } catch KeychainError.itemNotFound {
+                key = try RustCryptoCore.generateRootKey()
+                try keys.saveSecretKey(key, forVaultID: account, requireBiometry: false)
+            }
+            defer { key.resetBytes(in: 0..<key.count) }
+            let settings = LocalSettings(hub: profile.synologyHub, defaults: profile.defaultAccountIDs)
+            entry.sealedLocalSettings = try RustCryptoCore.sealItemRecord(
+                rootKey: key, vaultID: profile.vaultID, generation: profile.keyGeneration,
+                revisionID: RustCryptoCore.generateRootKey(), authorDeviceID: profile.localDeviceID,
+                plaintext: encoder.encode(settings)
+            ).sealedBytes
+            entry.synologyHub = nil
+            entry.defaultAccountIDs = [:]
+            return entry
+        }
+        try writeProtected(encoder.encode(catalog), to: profilesURL)
     }
 
     // MARK: - Per-Space Encrypted Files

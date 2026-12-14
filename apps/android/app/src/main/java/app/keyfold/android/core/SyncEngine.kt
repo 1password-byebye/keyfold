@@ -1,6 +1,8 @@
 package app.keyfold.android.core
 
 import com.google.gson.Gson
+import com.google.gson.JsonParser
+import kotlin.math.roundToLong
 
 class TransportException(message: String) : Exception(message)
 
@@ -86,7 +88,8 @@ object SyncEngine {
         val logs = mutableListOf<String>()
         val syncState = storage.loadSyncState(spaceId)
 
-        // Step 1: Push locally created `.kfobj` objects not yet recorded for this channel.
+        // Upload history is shared by channel, not by destination. Compare
+        // this peer's current inventory even if another peer already has a copy.
         val localIds = storage.listSealedObjectIds(spaceId)
         val localSet = localIds.toSet()
         val uploadedSet = if (channel == SyncChannelKind.PEER_DIRECT) {
@@ -95,22 +98,6 @@ object SyncEngine {
             syncState.uploadedHubObjectIDs
         }
 
-        var uploadedCount = 0
-        var skippedCount = 0
-        for (hex in localIds) {
-            if (uploadedSet.contains(hex)) {
-                skippedCount++
-                continue
-            }
-            val raw = storage.loadSealedObject(hex, spaceId) ?: continue
-            val sealedObj = SealedObject.verified(raw, MAX_OBJECT_BYTES)
-            transport.put(sealedObj)
-            uploadedCount++
-            uploadedSet.add(hex)
-        }
-        logs.add("[1/4] 本地密文推送：上传 $uploadedCount 个，幂等跳过 $skippedCount 个（同密文不可变对象）")
-
-        // Step 2: Paginate remote candidate IDs with anti-loop and page-count caps.
         val remoteIds = mutableListOf<String>()
         val seenRemote = mutableSetOf<String>()
         val seenCursors = mutableSetOf<String>()
@@ -129,6 +116,22 @@ object SyncEngine {
             if (!seenCursors.add(next)) throw TransportException("远端分页游标循环，已安全终止")
             cursor = next
         }
+
+        var uploadedCount = 0
+        var skippedCount = 0
+        for (hex in localIds) {
+            if (seenRemote.contains(hex)) {
+                skippedCount++
+                continue
+            }
+            val raw = storage.loadSealedObject(hex, spaceId) ?: continue
+            val sealedObj = SealedObject.verified(raw, MAX_OBJECT_BYTES)
+            if (sealedObj.idHex != hex) throw TransportException("本机密文内容摘要不匹配，已暂停同步")
+            transport.put(sealedObj)
+            uploadedCount++
+            uploadedSet.add(hex)
+        }
+        logs.add("[1/4] 本地密文推送：上传 $uploadedCount 个，幂等跳过 $skippedCount 个（同密文不可变对象）")
 
         // Step 3 & 4: Fetch missing objects (size cap + SHA-256), then authenticate via Rust AES-256-GCM BEFORE saving!
         val missingIds = remoteIds.filter { !localSet.contains(it) }
@@ -175,7 +178,7 @@ object SyncEngine {
 
         var checkpointVerified = false
         val updatedState = if (channel == SyncChannelKind.PEER_DIRECT) {
-            checkpointVerified = checkpointVerifier?.invoke(reconstructed.headRevisionHexes) ?: true
+            checkpointVerified = checkpointVerifier?.invoke(reconstructed.headRevisionHexes) ?: false
             if (checkpointVerified) {
                 logs.add("[4/4] ✓ 直连检查点核对一致，状态已升级为「已与对端直连核验」")
                 syncState.copy(lastVerifiedHeadHexes = reconstructed.headRevisionHexes)
@@ -202,6 +205,22 @@ object SyncEngine {
         return summary to reconstructed
     }
 
+    // Swift's default Date encoding uses seconds since 2001-01-01. Normalize
+    // before Gson constructs LoginItem, whose non-null fields have no JVM defaults.
+    internal fun decodeItem(plaintext: ByteArray): LoginItem {
+        val json = JsonParser.parseString(plaintext.toString(Charsets.UTF_8)).asJsonObject
+        for (field in listOf("updatedAt", "lastUsedAt")) {
+            if (!json.has(field + "Ms") && json.has(field)) {
+                val seconds = json.get(field).asDouble
+                json.addProperty(field + "Ms", (seconds * 1000).roundToLong() + 978307200000L)
+            }
+        }
+        val item = gson.fromJson(json, LoginItem::class.java)
+        // UUID strings written by Swift are upper case. A later edit must remain
+        // in the same history even when its author changes platforms.
+        return item.normalized().copy(id = item.id.lowercase())
+    }
+
     private fun authenticateRecords(
         sealedObjects: List<Pair<String, ByteArray>>,
         rootKey: ByteArray,
@@ -211,9 +230,12 @@ object SyncEngine {
         val byRevHex = linkedMapOf<String, AuthenticatedRecord>()
         for ((objHex, bytes) in sealedObjects) {
             val opened = RustCryptoCore.openItemRecord(rootKey, vaultId, generation, bytes)
-            val decoded = gson.fromJson(String(opened.plaintext, Charsets.UTF_8), LoginItem::class.java)
+            if (RustCryptoCore.sha256(bytes).toHexLower() != objHex) {
+                throw TransportException("本机密文内容摘要不匹配")
+            }
+            val decoded = decodeItem(opened.plaintext)
             val revB64 = java.util.Base64.getEncoder().encodeToString(opened.revisionId)
-            val normalized = decoded.normalized().copy(objectIDHex = objHex, revisionIDBase64 = revB64)
+            val normalized = decoded.copy(objectIDHex = objHex, revisionIDBase64 = revB64)
             byRevHex[opened.revisionId.toHexLower()] = AuthenticatedRecord(
                 objectIdHex = objHex,
                 sealedBytes = bytes,

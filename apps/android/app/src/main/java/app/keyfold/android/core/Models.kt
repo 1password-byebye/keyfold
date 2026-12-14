@@ -71,7 +71,8 @@ data class IdentityProfile(
     val hasConflict: Boolean = false,
     val conflictItemTitle: String? = null,
     val missingParentHex: String? = null,
-    val defaultAccountIDs: Map<String, String> = emptyMap()
+    val defaultAccountIDs: Map<String, String> = emptyMap(),
+    internal val sealedLocalSettings: String? = null
 ) {
     val vaultID: ByteArray get() = Base64.getDecoder().decode(vaultIDBase64)
     val localDeviceID: ByteArray get() = Base64.getDecoder().decode(localDeviceIDBase64)
@@ -115,13 +116,21 @@ data class IdentityProfile(
 }
 
 enum class ExtraFieldType(val title: String, val isSecret: Boolean) {
+    @SerializedName(value = "question", alternate = ["QUESTION"])
     QUESTION("安全问题", true),
+    @SerializedName(value = "password", alternate = ["PASSWORD"])
     PASSWORD("密码", true),
+    @SerializedName(value = "otp", alternate = ["OTP"])
     OTP("一次性密码", false),
+    @SerializedName(value = "text", alternate = ["TEXT"])
     TEXT("文本", false),
+    @SerializedName(value = "url", alternate = ["URL"])
     URL("网址 (URL)", false),
+    @SerializedName(value = "email", alternate = ["EMAIL"])
     EMAIL("电子邮件", false),
+    @SerializedName(value = "tel", alternate = ["TEL"])
     TEL("电话", false),
+    @SerializedName(value = "address", alternate = ["ADDRESS"])
     ADDRESS("地址", false);
 
     val defaultLabel: String
@@ -428,6 +437,7 @@ data class LoginItem(
     val sections: List<FieldSection> = listOf(FieldSection(name = "", fields = emptyList())),
     val updatedAtMs: Long = System.currentTimeMillis(),
     val lastUsedAtMs: Long = System.currentTimeMillis(),
+    @SerializedName(value = "revisionIDBase64", alternate = ["revisionID"])
     val revisionIDBase64: String,
     val objectIDHex: String = "",
     val authorDeviceName: String = "Android",

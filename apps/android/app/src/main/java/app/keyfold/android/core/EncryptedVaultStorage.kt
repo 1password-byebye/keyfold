@@ -3,6 +3,7 @@ package app.keyfold.android.core
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
+import java.util.Base64
 
 /**
  * Zero-plaintext on-disk persistence for encrypted Keyfold vaults on Android.
@@ -34,14 +35,61 @@ class EncryptedVaultStorage(private val rootDir: File) {
         }
     }
 
-    fun loadProfiles(): List<IdentityProfile> {
+    private data class LocalSettings(val hub: SynologyHubConfig?, val defaults: Map<String, String>)
+
+    // Distinct from every 16-byte vault ID. The key stays on this device in
+    // Android Keystore, independent of the paired Secret Key and vault root.
+    private fun settingsKeyId(profile: IdentityProfile): ByteArray =
+        "keyfold/local-settings/v1".toByteArray() + profile.vaultID + profile.localDeviceID
+
+    fun loadProfiles(keys: SecretKeyStore): List<IdentityProfile> {
         if (!profilesFile.exists()) return emptyList()
         val type = object : TypeToken<List<IdentityProfile>>() {}.type
-        return gson.fromJson<List<IdentityProfile>>(profilesFile.readText(Charsets.UTF_8), type) ?: emptyList()
+        val disk = gson.fromJson<List<IdentityProfile>>(profilesFile.readText(), type)
+        val profiles = disk.map { profile ->
+            val sealed = profile.sealedLocalSettings ?: return@map profile
+            val key = keys.loadSecretKey(settingsKeyId(profile))
+            try {
+                val opened = RustCryptoCore.openItemRecord(
+                    key, profile.vaultID, profile.keyGeneration, Base64.getDecoder().decode(sealed)
+                )
+                val settings = gson.fromJson(opened.plaintext.toString(Charsets.UTF_8), LocalSettings::class.java)
+                profile.copy(synologyHub = settings.hub, defaultAccountIDs = settings.defaults, sealedLocalSettings = null)
+            } finally {
+                key.fill(0)
+            }
+        }
+        // Re-seal legacy settings only after every entry has loaded successfully.
+        if (disk.any { it.synologyHub != null || it.defaultAccountIDs.isNotEmpty() || it.conflictItemTitle != null }) {
+            saveProfiles(profiles, keys)
+        }
+        return profiles
     }
 
-    fun saveProfiles(profiles: List<IdentityProfile>) {
-        atomicWrite(profilesFile, gson.toJson(profiles).toByteArray(Charsets.UTF_8))
+    fun saveProfiles(profiles: List<IdentityProfile>, keys: SecretKeyStore) {
+        val disk = profiles.map { profile ->
+            val entry = profile.copy(conflictItemTitle = null)
+            if (profile.synologyHub == null && profile.defaultAccountIDs.isEmpty()) return@map entry
+            val account = settingsKeyId(profile)
+            val key = if (keys.hasSecretKey(account)) {
+                keys.loadSecretKey(account)
+            } else {
+                RustCryptoCore.generateRootKey().also { keys.saveSecretKey(it, account) }
+            }
+            try {
+                val settings = LocalSettings(profile.synologyHub, profile.defaultAccountIDs)
+                val sealed = RustCryptoCore.sealItemRecord(
+                    rootKey = key, vaultId = profile.vaultID, generation = profile.keyGeneration,
+                    revisionId = RustCryptoCore.generateRootKey(), authorDeviceId = profile.localDeviceID,
+                    plaintext = gson.toJson(settings).toByteArray()
+                )
+                entry.copy(synologyHub = null, defaultAccountIDs = emptyMap(),
+                    sealedLocalSettings = Base64.getEncoder().encodeToString(sealed.sealedBytes))
+            } finally {
+                key.fill(0)
+            }
+        }
+        atomicWrite(profilesFile, gson.toJson(disk).toByteArray())
     }
 
     fun saveWrappedRootKey(envelope: ByteArray, spaceId: String) {

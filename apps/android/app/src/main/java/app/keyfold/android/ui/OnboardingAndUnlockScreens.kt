@@ -700,6 +700,8 @@ fun RecoveryScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = authToken,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     onValueChange = { authToken = it },
                     label = { Text("设备 Bearer 凭证") },
                     singleLine = true,

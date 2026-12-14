@@ -604,11 +604,22 @@ import Testing
     let pushSum = try await deviceA.syncWithTransport(hub, channel: .synologyHub)
     #expect(pushSum.uploadedCount == 2)
     #expect(!pushSum.checkpointVerified)
+    let repeated = try await deviceA.syncWithTransport(hub, channel: .synologyHub)
+    #expect(repeated.uploadedCount == 0)
+    let secondHub = MockHubTransport()
+    let migrated = try await deviceA.syncWithTransport(secondHub, channel: .synologyHub)
+    #expect(migrated.uploadedCount == 2)
     if case .hubUnverified = deviceA.activeProfile?.honestSyncState {
         // Confirmed honest hub status!
     } else {
         Issue.record("Hub sync MUST remain .hubUnverified")
     }
+
+    let mismatch = try await deviceA.syncWithTransport(
+        hub, channel: .peerDirect, checkpointVerifier: { _ in false }
+    )
+    #expect(!mismatch.checkpointVerified)
+    #expect(deviceA.activeProfile?.lastPeerVerifiedAt == nil)
 
     // Recover vault offline on a brand-new Device C using ONLY Emergency Kit (`KF1-...`) + Master Password + KFW1!
     let kfw1 = try storageA.loadWrappedRootKey(spaceID: receipt.profile.spaceIDString)

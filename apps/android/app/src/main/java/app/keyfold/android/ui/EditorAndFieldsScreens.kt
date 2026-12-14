@@ -24,7 +24,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -266,6 +269,8 @@ fun AddOrEditAccountScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = password,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         onValueChange = { password = it; errorMsg = null },
                         label = { Text(itemKind.localizedPwLabel()) },
                         singleLine = true,
@@ -291,6 +296,8 @@ fun AddOrEditAccountScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = password,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         onValueChange = { password = it; errorMsg = null },
                         label = { Text(itemKind.localizedPwLabel()) },
                         singleLine = true,
@@ -325,6 +332,8 @@ fun AddOrEditAccountScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = password,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         onValueChange = { password = it; errorMsg = null },
                         label = { Text(itemKind.localizedPwLabel()) },
                         singleLine = true,
@@ -358,6 +367,8 @@ fun AddOrEditAccountScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = password,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         onValueChange = { password = it; errorMsg = null },
                         label = { Text(itemKind.localizedPwLabel()) },
                         singleLine = true,

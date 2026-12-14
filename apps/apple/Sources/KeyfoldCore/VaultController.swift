@@ -70,7 +70,11 @@ public final class VaultController: ObservableObject {
 
     private var activeRootKey: MutableSecretBox?
     private let keychain: any SecretKeyStore
-    private let storage: EncryptedVaultStorage
+    private let openedStorage: Result<EncryptedVaultStorage, Error>
+    private var catalogError: Error?
+    private var storage: EncryptedVaultStorage {
+        get throws { try openedStorage.get() }
+    }
     private let syncSystemAutoFill: Bool
     private let deviceSigner: DeviceP256Signer?
     private var lanServer: LANPeerSyncServer?
@@ -85,14 +89,8 @@ public final class VaultController: ObservableObject {
     ) {
         self.keychain = keychain
         self.syncSystemAutoFill = keychain is AppleKeychainStore
-        if let storage {
-            self.storage = storage
-        } else {
-            self.storage = (try? EncryptedVaultStorage()) ?? (try! EncryptedVaultStorage(
-                rootDirectory: FileManager.default.temporaryDirectory
-                    .appendingPathComponent("KeyfoldFallback", isDirectory: true)
-            ))
-        }
+        // Never silently create a second vault under a purgeable temporary directory.
+        self.openedStorage = Result { try storage ?? EncryptedVaultStorage() }
         self.deviceSigner = try? DeviceP256Signer()
         reloadProfiles()
     }
@@ -104,13 +102,15 @@ public final class VaultController: ObservableObject {
 
     public func reloadProfiles() {
         do {
-            let loaded = try storage.loadProfiles()
+            let loaded = try storage.loadProfiles(using: keychain)
+            catalogError = nil
             self.profiles = loaded
             if selectedProfileID == nil || !loaded.contains(where: { $0.id == selectedProfileID }) {
                 selectedProfileID = loaded.first?.id
             }
             refreshBiometricQuickUnlockFlag()
         } catch {
+            catalogError = error
             self.lastErrorMessage = "无法读取本机身份目录：\(error.localizedDescription)"
         }
     }
@@ -166,7 +166,7 @@ public final class VaultController: ObservableObject {
 
         do {
             let ks = self.keychain
-            let vaultStorage = self.storage
+            let vaultStorage = try self.storage
             let unlocked = try await Task.detached(priority: .userInitiated) { () throws -> (rootKey: Data, state: ReconstructedVaultState) in
                 let rootKey = try ks.loadQuickUnlockRootKey(forVaultID: profile.vaultID, localizedReason: reason)
                 let state = try SyncEngine.reconstructVaultState(
@@ -333,6 +333,7 @@ public final class VaultController: ObservableObject {
         masterPassword: String,
         requireBiometry: Bool = true
     ) async throws -> CreatedIdentityReceipt {
+        if let catalogError { throw catalogError }
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw KeyfoldCryptoError.invalidLength
@@ -388,7 +389,7 @@ public final class VaultController: ObservableObject {
         try storage.saveWrappedRootKey(cryptoResult.wrappedRoot, spaceID: profile.spaceIDString)
 
         profiles.append(profile)
-        try storage.saveProfiles(profiles)
+        try storage.saveProfiles(profiles, using: keychain)
 
         selectedProfileID = profile.id
         activeRootKey = MutableSecretBox(cryptoResult.rootKey)
@@ -468,7 +469,7 @@ public final class VaultController: ObservableObject {
         do {
             let secretKey = try keychain.loadSecretKey(forVaultID: profile.vaultID)
             let wrappedEnvelope = try storage.loadWrappedRootKey(spaceID: profile.spaceIDString)
-            let vaultStorage = self.storage
+            let vaultStorage = try self.storage
 
             let unlocked = try await Task.detached(priority: .userInitiated) { () throws -> (rootKey: Data, state: ReconstructedVaultState) in
                 let (rootKey, gen) = try RustCryptoCore.unwrapRootKey(
@@ -725,7 +726,7 @@ public final class VaultController: ObservableObject {
         }
 
         let deviceName = currentDeviceDisplayName()
-        let vaultStorage = self.storage
+        let vaultStorage = try self.storage
 
         let delegate = LANPeerSyncServer.Delegate(
             deviceName: { deviceName },
@@ -817,6 +818,10 @@ public final class VaultController: ObservableObject {
             checkpointVerifier: checkpointVerifier
         )
 
+        // A sync may finish after locking or switching identities.
+        guard isUnlocked, activeRootKey === rootKeyBox, activeProfile?.id == profile.id else {
+            throw SyncEngineError.locked
+        }
         items = reconstructed.items
         conflicts = reconstructed.conflicts
         updateCachedHeads(reconstructed.headRevisionHexes, for: profile.spaceIDString)
@@ -828,7 +833,9 @@ public final class VaultController: ObservableObject {
         updated.missingParentHex = summary.missingParentHex
 
         if summary.missingParentHex == nil {
-            if channel == .peerDirect {
+            if channel == .peerDirect && !summary.checkpointVerified {
+                updated.lastPeerVerifiedAt = nil
+            } else if channel == .peerDirect {
                 updated.pendingPeerCount = 0
                 updated.lastPeerVerifiedAt = Date()
                 let resolvedPeerName = peerName ?? updated.trustedPeers.first?.name ?? "局域网设备"
@@ -880,7 +887,7 @@ public final class VaultController: ObservableObject {
             peerName: peerDisplayName,
             checkpointVerifier: { localHeads in
                 let remote = try await transport.exchangeCheckpoint(localHeads: localHeads)
-                return Set(localHeads) == Set(remote.remoteHeads) || !remote.remoteHeads.isEmpty || localHeads.isEmpty
+                return Set(localHeads) == Set(remote.remoteHeads)
             }
         )
         if let remoteInfo = try? await transport.exchangeCheckpoint(localHeads: []),
@@ -1020,6 +1027,7 @@ public final class VaultController: ObservableObject {
     /// Receiver side completion: stores Secret Key in local Keychain + `root-key.kfwrap` on disk.
     /// Keeps the imported identity LOCKED so the user must verify with their Master Password.
     public func importPairedPayload(_ payload: PairingSecretPayload) throws {
+        if let catalogError { throw catalogError }
         try keychain.saveSecretKey(payload.secretKey, forVaultID: payload.vaultID, requireBiometry: true)
         let localDevID = try RustCryptoCore.generateVaultID()
         let glyph = IdentityGlyph(rawValue: payload.glyphRaw) ?? .user
@@ -1054,7 +1062,7 @@ public final class VaultController: ObservableObject {
         }
 
         try storage.saveWrappedRootKey(payload.wrappedRootKey, spaceID: profile.spaceIDString)
-        try storage.saveProfiles(profiles)
+        try storage.saveProfiles(profiles, using: keychain)
         selectedProfileID = profile.id
         lastPairedNotice = "已通过 X-Wing 抗量子通道接收身份「\(profile.displayName)」，请输入主密码解锁"
         cancelReceivingPairing()
@@ -1145,6 +1153,7 @@ public final class VaultController: ObservableObject {
         synologyToken: String? = nil,
         requireBiometry: Bool = true
     ) async throws -> IdentityProfile {
+        if let catalogError { throw catalogError }
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw KeyfoldCryptoError.invalidLength }
         guard !masterPassword.isEmpty else { throw KeyfoldCryptoError.invalidPassword }
@@ -1194,7 +1203,7 @@ public final class VaultController: ObservableObject {
         }
 
         try storage.saveWrappedRootKey(wrappedRootKeyEnvelope, spaceID: profile.spaceIDString)
-        try storage.saveProfiles(profiles)
+        try storage.saveProfiles(profiles, using: keychain)
         selectedProfileID = profile.id
         activeRootKey?.wipe()
         activeRootKey = MutableSecretBox(rootKey)
@@ -1338,13 +1347,7 @@ public final class VaultController: ObservableObject {
 
     /// Executes real HTTP sync against `keyfold-syncd` / Synology Hub (`SynologyHubClient` + `SyncEngine`).
     public func runSynologyAsyncSync() async {
-        guard var profile = activeProfile, var hub = profile.synologyHub, hub.isApprovedByDSM else { return }
-        if hub.isSimulatedOffline {
-            hub.isSimulatedOffline = false
-            profile.synologyHub = hub
-            updateProfile(profile)
-            return
-        }
+        guard isUnlocked, var profile = activeProfile, var hub = profile.synologyHub, hub.isApprovedByDSM else { return }
 
         guard let baseURL = URL(string: hub.endpointURL) else {
             lastErrorMessage = "自建中心地址无效"
@@ -1365,6 +1368,7 @@ public final class VaultController: ObservableObject {
             }
             _ = try await syncWithTransport(client, channel: .synologyHub)
         } catch {
+            guard isUnlocked, activeProfile?.id == profile.id else { return }
             // Network unreachable -> honest offline state, NEVER discard local data.
             hub.isSimulatedOffline = true
             profile.synologyHub = hub
@@ -1406,9 +1410,14 @@ public final class VaultController: ObservableObject {
     }
 
     private func updateProfile(_ updated: IdentityProfile) {
+        guard catalogError == nil else { return }
         if let idx = profiles.firstIndex(where: { $0.id == updated.id }) {
             profiles[idx] = updated
-            try? storage.saveProfiles(profiles)
+            do {
+                try storage.saveProfiles(profiles, using: keychain)
+            } catch {
+                lastErrorMessage = "本机身份设置保存失败：\(error.localizedDescription)"
+            }
         }
     }
 
