@@ -16,7 +16,7 @@ struct ReceiveIdentityView: View {
                 ProgressView("正在开启接收…").frame(maxWidth: .infinity)
             } else if let notice = vault.lastPairedNotice {
                 DesignCallout(icon: "checkmark.shield", title: "配对成功", message: notice, tone: .ok)
-                Text("解锁后，在「同步」中选择刚才的设备，取回密码和其他记录。")
+                Text("保持另一台设备解锁。解锁本机后，密码和其他记录会自动同步。")
                     .foregroundStyle(Indigo21.sub)
                 IndigoPrimaryButton("前往解锁") { dismiss() }
             } else if let offer = vault.activePairingOffer, let code = vault.pairingCode,
@@ -100,14 +100,14 @@ struct AuthorizeDeviceView: View {
                 DesignCallout(icon: "lock", title: "请先解锁要同步的身份", tone: .pending)
             } else if let completedPeer {
                 DesignCallout(icon: "checkmark.shield", title: "已与「\(completedPeer)」配对",
-                              message: "在「\(completedPeer)」上输入主密码解锁，再打开「同步」，选择本机并点「取回记录」。", tone: .ok)
+                              message: "请保持本机解锁。在「\(completedPeer)」上输入主密码后，记录会自动同步。", tone: .ok)
                 IndigoPrimaryButton("完成") { dismiss() }
             } else if let selection {
                 Text("核对「\(selection.offer.receiverDeviceName)」上的 6 组指纹")
                     .font(.title3.bold())
                 Text("设备代号 " + String(selection.offer.serviceName.suffix(8))).monospaced()
                 GroupedCard { PairingFingerprint(fingerprint: selection.fingerprint) }
-                Text("确认 6 组指纹一致后，输入另一台设备上显示的配对码，允许它同步「\(vault.activeProfile?.displayName ?? "")」。还需在那台设备上输入主密码才能取回记录。")
+                Text("确认 6 组指纹一致后，输入另一台设备上显示的配对码。两端解锁后会自动同步「\(vault.activeProfile?.displayName ?? "")」的记录。")
                     .foregroundStyle(Indigo21.sub)
                 SecureField("8 位配对码", text: $code)
                     .font(.title3.monospaced())

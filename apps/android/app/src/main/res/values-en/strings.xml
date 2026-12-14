@@ -331,6 +331,8 @@
     <string name="kf_perm_mac_localNetwork">Keyfold uses Bonjour strictly on your local network to discover your other devices for end-to-end encrypted sync without uploading plaintext.</string>
     <string name="kf_perm_mac_screenCapture">Keyfold captures your selected screen region only when you click Screen QR Scan to decode a TOTP QR code offline. No video or screenshots are stored or uploaded.</string>
     <string name="kf_sync_auditLog">Recent Sync Verification Audit Log</string>
+    <string name="kf_sync_autoLAN">Changes sync automatically to paired devices that are online.</string>
+    <string name="kf_sync_autoWaiting">Looking for paired devices. Unlock Keyfold on both devices on the same local network to sync automatically.</string>
     <string name="kf_sync_conflictsAdopt">Adopt This Branch &amp; Write 2-Parent Merge</string>
     <string name="kf_sync_conflictsClean">✓ All branches converged (SingleHead)</string>
     <string name="kf_sync_conflictsDemo">Simulate 2-Branch Conflict</string>
@@ -348,6 +350,7 @@
     <string name="kf_sync_lanListening">Listening :{port}</string>
     <string name="kf_sync_lanSyncNow">Direct Sync &amp; Verify</string>
     <string name="kf_sync_lanTitle">LAN Direct Peer Sync (KFS1 TCP)</string>
+    <string name="kf_sync_now">Sync Now</string>
     <string name="kf_sync_pairConfirmSend">Fingerprint Matches, Allow Sync</string>
     <string name="kf_sync_pairFetchOffer">Connect and Check Fingerprint</string>
     <string name="kf_sync_pairModalTitle">Connect Another Device</string>

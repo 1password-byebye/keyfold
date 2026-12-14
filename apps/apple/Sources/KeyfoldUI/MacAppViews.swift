@@ -137,7 +137,7 @@ public struct KeyfoldMacRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacOpenMigration)) { _ in
             if vault.isUnlocked { sidebarSelection = .migration }
         }
-        .task(id: vault.hasLANPeers) { await vault.prepareForLANSync() }
+        .task(id: vault.hasLANPeers ? vault.activeProfile?.id : nil) { await vault.prepareForLANSync() }
         .onChange(of: vault.lastPairedNotice) { _, notice in
             if notice != nil {
                 unlockPassword = ""

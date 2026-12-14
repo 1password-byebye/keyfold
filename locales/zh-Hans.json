@@ -249,6 +249,9 @@
 
   "sync.tab": "同步",
   "sync.getRecords": "取回记录",
+  "sync.now": "立即同步",
+  "sync.autoLAN": "保存更改后，会自动同步到在线的已配对设备。",
+  "sync.autoWaiting": "正在查找已配对设备。在同一局域网内解锁两端的 Keyfold，记录会自动同步。",
   "sync.title": "双通道端到端加密同步中心",
   "sync.subtitle": "局域网直连（Windows ↔ Mac/iPhone/Android）与群晖自建中心交换完全相同的不可变 .kfobj 密文对象（共享 Rust KFS1 协议）。",
   "sync.state.localOnly": "仅存本机",

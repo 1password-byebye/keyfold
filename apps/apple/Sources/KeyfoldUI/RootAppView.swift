@@ -87,7 +87,7 @@ public struct KeyfoldRootView: View {
             .presentationDragIndicator(.visible)
         }
         .environment(\.locale, i18n.effectiveFoundationLocale)
-        .task(id: vault.hasLANPeers) { await vault.prepareForLANSync() }
+        .task(id: vault.hasLANPeers ? vault.activeProfile?.id : nil) { await vault.prepareForLANSync() }
         .onChange(of: vault.lastPairedNotice) { _, notice in
             if notice != nil {
                 showWelcomeOverride = false

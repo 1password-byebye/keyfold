@@ -1,13 +1,70 @@
 package app.keyfold.android
 
 import app.keyfold.android.core.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
 class LanIsolationTest {
+    @Test fun automaticSyncOnDiscoverySaveAndReconnect() = runBlocking {
+        val dir = Files.createTempDirectory("kf-auto").toFile()
+        val a = VaultController(InMemorySecretStore(), EncryptedVaultStorage(File(dir, "a")), deviceDisplayNameOverride = "A")
+        val b = VaultController(InMemorySecretStore(), EncryptedVaultStorage(File(dir, "b")), deviceDisplayNameOverride = "B")
+        val pw = "fixture-phrase-auto"
+        val host = "127.0.0.1"
+        suspend fun waitFor(check: () -> Boolean) {
+            withTimeout(8_000) { while (!check()) delay(40) }
+        }
+        try {
+            a.createIdentity("Shared", IdentityGlyph.USER, pw)
+            val item = a.saveLoginItem(title = "Test", domain = "one.test", username = "user", password = "initial")
+            val (portB, offer) = b.startReceivingPairing(advertiseNsd = false)
+            a.completeXWingPairingAsSender(offer, host, portB, b.uiState.value.pairingCode!!)
+            val portA = a.startLANServer(advertiseNsd = false)
+            val nameB = a.pairedServiceNames().single()
+            val peerB = DiscoveredLanPeer(nameB, "B", host, portB)
+            val nearA = MutableStateFlow(listOf(peerB.copy(id = "kf-pair-ffffffff")))
+            a.prepareForLANSync(nearA)
+            assertTrue(b.unlockSelectedIdentity(pw))
+            assertTrue(b.uiState.value.items.isEmpty())
+            val nameA = b.pairedServiceNames().single()
+            val nearB = MutableStateFlow(listOf(DiscoveredLanPeer(nameA, "A", host, portA)))
+            b.prepareForLANSync(nearB)
+            nearA.value = listOf(peerB)
+            waitFor { b.uiState.value.items.size == 1 && a.activeProfile!!.pendingPeerCount == 0 }
+            for (i in 1..3) {
+                b.saveLoginItem(existingId = item.id, title = "Test", domain = "one.test", username = "user", password = "edit-$i")
+            }
+            b.togglePlatformFavorite("one.test")
+            waitFor {
+                a.uiState.value.items.single().let { it.password == "edit-3" && it.isFavorite }
+                    && b.activeProfile!!.pendingPeerCount == 0
+            }
+            val verified = a.activeProfile!!.lastPeerVerifiedAtMs
+            nearA.value = listOf(peerB.copy(discoveredAtMs = peerB.discoveredAtMs + 1000))
+            delay(1_500)
+            assertEquals(verified, a.activeProfile!!.lastPeerVerifiedAtMs)
+            nearA.value = emptyList()
+            b.lockCurrentSession()
+            a.saveLoginItem(title = "Offline", domain = "two.test", username = "user", password = "fixture")
+            delay(600)
+            assertTrue(b.uiState.value.items.isEmpty())
+            assertEquals(1, a.activeProfile!!.pendingPeerCount)
+            assertTrue(b.unlockSelectedIdentity(pw))
+            nearA.value = listOf(peerB)
+            waitFor { b.uiState.value.items.size == 2 && a.activeProfile!!.pendingPeerCount == 0 }
+        } finally {
+            a.stopLANServer()
+            b.stopLANServer()
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun unrelatedVaultCannotReceiveOrBecomeTrusted() = runBlocking {
         val dir = Files.createTempDirectory("kf-lan").toFile()
         val a = VaultController(InMemorySecretStore(), EncryptedVaultStorage(File(dir, "a")), deviceDisplayNameOverride = "Same")

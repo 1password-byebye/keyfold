@@ -328,6 +328,8 @@
 "perm.mac.localNetwork" = "Keyfold は平文データを送信せずにエンドツーエンド暗号化同期を行うため、ローカルネットワーク内のみで Bonjour を使用して他のデバイスを検出します。";
 "perm.mac.screenCapture" = "Keyfold は「画面キャプチャスキャン」を選択した際に、指定領域の TOTP QR コードをオフライン解析するためだけに画面を取得します。録画や送信は行いません。";
 "sync.auditLog" = "最近の同期検証監査ログ";
+"sync.autoLAN" = "保存した変更は、オンラインのペアリング済みデバイスに自動で同期されます。";
+"sync.autoWaiting" = "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上の両方のデバイスで Keyfold のロックを解除すると、自動的に同期されます。";
 "sync.conflictsAdopt" = "この版を採用して双親マージを書き込む";
 "sync.conflictsClean" = "✓ すべての履歴ブランチが収束しています（SingleHead）";
 "sync.conflictsDemo" = "2 ブランチ競合をシミュレート";
@@ -345,6 +347,7 @@
 "sync.lanListening" = "待受 :{port}";
 "sync.lanSyncNow" = "直接同期して検証";
 "sync.lanTitle" = "LAN デバイス直接同期 (KFS1 TCP)";
+"sync.now" = "今すぐ同期";
 "sync.pairConfirmSend" = "指紋が一致したので同期を許可";
 "sync.pairFetchOffer" = "接続して指紋を確認";
 "sync.pairModalTitle" = "ほかのデバイスと接続";

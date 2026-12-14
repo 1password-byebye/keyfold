@@ -995,6 +995,12 @@
   "sync_auditLog": {
     "message": "最近の同期検証監査ログ"
   },
+  "sync_autoLAN": {
+    "message": "保存した変更は、オンラインのペアリング済みデバイスに自動で同期されます。"
+  },
+  "sync_autoWaiting": {
+    "message": "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上の両方のデバイスで Keyfold のロックを解除すると、自動的に同期されます。"
+  },
   "sync_conflictsAdopt": {
     "message": "この版を採用して双親マージを書き込む"
   },
@@ -1045,6 +1051,9 @@
   },
   "sync_lanTitle": {
     "message": "LAN デバイス直接同期 (KFS1 TCP)"
+  },
+  "sync_now": {
+    "message": "今すぐ同期"
   },
   "sync_pairConfirmSend": {
     "message": "指紋が一致したので同期を許可"

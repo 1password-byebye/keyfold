@@ -32,7 +32,8 @@ data class TrustedPeer(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val deviceIDHex: String,
-    val lastVerifiedAtMs: Long? = null
+    val lastVerifiedAtMs: Long? = null,
+    val pendingVersions: Int = 0
 )
 
 data class SynologyHubConfig(

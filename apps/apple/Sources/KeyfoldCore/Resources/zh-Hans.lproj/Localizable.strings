@@ -328,6 +328,8 @@
 "perm.mac.localNetwork" = "Keyfold 仅在局域网内使用 Bonjour 发现您的其他设备，用于端到端加密同步，不会上传任何明文数据。";
 "perm.mac.screenCapture" = "Keyfold 仅在您主动点击「截屏扫码」时截取所选屏幕区域用于离线解析两步验证（TOTP）二维码，不会录制或上传任何画面。";
 "sync.auditLog" = "最近同步校验审计日志";
+"sync.autoLAN" = "保存更改后，会自动同步到在线的已配对设备。";
+"sync.autoWaiting" = "正在查找已配对设备。在同一局域网内解锁两端的 Keyfold，记录会自动同步。";
 "sync.conflictsAdopt" = "采纳此版本并写入双父合并";
 "sync.conflictsClean" = "✓ 所有历史分支均已收敛（SingleHead）";
 "sync.conflictsDemo" = "模拟双分支冲突";
@@ -345,6 +347,7 @@
 "sync.lanListening" = "监听 :{port}";
 "sync.lanSyncNow" = "直连同步并核验";
 "sync.lanTitle" = "局域网设备直连 (KFS1 TCP)";
+"sync.now" = "立即同步";
 "sync.pairConfirmSend" = "指纹一致，允许同步";
 "sync.pairFetchOffer" = "连接并核对指纹";
 "sync.pairModalTitle" = "连接另一台设备";

@@ -480,6 +480,15 @@ class KeyfoldAndroidCoreTest {
         val recoveredSync = freshPhone.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
         assertEquals(1, recoveredSync.downloadedCount)
         assertEquals("notion-secret-pw", freshPhone.uiState.value.items.first().password)
+        val stale = controller.syncWithTransport(hubTransport, SyncChannelKind.PEER_DIRECT) {
+            controller.saveLoginItem(existingId = item.id, title = item.title, domain = item.domain,
+                username = item.username, password = "edited-in-flight")
+            true
+        }
+        assertFalse(stale.checkpointVerified)
+        assertEquals("edited-in-flight", controller.uiState.value.items.single().password)
+        assertEquals(1, controller.activeProfile?.pendingHubCount)
+        assertEquals(1, controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB).uploadedCount)
     }
 
     @Test

@@ -995,6 +995,12 @@
   "sync_auditLog": {
     "message": "最近同步校驗稽核日誌"
   },
+  "sync_autoLAN": {
+    "message": "儲存變更後，會自動同步到在線上的已配對裝置。"
+  },
+  "sync_autoWaiting": {
+    "message": "正在尋找已配對的裝置。在同一區域網路內解鎖兩端的 Keyfold，記錄就會自動同步。"
+  },
   "sync_conflictsAdopt": {
     "message": "採納此版本並寫入雙父合併"
   },
@@ -1045,6 +1051,9 @@
   },
   "sync_lanTitle": {
     "message": "區域網路裝置直連 (KFS1 TCP)"
+  },
+  "sync_now": {
+    "message": "立即同步"
   },
   "sync_pairConfirmSend": {
     "message": "指紋一致，允許同步"

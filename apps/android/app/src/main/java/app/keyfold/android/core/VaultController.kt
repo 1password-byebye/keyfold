@@ -11,7 +11,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Arrays
 import java.util.Base64
@@ -53,6 +56,10 @@ class VaultController(
     val uiState: StateFlow<VaultUiState> = _uiState.asStateFlow()
 
     val nsdLocator: NsdPeerLocator = NsdPeerLocator(appContext)
+    val pairingLocator = NsdPeerLocator(appContext)
+    private val manualPeers = MutableStateFlow<List<DiscoveredLanPeer>>(emptyList())
+    private var automaticLan: LanAutoSync? = null
+    private val syncMutex = Mutex()
 
     private var catalogError: Exception? = null
     @Volatile private var activeRootKey: MutableSecretBox? = null
@@ -247,7 +254,7 @@ class VaultController(
                 updatedAtMs = System.currentTimeMillis(),
                 revisionIDBase64 = Base64.getEncoder().encodeToString(newRev)
             )
-            persistSealedUpdate(updated, previousRevision = previousRev, incrementSyncQueue = false)
+            persistSealedUpdate(updated, previousRevision = previousRev)
         }
     }
 
@@ -480,6 +487,8 @@ class VaultController(
     }
 
     @Synchronized fun lockCurrentSession() {
+        stopAutomaticLanSync()
+        manualPeers.value = emptyList()
         activeRootKey?.wipe()
         activeRootKey = null
         cancelReceivingPairing()
@@ -626,14 +635,13 @@ class VaultController(
             dualSignatureVerified = true
         )
 
-        return persistSealedUpdate(item, previousRevision = oldItem?.revisionID, incrementSyncQueue = true)
+        return persistSealedUpdate(item, previousRevision = oldItem?.revisionID)
     }
 
-    private fun persistSealedUpdate(
+    @Synchronized private fun persistSealedUpdate(
         input: LoginItem,
         previousRevision: ByteArray? = null,
-        additionalParentRevision: ByteArray? = null,
-        incrementSyncQueue: Boolean
+        additionalParentRevision: ByteArray? = null
     ): LoginItem {
         val rootBox = activeRootKey
         val profile = activeProfile
@@ -664,18 +672,11 @@ class VaultController(
         val savedItem = input.copy(objectIDHex = sealed.objectIdHex)
         storage.saveSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString)
 
-        refreshReconstructedStateIfUnlocked()
-
-        if (incrementSyncQueue) {
-            val latest = activeProfile ?: profile
-            val nextPeer = if (latest.trustedPeers.isNotEmpty()) latest.pendingPeerCount + 1 else latest.pendingPeerCount
-            val nextHub = if (latest.synologyHub?.isApprovedByDSM == true) latest.pendingHubCount + 1 else latest.pendingHubCount
-            updateProfile(latest.copy(pendingPeerCount = nextPeer, pendingHubCount = nextHub))
-        }
+        refreshReconstructedStateIfUnlocked(newVersions = 1)
         return savedItem
     }
 
-    private fun refreshReconstructedStateIfUnlocked() {
+    @Synchronized private fun refreshReconstructedStateIfUnlocked(newVersions: Int = 0, from: String? = null) {
         val rootBox = activeRootKey ?: return
         val profile = activeProfile ?: return
         if (!_uiState.value.isUnlocked) return
@@ -689,13 +690,24 @@ class VaultController(
                 storage = storage
             )
         }
-        updateCachedHeads(state.headRevisionHexes, profile.spaceIDString)
-        val updated = profile.copy(
-            hasConflict = state.conflicts.isNotEmpty(),
-            conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle,
-            missingParentHex = state.missingParentHex ?: profile.missingParentHex
+        var updated = profile.copy(
+            missingParentHex = if (from != null) state.missingParentHex else state.missingParentHex ?: profile.missingParentHex
         )
-        updateProfile(updated)
+        if (newVersions > 0) {
+            updated = updated.queueVersions(newVersions)
+            if (from == null && updated.synologyHub?.isApprovedByDSM == true) {
+                updated = updated.copy(pendingHubCount = updated.pendingHubCount + newVersions)
+            }
+        }
+        // Hash-ordered PUTs can deliver children first. Never publish a partial history as an empty vault.
+        if (state.missingParentHex != null) {
+            updateProfile(updated)
+            return
+        }
+        updateCachedHeads(state.headRevisionHexes, profile.spaceIDString)
+        if (newVersions > 0 && updated.missingParentHex == null) automaticLan?.changed(except = from)
+        updateProfile(updated.copy(hasConflict = state.conflicts.isNotEmpty(),
+            conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle))
         _uiState.update { it.copy(items = state.items, conflicts = state.conflicts) }
     }
 
@@ -707,7 +719,50 @@ class VaultController(
 
     // MARK: - Stage 3: Real SyncEngine, LAN Direct P2P, X-Wing Pairing & Synology Syncd
 
-    fun startLANServer(port: Int = 0, advertiseNsd: Boolean = true): Int {
+    @Synchronized internal fun prepareForLANSync(candidates: StateFlow<List<DiscoveredLanPeer>> = nsdLocator.discoveredPeers) {
+        val identity = lanIdentity() ?: return
+        if (identity.contacts.isEmpty()) return
+        val localId = activeProfile?.localDeviceID?.toHexLower() ?: return
+        startLANServer()
+        stopAutomaticLanSync()
+        nsdLocator.startBrowsing(identity.contacts.keys)
+        val routes = combine(manualPeers, candidates) { manual, discovered -> manual + discovered }
+        automaticLan = LanAutoSync(localId, identity.contacts.mapValues { it.value.deviceID }, routes) { host, port, tag ->
+            syncWithLANPeer(host, port, serviceName = tag)
+        }
+    }
+
+    // Keep the authenticated routing hint only for this unlock. NSD wins when both are available.
+    private fun rememberAddress(deviceID: String, host: String, port: Int) {
+        val entry = lanIdentity()?.contacts?.entries?.firstOrNull { it.value.deviceID == deviceID } ?: return
+        val peer = DiscoveredLanPeer(entry.key, entry.value.name, host.trim(), port)
+        manualPeers.update { peers -> peers.filterNot { it.id == peer.id } + peer }
+    }
+
+    private fun stopAutomaticLanSync() {
+        automaticLan?.stop()
+        automaticLan = null
+        nsdLocator.stopBrowsing()
+    }
+
+    private fun IdentityProfile.queueVersions(count: Int): IdentityProfile {
+        val peers = trustedPeers.map {
+            if (lanLinks?.containsKey(it.deviceIDHex) == true) it.copy(pendingVersions = it.pendingVersions + count) else it
+        }
+        return copy(trustedPeers = peers, pendingPeerCount = peers.maxOfOrNull { it.pendingVersions } ?: 0)
+    }
+
+    private fun IdentityProfile.verifiedWith(id: String): IdentityProfile {
+        automaticLan?.verified(id)
+        val now = System.currentTimeMillis()
+        val peers = trustedPeers.map {
+            if (it.deviceIDHex == id) it.copy(lastVerifiedAtMs = now, pendingVersions = 0) else it
+        }
+        return copy(trustedPeers = peers, lastPeerVerifiedAtMs = now,
+            pendingPeerCount = peers.maxOfOrNull { it.pendingVersions } ?: 0)
+    }
+
+    @Synchronized fun startLANServer(port: Int = 0, advertiseNsd: Boolean = true): Int {
         lanServer?.let { existing ->
             if (existing.boundPort > 0) {
                 _uiState.update { it.copy(lanListeningPort = existing.boundPort) }
@@ -731,7 +786,7 @@ class VaultController(
             override fun fetchObject(spaceId: String, objectId: String): ByteArray? =
                 storage.loadSealedObject(objectId, spaceId)
 
-            override fun receiveObject(spaceId: String, objectId: String, bytes: ByteArray): Boolean =
+            override fun receiveObject(spaceId: String, peerId: String, objectId: String, bytes: ByteArray): Boolean =
                 synchronized(this@VaultController) {
                     val state = _uiState.value
                     val p = state.activeProfile ?: return false
@@ -739,14 +794,20 @@ class VaultController(
                     if (!state.isUnlocked || p.spaceIDString != spaceId) return false
                     try {
                         box.withBytes { RustCryptoCore.openItemRecord(it, p.vaultID, p.keyGeneration, bytes) }
+                        if (storage.loadSealedObject(objectId, spaceId) != null) return true
                         storage.saveSealedObject(bytes, objectId, spaceId)
-                        refreshReconstructedStateIfUnlocked()
+                        refreshReconstructedStateIfUnlocked(newVersions = 1, from = peerId)
                         true
                     } catch (_: Exception) { false }
                 }
 
-            override fun currentHeads(spaceId: String): List<String> = synchronized(headsLock) {
-                cachedHeadsBySpace[spaceId] ?: emptyList()
+            override fun exchangeCheckpoint(spaceId: String, peerId: String, remote: List<String>): List<String> {
+                val local = synchronized(headsLock) { cachedHeadsBySpace[spaceId].orEmpty() }
+                val p = activeProfile
+                if (p != null && p.spaceIDString == spaceId && p.missingParentHex == null && local.toSet() == remote.toSet()) {
+                    updateProfile(p.verifiedWith(peerId))
+                }
+                return local
             }
 
             override fun activePairingSession(): EphemeralPairingSession? = synchronized(pairingLock) {
@@ -778,7 +839,9 @@ class VaultController(
         return bound
     }
 
-    fun stopLANServer() {
+    @Synchronized fun stopLANServer() {
+        stopAutomaticLanSync()
+        manualPeers.value = emptyList()
         cancelReceivingPairing()
         lanServer?.stop()
         lanServer = null
@@ -790,13 +853,26 @@ class VaultController(
         channel: SyncChannelKind,
         checkpointVerifier: (suspend (List<String>) -> Boolean)? = null
     ): SyncRunSummary {
+        val session = activeRootKey
+        return syncMutex.withLock {
+            if (activeRootKey !== session) throw VaultActionException(VaultActionException.Kind.LOCKED, "身份已切换")
+            performSync(transport, channel, checkpointVerifier)
+        }
+    }
+
+    private suspend fun performSync(
+        transport: CiphertextTransport,
+        channel: SyncChannelKind,
+        checkpointVerifier: (suspend (List<String>) -> Boolean)?
+    ): SyncRunSummary {
         val rootBox = activeRootKey
         val profile = activeProfile
         if (!_uiState.value.isUnlocked || rootBox == null || profile == null) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，无法同步")
         }
 
-        _uiState.update { it.copy(isSyncing = true, lastErrorMessage = null) }
+        val initialHeads = synchronized(headsLock) { cachedHeadsBySpace[profile.spaceIDString] }
+        _uiState.update { it.copy(isSyncing = true) }
         return try {
             val rootKeyCopy = rootBox.withBytes { it.copyOf() }
             val (summary, reconstructed) = try {
@@ -814,44 +890,53 @@ class VaultController(
                 Arrays.fill(rootKeyCopy, 0)
             }
 
-            if (!_uiState.value.isUnlocked || activeRootKey !== rootBox || activeProfile?.id != profile.id) {
-                throw VaultActionException(VaultActionException.Kind.LOCKED, "同步期间已锁定或切换身份")
-            }
-            updateCachedHeads(reconstructed.headRevisionHexes, profile.spaceIDString)
-            var updated = (activeProfile ?: profile).copy(
-                hasConflict = reconstructed.conflicts.isNotEmpty(),
-                conflictItemTitle = reconstructed.conflicts.firstOrNull()?.itemTitle,
-                missingParentHex = summary.missingParentHex
-            )
-
-            if (summary.missingParentHex == null) {
-                val now = System.currentTimeMillis()
-                if (channel == SyncChannelKind.PEER_DIRECT && !summary.checkpointVerified) {
-                    updated = updated.copy(lastPeerVerifiedAtMs = null)
-                } else if (channel == SyncChannelKind.PEER_DIRECT) {
-                    val id = (transport as? LanPeerTransport)?.peerID
-                    updated = updated.copy(
-                        pendingPeerCount = 0, lastPeerVerifiedAtMs = now,
-                        trustedPeers = updated.trustedPeers.map { if (it.deviceIDHex == id) it.copy(lastVerifiedAtMs = now) else it }
-                    )
+            synchronized(this) {
+                if (!_uiState.value.isUnlocked || activeRootKey !== rootBox || activeProfile?.id != profile.id) {
+                    throw VaultActionException(VaultActionException.Kind.LOCKED, "同步期间已锁定或切换身份")
+                }
+                if (summary.missingParentHex != null) {
+                    updateProfile((activeProfile ?: profile).copy(missingParentHex = summary.missingParentHex))
+                    _uiState.update { it.copy(syncActivityLog = summary.logLines) }
+                    return summary
+                }
+                fun currentHeads() = synchronized(headsLock) { cachedHeadsBySpace[profile.spaceIDString] }
+                val snapshot = reconstructed.headRevisionHexes.toSet()
+                val changed = currentHeads().orEmpty().toSet() != snapshot
+                if (initialHeads != currentHeads()) {
+                    refreshReconstructedStateIfUnlocked()
+                    if (snapshot != currentHeads().orEmpty().toSet()) {
+                        automaticLan?.changed()
+                        val log = listOf("同步期间有新的更改，等待再次核验。")
+                        _uiState.update { it.copy(syncActivityLog = log) }
+                        return summary.copy(checkpointVerified = false, logLines = log)
+                    }
+                }
+                updateCachedHeads(reconstructed.headRevisionHexes, profile.spaceIDString)
+                var updated = (activeProfile ?: profile).copy(
+                    hasConflict = reconstructed.conflicts.isNotEmpty(),
+                    conflictItemTitle = reconstructed.conflicts.firstOrNull()?.itemTitle,
+                    missingParentHex = summary.missingParentHex
+                )
+                val id = (transport as? LanPeerTransport)?.peerID
+                if (changed) {
+                    updated = updated.queueVersions(maxOf(1, summary.downloadedCount))
+                    automaticLan?.changed(except = id)
+                }
+                if (channel == SyncChannelKind.PEER_DIRECT) {
+                    updated = if (summary.checkpointVerified && id != null) updated.verifiedWith(id)
+                        else updated.copy(lastPeerVerifiedAtMs = null)
                 } else {
-                    val hub = updated.synologyHub?.copy(lastSyncedAtMs = now, isSimulatedOffline = false)
+                    val hub = updated.synologyHub?.copy(lastSyncedAtMs = System.currentTimeMillis(), isSimulatedOffline = false)
                     updated = updated.copy(pendingHubCount = 0, synologyHub = hub)
                 }
-            }
-            updateProfile(updated)
-            _uiState.update {
-                it.copy(
-                    items = reconstructed.items,
-                    conflicts = reconstructed.conflicts,
-                    syncActivityLog = summary.logLines,
-                    isSyncing = false
-                )
+                updateProfile(updated)
+                _uiState.update {
+                    it.copy(items = reconstructed.items, conflicts = reconstructed.conflicts, syncActivityLog = summary.logLines)
+                }
             }
             summary
-        } catch (e: Exception) {
-            _uiState.update { it.copy(isSyncing = false, lastErrorMessage = e.message) }
-            throw e
+        } finally {
+            _uiState.update { it.copy(isSyncing = false) }
         }
     }
 
@@ -867,10 +952,14 @@ class VaultController(
         val transport = LanPeerTransport(host.trim(), port, identity.space, expected) {
             if (activeRootKey === box) lanIdentity() else null
         }
-        return syncWithTransport(transport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { heads ->
+        val result = syncWithTransport(transport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { heads ->
             val (_, remote) = transport.exchangeCheckpoint(heads)
             heads.toSet() == remote.toSet()
         })
+        if (serviceName == null && result.checkpointVerified) synchronized(this) {
+            if (activeRootKey === box) transport.peerID?.let { rememberAddress(it, host, port) }
+        }
+        return result
     }
 
     // MARK: - Face-to-Face X-Wing HPKE Pairing
@@ -922,7 +1011,9 @@ class VaultController(
         return offer to fp
     }
 
-    suspend fun completeXWingPairingAsSender(offer: PairingOfferDTO, host: String, port: Int, code: String): String {
+    suspend fun completeXWingPairingAsSender(
+        offer: PairingOfferDTO, host: String, port: Int, code: String, manualAddress: Boolean = false
+    ): String {
         require(offer.protocolVersion == 2 && code.matches(Regex("[0-9]{8}")) &&
             offer.expiresAtUnix >= System.currentTimeMillis() / 1000)
         val box = activeRootKey ?: throw LanPeerException("请先解锁")
@@ -970,16 +1061,18 @@ class VaultController(
         synchronized(this) {
             val current = activeProfile ?: throw LanPeerException("身份已切换")
             require(box === activeRootKey && current.id == profile.id && remote != current.localDeviceID.toHexLower())
-            val paired = bind(current, remote, offer.receiverDeviceName, payload.linkSecret)
-            persistPairing(paired.copy(pendingPeerCount = maxOf(1, _uiState.value.items.size)))
+            val paired = bind(current, remote, offer.receiverDeviceName, payload.linkSecret, _uiState.value.items.size)
+            persistPairing(paired)
+            if (manualAddress) rememberAddress(remote, host, port)
             lanServer?.advertise(advertisement())
         }
         return offer.receiverDeviceName
     }
 
-    private fun bind(p: IdentityProfile, remote: String, name: String, seed: String): IdentityProfile {
-        val peer = TrustedPeer(name = name, deviceIDHex = remote)
+    private fun bind(p: IdentityProfile, remote: String, name: String, seed: String, pending: Int = 0): IdentityProfile {
+        val peer = TrustedPeer(name = name, deviceIDHex = remote, pendingVersions = pending)
         return p.copy(trustedPeers = p.trustedPeers.filterNot { it.deviceIDHex == remote } + peer,
+            pendingPeerCount = maxOf(p.pendingPeerCount, pending),
             lanLinks = p.lanLinks.orEmpty() + (remote to seed), lastPeerVerifiedAtMs = null)
     }
 
@@ -1076,8 +1169,7 @@ class VaultController(
         val saved = persistSealedUpdate(
             merged,
             previousRevision = conflict.branches[0].revisionID,
-            additionalParentRevision = conflict.branches[1].revisionID,
-            incrementSyncQueue = true
+            additionalParentRevision = conflict.branches[1].revisionID
         )
         _uiState.update {
             it.copy(syncActivityLog = it.syncActivityLog + "[合并完成] 写入双父版本合并记录 ${saved.shortRevisionHex} → [core/sync] SingleHead")
@@ -1141,7 +1233,7 @@ class VaultController(
                 }
                 storage.saveSealedObject(sealedLocal.sealedBytes, sealedLocal.objectIdHex, profile.spaceIDString)
                 storage.saveSealedObject(sealedRemote.sealedBytes, sealedRemote.objectIdHex, profile.spaceIDString)
-                refreshReconstructedStateIfUnlocked()
+                refreshReconstructedStateIfUnlocked(newVersions = 2)
                 _uiState.update {
                     it.copy(
                         syncActivityLog = listOf(
@@ -1224,6 +1316,7 @@ class VaultController(
             storage.saveWrappedRootKey(wrappedRootKeyEnvelope, profile.spaceIDString)
             storage.saveProfiles(list, secretStore)
 
+            if (_uiState.value.selectedProfileId != profile.id) lockCurrentSession()
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(rootKey)
             Arrays.fill(rootKey, 0)
@@ -1325,10 +1418,9 @@ class VaultController(
             syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB)
         } catch (e: Exception) {
             if (!_uiState.value.isUnlocked || activeProfile?.id != profile.id) return
-            updateProfile(profile.copy(synologyHub = hub.copy(isSimulatedOffline = true)))
+            updateProfile((activeProfile ?: return).copy(synologyHub = hub.copy(isSimulatedOffline = true)))
             _uiState.update {
                 it.copy(
-                    isSyncing = false,
                     syncActivityLog = listOf(
                         "[离线保护] 无法连接自建中心 ${hub.hostDisplay}：${e.message}",
                         "[本地优先] 所有加密数据已安全保存在本机，网络恢复后可补传"

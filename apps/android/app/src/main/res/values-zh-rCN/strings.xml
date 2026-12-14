@@ -331,6 +331,8 @@
     <string name="kf_perm_mac_localNetwork">Keyfold 仅在局域网内使用 Bonjour 发现您的其他设备，用于端到端加密同步，不会上传任何明文数据。</string>
     <string name="kf_perm_mac_screenCapture">Keyfold 仅在您主动点击「截屏扫码」时截取所选屏幕区域用于离线解析两步验证（TOTP）二维码，不会录制或上传任何画面。</string>
     <string name="kf_sync_auditLog">最近同步校验审计日志</string>
+    <string name="kf_sync_autoLAN">保存更改后，会自动同步到在线的已配对设备。</string>
+    <string name="kf_sync_autoWaiting">正在查找已配对设备。在同一局域网内解锁两端的 Keyfold，记录会自动同步。</string>
     <string name="kf_sync_conflictsAdopt">采纳此版本并写入双父合并</string>
     <string name="kf_sync_conflictsClean">✓ 所有历史分支均已收敛（SingleHead）</string>
     <string name="kf_sync_conflictsDemo">模拟双分支冲突</string>
@@ -348,6 +350,7 @@
     <string name="kf_sync_lanListening">监听 :{port}</string>
     <string name="kf_sync_lanSyncNow">直连同步并核验</string>
     <string name="kf_sync_lanTitle">局域网设备直连 (KFS1 TCP)</string>
+    <string name="kf_sync_now">立即同步</string>
     <string name="kf_sync_pairConfirmSend">指纹一致，允许同步</string>
     <string name="kf_sync_pairFetchOffer">连接并核对指纹</string>
     <string name="kf_sync_pairModalTitle">连接另一台设备</string>

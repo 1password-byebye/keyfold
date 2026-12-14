@@ -654,7 +654,20 @@ import Testing
     #expect(okSum.missingParentHex == nil)
     #expect(deviceC.items.count == 1)
     #expect(deviceC.items[0].password == "CF_V2!")
-    let _ = v2
+
+    // Even a matching reply is stale if the user saved while awaiting that checkpoint.
+    let stale = try await deviceA.syncWithTransport(hub, channel: .peerDirect) { _ in
+        try await MainActor.run {
+            _ = try deviceA.saveLoginItem(existingID: v2.id, title: v2.title, domain: v2.domain,
+                                          username: v2.username, password: "edited-in-flight")
+        }
+        return true
+    }
+    #expect(!stale.checkpointVerified)
+    #expect(deviceA.items.first?.password == "edited-in-flight")
+    #expect(deviceA.activeProfile?.pendingHubCount == 1)
+    let followUp = try await deviceA.syncWithTransport(hub, channel: .synologyHub)
+    #expect(followUp.uploadedCount == 1)
 }
 
 @MainActor

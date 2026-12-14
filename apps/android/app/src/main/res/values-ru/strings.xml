@@ -331,6 +331,8 @@
     <string name="kf_perm_mac_localNetwork">Keyfold использует Bonjour только в локальной сети для обнаружения ваших устройств при зашифрованной синхронизации без передачи открытого текста.</string>
     <string name="kf_perm_mac_screenCapture">Keyfold захватывает выбранную область экрана только при нажатии «Скан экрана» для офлайн-распознавания QR-кода TOTP. Скриншоты не сохраняются и не отправляются.</string>
     <string name="kf_sync_auditLog">Журнал проверок синхронизации</string>
+    <string name="kf_sync_autoLAN">Сохранённые изменения автоматически синхронизируются с сопряжёнными устройствами в сети.</string>
+    <string name="kf_sync_autoWaiting">Поиск сопряжённых устройств. Для автоматической синхронизации разблокируйте Keyfold на обоих устройствах в одной локальной сети.</string>
     <string name="kf_sync_conflictsAdopt">Принять эту ветку и записать слияние</string>
     <string name="kf_sync_conflictsClean">✓ Все ветки сошлись (SingleHead)</string>
     <string name="kf_sync_conflictsDemo">Смоделировать конфликт</string>
@@ -348,6 +350,7 @@
     <string name="kf_sync_lanListening">Порт :{port}</string>
     <string name="kf_sync_lanSyncNow">Синхронизировать и проверить</string>
     <string name="kf_sync_lanTitle">Прямая синхронизация LAN (KFS1 TCP)</string>
+    <string name="kf_sync_now">Синхронизировать</string>
     <string name="kf_sync_pairConfirmSend">Отпечаток совпадает, разрешить синхронизацию</string>
     <string name="kf_sync_pairFetchOffer">Подключиться и сверить отпечаток</string>
     <string name="kf_sync_pairModalTitle">Подключение другого устройства</string>

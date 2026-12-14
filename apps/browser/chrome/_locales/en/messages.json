@@ -995,6 +995,12 @@
   "sync_auditLog": {
     "message": "Recent Sync Verification Audit Log"
   },
+  "sync_autoLAN": {
+    "message": "Changes sync automatically to paired devices that are online."
+  },
+  "sync_autoWaiting": {
+    "message": "Looking for paired devices. Unlock Keyfold on both devices on the same local network to sync automatically."
+  },
   "sync_conflictsAdopt": {
     "message": "Adopt This Branch & Write 2-Parent Merge"
   },
@@ -1045,6 +1051,9 @@
   },
   "sync_lanTitle": {
     "message": "LAN Direct Peer Sync (KFS1 TCP)"
+  },
+  "sync_now": {
+    "message": "Sync Now"
   },
   "sync_pairConfirmSend": {
     "message": "Fingerprint Matches, Allow Sync"

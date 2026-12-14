@@ -97,14 +97,6 @@ fun SyncHubScreen(
     }
     var healthStatus by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(allowed, uiState.isUnlocked) {
-        if (uiState.isUnlocked) {
-            runCatching { controller.startLANServer() }.onFailure { onToast("启动失败：" + it.message) }
-            controller.nsdLocator.startBrowsing(allowed)
-        }
-        onDispose { controller.nsdLocator.stopBrowsing() }
-    }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -134,8 +126,10 @@ fun SyncHubScreen(
                     is HonestSyncState.LocalOnly -> CalloutTone.NEUTRAL
                 }
                 val (title, body) = when (val st = profile.honestSyncState) {
-                    is HonestSyncState.LocalOnly -> "仅保存在本机" to "尚未配对其他设备或绑定自建同步中心。你的密文保险库完全离线保存在本机。"
-                    is HonestSyncState.Queued -> "有 ${st.count} 个密文对象待同步" to "本地已生成内容寻址的不可变 .kfobj 密文对象，随时可通过局域网或自建中心增量同步。"
+                    is HonestSyncState.LocalOnly -> if (allowed.isEmpty()) "仅保存在本机" to "尚未配对其他设备或绑定自建同步中心。"
+                        else "已配对，等待首次同步" to "请保持两台设备解锁，连接后会自动同步。"
+                    is HonestSyncState.Queued -> "有 ${st.count} 个版本待同步" to
+                        if (profile.pendingPeerCount > 0) "已配对的设备上线并解锁后，会自动同步。" else "请与自建中心同步。"
                     is HonestSyncState.P2pVerified -> "已与 ${st.peerName} 直连核验" to "已通过设备身份校验，两端的最新修订一致。"
                     is HonestSyncState.HubUnverified -> "自建中心已同步（未独立核验）" to "已与 ${st.endpointHost} 完成盲密文交换。由于自建中心不可信，Keyfold 诚实标注为「未独立核验」，建议定期局域网直连核对。"
                     is HonestSyncState.HubOffline -> "自建中心暂时离线" to "无法连接 ${st.endpointHost}，但所有本地数据完整可用，恢复连接后自动幂等补传。"
@@ -236,11 +230,11 @@ fun SyncHubScreen(
                             onToast("已停止局域网监听")
                         } else {
                             runCatching {
-                                val p = controller.startLANServer()
-                                onToast("已开启局域网监听端口 $p")
+                                controller.prepareForLANSync()
+                                onToast("已开启局域网自动同步")
                             }.onFailure { onToast("启动失败：${it.message}") }
                         }
-                    }) {
+                    }, enabled = port != null || allowed.isNotEmpty()) {
                         Text(if (port != null) "停止" else "开启监听", color = palette.brand, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -249,10 +243,11 @@ fun SyncHubScreen(
                 // Live NSD discovered peers
                 if (discoveredPeers.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("附近已配对的设备", color = palette.muted, fontSize = 12.sp)
+                    Text(if (uiState.isSyncing) "正在同步…" else kfTr("sync.autoLAN"), color = palette.muted, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(6.dp))
                     discoveredPeers.forEach { peer ->
                         Surface(
+                            enabled = !uiState.isSyncing,
                             onClick = {
                                 scope.launch {
                                     runCatching {
@@ -275,7 +270,7 @@ fun SyncHubScreen(
                                     Text(peer.displayName, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                     Text("${peer.host}:${peer.port}", color = palette.muted, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
                                 }
-                                Text(kfTr(if (hasRecords) "sync.tab" else "sync.getRecords"), color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(kfTr("sync.now"), color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
@@ -285,7 +280,8 @@ fun SyncHubScreen(
                         when {
                             allowed.isEmpty() && !hasRecords -> "本机还没有记录。请先开启接收，再在存有记录的设备上选择本机代号。"
                             allowed.isEmpty() -> "在另一台设备上选择「从其他设备接收」，然后在本机选择它显示的代号。"
-                            isBrowsing -> "正在查找已配对设备，请在另一台设备上解锁同一身份。"
+                            port == null -> "自动同步已暂停。开启监听后会继续同步。"
+                            isBrowsing -> kfTr("sync.autoWaiting")
                             else -> "没有发现已配对的设备，请检查本地网络权限。"
                         },
                         color = palette.muted,
@@ -500,11 +496,11 @@ fun FaceToFacePairingScreen(
     var targetHost by remember { mutableStateOf("") }
     var targetPort by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
-    val nearby by controller.nsdLocator.discoveredPeers.collectAsState()
+    val nearby by controller.pairingLocator.discoveredPeers.collectAsState()
     DisposableEffect(receiving) {
-        if (!receiving) controller.nsdLocator.startBrowsing(pairing = true)
+        if (!receiving) controller.pairingLocator.startBrowsing(pairing = true)
         onDispose {
-            controller.nsdLocator.stopBrowsing()
+            controller.pairingLocator.stopBrowsing()
             controller.cancelReceivingPairing()
         }
     }
@@ -713,11 +709,11 @@ fun FaceToFacePairingScreen(
                             errorMsg = null
                             scope.launch {
                                 try {
-                                    val peerName = controller.completeXWingPairingAsSender(offer, targetHost, p, code)
+                                    val peerName = controller.completeXWingPairingAsSender(offer, targetHost, p, code, manualAddress = manualPairing)
                                     code = ""
                                     fetchedOffer = null
                                     fetchedFingerprint = null
-                                    onToast("已与 $peerName 配对，请在那台设备上解锁并取回记录")
+                                    onToast("已与 $peerName 配对，在那台设备上解锁后会自动同步")
                                     onBack()
                                 } catch (e: Exception) {
                                     errorMsg = e.message ?: "配对发送失败"

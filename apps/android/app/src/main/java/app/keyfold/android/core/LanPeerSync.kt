@@ -407,8 +407,8 @@ internal class LanPeerSyncServer(
         fun deviceName(): String
         fun listObjects(spaceId: String, after: String?): ObjectPage
         fun fetchObject(spaceId: String, objectId: String): ByteArray?
-        fun receiveObject(spaceId: String, objectId: String, bytes: ByteArray): Boolean
-        fun currentHeads(spaceId: String): List<String>
+        fun receiveObject(spaceId: String, peerId: String, objectId: String, bytes: ByteArray): Boolean
+        fun exchangeCheckpoint(spaceId: String, peerId: String, remote: List<String>): List<String>
         fun activePairingSession(): EphemeralPairingSession?
         fun onPairingRejected(session: EphemeralPairingSession)
         fun onPairingReceived(payload: PairingSecretPayload, session: EphemeralPairingSession): String?
@@ -532,7 +532,7 @@ internal class LanPeerSyncServer(
                     if (req.spaceID != current.space || current.contacts[tag]?.key?.contentEquals(link.key) != true) return
                     if (req.op !in setOf("LIST", "FETCH", "PUT", "CHECKPOINT")) return
                     if (req.objectID != null && (req.objectID.length != 64 || req.objectID.hexToBytesOrNull() == null)) return
-                    process(req, body)
+                    process(req, body, link.deviceID)
                 }
                 output.write(channel.seal(LanFrameCodec.encode(env, result), true))
                 output.flush()
@@ -542,7 +542,7 @@ internal class LanPeerSyncServer(
         }
     }
 
-    private fun process(req: FrameEnvelope, payload: ByteArray): Pair<FrameEnvelope, ByteArray> {
+    private fun process(req: FrameEnvelope, payload: ByteArray, peerId: String? = null): Pair<FrameEnvelope, ByteArray> {
         return when (req.op) {
             "LIST" -> {
                 val spaceId = req.spaceID
@@ -572,7 +572,7 @@ internal class LanPeerSyncServer(
                 if (actualHex != objId.lowercase()) {
                     return FrameEnvelope(op = "ERR", ok = false, error = "digest_mismatch") to ByteArray(0)
                 }
-                val accepted = delegate.receiveObject(spaceId, actualHex, payload)
+                val accepted = delegate.receiveObject(spaceId, requireNotNull(peerId), actualHex, payload)
                 if (accepted) {
                     FrameEnvelope(op = "PUT_OK", ok = true) to ByteArray(0)
                 } else {
@@ -583,7 +583,7 @@ internal class LanPeerSyncServer(
             "CHECKPOINT" -> {
                 val spaceId = req.spaceID
                     ?: return FrameEnvelope(op = "ERR", ok = false, error = "missing_space") to ByteArray(0)
-                val heads = delegate.currentHeads(spaceId)
+                val heads = delegate.exchangeCheckpoint(spaceId, requireNotNull(peerId), requireNotNull(req.heads))
                 FrameEnvelope(
                     op = "CHECKPOINT_OK",
                     ok = true,
@@ -667,7 +667,12 @@ internal class LanPeerTransport(
                 peerID = link.deviceID
                 out.write(channel.seal(LanFrameCodec.encode(env, payload), false))
                 out.flush()
-                LanFrameCodec.receiveSecure(input, channel, true).also { require(it.first.op == env.op + "_OK") }
+                LanFrameCodec.receiveSecure(input, channel, true).also {
+                    require(it.first.op == env.op + "_OK")
+                    if (current.invoke()?.contacts?.get(tag)?.key?.contentEquals(link.key) != true) {
+                        throw LanPeerException("同步期间已锁定或切换身份")
+                    }
+                }
             } else {
                 require(env.op == "PAIR_INFO" || env.op == "PAIR_SUBMIT")
                 LanFrameCodec.sendFrame(out, env, payload)

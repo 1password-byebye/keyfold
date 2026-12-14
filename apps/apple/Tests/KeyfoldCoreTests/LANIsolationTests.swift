@@ -4,6 +4,75 @@ import Testing
 @testable import KeyfoldCore
 
 @MainActor
+@Test func automaticLANSyncTracksEditsOfflinePeersAndLocking() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let keys = InMemoryKeychainStore()
+    let storage = try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("a"))
+    let a = VaultController(keychain: keys, storage: storage)
+    let b = VaultController(keychain: InMemoryKeychainStore(),
+                            storage: try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("b")))
+    let c = VaultController(keychain: InMemoryKeychainStore(),
+                            storage: try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("c")))
+    defer { a.stopLANServer(); b.stopLANServer(); c.stopLANServer() }
+    let pw = "fixture-auto-sync-only"
+    let profile = try await a.createIdentity(displayName: "Main", glyph: .user, masterPassword: pw, requireBiometry: false).profile
+    let (key, _) = try RustCryptoCore.unwrapRootKey(
+        envelope: storage.loadWrappedRootKey(spaceID: profile.spaceIDString), masterPassword: pw,
+        secretKey: keys.loadSecretKey(forVaultID: profile.vaultID), expectedVaultID: profile.vaultID)
+    let item = try a.saveLoginItem(title: "One", domain: "one.test", username: "user", password: "initial")
+    for peer in [b, c] {
+        let (port, offer, _) = try await peer.startReceivingPairing(advertiseBonjour: false)
+        _ = try await a.completeXWingPairingAsSender(offer: offer, code: try #require(peer.pairingCode),
+                                                    host: "127.0.0.1", port: port)
+        try #require(await peer.unlockSelectedIdentity(masterPassword: pw))
+    }
+    // Inject only discovery results. The app still uses the real authenticated TCP transport.
+    a.stopLANServer()
+    _ = try await a.startLANServer(advertiseBonjour: false)
+    func result(_ peer: VaultController) throws -> DiscoveredBonjourPeer {
+        let tag = LANIdentity(profile: try #require(peer.activeProfile), root: key).tag
+        let port = try #require(peer.lanListeningPort)
+        return DiscoveredBonjourPeer(id: tag, displayName: tag, endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: port)!))
+    }
+    func waitFor(_ check: () -> Bool) async throws {
+        for _ in 0..<150 {
+            if check() { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw LANPeerError.connectionFailed("Automatic LAN sync timed out")
+    }
+    let (ra, rb, rc) = try (result(a), result(b), result(c))
+    a.updateAutomaticPeers([rb])
+    b.updateAutomaticPeers([ra])
+    try await waitFor { b.items.first?.password == "initial" && b.activeProfile?.lastPeerVerifiedAt != nil }
+    #expect(c.items.isEmpty)
+    #expect(a.activeProfile?.pendingPeerCount == 1)
+    a.updateAutomaticPeers([rb, rc])
+    try await waitFor { c.items.count == 1 && a.activeProfile?.pendingPeerCount == 0 }
+    for i in 1...3 {
+        _ = try b.saveLoginItem(existingID: item.id, title: "One", domain: "one.test", username: "user", password: "edit-\(i)")
+    }
+    try b.togglePlatformFavorite(domain: "one.test")
+    try await waitFor {
+        c.items.first?.password == "edit-3" && a.items.first?.isFavorite == true
+            && c.items.first?.isFavorite == true && a.activeProfile?.pendingPeerCount == 0
+    }
+    #expect(c.recognizedPeers([rb]).isEmpty)
+    let verified = a.activeProfile?.lastPeerVerifiedAt
+    a.updateAutomaticPeers([rc, rb])
+    try await Task.sleep(for: .milliseconds(1_500))
+    #expect(a.activeProfile?.lastPeerVerifiedAt == verified)
+    _ = try a.saveLoginItem(title: "Two", domain: "two.test", username: "user", password: "offline")
+    a.lockCurrentSession()
+    try await Task.sleep(for: .milliseconds(650))
+    #expect(b.items.count == 1 && c.items.count == 1)
+    try #require(await a.unlockSelectedIdentity(masterPassword: pw))
+    a.updateAutomaticPeers([rb, rc])
+    try await waitFor { b.items.count == 2 && c.items.count == 2 && a.activeProfile?.pendingPeerCount == 0 }
+}
+
+@MainActor
 @Test func lanDiscoveryFollowsPairingAndUnlockState() async throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }

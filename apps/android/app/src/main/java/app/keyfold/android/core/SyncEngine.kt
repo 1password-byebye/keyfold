@@ -2,6 +2,8 @@ package app.keyfold.android.core
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.math.roundToLong
 
 class TransportException(message: String) : Exception(message)
@@ -145,6 +147,8 @@ object SyncEngine {
 
         // Step 5: Evaluate combined history DAG via Rust `core/sync::History` BEFORE committing!
         val existingLocal = storage.loadAllSealedObjects(spaceId)
+        val committed = existingLocal.mapTo(hashSetOf()) { it.first }
+        verifiedRemote.removeAll { it.first in committed }
         val combinedAuth = authenticateRecords(existingLocal + verifiedRemote, rootKey, vaultId, generation)
         val reconstructed = evaluateHistory(combinedAuth, vaultId, generation)
 
@@ -165,6 +169,7 @@ object SyncEngine {
         }
 
         // Persist authenticated remote objects atomically now that history is validated.
+        currentCoroutineContext().ensureActive()
         for ((hex, bytes) in verifiedRemote) {
             storage.saveSealedObject(bytes, hex, spaceId)
             uploadedSet.add(hex)
@@ -183,7 +188,7 @@ object SyncEngine {
                 logs.add("[4/4] ✓ 直连检查点核对一致，状态已升级为「已与对端直连核验」")
                 syncState.copy(lastVerifiedHeadHexes = reconstructed.headRevisionHexes)
             } else {
-                logs.add("[4/4] ⚠ 对端检查点存在差异，请再次发起直连同步")
+                logs.add("[4/4] ⚠ 对端检查点存在差异，等待再次同步核对")
                 syncState
             }
         } else {

@@ -249,6 +249,9 @@
 
   "sync.tab": "Sync",
   "sync.getRecords": "Get Records",
+  "sync.now": "Sync Now",
+  "sync.autoLAN": "Changes sync automatically to paired devices that are online.",
+  "sync.autoWaiting": "Looking for paired devices. Unlock Keyfold on both devices on the same local network to sync automatically.",
   "sync.title": "Dual-Channel E2E Sync Center",
   "sync.subtitle": "LAN direct peer sync (Windows ↔ Mac/iPhone/Android) and Synology Hub exchange identical immutable .kfobj ciphertexts over Rust KFS1.",
   "sync.state.localOnly": "Local Only",

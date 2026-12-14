@@ -5,6 +5,7 @@ import KeyfoldTransport
 /// Errors surfaced by the end-to-end authenticated `SyncEngine`.
 public enum SyncEngineError: LocalizedError, Equatable, Sendable {
     case locked
+    case busy
     case paginationLoopDetected
     case tooManyPages
     case remoteObjectRejected(String)
@@ -14,6 +15,8 @@ public enum SyncEngineError: LocalizedError, Equatable, Sendable {
         switch self {
         case .locked:
             return "保险库已锁定，无法执行认证同步"
+        case .busy:
+            return "正在同步，请稍后再试"
         case .paginationLoopDetected:
             return "远端分页游标出现循环，已安全终止同步"
         case .tooManyPages:
@@ -164,7 +167,11 @@ public enum SyncEngine {
         logs.append("[2/4] 远端清单拉取：下载并验签 \(fetchedVerified.count) 个新密文对象（SHA-256 + AES-256-GCM AAD 通过）")
 
         // Step 5: Evaluate combined DAG via Rust `core/sync::History` BEFORE committing remote objects!
+        try Task.checkCancellation()
         let existingLocal = try storage.loadAllSealedObjects(spaceID: spaceID)
+        // An inbound transfer may have committed some of the same objects while we fetched.
+        let existingIDs = Set(existingLocal.map(\.objectIDHex))
+        fetchedVerified.removeAll { existingIDs.contains($0.objectIDHex) }
         let combinedRaw = existingLocal + fetchedVerified
         let allAuthRecords = try authenticateRecords(
             combinedRaw,
@@ -207,6 +214,7 @@ public enum SyncEngine {
         }
 
         // Persist authenticated remote objects atomically now that history is verified.
+        try Task.checkCancellation()
         for (hex, bytes) in fetchedVerified {
             try storage.saveSealedObject(bytes, objectIDHex: hex, spaceID: spaceID)
             if channel == .peerDirect {
@@ -433,7 +441,7 @@ public enum SyncEngine {
     }
 }
 
-private extension Data {
+extension Data {
     var hexLowercased: String {
         map { String(format: "%02x", $0) }.joined()
     }

@@ -328,6 +328,8 @@
 "perm.mac.localNetwork" = "Keyfold uses Bonjour strictly on your local network to discover your other devices for end-to-end encrypted sync without uploading plaintext.";
 "perm.mac.screenCapture" = "Keyfold captures your selected screen region only when you click Screen QR Scan to decode a TOTP QR code offline. No video or screenshots are stored or uploaded.";
 "sync.auditLog" = "Recent Sync Verification Audit Log";
+"sync.autoLAN" = "Changes sync automatically to paired devices that are online.";
+"sync.autoWaiting" = "Looking for paired devices. Unlock Keyfold on both devices on the same local network to sync automatically.";
 "sync.conflictsAdopt" = "Adopt This Branch & Write 2-Parent Merge";
 "sync.conflictsClean" = "✓ All branches converged (SingleHead)";
 "sync.conflictsDemo" = "Simulate 2-Branch Conflict";
@@ -345,6 +347,7 @@
 "sync.lanListening" = "Listening :{port}";
 "sync.lanSyncNow" = "Direct Sync & Verify";
 "sync.lanTitle" = "LAN Direct Peer Sync (KFS1 TCP)";
+"sync.now" = "Sync Now";
 "sync.pairConfirmSend" = "Fingerprint Matches, Allow Sync";
 "sync.pairFetchOffer" = "Connect and Check Fingerprint";
 "sync.pairModalTitle" = "Connect Another Device";

@@ -331,6 +331,8 @@
     <string name="kf_perm_mac_localNetwork">Keyfold は平文データを送信せずにエンドツーエンド暗号化同期を行うため、ローカルネットワーク内のみで Bonjour を使用して他のデバイスを検出します。</string>
     <string name="kf_perm_mac_screenCapture">Keyfold は「画面キャプチャスキャン」を選択した際に、指定領域の TOTP QR コードをオフライン解析するためだけに画面を取得します。録画や送信は行いません。</string>
     <string name="kf_sync_auditLog">最近の同期検証監査ログ</string>
+    <string name="kf_sync_autoLAN">保存した変更は、オンラインのペアリング済みデバイスに自動で同期されます。</string>
+    <string name="kf_sync_autoWaiting">ペアリング済みのデバイスを検索中です。同じローカルネットワーク上の両方のデバイスで Keyfold のロックを解除すると、自動的に同期されます。</string>
     <string name="kf_sync_conflictsAdopt">この版を採用して双親マージを書き込む</string>
     <string name="kf_sync_conflictsClean">✓ すべての履歴ブランチが収束しています（SingleHead）</string>
     <string name="kf_sync_conflictsDemo">2 ブランチ競合をシミュレート</string>
@@ -348,6 +350,7 @@
     <string name="kf_sync_lanListening">待受 :{port}</string>
     <string name="kf_sync_lanSyncNow">直接同期して検証</string>
     <string name="kf_sync_lanTitle">LAN デバイス直接同期 (KFS1 TCP)</string>
+    <string name="kf_sync_now">今すぐ同期</string>
     <string name="kf_sync_pairConfirmSend">指紋が一致したので同期を許可</string>
     <string name="kf_sync_pairFetchOffer">接続して指紋を確認</string>
     <string name="kf_sync_pairModalTitle">ほかのデバイスと接続</string>

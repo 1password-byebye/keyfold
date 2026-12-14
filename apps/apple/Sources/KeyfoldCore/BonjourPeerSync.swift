@@ -41,7 +41,10 @@ public struct DiscoveredBonjourPeer: Identifiable, Sendable, Equatable {
 public final class BonjourPeerLocator: ObservableObject {
     public nonisolated static let serviceType = "_keyfold._tcp"
 
-    @Published public private(set) var discoveredPeers: [DiscoveredBonjourPeer] = []
+    @Published public private(set) var discoveredPeers: [DiscoveredBonjourPeer] = [] {
+        didSet { onResultsChanged?(discoveredPeers) }
+    }
+    var onResultsChanged: (([DiscoveredBonjourPeer]) -> Void)?
     @Published public private(set) var isBrowsing: Bool = false
     @Published public private(set) var discoveryError: String?
 
@@ -59,6 +62,7 @@ public final class BonjourPeerLocator: ObservableObject {
     public init() {}
 
     public func startBrowsing() {
+        guard browser == nil || discoveryError != nil else { return }
         stopBrowsing()
         let descriptor = NWBrowser.Descriptor.bonjour(type: Self.serviceType, domain: "local.")
         let params = NWParameters()
@@ -333,7 +337,7 @@ public final class LANPeerSyncServer: @unchecked Sendable {
         public let deviceName: @Sendable () -> String
         public let listObjects: @Sendable (_ spaceID: String, _ after: String?) -> (ids: [String], next: String?)
         public let fetchObject: @Sendable (_ spaceID: String, _ objectID: String) -> Data?
-        public let receiveObject: @MainActor @Sendable (_ spaceID: String, _ objectID: String, _ bytes: Data) -> Bool
+        let receiveObject: @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ objectID: String, _ bytes: Data) -> Bool
         let exchangeCheckpoint: @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ heads: [String]) -> [String]
         public let activePairingSession: @MainActor @Sendable () -> EphemeralPairingSession?
         let onPairingRejected: @MainActor @Sendable (EphemeralPairingSession) -> Void
@@ -344,7 +348,7 @@ public final class LANPeerSyncServer: @unchecked Sendable {
             deviceName: @escaping @Sendable () -> String,
             listObjects: @escaping @Sendable (_ spaceID: String, _ after: String?) -> (ids: [String], next: String?),
             fetchObject: @escaping @Sendable (_ spaceID: String, _ objectID: String) -> Data?,
-            receiveObject: @escaping @MainActor @Sendable (_ spaceID: String, _ objectID: String, _ bytes: Data) -> Bool,
+            receiveObject: @escaping @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ objectID: String, _ bytes: Data) -> Bool,
             exchangeCheckpoint: @escaping @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ heads: [String]) -> [String],
             activePairingSession: @escaping @MainActor @Sendable () -> EphemeralPairingSession?,
             onPairingRejected: @escaping @MainActor @Sendable (EphemeralPairingSession) -> Void,
@@ -463,13 +467,14 @@ public final class LANPeerSyncServer: @unchecked Sendable {
             let local = delegate.exchangeCheckpoint(live.space, link.deviceID, heads)
             return (FrameEnvelope(op: "CHECKPOINT_OK", ok: true, deviceName: delegate.deviceName(), heads: local), Data())
         }
-        return process(req: req, payload: payload, delegate: delegate)
+        return process(req: req, payload: payload, peerID: link.deviceID, delegate: delegate)
     }
 
     @MainActor
     private static func process(
         req: FrameEnvelope,
         payload: Data,
+        peerID: String? = nil,
         delegate: Delegate
     ) -> (FrameEnvelope, Data) {
         switch req.op {
@@ -488,7 +493,7 @@ public final class LANPeerSyncServer: @unchecked Sendable {
             return (FrameEnvelope(op: "FETCH_OK", ok: true), data)
 
         case "PUT":
-            guard let spaceID = req.spaceID, let objectID = req.objectID, !payload.isEmpty else {
+            guard let peerID, let spaceID = req.spaceID, let objectID = req.objectID, !payload.isEmpty else {
                 return (FrameEnvelope(op: "ERR", ok: false, error: "invalid_put"), Data())
             }
             // Enforce SHA-256 content addressing before passing to vault storage.
@@ -496,7 +501,7 @@ public final class LANPeerSyncServer: @unchecked Sendable {
             guard actualHex == objectID else {
                 return (FrameEnvelope(op: "ERR", ok: false, error: "digest_mismatch"), Data())
             }
-            let accepted = delegate.receiveObject(spaceID, objectID, payload)
+            let accepted = delegate.receiveObject(spaceID, peerID, objectID, payload)
             return accepted
                 ? (FrameEnvelope(op: "PUT_OK", ok: true), Data())
                 : (FrameEnvelope(op: "ERR", ok: false, error: "rejected"), Data())
@@ -566,9 +571,19 @@ public final class LANPeerTransport: CiphertextTransport, Sendable {
     }
 
     private func request(_ env: FrameEnvelope, payload: Data = Data()) async throws -> (FrameEnvelope, Data) {
+        try Task.checkCancellation()
         let params = NWParameters.tcp
         params.includePeerToPeer = true
         let conn = NWConnection(to: endpoint, using: params)
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await exchange(env, payload: payload, over: conn)
+        } onCancel: {
+            conn.cancel()
+        }
+    }
+
+    private func exchange(_ env: FrameEnvelope, payload: Data, over conn: NWConnection) async throws -> (FrameEnvelope, Data) {
         let queue = DispatchQueue(label: "app.keyfold.lan-sync-client", qos: .userInitiated)
 
         defer { conn.cancel() }
@@ -607,6 +622,8 @@ public final class LANPeerTransport: CiphertextTransport, Sendable {
                   await current()?.contacts[tag] == link else { throw LANPeerError.fingerprintMismatch }
             try await FrameCodec.send(channel.seal(encoded, reply: false), over: conn)
             (respEnv, respPayload) = try await FrameCodec.receiveSecure(over: conn, channel: channel, reply: true)
+            try Task.checkCancellation()
+            guard await current()?.contacts[tag] == link else { throw SyncEngineError.locked }
             guard respEnv.op == env.op + "_OK" else { throw LANPeerError.malformedFrame }
         } else {
             guard env.op == "PAIR_INFO" || env.op == "PAIR_SUBMIT" else { throw LANPeerError.fingerprintMismatch }

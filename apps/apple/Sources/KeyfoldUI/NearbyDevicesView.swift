@@ -11,10 +11,16 @@ extension VaultController {
 struct NearbyDevicesView: View {
     @ObservedObject var vault: VaultController
     let onReceiveIdentity: () -> Void
-    @StateObject private var browser = BonjourPeerLocator()
+    @ObservedObject private var browser: BonjourPeerLocator
     @State private var addDevice: AddDevice?
     @State private var result: String?
     @State private var syncError: String?
+
+    init(vault: VaultController, onReceiveIdentity: @escaping () -> Void) {
+        self.vault = vault
+        self.onReceiveIdentity = onReceiveIdentity
+        browser = vault.lanBrowser
+    }
 
     private struct AddDevice: Identifiable {
         let id = UUID()
@@ -55,8 +61,8 @@ struct NearbyDevicesView: View {
                     if let label = vault.lanDeviceLabel {
                         Text("本机标识 " + label).font(.caption.monospaced()).foregroundStyle(Indigo21.sub)
                     }
-                    if paired.isEmpty && browser.discoveryError == nil {
-                        Text("正在自动查找已配对设备。请在另一台设备上解锁同一身份，并保持 Keyfold 在前台。")
+                    if browser.discoveryError == nil {
+                        Text(kfTr(paired.isEmpty ? "sync.autoWaiting" : "sync.autoLAN"))
                             .font(.subheadline).foregroundStyle(Indigo21.sub)
                     }
                     ForEach(paired) { peer in
@@ -65,10 +71,18 @@ struct NearbyDevicesView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "checkmark.shield.fill").foregroundStyle(Indigo21.ok)
-                                Text(peer.displayName).font(.body.weight(.medium))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(peer.displayName).font(.body.weight(.medium))
+                                    if let failure = vault.lanSyncFailures[peer.id] {
+                                        Text(failure).font(.caption).foregroundStyle(Indigo21.danger)
+                                    } else if let date = vault.activeProfile?.trustedPeers
+                                        .first(where: { $0.deviceIDHex == peer.id })?.lastVerifiedAt {
+                                        Text("上次同步 \(date.formatted(date: .omitted, time: .standard))")
+                                            .font(.caption).foregroundStyle(Indigo21.sub)
+                                    }
+                                }
                                 Spacer()
-                                Label(vault.hasLocalRecords ? kfTr("sync.tab") : kfTr("sync.getRecords"),
-                                      systemImage: vault.hasLocalRecords ? "arrow.triangle.2.circlepath" : "arrow.down.circle")
+                                Label(kfTr("sync.now"), systemImage: "arrow.triangle.2.circlepath")
                                     .font(.subheadline.bold()).foregroundStyle(Indigo21.brand)
                             }
                             .padding(12).background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 12))
@@ -104,7 +118,7 @@ struct NearbyDevicesView: View {
                 }
 
                 if vault.hasLANPeers {
-                    ManualLANConnection(actionTitle: vault.hasLocalRecords ? kfTr("sync.tab") : kfTr("sync.getRecords"), localPort: vault.lanListeningPort) { endpoint in
+                    ManualLANConnection(actionTitle: kfTr("sync.now"), localPort: vault.lanListeningPort) { endpoint in
                         Task { await sync(endpoint) }
                     }.disabled(vault.isSyncing)
                 }
@@ -117,7 +131,13 @@ struct NearbyDevicesView: View {
             if needsDiscovery { browser.startBrowsing() }
             else { browser.stopBrowsing() }
         }
-        .onDisappear { browser.stopBrowsing() }
+        .onDisappear { if !vault.hasLANPeers { browser.stopBrowsing() } }
+        .onChange(of: vault.isSyncing) { _, syncing in
+            if syncing {
+                syncError = nil
+                result = nil
+            }
+        }
         .sheet(item: $addDevice) { request in
             AuthorizeDeviceView(vault: vault, initialPeer: request.receiver)
         }

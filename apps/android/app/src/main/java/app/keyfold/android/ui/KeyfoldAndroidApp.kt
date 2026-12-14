@@ -47,6 +47,13 @@ fun KeyfoldAndroidApp(controller: VaultController) {
     var showIdentitySheet by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(uiState.isUnlocked, uiState.selectedProfileId, uiState.activeProfile?.lanLinks?.keys) {
+        if (uiState.isUnlocked) {
+            runCatching { controller.prepareForLANSync() }
+                .onFailure { toastMessage = "局域网同步暂不可用，请在「同步」页重试。" }
+        }
+    }
+
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {
             delay(2600L)

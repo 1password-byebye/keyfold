@@ -31,7 +31,7 @@
 
 ### 设备直连与自建中心
 
-- **发现设备。** iOS 和 macOS 使用 Bonjour，Android 使用 NSD。Apple 客户端在接收身份时发布临时代号，解锁已配对的身份后发布日常同步标识。「同步」页自动查找附近设备，用户选择目标后发起配对或同步。详见[局域网设备识别与隔离](lan-sync.md)。
+- **局域网自动同步。** iOS 和 macOS 使用 Bonjour，Android 使用 NSD。首次配对需要核对指纹和配对码。解锁后，应用持续查找当前身份直接配对过的设备，在发现设备和保存记录时自动发起双向同步。锁定或切换身份会取消当前任务。详见[局域网设备识别与隔离](lan-sync.md)。
 - **传输密文。** 客户端在本机完成加密，直连或经中心都传相同的对象。中心端提供列出、读取、追加三种基本操作。使用 HTTPS 与独立设备授权。用户可自己实现兼容端，无需上传密钥或在密码管理器进程内运行第三方代码。
 - **群晖封装。** 自研套件负责进程管理、权限、升级和数据目录。无需依赖官方 WebDAV 套件、Container Manager 或 Keyfold 云账号。按目标 DSM 和 CPU 架构验证首批机型，独立低权限账户运行。参考 [Synology Package Toolkit](https://help.synology.com/developer-guide/toolkit/toolkit.html) 和 [DSM 套件权限](https://help.synology.com/developer-guide/privilege/preface.html)。
 - **连接中断。** 客户端可离线读写，在本地备妥加密副本和待发送记录。中心不可用时可改用设备直连。跨网同步首版建议用户通过受信网络或 VPN 连接自建服务，避免将 NAS 管理面直接暴露到公网。[群晖安全建议](https://kb.synology.com/en-us/DSM/tutorial/How_to_add_extra_security_to_your_Synology_NAS)

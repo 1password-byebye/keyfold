@@ -111,5 +111,17 @@ func localBonjourCrowdAndEndpointReplacement() async throws {
     let final = try await a.syncWithLANPeer(endpoint: second)
     #expect(final.checkpointVerified && final.uploadedCount == 1)
     #expect(b.items.count == 2)
+
+    // Run the app's unlock path without a sync view. Advertise only in the local test namespace.
+    a.stopLANServer()
+    _ = try await a.startLANServer(advertiseBonjour: false)
+    _ = try b.saveLoginItem(title: "Offline", domain: "offline.test", username: "user", password: "fixture")
+    await a.prepareForLANSync()
+    try await waitFor { a.items.count == 3 && !a.isSyncing }
+    _ = try a.saveLoginItem(title: "Online", domain: "online.test", username: "user", password: "fixture")
+    try await waitFor { b.items.count == 4 && !a.isSyncing }
+    a.lockCurrentSession()
+    #expect(a.lanBrowser.discoveredPeers.isEmpty && !a.lanBrowser.isBrowsing)
+    #expect(c.items.isEmpty)
 }
 #endif

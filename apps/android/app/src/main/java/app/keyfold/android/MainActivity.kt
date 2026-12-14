@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        controller.nsdLocator.stopBrowsing()
+        controller.pairingLocator.stopBrowsing()
         controller.stopLANServer()
         controller.lockCurrentSession()
         super.onDestroy()

@@ -174,12 +174,13 @@ public struct SyncHubView: View {
             DesignCallout(icon: "checkmark.shield", title: "已与 \(peer) 直连核验", message: "上次直连时，两台设备的版本记录一致。", tone: .ok)
         case .localOnly:
             if vault.hasLANPeers {
-                DesignCallout(icon: "checkmark.shield", title: "已配对，等待首次同步", message: "选择下方已配对的设备，取回记录。", tone: .brand)
+                DesignCallout(icon: "checkmark.shield", title: "已配对，等待首次同步", message: "请保持两台设备解锁，连接后会自动同步。", tone: .brand)
             } else if vault.hasLocalRecords {
                 DesignCallout(icon: "iphone", title: "仅保存在本机", message: "可随时配对附近的设备，或绑定自建中心。", tone: .neutral)
             }
         case .queued:
-            DesignCallout(icon: "arrow.triangle.2.circlepath", title: "本机有更改待同步", message: "请连接可信设备，或将更改上传到群晖。", tone: .pending)
+            DesignCallout(icon: "arrow.triangle.2.circlepath", title: "本机有更改待同步",
+                          message: profile.pendingPeerCount > 0 ? "已配对的设备上线并解锁后，会自动同步。" : "请与自建中心同步。", tone: .pending)
         case .hubOffline:
             DesignCallout(icon: "cloud", title: "群晖离线 · 已保存到本机", message: "待网络恢复后，可再次发起群晖同步。", tone: .pending)
         case .historyGapPaused:

@@ -995,6 +995,12 @@
   "sync_auditLog": {
     "message": "最近同步校验审计日志"
   },
+  "sync_autoLAN": {
+    "message": "保存更改后，会自动同步到在线的已配对设备。"
+  },
+  "sync_autoWaiting": {
+    "message": "正在查找已配对设备。在同一局域网内解锁两端的 Keyfold，记录会自动同步。"
+  },
   "sync_conflictsAdopt": {
     "message": "采纳此版本并写入双父合并"
   },
@@ -1045,6 +1051,9 @@
   },
   "sync_lanTitle": {
     "message": "局域网设备直连 (KFS1 TCP)"
+  },
+  "sync_now": {
+    "message": "立即同步"
   },
   "sync_pairConfirmSend": {
     "message": "指纹一致，允许同步"

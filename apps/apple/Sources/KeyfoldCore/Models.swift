@@ -46,6 +46,8 @@ public struct TrustedPeer: Identifiable, Codable, Sendable, Equatable {
     public var name: String
     public var deviceIDHex: String
     public var lastVerifiedAt: Date?
+    // Optional so profiles saved before per-peer queue tracking still decode.
+    var pendingVersions: Int?
 
     public init(
         id: UUID = UUID(),
