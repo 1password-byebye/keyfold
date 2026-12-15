@@ -794,7 +794,7 @@ fn evaluate_history(
                     conflicts.push(ConflictBranch {
                         id: item_id,
                         item_title: primary.title.clone(),
-                        domain: primary.domain.clone(),
+                        domain: primary.primary_domain().to_string(),
                         branches: head_items,
                     });
                 }

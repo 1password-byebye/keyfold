@@ -64,37 +64,52 @@ enum class BrandMark(internal val pathData: String) {
     CLOUDFLARE("M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727");
 
     companion object {
+        fun matchesHost(host: String, vararg targets: String): Boolean =
+            targets.any { t -> host == t || host.endsWith(".$t") }
+
         /** `domain` must already be lowercased. */
         fun match(domain: String): BrandMark? = when {
-            domain.contains("github.com") -> GITHUB
-            domain.contains("google.com") || domain.contains("gmail.com") -> GOOGLE
-            domain.contains("apple.com") || domain.contains("icloud.com") -> APPLE
-            domain.contains("figma.com") -> FIGMA
-            domain.contains("dropbox.com") -> DROPBOX
-            domain.contains("notion.so") || domain.contains("notion.com") -> NOTION
-            domain.contains("cloudflare.com") -> CLOUDFLARE
+            matchesHost(domain, "github.com") -> GITHUB
+            matchesHost(domain, "google.com", "gmail.com") -> GOOGLE
+            matchesHost(domain, "apple.com", "icloud.com", "me.com") -> APPLE
+            matchesHost(domain, "figma.com") -> FIGMA
+            matchesHost(domain, "dropbox.com") -> DROPBOX
+            matchesHost(domain, "notion.so", "notion.com") -> NOTION
+            matchesHost(domain, "cloudflare.com") -> CLOUDFLARE
             else -> null
         }
     }
 }
 
 object PlatformEmblems {
-    fun resolve(domain: String, title: String, itemKind: VaultItemKind): PlatformEmblem {
-        val d = domain.lowercase()
+    fun resolve(domain: String, title: String, itemKind: VaultItemKind): PlatformEmblem =
+        resolve(if (domain.isBlank()) emptyList() else listOf(domain), title, itemKind)
+
+    fun resolve(domains: List<String>, title: String, itemKind: VaultItemKind): PlatformEmblem {
+        val cleaned = domains.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val primary = cleaned.firstOrNull() ?: ""
         return when (itemKind) {
             VaultItemKind.API_CREDENTIAL -> PlatformEmblem.Symbol(EmblemSymbol.KEY)
             VaultItemKind.SERVER -> PlatformEmblem.Symbol(EmblemSymbol.TERMINAL)
             VaultItemKind.DATABASE -> PlatformEmblem.Symbol(EmblemSymbol.DATABASE)
             VaultItemKind.SECURE_NOTE -> PlatformEmblem.Symbol(EmblemSymbol.NOTE)
             VaultItemKind.LOGIN -> {
-                val mark = BrandMark.match(d)
+                for (d in cleaned) {
+                    BrandMark.match(d)?.let { return PlatformEmblem.Brand(it) }
+                    if (BrandMark.matchesHost(d, "microsoft.com", "live.com", "office.com", "outlook.com", "microsoftonline.com")) {
+                        return PlatformEmblem.Microsoft
+                    }
+                }
                 when {
-                    mark != null -> PlatformEmblem.Brand(mark)
-                    d.contains("microsoft") || d.contains("live.com") || d.contains("office.com") -> PlatformEmblem.Microsoft
-                    d.contains("nas.") || d.endsWith(".arpa") || d.contains("synology") -> PlatformEmblem.Symbol(EmblemSymbol.SERVER_RACK)
-                    d.contains("corp.") || d.contains("sso.") -> PlatformEmblem.Symbol(EmblemSymbol.BRIEFCASE)
+                    cleaned.any {
+                        it.startsWith("nas.") || it.endsWith(".arpa") ||
+                            BrandMark.matchesHost(it, "synology.com", "synology.me", "quickconnect.to")
+                    } -> PlatformEmblem.Symbol(EmblemSymbol.SERVER_RACK)
+                    cleaned.any {
+                        it.startsWith("corp.") || it.startsWith("sso.") || it.endsWith(".internal")
+                    } -> PlatformEmblem.Symbol(EmblemSymbol.BRIEFCASE)
                     else -> {
-                        val seed = title.ifEmpty { d }
+                        val seed = title.ifEmpty { primary }
                         val letter = initial(seed)
                         if (letter == null) PlatformEmblem.Symbol(EmblemSymbol.GLOBE)
                         else PlatformEmblem.Monogram(letter, monogramTone(seed))
@@ -212,10 +227,14 @@ fun PlatformLogoBadge(
     domain: String,
     title: String,
     size: Dp = 44.dp,
-    itemKind: VaultItemKind = VaultItemKind.LOGIN
+    itemKind: VaultItemKind = VaultItemKind.LOGIN,
+    domains: List<String>? = null
 ) {
     val palette = LocalIndigo.current
-    val emblem = remember(domain, title, itemKind) { PlatformEmblems.resolve(domain, title, itemKind) }
+    val resolvedDomains = remember(domain, domains) {
+        domains ?: if (domain.isBlank()) emptyList() else listOf(domain)
+    }
+    val emblem = remember(resolvedDomains, title, itemKind) { PlatformEmblems.resolve(resolvedDomains, title, itemKind) }
     val shape = RoundedCornerShape(size * 0.295f)
     val onLogoTile = emblem is PlatformEmblem.Brand || emblem is PlatformEmblem.Microsoft
     val background = when (emblem) {

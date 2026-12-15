@@ -40,7 +40,7 @@
 
   "ext.name": "Keyfold パスワードマネージャー",
   "ext.shortName": "Keyfold",
-  "ext.description": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。ドメインが完全に一致する場合のみ入力候補を表示します。",
+  "ext.description": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。複数ドメインとサブドメインに自動一致し、なりすましサイトをブロックします。",
 
   "perm.ios.camera": "2段階認証用のQRコードを読み取ります。映像はこの端末でのみ処理し、録画やアップロードはしません。",
   "perm.ios.faceId": "Face IDでKeyfoldのロックを解除すると、毎回マスターパスワードを入力する必要がありません。",
@@ -99,7 +99,7 @@
   "kind.secureNote": "セキュアノート / .env",
   "kind.secureNoteShort": "ノート",
   "kind.isolationNotice": "この種類の項目はウェブページに自動入力されません。",
-  "kind.domainExactNotice": "ドメインが完全一致する場合のみ自動入力を提供します。",
+  "kind.domainExactNotice": "複数ドメインとサブドメインに自動一致します（なりすましドメインはブロック）。",
 
   "kind.userLabel.login": "ユーザー名 / メール",
   "kind.userLabel.apiCredential": "Access Key (AK) / Key ID",
@@ -515,7 +515,7 @@
   "autofill.biometryNotEnabled": "先に Keyfold 本体の「ID とセキュリティ」で生体認証クイック解除を有効にするか、マスターパスワードで解除してください",
   "autofill.unlockWithBiometry": "Face ID / Touch ID で解除",
   "autofill.extTitle": "Keyfold 自動入力",
-  "autofill.matchedSection": "完全一致サイト（{domain}）",
+  "autofill.matchedSection": "一致するサイト（{domain}）",
   "autofill.allLoginsSection": "その他の Web ログイン",
   "autofill.pickTextSection": "挿入する項目を選択",
   "autofill.noProfiles": "先にKeyfoldを開き、プロフィールを作成してください。",
@@ -655,5 +655,15 @@
   "cli.installedAt": "{path} にインストールしました",
   "cli.installSelectFolder": "ここにインストール",
   "cli.installFolderHint": "PATH 上のディレクトリ（推奨：~/.local/bin）を選択して kf のシンボリックリンクを作成します。",
-  "cli.installFailed": "kf のインストールに失敗しました。権限を確認するか上のコマンドを実行してください"
+  "cli.installFailed": "kf のインストールに失敗しました。権限を確認するか上のコマンドを実行してください",
+
+  "editor.platformName": "プラットフォーム名",
+  "editor.itemName": "項目名",
+  "editor.domains": "Webサイトドメイン",
+  "editor.domainPlaceholder": "例: apple.com またはURLを貼付",
+  "editor.addDomain": "ドメインを追加",
+  "editor.removeDomain": "ドメインを削除",
+  "editor.autoNameHint": "ドメインから自動認識されました（変更可）",
+  "editor.domainsOptionalHint": "複数ドメイン（例: apple.com、icloud.com）を登録でき、サブドメインにも自動一致します。空欄でも保存できます。",
+  "editor.invalidDomain": "有効なドメインまたはURLを入力してください（空欄も可）"
 }

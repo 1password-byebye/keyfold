@@ -880,7 +880,7 @@ fun ConflictMergeScreen(
                 controller.resolveConflict(
                     itemId = conflict.id,
                     title = chosen.title,
-                    domain = chosen.domain,
+                    domains = chosen.resolvedDomains,
                     username = chosen.username,
                     password = mergedPassword,
                     notes = mergedNotes,
@@ -913,9 +913,11 @@ fun AutofillPreviewScreen(
             }?.domain ?: "github.com"
         )
     }
-    val cleanTest = testDomain.trim().lowercase()
-    val hasNonAscii = cleanTest.any { it.code > 127 }
-    val validFormat = VaultController.isValidExactDomain(cleanTest) && !hasNonAscii
+    val rawTrimmed = testDomain.trim()
+    val hasNonAscii = rawTrimmed.any { it.code > 127 }
+    val normalizedTest = if (!hasNonAscii) app.keyfold.android.core.DomainDirectory.normalizeDomainInput(rawTrimmed) else null
+    val cleanTest = normalizedTest ?: rawTrimmed.lowercase()
+    val validFormat = normalizedTest != null
     val matchedAccounts = remember(uiState.items, cleanTest, validFormat) {
         if (validFormat) controller.accounts(cleanTest) else emptyList()
     }
@@ -932,7 +934,7 @@ fun AutofillPreviewScreen(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("网页自动填充", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "只有网站域名和记录完全一致时，才会提示填写账号。",
+                    kfTr("kind.domainExactNotice"),
                     color = palette.sub,
                     fontSize = 13.sp
                 )
@@ -952,7 +954,7 @@ fun AutofillPreviewScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("github.com", "githuЬ.com", "github.com.evil.net").forEach { sample ->
+                    listOf("account.apple.com", "github.com", "githuЬ.com", "github.com.evil.net").forEach { sample ->
                         Surface(
                             onClick = { testDomain = sample },
                             shape = RoundedCornerShape(999.dp),
@@ -981,7 +983,7 @@ fun AutofillPreviewScreen(
 
                 !validFormat -> DesignCallout(
                     title = "请检查网站域名",
-                    body = "只填写网站域名，例如 github.com。请去掉网址开头的 https:// 和域名后面的内容。",
+                    body = "请输入有效的网站域名或网址，例如 apple.com 或 https://account.apple.com。",
                     tone = CalloutTone.DANGER
                 )
 
@@ -1020,7 +1022,7 @@ fun AutofillPreviewScreen(
                                     color = palette.ink,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                Text(acc.domain, color = palette.muted, fontSize = 12.sp)
+                                Text(acc.displayDomainsSummary, color = palette.muted, fontSize = 12.sp)
                             }
                             Text("复制密码", color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }

@@ -6,12 +6,14 @@ import {
   computeWebCryptoTotp,
   formatDatabaseAddress,
   formatServerAddress,
+  normalizeDomainsLossy,
   parseDatabaseAddress,
   parseOtpInput,
-  parseServerAddress
+  parseServerAddress,
+  suggestPlatformName
 } from '../src/shared/security.js';
 import { decodeQrFromImageBlob } from '../src/shared/qr_decoder.js';
-import { initI18n, onLocaleChange, t } from '../src/shared/i18n.js';
+import { getActiveLocale, initI18n, onLocaleChange, t } from '../src/shared/i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -587,8 +589,10 @@ async function loadVaultItems() {
       .map((it) => {
         const kind = it.itemKind || 'login';
         const km = kindMeta(kind);
+        const doms = Array.isArray(it.domains) && it.domains.length ? it.domains : (it.domain ? [it.domain] : []);
+        const domLabel = doms.length > 1 ? `${doms[0]} +${doms.length - 1}` : (doms[0] || '');
         const sub = kind === 'login'
-          ? `${it.username || ''}${it.domain ? ` · ${it.domain}` : ''}`
+          ? `${it.username || ''}${domLabel ? ` · ${domLabel}` : ''}`
           : (it.subtitle || it.username || km.title);
         const badge = kind !== 'login'
           ? `<span class="pill dev">${esc(km.short)}</span>`
@@ -697,8 +701,12 @@ async function openDetail(itemId) {
             ? `<div class="card">
                 ${
                   kind === 'login'
-                    ? `<div class="field-label">${esc(t('field.url'))}</div>
-                       <div style="font-family:ui-monospace,monospace;font-size:13px;margin-bottom:10px">${esc(creds.domain)}</div>`
+                    ? (() => {
+                        const dList = Array.isArray(creds.domains) && creds.domains.length ? creds.domains : (creds.domain ? [creds.domain] : []);
+                        if (!dList.length) return '';
+                        return `<div class="field-label">${esc(t('editor.domains'))}</div>
+                       <div style="font-family:ui-monospace,monospace;font-size:12.5px;margin-bottom:10px;word-break:break-all">${esc(dList.join(' · '))}</div>`;
+                      })()
                     : ''
                 }
                 ${
@@ -838,6 +846,57 @@ async function openDetail(itemId) {
   }
 }
 
+let editorDomainInputs = [''];
+let editorTitleManuallyEdited = false;
+let editorLastAutoTitle = '';
+
+function syncPopupAutoPlatformName() {
+  if (editorKind !== 'login') return;
+  const titleEl = $('edTitle');
+  const hintEl = $('edAutoHint');
+  if (!titleEl) return;
+  const cur = titleEl.value;
+  if (editorTitleManuallyEdited && cur.trim() && cur !== editorLastAutoTitle) return;
+  const norm = normalizeDomainsLossy(editorDomainInputs);
+  let suggested = '';
+  if (norm.length) {
+    const existingHit = (appState?.siteAccounts || []).find((a) => a.title && norm.includes(a.domain));
+    suggested = existingHit?.title || suggestPlatformName(norm, getActiveLocale()) || '';
+  }
+  editorLastAutoTitle = suggested;
+  titleEl.value = suggested;
+  editorTitleManuallyEdited = false;
+  if (hintEl) hintEl.textContent = suggested ? t('editor.autoNameHint') : '';
+}
+
+function renderPopupDomainRows() {
+  const wrap = $('edDomainsWrap');
+  if (!wrap) return;
+  wrap.innerHTML = editorDomainInputs
+    .map(
+      (d, idx) => `
+      <div class="row-gap" style="align-items:center">
+        <input class="input" style="font-family:ui-monospace,monospace;font-size:12.5px" data-pop-dom="${idx}" placeholder="${esc(t('editor.domainPlaceholder'))}" value="${esc(d)}" />
+        ${editorDomainInputs.length > 1 ? `<button type="button" class="btn secondary" style="width:32px;flex:none;padding:6px 0" data-pop-dom-del="${idx}" aria-label="${esc(t('editor.removeDomain'))}">×</button>` : ''}
+      </div>`
+    )
+    .join('');
+  wrap.querySelectorAll('[data-pop-dom]').forEach((inp) => {
+    inp.addEventListener('input', (e) => {
+      editorDomainInputs[Number(inp.dataset.popDom)] = e.target.value;
+      syncPopupAutoPlatformName();
+    });
+  });
+  wrap.querySelectorAll('[data-pop-dom-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editorDomainInputs.splice(Number(btn.dataset.popDomDel), 1);
+      if (!editorDomainInputs.length) editorDomainInputs = [''];
+      renderPopupDomainRows();
+      syncPopupAutoPlatformName();
+    });
+  });
+}
+
 function applyEditorKind(kind) {
   editorKind = ['login', 'apiCredential', 'server', 'database', 'secureNote'].includes(kind) ? kind : 'login';
   const km = kindMeta(editorKind);
@@ -846,9 +905,10 @@ function applyEditorKind(kind) {
   });
 
   $('sheetTitle').textContent = editingItemId ? `${t('chrome.sheetEdit')} · ${km.short}` : `${t('chrome.sheetNew')} · ${km.short}`;
-  $('edTitleLabel').textContent = km.titleLabel;
+  const titleLblText = $('edTitleLabelText');
+  if (titleLblText) titleLblText.textContent = editorKind === 'login' ? t('editor.platformName') : km.titleLabel;
   $('edTitle').placeholder = km.titlePlaceholder;
-  $('edDomainLabel').textContent = km.domainLabel;
+  $('edDomainLabel').textContent = t('editor.domains');
   $('edUserLabel').textContent = km.userLabel;
   $('edPasswordLabel').textContent = km.passwordLabel;
 
@@ -864,6 +924,9 @@ function applyEditorKind(kind) {
   $('edNotesLabel').textContent = editorKind === 'secureNote' ? t('dev.noteBody') : t('dev.notes');
   $('edNotes').rows = editorKind === 'secureNote' ? 6 : 2;
   $('edNotes').classList.toggle('textarea-mono', editorKind === 'secureNote');
+  if (editorKind === 'login') {
+    renderPopupDomainRows();
+  }
 }
 
 function openEditor(prefill = {}) {
@@ -872,8 +935,12 @@ function openEditor(prefill = {}) {
   const initialKind = prefill.itemKind || (vaultKindFilter !== 'all' && !prefill.domain ? vaultKindFilter : 'login');
   const m = prefill.devMeta || {};
   editingBaseDevMeta = { ...m };
-  editingBaseDomain = prefill.domain || '';
+  const preDomains = Array.isArray(prefill.domains) && prefill.domains.length
+    ? prefill.domains
+    : (prefill.domain ? [prefill.domain] : (initialKind === 'login' && appState?.activeSite?.ok ? [appState.activeSite.domain] : []));
+  editingBaseDomain = preDomains[0] || '';
   editingBaseUsername = prefill.username || '';
+  editorDomainInputs = preDomains.length ? [...preDomains] : [''];
 
   $('btnEditMode').classList.add('hidden');
   $('detailContent').classList.add('hidden');
@@ -898,8 +965,11 @@ function openEditor(prefill = {}) {
     edVaultGroup.classList.add('hidden');
   }
 
-  $('edTitle').value = prefill.title || '';
-  $('edDomain').value = prefill.domain ?? (initialKind === 'login' && appState?.activeSite?.ok ? appState.activeSite.domain : '');
+  const initialTitle = prefill.title || '';
+  $('edTitle').value = initialTitle;
+  editorTitleManuallyEdited = Boolean(initialTitle.trim());
+  editorLastAutoTitle = '';
+  if ($('edAutoHint')) $('edAutoHint').textContent = '';
   $('edUsername').value = prefill.username || '';
   $('edPassword').value = prefill.password || '';
   $('edTotp').value = '';
@@ -912,6 +982,9 @@ function openEditor(prefill = {}) {
   $('edErr').textContent = '';
 
   applyEditorKind(initialKind);
+  if (initialKind === 'login' && !initialTitle.trim() && preDomains.length) {
+    syncPopupAutoPlatformName();
+  }
 }
 
 function closeSheet() {
@@ -1031,14 +1104,28 @@ $('btnLockTop').addEventListener('click', doLock);
 $('btnLockNow').addEventListener('click', doLock);
 
 $('btnAddTop').addEventListener('click', () => openEditor());
-$('btnNewForSite').addEventListener('click', () =>
+$('btnNewForSite').addEventListener('click', () => {
+  const siteDomain = appState?.activeSite?.domain || '';
   openEditor({
     itemKind: 'login',
     lockKind: true,
-    domain: appState?.activeSite?.domain || '',
-    title: appState?.activeSite?.domain || ''
-  })
-);
+    domain: siteDomain,
+    domains: siteDomain ? [siteDomain] : [],
+    title: ''
+  });
+});
+$('btnAddDomainRow')?.addEventListener('click', () => {
+  editorDomainInputs.push('');
+  renderPopupDomainRows();
+  const inputs = $('edDomainsWrap')?.querySelectorAll('[data-pop-dom]');
+  inputs?.[inputs.length - 1]?.focus();
+});
+$('edTitle')?.addEventListener('input', (e) => {
+  if (e.target.value !== editorLastAutoTitle) {
+    editorTitleManuallyEdited = Boolean(e.target.value.trim());
+    if ($('edAutoHint')) $('edAutoHint').textContent = '';
+  }
+});
 $('btnCloseSheet').addEventListener('click', closeSheet);
 $('btnEditMode').addEventListener('click', () => {
   if (detailItem) openEditor(detailItem);
@@ -1058,7 +1145,7 @@ document.querySelectorAll('#edKindChips .chip').forEach((btn) => {
   btn.addEventListener('click', () => {
     const nextKind = btn.dataset.edKind || 'login';
     if (nextKind !== 'login' && !editingItemId) {
-      $('edDomain').value = '';
+      editorDomainInputs = [''];
     }
     applyEditorKind(nextKind);
   });
@@ -1096,13 +1183,17 @@ $('btnEdSave').addEventListener('click', async () => {
       $('edErr').textContent = t('otp.invalidFormat');
       return;
     }
+    const cleanDomains = editorKind === 'login'
+      ? editorDomainInputs.map((d) => d.trim()).filter(Boolean)
+      : (editingBaseDomain ? [editingBaseDomain] : []);
     await sendBg({
       type: 'POPUP_SAVE_ITEM',
       existingId: editingItemId || undefined,
       vaultId: $('edVault')?.value || undefined,
       itemKind: editorKind,
       title: $('edTitle').value.trim(),
-      domain: editorKind === 'login' ? $('edDomain').value.trim() : editingBaseDomain,
+      domain: cleanDomains[0] || '',
+      domains: cleanDomains,
       username: resolvedUser,
       password: resolvedPass,
       totpSecret: parsedOtp ? parsedOtp.secret : '',

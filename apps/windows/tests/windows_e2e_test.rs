@@ -156,6 +156,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
             item_kind: VaultItemKind::Login,
             title: "Aliyun Console".into(),
             domain: "aliyun.com".into(),
+            domains: None,
             username: "admin@company.dev".into(),
             password: "ConsoleSecret#Win1".into(),
             totp_secret: String::new(),
@@ -177,6 +178,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
             item_kind: VaultItemKind::ApiCredential,
             title: "阿里云生产 OSS".into(),
             domain: "aliyun.com".into(),
+            domains: None,
             username: "LTAI5tWinProdAK001".into(),
             password: "WinSuperSecretSK998877".into(),
             totp_secret: String::new(),
@@ -201,6 +203,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
             item_kind: VaultItemKind::Server,
             title: "生产节点-01".into(),
             domain: String::new(),
+            domains: None,
             username: "deploy".into(),
             password: String::new(),
             totp_secret: String::new(),
@@ -224,6 +227,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
             item_kind: VaultItemKind::Database,
             title: "订单主库 PG".into(),
             domain: String::new(),
+            domains: None,
             username: "orders_rw".into(),
             password: "WinPgSecret#88".into(),
             totp_secret: String::new(),
@@ -248,6 +252,7 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
             item_kind: VaultItemKind::SecureNote,
             title: "支付网关 .env".into(),
             domain: String::new(),
+            domains: None,
             username: "prod-env".into(),
             password: String::new(),
             totp_secret: String::new(),
@@ -355,6 +360,7 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
             item_kind: VaultItemKind::Login,
             title: "Cloudflare".into(),
             domain: "cloudflare.com".into(),
+            domains: None,
             username: "ops@example.com".into(),
             password: "v1-initial-password".into(),
             totp_secret: String::new(),
@@ -399,6 +405,7 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
             item_kind: VaultItemKind::Login,
             title: "Cloudflare".into(),
             domain: "cloudflare.com".into(),
+            domains: None,
             username: "ops@example.com".into(),
             password: "v2-from-windows".into(),
             totp_secret: String::new(),
@@ -414,6 +421,7 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
             item_kind: VaultItemKind::Login,
             title: "Cloudflare".into(),
             domain: "cloudflare.com".into(),
+            domains: None,
             username: "ops@example.com".into(),
             password: "v2-from-mac".into(),
             totp_secret: String::new(),
@@ -513,6 +521,7 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
             item_kind: VaultItemKind::Login,
             title: "Notion".into(),
             domain: "notion.so".into(),
+            domains: None,
             username: "home@example.com".into(),
             password: "notion-win-secret".into(),
             totp_secret: String::new(),
@@ -849,6 +858,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
             item_kind: VaultItemKind::Login,
             title: "GitHub".into(),
             domain: "github.com".into(),
+            domains: None,
             username: "win_dev@example.com".into(),
             password: "GitHubDesktopSecret!99".into(),
             totp_secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".into(),
@@ -864,6 +874,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
             item_kind: VaultItemKind::ApiCredential,
             title: "阿里云生产 OSS".into(),
             domain: "aliyun.com".into(),
+            domains: None,
             username: "LTAI5tBridgeDesktopAK".into(),
             password: "DesktopBridgeSecretSK!".into(),
             totp_secret: String::new(),
@@ -884,6 +895,7 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
             item_kind: VaultItemKind::Server,
             title: "核心节点".into(),
             domain: String::new(),
+            domains: None,
             username: "root".into(),
             password: String::new(),
             totp_secret: String::new(),
@@ -1146,7 +1158,7 @@ Prod Env,,,\"\",,false,ops,STRIPE_KEY=sk_1p_secret_777,Secure Note\n";
     vault.unlock_selected_identity(None, "migrate-master-2026!").unwrap();
     let snap = vault.snapshot().unwrap();
     assert_eq!(snap.items.len(), 3);
-    let gh = snap.items.iter().find(|i| i.domain == "github.com").unwrap();
+    let gh = snap.items.iter().find(|i| i.primary_domain() == "github.com").unwrap();
     assert_eq!(gh.password, "1P_GitHub_Secret!99");
     let otp = gh
         .sections
@@ -1247,6 +1259,7 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
             item_kind: VaultItemKind::Login,
             title: "GitHub Personal".into(),
             domain: "github.com".into(),
+            domains: None,
             username: "alice@example.com".into(),
             password: "PersonalPw!1".into(),
             totp_secret: String::new(),
@@ -1262,6 +1275,7 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
             item_kind: VaultItemKind::Login,
             title: "GitHub Eng".into(),
             domain: "github.com".into(),
+            domains: None,
             username: "alice@example.com".into(),
             password: "EngPw!2".into(),
             totp_secret: String::new(),
@@ -1277,6 +1291,7 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
             item_kind: VaultItemKind::Server,
             title: "Bastion".into(),
             domain: String::new(),
+            domains: None,
             username: "deploy".into(),
             password: "BastionPw!3".into(),
             totp_secret: String::new(),
@@ -1353,6 +1368,7 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
             item_kind: VaultItemKind::Login,
             title: "Temp".into(),
             domain: "temp.internal".into(),
+            domains: None,
             username: "tmp".into(),
             password: "TempPw!4".into(),
             totp_secret: String::new(),
@@ -1388,6 +1404,7 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
             item_kind: "login".into(),
             title: "Bank".into(),
             domain: "bank.example.com".into(),
+            domains: vec!["bank.example.com".into()],
             username: "alice".into(),
             password: "BankPassword!9".into(),
             totp_secret: String::new(),
@@ -1401,6 +1418,7 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
             item_kind: "server".into(),
             title: "Edge Node".into(),
             domain: String::new(),
+            domains: Vec::new(),
             username: "root".into(),
             password: "EdgePassword!9".into(),
             totp_secret: String::new(),
@@ -1540,6 +1558,7 @@ fn test_locked_state_blind_lan_v3_and_multi_identity_isolation() {
             item_kind: VaultItemKind::Login,
             title: "GitHub".into(),
             domain: "github.com".into(),
+            domains: None,
             username: "alice".into(),
             password: "v1-password".into(),
             totp_secret: String::new(),
@@ -1593,6 +1612,7 @@ fn test_locked_state_blind_lan_v3_and_multi_identity_isolation() {
             item_kind: VaultItemKind::Login,
             title: "GitHub".into(),
             domain: "github.com".into(),
+            domains: None,
             username: "alice".into(),
             password: "v2-updated-while-b-locked".into(),
             totp_secret: String::new(),
@@ -1795,6 +1815,7 @@ fn test_locked_synology_hub_blind_sync_summary_fast_path_and_offline_unlock() {
             item_kind: VaultItemKind::Login,
             title: "Synology NAS".into(),
             domain: "nas.home.arpa".into(),
+            domains: None,
             username: "admin".into(),
             password: "nas-pw-synced-while-locked!".into(),
             totp_secret: String::new(),
@@ -1862,6 +1883,7 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
             item_kind: VaultItemKind::ApiCredential,
             title: "OpenAI Dev".into(),
             domain: "api.openai.com".into(),
+            domains: None,
             username: "ak_dev_01".into(),
             password: api_secret.into(),
             totp_secret: String::new(),
@@ -1881,6 +1903,7 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
             item_kind: VaultItemKind::Login,
             title: "Personal Bank".into(),
             domain: "bank.example".into(),
+            domains: None,
             username: "me".into(),
             password: "bank-secret-password".into(),
             totp_secret: String::new(),
@@ -2051,4 +2074,87 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
     assert!(String::from_utf8_lossy(&after_lock.stdout).contains("session_invalid"));
 
     drop(cli_server);
+}
+
+#[test]
+fn test_multi_domain_subdomain_matching_and_offline_platform_recognition() {
+    let tmp = TempVaultDir::new("kf-win-multidom");
+    let vault = VaultController::open(tmp.path().to_path_buf(), Some("WinTest".into()), None).unwrap();
+    vault
+        .create_identity("个人", IdentityGlyph::User, "multi-dom-master-2026!")
+        .unwrap();
+
+    // 1. Multi-domain Apple login with URL normalization + blank title auto-recognized as "Apple"
+    let apple = vault
+        .save_item(SaveItemInput {
+            existing_id: None,
+            vault_id: None,
+            item_kind: VaultItemKind::Login,
+            title: String::new(),
+            domain: String::new(),
+            domains: Some(vec![
+                "https://account.apple.com/sign-in".into(),
+                "icloud.com".into(),
+            ]),
+            username: "alice@icloud.com".into(),
+            password: "AppleMultiDomSecret#1".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    assert_eq!(apple.title, "Apple");
+    assert_eq!(
+        apple.domains,
+        vec!["account.apple.com".to_string(), "icloud.com".to_string()]
+    );
+
+    // 2. Subdomain + secondary domain matching works, while phishing/homograph/multi-tenant blocked!
+    assert_eq!(vault.accounts_for_domain("developer.apple.com").len(), 1);
+    assert_eq!(vault.accounts_for_domain("apple.com").len(), 1);
+    assert_eq!(vault.accounts_for_domain("www.icloud.com").len(), 1);
+    assert!(vault.accounts_for_domain("apple.com.evil.net").is_empty());
+    assert!(vault.accounts_for_domain("xn--pple-43d.com").is_empty());
+
+    // 3. Domainless login is allowed and isolated from web autofill
+    let local = vault
+        .save_item(SaveItemInput {
+            existing_id: None,
+            vault_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Desktop Game".into(),
+            domain: String::new(),
+            domains: Some(vec![]),
+            username: "player1".into(),
+            password: "LocalGamePassword#1".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    assert!(local.domains.is_empty());
+
+    // 4. Offline platform name suggestions (Chinese + English + fallback)
+    assert_eq!(
+        vault.suggest_platform_name(&["https://ram.console.aliyun.com".into()], None, "zh-Hans"),
+        Some("阿里云".to_string())
+    );
+    assert_eq!(
+        vault.suggest_platform_name(&["https://ram.console.aliyun.com".into()], None, "en"),
+        Some("Alibaba Cloud".to_string())
+    );
+    assert_eq!(
+        vault.suggest_platform_name(&["login.my-app.co.uk".into()], None, "zh-Hans"),
+        Some("My App".to_string())
+    );
+
+    // 5. Lock & unlock round-trip preserves all domains in KFR1 encrypted storage
+    vault.lock_current_session();
+    vault
+        .unlock_selected_identity(None, "multi-dom-master-2026!")
+        .unwrap();
+    assert_eq!(vault.accounts_for_domain("www.icloud.com").len(), 1);
+    assert_eq!(vault.accounts_for_domain("developer.apple.com").len(), 1);
 }

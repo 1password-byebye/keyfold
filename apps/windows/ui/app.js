@@ -144,8 +144,20 @@ async function copySensitive(secret, label, accountId = null) {
   showToast(t('app.copiedEphemeral', { label, seconds: 45 }));
 }
 
-function renderLogo(domain, title, size, kind = 'login') {
-  return Icons.emblem({ domain, title, size, kind });
+function itemDomains(item) {
+  if (Array.isArray(item?.domains)) return item.domains.filter(Boolean);
+  return item?.domain ? [item.domain] : [];
+}
+
+function primaryDomain(item) {
+  return itemDomains(item)[0] || '';
+}
+
+function renderLogo(domainOrList, title, size, kind = 'login') {
+  if (Array.isArray(domainOrList)) {
+    return Icons.emblem({ domains: domainOrList, title, size, kind });
+  }
+  return Icons.emblem({ domain: domainOrList, title, size, kind });
 }
 
 function honestStatusText(s) {
@@ -306,12 +318,14 @@ function render() {
 
   // Sidebar live counts
   const items = state.items || [];
-  const loginDomains = new Set(items.filter((i) => i.itemKind === 'login').map((i) => i.domain));
-  const multiDomains = [...loginDomains].filter((d) => items.filter((i) => i.itemKind === 'login' && i.domain === d).length > 1);
-  $('cntAll').textContent = loginDomains.size + items.filter((i) => i.itemKind !== 'login').length;
+  const allGroups = groupsCache || [];
+  const loginGroups = allGroups.filter((g) => g.itemKind === 'login');
+  const multiGroups = loginGroups.filter((g) => g.isMultiAccount);
+  const nonLoginCount = items.filter((i) => i.itemKind !== 'login').length;
+  $('cntAll').textContent = loginGroups.length + nonLoginCount;
   $('cntFav').textContent = items.filter((i) => i.isFavorite).length;
-  $('cntMulti').textContent = multiDomains.length;
-  $('cntLogin').textContent = loginDomains.size;
+  $('cntMulti').textContent = multiGroups.length;
+  $('cntLogin').textContent = loginGroups.length;
   $('cntApi').textContent = items.filter((i) => i.itemKind === 'apiCredential').length;
   $('cntServer').textContent = items.filter((i) => i.itemKind === 'server').length;
   $('cntDb').textContent = items.filter((i) => i.itemKind === 'database').length;
@@ -452,9 +466,10 @@ function renderMiddleColumn() {
            </div>`
         : groups.map((g) => {
           const itemVault = showRowVaultBadge ? vaultById(g.accounts[0]?.vaultId) : null;
+          const groupDomains = [...new Set((g.accounts || []).flatMap((a) => itemDomains(a)))];
           return `
           <button class="plat-row ${g.domain === selectedGroupKey ? 'active' : ''}" data-gkey="${esc(g.domain)}">
-            ${renderLogo(g.accounts[0]?.domain || g.domain, g.title, 38, g.itemKind)}
+            ${renderLogo(groupDomains.length ? groupDomains : g.domain, g.title, 38, g.itemKind)}
             <div class="plat-info">
               <div class="plat-title-row">
                 <span class="plat-title">${esc(g.title)}</span>
@@ -542,7 +557,7 @@ function renderDetailColumn() {
     addMeta('环境变量前缀', (m.envPrefix || '').toUpperCase(), true);
     addMeta('权限范围 (Scope)', m.scope);
     addMeta('有效期 / 轮换提醒', m.expiresAt, true);
-    addMeta('关联控制台域名', acc.domain, true);
+    addMeta('关联控制台域名', itemDomains(acc).join(', '), true);
   } else if (kind === 'server') {
     addMeta('主机地址 (Host / IP)', m.host, true);
     addMeta('端口 (Port)', m.port || '22', true);
@@ -556,9 +571,10 @@ function renderDetailColumn() {
     addMeta('SSL 模式', m.sslMode, true);
   } else if (kind === 'secureNote') {
     addMeta('内容格式', (m.noteFormat || 'TEXT').toUpperCase(), true);
-    addMeta('关联标识', acc.domain, true);
+    addMeta('关联标识', primaryDomain(acc), true);
   }
   const hasSshPem = kind === 'server' && Boolean(m.sshPrivateKey && m.sshPrivateKey.trim());
+  const accDomains = itemDomains(acc);
 
   // Primary OTP extraction
   let primaryOtp = null;
@@ -573,14 +589,14 @@ function renderDetailColumn() {
     <div class="detail-wrap">
       <div class="detail-head">
         <div class="detail-head-left">
-          ${renderLogo(acc.domain, acc.title, 58, kind)}
+          ${renderLogo(accDomains, acc.title, 58, kind)}
           <div>
             <div class="row-gap">
               <h1 class="detail-title">${esc(acc.title)}</h1>
               <button id="btnDetFav" class="ghost-icon" title="收藏" aria-pressed="${group.isFavorite}">${group.isFavorite ? ico('starFill', { cls: 'fav-on' }) : ico('star')}</button>
             </div>
             <div class="detail-sub" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <span class="ico-label">${kind === 'login' ? `${ico('globe')}${esc(acc.domain)}` : `${ico('shieldCheck')}${esc(km.title)} · 不会自动填入网页`}</span>
+              <span class="ico-label">${kind === 'login' ? (accDomains.length ? `${ico('globe')}${esc(accDomains.join(' · '))}` : esc(km.title)) : `${ico('shieldCheck')}${esc(km.title)} · 不会自动填入网页`}</span>
               ${accVault ? renderVaultPill(accVault) : ''}
             </div>
           </div>
@@ -743,7 +759,7 @@ function renderDetailColumn() {
     } catch (e) { showToast(e.message); }
   });
   $('btnDetEdit')?.addEventListener('click', () => openItemEditorModal(acc));
-  $('btnDetAddSame')?.addEventListener('click', () => openItemEditorModal(null, { title: acc.title, domain: acc.domain, vaultId: acc.vaultId, lockDomain: true }));
+  $('btnDetAddSame')?.addEventListener('click', () => openItemEditorModal(null, { title: acc.title, domains: accDomains, vaultId: acc.vaultId }));
   $('detMoveVault')?.addEventListener('change', async (e) => {
     const targetId = e.target.value;
     if (!targetId || targetId === acc.vaultId) return;
@@ -767,7 +783,7 @@ function renderDetailColumn() {
     } catch (err) { showToast(err.message); }
   });
   $('btnSetDefaultAcc')?.addEventListener('click', async () => {
-    await api('/api/items/default-account', { accountId: acc.id, domain: acc.domain });
+    await api('/api/items/default-account', { accountId: acc.id, domain: group.domain });
     showToast(`已将 ${acc.username} 设为默认账号`);
     await refreshAll();
   });
@@ -893,7 +909,7 @@ function renderConflictWorkbench(det) {
         await api('/api/conflicts/resolve', {
           itemId: cid,
           title: b.title,
-          domain: b.domain,
+          domains: itemDomains(b),
           username: b.username,
           password: b.password,
           notes: b.notes,
@@ -2258,6 +2274,12 @@ function openItemEditorModal(existing, prefill = {}) {
   const m = existing?.devMeta || {};
   let customSections = structuredClone(existing?.sections?.length ? existing.sections : [{ id: crypto.randomUUID(), name: '', fields: [] }]);
   let selectedVaultId = existing?.vaultId || prefill.vaultId || activeVaultFilterId() || defaultVaultId();
+  const initDomains = existing ? itemDomains(existing) : (Array.isArray(prefill.domains) ? prefill.domains : (prefill.domain ? [prefill.domain] : []));
+  let domainInputs = initDomains.length ? [...initDomains] : [''];
+  let titleValue = existing?.title || prefill.title || '';
+  let titleManuallyEdited = Boolean(titleValue.trim());
+  let lastAutoTitle = '';
+  let suggestSeq = 0;
 
   const renderForm = () => {
     const km = kindMeta(kind);
@@ -2277,12 +2299,24 @@ function openItemEditorModal(existing, prefill = {}) {
           ${vaults.map((v) => `<option value="${esc(v.id)}" ${v.id === selectedVaultId ? 'selected' : ''}>${esc(v.name)}${v.isDefault ? ` (${t('vault.defaultBadge')})` : ''}</option>`).join('')}
         </select>` : ''}
 
-      <label class="field-label">名称</label>
-      <input id="edTitle" class="input" placeholder="${esc(km.titleHint)}" value="${esc(existing?.title || prefill.title || '')}" ${prefill.lockDomain ? 'disabled' : ''} />
-
       ${kind === 'login' ? `
-        <label class="field-label">${esc(t('kind.domainExactNotice'))}</label>
-        <input id="edDomain" class="input mono" placeholder="如 github.com" value="${esc(existing?.domain || prefill.domain || '')}" ${prefill.lockDomain ? 'disabled' : ''} />` : ''}
+        <label class="field-label">${esc(t('editor.domains'))}</label>
+        <div id="edDomainsWrap" style="display:flex;flex-direction:column;gap:6px"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:8px">
+          <button id="btnAddDomainRow" type="button" class="btn secondary sm">+ ${esc(t('editor.addDomain'))}</button>
+          <span style="font-size:11.5px;color:var(--sub)">${esc(t('editor.domainsOptionalHint'))}</span>
+        </div>
+
+        <label class="field-label" style="margin-top:10px;display:flex;align-items:center;justify-content:space-between">
+          <span>${esc(t('editor.platformName'))}</span>
+          <span id="edAutoHint" style="font-size:11.5px;color:var(--brand);font-weight:500">${lastAutoTitle && titleValue === lastAutoTitle && !titleManuallyEdited ? esc(t('editor.autoNameHint')) : ''}</span>
+        </label>
+        <div class="row-gap" style="align-items:center">
+          <div id="edLogoPreview" style="flex:none">${renderLogo(domainInputs.filter(Boolean), titleValue, 36, 'login')}</div>
+          <input id="edTitle" class="input" placeholder="${esc(km.titleHint)}" value="${esc(titleValue)}" />
+        </div>` : `
+        <label class="field-label">${esc(t('editor.itemName'))}</label>
+        <input id="edTitle" class="input" placeholder="${esc(km.titleHint)}" value="${esc(titleValue)}" />`}
 
       ${kind === 'server' ? `
         <label class="field-label">${esc(t('dev.serverAddress'))}</label>
@@ -2337,6 +2371,90 @@ function openItemEditorModal(existing, prefill = {}) {
       <p id="edErr" class="err-text"></p>
       <button id="btnEdSave" class="btn primary lg" style="margin-top:6px">${esc(t('win.saveEncrypted'))}</button>
     `);
+
+    const refreshLogoAndSuggest = async () => {
+      if (kind !== 'login') return;
+      const seq = ++suggestSeq;
+      const nonEmpty = domainInputs.map((d) => d.trim()).filter(Boolean);
+      const logoEl = $('edLogoPreview');
+      const titleEl = $('edTitle');
+      const hintEl = $('edAutoHint');
+      if (logoEl) logoEl.innerHTML = renderLogo(nonEmpty, titleEl?.value || titleValue, 36, 'login');
+      const canAuto = !titleManuallyEdited || !(titleEl?.value?.trim()) || titleEl?.value === lastAutoTitle;
+      if (!nonEmpty.length) {
+        if (canAuto && titleEl) {
+          lastAutoTitle = '';
+          titleValue = '';
+          titleEl.value = '';
+          if (hintEl) hintEl.textContent = '';
+          if (logoEl) logoEl.innerHTML = renderLogo([], '', 36, 'login');
+        }
+        return;
+      }
+      try {
+        const res = await api('/api/domains/suggest', {
+          domains: nonEmpty,
+          vaultId: selectedVaultId || null,
+          locale: window.KeyfoldI18n?.getLocale?.() || 'zh-Hans'
+        });
+        if (seq !== suggestSeq) return;
+        const normDoms = Array.isArray(res.normalizedDomains) ? res.normalizedDomains : nonEmpty;
+        if (canAuto && titleEl) {
+          const suggested = res.suggestedTitle || '';
+          lastAutoTitle = suggested;
+          titleValue = suggested;
+          titleEl.value = suggested;
+          titleManuallyEdited = false;
+          if (hintEl) hintEl.textContent = suggested ? t('editor.autoNameHint') : '';
+        }
+        if (logoEl) logoEl.innerHTML = renderLogo(normDoms, titleEl?.value || titleValue, 36, 'login');
+      } catch {}
+    };
+
+    const renderDomainRows = () => {
+      const wrap = $('edDomainsWrap');
+      if (!wrap) return;
+      wrap.innerHTML = domainInputs.map((d, idx) => `
+        <div class="row-gap" style="align-items:center">
+          <input class="input mono" data-dom-idx="${idx}" placeholder="${esc(t('editor.domainPlaceholder'))}" value="${esc(d)}" />
+          ${domainInputs.length > 1 ? `<button type="button" class="ghost-icon" data-dom-del="${idx}" aria-label="${esc(t('editor.removeDomain'))}">${ico('xmark')}</button>` : ''}
+        </div>`).join('');
+      wrap.querySelectorAll('[data-dom-idx]').forEach((inp) => {
+        inp.addEventListener('input', (e) => {
+          domainInputs[Number(inp.dataset.domIdx)] = e.target.value;
+          refreshLogoAndSuggest();
+        });
+      });
+      wrap.querySelectorAll('[data-dom-del]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          domainInputs.splice(Number(btn.dataset.domDel), 1);
+          if (!domainInputs.length) domainInputs = [''];
+          renderDomainRows();
+          refreshLogoAndSuggest();
+        });
+      });
+    };
+    if (kind === 'login') {
+      renderDomainRows();
+      $('btnAddDomainRow')?.addEventListener('click', () => {
+        domainInputs.push('');
+        renderDomainRows();
+        const inputs = $('edDomainsWrap')?.querySelectorAll('[data-dom-idx]');
+        inputs?.[inputs.length - 1]?.focus();
+      });
+    }
+    $('edTitle')?.addEventListener('input', (e) => {
+      titleValue = e.target.value;
+      if (titleValue !== lastAutoTitle) {
+        titleManuallyEdited = Boolean(titleValue.trim());
+        const hintEl = $('edAutoHint');
+        if (hintEl) hintEl.textContent = '';
+      }
+      const logoEl = $('edLogoPreview');
+      if (logoEl && kind === 'login') {
+        logoEl.innerHTML = renderLogo(domainInputs.filter(Boolean), titleValue, 36, 'login');
+      }
+    });
 
     const applyOtpImportResult = (res, targetIdx = null) => {
       const fields = customSections[0].fields;
@@ -2485,12 +2603,14 @@ function openItemEditorModal(existing, prefill = {}) {
         devMeta.noteFormat = devMeta.noteFormat || 'text';
       }
       try {
+        const savedDomains = kind === 'login' ? domainInputs.map((d) => d.trim()).filter(Boolean) : itemDomains(existing);
         const saved = await api('/api/items/save', {
           existingId: existing?.id || null,
           vaultId: $('edVault')?.value || selectedVaultId || null,
           itemKind: kind,
           title: $('edTitle').value.trim(),
-          domain: kind === 'login' ? ($('edDomain')?.value?.trim() || '') : (existing?.domain || ''),
+          domain: savedDomains[0] || '',
+          domains: savedDomains,
           username: resolvedUser,
           password: resolvedPass,
           notes: $('edNotes').value.trim(),
@@ -2498,10 +2618,15 @@ function openItemEditorModal(existing, prefill = {}) {
           sections: customSections
         });
         closeModal();
-        selectedGroupKey = saved.itemKind === 'login' ? saved.domain : `item:${saved.id}`;
         selectedAccountId = saved.id;
         showToast(t('app.savedEncrypted'));
         await refreshAll();
+        const foundGroup = (groupsCache || []).find((g) => (g.accounts || []).some((a) => a.id === saved.id));
+        if (foundGroup) {
+          selectedGroupKey = foundGroup.domain;
+          renderMiddleColumn();
+          renderDetailColumn();
+        }
       } catch (e) {
         $('edErr').textContent = e.message;
       }
@@ -2821,7 +2946,7 @@ async function renderMigrationCenter(det) {
               <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);gap:10px;font-size:12.5px">
                 <div style="min-width:0;flex:1">
                   <strong>${esc(it.title)}</strong>
-                  <span style="color:var(--sub);margin-left:8px">${esc(it.domain || it.devMeta?.host || it.username || '')}</span>
+                  <span style="color:var(--sub);margin-left:8px">${esc(itemDomains(it).join(', ') || it.devMeta?.host || it.username || '')}</span>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;flex:none">
                   ${it.totpSecret ? `<span class="pill ok">${esc(t('otp.code'))}</span>` : ''}

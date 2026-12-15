@@ -69,11 +69,7 @@ public enum AutoFillIdentitySync {
             host = trimmed.lowercased()
         }
 
-        if host.split(separator: ".").contains(where: { $0.hasPrefix("xn--") }) {
-            return nil
-        }
-        guard VaultController.isValidExactDomain(host) else { return nil }
-        return host
+        return DomainDirectory.isValidNormalizedHost(host) ? host : nil
     }
 
     public static func normalizeDomains(from serviceIdentifiers: [ASCredentialServiceIdentifier]) -> [String] {
@@ -88,6 +84,8 @@ public enum AutoFillIdentitySync {
     }
 
     /// Builds deterministic, non-sensitive AutoFill index entries strictly from `.login` items.
+    /// Emits entries for every saved domain and its registrable site domain so iOS/macOS QuickType
+    /// surfaces logins across subdomains and secondary domains (e.g. `apple.com` + `icloud.com`).
     public static func buildIndexEntries(
         items: [LoginItem],
         spaceID: String,
@@ -96,28 +94,45 @@ public enum AutoFillIdentitySync {
         var entries: [AutoFillIndexEntry] = []
         for item in items {
             guard item.itemKind == .login else { continue }
-            let cleanDomain = item.domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let cleanUser = item.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cleanUser.isEmpty,
-                  let validDomain = normalizeDomain(from: cleanDomain, isURL: false) else {
-                continue
+            guard !cleanUser.isEmpty else { continue }
+
+            var indexedDomains: [String] = []
+            var seen: Set<String> = []
+            for rawDom in item.domains {
+                guard let validDomain = normalizeDomain(from: rawDom, isURL: false) else { continue }
+                if seen.insert(validDomain).inserted {
+                    indexedDomains.append(validDomain)
+                }
+                if !DomainDirectory.isInternalHost(validDomain) && !DomainDirectory.isIPv4(validDomain) {
+                    let reg = DomainDirectory.registrableDomain(for: validDomain)
+                    if !reg.isEmpty && !DomainDirectory.isBarePublicSuffix(reg) && seen.insert(reg).inserted {
+                        indexedDomains.append(reg)
+                    }
+                }
             }
-            var rank = 1
-            if defaultAccountIDs[validDomain] == item.id {
-                rank += 100
-            }
-            if item.isFavorite {
-                rank += 20
-            }
-            entries.append(
-                AutoFillIndexEntry(
-                    domain: validDomain,
-                    username: cleanUser,
-                    recordRef: AutoFillRecordRef(spaceID: spaceID, itemID: item.id),
-                    hasOTP: item.primaryOTPField != nil,
-                    rank: rank
+
+            for dom in indexedDomains {
+                let reg = DomainDirectory.registrableDomain(for: dom)
+                var rank = 1
+                if defaultAccountIDs[dom] == item.id
+                    || defaultAccountIDs[reg] == item.id
+                    || defaultAccountIDs[item.groupKey] == item.id {
+                    rank += 100
+                }
+                if item.isFavorite {
+                    rank += 20
+                }
+                entries.append(
+                    AutoFillIndexEntry(
+                        domain: dom,
+                        username: cleanUser,
+                        recordRef: AutoFillRecordRef(spaceID: spaceID, itemID: item.id),
+                        hasOTP: item.primaryOTPField != nil,
+                        rank: rank
+                    )
                 )
-            )
+            }
         }
         return entries
     }

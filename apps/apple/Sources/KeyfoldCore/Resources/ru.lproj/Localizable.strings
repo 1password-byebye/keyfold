@@ -76,7 +76,7 @@
 "autofill.extTitle" = "Автозаполнение Keyfold";
 "autofill.fillOtp" = "Вставить код";
 "autofill.fillPassword" = "Заполнить";
-"autofill.matchedSection" = "Точное совпадение ({domain})";
+"autofill.matchedSection" = "Совпадения для {domain}";
 "autofill.noMatchingLogins" = "Для этого домена логинов нет. Воспользуйтесь поиском или смените профиль.";
 "autofill.noProfiles" = "Сначала откройте Keyfold и создайте профиль.";
 "autofill.openSettings" = "Открыть настройки автозаполнения";
@@ -265,7 +265,16 @@
 "dev.sshPrivateKeyShort" = "Приватный ключ SSH PEM (необязательно)";
 "dev.sshPublicKey" = "Публичный ключ SSH (необязательно)";
 "dev.sslMode" = "Режим SSL";
-"ext.description" = "Сохраняйте пароли и получайте коды подтверждения. Keyfold предлагает автозаполнение только при точном совпадении домена.";
+"editor.addDomain" = "Добавить домен";
+"editor.autoNameHint" = "Название определено по домену (можно изменить)";
+"editor.domainPlaceholder" = "Напр.: apple.com или вставьте URL";
+"editor.domains" = "Домены сайта";
+"editor.domainsOptionalHint" = "Можно добавить несколько доменов (напр., apple.com и icloud.com), поддомены совпадают автоматически; поле можно оставить пустым.";
+"editor.invalidDomain" = "Введите корректный домен или URL (фишинговые домены блокируются) или оставьте пустым";
+"editor.itemName" = "Название";
+"editor.platformName" = "Название сервиса";
+"editor.removeDomain" = "Удалить домен";
+"ext.description" = "Сохраняйте пароли и получайте коды подтверждения. Поддерживает несколько доменов и поддомены одного сайта, блокируя фишинг.";
 "ext.name" = "Менеджер паролей Keyfold";
 "ext.shortName" = "Keyfold";
 "extension.choose" = "Выберите браузер";
@@ -333,7 +342,7 @@
 "kind.apiCredentialShort" = "API·AK";
 "kind.database" = "База данных";
 "kind.databaseShort" = "БД";
-"kind.domainExactNotice" = "Автозаполнение доступно только при точном совпадении домена.";
+"kind.domainExactNotice" = "Поддерживает несколько доменов и поддомены одного сайта; похожие фишинговые домены блокируются.";
 "kind.isolationNotice" = "Такие записи не используются для автозаполнения на сайтах.";
 "kind.login" = "Веб-вход";
 "kind.loginShort" = "Вход";

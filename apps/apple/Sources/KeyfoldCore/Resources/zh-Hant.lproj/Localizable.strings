@@ -76,7 +76,7 @@
 "autofill.extTitle" = "Keyfold 自動填寫";
 "autofill.fillOtp" = "填寫驗證碼";
 "autofill.fillPassword" = "自動填寫";
-"autofill.matchedSection" = "精確匹配網站（{domain}）";
+"autofill.matchedSection" = "符合網站（{domain}）";
 "autofill.noMatchingLogins" = "找不到目前網站的登入帳號，可在下方搜尋或切換至其他身分。";
 "autofill.noProfiles" = "請先開啟 Keyfold，建立一個身分。";
 "autofill.openSettings" = "前往系統自動填寫設定";
@@ -265,7 +265,16 @@
 "dev.sshPrivateKeyShort" = "SSH 私鑰 PEM（選填）";
 "dev.sshPublicKey" = "SSH 公鑰（選填）";
 "dev.sslMode" = "SSL 模式";
-"ext.description" = "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。只有網站網域完全相符時，才會提示填寫帳號。";
+"editor.addDomain" = "新增更多網域";
+"editor.autoNameHint" = "已依網域自動辨識平台名稱，可隨時修改";
+"editor.domainPlaceholder" = "如 apple.com 或貼上完整網址";
+"editor.domains" = "網站網域";
+"editor.domainsOptionalHint" = "可填寫多個網域（如 apple.com、icloud.com），自動比對同網站子網域；留空亦可儲存。";
+"editor.invalidDomain" = "請輸入有效網域或網址（不支援偽裝網域），留空亦可儲存";
+"editor.itemName" = "項目名稱";
+"editor.platformName" = "平台名稱";
+"editor.removeDomain" = "移除網域";
+"ext.description" = "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。支援多網域與同網站子網域自動比對，同時攔截仿冒網域。";
 "ext.name" = "Keyfold 密碼管理器";
 "ext.shortName" = "Keyfold";
 "extension.choose" = "選擇瀏覽器";
@@ -333,7 +342,7 @@
 "kind.apiCredentialShort" = "API·AK";
 "kind.database" = "資料庫連線";
 "kind.databaseShort" = "資料庫";
-"kind.domainExactNotice" = "僅在網域完全匹配時提供自動填寫。";
+"kind.domainExactNotice" = "支援多個網域，自動比對同網站子網域，不要求精確比對；仍攔截仿冒網域。";
 "kind.isolationNotice" = "這類記錄不會自動填入網頁。";
 "kind.login" = "網站登入";
 "kind.loginShort" = "登入";

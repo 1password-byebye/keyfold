@@ -480,7 +480,7 @@ private fun FavoritePlatformTile(group: PlatformGroup, onClick: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                PlatformLogoBadge(domain = group.domain, title = group.title, size = 40.dp, itemKind = group.itemKind)
+                PlatformLogoBadge(domain = group.domain, domains = group.allDomains, title = group.title, size = 40.dp, itemKind = group.itemKind)
                 if (group.isMultiAccount) {
                     Box(
                         modifier = Modifier
@@ -537,7 +537,7 @@ private fun PlatformGroupRowCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            PlatformLogoBadge(domain = group.domain, title = group.title, size = 44.dp, itemKind = group.itemKind)
+            PlatformLogoBadge(domain = group.domain, domains = group.allDomains, title = group.title, size = 44.dp, itemKind = group.itemKind)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -591,8 +591,11 @@ private fun PlatformGroupRowCard(
                 }
                 Text(
                     when {
-                        group.isMultiAccount -> "默认：${group.primaryAccount.username} · ${group.domain}"
-                        group.itemKind == VaultItemKind.LOGIN -> "${group.primaryAccount.username} · ${group.domain}"
+                        group.isMultiAccount -> "默认：${group.primaryAccount.username} · ${group.displayDomain}"
+                        group.itemKind == VaultItemKind.LOGIN -> {
+                            val d = group.displayDomain
+                            if (d.isNotEmpty()) "${group.primaryAccount.username} · $d" else group.primaryAccount.username
+                        }
                         else -> group.primaryAccount.subtitleText
                     },
                     color = palette.muted,
@@ -619,13 +622,13 @@ fun PlatformAccountsScreen(
     controller: VaultController,
     onBack: () -> Unit,
     onOpenAccount: (LoginItem) -> Unit,
-    onAddAccountForPlatform: (String, String) -> Unit,
+    onAddAccountForPlatform: (List<String>, String) -> Unit,
     onToast: (String) -> Unit
 ) {
     val palette = LocalIndigo.current
     val context = LocalContext.current
     val accounts = remember(uiState.items, uiState.activeProfile?.defaultAccountIDs, domain) {
-        controller.accounts(domain)
+        controller.accountsForGroupKey(domain)
     }
     val primary = accounts.firstOrNull()
     val others = accounts.drop(1)
@@ -664,7 +667,7 @@ fun PlatformAccountsScreen(
                         tint = if (primary.isFavorite) palette.gold else palette.hint
                     )
                 }
-                IconButton(onClick = { onAddAccountForPlatform(domain, primary.title) }) {
+                IconButton(onClick = { onAddAccountForPlatform(primary.resolvedDomains.ifEmpty { listOf(domain) }, primary.title) }) {
                     Icon(Icons.Filled.Add, contentDescription = "添加账号", tint = palette.brand)
                 }
             }
@@ -675,7 +678,7 @@ fun PlatformAccountsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            PlatformLogoBadge(domain = domain, title = primary.title, size = 56.dp)
+            PlatformLogoBadge(domain = domain, domains = primary.resolvedDomains, title = primary.title, size = 56.dp)
             Column {
                 Text(primary.title, color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
@@ -808,7 +811,7 @@ fun PlatformAccountsScreen(
         }
 
         IndigoSecondaryButton(text = "+ 为 ${primary.title} 添加新账号") {
-            onAddAccountForPlatform(domain, primary.title)
+            onAddAccountForPlatform(primary.resolvedDomains.ifEmpty { listOf(domain) }, primary.title)
         }
     }
 
@@ -870,8 +873,8 @@ fun AccountDetailScreen(
         return
     }
     val kind = item.resolvedItemKind
-    val siblingAccounts = remember(uiState.items, item.domain, kind) {
-        if (kind == VaultItemKind.LOGIN) controller.accounts(item.domain) else listOf(item)
+    val siblingAccounts = remember(uiState.items, item.groupKey, kind) {
+        if (kind == VaultItemKind.LOGIN && item.resolvedDomains.isNotEmpty()) controller.accountsForGroupKey(item.groupKey) else listOf(item)
     }
     var revealPassword by remember(item.id) { mutableStateOf(false) }
     val revealedFields = remember(item.id) { mutableStateMapOf<String, Boolean>() }
@@ -919,13 +922,17 @@ fun AccountDetailScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            PlatformLogoBadge(domain = item.domain, title = item.title, size = 60.dp, itemKind = kind)
+            PlatformLogoBadge(domain = item.domain, domains = item.resolvedDomains, title = item.title, size = 60.dp, itemKind = kind)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.title, color = palette.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    if (kind == VaultItemKind.LOGIN) "只在此网站自动填充 · ${item.domain}" else "${kind.title} · 不会自动填入网页",
+                    when {
+                        kind == VaultItemKind.LOGIN && item.resolvedDomains.isNotEmpty() -> item.resolvedDomains.joinToString(" · ")
+                        kind == VaultItemKind.LOGIN -> kfTr("kind.login")
+                        else -> "${kind.title} · 不会自动填入网页"
+                    },
                     color = if (kind == VaultItemKind.LOGIN) palette.muted else palette.brand,
-                    fontFamily = if (kind == VaultItemKind.LOGIN) FontFamily.Monospace else FontFamily.Default,
+                    fontFamily = if (kind == VaultItemKind.LOGIN && item.resolvedDomains.isNotEmpty()) FontFamily.Monospace else FontFamily.Default,
                     fontSize = 12.5.sp,
                     fontWeight = if (kind == VaultItemKind.LOGIN) FontWeight.Normal else FontWeight.Medium
                 )

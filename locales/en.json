@@ -40,7 +40,7 @@
 
   "ext.name": "Keyfold Password Manager",
   "ext.shortName": "Keyfold",
-  "ext.description": "Save passwords, fill logins and generate verification codes. Keyfold only offers logins when the domain matches exactly.",
+  "ext.description": "Save passwords, fill logins and generate verification codes. Supports multiple domains and same-site subdomains while blocking lookalike sites.",
 
   "perm.ios.camera": "Scan a QR code to set up two-step verification. Keyfold processes the image on this device without recording or uploading it.",
   "perm.ios.faceId": "Use Face ID to unlock Keyfold without typing your master password every time.",
@@ -99,7 +99,7 @@
   "kind.secureNote": "Secure Note / .env",
   "kind.secureNoteShort": "Note",
   "kind.isolationNotice": "These items won’t be filled into web pages.",
-  "kind.domainExactNotice": "Autofill is offered only on an exact domain match.",
+  "kind.domainExactNotice": "Supports multiple domains and matches same-site subdomains; lookalike domains are blocked.",
 
   "kind.userLabel.login": "Username / Email",
   "kind.userLabel.apiCredential": "Access Key (AK) / Key ID",
@@ -515,7 +515,7 @@
   "autofill.biometryNotEnabled": "Enable Face ID / Touch ID Quick Unlock in the Keyfold app first, or unlock with your Master Password",
   "autofill.unlockWithBiometry": "Unlock with Face ID / Touch ID",
   "autofill.extTitle": "Keyfold AutoFill",
-  "autofill.matchedSection": "Exact Match ({domain})",
+  "autofill.matchedSection": "Matched for {domain}",
   "autofill.allLoginsSection": "Other Website Logins",
   "autofill.pickTextSection": "Choose Field to Insert",
   "autofill.noProfiles": "Open Keyfold and create a profile first.",
@@ -655,5 +655,15 @@
   "cli.installedAt": "Installed at {path}",
   "cli.installSelectFolder": "Install Here",
   "cli.installFolderHint": "Choose a directory on your PATH (recommended: ~/.local/bin) to symlink kf.",
-  "cli.installFailed": "Could not install kf; check folder permissions or run the symlink command above"
+  "cli.installFailed": "Could not install kf; check folder permissions or run the symlink command above",
+
+  "editor.platformName": "Platform Name",
+  "editor.itemName": "Item Name",
+  "editor.domains": "Website Domains",
+  "editor.domainPlaceholder": "e.g. apple.com or paste URL",
+  "editor.addDomain": "Add Another Domain",
+  "editor.removeDomain": "Remove domain",
+  "editor.autoNameHint": "Auto-detected from domain; edit anytime",
+  "editor.domainsOptionalHint": "Add multiple domains (e.g. apple.com, icloud.com). Subdomains match automatically; leaving blank is also allowed.",
+  "editor.invalidDomain": "Enter a valid domain or URL (lookalike domains are blocked), or leave blank"
 }

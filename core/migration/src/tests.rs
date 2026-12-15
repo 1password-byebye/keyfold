@@ -265,7 +265,8 @@ fn onepassword_1pux_archive_maps_all_five_keyfold_kinds_totp_and_sections() {
 
     let login = &preview.items[0];
     assert_eq!(login.title, "GitHub 🔑");
-    assert_eq!(login.domain, "github.com");
+    assert_eq!(login.primary_domain(), "github.com");
+    assert_eq!(login.domains, vec!["github.com".to_string()]);
     assert_eq!(login.username, "alice@example.com");
     assert_eq!(login.password, "SuperSecret#1P!");
     assert_eq!(login.totp_secret, "JBSWY3DPEHPK3PXP");
@@ -334,7 +335,7 @@ fn raw_deflate_streaming_and_real_dynamic_huffman_1pux_archive_decompress_cleanl
         .unwrap();
     assert_eq!(real_preview.summary.total_items, 12);
     assert_eq!(real_preview.summary.vault_names, vec!["RealZipVault".to_string()]);
-    assert_eq!(real_preview.items[0].domain, "svc0.example.com");
+    assert_eq!(real_preview.items[0].primary_domain(), "svc0.example.com");
     assert_eq!(real_preview.items[11].username, "alice11@example.com");
     assert_eq!(real_preview.items[11].password, "P@ssword!11");
 
@@ -352,7 +353,7 @@ fn raw_deflate_streaming_and_real_dynamic_huffman_1pux_archive_decompress_cleanl
         .parse_for_provider("onepassword", "streaming.1pux", &zip_bytes)
         .unwrap();
     assert_eq!(preview.summary.total_items, 1);
-    assert_eq!(preview.items[0].domain, "stream.app");
+    assert_eq!(preview.items[0].primary_domain(), "stream.app");
     assert_eq!(preview.items[0].username, "u1");
     assert_eq!(preview.items[0].password, "p1");
 }
@@ -376,7 +377,7 @@ fn onepassword_csv_handles_bom_multiline_quotes_totp_and_kinds() {
     assert_eq!(preview.summary.secure_note_count, 1);
     assert_eq!(preview.summary.totp_count, 1);
 
-    assert_eq!(preview.items[0].domain, "dash.cloudflare.com");
+    assert_eq!(preview.items[0].primary_domain(), "dash.cloudflare.com");
     assert_eq!(preview.items[0].password, "P@ss\"word!");
     assert_eq!(preview.items[0].totp_secret, "GEZDGNBVGY3TQOJQ");
     assert!(preview.items[0].is_favorite);
@@ -392,7 +393,10 @@ fn onepassword_op_cli_live_json_parses_without_touching_disk() {
         "favorite": true,
         "vault": {"id": "v1", "name": "Engineering"},
         "category": "LOGIN",
-        "urls": [{"primary": true, "href": "https://dashboard.stripe.com/login"}],
+        "urls": [
+          {"primary": true, "href": "https://dashboard.stripe.com/login"},
+          {"primary": false, "href": "https://billing.stripe.com"}
+        ],
         "fields": [
           {"id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "founder@corp.io"},
           {"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "StripeLive#99"},
@@ -420,7 +424,14 @@ fn onepassword_op_cli_live_json_parses_without_touching_disk() {
     assert_eq!(preview.summary.total_items, 2);
     assert_eq!(preview.summary.login_count, 1);
     assert_eq!(preview.summary.server_count, 1);
-    assert_eq!(preview.items[0].domain, "dashboard.stripe.com");
+    assert_eq!(preview.items[0].primary_domain(), "dashboard.stripe.com");
+    assert_eq!(
+        preview.items[0].domains,
+        vec![
+            "dashboard.stripe.com".to_string(),
+            "billing.stripe.com".to_string()
+        ]
+    );
     assert_eq!(preview.items[0].totp_secret, "JBSWY3DPEHPK3PXP");
     assert!(preview.items[1].dev_meta.ssh_private_key.contains("OP_CLI_KEY"));
     assert_eq!(preview.items[1].dev_meta.ssh_public_key, "ssh-ed25519 AAAA_OP_PUB");

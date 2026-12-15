@@ -75,7 +75,7 @@ public struct ItemDetailView: View {
             Indigo21.bg.ignoresSafeArea()
 
             if let item {
-                let siteAccounts = item.itemKind == .login ? vault.accounts(forDomain: item.domain) : [item]
+                let siteAccounts = (item.itemKind == .login && !item.domains.isEmpty) ? vault.accounts(forGroupKey: item.groupKey) : [item]
                 let isMulti = item.itemKind == .login && siteAccounts.count > 1
                 let compact = item.hasExtendedFields || item.itemKind != .login
 
@@ -84,23 +84,37 @@ public struct ItemDetailView: View {
                         // Adaptive Header (Large Centered vs Compact Horizontal)
                         if compact {
                             HStack(spacing: 13) {
-                                PlatformLogoView(domain: item.domain, title: item.title, size: 57, itemKind: item.itemKind)
+                                PlatformLogoView(domains: item.domains, title: item.title, size: 57, itemKind: item.itemKind)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.title)
                                         .font(.system(size: 23, weight: .bold))
                                         .foregroundStyle(Indigo21.ink)
                                         .lineLimit(1)
                                     if item.itemKind == .login {
-                                        Button {
-                                            copyEphemeral(item.domain, label: "域名")
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: "globe").font(.system(size: 12))
-                                                Text(item.domain).font(.system(size: 14))
+                                        if !item.domains.isEmpty {
+                                            ScrollView(.horizontal, showsIndicators: false) {
+                                                HStack(spacing: 6) {
+                                                    ForEach(item.domains, id: \.self) { dom in
+                                                        Button {
+                                                            copyEphemeral(dom, label: "域名")
+                                                        } label: {
+                                                            HStack(spacing: 4) {
+                                                                Image(systemName: "globe").font(.system(size: 11.5))
+                                                                Text(dom).font(.system(size: 13.5))
+                                                            }
+                                                            .foregroundStyle(Indigo21.sub)
+                                                            .padding(.horizontal, item.domains.count > 1 ? 8 : 0)
+                                                            .padding(.vertical, item.domains.count > 1 ? 3 : 0)
+                                                            .background(
+                                                                item.domains.count > 1 ? Indigo21.tray : Color.clear,
+                                                                in: Capsule()
+                                                            )
+                                                        }
+                                                        .buttonStyle(.plain)
+                                                    }
+                                                }
                                             }
-                                            .foregroundStyle(Indigo21.sub)
                                         }
-                                        .buttonStyle(.plain)
                                     } else {
                                         HStack(spacing: 5) {
                                             Image(systemName: item.itemKind.sfSymbol).font(.system(size: 11.5))
@@ -122,26 +136,49 @@ public struct ItemDetailView: View {
                             .padding(.bottom, 12)
                         } else {
                             VStack(spacing: 6) {
-                                PlatformLogoView(domain: item.domain, title: item.title, size: 78, itemKind: item.itemKind)
+                                PlatformLogoView(domains: item.domains, title: item.title, size: 78, itemKind: item.itemKind)
                                 Text(item.title)
                                     .font(.system(size: 28, weight: .bold))
                                     .foregroundStyle(Indigo21.ink)
                                     .padding(.top, 6)
                                 HStack(spacing: 8) {
-                                    Button {
-                                        copyEphemeral(item.domain, label: "域名")
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: "globe").font(.system(size: 13))
-                                            Text(item.domain).font(.system(size: 15))
+                                    if !item.domains.isEmpty {
+                                        Button {
+                                            copyEphemeral(item.domain, label: "域名")
+                                        } label: {
+                                            HStack(spacing: 5) {
+                                                Image(systemName: "globe").font(.system(size: 13))
+                                                Text(item.domain).font(.system(size: 15))
+                                            }
+                                            .foregroundStyle(Indigo21.sub)
                                         }
-                                        .foregroundStyle(Indigo21.sub)
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
 
                                     if isMulti {
                                         switchAccountPill
                                     }
+                                }
+                                if item.domains.count > 1 {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 6) {
+                                            ForEach(item.domains.dropFirst(), id: \.self) { dom in
+                                                Button {
+                                                    copyEphemeral(dom, label: "域名")
+                                                } label: {
+                                                    Text(dom)
+                                                        .font(.system(size: 12.5, design: .monospaced))
+                                                        .foregroundStyle(Indigo21.sub)
+                                                        .padding(.horizontal, 9)
+                                                        .padding(.vertical, 4)
+                                                        .background(Indigo21.tray, in: Capsule())
+                                                }
+                                                .buttonStyle(.plain)
+                                            }
+                                        }
+                                        .padding(.horizontal, 6)
+                                    }
+                                    .padding(.top, 2)
                                 }
                                 if let owningVault = vault.vault(for: item.vaultID) {
                                     vaultMoveMenuBadge(for: item, owningVault: owningVault)
@@ -353,7 +390,7 @@ public struct ItemDetailView: View {
                 .sheet(isPresented: $showSwitchAccountSheet) {
                     SwitchAccountSheet(
                         vault: vault,
-                        domain: item.domain,
+                        domain: item.groupKey,
                         currentID: item.id,
                         onSelect: { id in
                             currentItemID = id
@@ -388,7 +425,7 @@ public struct ItemDetailView: View {
                     .presentationDragIndicator(.visible)
                 }
                 .sheet(isPresented: $showSetDefaultSheet) {
-                    SelectDefaultAccountSheet(vault: vault, domain: item.domain) { user in
+                    SelectDefaultAccountSheet(vault: vault, domain: item.groupKey) { user in
                         showToast("已将 \(user) 设为默认账号")
                     }
                     .presentationDetents([.medium])
@@ -403,7 +440,7 @@ public struct ItemDetailView: View {
                     AddLoginItemView(vault: vault, mode: .editAccount(item))
                 }
                 .sheet(isPresented: $showAddSamePlatformSheet) {
-                    AddLoginItemView(vault: vault, mode: .addToPlatform(title: item.title, domain: item.domain))
+                    AddLoginItemView(vault: vault, mode: .addToPlatform(title: item.title, domains: item.domains))
                 }
             }
 
@@ -655,7 +692,7 @@ private struct SwitchAccountSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let site = vault.accounts(forDomain: domain)
+        let site = vault.accounts(forGroupKey: domain)
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("切换账号")

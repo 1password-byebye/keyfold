@@ -8,13 +8,25 @@ import SwiftUI
 /// - Other websites: an initial-letter tile; its tone is derived from the title so it stays stable.
 /// - Developer items: a tinted tile with an outline symbol, so the type reads at a glance.
 public struct PlatformLogoView: View {
+    public let domains: [String]
     public let domain: String
     public let title: String
     public let size: CGFloat
     public let itemKind: VaultItemKind
 
+    public init(domains: [String], title: String, size: CGFloat = 44, itemKind: VaultItemKind = .login) {
+        let cleaned = domains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
+        self.domains = cleaned
+        self.domain = cleaned.first ?? ""
+        self.title = title
+        self.size = size
+        self.itemKind = itemKind
+    }
+
     public init(domain: String, title: String, size: CGFloat = 44, itemKind: VaultItemKind = .login) {
-        self.domain = domain.lowercased()
+        let cleaned = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.domains = cleaned.isEmpty ? [] : [cleaned]
+        self.domain = cleaned
         self.title = title
         self.size = size
         self.itemKind = itemKind
@@ -34,10 +46,18 @@ public struct PlatformLogoView: View {
         case .database: return .symbol("cylinder.split.1x2")
         case .secureNote: return .symbol("doc.text")
         case .login:
-            if let mark = BrandMark.match(domain: domain) { return .brand(mark) }
-            if domain.contains("microsoft") || domain.contains("live.com") || domain.contains("office.com") { return .microsoft }
-            if domain.contains("nas.") || domain.hasSuffix(".arpa") || domain.contains("synology") { return .symbol("server.rack") }
-            if domain.contains("corp.") || domain.contains("sso.") { return .symbol("briefcase") }
+            for d in domains {
+                if let mark = BrandMark.match(domain: d) { return .brand(mark) }
+                if BrandMark.matchesHost(d, anyOf: ["microsoft.com", "live.com", "office.com", "outlook.com", "microsoftonline.com"]) {
+                    return .microsoft
+                }
+            }
+            if domains.contains(where: { $0.hasPrefix("nas.") || $0.hasSuffix(".arpa") || BrandMark.matchesHost($0, anyOf: ["synology.com", "synology.me", "quickconnect.to"]) }) {
+                return .symbol("server.rack")
+            }
+            if domains.contains(where: { $0.hasPrefix("corp.") || $0.hasPrefix("sso.") || $0.hasSuffix(".internal") }) {
+                return .symbol("briefcase")
+            }
             let seed = title.isEmpty ? domain : title
             guard let initial = Self.initial(of: seed) else { return .symbol("globe") }
             return .monogram(initial, KeyfoldMonogramTone.stable(for: seed))
@@ -134,14 +154,21 @@ public enum KeyfoldMonogramTone: Int, CaseIterable, Sendable {
 enum BrandMark: CaseIterable {
     case github, google, apple, figma, dropbox, notion, cloudflare
 
+    static func matchesHost(_ host: String, anyOf targets: [String]) -> Bool {
+        for t in targets {
+            if host == t || host.hasSuffix("." + t) { return true }
+        }
+        return false
+    }
+
     static func match(domain: String) -> BrandMark? {
-        if domain.contains("github.com") { return .github }
-        if domain.contains("google.com") || domain.contains("gmail.com") { return .google }
-        if domain.contains("apple.com") || domain.contains("icloud.com") { return .apple }
-        if domain.contains("figma.com") { return .figma }
-        if domain.contains("dropbox.com") { return .dropbox }
-        if domain.contains("notion.so") || domain.contains("notion.com") { return .notion }
-        if domain.contains("cloudflare.com") { return .cloudflare }
+        if matchesHost(domain, anyOf: ["github.com"]) { return .github }
+        if matchesHost(domain, anyOf: ["google.com", "gmail.com"]) { return .google }
+        if matchesHost(domain, anyOf: ["apple.com", "icloud.com", "me.com"]) { return .apple }
+        if matchesHost(domain, anyOf: ["figma.com"]) { return .figma }
+        if matchesHost(domain, anyOf: ["dropbox.com"]) { return .dropbox }
+        if matchesHost(domain, anyOf: ["notion.so", "notion.com"]) { return .notion }
+        if matchesHost(domain, anyOf: ["cloudflare.com"]) { return .cloudflare }
         return nil
     }
 

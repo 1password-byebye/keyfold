@@ -184,13 +184,20 @@
           <select id="edVault" class="input"></select>
         </div>
 
-        <label id="edTitleLabel" class="field-label">平台名称</label>
-        <input id="edTitle" class="input" placeholder="如 GitHub" />
-
         <div id="edDomainGroup">
-          <label id="edDomainLabel" class="field-label" style="margin-top:8px">精确匹配域名</label>
-          <input id="edDomain" class="input" placeholder="如 github.com" />
+          <label id="edDomainLabel" class="field-label" data-i18n="editor.domains">网站域名</label>
+          <div id="edDomainsWrap" style="display:flex;flex-direction:column;gap:6px"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px">
+            <button id="btnAddDomainRow" type="button" class="btn secondary" style="width:auto;padding:5px 10px;font-size:12px" data-i18n="editor.addDomain">+ 添加更多域名</button>
+          </div>
+          <div id="edDomainsHint" class="muted-sm" style="margin:4px 0 8px" data-i18n="editor.domainsOptionalHint"></div>
         </div>
+
+        <label id="edTitleLabel" class="field-label" style="display:flex;justify-content:space-between;align-items:center">
+          <span id="edTitleLabelText">平台名称</span>
+          <span id="edAutoHint" style="font-size:11px;color:var(--brand);font-weight:500"></span>
+        </label>
+        <input id="edTitle" class="input" placeholder="如 GitHub" />
 
         <div id="edMetaServer" class="hidden">
           <label class="field-label" style="margin-top:8px" data-i18n="dev.serverAddress">主机地址 (host[:port])</label>

@@ -550,7 +550,7 @@ private struct PlatformListRow: View {
         if isSearching && group.accounts.count == 1 {
             return group.primaryAccount.username
         }
-        return group.isMultiAccount ? group.domain : group.primaryAccount.username
+        return group.isMultiAccount ? group.displayDomain : group.primaryAccount.username
     }
 }
 

@@ -406,7 +406,8 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                                 "vaultColor": vcolor,
                                 "itemKind": "login",
                                 "title": acc.title,
-                                "domain": acc.domain,
+                                "domain": acc.primary_domain(),
+                                "domains": acc.domains,
                                 "username": acc.username,
                                 "subtitle": acc.subtitle_text(),
                                 "devMeta": {},
@@ -460,7 +461,8 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                             "vaultColor": vcolor,
                             "itemKind": acc.item_kind.as_str(),
                             "title": acc.title,
-                            "domain": acc.domain,
+                            "domain": acc.primary_domain(),
+                            "domains": acc.domains,
                             "username": acc.username,
                             "subtitle": acc.subtitle_text(),
                             "hasTotp": acc.primary_totp_secret().is_some(),
@@ -483,9 +485,7 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
             let item_vault = snap.vaults.iter().find(|v| v.id == item.vault_id);
             let expected = req["expectedDomain"].as_str();
             if let Some(domain) = expected
-                && (item.item_kind != VaultItemKind::Login
-                    || item.domain != domain
-                    || domain.is_empty())
+                && (domain.is_empty() || !item.matches_domain(domain))
             {
                 return Err("domain_mismatch_blocked".into());
             }
@@ -507,7 +507,8 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     "vaultColor": item_vault.map(|v| v.color.as_str()).unwrap_or("indigo"),
                     "itemKind": item.item_kind.as_str(),
                     "title": item.title,
-                    "domain": item.domain,
+                    "domain": item.primary_domain(),
+                    "domains": item.domains,
                     "notes": item.notes,
                     "devMeta": item.dev_meta.to_string_map(true),
                     "hasTotp": item.primary_totp_secret().is_some()
@@ -587,6 +588,24 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 }
             }
             let snap = vault.snapshot()?;
+            let mut req_domains: Vec<String> = req
+                .get("domains")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if req_domains.is_empty()
+                && let Some(d) = req.get("domain").and_then(Value::as_str)
+                && !d.trim().is_empty()
+            {
+                req_domains.push(d.trim().to_string());
+            }
+            let primary_req_dom = req_domains.first().map(String::as_str).unwrap_or("");
             if let Some(target) = req["migrationTarget"].as_str() {
                 if snap.selected_profile_id.as_deref() != Some(target)
                     || !req["existingId"].is_null()
@@ -595,7 +614,7 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 }
                 if snap.items.iter().any(|item| {
                     item.item_kind.as_str() == req["itemKind"]
-                        && item.domain == req["domain"]
+                        && item.primary_domain() == primary_req_dom
                         && item.username == req["username"]
                         && (item.item_kind == VaultItemKind::Login || item.title == req["title"])
                 }) {
@@ -612,13 +631,16 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 })
                 .transpose()?;
             if req["capture"] == true
-                && old.is_some_and(|i| {
-                    i.item_kind != VaultItemKind::Login
-                        || i.domain != req["domain"]
-                        || i.username != req["username"]
-                })
+                && let Some(prev) = old
             {
-                return Err("domain_mismatch_blocked".into());
+                let cap_dom = req.get("domain").and_then(Value::as_str).unwrap_or("");
+                if prev.item_kind != VaultItemKind::Login
+                    || !prev.matches_domain(cap_dom)
+                    || prev.username != req["username"]
+                {
+                    return Err("domain_mismatch_blocked".into());
+                }
+                req_domains = prev.domains.clone();
             }
             let mut sections = old.map(|i| i.sections.clone()).unwrap_or_default();
             if let Some(otp) = req["totpSecret"].as_str().filter(|s| !s.is_empty()) {
@@ -661,11 +683,8 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string(),
-                domain: req
-                    .get("domain")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                domain: req_domains.first().cloned().unwrap_or_default(),
+                domains: Some(req_domains),
                 username: req
                     .get("username")
                     .and_then(Value::as_str)
@@ -697,7 +716,8 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                         "vaultId": saved.vault_id,
                         "itemKind": saved.item_kind.as_str(),
                         "title": saved.title,
-                        "domain": saved.domain,
+                        "domain": saved.primary_domain(),
+                        "domains": saved.domains,
                         "username": saved.username,
                         "subtitle": saved.subtitle_text(),
                         "hasTotp": saved.primary_totp_secret().is_some(),

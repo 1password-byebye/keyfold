@@ -80,7 +80,7 @@ export function normalizeExactDomain(input) {
       };
     }
   }
-  if (clean === 'localhost' || clean === '127.0.0.1') {
+  if (clean === 'localhost' || isIPv4(clean)) {
     return { ok: true, domain: clean };
   }
   const labels = clean.split('.');
@@ -101,6 +101,403 @@ export function normalizeExactDomain(input) {
     }
   }
   return { ok: true, domain: clean };
+}
+
+const PUBLIC_SUFFIX_3 = new Set([
+  's3.amazonaws.com',
+  'cloudapp.azure.com',
+  'obs.myhuaweicloud.com'
+]);
+
+const PUBLIC_SUFFIX_2 = new Set([
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn', 'mil.cn',
+  'bj.cn', 'sh.cn', 'gd.cn', 'zj.cn', 'js.cn', 'sc.cn', 'hk.cn', 'mo.cn', 'tw.cn',
+  'com.hk', 'org.hk', 'edu.hk', 'gov.hk', 'net.hk', 'idv.hk',
+  'com.tw', 'org.tw', 'edu.tw', 'gov.tw', 'net.tw', 'idv.tw',
+  'com.mo', 'gov.mo',
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk', 'ltd.uk', 'plc.uk',
+  'com.pl', 'net.pl', 'org.pl', 'com.ru', 'org.ru', 'net.ru', 'com.ua', 'org.ua',
+  'com.tr', 'org.tr', 'gov.tr', 'edu.tr', 'eu.org',
+  'co.jp', 'ne.jp', 'or.jp', 'go.jp', 'ac.jp', 'ed.jp', 'gr.jp', 'lg.jp',
+  'co.kr', 'or.kr', 'ne.kr', 'go.kr', 'ac.kr', 're.kr', 'pe.kr',
+  'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au', 'asn.au', 'id.au',
+  'co.nz', 'net.nz', 'org.nz', 'govt.nz', 'ac.nz',
+  'com.sg', 'org.sg', 'edu.sg', 'gov.sg',
+  'com.my', 'org.my', 'edu.my', 'gov.my',
+  'co.th', 'or.th', 'ac.th', 'go.th',
+  'co.id', 'or.id', 'ac.id', 'go.id',
+  'com.vn', 'org.vn', 'edu.vn', 'gov.vn',
+  'com.ph', 'org.ph', 'edu.ph', 'gov.ph',
+  'co.in', 'net.in', 'org.in', 'ac.in', 'gov.in', 'res.in',
+  'com.br', 'org.br', 'net.br', 'gov.br', 'edu.br',
+  'com.mx', 'org.mx', 'gob.mx', 'edu.mx',
+  'com.ar', 'org.ar', 'gov.ar',
+  'com.co', 'co.za', 'org.za', 'gov.za', 'ac.za',
+  'co.il', 'org.il', 'ac.il', 'gov.il',
+  'github.io', 'gitlab.io', 'bitbucket.io',
+  'pages.dev', 'workers.dev', 'vercel.app', 'netlify.app',
+  'web.app', 'firebaseapp.com', 'appspot.com',
+  'herokuapp.com', 'fly.dev', 'onrender.com', 'railway.app',
+  'azurewebsites.net', 'cloudfront.net', 'amazonaws.com',
+  'aliyuncs.com', 'myqcloud.com',
+  'blogspot.com', 'wordpress.com', 'tumblr.com', 'substack.com', 'medium.com',
+  'notion.site', 'myshopify.com', 'squarespace.com', 'wixsite.com', 'webflow.io',
+  'pythonanywhere.com', 'replit.app', 'repl.co', 'glitch.me', 'surge.sh',
+  'ddns.net', 'duckdns.org', 'synology.me', 'quickconnect.to'
+]);
+
+const INTERNAL_TLDS = new Set([
+  'localhost', 'local', 'lan', 'internal', 'home', 'arpa', 'localdomain', 'corp', 'intranet'
+]);
+
+const GENERIC_SUBDOMAINS = new Set([
+  'www', 'm', 'wap', 'mobile', 'login', 'signin', 'sign-in', 'auth', 'sso', 'oauth',
+  'id', 'ids', 'account', 'accounts', 'passport', 'my', 'app', 'apps', 'portal',
+  'console', 'dash', 'dashboard', 'admin', 'manage', 'mail', 'webmail', 'web',
+  'secure', 'connect', 'member', 'user', 'users', 'cloud', 'home', 'open', 'api'
+]);
+
+const UPPERCASE_ACRONYMS = new Set([
+  'nas', 'vpn', 'ssh', 'api', 'erp', 'crm', 'oa', 'hr', 'dns', 'sso', 'cdn',
+  'aws', 'gcp', 'ibm', 'qq', 'jd', 'wps', 'icbc', 'ccb', 'abc', 'boc', 'cmb',
+  'psbc', 'cms', 'ci', 'cd', 'k8s', 'db', 'sql', 'ai', 'ml', 'ui', 'ux', 'id'
+]);
+
+const HOST_PLATFORM_ENTRIES = [
+  ['aws.amazon.com', 'AWS', 'AWS', 'AWS'],
+  ['console.aws.amazon.com', 'AWS', 'AWS', 'AWS'],
+  ['signin.aws.amazon.com', 'AWS', 'AWS', 'AWS'],
+  ['cloud.tencent.com', 'Tencent Cloud', '腾讯云', '騰訊雲'],
+  ['mp.weixin.qq.com', 'WeChat', '微信公众平台', '微信公眾平台'],
+  ['wx.qq.com', 'WeChat', '微信', '微信'],
+  ['work.weixin.qq.com', 'WeCom', '企业微信', '企業微信'],
+  ['pay.weixin.qq.com', 'WeChat Pay', '微信支付', '微信支付'],
+  ['exmail.qq.com', 'Tencent Exmail', '腾讯企业邮', '騰訊企業郵'],
+  ['mail.qq.com', 'QQ Mail', 'QQ 邮箱', 'QQ 郵箱'],
+  ['mail.google.com', 'Gmail', 'Gmail', 'Gmail'],
+  ['cloud.google.com', 'Google Cloud', 'Google Cloud', 'Google Cloud'],
+  ['music.163.com', 'NetEase Cloud Music', '网易云音乐', '網易雲音樂'],
+  ['mail.163.com', 'NetEase Mail', '网易邮箱', '網易郵箱'],
+  ['portal.azure.com', 'Microsoft Azure', 'Microsoft Azure', 'Microsoft Azure']
+];
+
+const REGISTRABLE_PLATFORM_MAP = new Map([
+  ['apple.com', ['Apple', 'Apple', 'Apple']],
+  ['icloud.com', ['Apple', 'Apple', 'Apple']],
+  ['me.com', ['Apple', 'Apple', 'Apple']],
+  ['github.com', ['GitHub', 'GitHub', 'GitHub']],
+  ['gitlab.com', ['GitLab', 'GitLab', 'GitLab']],
+  ['bitbucket.org', ['Bitbucket', 'Bitbucket', 'Bitbucket']],
+  ['google.com', ['Google', 'Google', 'Google']],
+  ['gmail.com', ['Google', 'Google', 'Google']],
+  ['youtube.com', ['YouTube', 'YouTube', 'YouTube']],
+  ['microsoft.com', ['Microsoft', 'Microsoft', 'Microsoft']],
+  ['live.com', ['Microsoft', 'Microsoft', 'Microsoft']],
+  ['outlook.com', ['Microsoft', 'Microsoft', 'Microsoft']],
+  ['office.com', ['Microsoft', 'Microsoft', 'Microsoft']],
+  ['microsoftonline.com', ['Microsoft', 'Microsoft', 'Microsoft']],
+  ['azure.com', ['Microsoft Azure', 'Microsoft Azure', 'Microsoft Azure']],
+  ['amazon.com', ['Amazon', 'Amazon', 'Amazon']],
+  ['amazon.cn', ['Amazon', '亚马逊', '亞馬遜']],
+  ['amazon.co.jp', ['Amazon', 'Amazon', 'Amazon']],
+  ['cloudflare.com', ['Cloudflare', 'Cloudflare', 'Cloudflare']],
+  ['openai.com', ['OpenAI', 'OpenAI', 'OpenAI']],
+  ['chatgpt.com', ['ChatGPT', 'ChatGPT', 'ChatGPT']],
+  ['anthropic.com', ['Anthropic', 'Anthropic', 'Anthropic']],
+  ['claude.ai', ['Claude', 'Claude', 'Claude']],
+  ['deepseek.com', ['DeepSeek', 'DeepSeek', 'DeepSeek']],
+  ['huggingface.co', ['Hugging Face', 'Hugging Face', 'Hugging Face']],
+  ['cursor.com', ['Cursor', 'Cursor', 'Cursor']],
+  ['figma.com', ['Figma', 'Figma', 'Figma']],
+  ['notion.so', ['Notion', 'Notion', 'Notion']],
+  ['notion.com', ['Notion', 'Notion', 'Notion']],
+  ['dropbox.com', ['Dropbox', 'Dropbox', 'Dropbox']],
+  ['slack.com', ['Slack', 'Slack', 'Slack']],
+  ['discord.com', ['Discord', 'Discord', 'Discord']],
+  ['linear.app', ['Linear', 'Linear', 'Linear']],
+  ['vercel.com', ['Vercel', 'Vercel', 'Vercel']],
+  ['netlify.com', ['Netlify', 'Netlify', 'Netlify']],
+  ['supabase.com', ['Supabase', 'Supabase', 'Supabase']],
+  ['stripe.com', ['Stripe', 'Stripe', 'Stripe']],
+  ['paypal.com', ['PayPal', 'PayPal', 'PayPal']],
+  ['x.com', ['X', 'X', 'X']],
+  ['twitter.com', ['X', 'X', 'X']],
+  ['facebook.com', ['Facebook', 'Facebook', 'Facebook']],
+  ['instagram.com', ['Instagram', 'Instagram', 'Instagram']],
+  ['linkedin.com', ['LinkedIn', 'LinkedIn', 'LinkedIn']],
+  ['reddit.com', ['Reddit', 'Reddit', 'Reddit']],
+  ['steampowered.com', ['Steam', 'Steam', 'Steam']],
+  ['steamcommunity.com', ['Steam', 'Steam', 'Steam']],
+  ['spotify.com', ['Spotify', 'Spotify', 'Spotify']],
+  ['netflix.com', ['Netflix', 'Netflix', 'Netflix']],
+  ['zoom.us', ['Zoom', 'Zoom', 'Zoom']],
+  ['atlassian.com', ['Atlassian', 'Atlassian', 'Atlassian']],
+  ['docker.com', ['Docker', 'Docker', 'Docker']],
+  ['npmjs.com', ['npm', 'npm', 'npm']],
+  ['pypi.org', ['PyPI', 'PyPI', 'PyPI']],
+  ['crates.io', ['crates.io', 'crates.io', 'crates.io']],
+  ['digitalocean.com', ['DigitalOcean', 'DigitalOcean', 'DigitalOcean']],
+  ['hetzner.com', ['Hetzner', 'Hetzner', 'Hetzner']],
+  ['linode.com', ['Linode', 'Linode', 'Linode']],
+  ['vultr.com', ['Vultr', 'Vultr', 'Vultr']],
+  ['oracle.com', ['Oracle', 'Oracle', 'Oracle']],
+  ['ibm.com', ['IBM', 'IBM', 'IBM']],
+  ['salesforce.com', ['Salesforce', 'Salesforce', 'Salesforce']],
+  ['shopify.com', ['Shopify', 'Shopify', 'Shopify']],
+  ['twilio.com', ['Twilio', 'Twilio', 'Twilio']],
+  ['sentry.io', ['Sentry', 'Sentry', 'Sentry']],
+  ['datadoghq.com', ['Datadog', 'Datadog', 'Datadog']],
+  ['tailscale.com', ['Tailscale', 'Tailscale', 'Tailscale']],
+  ['synology.com', ['Synology', '群晖 Synology', '群暉 Synology']],
+  ['1password.com', ['1Password', '1Password', '1Password']],
+  ['bitwarden.com', ['Bitwarden', 'Bitwarden', 'Bitwarden']],
+  ['proton.me', ['Proton', 'Proton', 'Proton']],
+  ['protonmail.com', ['Proton', 'Proton', 'Proton']],
+  ['fastmail.com', ['Fastmail', 'Fastmail', 'Fastmail']],
+  ['namecheap.com', ['Namecheap', 'Namecheap', 'Namecheap']],
+  ['godaddy.com', ['GoDaddy', 'GoDaddy', 'GoDaddy']],
+  ['porkbun.com', ['Porkbun', 'Porkbun', 'Porkbun']],
+  ['jetbrains.com', ['JetBrains', 'JetBrains', 'JetBrains']],
+  ['adobe.com', ['Adobe', 'Adobe', 'Adobe']],
+  ['canva.com', ['Canva', 'Canva', 'Canva']],
+  ['miro.com', ['Miro', 'Miro', 'Miro']],
+  ['airtable.com', ['Airtable', 'Airtable', 'Airtable']],
+  ['trello.com', ['Trello', 'Trello', 'Trello']],
+  ['playstation.com', ['PlayStation', 'PlayStation', 'PlayStation']],
+  ['nintendo.com', ['Nintendo', 'Nintendo', 'Nintendo']],
+  ['xbox.com', ['Xbox', 'Xbox', 'Xbox']],
+  ['epicgames.com', ['Epic Games', 'Epic Games', 'Epic Games']],
+  ['twitch.tv', ['Twitch', 'Twitch', 'Twitch']],
+  ['tiktok.com', ['TikTok', 'TikTok', 'TikTok']],
+  ['airbnb.com', ['Airbnb', 'Airbnb', 'Airbnb']],
+  ['uber.com', ['Uber', 'Uber', 'Uber']],
+  ['ebay.com', ['eBay', 'eBay', 'eBay']],
+  ['wikipedia.org', ['Wikipedia', '维基百科', '維基百科']],
+  ['telegram.org', ['Telegram', 'Telegram', 'Telegram']],
+  ['whatsapp.com', ['WhatsApp', 'WhatsApp', 'WhatsApp']],
+  ['line.me', ['LINE', 'LINE', 'LINE']],
+  ['rakuten.co.jp', ['Rakuten', '乐天 Rakuten', '樂天 Rakuten']],
+  ['yahoo.com', ['Yahoo', 'Yahoo', 'Yahoo']],
+  ['yahoo.co.jp', ['Yahoo! JAPAN', 'Yahoo! JAPAN', 'Yahoo! JAPAN']],
+  ['yandex.ru', ['Yandex', 'Yandex', 'Yandex']],
+  ['vk.com', ['VK', 'VK', 'VK']],
+  ['stackoverflow.com', ['Stack Overflow', 'Stack Overflow', 'Stack Overflow']],
+  ['leetcode.com', ['LeetCode', 'LeetCode', 'LeetCode']],
+  ['aliyun.com', ['Alibaba Cloud', '阿里云', '阿里雲']],
+  ['alibabacloud.com', ['Alibaba Cloud', '阿里云', '阿里雲']],
+  ['alibaba.com', ['Alibaba', '阿里巴巴', '阿里巴巴']],
+  ['1688.com', ['1688', '1688', '1688']],
+  ['taobao.com', ['Taobao', '淘宝', '淘寶']],
+  ['tmall.com', ['Tmall', '天猫', '天貓']],
+  ['alipay.com', ['Alipay', '支付宝', '支付寶']],
+  ['dingtalk.com', ['DingTalk', '钉钉', '釘釘']],
+  ['yuque.com', ['Yuque', '语雀', '語雀']],
+  ['qq.com', ['QQ', 'QQ', 'QQ']],
+  ['tencent.com', ['Tencent', '腾讯', '騰訊']],
+  ['wechat.com', ['WeChat', '微信', '微信']],
+  ['jd.com', ['JD.com', '京东', '京東']],
+  ['pinduoduo.com', ['Pinduoduo', '拼多多', '拼多多']],
+  ['baidu.com', ['Baidu', '百度', '百度']],
+  ['zhihu.com', ['Zhihu', '知乎', '知乎']],
+  ['bilibili.com', ['Bilibili', '哔哩哔哩', '嗶哩嗶哩']],
+  ['xiaohongshu.com', ['Xiaohongshu', '小红书', '小紅書']],
+  ['douyin.com', ['Douyin', '抖音', '抖音']],
+  ['weibo.com', ['Weibo', '微博', '微博']],
+  ['douban.com', ['Douban', '豆瓣', '豆瓣']],
+  ['163.com', ['NetEase', '网易', '網易']],
+  ['126.com', ['NetEase', '网易', '網易']],
+  ['feishu.cn', ['Feishu', '飞书', '飛書']],
+  ['larksuite.com', ['Lark', 'Lark 飞书', 'Lark 飛書']],
+  ['volcengine.com', ['Volcengine', '火山引擎', '火山引擎']],
+  ['huaweicloud.com', ['Huawei Cloud', '华为云', '華為雲']],
+  ['huawei.com', ['Huawei', '华为', '華為']],
+  ['mi.com', ['Xiaomi', '小米', '小米']],
+  ['xiaomi.com', ['Xiaomi', '小米', '小米']],
+  ['meituan.com', ['Meituan', '美团', '美團']],
+  ['ctrip.com', ['Trip.com', '携程', '攜程']],
+  ['trip.com', ['Trip.com', '携程', '攜程']],
+  ['wps.cn', ['WPS', 'WPS', 'WPS']],
+  ['kdocs.cn', ['WPS Docs', '金山文档', '金山文件']],
+  ['juejin.cn', ['Juejin', '掘金', '掘金']],
+  ['leetcode.cn', ['LeetCode', '力扣', '力扣']],
+  ['gitee.com', ['Gitee', 'Gitee', 'Gitee']],
+  ['csdn.net', ['CSDN', 'CSDN', 'CSDN']],
+  ['v2ex.com', ['V2EX', 'V2EX', 'V2EX']],
+  ['12306.cn', ['12306', '铁路 12306', '鐵路 12306']],
+  ['boc.cn', ['Bank of China', '中国银行', '中國銀行']],
+  ['icbc.com.cn', ['ICBC', '工商银行', '工商銀行']],
+  ['cmbchina.com', ['CMB', '招商银行', '招商銀行']],
+  ['ccb.com', ['CCB', '建设银行', '建設銀行']],
+  ['abchina.com', ['ABC', '农业银行', '農業銀行']],
+  ['bankcomm.com', ['BoCom', '交通银行', '交通銀行']],
+  ['sf-express.com', ['SF Express', '顺丰速运', '順豐速運']],
+  ['amap.com', ['Amap', '高德地图', '高德地圖']],
+  ['qiniu.com', ['Qiniu Cloud', '七牛云', '七牛雲']],
+  ['upyun.com', ['Upyun', '又拍云', '又拍雲']],
+  ['dnspod.cn', ['DNSPod', 'DNSPod', 'DNSPod']],
+  ['cnb.cool', ['CNB', 'CNB', 'CNB']]
+]);
+
+export function isIPv4(host) {
+  const parts = String(host || '').split('.');
+  if (parts.length !== 4) return false;
+  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+
+export function isInternalHost(host) {
+  if (host === 'localhost') return true;
+  const idx = host.lastIndexOf('.');
+  return idx >= 0 && INTERNAL_TLDS.has(host.slice(idx + 1));
+}
+
+export function extractHostRaw(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const schemeIdx = trimmed.indexOf('://');
+  const withoutScheme = schemeIdx >= 0 ? trimmed.slice(schemeIdx + 3) : trimmed;
+  const authority = withoutScheme.split(/[/?#]/)[0].trim();
+  const atIdx = authority.lastIndexOf('@');
+  const hostPort = atIdx >= 0 ? authority.slice(atIdx + 1) : authority;
+  const host = hostPort.startsWith('[')
+    ? hostPort.slice(1).split(']')[0]
+    : hostPort.split(':')[0];
+  return host.trim().replace(/\.+$/, '').toLowerCase();
+}
+
+export function normalizeDomainInput(raw) {
+  const host = extractHostRaw(raw);
+  const check = normalizeExactDomain(host);
+  return check.ok ? check.domain : null;
+}
+
+export function normalizeDomains(rawList) {
+  const out = [];
+  const seen = new Set();
+  for (const entry of (Array.isArray(rawList) ? rawList : [rawList])) {
+    for (const token of String(entry || '').split(/[,;\n\r]/)) {
+      const trimmed = token.trim();
+      if (!trimmed) continue;
+      const norm = normalizeDomainInput(trimmed);
+      if (!norm) return null;
+      if (!seen.has(norm)) {
+        seen.add(norm);
+        out.push(norm);
+      }
+    }
+  }
+  return out;
+}
+
+export function normalizeDomainsLossy(rawList) {
+  const out = [];
+  const seen = new Set();
+  for (const entry of (Array.isArray(rawList) ? rawList : [rawList])) {
+    for (const token of String(entry || '').split(/[,;\n\r]/)) {
+      const trimmed = token.trim();
+      if (!trimmed) continue;
+      const norm = normalizeDomainInput(trimmed);
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        out.push(norm);
+      }
+    }
+  }
+  return out;
+}
+
+function publicSuffixLength(labels) {
+  const n = labels.length;
+  if (n >= 3 && PUBLIC_SUFFIX_3.has(`${labels[n - 3]}.${labels[n - 2]}.${labels[n - 1]}`)) return 3;
+  if (n >= 2 && PUBLIC_SUFFIX_2.has(`${labels[n - 2]}.${labels[n - 1]}`)) return 2;
+  return 1;
+}
+
+export function isBarePublicSuffix(host) {
+  if (host === 'localhost' || isIPv4(host) || isInternalHost(host)) return false;
+  const labels = host.split('.');
+  return labels.length <= publicSuffixLength(labels);
+}
+
+export function registrableDomain(host) {
+  const clean = extractHostRaw(host);
+  if (!clean || clean === 'localhost' || isIPv4(clean) || isInternalHost(clean)) return clean;
+  const labels = clean.split('.');
+  const take = publicSuffixLength(labels) + 1;
+  if (labels.length <= take) return clean;
+  return labels.slice(-take).join('.');
+}
+
+export function domainMatchRank(savedDomain, targetHost) {
+  const saved = normalizeDomainInput(savedDomain);
+  const target = normalizeDomainInput(targetHost);
+  if (!saved || !target) return null;
+  if (saved === target) return 3;
+  if (saved === 'localhost' || target === 'localhost' || isIPv4(saved) || isIPv4(target)) return null;
+  if (isBarePublicSuffix(saved)) return null;
+  if (target.endsWith(`.${saved}`)) return 2;
+  if (!isInternalHost(target) && !isBarePublicSuffix(target) && saved.endsWith(`.${target}`)) return 2;
+  if (!isInternalHost(saved) && !isInternalHost(target)) {
+    const regSaved = registrableDomain(saved);
+    const regTarget = registrableDomain(target);
+    if (!isBarePublicSuffix(regSaved) && regSaved === regTarget) return 1;
+  }
+  return null;
+}
+
+export function domainsMatchRank(savedDomains, targetHost) {
+  let best = null;
+  for (const d of (Array.isArray(savedDomains) ? savedDomains : (savedDomains ? [savedDomains] : []))) {
+    const r = domainMatchRank(d, targetHost);
+    if (r !== null && (best === null || r > best)) best = r;
+  }
+  return best;
+}
+
+export function suggestPlatformName(rawDomainOrList, localeCode = '') {
+  const list = Array.isArray(rawDomainOrList) ? rawDomainOrList : [rawDomainOrList];
+  let host = null;
+  for (const item of list) {
+    for (const tok of String(item || '').split(/[,;\n\r]/)) {
+      const n = normalizeDomainInput(tok);
+      if (n) { host = n; break; }
+    }
+    if (host) break;
+  }
+  if (!host) return null;
+  if (host === 'localhost' || isIPv4(host)) return host;
+
+  const rawLocale = String(
+    localeCode ||
+    (typeof chrome !== 'undefined' && chrome.i18n?.getUILanguage?.()) ||
+    (typeof navigator !== 'undefined' && navigator.language) ||
+    'en'
+  ).toLowerCase();
+  const preferZh = rawLocale.startsWith('zh');
+  const tradZh = rawLocale.includes('hant') || rawLocale.includes('tw') || rawLocale.includes('hk') || rawLocale.includes('mo');
+  const pick = (en, zhHans, zhHant) => (!preferZh ? en : (tradZh ? zhHant : zhHans));
+
+  for (const [dom, en, zhHans, zhHant] of HOST_PLATFORM_ENTRIES) {
+    if (host === dom || host.endsWith(`.${dom}`)) return pick(en, zhHans, zhHant);
+  }
+  const reg = registrableDomain(host);
+  const hit = REGISTRABLE_PLATFORM_MAP.get(reg);
+  if (hit) return pick(hit[0], hit[1], hit[2]);
+
+  const labels = host.split('.');
+  let candidate;
+  if (isInternalHost(host)) {
+    candidate = labels.slice(0, -1).find((l) => !GENERIC_SUBDOMAINS.has(l)) || labels[0] || host;
+  } else {
+    const regLabels = reg.split('.');
+    const suffixLen = publicSuffixLength(regLabels);
+    candidate = regLabels.length > suffixLen ? regLabels[regLabels.length - suffixLen - 1] : (regLabels[0] || host);
+  }
+  const formatted = candidate
+    .split(/[-_]/)
+    .filter(Boolean)
+    .map((part) => (UPPERCASE_ACRONYMS.has(part) ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
+    .join(' ');
+  return formatted || null;
 }
 
 export function bytesToBase64(bytes) {

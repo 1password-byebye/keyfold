@@ -523,7 +523,7 @@ data class LoginItem(
     val isDeleted: Boolean = false,
     val itemKind: VaultItemKind? = VaultItemKind.LOGIN,
     val title: String,
-    val domain: String,
+    val domains: List<String> = emptyList(),
     val username: String,
     val password: String,
     val notes: String = "",
@@ -540,6 +540,9 @@ data class LoginItem(
 ) {
     val resolvedItemKind: VaultItemKind get() = itemKind ?: VaultItemKind.LOGIN
     val resolvedDevMeta: DevCredentialMeta get() = (devMeta ?: DevCredentialMeta()).safe()
+    @Suppress("USELESS_ELVIS")
+    val resolvedDomains: List<String> get() = (domains ?: emptyList()).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+    val domain: String get() = resolvedDomains.firstOrNull() ?: ""
 
     @Suppress("USELESS_ELVIS")
     fun normalized(): LoginItem = copy(
@@ -547,7 +550,7 @@ data class LoginItem(
         id = id.lowercase(),
         vaultId = (vaultId ?: "").lowercase(),
         itemKind = resolvedItemKind,
-        domain = domain ?: "",
+        domains = resolvedDomains,
         username = username ?: "",
         password = password ?: "",
         notes = notes ?: "",
@@ -558,7 +561,25 @@ data class LoginItem(
     )
 
     val groupKey: String
-        get() = if (resolvedItemKind == VaultItemKind.LOGIN) domain else "item:$id"
+        get() = if (resolvedItemKind == VaultItemKind.LOGIN && domain.isNotEmpty()) {
+            DomainDirectory.registrableDomain(domain)
+        } else {
+            "item:$id"
+        }
+
+    fun matchRank(targetHost: String): Int? {
+        if (resolvedItemKind != VaultItemKind.LOGIN) return null
+        return DomainDirectory.matchRank(resolvedDomains, targetHost)
+    }
+
+    fun matchesDomain(targetHost: String): Boolean = matchRank(targetHost) != null
+
+    val displayDomainsSummary: String
+        get() {
+            val list = resolvedDomains
+            if (list.isEmpty()) return ""
+            return if (list.size > 1) "${list[0]} +${list.size - 1}" else list[0]
+        }
 
     val subtitleText: String
         get() {
@@ -673,6 +694,16 @@ data class PlatformGroup(
     val isFavorite: Boolean get() = accounts.any { it.isFavorite }
     val isMultiAccount: Boolean get() = itemKind == VaultItemKind.LOGIN && accounts.size > 1
     val mostRecentUseMs: Long get() = accounts.maxOfOrNull { it.lastUsedAtMs } ?: primaryAccount.updatedAtMs
+    val allDomains: List<String> get() = accounts.flatMap { it.resolvedDomains }.distinct()
+    val displayDomain: String
+        get() {
+            val all = allDomains
+            return when {
+                all.isEmpty() -> primaryAccount.domain
+                all.size > 1 -> "${all[0]} +${all.size - 1}"
+                else -> all[0]
+            }
+        }
 }
 
 data class ConflictBranch(

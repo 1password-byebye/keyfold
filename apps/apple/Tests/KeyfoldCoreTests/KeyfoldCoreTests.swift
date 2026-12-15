@@ -269,42 +269,85 @@ import Testing
         requireBiometry: false
     )
 
-    // Exact domain validation rejects malformed domains.
+    // Rejects homograph / Punycode / malformed domains, while normalizing full URLs cleanly.
     #expect(throws: VaultActionError.invalidDomain) {
         try controller.saveLoginItem(
-            title: "Bad",
-            domain: "https://github.com/path",
+            title: "Bad Punycode",
+            domain: "xn--githb-9ua.com",
+            username: "u1",
+            password: "pw1"
+        )
+    }
+    #expect(throws: VaultActionError.invalidDomain) {
+        try controller.saveLoginItem(
+            title: "Bad Word",
+            domain: "not-a-domain",
             username: "u1",
             password: "pw1"
         )
     }
 
-    // Add 3 accounts under exact domain `github.com`.
-    let acc1 = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "lin.chen@company.example", password: "pw1")
+    // Add 3 accounts under `github.com` (one via full URL normalized automatically).
+    let acc1 = try controller.saveLoginItem(title: "GitHub", domain: "https://GitHub.com/login", username: "lin.chen@company.example", password: "pw1")
+    #expect(acc1.domains == ["github.com"])
     let acc2 = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "lin.dev@personal.example", password: "pw2")
     let acc3 = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "ci-bot@studio.example", password: "pw3")
 
-    // Exact-domain grouping keeps `gist.github.com` separate from `github.com`!
-    _ = try controller.saveLoginItem(title: "GitHub Gist", domain: "gist.github.com", username: "lin.chen@company.example", password: "pw4")
+    // Multi-domain Apple login shares a single record across `apple.com` + `icloud.com` + all subdomains!
+    let appleAcc = try controller.saveLoginItem(
+        title: "",
+        domains: ["https://account.apple.com/auth", "icloud.com"],
+        username: "lin@icloud.com",
+        password: "apple-pw-1"
+    )
+    #expect(appleAcc.title == "Apple")
+    #expect(appleAcc.domains == ["account.apple.com", "icloud.com"])
+    #expect(controller.accounts(forDomain: "developer.apple.com").first?.id == appleAcc.id)
+    #expect(controller.accounts(forDomain: "www.icloud.com").first?.id == appleAcc.id)
+    #expect(controller.accounts(forDomain: "apple.com.evil.net").isEmpty)
 
-    // Duplicate username on the exact same domain is rejected.
+    // Subdomain matching also matches `gist.github.com` to `github.com` accounts, while blocking phishing.
+    #expect(controller.accounts(forDomain: "gist.github.com").count == 3)
+    #expect(controller.accounts(forDomain: "github.com.evil.net").isEmpty)
+
+    // Domainless login is also allowed (no exact domain required) and stays isolated from web autofill.
+    let appLogin = try controller.saveLoginItem(
+        title: "Local Desktop App",
+        domains: [],
+        username: "local-user",
+        password: "app-pw-1"
+    )
+    #expect(appLogin.domains.isEmpty)
+    #expect(controller.accounts(forDomain: "example.com").isEmpty)
+
+    // Duplicate username on the same site group is rejected.
     #expect(throws: VaultActionError.duplicateUsername) {
-        try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "lin.dev@personal.example", password: "dup")
+        try controller.saveLoginItem(title: "GitHub", domain: "gist.github.com", username: "lin.dev@personal.example", password: "dup")
     }
 
     let groups = controller.platformGroups()
-    #expect(groups.count == 2)
+    #expect(groups.count == 3) // github.com, apple.com, Local Desktop App
     let ghAccounts = controller.accounts(forDomain: "github.com")
     #expect(ghAccounts.count == 3)
 
-    // Set default account to acc2 -> moves to index 0!
+    // Set default account to acc2 -> moves to index 0 on both root and subdomains!
     controller.setDefaultAccount(acc2.id, forDomain: "github.com")
     #expect(controller.accounts(forDomain: "github.com").first?.id == acc2.id)
+    #expect(controller.accounts(forDomain: "gist.github.com").first?.id == acc2.id)
 
     // Platform favorite toggle marks every account on that platform.
     try controller.togglePlatformFavorite(domain: "github.com")
     #expect(controller.favoritePlatforms.count == 1)
     #expect(controller.accounts(forDomain: "github.com").allSatisfy { $0.isFavorite })
+
+    // Offline platform name suggestion
+    #expect(DomainDirectory.suggestPlatformName(for: "https://ram.console.aliyun.com", localeCode: "zh-Hans") == "阿里云")
+    #expect(DomainDirectory.suggestPlatformName(for: "https://ram.console.aliyun.com", localeCode: "en") == "Alibaba Cloud")
+    #expect(DomainDirectory.suggestPlatformName(for: "login.my-app.co.uk", localeCode: "en") == "My App")
+
+    // Multi-tenant isolation: `a.github.io` must never match `b.github.io`
+    #expect(DomainDirectory.matchRank(savedDomain: "a.github.io", targetHost: "b.github.io") == nil)
+    #expect(DomainDirectory.matchRank(savedDomain: "gitlab.corp.internal", targetHost: "jira.corp.internal") == nil)
 
     // Editing an existing account keeps logical UUID and updates latest revision on unlock.
     _ = try controller.saveLoginItem(
@@ -317,6 +360,7 @@ import Testing
     controller.lockCurrentSession()
     #expect(await controller.unlockSelectedIdentity(masterPassword: "indigo21-vault-password!"))
     #expect(controller.accounts(forDomain: "github.com").count == 3)
+    #expect(controller.accounts(forDomain: "www.icloud.com").first?.id == appleAcc.id)
     #expect(controller.items.first(where: { $0.id == acc1.id })?.password == "pw1-rotated-v2")
     let _ = acc3
 }
@@ -834,7 +878,7 @@ import Testing
       "vaultId": "22222222-2222-2222-2222-222222222222",
       "isDeleted": false,
       "title": "Minimal Canonical Site",
-      "domain": "canonical.example.com",
+      "domains": ["canonical.example.com", "alt.example.com"],
       "username": "user",
       "password": "password",
       "notes": "",
@@ -851,6 +895,7 @@ import Testing
     """.data(using: .utf8)!
     let decodedCanonical = try JSONDecoder().decode(LoginItem.self, from: minimalCanonicalJSON)
     #expect(decodedCanonical.itemKind == .login)
+    #expect(decodedCanonical.domains == ["canonical.example.com", "alt.example.com"])
     #expect(decodedCanonical.vaultID == UUID(uuidString: "22222222-2222-2222-2222-222222222222"))
     #expect(decodedCanonical.devMeta == DevCredentialMeta())
 }
@@ -1119,13 +1164,14 @@ import Testing
         notes: "API_SECRET=very_secret"
     )
 
-    // 1. Strict AutoFill index isolation: ONLY .login items appear, ZERO passwords, exact rank & OTP flags
+    // 1. Strict AutoFill index isolation: ONLY .login items appear (with registrable site domain for subdomain coverage), ZERO passwords, exact rank & OTP flags
     let entries = AutoFillIdentitySync.buildIndexEntries(
         items: controller.items,
         spaceID: receipt.profile.spaceIDString,
         defaultAccountIDs: ["github.com": gh.id]
     )
-    #expect(entries.count == 2)
+    #expect(entries.count == 3)
+    #expect(entries.allSatisfy { $0.recordRef.itemID == gh.id || $0.recordRef.itemID == cf.id })
     let ghEntry = try #require(entries.first(where: { $0.domain == "github.com" }))
     #expect(ghEntry.username == "dev@example.com")
     #expect(ghEntry.hasOTP == true)
@@ -1137,6 +1183,8 @@ import Testing
     let cfEntry = try #require(entries.first(where: { $0.domain == "dash.cloudflare.com" }))
     #expect(cfEntry.hasOTP == false)
     #expect(cfEntry.recordRef.itemID == cf.id)
+    let cfRootEntry = try #require(entries.first(where: { $0.domain == "cloudflare.com" }))
+    #expect(cfRootEntry.recordRef.itemID == cf.id)
 
     // 2. Domain normalizer blocks Punycode homographs & extracts URL hosts cleanly
     #expect(AutoFillIdentitySync.normalizeDomain(from: "https://GitHub.com/login", isURL: true) == "github.com")

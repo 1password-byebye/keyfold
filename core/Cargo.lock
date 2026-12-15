@@ -427,6 +427,7 @@ dependencies = [
  "getrandom",
  "hkdf",
  "keyfold-crypto",
+ "keyfold-migration",
  "keyfold-sync",
  "p256",
  "sha2",

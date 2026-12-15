@@ -7,7 +7,7 @@ import Testing
     let data = Data("""
         {"recordType":"item","id":"cbecedfa-9292-4155-8233-43fd41f3de44",
          "vaultId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","isDeleted":false,
-         "itemKind":"login","title":"Interop","domain":"interop.test",
+         "itemKind":"login","title":"Interop","domains":["interop.test","alt.interop.test"],
          "username":"alice","password":"pw","notes":"",
          "updatedAtMs":1700000000123,"lastUsedAtMs":1700000000456,
          "revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
@@ -17,6 +17,7 @@ import Testing
         """.utf8)
     let item = try JSONDecoder().decode(LoginItem.self, from: data)
     #expect(item.vaultID == vaultID)
+    #expect(item.domains == ["interop.test", "alt.interop.test"])
     #expect(item.revisionID == Data(count: 32))
     #expect(item.updatedAt == Date(timeIntervalSince1970: 1700000000.123))
     #expect(item.lastUsedAt == Date(timeIntervalSince1970: 1700000000.456))

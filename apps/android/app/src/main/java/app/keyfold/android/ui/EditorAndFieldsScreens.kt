@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.AndroidClipboardOtpImporter
 import app.keyfold.android.core.DevCredentialMeta
+import app.keyfold.android.core.DomainDirectory
 import app.keyfold.android.core.ExtraField
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.FieldSection
@@ -68,7 +69,7 @@ import app.keyfold.android.core.VaultItemKind
 
 sealed class AccountEditorMode {
     data object NewLogin : AccountEditorMode()
-    data class AddToPlatform(val domain: String, val platformTitle: String) : AccountEditorMode()
+    data class AddToPlatform(val domains: List<String>, val platformTitle: String) : AccountEditorMode()
     data class EditAccount(val item: LoginItem) : AccountEditorMode()
 }
 
@@ -101,14 +102,33 @@ fun AddOrEditAccountScreen(
             }
         )
     }
-    var domain by remember {
+    var domainInputs by remember {
         mutableStateOf(
             when (mode) {
-                is AccountEditorMode.EditAccount -> mode.item.domain
-                is AccountEditorMode.AddToPlatform -> mode.domain
-                AccountEditorMode.NewLogin -> ""
+                is AccountEditorMode.EditAccount -> mode.item.resolvedDomains.ifEmpty { listOf("") }
+                is AccountEditorMode.AddToPlatform -> mode.domains.ifEmpty { listOf("") }
+                AccountEditorMode.NewLogin -> listOf("")
             }
         )
+    }
+    var titleManuallyEdited by remember {
+        mutableStateOf(
+            when (mode) {
+                is AccountEditorMode.EditAccount -> mode.item.title.isNotBlank()
+                is AccountEditorMode.AddToPlatform -> mode.platformTitle.isNotBlank()
+                AccountEditorMode.NewLogin -> false
+            }
+        )
+    }
+    var lastAutoTitle by remember { mutableStateOf("") }
+
+    fun syncAutoPlatformName(nextDomains: List<String>) {
+        if (itemKind != VaultItemKind.LOGIN) return
+        if (titleManuallyEdited && title.isNotBlank() && title != lastAutoTitle) return
+        val suggested = controller.suggestPlatformName(nextDomains, selectedVaultId) ?: ""
+        lastAutoTitle = suggested
+        title = suggested
+        titleManuallyEdited = false
     }
     var username by remember { mutableStateOf(initialItem?.username ?: "") }
     var password by remember { mutableStateOf(initialItem?.password ?: "") }
@@ -160,6 +180,7 @@ fun AddOrEditAccountScreen(
         }
         if (title.isBlank() && !outcome.config.issuer.isNullOrBlank()) {
             title = outcome.config.issuer
+            titleManuallyEdited = true
         }
         if (username.isBlank() && !outcome.config.account.isNullOrBlank()) {
             username = outcome.config.account
@@ -185,7 +206,6 @@ fun AddOrEditAccountScreen(
         }
     }
 
-    val domainLocked = mode is AccountEditorMode.AddToPlatform
     val canPickKind = mode is AccountEditorMode.NewLogin
 
     Column(
@@ -290,29 +310,97 @@ fun AddOrEditAccountScreen(
             }
         }
 
-        // Consolidated Core Credentials & Connection Card (minimal per VaultItemKind)
+        // Consolidated Core Credentials & Connection Card (domain-first + auto platform recognition for Login)
         GroupedCard {
             val titleHint = itemKind.localizedTitleHint()
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it; errorMsg = null },
-                label = { Text(titleHint) },
-                enabled = !domainLocked,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (itemKind == VaultItemKind.LOGIN) {
+                val previewDomains = DomainDirectory.normalizeDomainsLossy(domainInputs)
+                Text(
+                    kfTr("editor.domains"),
+                    color = palette.muted,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                domainInputs.forEachIndexed { idx, value ->
+                    if (idx > 0) Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = { updated ->
+                                val next = domainInputs.toMutableList().apply { this[idx] = updated }
+                                domainInputs = next
+                                errorMsg = null
+                                syncAutoPlatformName(next)
+                            },
+                            label = { Text(kfTr("editor.domainPlaceholder")) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (domainInputs.size > 1) {
+                            IconButton(onClick = {
+                                val next = domainInputs.toMutableList().apply { removeAt(idx) }
+                                domainInputs = next
+                                syncAutoPlatformName(next)
+                            }) {
+                                Icon(Icons.Outlined.Delete, contentDescription = kfTr("editor.removeDomain"), tint = palette.muted)
+                            }
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = { domainInputs = domainInputs + "" },
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.brand)
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text(kfTr("editor.addDomain"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                }
+                Text(
+                    kfTr("editor.domainsOptionalHint"),
+                    color = palette.muted,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PlatformLogoBadge(domain = "", domains = previewDomains, title = title, size = 40.dp, itemKind = VaultItemKind.LOGIN)
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { updated ->
+                            title = updated
+                            errorMsg = null
+                            if (updated != lastAutoTitle) {
+                                titleManuallyEdited = updated.isNotBlank()
+                            }
+                        },
+                        label = { Text(kfTr("editor.platformName")) },
+                        placeholder = { Text(titleHint) },
+                        supportingText = if (lastAutoTitle.isNotEmpty() && title == lastAutoTitle && !titleManuallyEdited) {
+                            { Text(kfTr("editor.autoNameHint"), color = palette.brand, fontSize = 11.5.sp) }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it; errorMsg = null },
+                    label = { Text(titleHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             when (itemKind) {
                 VaultItemKind.LOGIN -> {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = domain,
-                        onValueChange = { domain = it.lowercase(); errorMsg = null },
-                        label = { Text(kfTr("kind.domainExactNotice")) },
-                        enabled = !domainLocked,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = username,
@@ -627,7 +715,7 @@ fun AddOrEditAccountScreen(
                     vaultId = selectedVaultId,
                     itemKind = itemKind,
                     title = title,
-                    domain = domain,
+                    domains = domainInputs,
                     username = resolvedUser,
                     password = resolvedPass,
                     notes = notes,

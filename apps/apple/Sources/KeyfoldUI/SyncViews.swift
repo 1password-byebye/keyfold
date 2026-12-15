@@ -684,7 +684,7 @@ public struct ConflictDetailView: View {
                                                     _ = try vault.resolveConflict(
                                                         itemID: conflict.id,
                                                         title: branch.title,
-                                                        domain: branch.domain,
+                                                        domains: branch.domains,
                                                         username: branch.username,
                                                         password: branch.password,
                                                         notes: branch.notes,

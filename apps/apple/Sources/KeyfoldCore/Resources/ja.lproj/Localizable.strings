@@ -76,7 +76,7 @@
 "autofill.extTitle" = "Keyfold 自動入力";
 "autofill.fillOtp" = "コードを入力";
 "autofill.fillPassword" = "自動入力";
-"autofill.matchedSection" = "完全一致サイト（{domain}）";
+"autofill.matchedSection" = "一致するサイト（{domain}）";
 "autofill.noMatchingLogins" = "このドメインに一致するログインがありません。検索するか ID を切り替えてください。";
 "autofill.noProfiles" = "先にKeyfoldを開き、プロフィールを作成してください。";
 "autofill.openSettings" = "自動入力設定を開く";
@@ -265,7 +265,16 @@
 "dev.sshPrivateKeyShort" = "SSH 秘密鍵 PEM（任意）";
 "dev.sshPublicKey" = "SSH 公開鍵（任意）";
 "dev.sslMode" = "SSL モード";
-"ext.description" = "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。ドメインが完全に一致する場合のみ入力候補を表示します。";
+"editor.addDomain" = "ドメインを追加";
+"editor.autoNameHint" = "ドメインから自動認識されました（変更可）";
+"editor.domainPlaceholder" = "例: apple.com またはURLを貼付";
+"editor.domains" = "Webサイトドメイン";
+"editor.domainsOptionalHint" = "複数ドメイン（例: apple.com、icloud.com）を登録でき、サブドメインにも自動一致します。空欄でも保存できます。";
+"editor.invalidDomain" = "有効なドメインまたはURLを入力してください（空欄も可）";
+"editor.itemName" = "項目名";
+"editor.platformName" = "プラットフォーム名";
+"editor.removeDomain" = "ドメインを削除";
+"ext.description" = "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。複数ドメインとサブドメインに自動一致し、なりすましサイトをブロックします。";
 "ext.name" = "Keyfold パスワードマネージャー";
 "ext.shortName" = "Keyfold";
 "extension.choose" = "ブラウザを選択";
@@ -333,7 +342,7 @@
 "kind.apiCredentialShort" = "API·AK";
 "kind.database" = "データベース接続";
 "kind.databaseShort" = "DB";
-"kind.domainExactNotice" = "ドメインが完全一致する場合のみ自動入力を提供します。";
+"kind.domainExactNotice" = "複数ドメインとサブドメインに自動一致します（なりすましドメインはブロック）。";
 "kind.isolationNotice" = "この種類の項目はウェブページに自動入力されません。";
 "kind.login" = "Web ログイン";
 "kind.loginShort" = "ログイン";

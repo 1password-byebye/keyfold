@@ -79,7 +79,7 @@
     <string name="kf_autofill_extTitle">Keyfold 自动填充</string>
     <string name="kf_autofill_fillOtp">填充验证码</string>
     <string name="kf_autofill_fillPassword">自动填充</string>
-    <string name="kf_autofill_matchedSection">精确匹配站点（{domain}）</string>
+    <string name="kf_autofill_matchedSection">匹配站点（{domain}）</string>
     <string name="kf_autofill_noMatchingLogins">未找到当前站点的登录账号，可在下方搜索或切换到其他身份。</string>
     <string name="kf_autofill_noProfiles">请先打开 Keyfold，创建一个身份。</string>
     <string name="kf_autofill_openSettings">前往系统自动填充设置</string>
@@ -268,7 +268,16 @@
     <string name="kf_dev_sshPrivateKeyShort">SSH 私钥 PEM（可选）</string>
     <string name="kf_dev_sshPublicKey">SSH 公钥（可选）</string>
     <string name="kf_dev_sslMode">SSL 模式</string>
-    <string name="kf_ext_description">保存和填写密码，生成两步验证所需的验证码。只有网站域名完全匹配时，才会提示填写账号。</string>
+    <string name="kf_editor_addDomain">添加更多域名</string>
+    <string name="kf_editor_autoNameHint">已根据域名自动识别平台名称，可随时修改</string>
+    <string name="kf_editor_domainPlaceholder">如 apple.com 或粘贴完整网址</string>
+    <string name="kf_editor_domains">网站域名</string>
+    <string name="kf_editor_domainsOptionalHint">可填写多个域名（如 apple.com、icloud.com），自动匹配同站点子域名；留空也可保存。</string>
+    <string name="kf_editor_invalidDomain">请输入有效域名或网址（不支持伪装域名），留空也可保存</string>
+    <string name="kf_editor_itemName">条目名称</string>
+    <string name="kf_editor_platformName">平台名称</string>
+    <string name="kf_editor_removeDomain">移除域名</string>
+    <string name="kf_ext_description">保存和填写密码，生成两步验证所需的验证码。支持多域名与同站点子域名自动匹配，同时拦截仿冒域名。</string>
     <string name="kf_ext_name">Keyfold 密码管理器</string>
     <string name="kf_ext_shortName">Keyfold</string>
     <string name="kf_extension_choose">选择浏览器</string>
@@ -336,7 +345,7 @@
     <string name="kf_kind_apiCredentialShort">API·AK</string>
     <string name="kf_kind_database">数据库连接</string>
     <string name="kf_kind_databaseShort">数据库</string>
-    <string name="kf_kind_domainExactNotice">只在域名完全匹配时提供自动填充。</string>
+    <string name="kf_kind_domainExactNotice">支持多个域名，自动匹配同站点子域名，不要求精确匹配；仍拦截仿冒域名。</string>
     <string name="kf_kind_isolationNotice">这类记录不会自动填入网页。</string>
     <string name="kf_kind_login">网站登录</string>
     <string name="kf_kind_loginShort">登录</string>

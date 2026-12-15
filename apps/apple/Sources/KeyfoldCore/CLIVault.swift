@@ -209,6 +209,8 @@ extension VaultController {
             return item.password
         case "domain":
             return item.domain
+        case "domains":
+            return item.domains.joined(separator: ",")
         case "notes", "note":
             return item.notes
         case "totp", "otp":
@@ -368,6 +370,7 @@ extension VaultController {
             "itemKind": item.itemKind.rawValue,
             "title": item.title,
             "domain": item.domain,
+            "domains": item.domains,
             "username": item.username,
             "subtitle": item.subtitleText,
             "hasTotp": item.primaryOTPField != nil,

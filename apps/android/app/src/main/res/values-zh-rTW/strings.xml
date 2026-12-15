@@ -79,7 +79,7 @@
     <string name="kf_autofill_extTitle">Keyfold 自動填寫</string>
     <string name="kf_autofill_fillOtp">填寫驗證碼</string>
     <string name="kf_autofill_fillPassword">自動填寫</string>
-    <string name="kf_autofill_matchedSection">精確匹配網站（{domain}）</string>
+    <string name="kf_autofill_matchedSection">符合網站（{domain}）</string>
     <string name="kf_autofill_noMatchingLogins">找不到目前網站的登入帳號，可在下方搜尋或切換至其他身分。</string>
     <string name="kf_autofill_noProfiles">請先開啟 Keyfold，建立一個身分。</string>
     <string name="kf_autofill_openSettings">前往系統自動填寫設定</string>
@@ -268,7 +268,16 @@
     <string name="kf_dev_sshPrivateKeyShort">SSH 私鑰 PEM（選填）</string>
     <string name="kf_dev_sshPublicKey">SSH 公鑰（選填）</string>
     <string name="kf_dev_sslMode">SSL 模式</string>
-    <string name="kf_ext_description">儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。只有網站網域完全相符時，才會提示填寫帳號。</string>
+    <string name="kf_editor_addDomain">新增更多網域</string>
+    <string name="kf_editor_autoNameHint">已依網域自動辨識平台名稱，可隨時修改</string>
+    <string name="kf_editor_domainPlaceholder">如 apple.com 或貼上完整網址</string>
+    <string name="kf_editor_domains">網站網域</string>
+    <string name="kf_editor_domainsOptionalHint">可填寫多個網域（如 apple.com、icloud.com），自動比對同網站子網域；留空亦可儲存。</string>
+    <string name="kf_editor_invalidDomain">請輸入有效網域或網址（不支援偽裝網域），留空亦可儲存</string>
+    <string name="kf_editor_itemName">項目名稱</string>
+    <string name="kf_editor_platformName">平台名稱</string>
+    <string name="kf_editor_removeDomain">移除網域</string>
+    <string name="kf_ext_description">儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。支援多網域與同網站子網域自動比對，同時攔截仿冒網域。</string>
     <string name="kf_ext_name">Keyfold 密碼管理器</string>
     <string name="kf_ext_shortName">Keyfold</string>
     <string name="kf_extension_choose">選擇瀏覽器</string>
@@ -336,7 +345,7 @@
     <string name="kf_kind_apiCredentialShort">API·AK</string>
     <string name="kf_kind_database">資料庫連線</string>
     <string name="kf_kind_databaseShort">資料庫</string>
-    <string name="kf_kind_domainExactNotice">僅在網域完全匹配時提供自動填寫。</string>
+    <string name="kf_kind_domainExactNotice">支援多個網域，自動比對同網站子網域，不要求精確比對；仍攔截仿冒網域。</string>
     <string name="kf_kind_isolationNotice">這類記錄不會自動填入網頁。</string>
     <string name="kf_kind_login">網站登入</string>
     <string name="kf_kind_loginShort">登入</string>

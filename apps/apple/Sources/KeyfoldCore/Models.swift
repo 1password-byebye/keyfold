@@ -392,7 +392,7 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
     public var syncWhileLocked: Bool
     /// Count of blind KFR1 objects downloaded while locked, awaiting AEAD + DAG verification on unlock.
     public var unverifiedLockedObjectCount: Int
-    /// Per exact domain default account ID (`domain -> LoginItem.id`).
+    /// Per group/domain default account ID (`groupKey/domain -> LoginItem.id`).
     public var defaultAccountIDs: [String: UUID]
     // Only persisted inside sealedLocalSettings. Never written in plaintext to profiles.json.
     var lanDiscoveryKey: Data?
@@ -652,7 +652,7 @@ public struct FieldSection: Identifiable, Codable, Sendable, Equatable {
 
 // MARK: - Multi-Kind Vault Items (Web Login, API AK/SK, Server/SSH, Database, Secure Note)
 
-/// Vault entry category supporting both web logins (exact-domain autofill) and
+/// Vault entry category supporting both web logins (multi-domain safe-site autofill) and
 /// server/developer credentials (AK/SK, SSH, Database, Secure Notes).
 public enum VaultItemKind: String, CaseIterable, Codable, Sendable, Equatable {
     case login
@@ -960,8 +960,23 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     public var isDeleted: Bool
     public var itemKind: VaultItemKind
     public var title: String
-    public var domain: String
+    public var domains: [String]
     public var username: String
+
+    /// Primary domain (first entry in `domains`, or empty string when no domain is bound).
+    public var domain: String {
+        get { domains.first ?? "" }
+        set {
+            let clean = newValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if clean.isEmpty {
+                domains = []
+            } else if domains.isEmpty {
+                domains = [clean]
+            } else {
+                domains[0] = clean
+            }
+        }
+    }
     public var password: String
     public var notes: String
     public var devMeta: DevCredentialMeta
@@ -981,7 +996,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         isDeleted: Bool = false,
         itemKind: VaultItemKind = .login,
         title: String,
-        domain: String,
+        domains: [String],
         username: String,
         password: String,
         totpSecret: String = "",
@@ -1002,7 +1017,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.isDeleted = isDeleted
         self.itemKind = itemKind
         self.title = title
-        self.domain = domain
+        self.domains = domains
         self.username = username
         self.password = password
         self.notes = notes
@@ -1026,6 +1041,53 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.dualSignatureVerified = dualSignatureVerified
     }
 
+    public init(
+        id: UUID = UUID(),
+        vaultID: UUID,
+        isDeleted: Bool = false,
+        itemKind: VaultItemKind = .login,
+        title: String,
+        domain: String,
+        username: String,
+        password: String,
+        totpSecret: String = "",
+        notes: String = "",
+        devMeta: DevCredentialMeta = DevCredentialMeta(),
+        isFavorite: Bool = false,
+        sections: [FieldSection]? = nil,
+        updatedAt: Date = Date(),
+        lastUsedAt: Date = Date(),
+        revisionID: Data,
+        objectIDHex: String = "",
+        authorDeviceName: String = "本机",
+        keyGeneration: UInt32 = 1,
+        dualSignatureVerified: Bool = true
+    ) {
+        let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.init(
+            id: id,
+            vaultID: vaultID,
+            isDeleted: isDeleted,
+            itemKind: itemKind,
+            title: title,
+            domains: trimmed.isEmpty ? [] : [trimmed],
+            username: username,
+            password: password,
+            totpSecret: totpSecret,
+            notes: notes,
+            devMeta: devMeta,
+            isFavorite: isFavorite,
+            sections: sections,
+            updatedAt: updatedAt,
+            lastUsedAt: lastUsedAt,
+            revisionID: revisionID,
+            objectIDHex: objectIDHex,
+            authorDeviceName: authorDeviceName,
+            keyGeneration: keyGeneration,
+            dualSignatureVerified: dualSignatureVerified
+        )
+    }
+
     private enum CodingKeys: String, CodingKey {
         case recordType
         case id
@@ -1033,7 +1095,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         case isDeleted
         case itemKind
         case title
-        case domain
+        case domains
         case username
         case password
         case notes
@@ -1068,7 +1130,16 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.isDeleted = (try? c.decode(Bool.self, forKey: .isDeleted)) ?? false
         self.itemKind = (try? c.decode(VaultItemKind.self, forKey: .itemKind)) ?? .login
         self.title = try c.decode(String.self, forKey: .title)
-        self.domain = (try? c.decode(String.self, forKey: .domain)) ?? ""
+        let rawDomains = (try? c.decode([String].self, forKey: .domains)) ?? []
+        var cleanDomains: [String] = []
+        var seen: Set<String> = []
+        for entry in rawDomains {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !trimmed.isEmpty && seen.insert(trimmed).inserted {
+                cleanDomains.append(trimmed)
+            }
+        }
+        self.domains = cleanDomains
         self.username = (try? c.decode(String.self, forKey: .username)) ?? ""
         self.password = (try? c.decode(String.self, forKey: .password)) ?? ""
         self.notes = (try? c.decode(String.self, forKey: .notes)) ?? ""
@@ -1098,7 +1169,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         try c.encode(isDeleted, forKey: .isDeleted)
         try c.encode(itemKind, forKey: .itemKind)
         try c.encode(title, forKey: .title)
-        try c.encode(domain, forKey: .domain)
+        try c.encode(domains, forKey: .domains)
         try c.encode(username, forKey: .username)
         try c.encode(password, forKey: .password)
         try c.encode(notes, forKey: .notes)
@@ -1114,9 +1185,31 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         try c.encode(dualSignatureVerified, forKey: .dualSignatureVerified)
     }
 
-    /// Unique grouping key: exact domain for web logins; isolated item key for dev/infra records.
+    /// Unique grouping key: registrable site domain for domain-bound logins; isolated item key otherwise.
     public var groupKey: String {
-        itemKind == .login ? domain : "item:\(id.uuidString)"
+        if itemKind == .login, let primary = domains.first, !primary.isEmpty {
+            return DomainDirectory.registrableDomain(for: primary)
+        }
+        return "item:\(id.uuidString)"
+    }
+
+    /// Highest specificity match rank (`3` exact, `2` direct subdomain/parent, `1` same site) or `nil`.
+    public func matchRank(for host: String) -> Int? {
+        guard itemKind == .login else { return nil }
+        return DomainDirectory.matchRank(savedDomains: domains, targetHost: host)
+    }
+
+    public func matchesDomain(_ host: String) -> Bool {
+        matchRank(for: host) != nil
+    }
+
+    /// Concise display label for domains (e.g. `apple.com +1` when multiple domains exist).
+    public var displayDomainsSummary: String {
+        guard let first = domains.first, !first.isEmpty else { return "" }
+        if domains.count > 1 {
+            return "\(first) +\(domains.count - 1)"
+        }
+        return first
     }
 
     /// Human-readable subtitle tailored to the item kind.
@@ -1220,9 +1313,10 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-/// Vault list group: exact-domain grouped accounts for `.login`, or single first-class item for dev credentials.
+/// Vault list group: registrable-domain grouped accounts for `.login`, or single first-class item for dev/domainless records.
 public struct PlatformGroup: Identifiable, Sendable, Equatable {
     public var id: String { domain }
+    /// Group key (`registrableDomain` for domain-bound logins, `"item:<uuid>"` otherwise).
     public let domain: String
     public let accounts: [LoginItem]
 
@@ -1232,6 +1326,22 @@ public struct PlatformGroup: Identifiable, Sendable, Equatable {
     public var isFavorite: Bool { accounts.contains(where: \.isFavorite) }
     public var isMultiAccount: Bool { itemKind == .login && accounts.count > 1 }
     public var mostRecentUse: Date { accounts.map(\.lastUsedAt).max() ?? primaryAccount.updatedAt }
+    public var allDomains: [String] {
+        var out: [String] = []
+        var seen: Set<String> = []
+        for acc in accounts {
+            for d in acc.domains where !d.isEmpty && seen.insert(d).inserted {
+                out.append(d)
+            }
+        }
+        return out
+    }
+    public var displayDomain: String {
+        if let first = allDomains.first {
+            return allDomains.count > 1 ? "\(first) +\(allDomains.count - 1)" : first
+        }
+        return primaryAccount.domain
+    }
 }
 
 /// Holds sensitive key bytes in memory and explicitly wipes them on lock/deinit.

@@ -35,7 +35,8 @@ public struct MigratedVaultItemDTO: Identifiable, Codable, Sendable, Equatable {
     public let sourceCategory: String
     public let itemKind: String
     public let title: String
-    public let domain: String
+    public let domains: [String]
+    public var domain: String { domains.first ?? "" }
     public let username: String
     public let password: String
     public let totpSecret: String
@@ -395,7 +396,7 @@ public extension VaultController {
             }
 
             var kind = VaultItemKind(rawValue: dto.itemKind) ?? .login
-            var domain = dto.domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            var domains = DomainDirectory.normalizeDomainsLossy(dto.domains)
             var username = dto.username.trimmingCharacters(in: .whitespacesAndNewlines)
             let password = dto.password
             var notes = dto.notes
@@ -404,17 +405,19 @@ public extension VaultController {
 
             // Ensure real-world 1Password items with missing optional fields never drop silently
             if kind == .login {
-                if domain.isEmpty || !Self.isValidExactDomain(domain) || password.isEmpty || username.isEmpty {
+                if password.isEmpty || username.isEmpty {
                     kind = .secureNote
                     var lines: [String] = []
-                    if !domain.isEmpty { lines.append("Domain: \(domain)") }
+                    if !domains.isEmpty { lines.append("Domains: \(domains.joined(separator: ", "))") }
                     if !username.isEmpty { lines.append("Username: \(username)") }
                     if !password.isEmpty { lines.append("Password: \(password)") }
                     if !notes.isEmpty { lines.append(notes) }
                     notes = lines.isEmpty ? dto.title : lines.joined(separator: "\n")
-                    domain = ""
+                    domains = []
                 } else if targetExistingID == nil && dedupPolicy == .keepBoth,
-                          accounts(forDomain: domain, vaultID: targetVaultID).contains(where: { $0.username == username }) {
+                          let primary = domains.first,
+                          accounts(forGroupKey: DomainDirectory.registrableDomain(for: primary), vaultID: targetVaultID)
+                              .contains(where: { $0.username == username }) {
                     username = "\(username) (1P)"
                 }
             } else if kind == .apiCredential && password.isEmpty {
@@ -461,7 +464,7 @@ public extension VaultController {
                     vaultID: targetVaultID,
                     itemKind: kind,
                     title: dto.title.isEmpty ? "1Password Item" : dto.title,
-                    domain: domain,
+                    domains: domains,
                     username: username,
                     password: password,
                     notes: notes,

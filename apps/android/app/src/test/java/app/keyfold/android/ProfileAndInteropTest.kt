@@ -22,7 +22,7 @@ class ProfileAndInteropTest {
         val data = """
             {"recordType":"item","id":"CBECEDFA-9292-4155-8233-43FD41F3DE44",
              "vaultId":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","isDeleted":false,
-             "itemKind":"login","title":"Interop","domain":"interop.test",
+             "itemKind":"login","title":"Interop","domains":["interop.test","alt.interop.test"],
              "username":"alice","password":"pw","notes":"",
              "updatedAtMs":1700000000123,"lastUsedAtMs":1700000000456,
              "revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
@@ -33,6 +33,7 @@ class ProfileAndInteropTest {
         val item = SyncEngine.decodeItem(data.toByteArray())
         assertEquals("cbecedfa-9292-4155-8233-43fd41f3de44", item.id)
         assertEquals("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", item.vaultId)
+        assertEquals(listOf("interop.test", "alt.interop.test"), item.resolvedDomains)
         assertEquals(1700000000123L, item.updatedAtMs)
         assertEquals(1700000000456L, item.lastUsedAtMs)
         assertEquals(ExtraFieldType.PASSWORD, item.sections.single().fields.single().type)

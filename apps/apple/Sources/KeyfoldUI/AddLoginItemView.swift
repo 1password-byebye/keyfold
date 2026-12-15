@@ -4,8 +4,18 @@ import UniformTypeIdentifiers
 
 public enum AccountEditorMode: Equatable {
     case newLogin
-    case addToPlatform(title: String, domain: String)
+    case addToPlatform(title: String, domains: [String])
     case editAccount(LoginItem)
+}
+
+private struct DomainRow: Identifiable, Equatable {
+    let id: UUID
+    var value: String
+
+    init(id: UUID = UUID(), value: String = "") {
+        self.id = id
+        self.value = value
+    }
 }
 
 /// Add / Edit Account screen matching `02 添加同平台账号` (`edit-account-light.png`) and
@@ -18,7 +28,9 @@ public struct AddLoginItemView: View {
     @State private var itemKind: VaultItemKind
     @State private var selectedVaultID: UUID
     @State private var title: String
-    @State private var domain: String
+    @State private var domainRows: [DomainRow]
+    @State private var titleManuallyEdited: Bool
+    @State private var lastAutoSuggestedTitle: String
     @State private var username: String
     @State private var password: String
     @State private var notes: String
@@ -62,7 +74,9 @@ public struct AddLoginItemView: View {
             _itemKind = State(initialValue: .login)
             _selectedVaultID = State(initialValue: fallbackVaultID)
             _title = State(initialValue: "")
-            _domain = State(initialValue: "")
+            _domainRows = State(initialValue: [DomainRow(value: "")])
+            _titleManuallyEdited = State(initialValue: false)
+            _lastAutoSuggestedTitle = State(initialValue: "")
             _username = State(initialValue: "")
             _password = State(initialValue: "")
             _notes = State(initialValue: "")
@@ -70,11 +84,14 @@ public struct AddLoginItemView: View {
             _serverAddress = State(initialValue: "")
             _databaseAddress = State(initialValue: "")
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
-        case let .addToPlatform(t, d):
+        case let .addToPlatform(t, ds):
+            let rows = ds.isEmpty ? [DomainRow(value: "")] : ds.map { DomainRow(value: $0) }
             _itemKind = State(initialValue: .login)
             _selectedVaultID = State(initialValue: fallbackVaultID)
             _title = State(initialValue: t)
-            _domain = State(initialValue: d)
+            _domainRows = State(initialValue: rows)
+            _titleManuallyEdited = State(initialValue: !t.isEmpty)
+            _lastAutoSuggestedTitle = State(initialValue: "")
             _username = State(initialValue: "")
             _password = State(initialValue: "")
             _notes = State(initialValue: "")
@@ -83,10 +100,13 @@ public struct AddLoginItemView: View {
             _databaseAddress = State(initialValue: "")
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .editAccount(item):
+            let rows = item.domains.isEmpty ? [DomainRow(value: "")] : item.domains.map { DomainRow(value: $0) }
             _itemKind = State(initialValue: item.itemKind)
             _selectedVaultID = State(initialValue: item.vaultID)
             _title = State(initialValue: item.title)
-            _domain = State(initialValue: item.domain)
+            _domainRows = State(initialValue: rows)
+            _titleManuallyEdited = State(initialValue: !item.title.isEmpty)
+            _lastAutoSuggestedTitle = State(initialValue: "")
             _username = State(initialValue: item.username)
             _password = State(initialValue: item.password)
             _notes = State(initialValue: item.notes)
@@ -97,9 +117,13 @@ public struct AddLoginItemView: View {
         }
     }
 
-    private var isBoundPlatform: Bool {
-        if case .newLogin = mode { return false }
-        return true
+    private var canPickKind: Bool {
+        if case .newLogin = mode { return true }
+        return false
+    }
+
+    private var previewNormalizedDomains: [String] {
+        DomainDirectory.normalizeDomainsLossy(domainRows.map(\.value))
     }
 
     private var navTitle: String {
@@ -116,12 +140,26 @@ public struct AddLoginItemView: View {
     }
 
     private var joinHintText: (text: String, highlighted: Bool) {
-        let host = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let existing = vault.accounts(forDomain: host, vaultID: selectedVaultID)
-        if existing.isEmpty || existingID != nil {
-            return ("只在域名完全匹配时提供自动填充。", false)
+        guard existingID == nil else {
+            return (kfTr("editor.domainsOptionalHint"), false)
         }
-        return ("将添加到 \(existing[0].title)，保留已有的 \(existing.count) 个账号。", true)
+        for host in previewNormalizedDomains {
+            let existing = vault.accounts(forDomain: host, vaultID: selectedVaultID)
+            if !existing.isEmpty {
+                return ("将添加到 \(existing[0].title)，保留已有的 \(existing.count) 个账号。", true)
+            }
+        }
+        return (kfTr("editor.domainsOptionalHint"), false)
+    }
+
+    private func syncAutoPlatformName() {
+        guard itemKind == .login else { return }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !titleManuallyEdited || trimmedTitle.isEmpty || title == lastAutoSuggestedTitle else { return }
+        let suggested = vault.suggestPlatformName(forDomains: domainRows.map(\.value), vaultID: selectedVaultID) ?? ""
+        lastAutoSuggestedTitle = suggested
+        title = suggested
+        titleManuallyEdited = false
     }
 
     public var body: some View {
@@ -208,7 +246,7 @@ public struct AddLoginItemView: View {
                         .padding(.bottom, 14)
 
                         // 5-Kind Selector for new entries (网站登录 / API·AK / 服务器 / 数据库 / 安全笔记)
-                        if !isBoundPlatform {
+                        if canPickKind {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(VaultItemKind.allCases, id: \.self) { kind in
@@ -217,6 +255,9 @@ public struct AddLoginItemView: View {
                                             itemKind = kind
                                             if kind == .secureNote && devMeta.noteFormat.isEmpty {
                                                 devMeta.noteFormat = "text"
+                                            }
+                                            if kind == .login {
+                                                syncAutoPlatformName()
                                             }
                                         } label: {
                                             HStack(spacing: 5) {
@@ -236,62 +277,121 @@ public struct AddLoginItemView: View {
                             .padding(.bottom, 14)
                         }
 
-                        // Platform / Entry Identity Card (bound vs new, kind-aware)
+                        // Platform / Entry Identity Card (domain-first with live auto-recognition for logins)
                         GroupedCard {
-                            if isBoundPlatform {
-                                HStack(spacing: 13) {
-                                    PlatformLogoView(domain: domain, title: title, size: 44, itemKind: itemKind)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(title)
-                                            .font(.system(size: 17, weight: .semibold))
-                                            .foregroundStyle(Indigo21.ink)
-                                        Text(itemKind == .login ? domain : itemKind.title)
-                                            .font(.system(size: 14))
-                                            .foregroundStyle(Indigo21.sub)
+                            if itemKind == .login {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ForEach($domainRows) { $row in
+                                        let rowIdx = domainRows.firstIndex(where: { $0.id == row.id }) ?? 0
+                                        if rowIdx > 0 { InsetDivider() }
+                                        HStack(spacing: 10) {
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                if rowIdx == 0 {
+                                                    Text(kfTr("editor.domains"))
+                                                        .font(.system(size: 13))
+                                                        .foregroundStyle(Indigo21.sub)
+                                                }
+                                                TextField(kfTr("editor.domainPlaceholder"), text: $row.value)
+                                                    .font(.system(size: 16, design: .monospaced))
+                                                    .foregroundStyle(Indigo21.ink)
+                                                    #if os(iOS)
+                                                    .textInputAutocapitalization(.never)
+                                                    .autocorrectionDisabled()
+                                                    .keyboardType(.URL)
+                                                    #endif
+                                                    .onChange(of: row.value) { _, _ in
+                                                        syncAutoPlatformName()
+                                                    }
+                                            }
+                                            if domainRows.count > 1 {
+                                                Button {
+                                                    domainRows.removeAll(where: { $0.id == row.id })
+                                                    syncAutoPlatformName()
+                                                } label: {
+                                                    Image(systemName: "minus.circle.fill")
+                                                        .font(.system(size: 18))
+                                                        .foregroundStyle(Indigo21.sub)
+                                                        .frame(width: 30, height: 30)
+                                                }
+                                                .buttonStyle(.plain)
+                                                .accessibilityLabel(kfTr("editor.removeDomain"))
+                                            } else {
+                                                Image(systemName: "globe")
+                                                    .font(.system(size: 17))
+                                                    .foregroundStyle(Indigo21.sub)
+                                            }
+                                        }
+                                        .padding(.horizontal, 17)
+                                        .padding(.vertical, 11)
                                     }
-                                    Spacer()
-                                    Image(systemName: "lock")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(Indigo21.sub)
+
+                                    InsetDivider()
+
+                                    Button {
+                                        domainRows.append(DomainRow(value: ""))
+                                    } label: {
+                                        HStack(spacing: 7) {
+                                            Image(systemName: "plus.circle")
+                                                .font(.system(size: 15, weight: .medium))
+                                            Text(kfTr("editor.addDomain"))
+                                                .font(.system(size: 14.5, weight: .semibold))
+                                            Spacer()
+                                        }
+                                        .foregroundStyle(Indigo21.brand)
+                                        .padding(.horizontal, 17)
+                                        .frame(minHeight: 42)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    InsetDivider()
+
+                                    HStack(spacing: 12) {
+                                        PlatformLogoView(
+                                            domains: previewNormalizedDomains,
+                                            title: title,
+                                            size: 38,
+                                            itemKind: .login
+                                        )
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(kfTr("editor.platformName"))
+                                                    .font(.system(size: 13))
+                                                    .foregroundStyle(Indigo21.sub)
+                                                if !lastAutoSuggestedTitle.isEmpty && title == lastAutoSuggestedTitle && !titleManuallyEdited {
+                                                    Text(kfTr("editor.autoNameHint"))
+                                                        .font(.system(size: 11.5, weight: .medium))
+                                                        .foregroundStyle(Indigo21.brand)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            TextField(kfTr("kind.titleHint.login"), text: $title)
+                                                .font(.system(size: 17))
+                                                .foregroundStyle(Indigo21.ink)
+                                                .onChange(of: title) { _, newValue in
+                                                    if newValue != lastAutoSuggestedTitle {
+                                                        titleManuallyEdited = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                                    }
+                                                }
+                                        }
+                                    }
+                                    .padding(.horizontal, 17)
+                                    .padding(.vertical, 12)
                                 }
-                                .padding(.horizontal, 17)
-                                .padding(.vertical, 14)
                             } else {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(itemKind == .login ? "平台名称" : "条目名称").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                                    Text(kfTr("editor.itemName")).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
                                     TextField(
-                                        itemKind == .apiCredential ? "如：阿里云生产 OSS / OpenAI Key" :
-                                        itemKind == .server ? "如：香港生产机 prod-01" :
-                                        itemKind == .database ? "如：订单主库 PostgreSQL" :
-                                        itemKind == .secureNote ? "如：生产 .env / 证书配置" : "网站或应用名称",
+                                        itemKind == .apiCredential ? kfTr("kind.titleHint.apiCredential") :
+                                        itemKind == .server ? kfTr("kind.titleHint.server") :
+                                        itemKind == .database ? kfTr("kind.titleHint.database") :
+                                        kfTr("kind.titleHint.secureNote"),
                                         text: $title
                                     )
                                         .font(.system(size: 17))
                                         .foregroundStyle(Indigo21.ink)
                                 }
                                 .padding(.horizontal, 17).padding(.vertical, 12)
-
-                                if itemKind == .login {
-                                    InsetDivider()
-
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text("精确域名").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                            TextField("example.com", text: $domain)
-                                                .font(.system(size: 16, design: .monospaced))
-                                                .foregroundStyle(Indigo21.ink)
-                                                #if os(iOS)
-                                                .textInputAutocapitalization(.never)
-                                                .autocorrectionDisabled()
-                                                .keyboardType(.URL)
-                                                #endif
-                                        }
-                                        Image(systemName: "globe")
-                                            .font(.system(size: 18))
-                                            .foregroundStyle(Indigo21.sub)
-                                    }
-                                    .padding(.horizontal, 17).padding(.vertical, 12)
-                                }
                             }
                         }
 
@@ -739,9 +839,10 @@ public struct AddLoginItemView: View {
                 ExtraField(type: .otp, label: kfTr("otp.labelDefault"), value: outcome.config.secret)
             )
         }
-        if !isBoundPlatform, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let issuer = outcome.config.issuer {
             title = issuer
+            titleManuallyEdited = true
         }
         if username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            let account = outcome.config.account {
@@ -819,7 +920,7 @@ public struct AddLoginItemView: View {
                 vaultID: vault.vault(for: selectedVaultID)?.id,
                 itemKind: itemKind,
                 title: title,
-                domain: domain,
+                domains: domainRows.map(\.value),
                 username: resolvedUser,
                 password: resolvedPass,
                 notes: notes,

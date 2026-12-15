@@ -3,8 +3,8 @@
 //! Security invariants:
 //! - Uses the exact same `KFW1` (Argon2id 64 MiB + AES-256-GCM) and `KFR1` (HKDF-SHA-256 +
 //!   AES-256-GCM) immutable content-addressed `.kfobj` format as macOS / iOS / Android.
-//! - Exact lowercase ASCII domain matching ONLY; rejects Punycode (`xn--`), non-ASCII homographs,
-//!   URLs, paths, or cross-origin spoofing.
+//! - Supports multiple domains per login item and safe same-site / subdomain matching while
+//!   blocking Punycode (`xn--`), non-ASCII homographs, multi-tenant cross-matches, and phishing.
 //! - `query_domain` returns ONLY non-secret metadata; passwords and live RFC 6238 TOTP codes are
 //!   served exclusively via explicit `get_credentials` bound to `expected_domain`.
 //! - `lock()` immediately drops and zeroes `VaultRootKey` and all decrypted items in RAM.
@@ -20,6 +20,10 @@ use keyfold_crypto::{
     Argon2Params, DeviceId, KeyGeneration, RecordHeader, RecordKind, RecordParents, RevisionId,
     SealedRecord, SecretKey, TotpAlgorithm, VaultId, VaultRootKey, WrappedRootKey, compute_totp,
     fill_random, generate_passphrase, generate_random_password,
+};
+use keyfold_migration::domain::{
+    domains_match_rank, normalize_domains, registrable_domain, suggest_platform_name,
+    validate_normalized_host,
 };
 use keyfold_sync::{History, Parents as SyncParents, RevisionId as SyncRevision, Scope as SyncScope};
 use sha2::{Digest, Sha256};
@@ -109,7 +113,7 @@ pub struct BridgeLoginItem {
     pub is_deleted: bool,
     pub item_kind: String,
     pub title: String,
-    pub domain: String,
+    pub domains: Vec<String>,
     pub username: String,
     pub password: String,
     pub notes: String,
@@ -145,6 +149,25 @@ fn dev_meta_to_json(meta: &BTreeMap<String, String>, include_secrets: bool) -> J
 }
 
 impl BridgeLoginItem {
+    pub fn primary_domain(&self) -> &str {
+        self.domains.first().map(String::as_str).unwrap_or("")
+    }
+
+    pub fn match_rank(&self, target_domain: &str) -> Option<u8> {
+        if self.item_kind != "login" {
+            return None;
+        }
+        domains_match_rank(&self.domains, target_domain)
+    }
+
+    pub fn group_key(&self) -> String {
+        if self.item_kind == "login" && !self.domains.is_empty() {
+            registrable_domain(self.primary_domain())
+        } else {
+            format!("item:{}", self.id)
+        }
+    }
+
     pub fn subtitle(&self) -> String {
         match self.item_kind.as_str() {
             "apiCredential" => {
@@ -192,7 +215,11 @@ impl BridgeLoginItem {
             ("vaultColor", jstr(vault.map(|v| v.color.as_str()).unwrap_or("indigo"))),
             ("itemKind", jstr(self.item_kind.clone())),
             ("title", jstr(self.title.clone())),
-            ("domain", jstr(self.domain.clone())),
+            ("domain", jstr(self.primary_domain())),
+            (
+                "domains",
+                JsonValue::Array(self.domains.iter().map(|d| jstr(d.clone())).collect()),
+            ),
             ("username", jstr(self.username.clone())),
             ("subtitle", jstr(self.subtitle())),
             ("devMeta", dev_meta_to_json(&self.dev_meta, false)),
@@ -225,7 +252,10 @@ impl BridgeLoginItem {
             ("isDeleted", JsonValue::Bool(self.is_deleted)),
             ("itemKind", jstr(self.item_kind.clone())),
             ("title", jstr(self.title.clone())),
-            ("domain", jstr(self.domain.clone())),
+            (
+                "domains",
+                JsonValue::Array(self.domains.iter().map(|d| jstr(d.clone())).collect()),
+            ),
             ("username", jstr(self.username.clone())),
             ("password", jstr(self.password.clone())),
             ("notes", jstr(self.notes.clone())),
@@ -556,19 +586,23 @@ impl VaultBridge {
         ]))
     }
 
-    /// Returns ONLY non-secret metadata matching exact lowercase ASCII domain (`itemKind == "login"` ONLY).
+    /// Returns ONLY non-secret metadata matching `domain` (`itemKind == "login"` ONLY).
     pub fn query_domain(&mut self, domain: &str) -> Result<JsonValue, &'static str> {
         self.refresh_from_disk_if_changed();
         if !self.is_unlocked() {
             return Err("vault_locked");
         }
         let clean = normalize_exact_domain(domain)?;
-        let matched: Vec<JsonValue> = self
+        let mut scored: Vec<(u8, &BridgeLoginItem)> = self
             .items
             .iter()
-            .filter(|i| i.item_kind == "login" && i.domain == clean)
+            .filter_map(|i| i.match_rank(&clean).map(|rank| (rank, i)))
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        let matched: Vec<JsonValue> = scored
+            .into_iter()
             .enumerate()
-            .map(|(idx, i)| i.to_metadata_json(idx == 0, self.vault_by_id(&i.vault_id)))
+            .map(|(idx, (_, i))| i.to_metadata_json(idx == 0, self.vault_by_id(&i.vault_id)))
             .collect();
         Ok(obj(vec![
             ("domain", jstr(clean)),
@@ -597,7 +631,7 @@ impl VaultBridge {
             .filter(|i| {
                 q.is_empty()
                     || i.title.to_ascii_lowercase().contains(&q)
-                    || i.domain.contains(&q)
+                    || i.domains.iter().any(|d| d.contains(&q))
                     || i.username.to_ascii_lowercase().contains(&q)
                     || i.subtitle().to_ascii_lowercase().contains(&q)
                     || i.dev_meta
@@ -610,7 +644,7 @@ impl VaultBridge {
         Ok(obj(vec![("items", JsonValue::Array(matched))]))
     }
 
-    /// Returns full credentials + live RFC 6238 TOTP strictly bound to `expected_domain` when supplied.
+    /// Returns full credentials + live RFC 6238 TOTP bound to `expected_domain` when supplied.
     pub fn get_credentials(
         &mut self,
         item_id: &str,
@@ -628,7 +662,7 @@ impl VaultBridge {
 
         if let Some(dom) = expected_domain {
             let clean = normalize_exact_domain(dom)?;
-            if item.item_kind != "login" || item.domain != clean {
+            if item.match_rank(&clean).is_none() {
                 return Err("domain_mismatch_blocked");
             }
         }
@@ -651,7 +685,11 @@ impl VaultBridge {
             ("vaultColor", jstr(item_vault.map(|v| v.color.as_str()).unwrap_or("indigo"))),
             ("itemKind", jstr(item.item_kind.clone())),
             ("title", jstr(item.title.clone())),
-            ("domain", jstr(item.domain.clone())),
+            ("domain", jstr(item.primary_domain())),
+            (
+                "domains",
+                JsonValue::Array(item.domains.iter().map(|d| jstr(d.clone())).collect()),
+            ),
             ("username", jstr(item.username.clone())),
             ("password", jstr(item.password.clone())),
             ("notes", jstr(item.notes.clone())),
@@ -675,7 +713,8 @@ impl VaultBridge {
         if let Some(existing) = self
             .items
             .iter()
-            .find(|i| i.item_kind == "login" && i.domain == clean && i.username == user)
+            .filter(|i| i.username == user && i.match_rank(&clean).is_some())
+            .max_by_key(|i| i.match_rank(&clean).unwrap_or(0))
         {
             if existing.password == password {
                 Ok(obj(vec![("action", jstr("unchanged"))]))
@@ -702,7 +741,7 @@ impl VaultBridge {
         vault_id: Option<&str>,
         item_kind: Option<&str>,
         title: &str,
-        domain: &str,
+        domains_in: &[String],
         username: &str,
         password: &str,
         notes: &str,
@@ -721,16 +760,23 @@ impl VaultBridge {
             .ok_or("identity_not_found")?;
 
         let kind = normalize_item_kind(item_kind);
-        let clean_domain = if kind == "login" {
-            normalize_exact_domain(domain)?
-        } else if domain.trim().is_empty() {
-            String::new()
+        let clean_domains = if kind == "login" {
+            normalize_domains(domains_in)?
         } else {
-            domain.trim().to_ascii_lowercase()
+            domains_in
+                .iter()
+                .map(|d| d.trim().to_ascii_lowercase())
+                .filter(|d| !d.is_empty())
+                .collect()
         };
+        let primary_domain = clean_domains.first().cloned().unwrap_or_default();
         let clean_user = username.trim();
         let clean_title = if title.trim().is_empty() {
-            clean_domain.clone()
+            if !primary_domain.is_empty() {
+                suggest_platform_name(&primary_domain, false, false).unwrap_or(primary_domain.clone())
+            } else {
+                String::new()
+            }
         } else {
             title.trim().to_string()
         };
@@ -765,13 +811,20 @@ impl VaultBridge {
             _ => {}
         }
 
+        let target_group_key = if kind == "login" && !primary_domain.is_empty() {
+            Some(registrable_domain(&primary_domain))
+        } else {
+            None
+        };
+
         let existing = existing_id
             .and_then(|id| self.items.iter().find(|i| i.id == id))
             .or_else(|| {
                 if kind == "login" {
-                    self.items
-                        .iter()
-                        .find(|i| i.item_kind == "login" && i.domain == clean_domain && i.username == clean_user)
+                    let gkey = target_group_key.as_ref()?;
+                    self.items.iter().find(|i| {
+                        i.item_kind == "login" && i.group_key() == *gkey && i.username == clean_user
+                    })
                 } else {
                     None
                 }
@@ -827,7 +880,7 @@ impl VaultBridge {
             is_deleted: false,
             item_kind: kind.to_string(),
             title: clean_title,
-            domain: clean_domain,
+            domains: clean_domains,
             username: clean_user.to_string(),
             password: password.to_string(),
             notes: merged_notes,
@@ -897,30 +950,10 @@ impl VaultBridge {
     }
 }
 
-/// Strictly validates exact lowercase ASCII hostname and rejects Punycode (`xn--`) homographs.
+/// Strictly validates a bare lowercase ASCII hostname and rejects Punycode (`xn--`) homographs.
 pub fn normalize_exact_domain(input: &str) -> Result<String, &'static str> {
     let clean = input.trim().to_ascii_lowercase();
-    if clean.is_empty() || clean.len() > 253 || !clean.is_ascii() {
-        return Err("invalid_or_non_ascii_domain");
-    }
-    if clean == "localhost" || clean == "127.0.0.1" {
-        return Ok(clean);
-    }
-    let labels: Vec<&str> = clean.split('.').collect();
-    if labels.len() < 2 {
-        return Err("invalid_domain");
-    }
-    for label in labels {
-        if label.is_empty() || label.len() > 63 || label.starts_with("xn--") {
-            return Err("punycode_or_invalid_domain_blocked");
-        }
-        if label.starts_with('-') || label.ends_with('-') {
-            return Err("invalid_domain");
-        }
-        if !label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
-            return Err("invalid_domain");
-        }
-    }
+    validate_normalized_host(&clean)?;
     Ok(clean)
 }
 
@@ -1004,13 +1037,24 @@ fn reconstruct_state(
                         }
                     }
                 }
+                let domains: Vec<String> = val
+                    .get("domains")
+                    .and_then(JsonValue::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(JsonValue::as_str)
+                            .map(|s| s.trim().to_ascii_lowercase())
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let item = BridgeLoginItem {
                     id: item_id.clone(),
                     vault_id: item_vault_id,
                     is_deleted: val.get_bool("isDeleted").unwrap_or(false),
                     item_kind: normalize_item_kind(val.get_str("itemKind")).to_string(),
                     title: val.get_str("title").unwrap_or("").to_string(),
-                    domain: val.get_str("domain").unwrap_or("").to_ascii_lowercase(),
+                    domains,
                     username: val.get_str("username").unwrap_or("").to_string(),
                     password: val.get_str("password").unwrap_or("").to_string(),
                     notes: val.get_str("notes").unwrap_or("").to_string(),
@@ -1403,7 +1447,7 @@ mod tests {
                 Some(&work_id),
                 Some("login"),
                 "Work Git",
-                "git.work.test",
+                &["git.work.test".to_string()],
                 "alice",
                 "secret-pw-1",
                 "",

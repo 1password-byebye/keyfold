@@ -281,17 +281,49 @@ class KeyfoldAndroidCoreTest {
             assertEquals(VaultActionException.Kind.DUPLICATE_USERNAME, e.kind)
         }
 
-        // Invalid domain must be rejected
+        // Punycode homograph & malformed host must be rejected; URLs normalize cleanly
         try {
-            controller.saveLoginItem(title = "Bad", domain = "https://github.com/login", username = "x", password = "y")
-            fail("Expected URL instead of exact domain to throw")
+            controller.saveLoginItem(title = "Bad", domain = "xn--githb-9ua.com", username = "x", password = "y")
+            fail("Expected Punycode homograph to throw")
+        } catch (e: VaultActionException) {
+            assertEquals(VaultActionException.Kind.INVALID_DOMAIN, e.kind)
+        }
+        try {
+            controller.saveLoginItem(title = "BadWord", domain = "notadomain", username = "x", password = "y")
+            fail("Expected invalid domain word to throw")
         } catch (e: VaultActionException) {
             assertEquals(VaultActionException.Kind.INVALID_DOMAIN, e.kind)
         }
 
+        // Multi-domain Apple login + automatic platform name recognition + subdomain matching
+        val appleAcc = controller.saveLoginItem(
+            title = "",
+            domains = listOf("https://account.apple.com/auth", "icloud.com"),
+            username = "dev@icloud.com",
+            password = "apple-pw"
+        )
+        assertEquals("Apple", appleAcc.title)
+        assertEquals(listOf("account.apple.com", "icloud.com"), appleAcc.resolvedDomains)
+        assertEquals(appleAcc.id, controller.accounts("developer.apple.com").first().id)
+        assertEquals(appleAcc.id, controller.accounts("www.icloud.com").first().id)
+        assertTrue(controller.accounts("apple.com.evil.net").isEmpty())
+        assertEquals("阿里云", app.keyfold.android.core.DomainDirectory.suggestPlatformName("https://ram.console.aliyun.com", "zh-Hans"))
+        assertEquals("Alibaba Cloud", app.keyfold.android.core.DomainDirectory.suggestPlatformName("https://ram.console.aliyun.com", "en"))
+        assertEquals(null, app.keyfold.android.core.DomainDirectory.matchRank("a.github.io", "b.github.io"))
+
+        // Domainless login is also allowed (no exact domain required)
+        val localApp = controller.saveLoginItem(
+            title = "Local App",
+            domains = emptyList(),
+            username = "local-u",
+            password = "local-pw"
+        )
+        assertTrue(localApp.resolvedDomains.isEmpty())
+
         // Switch default account and toggle platform favorite (tests fresh revisionId in RustSyncHistory)
         controller.setDefaultAccount(acc2.id, "github.com")
         assertEquals(acc2.id, controller.accounts("github.com").first().id)
+        assertEquals(acc2.id, controller.accounts("gist.github.com").first().id)
 
         controller.togglePlatformFavorite("github.com")
         assertEquals(1, controller.favoritePlatforms().size)
@@ -638,14 +670,15 @@ class KeyfoldAndroidCoreTest {
         val reloadedSrv = controller.uiState.value.items.first { it.id == srv.id }
         assertEquals(sshPem, reloadedSrv.resolvedDevMeta.sshPrivateKey)
 
-        // Gson backward compatibility: legacy JSON missing itemKind & devMeta decodes safely without NPE
-        val legacyJson = """
-            {"id":"legacy-1","title":"Legacy","domain":"legacy.example.com","username":"old","password":"pw","revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+        // Canonical JSON decoding: missing optional itemKind & devMeta decode safely without NPE
+        val canonicalJson = """
+            {"id":"legacy-1","title":"Canonical","domains":["canonical.example.com","alt.example.com"],"username":"old","password":"pw","revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
         """.trimIndent()
-        val decodedLegacy = com.google.gson.Gson().fromJson(legacyJson, LoginItem::class.java).normalized()
-        assertEquals(VaultItemKind.LOGIN, decodedLegacy.resolvedItemKind)
-        assertEquals("", decodedLegacy.resolvedDevMeta.provider)
-        assertEquals("legacy.example.com", decodedLegacy.groupKey)
+        val decodedCanonical = com.google.gson.Gson().fromJson(canonicalJson, LoginItem::class.java).normalized()
+        assertEquals(VaultItemKind.LOGIN, decodedCanonical.resolvedItemKind)
+        assertEquals("", decodedCanonical.resolvedDevMeta.provider)
+        assertEquals(listOf("canonical.example.com", "alt.example.com"), decodedCanonical.resolvedDomains)
+        assertEquals("example.com", decodedCanonical.groupKey)
     }
 
     @Test

@@ -22,6 +22,7 @@ base64ct = { version = "1.8", features = ["alloc"] }
 getrandom = "0.4"
 hkdf = "0.13"
 keyfold-crypto = { path = "../crypto" }
+keyfold-migration = { path = "../migration" }
 keyfold-sync = { path = "../sync" }
 p256 = { version = "0.14", features = ["ecdh", "getrandom"] }
 sha2 = "0.11"

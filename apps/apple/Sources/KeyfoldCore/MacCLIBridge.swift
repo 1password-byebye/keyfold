@@ -850,7 +850,7 @@ public final class MacCLIBridge: ObservableObject {
                 if let vf = vaultFilter, item.vaultID != vf { return false }
                 if let kf = kindFilter, item.itemKind != kf { return false }
                 if !query.isEmpty {
-                    let hay = "\(item.title) \(item.domain) \(item.username) \(item.subtitleText)".lowercased()
+                    let hay = "\(item.title) \(item.domains.joined(separator: " ")) \(item.username) \(item.subtitleText)".lowercased()
                     if !hay.contains(query) { return false }
                 }
                 return true
@@ -946,12 +946,17 @@ public final class MacCLIBridge: ObservableObject {
             }
             let metaData = try JSONSerialization.data(withJSONObject: request["devMeta"] as? [String: String] ?? [:])
             let meta = try JSONDecoder().decode(DevCredentialMeta.self, from: metaData)
+            var reqDomains = (request["domains"] as? [String])?.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? []
+            let singleDom = request.string("domain").trimmingCharacters(in: .whitespacesAndNewlines)
+            if reqDomains.isEmpty && !singleDom.isEmpty {
+                reqDomains = [singleDom]
+            }
             let saved = try vault.saveLoginItem(
                 existingID: nil,
                 vaultID: targetVaultID,
                 itemKind: kind,
                 title: request.string("title"),
-                domain: request.string("domain"),
+                domains: reqDomains,
                 username: request.string("username"),
                 password: request.string("password"),
                 notes: request.string("notes"),

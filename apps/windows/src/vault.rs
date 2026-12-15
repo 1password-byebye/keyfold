@@ -54,6 +54,8 @@ pub struct SaveItemInput {
     #[serde(default)]
     pub domain: String,
     #[serde(default)]
+    pub domains: Option<Vec<String>>,
+    #[serde(default)]
     pub username: String,
     #[serde(default)]
     pub password: String,
@@ -207,28 +209,51 @@ impl VaultController {
         &self.device_name
     }
 
-    /// Strict lowercase ASCII exact domain check (blocks URLs, paths, non-ASCII, Punycode).
+    /// Validates a bare lowercase ASCII hostname (rejects non-ASCII homographs & Punycode).
     pub fn is_valid_exact_domain(domain: &str) -> bool {
         let d = domain.trim().to_ascii_lowercase();
-        if d.is_empty() || d.len() > 253 || !d.is_ascii() {
-            return false;
+        keyfold_migration::domain::validate_normalized_host(&d).is_ok()
+    }
+
+    /// Offline platform name suggestion using existing vault titles first, then built-in directory.
+    pub fn suggest_platform_name(
+        &self,
+        raw_domains: &[String],
+        vault_id: Option<&str>,
+        locale: &str,
+    ) -> Option<String> {
+        let refs: Vec<&str> = raw_domains.iter().map(String::as_str).collect();
+        let normalized = keyfold_migration::domain::extract_domains_lossy(&refs);
+        if let Ok(st) = self.state.lock() {
+            for host in &normalized {
+                let existing = accounts_for_domain_locked(&st, host, vault_id);
+                if let Some(first) = existing.first()
+                    && !first.title.trim().is_empty()
+                {
+                    return Some(first.title.clone());
+                }
+                if vault_id.is_some() {
+                    let any = accounts_for_domain_locked(&st, host, None);
+                    if let Some(first) = any.first()
+                        && !first.title.trim().is_empty()
+                    {
+                        return Some(first.title.clone());
+                    }
+                }
+            }
         }
-        if d.contains('/') || d.contains(':') || d.contains('@') || d.contains(' ') {
-            return false;
+        let prefer_zh = locale.to_ascii_lowercase().starts_with("zh");
+        let trad_zh = locale.eq_ignore_ascii_case("zh-hant")
+            || locale.eq_ignore_ascii_case("zh-tw")
+            || locale.eq_ignore_ascii_case("zh-hk");
+        for host in &normalized {
+            if let Some(name) =
+                keyfold_migration::domain::suggest_platform_name(host, prefer_zh, trad_zh)
+            {
+                return Some(name);
+            }
         }
-        let labels: Vec<&str> = d.split('.').collect();
-        if labels.len() < 2 {
-            return false;
-        }
-        labels.iter().all(|label| {
-            !label.is_empty()
-                && !label.starts_with("xn--")
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
+        None
     }
 
     fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, VaultState>, String> {
@@ -955,7 +980,7 @@ impl VaultController {
         st.items.iter().any(|it| {
             it.item_kind == VaultItemKind::SecureNote
                 && it.dev_meta.note_format == Self::EMERGENCY_KIT_NOTE_FORMAT
-                && it.domain == space_id
+                && it.primary_domain() == space_id
         })
     }
 
@@ -984,7 +1009,7 @@ impl VaultController {
             let existing = st.items.iter().find(|it| {
                 it.item_kind == VaultItemKind::SecureNote
                     && it.dev_meta.note_format == Self::EMERGENCY_KIT_NOTE_FORMAT
-                    && it.domain == space_id
+                    && it.primary_domain() == space_id
             });
             (
                 profile,
@@ -1063,6 +1088,7 @@ impl VaultController {
             item_kind: VaultItemKind::SecureNote,
             title: resolved_title,
             domain: space_id,
+            domains: None,
             username: String::new(),
             password: String::new(),
             totp_secret: String::new(),
@@ -1608,7 +1634,7 @@ impl VaultController {
                     }
                     let m = &acc.dev_meta;
                     acc.title.to_ascii_lowercase().contains(&q)
-                        || acc.domain.to_ascii_lowercase().contains(&q)
+                        || acc.domains.iter().any(|d| d.to_ascii_lowercase().contains(&q))
                         || acc.username.to_ascii_lowercase().contains(&q)
                         || acc.subtitle_text().to_ascii_lowercase().contains(&q)
                         || m.provider.to_ascii_lowercase().contains(&q)
@@ -1629,12 +1655,27 @@ impl VaultController {
                     .map(|a| a.last_used_at_ms)
                     .max()
                     .unwrap_or(primary.updated_at_ms);
+                let mut all_domains: Vec<String> = Vec::new();
+                for acc in &filtered {
+                    for d in &acc.domains {
+                        if !d.is_empty() && !all_domains.contains(d) {
+                            all_domains.push(d.clone());
+                        }
+                    }
+                }
+                let display_domain = match all_domains.first() {
+                    Some(first) if all_domains.len() > 1 => {
+                        format!("{first} +{}", all_domains.len() - 1)
+                    }
+                    Some(first) => first.clone(),
+                    None => primary.primary_domain().to_string(),
+                };
                 groups.push(PlatformGroup {
                     domain: key,
                     item_kind: primary.item_kind,
                     title: primary.title.clone(),
                     subtitle: if is_multi {
-                        primary.domain.clone()
+                        display_domain
                     } else {
                         primary.subtitle_text()
                     },
@@ -1660,16 +1701,29 @@ impl VaultController {
 
     pub fn set_default_account(&self, account_id: &str, domain: &str) -> Result<(), String> {
         let mut st = self.lock_state()?;
-        let normalized = domain.trim().to_ascii_lowercase();
-        if !st.items.iter().any(|i| {
-            i.id == account_id && i.item_kind == VaultItemKind::Login && i.domain == normalized
-        }) {
+        let normalized = keyfold_migration::domain::extract_host_raw(domain);
+        if normalized.is_empty() {
             return Err("未找到目标登录账号".to_string());
         }
+        let target_group_key = st
+            .items
+            .iter()
+            .find(|i| {
+                i.id == account_id
+                    && i.item_kind == VaultItemKind::Login
+                    && (i.group_key() == normalized || i.matches_domain(&normalized))
+            })
+            .map(LoginItem::group_key)
+            .ok_or_else(|| "未找到目标登录账号".to_string())?;
         if let Some(profile) = active_profile_mut(&mut st) {
             profile
                 .default_account_ids
-                .insert(normalized, account_id.to_string());
+                .insert(normalized.clone(), account_id.to_string());
+            if target_group_key != normalized && !target_group_key.starts_with("item:") {
+                profile
+                    .default_account_ids
+                    .insert(target_group_key, account_id.to_string());
+            }
             let all = st.profiles.clone();
             self.storage.save_profiles(&all)?;
         }
@@ -1727,7 +1781,40 @@ impl VaultController {
             None => self.create_vault("个人", VaultIcon::User, VaultColor::Indigo, "", true)?.id,
         };
 
-        let (profile, resolved_vault_id, existing_site, existing_site_any, old_item) = {
+        let raw_domains: Vec<String> = match input.domains {
+            Some(list) => list,
+            None => {
+                if input.domain.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    vec![input.domain.clone()]
+                }
+            }
+        };
+        let clean_domains: Vec<String> = match input.item_kind {
+            VaultItemKind::Login | VaultItemKind::ApiCredential => {
+                keyfold_migration::domain::normalize_domains(&raw_domains)
+                    .map_err(|_| "请输入有效域名或网址（不支持伪装域名），留空也可保存".to_string())?
+            }
+            VaultItemKind::Server | VaultItemKind::Database | VaultItemKind::SecureNote => {
+                let mut out = Vec::new();
+                for d in raw_domains {
+                    let clean = d.trim().to_ascii_lowercase();
+                    if !clean.is_empty() && !out.contains(&clean) {
+                        out.push(clean);
+                    }
+                }
+                out
+            }
+        };
+        let primary_domain = clean_domains.first().cloned().unwrap_or_default();
+        let target_group_key = if input.item_kind == VaultItemKind::Login && !primary_domain.is_empty() {
+            Some(keyfold_migration::domain::registrable_domain(&primary_domain))
+        } else {
+            None
+        };
+
+        let (profile, resolved_vault_id, existing_site, old_item) = {
             let st = self.lock_state()?;
             if st.active_root_key.is_none() {
                 return Err("保险库已锁定，请先解锁".to_string());
@@ -1751,30 +1838,23 @@ impl VaultController {
             } else {
                 fallback_vault_id
             };
-            let clean_dom = input.domain.trim().to_ascii_lowercase();
-            let site_in_vault = if input.item_kind == VaultItemKind::Login {
-                accounts_for_domain_locked(&st, &clean_dom, Some(&resolved_vid))
+            let site_in_vault = if let Some(ref gkey) = target_group_key {
+                accounts_for_group_key_locked(&st, gkey, Some(&resolved_vid))
             } else {
                 Vec::new()
             };
-            let site_any = if input.item_kind == VaultItemKind::Login {
-                accounts_for_domain_locked(&st, &clean_dom, None)
-            } else {
-                Vec::new()
-            };
-            (profile, resolved_vid, site_in_vault, site_any, old)
+            (profile, resolved_vid, site_in_vault, old)
         };
 
-        let clean_domain = input.domain.trim().to_ascii_lowercase();
         let clean_user = input.username.trim().to_string();
-        let clean_title = if input.item_kind == VaultItemKind::Login {
-            existing_site
-                .first()
-                .or_else(|| existing_site_any.first())
-                .map(|a| a.title.clone())
-                .unwrap_or_else(|| input.title.trim().to_string())
+        let raw_title = input.title.trim().to_string();
+        let clean_title = if !raw_title.is_empty() {
+            raw_title
+        } else if input.item_kind == VaultItemKind::Login && !primary_domain.is_empty() {
+            self.suggest_platform_name(&clean_domains, Some(&resolved_vault_id), "zh-Hans")
+                .unwrap_or_else(|| primary_domain.clone())
         } else {
-            input.title.trim().to_string()
+            String::new()
         };
 
         if clean_title.is_empty() {
@@ -1783,29 +1863,24 @@ impl VaultController {
 
         match input.item_kind {
             VaultItemKind::Login => {
-                if clean_domain.is_empty() || clean_user.is_empty() || input.password.is_empty() {
-                    return Err("请填写平台、域名、用户名和密码".to_string());
+                if clean_user.is_empty() || input.password.is_empty() {
+                    return Err("请填写平台名称、用户名和密码".to_string());
                 }
-                if !Self::is_valid_exact_domain(&clean_domain) {
-                    return Err("仅填写完整精确域名，例如 github.com".to_string());
-                }
-                if existing_site
-                    .iter()
-                    .any(|a| a.username == clean_user && Some(a.id.as_str()) != input.existing_id.as_deref())
+                if !clean_domains.is_empty()
+                    && existing_site
+                        .iter()
+                        .any(|a| a.username == clean_user && Some(a.id.as_str()) != input.existing_id.as_deref())
                 {
-                    return Err("这个用户名在当前域名下已存在，请打开原账号编辑".to_string());
+                    return Err("这个用户名在当前站点下已存在，请打开原账号编辑".to_string());
                 }
             }
             VaultItemKind::ApiCredential => {
                 if clean_user.is_empty() && input.password.is_empty() {
                     return Err("请填写 Access Key (AK) 或 Secret Key / Token".to_string());
                 }
-                if !clean_domain.is_empty() && !Self::is_valid_exact_domain(&clean_domain) {
-                    return Err("关联控制台域名格式无效，例如 aliyun.com".to_string());
-                }
             }
             VaultItemKind::Server => {
-                if input.dev_meta.host.trim().is_empty() && clean_domain.is_empty() {
+                if input.dev_meta.host.trim().is_empty() && primary_domain.is_empty() {
                     return Err("请填写服务器主机地址或 IP".to_string());
                 }
                 if clean_user.is_empty()
@@ -1883,7 +1958,7 @@ impl VaultController {
             is_deleted: false,
             item_kind: input.item_kind,
             title: clean_title,
-            domain: clean_domain,
+            domains: clean_domains,
             username: clean_user,
             password: input.password,
             notes: input.notes.trim().to_string(),
@@ -2673,6 +2748,11 @@ impl VaultController {
         fill_random(&mut new_rev).map_err(|_| "随机数生成失败".to_string())?;
         let now = now_unix_ms();
 
+        let resolved_domains = if domain.trim().is_empty() {
+            Vec::new()
+        } else {
+            keyfold_migration::domain::extract_domains_lossy(&[domain.as_str()])
+        };
         let merged = LoginItem {
             record_type: "item".to_string(),
             id: item_id.to_string(),
@@ -2680,7 +2760,7 @@ impl VaultController {
             is_deleted: false,
             item_kind: item_kind.unwrap_or(branch_a.item_kind),
             title: title.trim().to_string(),
-            domain: domain.trim().to_ascii_lowercase(),
+            domains: resolved_domains,
             username: username.trim().to_string(),
             password,
             notes: notes.trim().to_string(),
@@ -3394,26 +3474,43 @@ fn accounts_for_domain_locked(
     domain: &str,
     vault_id: Option<&str>,
 ) -> Vec<LoginItem> {
-    let normalized = domain.trim().to_ascii_lowercase();
-    let mut matched: Vec<LoginItem> = st
+    let Ok(normalized) = keyfold_migration::domain::normalize_domain_input(domain) else {
+        return Vec::new();
+    };
+    let reg = keyfold_migration::domain::registrable_domain(&normalized);
+    let mut scored: Vec<(usize, u8, LoginItem)> = st
         .items
         .iter()
-        .filter(|i| {
-            i.item_kind == VaultItemKind::Login
-                && i.domain == normalized
-                && vault_id.is_none_or(|vid| i.vault_id == vid)
+        .enumerate()
+        .filter_map(|(idx, item)| {
+            if item.item_kind != VaultItemKind::Login {
+                return None;
+            }
+            if !vault_id.is_none_or(|vid| item.vault_id == vid) {
+                return None;
+            }
+            let rank = item.match_rank(&normalized)?;
+            Some((idx, rank, item.clone()))
         })
-        .cloned()
         .collect();
-    if let Some(default_id) = active_profile_from(st)
-        .and_then(|p| p.default_account_ids.get(&normalized))
-        && let Some(pos) = matched.iter().position(|a| &a.id == default_id)
-        && pos > 0
-    {
-        let primary = matched.remove(pos);
-        matched.insert(0, primary);
+    if scored.is_empty() {
+        return Vec::new();
     }
-    matched
+    let defaults = active_profile_from(st).map(|p| &p.default_account_ids);
+    let preferred = defaults.and_then(|m| m.get(&normalized).or_else(|| m.get(&reg)));
+    scored.sort_by(|a, b| {
+        let a_pref = preferred.is_some_and(|id| id == &a.2.id)
+            || (preferred.is_none()
+                && defaults.is_some_and(|m| m.get(&a.2.group_key()).is_some_and(|id| id == &a.2.id)));
+        let b_pref = preferred.is_some_and(|id| id == &b.2.id)
+            || (preferred.is_none()
+                && defaults.is_some_and(|m| m.get(&b.2.group_key()).is_some_and(|id| id == &b.2.id)));
+        b_pref
+            .cmp(&a_pref)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    scored.into_iter().map(|(_, _, item)| item).collect()
 }
 
 fn accounts_for_group_key_locked(
@@ -3428,7 +3525,29 @@ fn accounts_for_group_key_locked(
             .cloned()
             .collect()
     } else {
-        accounts_for_domain_locked(st, group_key, vault_id)
+        let normalized = keyfold_migration::domain::extract_host_raw(group_key);
+        if normalized.is_empty() {
+            return Vec::new();
+        }
+        let mut matched: Vec<LoginItem> = st
+            .items
+            .iter()
+            .filter(|i| {
+                i.item_kind == VaultItemKind::Login
+                    && i.group_key() == normalized
+                    && vault_id.is_none_or(|vid| i.vault_id == vid)
+            })
+            .cloned()
+            .collect();
+        if let Some(default_id) = active_profile_from(st)
+            .and_then(|p| p.default_account_ids.get(&normalized))
+            && let Some(pos) = matched.iter().position(|a| &a.id == default_id)
+            && pos > 0
+        {
+            let primary = matched.remove(pos);
+            matched.insert(0, primary);
+        }
+        matched
     }
 }
 

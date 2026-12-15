@@ -2,12 +2,12 @@
  * Keyfold Chrome MV3 Background Service Worker.
  *
  * Security boundaries:
- * 1. Sole trusted authority for tab origin / exact domain verification (`sender.tab.url`, `sender.url`).
+ * 1. Sole trusted authority for tab origin / safe domain verification (`sender.tab.url`, `sender.url`).
  * 2. The extension only serves requests from a paired desktop session. Never
  *    silently switch vaults on disconnect, timeout, lock or an authorization error.
  */
 import { DesktopLink } from './shared/desktop_link.js';
-import { validateOriginAndDomain } from './shared/security.js';
+import { suggestPlatformName, validateOriginAndDomain } from './shared/security.js';
 
 const desktop = new DesktopLink();
 const AUTO_LOCK_ALARM = 'keyfold_auto_lock';
@@ -251,7 +251,8 @@ async function handleMessage(msg, sender) {
         username: msg.username || '',
         password: msg.password || ''
       });
-      return { ...res, domain: originCheck.domain, viewToken };
+      const suggestedTitle = res.title || suggestPlatformName(originCheck.domain) || '';
+      return { ...res, domain: originCheck.domain, suggestedTitle, viewToken };
     }
 
     case 'CONTENT_SAVE_CAPTURED': {
@@ -264,8 +265,9 @@ async function handleMessage(msg, sender) {
         existingId: msg.existingId || undefined,
         capture: true,
         itemKind: 'login',
-        title: msg.title || originCheck.domain,
+        title: msg.title || suggestPlatformName(originCheck.domain) || originCheck.domain,
         domain: originCheck.domain,
+        domains: [originCheck.domain],
         username: msg.username,
         password: msg.password
       });
@@ -341,9 +343,10 @@ async function handleMessage(msg, sender) {
 
     case 'POPUP_MIGRATE': {
       if (!msg.migrationTarget) throw new Error('missing_target');
-      const { itemKind, title, domain, username, password, notes, totpSecret, devMeta } = msg.item;
+      const { itemKind, title, domain, domains, username, password, notes, totpSecret, devMeta } = msg.item;
       await callBackend('save_item', {
-        itemKind, title, domain, username, password, notes, totpSecret, devMeta,
+        itemKind, title, domain, domains: Array.isArray(domains) ? domains : (domain ? [domain] : []),
+        username, password, notes, totpSecret, devMeta,
         migrationTarget: msg.migrationTarget
       });
       return { saved: true };

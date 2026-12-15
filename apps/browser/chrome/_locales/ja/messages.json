@@ -6,7 +6,7 @@
     "message": "Keyfold"
   },
   "extDescription": {
-    "message": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。ドメインが完全に一致する場合のみ入力候補を表示します。"
+    "message": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。複数ドメインとサブドメインに自動一致し、なりすましサイトをブロックします。"
   },
   "app_add": {
     "message": "追加"
@@ -240,7 +240,7 @@
     "message": "自動入力"
   },
   "autofill_matchedSection": {
-    "message": "完全一致サイト（{domain}）"
+    "message": "一致するサイト（{domain}）"
   },
   "autofill_noMatchingLogins": {
     "message": "このドメインに一致するログインがありません。検索するか ID を切り替えてください。"
@@ -806,8 +806,35 @@
   "dev_sslMode": {
     "message": "SSL モード"
   },
+  "editor_addDomain": {
+    "message": "ドメインを追加"
+  },
+  "editor_autoNameHint": {
+    "message": "ドメインから自動認識されました（変更可）"
+  },
+  "editor_domainPlaceholder": {
+    "message": "例: apple.com またはURLを貼付"
+  },
+  "editor_domains": {
+    "message": "Webサイトドメイン"
+  },
+  "editor_domainsOptionalHint": {
+    "message": "複数ドメイン（例: apple.com、icloud.com）を登録でき、サブドメインにも自動一致します。空欄でも保存できます。"
+  },
+  "editor_invalidDomain": {
+    "message": "有効なドメインまたはURLを入力してください（空欄も可）"
+  },
+  "editor_itemName": {
+    "message": "項目名"
+  },
+  "editor_platformName": {
+    "message": "プラットフォーム名"
+  },
+  "editor_removeDomain": {
+    "message": "ドメインを削除"
+  },
   "ext_description": {
-    "message": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。ドメインが完全に一致する場合のみ入力候補を表示します。"
+    "message": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。複数ドメインとサブドメインに自動一致し、なりすましサイトをブロックします。"
   },
   "ext_name": {
     "message": "Keyfold パスワードマネージャー"
@@ -1011,7 +1038,7 @@
     "message": "DB"
   },
   "kind_domainExactNotice": {
-    "message": "ドメインが完全一致する場合のみ自動入力を提供します。"
+    "message": "複数ドメインとサブドメインに自動一致します（なりすましドメインはブロック）。"
   },
   "kind_isolationNotice": {
     "message": "この種類の項目はウェブページに自動入力されません。"

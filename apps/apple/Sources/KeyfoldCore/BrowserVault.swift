@@ -51,8 +51,7 @@ extension VaultController {
             lockCurrentSession()
             return ["locked": true]
         case "query_domain":
-            guard Self.isValidExactDomain(domain) || domain == "localhost",
-                  !domain.split(separator: ".").contains(where: { $0.hasPrefix("xn--") })
+            guard DomainDirectory.isValidNormalizedHost(domain)
             else { throw BrowserError.invalid_domain }
             let accounts = accounts(forDomain: domain).enumerated().map { index, item in
                 item.browserSummary(isDefault: index == 0, vault: vault(for: item.vaultID))
@@ -79,16 +78,24 @@ extension VaultController {
             guard let kind else { throw BrowserError.save_failed }
             let old = items.first { $0.id.uuidString == request.string("existingId") }
             if !request.string("existingId").isEmpty && old == nil { throw BrowserError.item_not_found }
+            var reqDomains: [String] = (request["domains"] as? [String])?.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? []
+            if reqDomains.isEmpty && !domain.isEmpty {
+                reqDomains = [domain]
+            }
+            let primaryReqDomain = DomainDirectory.normalizeDomainsLossy(reqDomains).first ?? domain
             if let target = request["migrationTarget"] as? String {
                 guard target == profile.id.uuidString, old == nil else { throw BrowserError.identity_changed }
-                if items.contains(where: { $0.itemKind == kind && $0.domain == domain &&
+                if items.contains(where: { $0.itemKind == kind && $0.domain == primaryReqDomain &&
                     $0.username == username && (kind == .login || $0.title == request.string("title")) }) {
                     throw BrowserError.duplicate
                 }
             }
-            if request["capture"] as? Bool == true, let old,
-               old.domain != domain || old.username != username || old.itemKind != .login {
-                throw BrowserError.domain_mismatch_blocked
+            if request["capture"] as? Bool == true, let old {
+                guard old.itemKind == .login, old.username == username, old.matchesDomain(domain) else {
+                    throw BrowserError.domain_mismatch_blocked
+                }
+                // Preserve existing multi-domain list when updating password on a matched subdomain/domain
+                reqDomains = old.domains
             }
             let metaData = try JSONSerialization.data(withJSONObject: request["devMeta"] as? [String: String] ?? [:])
             let meta = try JSONDecoder().decode(DevCredentialMeta.self, from: metaData)
@@ -105,7 +112,7 @@ extension VaultController {
             }
             let targetVaultID = UUID(uuidString: request.string("vaultId")) ?? old?.vaultID
             let saved = try saveLoginItem(existingID: old?.id, vaultID: targetVaultID, itemKind: kind, title: request.string("title"),
-                domain: domain, username: username, password: request.string("password"),
+                domains: reqDomains, username: username, password: request.string("password"),
                 notes: request["notes"] as? String ?? old?.notes ?? "", devMeta: meta, sections: sections)
             return ["saved": true, "item": saved.browserSummary(vault: vault(for: saved.vaultID))]
         case "generate_password":
@@ -131,6 +138,7 @@ private extension LoginItem {
             "itemKind": itemKind.rawValue,
             "title": title,
             "domain": domain,
+            "domains": domains,
             "username": username,
             "subtitle": subtitleText,
             "hasTotp": primaryOTPField != nil,
@@ -144,7 +152,7 @@ private extension LoginItem {
         let detail = expected == nil && request.string("purpose") == "detail"
         let codeOnly = expected == nil && request.string("purpose") == "otp"
         if let expected {
-            guard itemKind == .login, !expected.isEmpty, domain == expected else { throw BrowserError.domain_mismatch_blocked }
+            guard itemKind == .login, !expected.isEmpty, matchesDomain(expected) else { throw BrowserError.domain_mismatch_blocked }
         } else if !detail && !codeOnly {
             throw BrowserError.missing_purpose
         }

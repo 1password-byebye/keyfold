@@ -34,7 +34,7 @@ pub enum CliCommand {
         vault: Option<String>,
         kind: String,
         title: String,
-        domain: String,
+        domains: Vec<String>,
         username: String,
         password_stdin: bool,
         notes_stdin: bool,
@@ -227,7 +227,7 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
             let mut vault = None;
             let mut kind = "apiCredential".to_string();
             let mut title = String::new();
-            let mut domain = String::new();
+            let mut domains: Vec<String> = Vec::new();
             let mut username = String::new();
             let mut password_stdin = false;
             let mut notes_stdin = false;
@@ -246,7 +246,7 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                         kind = normalize_kind(&next_val(rest, &mut i, "--kind")?)?;
                     }
                     "--title" => title = next_val(rest, &mut i, "--title")?,
-                    "--domain" => domain = next_val(rest, &mut i, "--domain")?,
+                    "--domain" => domains.push(next_val(rest, &mut i, "--domain")?),
                     "--username" => username = next_val(rest, &mut i, "--username")?,
                     "--password" => {
                         return Err(
@@ -272,8 +272,8 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                     other => return Err(format!("Unknown flag for 'kf item create': {other}")),
                 }
             }
-            if title.trim().is_empty() {
-                return Err("Usage: kf item create --title <title> [--kind api|login|server|db|note] [--password-stdin]".to_string());
+            if title.trim().is_empty() && domains.is_empty() {
+                return Err("Usage: kf item create --title <title> [--domain <domain>...] [--kind api|login|server|db|note] [--password-stdin]".to_string());
             }
             if password_stdin && notes_stdin {
                 return Err("Cannot combine --password-stdin and --notes-stdin.".to_string());
@@ -282,7 +282,7 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                 vault,
                 kind,
                 title,
-                domain,
+                domains,
                 username,
                 password_stdin,
                 notes_stdin,

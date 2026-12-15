@@ -79,7 +79,7 @@
     <string name="kf_autofill_extTitle">Автозаполнение Keyfold</string>
     <string name="kf_autofill_fillOtp">Вставить код</string>
     <string name="kf_autofill_fillPassword">Заполнить</string>
-    <string name="kf_autofill_matchedSection">Точное совпадение ({domain})</string>
+    <string name="kf_autofill_matchedSection">Совпадения для {domain}</string>
     <string name="kf_autofill_noMatchingLogins">Для этого домена логинов нет. Воспользуйтесь поиском или смените профиль.</string>
     <string name="kf_autofill_noProfiles">Сначала откройте Keyfold и создайте профиль.</string>
     <string name="kf_autofill_openSettings">Открыть настройки автозаполнения</string>
@@ -268,7 +268,16 @@
     <string name="kf_dev_sshPrivateKeyShort">Приватный ключ SSH PEM (необязательно)</string>
     <string name="kf_dev_sshPublicKey">Публичный ключ SSH (необязательно)</string>
     <string name="kf_dev_sslMode">Режим SSL</string>
-    <string name="kf_ext_description">Сохраняйте пароли и получайте коды подтверждения. Keyfold предлагает автозаполнение только при точном совпадении домена.</string>
+    <string name="kf_editor_addDomain">Добавить домен</string>
+    <string name="kf_editor_autoNameHint">Название определено по домену (можно изменить)</string>
+    <string name="kf_editor_domainPlaceholder">Напр.: apple.com или вставьте URL</string>
+    <string name="kf_editor_domains">Домены сайта</string>
+    <string name="kf_editor_domainsOptionalHint">Можно добавить несколько доменов (напр., apple.com и icloud.com), поддомены совпадают автоматически; поле можно оставить пустым.</string>
+    <string name="kf_editor_invalidDomain">Введите корректный домен или URL (фишинговые домены блокируются) или оставьте пустым</string>
+    <string name="kf_editor_itemName">Название</string>
+    <string name="kf_editor_platformName">Название сервиса</string>
+    <string name="kf_editor_removeDomain">Удалить домен</string>
+    <string name="kf_ext_description">Сохраняйте пароли и получайте коды подтверждения. Поддерживает несколько доменов и поддомены одного сайта, блокируя фишинг.</string>
     <string name="kf_ext_name">Менеджер паролей Keyfold</string>
     <string name="kf_ext_shortName">Keyfold</string>
     <string name="kf_extension_choose">Выберите браузер</string>
@@ -336,7 +345,7 @@
     <string name="kf_kind_apiCredentialShort">API·AK</string>
     <string name="kf_kind_database">База данных</string>
     <string name="kf_kind_databaseShort">БД</string>
-    <string name="kf_kind_domainExactNotice">Автозаполнение доступно только при точном совпадении домена.</string>
+    <string name="kf_kind_domainExactNotice">Поддерживает несколько доменов и поддомены одного сайта; похожие фишинговые домены блокируются.</string>
     <string name="kf_kind_isolationNotice">Такие записи не используются для автозаполнения на сайтах.</string>
     <string name="kf_kind_login">Веб-вход</string>
     <string name="kf_kind_loginShort">Вход</string>

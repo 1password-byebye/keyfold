@@ -79,7 +79,7 @@
     <string name="kf_autofill_extTitle">Keyfold 自動入力</string>
     <string name="kf_autofill_fillOtp">コードを入力</string>
     <string name="kf_autofill_fillPassword">自動入力</string>
-    <string name="kf_autofill_matchedSection">完全一致サイト（{domain}）</string>
+    <string name="kf_autofill_matchedSection">一致するサイト（{domain}）</string>
     <string name="kf_autofill_noMatchingLogins">このドメインに一致するログインがありません。検索するか ID を切り替えてください。</string>
     <string name="kf_autofill_noProfiles">先にKeyfoldを開き、プロフィールを作成してください。</string>
     <string name="kf_autofill_openSettings">自動入力設定を開く</string>
@@ -268,7 +268,16 @@
     <string name="kf_dev_sshPrivateKeyShort">SSH 秘密鍵 PEM（任意）</string>
     <string name="kf_dev_sshPublicKey">SSH 公開鍵（任意）</string>
     <string name="kf_dev_sslMode">SSL モード</string>
-    <string name="kf_ext_description">パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。ドメインが完全に一致する場合のみ入力候補を表示します。</string>
+    <string name="kf_editor_addDomain">ドメインを追加</string>
+    <string name="kf_editor_autoNameHint">ドメインから自動認識されました（変更可）</string>
+    <string name="kf_editor_domainPlaceholder">例: apple.com またはURLを貼付</string>
+    <string name="kf_editor_domains">Webサイトドメイン</string>
+    <string name="kf_editor_domainsOptionalHint">複数ドメイン（例: apple.com、icloud.com）を登録でき、サブドメインにも自動一致します。空欄でも保存できます。</string>
+    <string name="kf_editor_invalidDomain">有効なドメインまたはURLを入力してください（空欄も可）</string>
+    <string name="kf_editor_itemName">項目名</string>
+    <string name="kf_editor_platformName">プラットフォーム名</string>
+    <string name="kf_editor_removeDomain">ドメインを削除</string>
+    <string name="kf_ext_description">パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。複数ドメインとサブドメインに自動一致し、なりすましサイトをブロックします。</string>
     <string name="kf_ext_name">Keyfold パスワードマネージャー</string>
     <string name="kf_ext_shortName">Keyfold</string>
     <string name="kf_extension_choose">ブラウザを選択</string>
@@ -336,7 +345,7 @@
     <string name="kf_kind_apiCredentialShort">API·AK</string>
     <string name="kf_kind_database">データベース接続</string>
     <string name="kf_kind_databaseShort">DB</string>
-    <string name="kf_kind_domainExactNotice">ドメインが完全一致する場合のみ自動入力を提供します。</string>
+    <string name="kf_kind_domainExactNotice">複数ドメインとサブドメインに自動一致します（なりすましドメインはブロック）。</string>
     <string name="kf_kind_isolationNotice">この種類の項目はウェブページに自動入力されません。</string>
     <string name="kf_kind_login">Web ログイン</string>
     <string name="kf_kind_loginShort">ログイン</string>

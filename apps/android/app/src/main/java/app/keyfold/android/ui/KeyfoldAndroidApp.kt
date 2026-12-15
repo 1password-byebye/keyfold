@@ -125,8 +125,8 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                     controller = controller,
                     onBack = { modalRoute = ModalRoute.None },
                     onOpenAccount = { acc -> modalRoute = ModalRoute.AccountDetail(acc.id, route.domain) },
-                    onAddAccountForPlatform = { dom, title ->
-                        modalRoute = ModalRoute.Editor(AccountEditorMode.AddToPlatform(dom, title), route.domain)
+                    onAddAccountForPlatform = { doms, title ->
+                        modalRoute = ModalRoute.Editor(AccountEditorMode.AddToPlatform(doms, title), route.domain)
                     },
                     onToast = { toastMessage = it }
                 )

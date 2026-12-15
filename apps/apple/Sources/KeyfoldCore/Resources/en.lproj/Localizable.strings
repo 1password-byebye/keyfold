@@ -76,7 +76,7 @@
 "autofill.extTitle" = "Keyfold AutoFill";
 "autofill.fillOtp" = "Fill Code";
 "autofill.fillPassword" = "AutoFill";
-"autofill.matchedSection" = "Exact Match ({domain})";
+"autofill.matchedSection" = "Matched for {domain}";
 "autofill.noMatchingLogins" = "No login saved for this domain. Search below or switch identity.";
 "autofill.noProfiles" = "Open Keyfold and create a profile first.";
 "autofill.openSettings" = "Open AutoFill Settings";
@@ -265,7 +265,16 @@
 "dev.sshPrivateKeyShort" = "SSH Private Key PEM (Optional)";
 "dev.sshPublicKey" = "SSH Public Key (Optional)";
 "dev.sslMode" = "SSL Mode";
-"ext.description" = "Save passwords, fill logins and generate verification codes. Keyfold only offers logins when the domain matches exactly.";
+"editor.addDomain" = "Add Another Domain";
+"editor.autoNameHint" = "Auto-detected from domain; edit anytime";
+"editor.domainPlaceholder" = "e.g. apple.com or paste URL";
+"editor.domains" = "Website Domains";
+"editor.domainsOptionalHint" = "Add multiple domains (e.g. apple.com, icloud.com). Subdomains match automatically; leaving blank is also allowed.";
+"editor.invalidDomain" = "Enter a valid domain or URL (lookalike domains are blocked), or leave blank";
+"editor.itemName" = "Item Name";
+"editor.platformName" = "Platform Name";
+"editor.removeDomain" = "Remove domain";
+"ext.description" = "Save passwords, fill logins and generate verification codes. Supports multiple domains and same-site subdomains while blocking lookalike sites.";
 "ext.name" = "Keyfold Password Manager";
 "ext.shortName" = "Keyfold";
 "extension.choose" = "Choose a browser";
@@ -333,7 +342,7 @@
 "kind.apiCredentialShort" = "API·AK";
 "kind.database" = "Database";
 "kind.databaseShort" = "Database";
-"kind.domainExactNotice" = "Autofill is offered only on an exact domain match.";
+"kind.domainExactNotice" = "Supports multiple domains and matches same-site subdomains; lookalike domains are blocked.";
 "kind.isolationNotice" = "These items won’t be filled into web pages.";
 "kind.login" = "Web Login";
 "kind.loginShort" = "Login";

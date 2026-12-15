@@ -44,6 +44,8 @@ pub struct CommitMigratedItemInput {
     #[serde(default)]
     pub domain: String,
     #[serde(default)]
+    pub domains: Vec<String>,
+    #[serde(default)]
     pub username: String,
     #[serde(default)]
     pub password: String,
@@ -295,7 +297,7 @@ pub fn commit_migrated_items(
             dedup_key_parts(
                 &ex.vault_id,
                 ex.item_kind,
-                &ex.domain,
+                ex.primary_domain(),
                 &ex.dev_meta.host,
                 &ex.username,
                 &ex.title,
@@ -344,10 +346,18 @@ pub fn commit_migrated_items(
         };
 
         let kind = parse_item_kind(&item.item_kind);
+        let item_domains: Vec<String> = if !item.domains.is_empty() {
+            item.domains.clone()
+        } else if !item.domain.trim().is_empty() {
+            vec![item.domain.clone()]
+        } else {
+            Vec::new()
+        };
+        let primary_dom = item_domains.first().map(String::as_str).unwrap_or("");
         let key = dedup_key_parts(
             &resolved_vault_id,
             kind,
-            &item.domain,
+            primary_dom,
             &item.dev_meta.host,
             &item.username,
             &item.title,
@@ -372,7 +382,8 @@ pub fn commit_migrated_items(
             vault_id: Some(resolved_vault_id),
             item_kind: kind,
             title: item.title.clone(),
-            domain: item.domain.clone(),
+            domain: primary_dom.to_string(),
+            domains: Some(item_domains),
             username: item.username.clone(),
             password: item.password.clone(),
             totp_secret: item.totp_secret.clone(),
@@ -389,7 +400,7 @@ pub fn commit_migrated_items(
                     report.imported_count += 1;
                     existing_map.insert(key, saved.id.clone());
                 }
-                if item.is_favorite {
+                if item.is_favorite && !saved.is_favorite {
                     let _ = vault.toggle_platform_favorite(&saved.group_key());
                 }
             }
@@ -481,7 +492,7 @@ fn dedup_key_for_existing(item: &LoginItem) -> String {
     dedup_key_parts(
         "",
         item.item_kind,
-        &item.domain,
+        item.primary_domain(),
         &item.dev_meta.host,
         &item.username,
         &item.title,
@@ -492,7 +503,7 @@ fn dedup_key_for_migrated(item: &MigratedVaultItem) -> String {
     dedup_key_parts(
         "",
         parse_item_kind(&item.item_kind),
-        &item.domain,
+        item.primary_domain(),
         &item.dev_meta.host,
         &item.username,
         &item.title,

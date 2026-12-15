@@ -167,7 +167,18 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
                 {
                     let _ = writeln!(io::stdout(), "Username: {u}");
                 }
-                if let Some(d) = data.get_str("domain")
+                if let Some(arr) = data.get("domains").and_then(JsonValue::as_array) {
+                    let list: Vec<&str> = arr
+                        .iter()
+                        .filter_map(JsonValue::as_str)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if list.len() > 1 {
+                        let _ = writeln!(io::stdout(), "Domains:  {}", list.join(", "));
+                    } else if let Some(d) = list.first() {
+                        let _ = writeln!(io::stdout(), "Domain:   {d}");
+                    }
+                } else if let Some(d) = data.get_str("domain")
                     && !d.is_empty()
                 {
                     let _ = writeln!(io::stdout(), "Domain:   {d}");
@@ -194,7 +205,7 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
             vault,
             kind,
             title,
-            domain,
+            domains,
             username,
             password_stdin,
             notes_stdin,
@@ -245,10 +256,15 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
                 dev_meta_fields.push(("databaseName", jstr(database_name.as_str())));
             }
 
+            let primary_domain = domains.first().map(String::as_str).unwrap_or("");
             let mut params = vec![
                 ("itemKind", jstr(kind.as_str())),
                 ("title", jstr(title.as_str())),
-                ("domain", jstr(domain.as_str())),
+                ("domain", jstr(primary_domain)),
+                (
+                    "domains",
+                    JsonValue::Array(domains.iter().map(|d| jstr(d.as_str())).collect()),
+                ),
                 ("username", jstr(username.as_str())),
                 ("password", jstr(secret_pw.as_str())),
                 ("notes", jstr(secret_notes.as_str())),

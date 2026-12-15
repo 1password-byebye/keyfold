@@ -6,7 +6,7 @@
     "message": "Keyfold"
   },
   "extDescription": {
-    "message": "保存和填写密码，生成两步验证所需的验证码。只有网站域名完全匹配时，才会提示填写账号。"
+    "message": "保存和填写密码，生成两步验证所需的验证码。支持多域名与同站点子域名自动匹配，同时拦截仿冒域名。"
   },
   "app_add": {
     "message": "新增"
@@ -240,7 +240,7 @@
     "message": "自动填充"
   },
   "autofill_matchedSection": {
-    "message": "精确匹配站点（{domain}）"
+    "message": "匹配站点（{domain}）"
   },
   "autofill_noMatchingLogins": {
     "message": "未找到当前站点的登录账号，可在下方搜索或切换到其他身份。"
@@ -806,8 +806,35 @@
   "dev_sslMode": {
     "message": "SSL 模式"
   },
+  "editor_addDomain": {
+    "message": "添加更多域名"
+  },
+  "editor_autoNameHint": {
+    "message": "已根据域名自动识别平台名称，可随时修改"
+  },
+  "editor_domainPlaceholder": {
+    "message": "如 apple.com 或粘贴完整网址"
+  },
+  "editor_domains": {
+    "message": "网站域名"
+  },
+  "editor_domainsOptionalHint": {
+    "message": "可填写多个域名（如 apple.com、icloud.com），自动匹配同站点子域名；留空也可保存。"
+  },
+  "editor_invalidDomain": {
+    "message": "请输入有效域名或网址（不支持伪装域名），留空也可保存"
+  },
+  "editor_itemName": {
+    "message": "条目名称"
+  },
+  "editor_platformName": {
+    "message": "平台名称"
+  },
+  "editor_removeDomain": {
+    "message": "移除域名"
+  },
   "ext_description": {
-    "message": "保存和填写密码，生成两步验证所需的验证码。只有网站域名完全匹配时，才会提示填写账号。"
+    "message": "保存和填写密码，生成两步验证所需的验证码。支持多域名与同站点子域名自动匹配，同时拦截仿冒域名。"
   },
   "ext_name": {
     "message": "Keyfold 密码管理器"
@@ -1011,7 +1038,7 @@
     "message": "数据库"
   },
   "kind_domainExactNotice": {
-    "message": "只在域名完全匹配时提供自动填充。"
+    "message": "支持多个域名，自动匹配同站点子域名，不要求精确匹配；仍拦截仿冒域名。"
   },
   "kind_isolationNotice": {
     "message": "这类记录不会自动填入网页。"

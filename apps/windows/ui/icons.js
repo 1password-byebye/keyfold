@@ -133,15 +133,20 @@
     return `<span class="kf-tile tone-${tone}" style="width:${px(size)};height:${px(size)};border-radius:${px(size * 0.295)}" aria-hidden="true">${icon(name, { size: size * 0.45 * SYMBOL_BOX })}</span>`;
   }
 
+  function matchesHost(host, targets) {
+    return targets.some((t) => host === t || host.endsWith(`.${t}`));
+  }
+
   function brandMarkFor(domain) {
-    const d = String(domain || '').toLowerCase();
-    if (d.includes('github.com')) return 'github';
-    if (d.includes('google.com') || d.includes('gmail.com')) return 'google';
-    if (d.includes('apple.com') || d.includes('icloud.com')) return 'apple';
-    if (d.includes('figma.com')) return 'figma';
-    if (d.includes('dropbox.com')) return 'dropbox';
-    if (d.includes('notion.so') || d.includes('notion.com')) return 'notion';
-    if (d.includes('cloudflare.com')) return 'cloudflare';
+    const d = String(domain || '').trim().toLowerCase();
+    if (!d) return null;
+    if (matchesHost(d, ['github.com'])) return 'github';
+    if (matchesHost(d, ['google.com', 'gmail.com'])) return 'google';
+    if (matchesHost(d, ['apple.com', 'icloud.com', 'me.com'])) return 'apple';
+    if (matchesHost(d, ['figma.com'])) return 'figma';
+    if (matchesHost(d, ['dropbox.com'])) return 'dropbox';
+    if (matchesHost(d, ['notion.so', 'notion.com'])) return 'notion';
+    if (matchesHost(d, ['cloudflare.com'])) return 'cloudflare';
     return null;
   }
 
@@ -163,8 +168,11 @@
   }
 
   /** Item emblem for list rows and detail headers (PlatformLogoView). Returns an HTML string. */
-  function emblem({ domain = '', title = '', size = 38, kind = 'login' } = {}) {
-    const d = String(domain || '').toLowerCase();
+  function emblem({ domain = '', domains = null, title = '', size = 38, kind = 'login' } = {}) {
+    const list = (Array.isArray(domains) && domains.length ? domains : (domain ? [domain] : []))
+      .map((x) => String(x || '').trim().toLowerCase())
+      .filter(Boolean);
+    const d = list[0] || '';
     const shape = `width:${px(size)};height:${px(size)};border-radius:${px(size * 0.295)}`;
     const large = size >= 60 ? ' kf-emblem-lg' : '';
     const wrap = (variant, inner) => `<span class="kf-emblem ${variant}${large}" style="${shape}" aria-hidden="true">${inner}</span>`;
@@ -172,18 +180,24 @@
 
     if (kind && kind !== 'login' && KIND_GLYPH[kind]) return symbol(KIND_GLYPH[kind]);
 
-    const mark = brandMarkFor(d);
-    if (mark) {
-      const g = px(size * 0.54);
-      return wrap('kf-emblem-brand', `<svg width="${g}" height="${g}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="${BRAND_COLOR[mark]}" d="${BRAND_PATHS[mark]}"/></svg>`);
+    for (const host of list) {
+      const mark = brandMarkFor(host);
+      if (mark) {
+        const g = px(size * 0.54);
+        return wrap('kf-emblem-brand', `<svg width="${g}" height="${g}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="${BRAND_COLOR[mark]}" d="${BRAND_PATHS[mark]}"/></svg>`);
+      }
+      if (matchesHost(host, ['microsoft.com', 'live.com', 'office.com', 'outlook.com', 'microsoftonline.com'])) {
+        const gap = px(Math.max(1.5, size * 0.035));
+        const box = px(size * 0.46);
+        return wrap('kf-emblem-brand', `<span class="kf-ms" style="width:${box};height:${box};gap:${gap}"><i></i><i></i><i></i><i></i></span>`);
+      }
     }
-    if (d.includes('microsoft') || d.includes('live.com') || d.includes('office.com')) {
-      const gap = px(Math.max(1.5, size * 0.035));
-      const box = px(size * 0.46);
-      return wrap('kf-emblem-brand', `<span class="kf-ms" style="width:${box};height:${box};gap:${gap}"><i></i><i></i><i></i><i></i></span>`);
+    if (list.some((host) => host.startsWith('nas.') || host.endsWith('.arpa') || matchesHost(host, ['synology.com', 'synology.me', 'quickconnect.to']))) {
+      return symbol('serverRack');
     }
-    if (d.includes('nas.') || d.endsWith('.arpa') || d.includes('synology')) return symbol('serverRack');
-    if (d.includes('corp.') || d.includes('sso.')) return symbol('briefcase');
+    if (list.some((host) => host.startsWith('corp.') || host.startsWith('sso.') || host.endsWith('.internal'))) {
+      return symbol('briefcase');
+    }
 
     const seed = title ? String(title) : d;
     const letter = initialOf(seed);

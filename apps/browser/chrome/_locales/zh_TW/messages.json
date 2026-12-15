@@ -6,7 +6,7 @@
     "message": "Keyfold"
   },
   "extDescription": {
-    "message": "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。只有網站網域完全相符時，才會提示填寫帳號。"
+    "message": "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。支援多網域與同網站子網域自動比對，同時攔截仿冒網域。"
   },
   "app_add": {
     "message": "新增"
@@ -240,7 +240,7 @@
     "message": "自動填寫"
   },
   "autofill_matchedSection": {
-    "message": "精確匹配網站（{domain}）"
+    "message": "符合網站（{domain}）"
   },
   "autofill_noMatchingLogins": {
     "message": "找不到目前網站的登入帳號，可在下方搜尋或切換至其他身分。"
@@ -806,8 +806,35 @@
   "dev_sslMode": {
     "message": "SSL 模式"
   },
+  "editor_addDomain": {
+    "message": "新增更多網域"
+  },
+  "editor_autoNameHint": {
+    "message": "已依網域自動辨識平台名稱，可隨時修改"
+  },
+  "editor_domainPlaceholder": {
+    "message": "如 apple.com 或貼上完整網址"
+  },
+  "editor_domains": {
+    "message": "網站網域"
+  },
+  "editor_domainsOptionalHint": {
+    "message": "可填寫多個網域（如 apple.com、icloud.com），自動比對同網站子網域；留空亦可儲存。"
+  },
+  "editor_invalidDomain": {
+    "message": "請輸入有效網域或網址（不支援偽裝網域），留空亦可儲存"
+  },
+  "editor_itemName": {
+    "message": "項目名稱"
+  },
+  "editor_platformName": {
+    "message": "平台名稱"
+  },
+  "editor_removeDomain": {
+    "message": "移除網域"
+  },
   "ext_description": {
-    "message": "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。只有網站網域完全相符時，才會提示填寫帳號。"
+    "message": "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。支援多網域與同網站子網域自動比對，同時攔截仿冒網域。"
   },
   "ext_name": {
     "message": "Keyfold 密碼管理器"
@@ -1011,7 +1038,7 @@
     "message": "資料庫"
   },
   "kind_domainExactNotice": {
-    "message": "僅在網域完全匹配時提供自動填寫。"
+    "message": "支援多個網域，自動比對同網站子網域，不要求精確比對；仍攔截仿冒網域。"
   },
   "kind_isolationNotice": {
     "message": "這類記錄不會自動填入網頁。"

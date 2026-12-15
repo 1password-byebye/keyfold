@@ -6,7 +6,7 @@
     "message": "Keyfold"
   },
   "extDescription": {
-    "message": "Save passwords, fill logins and generate verification codes. Keyfold only offers logins when the domain matches exactly."
+    "message": "Save passwords, fill logins and generate verification codes. Supports multiple domains and same-site subdomains while blocking lookalike sites."
   },
   "app_add": {
     "message": "Add"
@@ -240,7 +240,7 @@
     "message": "AutoFill"
   },
   "autofill_matchedSection": {
-    "message": "Exact Match ({domain})"
+    "message": "Matched for {domain}"
   },
   "autofill_noMatchingLogins": {
     "message": "No login saved for this domain. Search below or switch identity."
@@ -806,8 +806,35 @@
   "dev_sslMode": {
     "message": "SSL Mode"
   },
+  "editor_addDomain": {
+    "message": "Add Another Domain"
+  },
+  "editor_autoNameHint": {
+    "message": "Auto-detected from domain; edit anytime"
+  },
+  "editor_domainPlaceholder": {
+    "message": "e.g. apple.com or paste URL"
+  },
+  "editor_domains": {
+    "message": "Website Domains"
+  },
+  "editor_domainsOptionalHint": {
+    "message": "Add multiple domains (e.g. apple.com, icloud.com). Subdomains match automatically; leaving blank is also allowed."
+  },
+  "editor_invalidDomain": {
+    "message": "Enter a valid domain or URL (lookalike domains are blocked), or leave blank"
+  },
+  "editor_itemName": {
+    "message": "Item Name"
+  },
+  "editor_platformName": {
+    "message": "Platform Name"
+  },
+  "editor_removeDomain": {
+    "message": "Remove domain"
+  },
   "ext_description": {
-    "message": "Save passwords, fill logins and generate verification codes. Keyfold only offers logins when the domain matches exactly."
+    "message": "Save passwords, fill logins and generate verification codes. Supports multiple domains and same-site subdomains while blocking lookalike sites."
   },
   "ext_name": {
     "message": "Keyfold Password Manager"
@@ -1011,7 +1038,7 @@
     "message": "Database"
   },
   "kind_domainExactNotice": {
-    "message": "Autofill is offered only on an exact domain match."
+    "message": "Supports multiple domains and matches same-site subdomains; lookalike domains are blocked."
   },
   "kind_isolationNotice": {
     "message": "These items won’t be filled into web pages."

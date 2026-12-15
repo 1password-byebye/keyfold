@@ -11,6 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::csv_parser::parse_csv;
+use crate::domain::{extract_domains_lossy, suggest_platform_name};
 use crate::json::{JsonValue, parse_json};
 use crate::zip_inflate::{extract_zip_entry, looks_like_zip};
 use crate::{
@@ -154,19 +155,23 @@ fn convert_1pux_item(raw: &JsonValue, vault_name: &str) -> Option<MigratedVaultI
         .unwrap_or("")
         .trim()
         .to_string();
-    let primary_url = overview
-        .and_then(|o| o.get_str("url"))
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            overview
-                .and_then(|o| o.get("urls"))
-                .and_then(JsonValue::as_array)
-                .and_then(|arr| arr.first())
-                .and_then(|u| u.get_str("url"))
-        })
-        .unwrap_or("")
-        .trim()
-        .to_string();
+    let mut raw_urls: Vec<String> = Vec::new();
+    if let Some(u) = overview.and_then(|o| o.get_str("url")).map(str::trim)
+        && !u.is_empty()
+    {
+        raw_urls.push(u.to_string());
+    }
+    if let Some(urls) = overview.and_then(|o| o.get("urls")).and_then(JsonValue::as_array) {
+        for u in urls {
+            if let Some(href) = u.get_str("url").map(str::trim)
+                && !href.is_empty()
+                && !raw_urls.iter().any(|existing| existing == href)
+            {
+                raw_urls.push(href.to_string());
+            }
+        }
+    }
+    let primary_url = raw_urls.first().cloned().unwrap_or_default();
 
     let (source_category, mut item_kind) = map_1pux_category(cat_uuid);
 
@@ -369,25 +374,6 @@ fn convert_1pux_item(raw: &JsonValue, vault_name: &str) -> Option<MigratedVaultI
         }
     }
 
-    // Add extra URLs beyond primary URL as URL fields
-    if let Some(urls) = overview.and_then(|o| o.get("urls")).and_then(JsonValue::as_array) {
-        for u in urls.iter().skip(1) {
-            if let Some(href) = u.get_str("url")
-                && !href.trim().is_empty()
-                && href.trim() != primary_url
-            {
-                let lbl = u.get_str("label").unwrap_or("Website");
-                ungrouped_fields.push(MigratedExtraField {
-                    field_type: "url".to_string(),
-                    label: lbl.to_string(),
-                    value: href.trim().to_string(),
-                    region: String::new(),
-                    postal: String::new(),
-                });
-            }
-        }
-    }
-
     // Preserve 1Password tags in notes if present
     if let Some(tags) = overview.and_then(|o| o.get("tags")).and_then(JsonValue::as_array) {
         let tag_list: Vec<&str> = tags.iter().filter_map(JsonValue::as_str).collect();
@@ -400,13 +386,19 @@ fn convert_1pux_item(raw: &JsonValue, vault_name: &str) -> Option<MigratedVaultI
         }
     }
 
+    // Extract all valid unique domains from `overview.url` + `overview.urls[]`
+    let raw_url_refs: Vec<&str> = raw_urls.iter().map(String::as_str).collect();
+    let domains = extract_domains_lossy(&raw_url_refs);
+    let primary_domain = domains
+        .first()
+        .cloned()
+        .unwrap_or_else(|| extract_exact_domain(&primary_url));
     // If Password category has a URL + password, keep as login; otherwise secureNote
-    let domain = extract_exact_domain(&primary_url);
-    if cat_uuid == "005" && !domain.is_empty() {
+    if cat_uuid == "005" && !primary_domain.is_empty() {
         item_kind = "login";
     }
-    if item_kind == "server" && dev_meta.host.is_empty() && !domain.is_empty() {
-        dev_meta.host = domain.clone();
+    if item_kind == "server" && dev_meta.host.is_empty() && !primary_domain.is_empty() {
+        dev_meta.host = primary_domain.clone();
     }
     if item_kind == "server" && dev_meta.port.is_empty() && !dev_meta.host.is_empty() {
         dev_meta.port = "22".to_string();
@@ -415,8 +407,9 @@ fn convert_1pux_item(raw: &JsonValue, vault_name: &str) -> Option<MigratedVaultI
         dev_meta.note_format = "text".to_string();
     }
     if title.is_empty() {
-        title = if !domain.is_empty() {
-            domain.clone()
+        title = if !primary_domain.is_empty() {
+            suggest_platform_name(&primary_domain, false, false)
+                .unwrap_or_else(|| primary_domain.clone())
         } else if !dev_meta.host.is_empty() {
             dev_meta.host.clone()
         } else if !username.is_empty() {
@@ -453,10 +446,10 @@ fn convert_1pux_item(raw: &JsonValue, vault_name: &str) -> Option<MigratedVaultI
         source_category: source_category.to_string(),
         item_kind: item_kind.to_string(),
         title,
-        domain: if item_kind == "server" || item_kind == "database" {
-            String::new()
+        domains: if item_kind == "server" || item_kind == "database" {
+            Vec::new()
         } else {
-            domain
+            domains
         },
         username,
         password,
@@ -712,17 +705,27 @@ fn convert_op_cli_item(raw: &JsonValue) -> Option<MigratedVaultItem> {
     let mut title = raw.get_str("title").unwrap_or("").trim().to_string();
     let is_favorite = raw.get_bool("favorite").unwrap_or(false);
 
-    let primary_url = raw
-        .get("urls")
-        .and_then(JsonValue::as_array)
-        .and_then(|arr| {
-            arr.iter()
-                .find(|u| u.get_bool("primary").unwrap_or(false))
-                .or_else(|| arr.first())
-        })
-        .and_then(|u| u.get_str("href"))
-        .unwrap_or("")
-        .to_string();
+    let mut raw_urls: Vec<String> = Vec::new();
+    if let Some(arr) = raw.get("urls").and_then(JsonValue::as_array) {
+        if let Some(primary) = arr
+            .iter()
+            .find(|u| u.get_bool("primary").unwrap_or(false))
+            .and_then(|u| u.get_str("href"))
+            .map(str::trim)
+            && !primary.is_empty()
+        {
+            raw_urls.push(primary.to_string());
+        }
+        for u in arr {
+            if let Some(href) = u.get_str("href").map(str::trim)
+                && !href.is_empty()
+                && !raw_urls.iter().any(|existing| existing == href)
+            {
+                raw_urls.push(href.to_string());
+            }
+        }
+    }
+    let primary_url = raw_urls.first().cloned().unwrap_or_default();
 
     let mut username = String::new();
     let mut password = String::new();
@@ -831,16 +834,22 @@ fn convert_op_cli_item(raw: &JsonValue) -> Option<MigratedVaultItem> {
         }
     }
 
-    let domain = extract_exact_domain(&primary_url);
-    if item_kind == "server" && dev_meta.host.is_empty() && !domain.is_empty() {
-        dev_meta.host = domain.clone();
+    let raw_url_refs: Vec<&str> = raw_urls.iter().map(String::as_str).collect();
+    let domains = extract_domains_lossy(&raw_url_refs);
+    let primary_domain = domains
+        .first()
+        .cloned()
+        .unwrap_or_else(|| extract_exact_domain(&primary_url));
+    if item_kind == "server" && dev_meta.host.is_empty() && !primary_domain.is_empty() {
+        dev_meta.host = primary_domain.clone();
     }
     if item_kind == "server" && dev_meta.port.is_empty() && !dev_meta.host.is_empty() {
         dev_meta.port = "22".to_string();
     }
     if title.is_empty() {
-        title = if !domain.is_empty() {
-            domain.clone()
+        title = if !primary_domain.is_empty() {
+            suggest_platform_name(&primary_domain, false, false)
+                .unwrap_or_else(|| primary_domain.clone())
         } else if !dev_meta.host.is_empty() {
             dev_meta.host.clone()
         } else {
@@ -875,10 +884,10 @@ fn convert_op_cli_item(raw: &JsonValue) -> Option<MigratedVaultItem> {
         source_category: category.to_string(),
         item_kind: item_kind.to_string(),
         title,
-        domain: if item_kind == "server" || item_kind == "database" {
-            String::new()
+        domains: if item_kind == "server" || item_kind == "database" {
+            Vec::new()
         } else {
-            domain
+            domains
         },
         username,
         password,
@@ -927,7 +936,7 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
             return Err(MigrationError::TooManyItems);
         }
         let mut title = String::new();
-        let mut raw_url = String::new();
+        let mut raw_urls: Vec<String> = Vec::new();
         let mut username = String::new();
         let mut password = String::new();
         let mut totp_secret = String::new();
@@ -948,8 +957,11 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
             match h {
                 "title" | "name" => title = val.to_string(),
                 "url" | "website" | "urls" => {
-                    if raw_url.is_empty() {
-                        raw_url = val.split(';').next().unwrap_or(val).trim().to_string();
+                    for part in val.split([';', ',', '\n', '\r']) {
+                        let p = part.trim();
+                        if !p.is_empty() && !raw_urls.iter().any(|u| u == p) {
+                            raw_urls.push(p.to_string());
+                        }
                     }
                 }
                 "username" | "login" | "email" => {
@@ -995,7 +1007,13 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
             continue;
         }
 
-        let domain = extract_exact_domain(&raw_url);
+        let raw_url = raw_urls.first().cloned().unwrap_or_default();
+        let raw_url_refs: Vec<&str> = raw_urls.iter().map(String::as_str).collect();
+        let domains = extract_domains_lossy(&raw_url_refs);
+        let domain = domains
+            .first()
+            .cloned()
+            .unwrap_or_else(|| extract_exact_domain(&raw_url));
         let item_kind = classify_csv_type(&raw_type, &domain, &password, &notes);
         let mut dev_meta = MigratedDevMeta::default();
         if item_kind == "server" {
@@ -1026,7 +1044,7 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
 
         if title.is_empty() {
             title = if !domain.is_empty() {
-                domain.clone()
+                suggest_platform_name(&domain, false, false).unwrap_or_else(|| domain.clone())
             } else if !username.is_empty() {
                 username.clone()
             } else {
@@ -1058,10 +1076,10 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
             },
             item_kind: item_kind.to_string(),
             title,
-            domain: if item_kind == "server" || item_kind == "database" {
-                String::new()
+            domains: if item_kind == "server" || item_kind == "database" {
+                Vec::new()
             } else {
-                domain
+                domains
             },
             username,
             password,

@@ -798,7 +798,7 @@ fn execute_vault_op(
                     let hay = format!(
                         "{} {} {} {}",
                         item.title,
-                        item.domain,
+                        item.domains.join(" "),
                         item.username,
                         item.subtitle_text()
                     )
@@ -935,12 +935,22 @@ fn execute_vault_op(
                     }
                 }
             }
+            let req_domains: Option<Vec<String>> = req
+                .get("domains")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                });
             let input = SaveItemInput {
                 vault_id: target_vault_id,
                 existing_id: None,
                 item_kind: VaultItemKind::from_raw(req.get("itemKind").and_then(Value::as_str)),
                 title: req.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
                 domain: req.get("domain").and_then(Value::as_str).unwrap_or("").to_string(),
+                domains: req_domains,
                 username: req.get("username").and_then(Value::as_str).unwrap_or("").to_string(),
                 password: req.get("password").and_then(Value::as_str).unwrap_or("").to_string(),
                 totp_secret: String::new(),
@@ -1217,7 +1227,8 @@ fn resolve_field_value(parsed: &CliSecretRef, item: &LoginItem) -> Result<String
         "password" | "secret_key" | "secret_access_key" | "api_key" | "token" | "secret" => {
             Ok(item.password.clone())
         }
-        "domain" => Ok(item.domain.clone()),
+        "domain" => Ok(item.primary_domain().to_string()),
+        "domains" => Ok(item.domains.join(",")),
         "notes" | "note" => Ok(item.notes.clone()),
         "totp" | "otp" => {
             let sec = item
@@ -1233,7 +1244,7 @@ fn resolve_field_value(parsed: &CliSecretRef, item: &LoginItem) -> Result<String
         "expires_at" | "expiresat" => Ok(item.dev_meta.expires_at.clone()),
         "scope" => Ok(item.dev_meta.scope.clone()),
         "host" | "hostname" => Ok(if item.dev_meta.host.is_empty() {
-            item.domain.clone()
+            item.primary_domain().to_string()
         } else {
             item.dev_meta.host.clone()
         }),
@@ -1390,12 +1401,12 @@ fn build_item_env_map(item: &LoginItem) -> BTreeMap<String, String> {
         }
         VaultItemKind::Server => {
             let host = if item.dev_meta.host.is_empty() {
-                &item.domain
+                item.primary_domain()
             } else {
-                &item.dev_meta.host
+                item.dev_meta.host.as_str()
             };
             if !host.is_empty() {
-                env.insert("SSH_HOST".into(), host.clone());
+                env.insert("SSH_HOST".into(), host.to_string());
             }
             if !item.dev_meta.port.is_empty() {
                 env.insert("SSH_PORT".into(), item.dev_meta.port.clone());
@@ -1437,7 +1448,8 @@ fn item_summary_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>) -> Va
         "vaultName": vault_names.get(item.vault_id.as_str()).copied().unwrap_or(""),
         "itemKind": item.item_kind.as_str(),
         "title": item.title,
-        "domain": item.domain,
+        "domain": item.primary_domain(),
+        "domains": item.domains,
         "username": item.username,
         "subtitle": item.subtitle_text(),
         "hasTotp": item.primary_totp_secret().is_some(),
@@ -1566,7 +1578,8 @@ fn item_detail_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>, reveal
         "vaultName": vname,
         "itemKind": item.item_kind.as_str(),
         "title": item.title,
-        "domain": item.domain,
+        "domain": item.primary_domain(),
+        "domains": item.domains,
         "username": item.username,
         "password": pw,
         "notes": notes,

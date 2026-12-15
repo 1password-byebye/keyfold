@@ -759,11 +759,11 @@
 
   let lastCaptureTime = -Infinity;
 
-  function showSaveBanner({ action, existingId, title, domain, username, password, viewToken }) {
+  function showSaveBanner({ action, existingId, title, suggestedTitle, domain, username, password, viewToken }) {
     watchSession(viewToken);
     ensureHostMounted();
     const isUpdate = action === 'update';
-    const defaultTitle = title || (document.title ? document.title.split(/[-|·]/)[0].trim().slice(0, 40) : domain);
+    const defaultTitle = title || suggestedTitle || (document.title ? document.title.split(/[-|·]/)[0].trim().slice(0, 40) : domain);
 
     saveBannerEl.innerHTML = `
       <div class="kf-pop-head">

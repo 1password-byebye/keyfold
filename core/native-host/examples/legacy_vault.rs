@@ -172,12 +172,28 @@ impl NativeHostServer {
                         }
                     }
                 }
+                let mut domains: Vec<String> = req
+                    .get("domains")
+                    .and_then(JsonValue::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(JsonValue::as_str)
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if domains.is_empty()
+                    && let Some(d) = req.get_str("domain")
+                    && !d.trim().is_empty()
+                {
+                    domains.push(d.to_string());
+                }
                 self.vault.save_item(
                     req.get_str("existingId"),
                     req.get_str("vaultId"),
                     req.get_str("itemKind"),
                     req.get_str("title").unwrap_or(""),
-                    req.get_str("domain").unwrap_or(""),
+                    &domains,
                     req.get_str("username").unwrap_or(""),
                     req.get_str("password").unwrap_or(""),
                     req.get_str("notes").unwrap_or(""),

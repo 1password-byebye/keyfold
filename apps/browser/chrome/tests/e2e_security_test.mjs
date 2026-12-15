@@ -16,12 +16,14 @@ import { Kfnm1TunnelClient } from '../src/shared/kfnm1.js';
 import { LocalEncryptedVault } from '../src/shared/local_vault.js';
 import {
   computeWebCryptoTotp,
+  domainMatchRank,
   formatDatabaseAddress,
   formatServerAddress,
   generateWebCryptoPassword,
   parseDatabaseAddress,
   parseOtpInput,
   parseServerAddress,
+  suggestPlatformName,
   validateOriginAndDomain
 } from '../src/shared/security.js';
 import { decodeQrFromGray } from '../src/shared/qr_decoder.js';
@@ -106,6 +108,18 @@ async function testOriginSecurityAndPrimitives() {
   assert.equal(parsedDb.meta.sslMode, 'require');
   assert.equal(parsedDb.username, 'admin');
   assert.equal(parsedDb.password, 'P@ss');
+
+  // 9. Multi-domain / subdomain matching, multi-tenant isolation & offline platform recognition
+  assert.equal(domainMatchRank('apple.com', 'account.apple.com'), 2);
+  assert.equal(domainMatchRank('idmsa.apple.com', 'developer.apple.com'), 1);
+  assert.equal(domainMatchRank('github.com', 'github.com.evil.net'), null);
+  assert.equal(domainMatchRank('a.github.io', 'b.github.io'), null);
+  assert.equal(domainMatchRank('gitlab.corp.internal', 'jira.corp.internal'), null);
+  assert.equal(domainMatchRank('127.0.0.1', 'localhost'), null);
+  assert.equal(suggestPlatformName('https://idmsa.apple.com/auth', 'zh-Hans'), 'Apple');
+  assert.equal(suggestPlatformName('ram.console.aliyun.com', 'zh-Hans'), '阿里云');
+  assert.equal(suggestPlatformName('ram.console.aliyun.com', 'en'), 'Alibaba Cloud');
+  assert.equal(suggestPlatformName('login.my-app.co.uk', 'en'), 'My App');
 
   console.log('✓ [1/3] Origin isolation, homograph defense, TOTP RFC 6238, CSPRNG & merged address parser passed');
 }

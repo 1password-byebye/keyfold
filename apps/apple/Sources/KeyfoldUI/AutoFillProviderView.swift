@@ -294,12 +294,28 @@ public struct AutoFillProviderView: View {
             }
             guard !q.isEmpty else { return true }
             return item.title.lowercased().contains(q)
-                || item.domain.lowercased().contains(q)
+                || item.domains.contains(where: { $0.lowercased().contains(q) })
                 || item.username.lowercased().contains(q)
         }
-        let domainSet = Set(requestedDomains)
-        let matched = loginItems.filter { domainSet.contains($0.domain.lowercased()) }
-        let others = loginItems.filter { !domainSet.contains($0.domain.lowercased()) }
+        let defaults = vault.activeProfile?.defaultAccountIDs ?? [:]
+        let primaryReq = requestedDomains.first ?? ""
+        let primaryReg = DomainDirectory.registrableDomain(for: primaryReq)
+        let preferredID = defaults[primaryReq] ?? defaults[primaryReg]
+        let matched = loginItems
+            .compactMap { item -> (rank: Int, item: LoginItem)? in
+                guard let best = requestedDomains.compactMap({ item.matchRank(for: $0) }).max() else { return nil }
+                return (best, item)
+            }
+            .sorted { a, b in
+                let aPref = (a.item.id == preferredID) || (preferredID == nil && defaults[a.item.groupKey] == a.item.id)
+                let bPref = (b.item.id == preferredID) || (preferredID == nil && defaults[b.item.groupKey] == b.item.id)
+                if aPref != bPref { return aPref }
+                if a.rank != b.rank { return a.rank > b.rank }
+                return a.item.lastUsedAt > b.item.lastUsedAt
+            }
+            .map(\.item)
+        let matchedIDs = Set(matched.map(\.id))
+        let others = loginItems.filter { !matchedIDs.contains($0.id) }
 
         if !matched.isEmpty, let firstDomain = requestedDomains.first {
             Text(kfTr("autofill.matchedSection", ["domain": firstDomain]))
@@ -466,8 +482,8 @@ public struct AutoFillProviderView: View {
               let target = vault.items.first(where: { $0.id == ref.itemID && $0.itemKind == .login }) else {
             return
         }
-        // Defense-in-depth: if OS supplied explicit domains, verify exact domain match before auto-delivering.
-        if !requestedDomains.isEmpty && !requestedDomains.contains(target.domain.lowercased()) {
+        // Defense-in-depth: if OS supplied explicit domains, verify safe domain/subdomain match before auto-delivering.
+        if !requestedDomains.isEmpty && !requestedDomains.contains(where: { target.matchesDomain($0) }) {
             return
         }
         switch mode {

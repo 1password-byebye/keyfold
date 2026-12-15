@@ -26,7 +26,7 @@ public struct PlatformAccountsView: View {
     }
 
     private var accounts: [LoginItem] {
-        vault.accounts(forDomain: domain)
+        vault.accounts(forGroupKey: domain)
     }
 
     public var body: some View {
@@ -38,7 +38,7 @@ public struct PlatformAccountsView: View {
                     VStack(spacing: 0) {
                         // Centered large platform emblem + title + domain
                         VStack(spacing: 8) {
-                            PlatformLogoView(domain: primary.domain, title: primary.title, size: 78)
+                            PlatformLogoView(domains: primary.domains, title: primary.title, size: 78)
                             Text(primary.title)
                                 .font(.system(size: 28, weight: .bold))
                                 .foregroundStyle(Indigo21.ink)
@@ -244,7 +244,7 @@ public struct PlatformAccountsView: View {
             if let primary = accounts.first {
                 AddLoginItemView(
                     vault: vault,
-                    mode: .addToPlatform(title: primary.title, domain: primary.domain)
+                    mode: .addToPlatform(title: primary.title, domains: primary.domains)
                 )
             }
         }
@@ -286,7 +286,7 @@ public struct SelectDefaultAccountSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     public var body: some View {
-        let site = vault.accounts(forDomain: domain)
+        let site = vault.accounts(forGroupKey: domain)
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("选择默认账号")

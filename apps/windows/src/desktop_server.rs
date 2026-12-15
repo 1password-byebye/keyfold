@@ -737,6 +737,22 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             ),
             Err(r) => r,
         },
+        ("POST", "/api/domains/suggest") => match parse_json::<DomainSuggestReq>(req) {
+            Ok(body) => {
+                let suggested = state.vault.suggest_platform_name(
+                    &body.domains,
+                    body.vault_id.as_deref(),
+                    &body.locale,
+                );
+                let refs: Vec<&str> = body.domains.iter().map(String::as_str).collect();
+                let normalized = keyfold_migration::domain::extract_domains_lossy(&refs);
+                api_result::<Value>(Ok(json!({
+                    "suggestedTitle": suggested.unwrap_or_default(),
+                    "normalizedDomains": normalized,
+                })))
+            }
+            Err(r) => r,
+        },
         ("POST", "/api/conflicts/demo") => api_result(
             state
                 .vault
@@ -744,17 +760,24 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                 .map(|()| json!({ "created": true })),
         ),
         ("POST", "/api/conflicts/resolve") => match parse_json::<ResolveConflictReq>(req) {
-            Ok(body) => api_result(state.vault.resolve_conflict(
-                &body.item_id,
-                body.title,
-                body.domain,
-                body.username,
-                body.password,
-                body.notes,
-                body.sections,
-                body.item_kind,
-                body.dev_meta,
-            )),
+            Ok(body) => {
+                let resolved_domain = if !body.domains.is_empty() {
+                    body.domains.join(",")
+                } else {
+                    body.domain
+                };
+                api_result(state.vault.resolve_conflict(
+                    &body.item_id,
+                    body.title,
+                    resolved_domain,
+                    body.username,
+                    body.password,
+                    body.notes,
+                    body.sections,
+                    body.item_kind,
+                    body.dev_meta,
+                ))
+            }
             Err(r) => r,
         },
         ("POST", "/api/sync/locked-mode") => match parse_json::<LockedModeReq>(req) {
@@ -1172,10 +1195,24 @@ fn default_words() -> usize {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct DomainSuggestReq {
+    #[serde(default)]
+    domains: Vec<String>,
+    #[serde(default)]
+    vault_id: Option<String>,
+    #[serde(default)]
+    locale: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ResolveConflictReq {
     item_id: String,
     title: String,
+    #[serde(default)]
     domain: String,
+    #[serde(default)]
+    domains: Vec<String>,
     username: String,
     password: String,
     #[serde(default)]

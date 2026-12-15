@@ -38,8 +38,8 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .locked: return "保险库已锁定，请先解锁"
-        case .emptyRequiredFields: return "请填写平台、域名、用户名和密码"
-        case .invalidDomain: return "仅填写完整域名，例如 example.com"
+        case .emptyRequiredFields: return "请填写必填项（平台名称、用户名和密码）"
+        case .invalidDomain: return kfTr("editor.invalidDomain")
         case .duplicateUsername: return "这个用户名已存在，请打开原账号编辑"
         case .duplicateIdentityName: return "请选择其他名称，以便区分身份"
         case .wrongCurrentPassword: return "当前主密码验证失败"
@@ -636,14 +636,48 @@ public final class VaultController: ObservableObject {
 
     // MARK: - Platform Grouping & Developer Multi-Kind Support
 
-    /// Returns all web login accounts matching exact `domain` inside the active identity
-    /// (strictly `.login` only so AK/SK, SSH, DB & Notes never leak into autofill).
+    /// Returns all web login accounts matching `domain` (exact, direct subdomain/parent, or same
+    /// registrable site across any of the item's domains), strictly `.login` only so AK/SK, SSH,
+    /// DB & Notes never leak into autofill.
     public func accounts(forDomain domain: String, vaultID: UUID? = nil) -> [LoginItem] {
-        let normalized = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let normalized = DomainDirectory.normalizeDomainInput(domain) else { return [] }
+        let reg = DomainDirectory.registrableDomain(for: normalized)
+        let scored: [(index: Int, rank: Int, item: LoginItem)] = items.enumerated().compactMap { idx, item in
+            guard item.itemKind == .login,
+                  vaultID == nil || item.vaultID == vaultID,
+                  let rank = item.matchRank(for: normalized) else {
+                return nil
+            }
+            return (idx, rank, item)
+        }
+        guard !scored.isEmpty else { return [] }
+        let defaults = activeProfile?.defaultAccountIDs ?? [:]
+        let preferredID = defaults[normalized] ?? defaults[reg]
+        let sorted = scored.sorted { a, b in
+            let aPref = (a.item.id == preferredID) || (preferredID == nil && defaults[a.item.groupKey] == a.item.id)
+            let bPref = (b.item.id == preferredID) || (preferredID == nil && defaults[b.item.groupKey] == b.item.id)
+            if aPref != bPref { return aPref }
+            if a.rank != b.rank { return a.rank > b.rank }
+            return a.index < b.index
+        }
+        return sorted.map(\.item)
+    }
+
+    /// Resolves accounts belonging to a UI `PlatformGroup` (`registrableDomain` for logins, or `item:<uuid>`).
+    public func accounts(forGroupKey key: String, vaultID: UUID? = nil) -> [LoginItem] {
+        if key.hasPrefix("item:") {
+            let rawUUID = String(key.dropFirst(5))
+            if let uuid = UUID(uuidString: rawUUID),
+               let found = items.first(where: { $0.id == uuid && (vaultID == nil || $0.vaultID == vaultID) }) {
+                return [found]
+            }
+            return []
+        }
+        let normalized = DomainDirectory.extractHostRaw(key)
         guard !normalized.isEmpty else { return [] }
         var matched = items.filter { item in
             item.itemKind == .login
-                && item.domain == normalized
+                && item.groupKey == normalized
                 && (vaultID == nil || item.vaultID == vaultID)
         }
         guard !matched.isEmpty else { return [] }
@@ -655,20 +689,24 @@ public final class VaultController: ObservableObject {
         return matched
     }
 
-    /// Resolves accounts for either an exact login domain OR a developer item groupKey (`item:<uuid>`).
-    public func accounts(forGroupKey key: String, vaultID: UUID? = nil) -> [LoginItem] {
-        if key.hasPrefix("item:") {
-            let rawUUID = String(key.dropFirst(5))
-            if let uuid = UUID(uuidString: rawUUID),
-               let found = items.first(where: { $0.id == uuid && (vaultID == nil || $0.vaultID == vaultID) }) {
-                return [found]
+    /// Offline platform name suggestion combining existing vault titles and the built-in domain directory.
+    public func suggestPlatformName(forDomains rawDomains: [String], vaultID: UUID? = nil) -> String? {
+        let normalized = DomainDirectory.normalizeDomainsLossy(rawDomains)
+        for host in normalized {
+            if let existing = accounts(forDomain: host, vaultID: vaultID).first,
+               !existing.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return existing.title
             }
-            return []
+            if vaultID != nil,
+               let existingAny = accounts(forDomain: host, vaultID: nil).first,
+               !existingAny.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return existingAny.title
+            }
         }
-        return accounts(forDomain: key, vaultID: vaultID)
+        return DomainDirectory.suggestPlatformName(forDomains: rawDomains)
     }
 
-    /// Groups login credentials by exact domain and lists developer items (AK/SSH/DB/Notes) individually.
+    /// Groups login credentials by registrable site domain and lists dev/domainless items individually.
     public func platformGroups(
         matching query: String = "",
         sortOrder: VaultSortOrder = .recent,
@@ -691,7 +729,7 @@ public final class VaultController: ObservableObject {
             let all = accounts(forGroupKey: key, vaultID: vaultID)
             let filtered = q.isEmpty ? all : all.filter { acc in
                 acc.title.lowercased().contains(q)
-                    || acc.domain.lowercased().contains(q)
+                    || acc.domains.contains(where: { $0.lowercased().contains(q) })
                     || acc.username.lowercased().contains(q)
                     || acc.subtitleText.lowercased().contains(q)
                     || acc.devMeta.provider.lowercased().contains(q)
@@ -726,10 +764,18 @@ public final class VaultController: ObservableObject {
 
     public func setDefaultAccount(_ accountID: UUID, forDomain domain: String) {
         guard var profile = activeProfile else { return }
-        let normalized = domain.lowercased()
-        guard items.contains(where: { $0.id == accountID && $0.itemKind == .login && $0.domain == normalized }) else { return }
+        let normalized = DomainDirectory.extractHostRaw(domain)
+        guard !normalized.isEmpty,
+              let target = items.first(where: { $0.id == accountID && $0.itemKind == .login }),
+              target.groupKey == normalized || target.matchesDomain(normalized) else {
+            return
+        }
         profile.defaultAccountIDs[normalized] = accountID
+        if target.groupKey != normalized && !target.groupKey.hasPrefix("item:") {
+            profile.defaultAccountIDs[target.groupKey] = accountID
+        }
         updateProfile(profile)
+        scheduleAutoFillIndexSync()
     }
 
     public func togglePlatformFavorite(domain: String, vaultID: UUID? = nil) throws {
@@ -1108,8 +1154,35 @@ public final class VaultController: ObservableObject {
     // MARK: - Save / Edit Encrypted Login Item (with Multi-Account & Custom Sections)
 
     public nonisolated static func isValidExactDomain(_ domain: String) -> Bool {
-        let pattern = #"^[a-z0-9-]+(\.[a-z0-9-]+)+$"#
-        return domain.range(of: pattern, options: .regularExpression) != nil
+        DomainDirectory.isValidNormalizedHost(domain)
+    }
+
+    /// Convenience single-domain overload forwarding to multi-domain `saveLoginItem(domains:)`.
+    public func saveLoginItem(
+        existingID: UUID? = nil,
+        vaultID: UUID? = nil,
+        itemKind: VaultItemKind = .login,
+        title: String,
+        domain: String,
+        username: String,
+        password: String,
+        notes: String = "",
+        devMeta: DevCredentialMeta = DevCredentialMeta(),
+        sections: [FieldSection]? = nil
+    ) throws -> LoginItem {
+        let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try saveLoginItem(
+            existingID: existingID,
+            vaultID: vaultID,
+            itemKind: itemKind,
+            title: title,
+            domains: trimmed.isEmpty ? [] : [trimmed],
+            username: username,
+            password: password,
+            notes: notes,
+            devMeta: devMeta,
+            sections: sections
+        )
     }
 
     public func saveLoginItem(
@@ -1117,7 +1190,7 @@ public final class VaultController: ObservableObject {
         vaultID: UUID? = nil,
         itemKind: VaultItemKind = .login,
         title: String,
-        domain: String,
+        domains: [String],
         username: String,
         password: String,
         notes: String = "",
@@ -1143,23 +1216,43 @@ public final class VaultController: ObservableObject {
             resolvedVaultID = try ensureDefaultVaultID()
         }
 
-        let cleanDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanDomains: [String]
+        switch itemKind {
+        case .login, .apiCredential:
+            guard let parsed = DomainDirectory.normalizeDomains(domains) else {
+                throw VaultActionError.invalidDomain
+            }
+            cleanDomains = parsed
+        case .server, .database, .secureNote:
+            cleanDomains = domains
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        }
+
         let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let existingSiteInVault = itemKind == .login ? accounts(forDomain: cleanDomain, vaultID: resolvedVaultID) : []
-        let existingSiteAny = itemKind == .login ? accounts(forDomain: cleanDomain) : []
-        let cleanTitle = (itemKind == .login ? (existingSiteInVault.first?.title ?? existingSiteAny.first?.title) : nil)
-            ?? title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetGroupKey: String? = (itemKind == .login && !cleanDomains.isEmpty)
+            ? DomainDirectory.registrableDomain(for: cleanDomains[0])
+            : nil
+        let existingSiteInVault = targetGroupKey.map { accounts(forGroupKey: $0, vaultID: resolvedVaultID) } ?? []
+
+        let rawTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle: String
+        if !rawTitle.isEmpty {
+            cleanTitle = rawTitle
+        } else if itemKind == .login, !cleanDomains.isEmpty {
+            cleanTitle = suggestPlatformName(forDomains: cleanDomains, vaultID: resolvedVaultID) ?? cleanDomains[0]
+        } else {
+            cleanTitle = ""
+        }
 
         switch itemKind {
         case .login:
-            guard !cleanTitle.isEmpty, !cleanDomain.isEmpty, !cleanUser.isEmpty, !password.isEmpty else {
+            guard !cleanTitle.isEmpty, !cleanUser.isEmpty, !password.isEmpty else {
                 throw VaultActionError.emptyRequiredFields
             }
-            guard Self.isValidExactDomain(cleanDomain) else {
-                throw VaultActionError.invalidDomain
-            }
-            if existingSiteInVault.contains(where: { $0.username == cleanUser && $0.id != existingID }) {
+            if !cleanDomains.isEmpty,
+               existingSiteInVault.contains(where: { $0.username == cleanUser && $0.id != existingID }) {
                 throw VaultActionError.duplicateUsername
             }
         case .apiCredential:
@@ -1199,7 +1292,7 @@ public final class VaultController: ObservableObject {
             isDeleted: false,
             itemKind: itemKind,
             title: cleanTitle,
-            domain: cleanDomain,
+            domains: cleanDomains,
             username: cleanUser,
             password: password,
             notes: cleanNotes,
@@ -1866,7 +1959,8 @@ public final class VaultController: ObservableObject {
     public func resolveConflict(
         itemID: UUID,
         title: String,
-        domain: String,
+        domain: String = "",
+        domains: [String]? = nil,
         username: String,
         password: String,
         notes: String,
@@ -1892,13 +1986,20 @@ public final class VaultController: ObservableObject {
         } else {
             resolvedVaultID = try ensureDefaultVaultID()
         }
+        let resolvedDomains: [String]
+        if let domains {
+            resolvedDomains = DomainDirectory.normalizeDomainsLossy(domains)
+        } else {
+            let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            resolvedDomains = trimmed.isEmpty ? [] : [trimmed]
+        }
         let merged = LoginItem(
             id: itemID,
             vaultID: resolvedVaultID,
             isDeleted: false,
             itemKind: resolvedKind,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            domain: domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            domains: resolvedDomains,
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             password: password,
             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),

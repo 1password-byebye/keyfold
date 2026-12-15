@@ -79,7 +79,7 @@
     <string name="kf_autofill_extTitle">Keyfold AutoFill</string>
     <string name="kf_autofill_fillOtp">Fill Code</string>
     <string name="kf_autofill_fillPassword">AutoFill</string>
-    <string name="kf_autofill_matchedSection">Exact Match ({domain})</string>
+    <string name="kf_autofill_matchedSection">Matched for {domain}</string>
     <string name="kf_autofill_noMatchingLogins">No login saved for this domain. Search below or switch identity.</string>
     <string name="kf_autofill_noProfiles">Open Keyfold and create a profile first.</string>
     <string name="kf_autofill_openSettings">Open AutoFill Settings</string>
@@ -268,7 +268,16 @@
     <string name="kf_dev_sshPrivateKeyShort">SSH Private Key PEM (Optional)</string>
     <string name="kf_dev_sshPublicKey">SSH Public Key (Optional)</string>
     <string name="kf_dev_sslMode">SSL Mode</string>
-    <string name="kf_ext_description">Save passwords, fill logins and generate verification codes. Keyfold only offers logins when the domain matches exactly.</string>
+    <string name="kf_editor_addDomain">Add Another Domain</string>
+    <string name="kf_editor_autoNameHint">Auto-detected from domain; edit anytime</string>
+    <string name="kf_editor_domainPlaceholder">e.g. apple.com or paste URL</string>
+    <string name="kf_editor_domains">Website Domains</string>
+    <string name="kf_editor_domainsOptionalHint">Add multiple domains (e.g. apple.com, icloud.com). Subdomains match automatically; leaving blank is also allowed.</string>
+    <string name="kf_editor_invalidDomain">Enter a valid domain or URL (lookalike domains are blocked), or leave blank</string>
+    <string name="kf_editor_itemName">Item Name</string>
+    <string name="kf_editor_platformName">Platform Name</string>
+    <string name="kf_editor_removeDomain">Remove domain</string>
+    <string name="kf_ext_description">Save passwords, fill logins and generate verification codes. Supports multiple domains and same-site subdomains while blocking lookalike sites.</string>
     <string name="kf_ext_name">Keyfold Password Manager</string>
     <string name="kf_ext_shortName">Keyfold</string>
     <string name="kf_extension_choose">Choose a browser</string>
@@ -336,7 +345,7 @@
     <string name="kf_kind_apiCredentialShort">API·AK</string>
     <string name="kf_kind_database">Database</string>
     <string name="kf_kind_databaseShort">Database</string>
-    <string name="kf_kind_domainExactNotice">Autofill is offered only on an exact domain match.</string>
+    <string name="kf_kind_domainExactNotice">Supports multiple domains and matches same-site subdomains; lookalike domains are blocked.</string>
     <string name="kf_kind_isolationNotice">These items won’t be filled into web pages.</string>
     <string name="kf_kind_login">Web Login</string>
     <string name="kf_kind_loginShort">Login</string>

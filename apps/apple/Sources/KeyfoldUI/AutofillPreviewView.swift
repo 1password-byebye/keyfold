@@ -27,7 +27,7 @@ public struct AutofillPreviewView: View {
         if !vault.accounts(forDomain: "github.com").isEmpty {
             return "github.com"
         }
-        return vault.platformGroups().first?.domain ?? "github.com"
+        return vault.platformGroups().first(where: { $0.itemKind == .login && !$0.allDomains.isEmpty })?.allDomains.first ?? "github.com"
     }
 
     private var matchingAccounts: [LoginItem] {
@@ -157,7 +157,7 @@ public struct AutofillPreviewView: View {
             HStack(spacing: 5) {
                 Image(systemName: "checkmark.shield")
                     .font(.system(size: 16, weight: .semibold))
-                Text("域名完全匹配 · \(targetDomain)")
+                Text("域名安全匹配 · \(targetDomain)")
                     .font(.system(size: 15, weight: .medium))
             }
             .foregroundStyle(Indigo21.ok)
@@ -278,7 +278,7 @@ public struct AutofillPreviewView: View {
             Text("没有匹配的登录信息")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(Indigo21.ink)
-            Text("当前身份「\(vault.activeProfile?.displayName ?? "")」没有保存 \(targetDomain) 的密码。只会列出当前身份下网址完全匹配的账号。")
+            Text("当前身份「\(vault.activeProfile?.displayName ?? "")」没有保存 \(targetDomain) 的密码。只会列出当前身份下域名安全匹配的账号。")
                 .font(.system(size: 14.5))
                 .foregroundStyle(Indigo21.sub)
                 .multilineTextAlignment(.center)

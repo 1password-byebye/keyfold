@@ -304,7 +304,7 @@ struct MacMigrationCenterDetailView: View {
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(Indigo21.ink)
                                     .lineLimit(1)
-                                Text(it.domain.isEmpty ? (it.devMeta.host.isEmpty ? it.username : it.devMeta.host) : it.domain)
+                                Text(it.domains.isEmpty ? (it.devMeta.host.isEmpty ? it.username : it.devMeta.host) : it.domains.joined(separator: " · "))
                                     .font(.system(size: 12, design: .monospaced))
                                     .foregroundStyle(Indigo21.sub)
                                     .lineLimit(1)

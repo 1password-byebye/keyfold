@@ -498,16 +498,45 @@ class VaultController(
     // MARK: - Platform Grouping & Multi-Kind Isolation
 
     /**
-     * Exact-domain lookup strictly restricted to `VaultItemKind.LOGIN` so developer credentials
-     * (AK/SK, SSH private keys, database passwords, secure notes) NEVER appear in web/OS autofill.
+     * Domain/subdomain/eTLD+1 lookup strictly restricted to `VaultItemKind.LOGIN` so developer
+     * credentials (AK/SK, SSH private keys, database passwords, secure notes) NEVER appear in autofill.
      */
     fun accounts(forDomain: String, vaultId: String? = null): List<LoginItem> {
         val state = _uiState.value
-        val normalized = forDomain.trim().lowercase()
+        val normalized = DomainDirectory.normalizeDomainInput(forDomain) ?: return emptyList()
+        val reg = DomainDirectory.registrableDomain(normalized)
+        val scored = state.items.mapIndexedNotNull { idx, item ->
+            if (item.resolvedItemKind != VaultItemKind.LOGIN) return@mapIndexedNotNull null
+            if (vaultId != null && item.vaultId != vaultId) return@mapIndexedNotNull null
+            val rank = item.matchRank(normalized) ?: return@mapIndexedNotNull null
+            Triple(idx, rank, item)
+        }
+        if (scored.isEmpty()) return emptyList()
+        val defaults = state.activeProfile?.defaultAccountIDs ?: emptyMap()
+        val preferredId = defaults[normalized] ?: defaults[reg]
+        return scored.sortedWith { a, b ->
+            val aPref = (a.third.id == preferredId) || (preferredId == null && defaults[a.third.groupKey] == a.third.id)
+            val bPref = (b.third.id == preferredId) || (preferredId == null && defaults[b.third.groupKey] == b.third.id)
+            when {
+                aPref != bPref -> if (aPref) -1 else 1
+                a.second != b.second -> b.second.compareTo(a.second)
+                else -> a.first.compareTo(b.first)
+            }
+        }.map { it.third }
+    }
+
+    fun accountsForGroupKey(groupKey: String, vaultId: String? = null): List<LoginItem> {
+        if (groupKey.startsWith("item:")) {
+            val targetId = groupKey.removePrefix("item:")
+            return _uiState.value.items.filter { it.id == targetId && (vaultId == null || it.vaultId == vaultId) }
+        }
+        val state = _uiState.value
+        val normalized = DomainDirectory.extractHostRaw(groupKey)
+        if (normalized.isEmpty()) return emptyList()
         val matched = state.items
             .filter {
                 it.resolvedItemKind == VaultItemKind.LOGIN &&
-                    it.domain == normalized &&
+                    it.groupKey == normalized &&
                     (vaultId == null || it.vaultId == vaultId)
             }
             .toMutableList()
@@ -523,12 +552,16 @@ class VaultController(
         return matched
     }
 
-    fun accountsForGroupKey(groupKey: String, vaultId: String? = null): List<LoginItem> {
-        if (groupKey.startsWith("item:")) {
-            val targetId = groupKey.removePrefix("item:")
-            return _uiState.value.items.filter { it.id == targetId && (vaultId == null || it.vaultId == vaultId) }
+    fun suggestPlatformName(rawDomains: List<String>, vaultId: String? = null): String? {
+        val normalized = DomainDirectory.normalizeDomainsLossy(rawDomains)
+        for (host in normalized) {
+            val existing = accounts(host, vaultId).firstOrNull()
+                ?: if (vaultId != null) accounts(host, null).firstOrNull() else null
+            if (existing != null && existing.title.isNotBlank()) {
+                return existing.title
+            }
         }
-        return accounts(groupKey, vaultId)
+        return DomainDirectory.suggestPlatformName(rawDomains)
     }
 
     fun platformGroups(
@@ -552,7 +585,7 @@ class VaultController(
             val filtered = if (q.isEmpty()) all else all.filter { acc ->
                 val meta = acc.resolvedDevMeta
                 acc.title.lowercase().contains(q)
-                    || acc.domain.lowercase().contains(q)
+                    || acc.resolvedDomains.any { it.contains(q) }
                     || acc.username.lowercase().contains(q)
                     || acc.subtitleText.lowercase().contains(q)
                     || meta.provider.lowercase().contains(q)
@@ -576,12 +609,18 @@ class VaultController(
 
     fun setDefaultAccount(accountId: String, domain: String) {
         val profile = activeProfile ?: return
-        val normalized = domain.trim().lowercase()
-        if (_uiState.value.items.none {
-                it.id == accountId && it.resolvedItemKind == VaultItemKind.LOGIN && it.domain == normalized
+        val normalized = DomainDirectory.extractHostRaw(domain)
+        if (normalized.isEmpty()) return
+        val target = _uiState.value.items.firstOrNull {
+            it.id == accountId && it.resolvedItemKind == VaultItemKind.LOGIN
+        } ?: return
+        if (target.groupKey != normalized && !target.matchesDomain(normalized)) return
+        val newDefaults = profile.defaultAccountIDs.toMutableMap().apply {
+            put(normalized, accountId)
+            if (target.groupKey != normalized && !target.groupKey.startsWith("item:")) {
+                put(target.groupKey, accountId)
             }
-        ) return
-        val newDefaults = profile.defaultAccountIDs.toMutableMap().apply { put(normalized, accountId) }
+        }
         updateProfile(profile.copy(defaultAccountIDs = newDefaults))
     }
 
@@ -960,9 +999,8 @@ class VaultController(
 
     companion object {
         const val EMERGENCY_KIT_NOTE_FORMAT = "emergency-kit"
-        private val EXACT_DOMAIN_REGEX = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$")
 
-        fun isValidExactDomain(domain: String): Boolean = EXACT_DOMAIN_REGEX.matches(domain)
+        fun isValidExactDomain(domain: String): Boolean = DomainDirectory.isValidNormalizedHost(domain)
 
         /**
          * Matches Apple `VaultController.computePairingOfferFingerprint` byte-for-byte
@@ -994,7 +1032,8 @@ class VaultController(
         vaultId: String? = null,
         itemKind: VaultItemKind = VaultItemKind.LOGIN,
         title: String,
-        domain: String,
+        domain: String = "",
+        domains: List<String>? = null,
         username: String,
         password: String,
         notes: String = "",
@@ -1020,15 +1059,35 @@ class VaultController(
             else -> ensureDefaultVaultId()
         }
 
-        val cleanDomain = domain.trim().lowercase()
+        val rawDomains = domains ?: if (domain.isBlank()) emptyList() else listOf(domain)
+        val cleanDomains: List<String> = when (itemKind) {
+            VaultItemKind.LOGIN, VaultItemKind.API_CREDENTIAL -> {
+                DomainDirectory.normalizeDomains(rawDomains)
+                    ?: throw VaultActionException(
+                        VaultActionException.Kind.INVALID_DOMAIN,
+                        KeyfoldI18n.tr(appContext, "editor.invalidDomain")
+                    )
+            }
+            VaultItemKind.SERVER, VaultItemKind.DATABASE, VaultItemKind.SECURE_NOTE -> {
+                rawDomains.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+            }
+        }
+        val cleanDomain = cleanDomains.firstOrNull() ?: ""
         val cleanUser = username.trim()
         val cleanMeta = devMeta.safe()
-        val existingSiteInVault = if (itemKind == VaultItemKind.LOGIN) accounts(cleanDomain, resolvedVaultId) else emptyList()
-        val existingSiteAny = if (itemKind == VaultItemKind.LOGIN) accounts(cleanDomain) else emptyList()
-        val cleanTitle = if (itemKind == VaultItemKind.LOGIN) {
-            existingSiteInVault.firstOrNull()?.title ?: existingSiteAny.firstOrNull()?.title ?: title.trim()
+        val targetGroupKey = if (itemKind == VaultItemKind.LOGIN && cleanDomain.isNotEmpty()) {
+            DomainDirectory.registrableDomain(cleanDomain)
         } else {
-            title.trim()
+            null
+        }
+        val existingSiteInVault = targetGroupKey?.let { accountsForGroupKey(it, resolvedVaultId) } ?: emptyList()
+
+        val cleanTitle = title.trim().ifEmpty {
+            if (itemKind == VaultItemKind.LOGIN && cleanDomains.isNotEmpty()) {
+                suggestPlatformName(cleanDomains, resolvedVaultId) ?: cleanDomain
+            } else {
+                ""
+            }
         }
 
         if (cleanTitle.isEmpty()) {
@@ -1037,13 +1096,10 @@ class VaultController(
 
         when (itemKind) {
             VaultItemKind.LOGIN -> {
-                if (cleanDomain.isEmpty() || cleanUser.isEmpty() || password.isEmpty()) {
-                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写平台、域名、用户名和密码")
+                if (cleanUser.isEmpty() || password.isEmpty()) {
+                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写平台名称、用户名和密码")
                 }
-                if (!isValidExactDomain(cleanDomain)) {
-                    throw VaultActionException(VaultActionException.Kind.INVALID_DOMAIN, "仅填写完整域名，例如 example.com")
-                }
-                if (existingSiteInVault.any { it.username == cleanUser && it.id != existingId }) {
+                if (cleanDomains.isNotEmpty() && existingSiteInVault.any { it.username == cleanUser && it.id != existingId }) {
                     throw VaultActionException(VaultActionException.Kind.DUPLICATE_USERNAME, "这个用户名已存在，请打开原账号编辑")
                 }
             }
@@ -1051,9 +1107,6 @@ class VaultController(
             VaultItemKind.API_CREDENTIAL -> {
                 if (cleanUser.isEmpty() && password.isEmpty()) {
                     throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写 Access Key (AK) 或 Secret Key / Token")
-                }
-                if (cleanDomain.isNotEmpty() && !isValidExactDomain(cleanDomain)) {
-                    throw VaultActionException(VaultActionException.Kind.INVALID_DOMAIN, "关联控制台域名格式无效，例如 aliyun.com")
                 }
             }
 
@@ -1093,7 +1146,7 @@ class VaultController(
             isDeleted = false,
             itemKind = itemKind,
             title = cleanTitle,
-            domain = cleanDomain,
+            domains = cleanDomains,
             username = cleanUser,
             password = password,
             notes = notes.trim(),
@@ -1703,7 +1756,8 @@ class VaultController(
     fun resolveConflict(
         itemId: String,
         title: String,
-        domain: String,
+        domain: String = "",
+        domains: List<String>? = null,
         username: String,
         password: String,
         notes: String,
@@ -1728,13 +1782,19 @@ class VaultController(
         val resolvedVaultId = conflict.branches.firstOrNull { b ->
             _uiState.value.vaults.any { it.id == b.vaultId }
         }?.vaultId ?: ensureDefaultVaultId()
+        val resolvedDomains = if (domains != null) {
+            DomainDirectory.normalizeDomainsLossy(domains)
+        } else {
+            val d = domain.trim().lowercase()
+            if (d.isEmpty()) emptyList() else listOf(d)
+        }
         val merged = LoginItem(
             id = itemId,
             vaultId = resolvedVaultId,
             isDeleted = false,
             itemKind = resolvedKind,
             title = title.trim(),
-            domain = domain.trim().lowercase(),
+            domains = resolvedDomains,
             username = username.trim(),
             password = password,
             notes = notes.trim(),

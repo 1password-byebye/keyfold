@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod csv_parser;
+pub mod domain;
 pub mod json;
 pub mod providers;
 pub mod zip_inflate;
@@ -235,7 +236,7 @@ pub struct MigratedVaultItem {
     /// One of Keyfold's 5 kinds: `login`, `apiCredential`, `server`, `database`, `secureNote`.
     pub item_kind: String,
     pub title: String,
-    pub domain: String,
+    pub domains: Vec<String>,
     pub username: String,
     pub password: String,
     pub totp_secret: String,
@@ -246,6 +247,10 @@ pub struct MigratedVaultItem {
 }
 
 impl MigratedVaultItem {
+    pub fn primary_domain(&self) -> &str {
+        self.domains.first().map(String::as_str).unwrap_or("")
+    }
+
     pub fn to_json(&self) -> JsonValue {
         obj(vec![
             ("sourceId", jstr(&self.source_id)),
@@ -253,7 +258,10 @@ impl MigratedVaultItem {
             ("sourceCategory", jstr(&self.source_category)),
             ("itemKind", jstr(&self.item_kind)),
             ("title", jstr(&self.title)),
-            ("domain", jstr(&self.domain)),
+            (
+                "domains",
+                JsonValue::Array(self.domains.iter().map(jstr).collect()),
+            ),
             ("username", jstr(&self.username)),
             ("password", jstr(&self.password)),
             ("totpSecret", jstr(&self.totp_secret)),
@@ -447,39 +455,9 @@ impl MigrationRegistry {
     }
 }
 
-/// Extracts an exact normalized ASCII lowercase hostname from a URL or bare host string.
+/// Extracts a normalized ASCII lowercase hostname from a URL or bare host string.
 pub fn extract_exact_domain(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let without_scheme = if let Some(idx) = trimmed.find("://") {
-        trimmed.get(idx + 3..).unwrap_or("")
-    } else {
-        trimmed
-    };
-    let authority = without_scheme
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("")
-        .trim();
-    // Strip optional userinfo (`user:pass@host`)
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    // Strip IPv6 brackets or trailing `:port`
-    let host = if host_port.starts_with('[') {
-        host_port
-            .trim_start_matches('[')
-            .split(']')
-            .next()
-            .unwrap_or("")
-    } else {
-        host_port.split(':').next().unwrap_or(host_port)
-    };
-    let clean = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    if clean.is_empty() || clean.contains(char::is_whitespace) {
-        return String::new();
-    }
-    clean
+    domain::extract_host_raw(raw)
 }
 
 /// Extracts and validates an RFC 4648 Base32 TOTP secret from either an `otpauth://totp/...`

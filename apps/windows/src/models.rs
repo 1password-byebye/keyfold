@@ -701,7 +701,7 @@ pub struct LoginItem {
     #[serde(default)]
     pub title: String,
     #[serde(default)]
-    pub domain: String,
+    pub domains: Vec<String>,
     #[serde(default)]
     pub username: String,
     #[serde(default)]
@@ -751,9 +751,37 @@ impl LoginItem {
         }
     }
 
+    pub fn primary_domain(&self) -> &str {
+        self.domains.first().map(String::as_str).unwrap_or("")
+    }
+
+    pub fn match_rank(&self, target_host: &str) -> Option<u8> {
+        if self.item_kind != VaultItemKind::Login {
+            return None;
+        }
+        keyfold_migration::domain::domains_match_rank(&self.domains, target_host)
+    }
+
+    pub fn matches_domain(&self, target_host: &str) -> bool {
+        self.match_rank(target_host).is_some()
+    }
+
+    pub fn display_domains_summary(&self) -> String {
+        match self.domains.first() {
+            Some(first) if !first.is_empty() => {
+                if self.domains.len() > 1 {
+                    format!("{first} +{}", self.domains.len() - 1)
+                } else {
+                    first.clone()
+                }
+            }
+            _ => String::new(),
+        }
+    }
+
     pub fn group_key(&self) -> String {
-        if self.item_kind == VaultItemKind::Login {
-            self.domain.clone()
+        if self.item_kind == VaultItemKind::Login && !self.primary_domain().is_empty() {
+            keyfold_migration::domain::registrable_domain(self.primary_domain())
         } else {
             format!("item:{}", self.id)
         }
@@ -788,7 +816,7 @@ impl LoginItem {
             }
             VaultItemKind::Server => {
                 let host = if m.host.trim().is_empty() {
-                    self.domain.trim()
+                    self.primary_domain().trim()
                 } else {
                     m.host.trim()
                 };

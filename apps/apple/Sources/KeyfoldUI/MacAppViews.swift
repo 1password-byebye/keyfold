@@ -41,7 +41,7 @@ public struct KeyfoldMacRootView: View {
     @State private var showAuthorizeDevice = false
     @State private var showRecoverySheet: Bool = false
     @State private var showAddLoginSheet: Bool = false
-    @State private var addToPlatformTarget: (title: String, domain: String)?
+    @State private var addToPlatformTarget: (title: String, domains: [String])?
     @State private var editingAccount: LoginItem?
     @State private var showCreateVaultSheet: Bool = false
     @State private var editingVault: VaultRecord?
@@ -156,7 +156,7 @@ public struct KeyfoldMacRootView: View {
             set: { if !$0 { addToPlatformTarget = nil } }
         )) {
             if let target = addToPlatformTarget {
-                AddLoginItemView(vault: vault, mode: .addToPlatform(title: target.title, domain: target.domain))
+                AddLoginItemView(vault: vault, mode: .addToPlatform(title: target.title, domains: target.domains))
                     .frame(minWidth: 540, minHeight: 640)
             }
         }
@@ -871,7 +871,7 @@ public struct KeyfoldMacRootView: View {
                                 selectedAccountID = group.primaryAccount.id
                             } label: {
                                 HStack(spacing: 11) {
-                                    PlatformLogoView(domain: group.domain, title: group.title, size: 38, itemKind: group.itemKind)
+                                    PlatformLogoView(domains: group.allDomains, title: group.title, size: 38, itemKind: group.itemKind)
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 5) {
                                             Text(group.title)
@@ -887,7 +887,7 @@ public struct KeyfoldMacRootView: View {
                                                 Circle().fill(Indigo21.danger).frame(width: 7, height: 7)
                                             }
                                         }
-                                        Text(group.isMultiAccount ? group.domain : group.primaryAccount.subtitleText)
+                                        Text(group.isMultiAccount ? group.displayDomain : group.primaryAccount.subtitleText)
                                             .font(.system(size: 12.5))
                                             .foregroundStyle(Indigo21.sub)
                                             .lineLimit(1)
@@ -1140,7 +1140,7 @@ private struct MacPlatformInspectorView: View {
     let domain: String
     var vaultFilterID: UUID? = nil
     @Binding var selectedAccountID: UUID?
-    let onAddAccountToPlatform: (String, String) -> Void
+    let onAddAccountToPlatform: (String, [String]) -> Void
     let onEditAccount: (LoginItem) -> Void
     let onToast: (String) -> Void
 
@@ -1199,7 +1199,7 @@ private struct MacPlatformInspectorView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     // Platform + Multi-Account Header
                     HStack(spacing: 16) {
-                        PlatformLogoView(domain: account.domain, title: account.title, size: 60, itemKind: account.itemKind)
+                        PlatformLogoView(domains: account.domains, title: account.title, size: 60, itemKind: account.itemKind)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
                                 Text(account.title)
@@ -1216,12 +1216,15 @@ private struct MacPlatformInspectorView: View {
                             }
                             if account.itemKind == .login {
                                 HStack(spacing: 8) {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "globe")
-                                        Text(account.domain)
+                                    if !account.domains.isEmpty {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "globe")
+                                            Text(account.domains.joined(separator: " · "))
+                                                .lineLimit(1)
+                                        }
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(Indigo21.sub)
                                     }
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Indigo21.sub)
                                     inspectorVaultControl(for: account)
                                 }
                             } else {
@@ -1240,7 +1243,7 @@ private struct MacPlatformInspectorView: View {
 
                         if account.itemKind == .login {
                             Button {
-                                onAddAccountToPlatform(account.title, account.domain)
+                                onAddAccountToPlatform(account.title, account.domains)
                             } label: {
                                 Label("添加账号", systemImage: "plus")
                                     .font(.system(size: 13.5, weight: .semibold))
@@ -1268,7 +1271,7 @@ private struct MacPlatformInspectorView: View {
                                 Spacer()
                                 if account.id != accounts.first?.id {
                                     Button("设为默认账号") {
-                                        vault.setDefaultAccount(account.id, forDomain: account.domain)
+                                        vault.setDefaultAccount(account.id, forDomain: account.groupKey)
                                         onToast("已将 \(account.username) 设为默认账号")
                                     }
                                     .font(.system(size: 13, weight: .semibold))
@@ -1602,7 +1605,7 @@ private struct MacConflictWorkbenchView: View {
                                                     _ = try vault.resolveConflict(
                                                         itemID: conflict.id,
                                                         title: branch.title,
-                                                        domain: branch.domain,
+                                                        domains: branch.domains,
                                                         username: branch.username,
                                                         password: branch.password,
                                                         notes: branch.notes,

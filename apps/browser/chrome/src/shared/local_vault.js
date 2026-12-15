@@ -9,9 +9,13 @@ import {
   base64ToBytes,
   bytesToBase64,
   computeWebCryptoTotp,
+  domainsMatchRank,
   generateWebCryptoPassword,
+  normalizeDomains,
   normalizeExactDomain,
-  randomBytes
+  randomBytes,
+  registrableDomain,
+  suggestPlatformName
 } from './security.js';
 
 const encoder = new TextEncoder();
@@ -297,20 +301,28 @@ export class LocalEncryptedVault {
     if (!this.isUnlocked()) throw new Error('vault_locked');
     const check = normalizeExactDomain(domain);
     if (!check.ok) throw new Error(check.reason);
-    const accounts = this._items
-      .filter((i) => normalizeItemKind(i.itemKind) === 'login' && i.domain === check.domain)
-      .map((i, idx) => ({
+    const getDomains = (i) => (Array.isArray(i.domains) ? i.domains : (i.domain ? [i.domain] : []));
+    const scored = this._items
+      .filter((i) => normalizeItemKind(i.itemKind) === 'login')
+      .map((i) => ({ i, rank: domainsMatchRank(getDomains(i), check.domain) }))
+      .filter((x) => x.rank !== null)
+      .sort((a, b) => b.rank - a.rank);
+    const accounts = scored.map(({ i }, idx) => {
+      const doms = getDomains(i);
+      return {
         id: i.id,
         itemKind: 'login',
         title: i.title,
-        domain: i.domain,
+        domain: doms[0] || '',
+        domains: doms,
         username: i.username,
         subtitle: computeSubtitle(i),
         devMeta: {},
         hasTotp: Boolean(i.totpSecret && i.totpSecret.trim()),
         isDefault: idx === 0,
         updatedAtMs: i.updatedAtMs || 0
-      }));
+      };
+    });
     return { domain: check.domain, accounts };
   }
 
@@ -318,6 +330,7 @@ export class LocalEncryptedVault {
     if (!this.isUnlocked()) throw new Error('vault_locked');
     const q = String(query || '').trim().toLowerCase();
     const kf = String(itemKind || '').trim();
+    const getDomains = (i) => (Array.isArray(i.domains) ? i.domains : (i.domain ? [i.domain] : []));
     const items = this._items
       .filter((i) => !kf || kf === 'all' || normalizeItemKind(i.itemKind) === kf)
       .filter((i) => {
@@ -328,24 +341,28 @@ export class LocalEncryptedVault {
           .some(([, v]) => String(v || '').toLowerCase().includes(q));
         return (
           (i.title || '').toLowerCase().includes(q) ||
-          (i.domain || '').toLowerCase().includes(q) ||
+          getDomains(i).some((d) => d.toLowerCase().includes(q)) ||
           (i.username || '').toLowerCase().includes(q) ||
           sub.includes(q) ||
           metaMatch ||
           (normalizeItemKind(i.itemKind) === 'secureNote' && (i.notes || '').toLowerCase().includes(q))
         );
       })
-      .map((i) => ({
-        id: i.id,
-        itemKind: normalizeItemKind(i.itemKind),
-        title: i.title,
-        domain: i.domain || '',
-        username: i.username || '',
-        subtitle: computeSubtitle(i),
-        devMeta: sanitizeDevMeta(i.devMeta, false),
-        hasTotp: Boolean(i.totpSecret && i.totpSecret.trim()),
-        updatedAtMs: i.updatedAtMs || 0
-      }));
+      .map((i) => {
+        const doms = getDomains(i);
+        return {
+          id: i.id,
+          itemKind: normalizeItemKind(i.itemKind),
+          title: i.title,
+          domain: doms[0] || '',
+          domains: doms,
+          username: i.username || '',
+          subtitle: computeSubtitle(i),
+          devMeta: sanitizeDevMeta(i.devMeta, false),
+          hasTotp: Boolean(i.totpSecret && i.totpSecret.trim()),
+          updatedAtMs: i.updatedAtMs || 0
+        };
+      });
     return { items };
   }
 
@@ -354,9 +371,10 @@ export class LocalEncryptedVault {
     const item = this._items.find((i) => i.id === itemId);
     if (!item) throw new Error('item_not_found');
     const kind = normalizeItemKind(item.itemKind);
+    const doms = Array.isArray(item.domains) ? item.domains : (item.domain ? [item.domain] : []);
     if (expectedDomain) {
       const check = normalizeExactDomain(expectedDomain);
-      if (!check.ok || kind !== 'login' || check.domain !== item.domain) {
+      if (!check.ok || kind !== 'login' || domainsMatchRank(doms, check.domain) === null) {
         throw new Error('domain_mismatch_blocked');
       }
     }
@@ -373,7 +391,8 @@ export class LocalEncryptedVault {
       id: item.id,
       itemKind: kind,
       title: item.title,
-      domain: item.domain || '',
+      domain: doms[0] || '',
+      domains: doms,
       username: item.username || '',
       password: item.password || '',
       notes: item.notes || '',
@@ -390,8 +409,9 @@ export class LocalEncryptedVault {
     if (!check.ok) throw new Error(check.reason);
     const user = String(username || '').trim();
     if (!user || !password) return { action: 'ignore' };
+    const getDomains = (i) => (Array.isArray(i.domains) ? i.domains : (i.domain ? [i.domain] : []));
     const existing = this._items.find(
-      (i) => normalizeItemKind(i.itemKind) === 'login' && i.domain === check.domain && i.username === user
+      (i) => normalizeItemKind(i.itemKind) === 'login' && domainsMatchRank(getDomains(i), check.domain) !== null && i.username === user
     );
     if (existing) {
       if (existing.password === password) return { action: 'unchanged' };
@@ -410,6 +430,7 @@ export class LocalEncryptedVault {
     itemKind = 'login',
     title,
     domain = '',
+    domains = null,
     username = '',
     password = '',
     notes = '',
@@ -423,24 +444,25 @@ export class LocalEncryptedVault {
     const cleanUser = String(username || '').trim();
     const cleanNotes = String(notes || '');
     const cleanMeta = sanitizeDevMeta(devMeta, true);
-    let cleanDomain = String(domain || '').trim().toLowerCase();
+    const rawDomains = Array.isArray(domains) ? domains : (domain ? [domain] : []);
+    let cleanDomains = [];
 
     if (kind === 'login') {
-      const check = normalizeExactDomain(cleanDomain);
-      if (!check.ok) throw new Error(check.reason);
-      cleanDomain = check.domain;
+      const parsed = normalizeDomains(rawDomains);
+      if (parsed === null) throw new Error('invalid_domain');
+      cleanDomains = parsed;
       if (!cleanUser || !password) throw new Error('empty_required_fields');
     } else {
       if (!cleanTitle) throw new Error('empty_title');
-      if (cleanDomain) {
-        const check = normalizeExactDomain(cleanDomain);
-        if (!check.ok) throw new Error(check.reason);
-        cleanDomain = check.domain;
+      if (rawDomains.some((d) => String(d || '').trim())) {
+        const parsed = normalizeDomains(rawDomains);
+        if (parsed === null) throw new Error('invalid_domain');
+        cleanDomains = parsed;
       }
       if (kind === 'apiCredential' && !cleanUser && !password) {
         throw new Error('empty_required_fields');
       }
-      if (kind === 'server' && !(cleanMeta.host || cleanDomain)) {
+      if (kind === 'server' && !(cleanMeta.host || cleanDomains[0])) {
         throw new Error('empty_host');
       }
       if (kind === 'database' && !cleanMeta.host) {
@@ -451,24 +473,28 @@ export class LocalEncryptedVault {
       }
     }
 
+    const cleanDomain = cleanDomains[0] || '';
     const store = await this._loadStore();
     const profile = store.profiles.find((p) => p.id === this._activeProfileId);
     if (!profile) throw new Error('identity_not_found');
 
+    const targetReg = cleanDomain ? registrableDomain(cleanDomain) : '';
     const existing =
       existingById ||
-      (kind === 'login'
-        ? this._items.find(
-            (i) => normalizeItemKind(i.itemKind) === 'login' && i.domain === cleanDomain && i.username === cleanUser
-          )
+      (kind === 'login' && targetReg
+        ? this._items.find((i) => {
+            const doms = Array.isArray(i.domains) ? i.domains : (i.domain ? [i.domain] : []);
+            return normalizeItemKind(i.itemKind) === 'login' && doms[0] && registrableDomain(doms[0]) === targetReg && i.username === cleanUser;
+          })
         : null) ||
       null;
 
     const item = {
       id: existing ? existing.id : makeHexId('itm_', 12),
       itemKind: kind,
-      title: cleanTitle || existing?.title || cleanDomain || '未命名凭据',
+      title: cleanTitle || existing?.title || (cleanDomain ? (suggestPlatformName(cleanDomain) || cleanDomain) : '未命名凭据'),
       domain: cleanDomain,
+      domains: cleanDomains,
       username: cleanUser,
       password: String(password || ''),
       notes: cleanNotes || (existingId ? '' : existing?.notes || ''),
@@ -507,6 +533,7 @@ export class LocalEncryptedVault {
         itemKind: item.itemKind,
         title: item.title,
         domain: item.domain,
+        domains: item.domains,
         username: item.username,
         subtitle: computeSubtitle(item),
         devMeta: sanitizeDevMeta(item.devMeta, false),
