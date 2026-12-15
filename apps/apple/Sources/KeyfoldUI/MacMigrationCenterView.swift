@@ -13,7 +13,7 @@ struct MacMigrationCenterDetailView: View {
     @State private var providers: [MigrationProviderInfo] = []
     @State private var selectedProviderId: String = "onepassword"
     @State private var importMode: Int = 0 // 0 = File (.1pux/.csv), 1 = Live op CLI
-    @State private var cliStatus: OnePasswordCLIStatus = OnePasswordCLIBridge.detectCLI()
+    @State private var cliStatus: OnePasswordCLIStatus = .notFound
     @State private var showFileImporter: Bool = false
     @State private var isDropTargeted: Bool = false
     @State private var pickedFileURL: URL?
@@ -142,7 +142,9 @@ struct MacMigrationCenterDetailView: View {
             if providers.isEmpty {
                 providers = (try? RustMigrationCore.providers()) ?? []
             }
-            cliStatus = OnePasswordCLIBridge.detectCLI()
+        }
+        .task {
+            cliStatus = await OnePasswordCLIBridge.detectCLI()
         }
         .fileImporter(
             isPresented: $showFileImporter,

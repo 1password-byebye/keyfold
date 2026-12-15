@@ -174,12 +174,21 @@ public struct OnePasswordCLIStatus: Sendable, Equatable {
     public let installed: Bool
     public let binaryPath: String?
     public let version: String?
+
+    /// What the UI shows until detection has finished.
+    public static let notFound = OnePasswordCLIStatus(installed: false, binaryPath: nil, version: nil)
 }
 
 /// macOS Zero-Disk Live 1Password CLI (`op`) Integration.
 /// Streams item JSON directly from `op` stdout into RAM — zero plaintext files touch disk!
 public enum OnePasswordCLIBridge {
-    public static func detectCLI() -> OnePasswordCLIStatus {
+    /// Looks for `op` off the main thread. Waiting for a subprocess spins the caller's run loop,
+    /// and doing that inside a SwiftUI view update aborts the app.
+    public static func detectCLI() async -> OnePasswordCLIStatus {
+        await Task.detached(priority: .userInitiated) { probeCLI() }.value
+    }
+
+    private static func probeCLI() -> OnePasswordCLIStatus {
         let candidates = [
             "/opt/homebrew/bin/op",
             "/usr/local/bin/op",
@@ -206,11 +215,11 @@ public enum OnePasswordCLIBridge {
                 version: ver.trimmingCharacters(in: .whitespacesAndNewlines)
             )
         }
-        return OnePasswordCLIStatus(installed: false, binaryPath: nil, version: nil)
+        return .notFound
     }
 
     public static func fetchLivePreview() async throws -> MigrationPreviewDTO {
-        let status = detectCLI()
+        let status = await detectCLI()
         guard status.installed, let bin = status.binaryPath else {
             throw MigrationBridgeError.cliNotInstalled
         }
