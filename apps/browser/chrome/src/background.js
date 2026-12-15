@@ -28,7 +28,66 @@ let autoLockMinutes = 5;
 // A short-lived hint for the next sign-in step, never a saved credential or an
 // instruction to fill. The desktop's default order stays unchanged.
 const recentChoices = new Map();
-chrome.tabs.onRemoved.addListener((tabId) => recentChoices.delete(tabId));
+
+// A submitted login waiting for the user's answer, per tab. Held here so the question
+// survives the navigation that follows a sign-in, and so the page that shows it only
+// receives labels. Dropped on an answer, a lock, a closed tab, or two unattended minutes.
+const pendingCaptures = new Map();
+const CAPTURE_TTL = 120000;
+// Remembers the login a tab declined, as a salted digest, so the same form is not asked twice.
+const declinedCaptures = new Map();
+// The check of a submitted login that is still on its way to the desktop, per tab.
+const captureChecks = new Map();
+const captureSalt = crypto.getRandomValues(new Uint8Array(16));
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  recentChoices.delete(tabId);
+  pendingCaptures.delete(tabId);
+  declinedCaptures.delete(tabId);
+  captureChecks.delete(tabId);
+});
+
+function forgetTabHints() {
+  recentChoices.clear();
+  pendingCaptures.clear();
+}
+
+function pendingCapture(tabId) {
+  const pending = pendingCaptures.get(tabId);
+  if (pending?.expires > Date.now()) return pending;
+  pendingCaptures.delete(tabId);
+  return null;
+}
+
+async function captureDigest(domain, username, password) {
+  const text = new TextEncoder().encode(JSON.stringify([domain, username, password]));
+  const hash = await crypto.subtle.digest('SHA-256', new Uint8Array([...captureSalt, ...text]));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Everything the save card may show. The password is not part of it.
+function captureOffer({ action, domain, title, username, viewToken }) {
+  return { action, domain, title, username, viewToken };
+}
+
+async function checkCapture(tabId, domain, username, password) {
+  const st = await callBackend('status');
+  if (st.locked) return { action: 'locked' };
+  const res = await callBackend('check_capture', { domain, username, password });
+  if (res.action !== 'new' && res.action !== 'update') return { action: res.action };
+  const digest = await captureDigest(domain, username, password);
+  if (declinedCaptures.get(tabId) === digest) return { action: 'declined' };
+  const pending = {
+    action: res.action,
+    existingId: res.existingId || null,
+    domain,
+    title: res.title || suggestPlatformName(domain) || domain,
+    username, password, digest, viewToken,
+    expires: Date.now() + CAPTURE_TTL
+  };
+  pendingCaptures.set(tabId, pending);
+  return captureOffer(pending);
+}
 
 function recentChoice(tabId, origin) {
   const choice = recentChoices.get(tabId);
@@ -63,13 +122,13 @@ async function callBackend(op, params = {}) {
       approvalTimer = setTimeout(() => callBackend('status').catch(() => {}), status.state === 'code' ? 10000 : 1200);
     }
     if (status.locked || status.activeIdentityId !== activeIdentity) {
-      recentChoices.clear();
+      forgetTabHints();
       activeIdentity = status.locked ? null : status.activeIdentityId;
       viewToken = activeIdentity ? crypto.randomUUID() : null;
     }
     return status;
   }
-  if (op === 'lock') recentChoices.clear();
+  if (op === 'lock') forgetTabHints();
   return desktop.call(op, params);
 }
 
@@ -183,7 +242,11 @@ async function handleMessage(msg, sender) {
     case 'CONTENT_SESSION': {
       if (!isFromContentScript) throw new Error('tab_context_required');
       const st = await callBackend('status');
-      return { active: !st.locked && viewToken === msg.viewToken };
+      const active = !st.locked && viewToken === msg.viewToken;
+      // A save card that is still on screen keeps its login waiting.
+      const pending = active && pendingCapture(sender.tab.id);
+      if (pending) pending.expires = Date.now() + CAPTURE_TTL;
+      return { active };
     }
     case 'CONTENT_QUERY_DOMAIN': {
       if (!isFromContentScript) throw new Error('tab_context_required');
@@ -193,7 +256,7 @@ async function handleMessage(msg, sender) {
       }
       const st = await callBackend('status');
       if (st.locked) {
-        recentChoices.clear();
+        forgetTabHints();
         return { locked: true, state: st.state, blocked: false, domain: originCheck.domain, accounts: [] };
       }
       const res = await callBackend('query_domain', { domain: originCheck.domain });
@@ -244,15 +307,38 @@ async function handleMessage(msg, sender) {
       if (!isFromContentScript) throw new Error('tab_context_required');
       const originCheck = validateOriginAndDomain(sender.tab.url, sender.url);
       if (!originCheck.ok) return { action: 'ignore' };
+      // The next page may ask for this login before the desktop has answered. Let it wait.
+      const tabId = sender.tab.id;
+      const check = checkCapture(tabId, originCheck.domain, String(msg.username || '').trim(), String(msg.password || ''));
+      captureChecks.set(tabId, check);
+      try {
+        return await check;
+      } finally {
+        if (captureChecks.get(tabId) === check) captureChecks.delete(tabId);
+      }
+    }
+
+    // Asked by each new page, so a sign-in that navigates still gets its save card.
+    case 'CONTENT_PENDING_CAPTURE': {
+      if (!isFromContentScript) throw new Error('tab_context_required');
+      await captureChecks.get(sender.tab.id)?.catch(() => {});
+      const pending = pendingCapture(sender.tab.id);
+      if (!pending || !validateOriginAndDomain(sender.tab.url, sender.url).ok) return null;
       const st = await callBackend('status');
-      if (st.locked) return { action: 'locked' };
-      const res = await callBackend('check_capture', {
-        domain: originCheck.domain,
-        username: msg.username || '',
-        password: msg.password || ''
-      });
-      const suggestedTitle = res.title || suggestPlatformName(originCheck.domain) || '';
-      return { ...res, domain: originCheck.domain, suggestedTitle, viewToken };
+      if (st.locked || pending.viewToken !== viewToken) {
+        pendingCaptures.delete(sender.tab.id);
+        return null;
+      }
+      pending.expires = Date.now() + CAPTURE_TTL;
+      return captureOffer(pending);
+    }
+
+    case 'CONTENT_DISMISS_CAPTURE': {
+      if (!isFromContentScript) throw new Error('tab_context_required');
+      const pending = pendingCaptures.get(sender.tab.id);
+      if (pending) declinedCaptures.set(sender.tab.id, pending.digest);
+      pendingCaptures.delete(sender.tab.id);
+      return {};
     }
 
     case 'CONTENT_SAVE_CAPTURED': {
@@ -260,17 +346,26 @@ async function handleMessage(msg, sender) {
       if (msg.userGesture !== true) throw new Error('user_gesture_required');
       const originCheck = validateOriginAndDomain(sender.tab.url, sender.url);
       if (!originCheck.ok) throw new Error(originCheck.reason);
-      if (!viewToken || msg.viewToken !== viewToken) throw new Error('vault_locked');
+      const pending = pendingCapture(sender.tab.id);
+      if (!pending) throw new Error('capture_expired');
+      if (!viewToken || msg.viewToken !== viewToken || pending.viewToken !== viewToken) {
+        pendingCaptures.delete(sender.tab.id);
+        throw new Error('vault_locked');
+      }
+      // The domain and password are the ones checked at submit time, whatever page asks now.
+      // An update keeps the saved name and username. A new login may carry the user's edits.
+      const edited = (value) => (pending.action === 'new' && String(value || '').trim()) || '';
       const saved = await callBackend('save_item', {
-        existingId: msg.existingId || undefined,
+        existingId: pending.existingId || undefined,
         capture: true,
         itemKind: 'login',
-        title: msg.title || suggestPlatformName(originCheck.domain) || originCheck.domain,
-        domain: originCheck.domain,
-        domains: [originCheck.domain],
-        username: msg.username,
-        password: msg.password
+        title: edited(msg.title) || pending.title,
+        domain: pending.domain,
+        domains: [pending.domain],
+        username: edited(msg.username) || pending.username,
+        password: pending.password
       });
+      pendingCaptures.delete(sender.tab.id);
       await touchActivityAlarm();
       await updateTabBadge(sender.tab.id, sender.tab.url);
       return saved;

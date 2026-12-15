@@ -476,8 +476,20 @@
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
   },
+  "chrome_content_fillFailed": {
+    "message": "未能填入，請再試一次"
+  },
   "chrome_content_filled": {
     "message": "已填入目前的登入資訊"
+  },
+  "chrome_content_generateFailed": {
+    "message": "未能產生密碼"
+  },
+  "chrome_content_generated": {
+    "message": "已填入強密碼"
+  },
+  "chrome_content_generatedCopied": {
+    "message": "已填入強密碼，並已複製"
   },
   "chrome_content_lockedHint": {
     "message": "Keyfold 已鎖定，請在電腦上解鎖"
@@ -497,8 +509,20 @@
   "chrome_content_saveBtn": {
     "message": "加密儲存"
   },
+  "chrome_content_saveFailed": {
+    "message": "未能儲存，請再試一次"
+  },
   "chrome_content_savePromptTitle": {
     "message": "儲存至 Keyfold？"
+  },
+  "chrome_content_updateBtn": {
+    "message": "更新"
+  },
+  "chrome_content_updatePromptTitle": {
+    "message": "更新已儲存的密碼？"
+  },
+  "chrome_content_updated": {
+    "message": "密碼已更新"
   },
   "chrome_copyInstallCmd": {
     "message": "複製安裝指令"

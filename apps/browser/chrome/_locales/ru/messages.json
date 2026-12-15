@@ -476,8 +476,20 @@
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
   },
+  "chrome_content_fillFailed": {
+    "message": "Не удалось заполнить. Повторите попытку."
+  },
   "chrome_content_filled": {
     "message": "Данные для входа заполнены"
+  },
+  "chrome_content_generateFailed": {
+    "message": "Не удалось создать пароль"
+  },
+  "chrome_content_generated": {
+    "message": "Надёжный пароль вставлен"
+  },
+  "chrome_content_generatedCopied": {
+    "message": "Надёжный пароль вставлен и скопирован"
   },
   "chrome_content_lockedHint": {
     "message": "Разблокируйте Keyfold на компьютере."
@@ -497,8 +509,20 @@
   "chrome_content_saveBtn": {
     "message": "Сохранить шифрованно"
   },
+  "chrome_content_saveFailed": {
+    "message": "Не удалось сохранить. Повторите попытку."
+  },
   "chrome_content_savePromptTitle": {
     "message": "Сохранить в Keyfold?"
+  },
+  "chrome_content_updateBtn": {
+    "message": "Обновить"
+  },
+  "chrome_content_updatePromptTitle": {
+    "message": "Обновить сохранённый пароль?"
+  },
+  "chrome_content_updated": {
+    "message": "Пароль обновлён"
   },
   "chrome_copyInstallCmd": {
     "message": "Копировать команду"

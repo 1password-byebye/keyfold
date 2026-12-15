@@ -476,8 +476,20 @@
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
   },
+  "chrome_content_fillFailed": {
+    "message": "入力できませんでした。もう一度お試しください。"
+  },
   "chrome_content_filled": {
     "message": "ログイン情報を入力しました"
+  },
+  "chrome_content_generateFailed": {
+    "message": "パスワードを生成できませんでした"
+  },
+  "chrome_content_generated": {
+    "message": "強力なパスワードを入力しました"
+  },
+  "chrome_content_generatedCopied": {
+    "message": "強力なパスワードを入力し、コピーしました"
   },
   "chrome_content_lockedHint": {
     "message": "パソコンで Keyfold のロックを解除してください。"
@@ -497,8 +509,20 @@
   "chrome_content_saveBtn": {
     "message": "暗号化保存"
   },
+  "chrome_content_saveFailed": {
+    "message": "保存できませんでした。もう一度お試しください。"
+  },
   "chrome_content_savePromptTitle": {
     "message": "Keyfold に保存しますか？"
+  },
+  "chrome_content_updateBtn": {
+    "message": "更新"
+  },
+  "chrome_content_updatePromptTitle": {
+    "message": "保存済みのパスワードを更新しますか？"
+  },
+  "chrome_content_updated": {
+    "message": "パスワードを更新しました"
   },
   "chrome_copyInstallCmd": {
     "message": "導入コマンドをコピー"

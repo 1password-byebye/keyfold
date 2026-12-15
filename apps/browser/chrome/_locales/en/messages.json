@@ -476,8 +476,20 @@
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
   },
+  "chrome_content_fillFailed": {
+    "message": "Couldn’t fill. Try again."
+  },
   "chrome_content_filled": {
     "message": "Sign-in details filled"
+  },
+  "chrome_content_generateFailed": {
+    "message": "Couldn’t generate a password"
+  },
+  "chrome_content_generated": {
+    "message": "Strong password filled"
+  },
+  "chrome_content_generatedCopied": {
+    "message": "Strong password filled and copied"
   },
   "chrome_content_lockedHint": {
     "message": "Keyfold is locked. Unlock it on your computer."
@@ -497,8 +509,20 @@
   "chrome_content_saveBtn": {
     "message": "Encrypt & Save"
   },
+  "chrome_content_saveFailed": {
+    "message": "Couldn’t save. Try again."
+  },
   "chrome_content_savePromptTitle": {
     "message": "Save to Keyfold?"
+  },
+  "chrome_content_updateBtn": {
+    "message": "Update"
+  },
+  "chrome_content_updatePromptTitle": {
+    "message": "Update saved password?"
+  },
+  "chrome_content_updated": {
+    "message": "Password updated"
   },
   "chrome_copyInstallCmd": {
     "message": "Copy Install Command"

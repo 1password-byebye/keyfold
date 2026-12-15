@@ -7,6 +7,7 @@
  * - NEVER auto-fills on page load; credentials are requested ONLY after `event.isTrusted === true`.
  * - NEVER decides or spoofs domain authority; Background Service Worker verifies `sender.tab.url`.
  * - Uses native `HTMLInputElement.prototype.value` setter so React/Vue/Angular forms update reliably.
+ * - A submitted password goes to the worker once and is not kept here; the save card only gets labels.
  */
 
 (() => {
@@ -37,6 +38,13 @@
     }
     input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    // A brief tint shows which fields Keyfold just wrote, like the browser's own autofill.
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      input.animate(
+        [{ boxShadow: 'inset 0 0 0 999px rgba(24, 101, 250, .16)' }, { boxShadow: 'inset 0 0 0 999px rgba(24, 101, 250, 0)' }],
+        { duration: 900, easing: 'ease-out' }
+      );
+    }
   }
 
   function isVisibleInput(el) {
@@ -274,138 +282,159 @@
   const styleEl = document.createElement('style');
   styleEl.textContent = `
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; }
+    button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
     /* Keyfold 钥孔蓝 tokens (Indigo21 in Theme.swift). Declared on each root so page styles on the
        host element cannot restyle them. Follows the system appearance, not the page. */
-    .kf-badge, .kf-popover, .kf-save-banner, .kf-toast {
+    .kf-badge, .kf-popover, .kf-save, .kf-toast {
       color-scheme: light;
       --brand: #1556e0; --action: #1865fa; --press: #1250d6;
       --card: #fff; --tint: #e6edff; --tray: #e8ecf3; --logo-tile: #fff; --hover: #edf1f8;
       --line: #e1e5ed; --ink: #0b1733; --sub: #586480; --muted: #5f6b86;
       --ok: #0b7a4f; --ok-bg: #dff5ea; --danger: #c41e3a; --danger-bg: #ffe7ea;
-      --toast-bg: #0b1733; --toast-ink: #fff; --edge: rgba(13, 27, 56, .16);
       --shadow: 0 12px 32px rgba(13, 27, 56, .14), 0 2px 6px rgba(13, 27, 56, .04);
+      --ease: cubic-bezier(.2, .8, .2, 1);
     }
     @media (prefers-color-scheme: dark) {
-      .kf-badge, .kf-popover, .kf-save-banner, .kf-toast {
+      .kf-badge, .kf-popover, .kf-save, .kf-toast {
         color-scheme: dark;
         --brand: #7aa9ff; --action: #2a68fa; --press: #2158e0;
         --card: #10151f; --tint: #132449; --tray: #1a2130; --logo-tile: #1a2130; --hover: #1a2130;
         --line: #232b3b; --ink: #eef2fa; --sub: #98a3bb; --muted: #8e99b2;
         --ok: #3dd68c; --ok-bg: #0e2e21; --danger: #ff6b7e; --danger-bg: #3a1620;
-        --toast-bg: #1a2130; --toast-ink: #eef2fa; --edge: rgba(255, 255, 255, .18);
         --shadow: 0 12px 32px rgba(0, 0, 0, .5), 0 0 0 1px rgba(0, 0, 0, .3);
       }
     }
     @media (prefers-contrast: more) {
-      .kf-badge, .kf-popover, .kf-save-banner, .kf-toast { --line: #b9c1d0; --sub: #3e4964; --muted: #3e4964; }
+      .kf-badge, .kf-popover, .kf-save, .kf-toast { --line: #b9c1d0; --sub: #3e4964; --muted: #3e4964; }
     }
     @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
-      .kf-badge, .kf-popover, .kf-save-banner, .kf-toast { --line: #46516a; --sub: #c3cbdc; --muted: #c3cbdc; }
+      .kf-badge, .kf-popover, .kf-save, .kf-toast { --line: #46516a; --sub: #c3cbdc; --muted: #c3cbdc; }
     }
+    button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+
+    /* The mark inside a sign-in field. It carries its own tile, so it needs no frame. */
     .kf-badge {
-      position: fixed;
-      width: 24px; height: 24px;
-      border-radius: 7px;
-      border: 1px solid var(--edge);
-      background: #fff;
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer; pointer-events: auto;
-      box-shadow: 0 2px 6px rgba(13, 27, 56, .14);
-      padding: 0;
-      transition: transform 0.12s ease, box-shadow 0.12s ease;
+      position: fixed; width: 22px; height: 22px; border-radius: 6px;
+      pointer-events: auto; opacity: .9;
+      transition: opacity .15s, scale .18s var(--ease);
+      animation: kf-fade .18s ease-out;
     }
-    .kf-badge > svg { width: 100%; height: 100%; }
-    .kf-badge:hover { transform: scale(1.06); box-shadow: 0 4px 10px rgba(13, 27, 56, .24); }
+    .kf-badge > svg { display: block; width: 100%; height: 100%; }
+    .kf-badge:hover, .kf-badge[aria-expanded="true"] { opacity: 1; scale: 1.08; }
+    .kf-badge:active { scale: .96; }
+    .kf-badge:focus-visible { outline-offset: 2px; }
+
+    /* One surface for every prompt: fill bar and account list at the top center, save card at the top right. */
+    .kf-popover, .kf-save, .kf-toast {
+      position: fixed; top: 14px; overflow: hidden; pointer-events: auto;
+      background: var(--card); color: var(--ink);
+      border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
+      font-size: 13px; line-height: 1.4; -webkit-font-smoothing: antialiased;
+    }
+    .kf-popover, .kf-toast { left: 0; right: 0; margin: 0 auto; }
     .kf-popover {
-      position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
-      width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - 32px);
-      display: flex; flex-direction: column; background: var(--card); color: var(--ink);
-      border: 1px solid var(--line); border-radius: 17px;
-      box-shadow: var(--shadow);
-      pointer-events: auto; overflow: hidden; -webkit-font-smoothing: antialiased;
+      display: flex; flex-direction: column;
+      width: min(400px, calc(100vw - 24px)); max-height: calc(100vh - 28px);
     }
-    .kf-pop-head, .kf-pop-head-left, .kf-row, .kf-gen-btn, .kf-strip, .kf-switch { display: flex; align-items: center; }
-    .kf-strip { gap: 6px; padding: 9px 10px 9px 12px; }
-    .kf-strip button, .kf-close {
-      border: none; background: transparent; cursor: pointer; font-size: 13px;
-      color: var(--ink); padding: 0; border-radius: 9px;
+
+    .kf-strip { display: flex; align-items: center; gap: 6px; padding: 7px; }
+    .kf-switch {
+      flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+      padding: 4px 8px 4px 4px; border-radius: 10px; text-align: left; transition: background .15s;
     }
-    .kf-strip button:hover, .kf-close:hover { background: var(--hover); }
-    .kf-popover button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
-    .kf-strip .kf-switch { flex: 1; min-width: 0; text-align: left; padding: 4px 8px 4px 2px; gap: 11px; }
-    .kf-switch > svg:first-child { width: 34px; height: 34px; flex: none; }
-    .kf-strip .kf-account { font-size: 14px; font-weight: 600; }
-    .kf-strip .kf-account small { margin-top: 2px; font-size: 11.5px; }
-    .kf-strip .kf-fill {
-      padding: 9px 15px; background: var(--action); color: #fff; font-size: 12.5px; font-weight: 600;
-      max-width: 32%; overflow-wrap: anywhere;
+    .kf-switch:hover { background: var(--hover); }
+    .kf-switch > svg:first-child { flex: none; width: 30px; height: 30px; }
+    .kf-switch > .kf-glyph { flex: none; color: var(--muted); transition: translate .2s var(--ease); }
+    .kf-switch:hover > .kf-glyph { translate: 0 2px; }
+    .kf-account { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .kf-account bdi, .kf-account small { display: block; }
+    .kf-account small { margin-top: 1px; color: var(--muted); font-size: 11.5px; font-weight: 450; }
+    .kf-switch .kf-account bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kf-fill, .kf-btn {
+      flex: none; min-height: 34px; padding: 6px 16px; border-radius: 10px; font-weight: 600;
+      transition: background .15s, opacity .15s, scale .15s var(--ease);
     }
-    .kf-strip .kf-fill:hover { background: var(--press); }
-    .kf-strip .kf-close, .kf-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; color: var(--muted); }
+    .kf-fill { max-width: 40%; overflow-wrap: anywhere; }
+    .kf-fill, .kf-btn.primary { background: var(--action); color: #fff; }
+    .kf-fill:hover, .kf-btn.primary:hover { background: var(--press); }
+    .kf-fill:active, .kf-btn:active { scale: .97; }
+
     .kf-pop-head {
-      flex: none; gap: 12px;
-      padding: 10px 10px 10px 15px; border-bottom: 1px solid var(--line);
-      font-size: 13px; font-weight: 650; color: var(--ink);
+      flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px;
+      color: var(--muted); font-size: 12px; font-weight: 500;
     }
-    .kf-pop-head-left { gap: 8px; }
-    .kf-pop-head-left svg { width: 20px; height: 20px; }
-    .kf-pop-domain { flex: 1; border-left: 1px solid var(--line); padding-left: 12px; font-size: 11.5px; font-weight: 450; color: var(--muted); overflow-wrap: anywhere; }
-    .kf-pop-list { max-height: 290px; overflow-y: auto; overscroll-behavior: contain; padding: 5px; }
+    .kf-pop-head > svg { flex: none; width: 18px; height: 18px; }
+    .kf-pop-head > span { min-width: 0; overflow-wrap: anywhere; }
+    .kf-pop-list { max-height: 290px; overflow-y: auto; overscroll-behavior: contain; padding: 0 6px 6px; }
     .kf-row, .kf-gen-btn {
-      gap: 10px; width: 100%; background: transparent; border: none; color: inherit;
-      padding: 10px; border-radius: 10px; text-align: left; cursor: pointer;
+      display: flex; align-items: center; gap: 10px; width: 100%;
+      padding: 8px; border-radius: 10px; text-align: left; transition: background .12s;
     }
     .kf-row:hover, .kf-gen-btn:hover, .kf-row:focus-visible, .kf-gen-btn:focus-visible {
       background: var(--hover); outline: none;
     }
     .kf-row .kf-emblem { --kf-s: 30px; }
-    .kf-account { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; line-height: 1.45; }
-    .kf-account small { display: block; color: var(--muted); font-size: 11px; font-weight: 450; }
-    .kf-tag { font-size: 10.5px; font-weight: 550; color: var(--muted); white-space: nowrap; }
-    .kf-tag.code { color: var(--ok); background: var(--ok-bg); border-radius: 6px; padding: 3px 6px; }
-    .kf-row-action { color: var(--brand); font-size: 11.5px; font-weight: 550; padding-left: 5px; }
+    .kf-tag { flex: none; font-size: 10.5px; font-weight: 550; color: var(--muted); white-space: nowrap; }
+    .kf-tag.code { color: var(--ok); background: var(--ok-bg); border-radius: 6px; padding: 2px 6px; }
+    /* The row is the button. Its verb only appears for the row the user is about to choose. */
+    .kf-row-action {
+      flex: none; max-width: 0; margin-left: -10px; overflow: hidden; white-space: nowrap;
+      color: var(--brand); font-size: 12px; font-weight: 600; opacity: 0;
+      transition: opacity .15s, max-width .2s var(--ease), margin-left .2s var(--ease);
+    }
+    .kf-row:hover .kf-row-action, .kf-row:focus-visible .kf-row-action { max-width: 12em; margin-left: 0; opacity: 1; }
+    .kf-note { padding: 0 14px 14px; color: var(--sub); overflow-wrap: anywhere; }
+    .kf-note.danger { color: var(--danger); }
+    .kf-pop-foot { flex: none; border-top: 1px solid var(--line); padding: 5px 6px; }
+    .kf-gen-btn { color: var(--brand); font-weight: 550; padding-left: 14px; gap: 16px; }
     @media (max-width: 390px) {
-      .kf-strip { gap: 3px; padding: 8px; }
-      .kf-strip .kf-fill { padding: 9px; }
-      .kf-row { gap: 6px; }
+      .kf-fill { padding: 6px 12px; }
+      .kf-row { gap: 7px; }
       .kf-row-action { display: none; }
     }
-    .kf-empty { padding: 14px; font-size: 12.5px; color: var(--sub); }
-    .kf-empty.danger { color: var(--danger); background: var(--danger-bg); }
-    .kf-pop-foot { flex: none; border-top: 1px solid var(--line); padding: 4px 5px; }
-    .kf-gen-btn { color: var(--brand); font-size: 12.5px; font-weight: 550; padding-left: 16px; gap: 17px; }
-    .kf-save-banner {
-      position: fixed; top: 18px; right: 18px; width: 348px;
-      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
-      box-shadow: var(--shadow);
-      pointer-events: auto; overflow: hidden; color: var(--ink);
+
+    .kf-save { right: 14px; width: min(320px, calc(100vw - 28px)); }
+    .kf-save-item { display: flex; align-items: center; gap: 6px; padding: 2px 14px 0; }
+    .kf-save-item .kf-emblem { --kf-s: 36px; }
+    .kf-save-fields { flex: 1; min-width: 0; display: grid; gap: 1px; }
+    /* Name and username read as plain text and become fields when the user points at them. */
+    .kf-inline {
+      display: block; width: 100%; margin: 0; padding: 1px 6px; border: 1px solid transparent; border-radius: 7px;
+      background: transparent; color: var(--ink); font-size: 13.5px; font-weight: 600; line-height: 1.4;
+      outline: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      transition: background .12s, border-color .12s, color .12s;
     }
-    .kf-save-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
-    .kf-field label { display: block; font-size: 11px; color: var(--sub); margin-bottom: 3px; font-weight: 600; }
-    .kf-field input {
-      width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
-      font-size: 13px; color: var(--ink); background: var(--tray); outline: none;
+    .kf-inline + .kf-inline { color: var(--sub); font-size: 12px; font-weight: 450; }
+    input.kf-inline:hover { background: var(--hover); }
+    input.kf-inline:focus { background: var(--card); border-color: var(--action); color: var(--ink); }
+    .kf-save-error { padding: 8px 14px 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+    .kf-actions { display: flex; align-items: center; gap: 4px; padding: 12px 10px 10px 14px; }
+    .kf-save-domain {
+      flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px;
+      color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere;
     }
-    .kf-field input:focus { border-color: var(--action); background: var(--card); }
-    .kf-save-note { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--sub); }
-    .kf-save-note svg { flex: none; color: var(--ok); }
-    .kf-save-note code { overflow-wrap: anywhere; }
-    .kf-actions { display: flex; gap: 8px; margin-top: 4px; }
-    .kf-btn-primary {
-      flex: 1; border: none; border-radius: 11px; padding: 9px 12px;
-      background: var(--action); color: #fff; font-size: 13px; font-weight: 650; cursor: pointer;
+    .kf-save-domain .kf-glyph { flex: none; }
+    .kf-btn { min-height: 32px; padding: 5px 14px; }
+    .kf-btn.ghost { color: var(--sub); }
+    .kf-btn.ghost:hover { background: var(--hover); }
+    .kf-save[aria-busy] .kf-btn { pointer-events: none; opacity: .55; }
+
+    /* Confirmations: the toast after a fill, and the save card once it is done. */
+    .kf-toast, .kf-save.done { width: fit-content; max-width: min(400px, calc(100vw - 28px)); border-radius: 21px; }
+    .kf-toast, .kf-save-done { display: flex; align-items: center; gap: 8px; padding: 9px 16px 9px 10px; font-weight: 550; }
+    .kf-toast { pointer-events: none; }
+    .kf-status {
+      flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+      background: var(--ok-bg); color: var(--ok); animation: kf-pop .32s var(--ease) both;
     }
-    .kf-btn-primary:hover { background: var(--press); }
-    .kf-btn-ghost {
-      border: 1px solid var(--line); border-radius: 11px; padding: 9px 12px;
-      background: var(--card); color: var(--sub); font-size: 13px; font-weight: 600; cursor: pointer;
-    }
-    .kf-btn-ghost:hover { background: var(--hover); }
-    .kf-toast {
-      position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
-      background: var(--toast-bg); color: var(--toast-ink); padding: 9px 16px; border-radius: 999px;
-      font-size: 12.5px; font-weight: 600; box-shadow: 0 10px 26px rgba(13, 27, 56, .28);
-      pointer-events: none;
+    .kf-status.warn { background: var(--danger-bg); color: var(--danger); }
+    .kf-status path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: kf-draw .28s .12s ease-out forwards; }
+    @keyframes kf-fade { from { opacity: 0; } }
+    @keyframes kf-pop { from { opacity: 0; scale: .6; } }
+    @keyframes kf-draw { to { stroke-dashoffset: 0; } }
+    @media (prefers-reduced-motion: reduce) {
+      * { animation: none !important; transition: none !important; }
+      .kf-status path { stroke-dashoffset: 0; }
     }
     .hidden { display: none !important; }
   ` + KF_KIT_CSS;
@@ -423,9 +452,10 @@
   popoverEl.className = 'kf-popover hidden';
   shadow.appendChild(popoverEl);
 
-  const saveBannerEl = document.createElement('div');
-  saveBannerEl.className = 'kf-save-banner hidden';
-  shadow.appendChild(saveBannerEl);
+  const saveEl = document.createElement('div');
+  saveEl.className = 'kf-save hidden';
+  saveEl.setAttribute('role', 'group');
+  shadow.appendChild(saveEl);
 
   const toastEl = document.createElement('div');
   toastEl.className = 'kf-toast hidden';
@@ -438,42 +468,119 @@
     }
   }
 
-  let toastTimer = null;
-  function showToast(text) {
+  function escHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  // --- Motion: short, interruptible, and skipped when the system asks for less ---
+
+  const EASE = 'cubic-bezier(.2, .8, .2, 1)';
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const leaving = new Map();
+
+  function cancelLeave(el) {
+    const exit = leaving.get(el);
+    if (!exit) return;
+    clearTimeout(exit.timer);
+    exit.anim.cancel();
+    leaving.delete(el);
+    el.inert = false;
+  }
+
+  // Shows what `fill` writes. A hidden surface slides in. A visible one resizes in place,
+  // so the fill bar grows into the account list instead of being swapped for it.
+  function present(el, fill) {
     ensureHostMounted();
-    toastEl.textContent = text;
-    toastEl.classList.remove('hidden');
+    cancelLeave(el);
+    const from = el.classList.contains('hidden') ? null : el.getBoundingClientRect();
+    fill();
+    el.classList.remove('hidden');
+    if (reduceMotion.matches) return;
+    if (!from) {
+      el.animate(
+        [{ opacity: 0, translate: '0 -8px', scale: '.98' }, { opacity: 1, translate: '0 0', scale: '1' }],
+        { duration: 220, easing: EASE }
+      );
+      return;
+    }
+    const to = el.getBoundingClientRect();
+    el.animate(
+      [{ width: `${from.width}px`, height: `${from.height}px` }, { width: `${to.width}px`, height: `${to.height}px` }],
+      { duration: 240, easing: EASE }
+    );
+    for (const child of el.children) {
+      child.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: 40, easing: 'ease-out', fill: 'backwards' });
+    }
+  }
+
+  // A surface on its way out is inert at once: it takes no clicks and assistive technology
+  // no longer reads it. Timers still run in a background tab, where animation events may not.
+  function dismiss(el) {
+    if (el.classList.contains('hidden') || leaving.has(el)) return;
+    const finish = () => {
+      cancelLeave(el);
+      el.classList.add('hidden');
+      el.replaceChildren();
+    };
+    if (reduceMotion.matches || document.hidden) return finish();
+    el.inert = true;
+    const anim = el.animate(
+      [{ opacity: 1, translate: '0 0', scale: '1' }, { opacity: 0, translate: '0 -6px', scale: '.98' }],
+      { duration: 140, easing: 'ease-in', fill: 'forwards' }
+    );
+    leaving.set(el, { anim, timer: setTimeout(finish, 140) });
+  }
+
+  const statusMark = (ok = true) => `<span class="kf-status${ok ? '' : ' warn'}">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
+      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path pathLength="1" d="${ok ? 'm5.5 12.5 4.5 4.5 8.5-10' : 'M12 6v7.5m0 4.5h.01'}"/>
+    </svg>
+  </span>`;
+
+  let toastTimer = null;
+  function showToast(text, ok = true) {
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.add('hidden'), 3000);
+    present(toastEl, () => {
+      toastEl.innerHTML = `${statusMark(ok)}<span>${escHtml(text)}</span>`;
+    });
+    toastTimer = setTimeout(() => dismiss(toastEl), ok ? 2200 : 3600);
+  }
+
+  function failureText(error, fallback) {
+    if (/locked/.test(error)) return tr('chrome_content_lockedHint', 'Keyfold 已锁定，请在电脑上解锁');
+    if (/domain|origin|blocked/.test(error)) return tr('chrome_blocked', '已阻止自动填写');
+    return fallback;
   }
 
   let activeInput = null;
   let popoverOpen = false;
+  let popoverMode = null; // 'strip' while collapsed to one suggestion, 'list' when expanded
+  let popoverHtml = '';
   let pickerRequest = 0;
   let sessionTimer;
-  function closeSaveBanner() {
-    saveBannerEl.classList.add('hidden');
-    saveBannerEl.replaceChildren();
-  }
+  let capture = null; // the save or update offer on screen
+
+  const isLoginField = (el) => isPasswordInput(el) || isUsernameCandidate(el) || isOtpInput(el);
 
   // Only watch while a password suggestion or an unsaved login is visible.
   function watchSession(viewToken) {
     clearTimeout(sessionTimer);
     if (!viewToken) return;
     sessionTimer = setTimeout(async () => {
-      if (!popoverOpen && saveBannerEl.classList.contains('hidden')) return;
+      if (!popoverOpen && !capture) return;
       const reply = await sendBg({ type: 'CONTENT_SESSION', viewToken });
       if (reply.data?.active) watchSession(viewToken);
       else {
         closePopover();
-        closeSaveBanner();
+        closeSaveCard();
       }
     }, 1000);
   }
   window.addEventListener('pagehide', () => {
     clearTimeout(sessionTimer);
     closePopover();
-    closeSaveBanner();
+    closeSaveCard();
   });
 
   function positionBadgeForInput(input) {
@@ -487,7 +594,7 @@
       badgeBtn.classList.add('hidden');
       return;
     }
-    const top = Math.round(rect.top + (rect.height - 24) / 2);
+    const top = Math.round(rect.top + (rect.height - 22) / 2);
     const left = Math.round(rect.right - 30);
     badgeBtn.style.top = `${Math.max(4, top)}px`;
     badgeBtn.style.left = `${Math.max(4, left)}px`;
@@ -497,17 +604,27 @@
   function closePopover() {
     pickerRequest++;
     popoverOpen = false;
+    popoverMode = null;
+    popoverHtml = '';
     badgeBtn.setAttribute('aria-expanded', 'false');
-    popoverEl.classList.add('hidden');
-    popoverEl.replaceChildren();
+    dismiss(popoverEl);
   }
 
-  function escHtml(s) {
-    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Asking again for what is already on screen changes nothing, so a second click
+  // in the same field does not make the bar blink.
+  function renderPopover(mode, html) {
+    badgeBtn.setAttribute('aria-expanded', 'true');
+    popoverMode = mode;
+    if (popoverOpen && popoverHtml === html) return;
+    popoverOpen = true;
+    popoverHtml = html;
+    present(popoverEl, () => {
+      popoverEl.innerHTML = html;
+    });
   }
 
   function popupTarget() {
-    if (isOtpInput(activeInput) || isPasswordInput(activeInput) || isUsernameCandidate(activeInput)) return activeInput;
+    if (isLoginField(activeInput)) return activeInput;
     const fields = Array.from(document.querySelectorAll('input')).filter((input) => {
       const rect = input.getBoundingClientRect();
       return rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
@@ -549,16 +666,12 @@
     return filled ? 'filled' : 'noFields';
   }
 
-  const closeButton = `<button type="button" class="kf-close" aria-label="${escHtml(tr('app_close', '关闭'))}">
-    ${kfIcon('x', 16)}
-  </button>`;
-
   async function openPopoverForActiveInput(compact = false) {
     const input = activeInput;
     if (!isVisibleInput(input)) return;
-    closePopover();
-    toastEl.classList.add('hidden');
-    const request = pickerRequest;
+    const request = ++pickerRequest;
+    clearTimeout(toastTimer);
+    dismiss(toastEl);
     const otpOnly = isOtpInput(input);
     const resp = await sendBg({ type: 'CONTENT_QUERY_DOMAIN' });
     if (request !== pickerRequest || input !== activeInput || !isVisibleInput(input)) return;
@@ -567,22 +680,14 @@
     const accounts = (data.accounts || []).filter((account) => !otpOnly || account.hasTotp);
     // A click in a field is enough to offer metadata. The user must still click
     // the fill button or an account before any secret leaves the worker.
-    if (compact && !accounts.length) return;
-    ensureHostMounted();
-    popoverEl.classList.remove('hidden');
-    badgeBtn.setAttribute('aria-expanded', 'true');
-    popoverOpen = true;
+    if (compact && !accounts.length) return closePopover();
 
-    const head = `<div class="kf-pop-head">
-      <div class="kf-pop-head-left">${SMALL_ICON_SVG}Keyfold</div>
-      <span class="kf-pop-domain">${escHtml(data.domain || '')}</span>${closeButton}
-    </div>`;
+    const head = `<div class="kf-pop-head">${SMALL_ICON_SVG}<span>${escHtml(data.domain || 'Keyfold')}</span></div>`;
     if (!resp.ok || data.blocked || data.locked) {
       const message = data.locked ? (data.state === 'locked'
         ? tr('chrome_content_lockedHint', '请在电脑上解锁 Keyfold')
         : tr('bridge_openPopup', '请点击工具栏中的 Keyfold 连接电脑')) : data.message || resp.error;
-      popoverEl.innerHTML = `${head}<div class="kf-empty ${data.locked ? '' : 'danger'}">${escHtml(message)}</div>`;
-      return;
+      return renderPopover('list', `${head}<div class="kf-note${data.locked ? '' : ' danger'}">${escHtml(message)}</div>`);
     }
 
     watchSession(data.viewToken);
@@ -591,8 +696,8 @@
     const fillLabel = escHtml(otpOnly ? tr('autofill_fillOtp', '填充验证码') : tr('chrome_fillNow', '填写'));
     if (compact) {
       const name = escHtml(suggested ? suggested.username || suggested.title || data.domain : tr('chrome_chooseAccount', '选择账号'));
-      const count = tr('chrome_accountCount', '', { count: accounts.length });
-      popoverEl.innerHTML = `<div class="kf-strip">
+      const count = tr('chrome_accountCount', '{count} 个账号', { count: accounts.length });
+      return renderPopover('strip', `<div class="kf-strip">
         <button type="button" class="kf-switch" aria-expanded="false">
           ${BRAND_ICON_SVG}
           <span class="kf-account"><bdi>${name}</bdi>
@@ -601,16 +706,14 @@
           ${kfIcon('chevronDown', 16)}
         </button>
         ${suggested ? `<button type="button" class="kf-fill" data-item-id="${escHtml(suggested.id)}" aria-label="${fillLabel} · ${name}">${fillLabel}</button>` : ''}
-        ${closeButton}
-      </div>`;
-      return;
+      </div>`);
     }
 
     const canGenerate = !otpOnly && findPairedPasswordInput(input);
     const showTitles = accounts.some((acc) => acc.title !== accounts[0].title);
     let listHtml = '';
     if (accounts.length > 0) {
-      listHtml = accounts.map((acc) => {
+      listHtml = `<div class="kf-pop-list">${accounts.map((acc) => {
         const name = acc.username || acc.title || data.domain;
         return `<button class="kf-row" type="button" data-item-id="${escHtml(acc.id)}">
           ${kfEmblem({ title: acc.title, domain: acc.domain || data.domain })}
@@ -620,74 +723,77 @@
           </span>
           ${acc.isDefault && accounts.length > 1 ? `<span class="kf-tag">${escHtml(tr('chrome_defaultAccount', '默认'))}</span>` : ''}
           ${acc.hasTotp ? `<span class="kf-tag code">${escHtml(tr('otp_code', '验证码'))}</span>` : ''}
-          <span class="kf-row-action">${escHtml(tr('chrome_fillNow', '填写'))}</span>
+          <span class="kf-row-action">${fillLabel}</span>
         </button>`;
-      }).join('');
+      }).join('')}</div>`;
     } else if (otpOnly && data.accounts?.length) {
-      listHtml = `<div class="kf-empty">${escHtml(tr('chrome_content_noTotp', '未设置动态验证码'))}</div>`;
+      listHtml = `<div class="kf-note">${escHtml(tr('chrome_content_noTotp', '未设置动态验证码'))}</div>`;
     } else {
-      listHtml = `<div class="kf-empty">${escHtml(tr('chrome_content_noAccounts', '当前站点暂无已保存登录账号'))} (<strong>${escHtml(data.domain)}</strong>)</div>`;
+      listHtml = `<div class="kf-note">${escHtml(tr('chrome_content_noAccounts', '当前站点暂无已保存登录账号'))}</div>`;
     }
 
-    popoverEl.innerHTML = `${head}
-      <div class="kf-pop-list">${listHtml}</div>
+    renderPopover('list', `${head}${listHtml}
       ${canGenerate ? `<div class="kf-pop-foot">
         <button class="kf-gen-btn" type="button" data-action="generate">
-          ${kfIcon('dice', 17)}
+          ${kfIcon('dice', 18)}
           ${escHtml(tr('chrome_generatePassword', '生成强密码'))}
         </button>
       </div>` : ''}
-    `;
+    `);
+  }
 
-    const genBtn = popoverEl.querySelector('[data-action="generate"]');
-    genBtn?.addEventListener('click', async (ev) => {
-      if (!ev.isTrusted) return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      const genResp = await sendBg({
-        type: 'CONTENT_GENERATE_PASSWORD',
-        mode: 'random',
-        length: 22,
-        includeSymbols: true,
-        userGesture: true
-      });
-      closePopover();
-      if (!genResp.ok || !genResp.data?.password) {
-        showToast('密码生成失败');
-        return;
-      }
-      const pw = genResp.data.password;
-      const pwds = findAllPasswordInputs(input);
-      pwds.forEach((p) => setInputValueSafely(p, pw));
-      try {
-        await navigator.clipboard.writeText(pw);
-      } catch {}
-      showToast('⚡ 已填入 22 位强密码并复制备用');
-      const userEl = findPairedUsernameInput(pwds[0] || input);
-      maybeOfferCapture(userEl?.value || '', pw);
+  async function fillGeneratedPassword(input) {
+    const resp = await sendBg({
+      type: 'CONTENT_GENERATE_PASSWORD',
+      mode: 'random',
+      length: 22,
+      includeSymbols: true,
+      userGesture: true
     });
+    const pw = resp.ok && resp.data?.password;
+    if (!pw) return showToast(tr('chrome_content_generateFailed', '未能生成密码'), false);
+    const pwds = findAllPasswordInputs(input);
+    pwds.forEach((p) => setInputValueSafely(p, pw));
+    let copied = true;
+    try {
+      await navigator.clipboard.writeText(pw);
+    } catch {
+      copied = false;
+    }
+    showToast(copied
+      ? tr('chrome_content_generatedCopied', '已填入强密码，并已复制')
+      : tr('chrome_content_generated', '已填入强密码'));
+    const userEl = findPairedUsernameInput(pwds[0] || input);
+    maybeOfferCapture(userEl?.value || '', pw);
   }
 
   popoverEl.addEventListener('click', async (event) => {
     const button = event.target.closest('button');
-    if (!event.isTrusted || !button) return;
+    if (!event.isTrusted || !button || !popoverOpen) return;
     event.preventDefault();
     event.stopPropagation();
-    if (button.matches('.kf-close')) return closePopover();
     if (button.matches('.kf-switch')) return openPopoverForActiveInput();
     const input = activeInput;
-    if (!button.dataset.itemId || !isVisibleInput(input)) return;
+    const { itemId, action } = button.dataset;
+    if (!(itemId || action) || !isVisibleInput(input)) return;
     closePopover();
+    if (action === 'generate') return fillGeneratedPassword(input);
     try {
-      const result = await fillAccount(input, button.dataset.itemId);
-      showToast(tr(`chrome_content_${result}`, result));
+      const result = await fillAccount(input, itemId);
+      const fallback = { filled: '已填写当前登录信息', noFields: '未找到可填写的登录字段', noTotp: '未设置动态验证码' }[result];
+      showToast(tr(`chrome_content_${result}`, fallback), result === 'filled');
     } catch (error) {
-      showToast(`填充失败：${error.message}`);
+      showToast(failureText(error.message, tr('chrome_content_fillFailed', '未能填写，请重试')), false);
     }
   });
 
   document.addEventListener('click', (event) => {
     if (event.isTrusted && event.target === activeInput) openPopoverForActiveInput(true);
+  }, true);
+
+  // The bar is an offer. Once the user types their own answer, it steps aside.
+  document.addEventListener('input', (event) => {
+    if (event.isTrusted && event.target === activeInput && popoverMode === 'strip') closePopover();
   }, true);
 
   badgeBtn.addEventListener('mousedown', (e) => {
@@ -698,13 +804,13 @@
     if (!e.isTrusted) return;
     e.preventDefault();
     e.stopPropagation();
-    if (popoverOpen && !popoverEl.querySelector('.kf-strip')) closePopover();
+    if (popoverOpen && popoverMode === 'list') closePopover();
     else openPopoverForActiveInput();
   });
 
   document.addEventListener('keydown', (event) => {
     if (!popoverOpen || !event.isTrusted || !['Escape', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    if (event.key !== 'Escape' && popoverEl.querySelector('.kf-strip')) return;
+    if (event.key !== 'Escape' && popoverMode === 'strip') return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'Escape') {
@@ -724,10 +830,14 @@
     'focusin',
     (e) => {
       const target = e.target;
-      if (isPasswordInput(target) || isUsernameCandidate(target) || isOtpInput(target)) {
-        if (activeInput !== target) closePopover();
+      if (isLoginField(target)) {
+        const moved = activeInput !== target;
+        const followed = moved && popoverMode === 'strip';
+        if (moved && !followed) closePopover();
         activeInput = target;
         positionBadgeForInput(target);
+        // The bar follows the user to the next sign-in field instead of closing and reopening.
+        if (followed) openPopoverForActiveInput(true);
       } else if (target instanceof HTMLInputElement) {
         activeInput = null;
         closePopover();
@@ -740,9 +850,10 @@
   document.addEventListener(
     'mousedown',
     (e) => {
-      if (e.target !== uiHost) {
-        closePopover();
-      }
+      if (e.target === uiHost) return;
+      // A click in a sign-in field refreshes the bar, so leave it up.
+      if (popoverMode === 'strip' && isLoginField(e.target)) return;
+      closePopover();
     },
     true
   );
@@ -753,66 +864,119 @@
   window.addEventListener('resize', () => {
     if (activeInput) positionBadgeForInput(activeInput);
   }, { passive: true });
-  window.addEventListener('pagehide', closePopover);
 
-  // --- 1Password-style Smart Save / Update Password Capture ---
+  // --- Save / update prompt ---
+  // The submitted password waits in the background worker, so the question survives
+  // the navigation that follows a sign-in. This page only shows labels and sends the answer.
 
   let lastCaptureTime = -Infinity;
+  let offerTimer;
+  let doneTimer;
 
-  function showSaveBanner({ action, existingId, title, suggestedTitle, domain, username, password, viewToken }) {
-    watchSession(viewToken);
-    ensureHostMounted();
-    const isUpdate = action === 'update';
-    const defaultTitle = title || suggestedTitle || (document.title ? document.title.split(/[-|·]/)[0].trim().slice(0, 40) : domain);
+  function closeSaveCard() {
+    clearTimeout(offerTimer);
+    clearTimeout(doneTimer);
+    capture = null;
+    dismiss(saveEl);
+  }
 
-    saveBannerEl.innerHTML = `
-      <div class="kf-pop-head">
-        <div class="kf-pop-head-left">${SMALL_ICON_SVG}<span>${escHtml(tr('chrome_content_savePromptTitle', isUpdate ? '更新 Keyfold 密码' : '保存到 Keyfold？'))}</span></div>
-        <span class="kf-pop-domain">${escHtml(domain)}</span>
-      </div>
-      <div class="kf-save-body">
-        <div class="kf-field">
-          <label>${escHtml(tr('kind_login', '平台名称'))}</label>
-          <input id="kf-cap-title" type="text" value="${escHtml(defaultTitle)}" />
+  function showSaveCard(offer) {
+    watchSession(offer.viewToken);
+    // Already asking about this login. Leave what the user may be editing alone.
+    if (capture && ['action', 'domain', 'username'].every((key) => capture[key] === offer[key])) {
+      capture.viewToken = offer.viewToken;
+      return;
+    }
+    capture = offer;
+    clearTimeout(doneTimer);
+    const isUpdate = offer.action === 'update';
+    const heading = isUpdate
+      ? tr('chrome_content_updatePromptTitle', '更新已保存的密码？')
+      : tr('chrome_content_savePromptTitle', '保存到 Keyfold？');
+    // An update keeps the saved name and username, so only a new login can be edited.
+    const field = (id, value, label) => (isUpdate
+      ? `<span class="kf-inline"><bdi>${escHtml(value)}</bdi></span>`
+      : `<input class="kf-inline" id="${id}" type="text" value="${escHtml(value)}" aria-label="${escHtml(label)}" autocomplete="off" spellcheck="false" />`);
+    present(saveEl, () => {
+      saveEl.classList.remove('done');
+      saveEl.removeAttribute('aria-busy');
+      saveEl.setAttribute('aria-label', heading);
+      saveEl.innerHTML = `
+        <div class="kf-pop-head">${SMALL_ICON_SVG}<span>${escHtml(heading)}</span></div>
+        <div class="kf-save-item">
+          ${kfEmblem({ title: offer.title, domain: offer.domain })}
+          <div class="kf-save-fields">
+            ${field('kf-cap-title', offer.title, tr('editor_platformName', '平台名称'))}
+            ${field('kf-cap-user', offer.username, tr('kind_userLabel_login', '用户名 / 邮箱'))}
+          </div>
         </div>
-        <div class="kf-field">
-          <label>${escHtml(tr('kind_userLabel_login', '用户名 / 邮箱'))}</label>
-          <input id="kf-cap-user" type="text" value="${escHtml(username)}" />
-        </div>
-        <div class="kf-save-note">
-          ${kfIcon('lockShield', 15)}<span>${escHtml(tr('win_saveEncrypted', '加密保存'))} · <code>${escHtml(domain)}</code></span>
-        </div>
+        <div class="kf-save-error hidden" role="alert"></div>
         <div class="kf-actions">
-          <button class="kf-btn-ghost" type="button" id="kf-cap-dismiss">${escHtml(tr('chrome_content_notNow', '暂不'))}</button>
-          <button class="kf-btn-primary" type="button" id="kf-cap-save">${escHtml(tr('chrome_content_saveBtn', isUpdate ? '加密更新密码' : '加密保存'))}</button>
+          <span class="kf-save-domain">${kfIcon('lockShield', 14)}<bdi>${escHtml(offer.domain)}</bdi></span>
+          <button class="kf-btn ghost" type="button" data-answer="dismiss">${escHtml(tr('chrome_content_notNow', '暂不'))}</button>
+          <button class="kf-btn primary" type="button" data-answer="save">${escHtml(isUpdate
+            ? tr('chrome_content_updateBtn', '更新')
+            : tr('app_save', '保存'))}</button>
         </div>
-      </div>
-    `;
-    saveBannerEl.classList.remove('hidden');
-
-    saveBannerEl.querySelector('#kf-cap-dismiss')?.addEventListener('click', (ev) => {
-      if (!ev.isTrusted) return;
-      closeSaveBanner();
+      `;
     });
+  }
 
-    saveBannerEl.querySelector('#kf-cap-save')?.addEventListener('click', async (ev) => {
-      if (!ev.isTrusted) return;
-      const newTitle = saveBannerEl.querySelector('#kf-cap-title')?.value?.trim() || domain;
-      const newUser = saveBannerEl.querySelector('#kf-cap-user')?.value?.trim() || username;
-      const res = await sendBg({
-        type: 'CONTENT_SAVE_CAPTURED', viewToken,
-        userGesture: true,
-        existingId: existingId || null,
-        title: newTitle,
-        username: newUser,
-        password
-      });
-      closeSaveBanner();
-      if (res.ok) {
-        showToast(isUpdate ? `✓ 已加密更新 ${newTitle} 密码` : `✓ 已加密保存 ${newTitle} 至 Keyfold`);
-      } else {
-        showToast(`保存失败：${res.error}`);
+  async function answerCapture(save) {
+    const offer = capture;
+    if (!offer || saveEl.hasAttribute('aria-busy')) return;
+    if (!save) {
+      closeSaveCard();
+      sendBg({ type: 'CONTENT_DISMISS_CAPTURE' });
+      return;
+    }
+    saveEl.setAttribute('aria-busy', 'true');
+    const res = await sendBg({
+      type: 'CONTENT_SAVE_CAPTURED',
+      viewToken: offer.viewToken,
+      userGesture: true,
+      title: saveEl.querySelector('#kf-cap-title')?.value.trim() || '',
+      username: saveEl.querySelector('#kf-cap-user')?.value.trim() || ''
+    });
+    if (capture !== offer) return;
+    saveEl.removeAttribute('aria-busy');
+    if (!res.ok) {
+      const message = failureText(res.error, tr('chrome_content_saveFailed', '未能保存，请重试'));
+      if (/locked|expired/.test(res.error)) {
+        closeSaveCard();
+        showToast(message, false);
+        return;
       }
+      // Keep the card, and the password behind it, so the user can try again.
+      const errorEl = saveEl.querySelector('.kf-save-error');
+      errorEl.textContent = message;
+      errorEl.classList.remove('hidden');
+      return;
+    }
+    capture = null;
+    clearTimeout(offerTimer);
+    const done = offer.action === 'update'
+      ? tr('chrome_content_updated', '密码已更新')
+      : tr('app_savedEncrypted', '已加密保存');
+    present(saveEl, () => {
+      saveEl.classList.add('done');
+      saveEl.innerHTML = `<div class="kf-save-done" role="status">${statusMark()}<span>${escHtml(done)}</span></div>`;
+    });
+    doneTimer = setTimeout(() => dismiss(saveEl), 1800);
+  }
+
+  saveEl.addEventListener('click', (event) => {
+    const answer = event.target.closest('button')?.dataset.answer;
+    if (event.isTrusted && answer) answerCapture(answer === 'save');
+  });
+
+  // Keep the page's own shortcuts from reacting to what the user types into the card.
+  for (const type of ['keydown', 'keypress', 'keyup']) {
+    saveEl.addEventListener(type, (event) => {
+      event.stopPropagation();
+      if (type !== 'keydown' || !event.isTrusted || event.isComposing) return;
+      if (event.key === 'Escape') answerCapture(false);
+      if (event.key === 'Enter' && event.target.matches('input')) answerCapture(true);
     });
   }
 
@@ -829,18 +993,22 @@
       username: cleanUser,
       password: cleanPwd
     });
-    if (!resp.ok || !resp.data) return;
-    if (resp.data.action === 'new' || resp.data.action === 'update') {
-      showSaveBanner({
-        action: resp.data.action, viewToken: resp.data.viewToken,
-        existingId: resp.data.existingId,
-        title: resp.data.title,
-        domain: resp.data.domain,
-        username: cleanUser || 'default',
-        password: cleanPwd
-      });
-    }
+    const offer = resp.ok && resp.data;
+    if (!offer || !['new', 'update'].includes(offer.action)) return;
+    // A sign-in usually navigates. Wait a moment so the card appears once, on the page that follows.
+    clearTimeout(offerTimer);
+    offerTimer = setTimeout(() => showSaveCard(offer), 500);
   }
+
+  function resumeCapture() {
+    sendBg({ type: 'CONTENT_PENDING_CAPTURE' }).then((resp) => {
+      if (resp.data?.action) showSaveCard(resp.data);
+    });
+  }
+  resumeCapture();
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) resumeCapture();
+  });
 
   function inspectAndCaptureFromScope(scopeEl) {
     const scope = scopeEl || document.body;

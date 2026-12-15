@@ -476,8 +476,20 @@
   "chrome_content_autofillTitle": {
     "message": "Keyfold · {domain}"
   },
+  "chrome_content_fillFailed": {
+    "message": "未能填写，请重试"
+  },
   "chrome_content_filled": {
     "message": "已填写当前登录信息"
+  },
+  "chrome_content_generateFailed": {
+    "message": "未能生成密码"
+  },
+  "chrome_content_generated": {
+    "message": "已填入强密码"
+  },
+  "chrome_content_generatedCopied": {
+    "message": "已填入强密码，并已复制"
   },
   "chrome_content_lockedHint": {
     "message": "Keyfold 已锁定，请在电脑上解锁"
@@ -497,8 +509,20 @@
   "chrome_content_saveBtn": {
     "message": "加密保存"
   },
+  "chrome_content_saveFailed": {
+    "message": "未能保存，请重试"
+  },
   "chrome_content_savePromptTitle": {
     "message": "保存到 Keyfold？"
+  },
+  "chrome_content_updateBtn": {
+    "message": "更新"
+  },
+  "chrome_content_updatePromptTitle": {
+    "message": "更新已保存的密码？"
+  },
+  "chrome_content_updated": {
+    "message": "密码已更新"
   },
   "chrome_copyInstallCmd": {
     "message": "复制安装命令"

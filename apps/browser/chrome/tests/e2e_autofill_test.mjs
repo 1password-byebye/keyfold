@@ -169,8 +169,11 @@ async function pickAccount(page, cdp, flow) {
   // Inspect the accessibility tree without changing the extension's closed shadow root.
   const rows = await until(async () => {
     const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-    const buttons = nodes.filter((node) => node.role?.value === 'button' && node.name?.value?.includes('@keyfold.test'));
-    return buttons.length && buttons;
+    const buttons = nodes.filter((node) => node.role?.value === 'button');
+    // The bar stays up until the list replaces it. Only its switch names the site.
+    if (buttons.some((node) => node.name?.value?.includes('127.0.0.1'))) return false;
+    const accountRows = buttons.filter((node) => node.name?.value?.includes('@keyfold.test'));
+    return accountRows.length && accountRows;
   }, 'No matching account in the inline picker');
   const otpOnly = ['otp', 'masked'].includes(session.steps[session.i][0]);
   assert.equal(rows.length, otpOnly ? 2 : 3);
@@ -188,6 +191,7 @@ async function pickAccount(page, cdp, flow) {
     for (let i = 0; i <= rows.indexOf(row); i++) await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
   } else {
+    await sleep(280); // The list is still growing out of the bar.
     await clickButton(page, cdp, row);
   }
 }
@@ -319,6 +323,62 @@ try {
     await page.waitForSelector('h1:text("登录成功")');
     if (chosen !== guest) await snap(name + '-ok');
   }
+
+  // A login the vault has not seen. Sign-in redirects, so the offer must appear on the page that follows.
+  const axButton = async (match) => (await cdp.send('Accessibility.getFullAXTree')).nodes
+    .find((node) => node.role?.value === 'button' && match(node.name?.value || ''));
+  const signInByHand = async (who) => {
+    await start([['username', 'password']], who);
+    await page.fill('#login [name=username]', who.username);
+    await page.fill('#login [name=password]', who.password);
+    await page.click('button[type=submit]');
+    await page.waitForSelector('h1:text("登录成功")');
+  };
+  const answerSaveCard = async (label) => {
+    const button = await until(() => axButton((name) => label.test(name)), 'Missing the save card after the redirect');
+    await sleep(280);
+    await clickButton(page, cdp, button);
+    await until(async () => !await axButton((name) => label.test(name)), 'Save card stayed open');
+  };
+  const signInWithSaved = async (who) => {
+    await start([['username', 'password']], who);
+    await sleep(250);
+    await openPicker(page);
+    const row = await until(() => axButton((name) => name.includes(who.username)), 'Saved login is not offered');
+    await sleep(280);
+    await clickButton(page, cdp, row);
+    await page.waitForFunction(() => [...document.querySelectorAll('#login input')].every((el) => el.value));
+    await page.click('button[type=submit]');
+    assert.deepEqual(session.results[0], { fields: ['username', 'password'], accepted: true });
+    await page.waitForSelector('h1:text("登录成功")');
+    await sleep(900);
+    assert(!await axButton((name) => /^(保存|更新|Save|Update)$/.test(name)), 'A saved login must not be offered again');
+  };
+  const fresh = account('nora@keyfold.test', false);
+  await signInByHand(fresh);
+  if (out) {
+    await until(() => axButton((name) => /^(保存|Save)$/.test(name)), 'Missing the save card after the redirect');
+    await sleep(400);
+    await snap('save-card');
+  }
+  await answerSaveCard(/^(保存|Save)$/);
+  await signInWithSaved(fresh);
+  console.log('PASS new login offered after the redirect, saved, and filled back');
+
+  const changed = { ...fresh, password: randomBytes(24).toString('base64url') };
+  await signInByHand(changed);
+  await answerSaveCard(/^(更新|Update)$/);
+  await signInWithSaved(changed);
+  console.log('PASS changed password offered as an update and filled back');
+
+  // Declining is remembered for this login, so the next page does not ask again.
+  const declined = account('omar@keyfold.test', false);
+  await signInByHand(declined);
+  await answerSaveCard(/^(暂不|Not Now)$/);
+  await signInByHand(declined);
+  await sleep(1200);
+  assert(!await axButton((name) => /^(保存|Save)$/.test(name)), 'A declined login was offered again');
+  console.log('PASS declined login is not offered twice');
 
   // A fresh tab must not inherit the previous tab's choice.
   await start([['otp']]);
