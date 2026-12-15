@@ -51,6 +51,8 @@ let searchText = '';
 let sortAlpha = false;
 let selectedGroupKey = null;
 let selectedAccountId = null;
+let selectedArchivedId = null;
+let selectedTrashId = null;
 let revealPassword = false;
 let revealSshKey = false;
 let revealedExtraIds = new Set();
@@ -330,6 +332,8 @@ function render() {
   $('cntServer').textContent = items.filter((i) => i.itemKind === 'server').length;
   $('cntDb').textContent = items.filter((i) => i.itemKind === 'database').length;
   $('cntNote').textContent = items.filter((i) => i.itemKind === 'secureNote').length;
+  if ($('cntArchive')) $('cntArchive').textContent = (state.archivedItems || []).length;
+  if ($('cntTrash')) $('cntTrash').textContent = (state.deletedItems || []).length;
 
   const confCount = (state.conflicts || []).length;
   $('cntConflicts').textContent = confCount;
@@ -371,6 +375,8 @@ function render() {
 
 function renderMiddleColumn() {
   const mid = $('middleColumn');
+  if (nav === 'archive') { renderLifecycleMiddleColumn(mid, 'archive'); return; }
+  if (nav === 'trash') { renderLifecycleMiddleColumn(mid, 'trash'); return; }
   if (nav === 'conflicts') {
     const conflicts = state.conflicts || [];
     mid.innerHTML = `
@@ -520,6 +526,8 @@ function renderDetailColumn() {
   clearInterval(totpTimer);
   const det = $('detailColumn');
 
+  if (nav === 'archive') { renderLifecycleDetailColumn(det, 'archive'); return; }
+  if (nav === 'trash') { renderLifecycleDetailColumn(det, 'trash'); return; }
   if (nav === 'conflicts') { renderConflictWorkbench(det); return; }
   if (nav === 'syncCenter') { renderSyncCenter(det); return; }
   if (nav === 'chromeBridge') { renderChromeBridgePanel(det); return; }
@@ -607,7 +615,8 @@ function renderDetailColumn() {
             <select id="detMoveVault" class="input" style="width:auto;max-width:168px;padding:7px 10px" title="${esc(t('vault.moveTo'))}">
               ${allVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === acc.vaultId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
             </select>` : ''}
-          <button id="btnDetEdit" class="btn primary">编辑</button>
+          <button id="btnDetEdit" class="btn primary">${esc(t('app.edit'))}</button>
+          <button id="btnDetArchive" class="btn secondary" title="${esc(t('item.archive'))}" aria-label="${esc(t('item.archive'))}">${ico('archive')}</button>
           <button id="btnDetDelete" class="btn danger" title="${esc(t('app.delete'))}" aria-label="${esc(t('app.delete'))}">${ico('trash')}</button>
         </div>
       </div>
@@ -773,12 +782,20 @@ function renderDetailColumn() {
       await refreshAll();
     }
   });
+  $('btnDetArchive')?.addEventListener('click', async () => {
+    try {
+      await api('/api/items/archive', { itemId: acc.id });
+      selectedAccountId = null;
+      showToast(t('item.archivedToast', { title: acc.title }));
+      await refreshAll();
+    } catch (err) { showToast(err.message); }
+  });
   $('btnDetDelete')?.addEventListener('click', async () => {
-    if (!confirm(`${t('app.delete')} "${acc.title}"?`)) return;
+    if (!confirm(t('item.moveToTrashMsg', { title: acc.title }))) return;
     try {
       await api('/api/items/delete', { itemId: acc.id });
       selectedAccountId = null;
-      showToast(t('app.delete'));
+      showToast(t('item.movedToTrashToast', { title: acc.title }));
       await refreshAll();
     } catch (err) { showToast(err.message); }
   });
@@ -860,6 +877,306 @@ function renderDetailColumn() {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copyOtp(); }
     });
   }
+}
+
+// MARK: - Archive & Recently Deleted Views
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+function daysRemainingInTrash(item) {
+  const deletedAt = Number(item?.deletedAtMs || 0);
+  if (!deletedAt) return 30;
+  const rem = TRASH_RETENTION_MS - (Date.now() - deletedAt);
+  if (rem <= 0) return 0;
+  return Math.min(30, Math.max(1, Math.ceil(rem / (24 * 60 * 60 * 1000))));
+}
+
+function filterLifecycleItems(list) {
+  const q = String(searchText || '').trim().toLowerCase();
+  if (!q) return list;
+  return list.filter((it) => {
+    const doms = itemDomains(it);
+    const m = it.devMeta || {};
+    return (
+      String(it.title || '').toLowerCase().includes(q) ||
+      String(it.username || '').toLowerCase().includes(q) ||
+      doms.some((d) => d.toLowerCase().includes(q)) ||
+      String(m.provider || '').toLowerCase().includes(q) ||
+      String(m.host || '').toLowerCase().includes(q) ||
+      String(m.databaseName || '').toLowerCase().includes(q)
+    );
+  });
+}
+
+function lifecycleSubtitle(it) {
+  const kind = it.itemKind || 'login';
+  if (kind === 'login') return it.username || primaryDomain(it) || '';
+  const m = it.devMeta || {};
+  if (kind === 'apiCredential') return [m.provider, it.username].filter(Boolean).join(' · ') || 'API / AK-SK';
+  if (kind === 'server') {
+    const host = m.host || primaryDomain(it);
+    return it.username ? `${it.username}@${host}` : host;
+  }
+  if (kind === 'database') return [m.dbEngine, m.databaseName ? `${m.host}/${m.databaseName}` : m.host].filter(Boolean).join(' · ');
+  return kindMeta(kind).title;
+}
+
+function renderLifecycleEmptyHtml(mode) {
+  if (mode === 'trash') {
+    return `
+      <div class="lifecycle-empty">
+        ${ico('recentlyDeleted', { cls: 'lifecycle-ico' })}
+        <h2>${esc(t('item.recentlyDeleted'))}</h2>
+        <p>${esc(t('item.recentlyDeletedEmptySub'))}</p>
+      </div>`;
+  }
+  return `
+    <div class="lifecycle-empty">
+      ${ico('archive', { cls: 'lifecycle-ico' })}
+      <h2>${esc(t('item.archiveEmptyTitle'))}</h2>
+      <p>${esc(t('item.archiveEmptySub'))}</p>
+    </div>`;
+}
+
+function renderLifecycleMiddleColumn(mid, mode) {
+  const all = mode === 'trash' ? (state.deletedItems || []) : (state.archivedItems || []);
+  const filtered = filterLifecycleItems(all);
+  let selectedId = mode === 'trash' ? selectedTrashId : selectedArchivedId;
+  if (!selectedId || !filtered.some((x) => x.id === selectedId)) {
+    selectedId = filtered[0]?.id || null;
+    if (mode === 'trash') selectedTrashId = selectedId;
+    else selectedArchivedId = selectedId;
+  }
+
+  mid.innerHTML = `
+    <div class="mid-search-bar">
+      <input id="midLifecycleSearch" class="input" placeholder="${esc(t('win.searchPlaceholder'))}" value="${esc(searchText)}" />
+      ${mode === 'trash' && all.length > 0 ? `<button id="btnEmptyTrash" class="btn danger sm" type="button" style="flex:none">${esc(t('item.emptyTrash'))}</button>` : ''}
+    </div>
+    ${mode === 'trash' && all.length > 0 ? `<div class="trash-notice-bar">${esc(t('item.recentlyDeletedNotice'))}</div>` : ''}
+    ${all.length === 0
+      ? renderLifecycleEmptyHtml(mode)
+      : filtered.length === 0
+        ? `<div class="empty-state">${ico('key', { cls: 'empty-ico' })}<strong>${esc(t('ui.searchEmpty'))}</strong></div>`
+        : `<div class="mid-list">
+            ${filtered.map((it) => {
+              const doms = itemDomains(it);
+              const kind = it.itemKind || 'login';
+              const days = mode === 'trash' ? daysRemainingInTrash(it) : 0;
+              const v = (state.vaults || []).length > 1 ? vaultById(it.vaultId) : null;
+              return `
+                <button class="plat-row ${it.id === selectedId ? 'active' : ''}" data-lc-id="${esc(it.id)}">
+                  ${renderLogo(doms.length ? doms : primaryDomain(it), it.title, 38, kind)}
+                  <div class="plat-info">
+                    <div class="plat-title-row">
+                      <span class="plat-title">${esc(it.title)}</span>
+                    </div>
+                    <div class="plat-sub">${esc(lifecycleSubtitle(it))}</div>
+                  </div>
+                  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none">
+                    ${mode === 'trash' ? `<span class="pill ${days <= 3 ? 'danger' : ''}">${esc(t('item.daysRemaining', { days }))}</span>` : ''}
+                    ${v ? renderVaultPill(v) : ''}
+                  </div>
+                </button>`;
+            }).join('')}
+          </div>`}`;
+
+  $('midLifecycleSearch')?.addEventListener('input', (e) => {
+    searchText = e.target.value;
+    const pos = e.target.selectionStart;
+    renderLifecycleMiddleColumn(mid, mode);
+    renderLifecycleDetailColumn($('detailColumn'), mode);
+    const inp = $('midLifecycleSearch');
+    if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+  });
+
+  $('btnEmptyTrash')?.addEventListener('click', async () => {
+    if (!confirm(t('item.emptyTrashMsg', { count: all.length }))) return;
+    try {
+      const r = await api('/api/items/empty-trash', {});
+      selectedTrashId = null;
+      showToast(t('item.emptiedTrashToast', { count: r.emptied ?? all.length }));
+      await refreshAll();
+    } catch (err) { showToast(err.message); }
+  });
+
+  mid.querySelectorAll('[data-lc-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-lc-id');
+      if (mode === 'trash') selectedTrashId = id;
+      else selectedArchivedId = id;
+      revealPassword = false;
+      revealSshKey = false;
+      revealedExtraIds.clear();
+      renderLifecycleMiddleColumn(mid, mode);
+      renderLifecycleDetailColumn($('detailColumn'), mode);
+    });
+  });
+}
+
+function renderLifecycleDetailColumn(det, mode) {
+  const all = mode === 'trash' ? (state.deletedItems || []) : (state.archivedItems || []);
+  const filtered = filterLifecycleItems(all);
+  const selectedId = mode === 'trash' ? selectedTrashId : selectedArchivedId;
+  const acc = filtered.find((x) => x.id === selectedId) || filtered[0];
+
+  if (!acc) {
+    det.innerHTML = renderLifecycleEmptyHtml(mode);
+    return;
+  }
+
+  const kind = acc.itemKind || 'login';
+  const km = kindMeta(kind);
+  const accDomains = itemDomains(acc);
+  const accVault = vaultById(acc.vaultId);
+  const days = mode === 'trash' ? daysRemainingInTrash(acc) : 0;
+  const showUser = kind === 'login' || Boolean(acc.username);
+  const showPw = kind === 'login' || Boolean(acc.password);
+
+  const bannerHtml = mode === 'trash'
+    ? `<div class="lifecycle-banner danger">${ico('recentlyDeleted')}<span>${esc(t('item.deletedBanner', { days }))}</span></div>`
+    : `<div class="lifecycle-banner">${ico('archive')}<span>${esc(t('item.archiveBanner'))}</span></div>`;
+
+  const actionsHtml = mode === 'trash'
+    ? `<button id="btnLcRestore" class="btn primary">${ico('restore')}<span>${esc(t('item.restore'))}</span></button>
+       <button id="btnLcPermDelete" class="btn danger">${ico('trash')}<span>${esc(t('item.permanentDelete'))}</span></button>`
+    : `<button id="btnLcUnarchive" class="btn primary">${ico('restore')}<span>${esc(t('item.unarchive'))}</span></button>
+       <button id="btnLcMoveToTrash" class="btn danger">${ico('trash')}<span>${esc(t('app.delete'))}</span></button>`;
+
+  det.innerHTML = `
+    <div class="detail-wrap">
+      ${bannerHtml}
+      <div class="detail-head">
+        <div class="detail-head-left">
+          ${renderLogo(accDomains, acc.title, 58, kind)}
+          <div>
+            <h1 class="detail-title">${esc(acc.title)}</h1>
+            <div class="detail-sub" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="ico-label">${kind === 'login' ? (accDomains.length ? `${ico('globe')}${esc(accDomains.join(' · '))}` : esc(km.title)) : esc(km.title)}</span>
+              ${accVault ? renderVaultPill(accVault) : ''}
+            </div>
+          </div>
+        </div>
+        <div class="detail-actions">
+          ${actionsHtml}
+        </div>
+      </div>
+
+      ${showUser || showPw ? `
+        <div class="card tight">
+          ${showUser ? `
+            <div class="card-row">
+              <div>
+                <div class="row-label">${esc(km.userLabel)}</div>
+                <div class="row-value ${kind !== 'login' ? 'mono' : ''}">${esc(acc.username || t('app.empty'))}</div>
+              </div>
+              ${acc.username ? `<button id="btnLcCopyUser" class="btn secondary sm">${esc(t('app.copy'))}</button>` : ''}
+            </div>` : ''}
+          ${showPw ? `
+            <div class="card-row">
+              <div>
+                <div class="row-label">${esc(km.pwLabel)}</div>
+                <div class="row-value mono">${revealPassword ? esc(acc.password) : '••••••••••••••••'}</div>
+              </div>
+              ${acc.password ? `
+                <div class="row-gap">
+                  <button id="btnLcRevealPw" class="btn secondary sm">${revealPassword ? esc(t('app.hide')) : esc(t('app.show'))}</button>
+                  <button id="btnLcCopyPw" class="btn secondary sm">${esc(t('app.copy'))}</button>
+                </div>` : ''}
+            </div>` : ''}
+        </div>` : ''}
+
+      ${(acc.sections || []).map((sec) => {
+        const fields = sec.fields || [];
+        if (!fields.length) return '';
+        return `
+          <div>
+            ${sec.name ? `<div class="row-label" style="margin:0 0 6px 2px">${esc(sec.name)}</div>` : ''}
+            <div class="card tight">
+              ${fields.map((f) => {
+                const isSecret = f.type === 'password' || f.type === 'question';
+                const shown = revealedExtraIds.has(f.id);
+                const val = f.type === 'address' ? [f.region, f.value, f.postal].filter(Boolean).join(' ') : f.value;
+                return `
+                  <div class="card-row">
+                    <div>
+                      <div class="row-label">${esc(f.label || f.type)}</div>
+                      <div class="row-value ${f.type === 'password' ? 'mono' : ''}">${isSecret && !shown ? '••••••••••' : esc(val || t('app.empty'))}</div>
+                    </div>
+                    <div class="row-gap">
+                      ${isSecret && f.value ? `<button class="btn secondary sm" data-lc-reveal="${esc(f.id)}">${shown ? esc(t('app.hide')) : esc(t('app.show'))}</button>` : ''}
+                      ${val ? `<button class="btn secondary sm" data-lc-copy="${esc(f.id)}">${esc(t('app.copy'))}</button>` : ''}
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }).join('')}
+
+      ${acc.notes ? `
+        <div class="card">
+          <div class="row-label" style="margin-bottom:6px">${kind === 'secureNote' ? esc(t('dev.noteBody')) : esc(t('dev.notes'))}</div>
+          <div class="${kind === 'secureNote' ? 'code-box' : ''}" style="white-space:pre-wrap">${esc(acc.notes)}</div>
+        </div>` : ''}
+    </div>`;
+
+  $('btnLcUnarchive')?.addEventListener('click', async () => {
+    try {
+      await api('/api/items/unarchive', { itemId: acc.id });
+      selectedArchivedId = null;
+      showToast(t('item.unarchivedToast', { title: acc.title }));
+      await refreshAll();
+    } catch (err) { showToast(err.message); }
+  });
+  $('btnLcMoveToTrash')?.addEventListener('click', async () => {
+    if (!confirm(t('item.moveToTrashMsg', { title: acc.title }))) return;
+    try {
+      await api('/api/items/delete', { itemId: acc.id });
+      selectedArchivedId = null;
+      showToast(t('item.movedToTrashToast', { title: acc.title }));
+      await refreshAll();
+    } catch (err) { showToast(err.message); }
+  });
+  $('btnLcRestore')?.addEventListener('click', async () => {
+    try {
+      await api('/api/items/restore', { itemId: acc.id });
+      selectedTrashId = null;
+      showToast(t('item.restoredToast', { title: acc.title }));
+      await refreshAll();
+    } catch (err) { showToast(err.message); }
+  });
+  $('btnLcPermDelete')?.addEventListener('click', async () => {
+    if (!confirm(t('item.permanentDeleteMsg', { title: acc.title }))) return;
+    try {
+      await api('/api/items/permanent-delete', { itemId: acc.id });
+      selectedTrashId = null;
+      showToast(t('item.permanentDeletedToast', { title: acc.title }));
+      await refreshAll();
+    } catch (err) { showToast(err.message); }
+  });
+  $('btnLcCopyUser')?.addEventListener('click', () => copySensitive(acc.username, km.userLabel));
+  $('btnLcCopyPw')?.addEventListener('click', () => copySensitive(acc.password, km.pwLabel));
+  $('btnLcRevealPw')?.addEventListener('click', () => { revealPassword = !revealPassword; renderLifecycleDetailColumn(det, mode); });
+  det.querySelectorAll('[data-lc-reveal]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const fid = b.getAttribute('data-lc-reveal');
+      if (revealedExtraIds.has(fid)) revealedExtraIds.delete(fid);
+      else revealedExtraIds.add(fid);
+      renderLifecycleDetailColumn(det, mode);
+    });
+  });
+  det.querySelectorAll('[data-lc-copy]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const fid = b.getAttribute('data-lc-copy');
+      for (const s of (acc.sections || [])) {
+        const f = (s.fields || []).find((x) => x.id === fid);
+        if (f) {
+          const val = f.type === 'address' ? [f.region, f.value, f.postal].filter(Boolean).join(' ') : f.value;
+          copySensitive(val, f.label || f.type);
+          return;
+        }
+      }
+    });
+  });
 }
 
 // MARK: - Conflict Merge Workbench (2-Parent Merge)

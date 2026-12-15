@@ -38,6 +38,7 @@ use crate::storage::EncryptedVaultStorage;
 use crate::sync::{
     BlindSyncResult, CheckpointOutcome, CiphertextTransport, MAX_LOCKED_OBJECT_COUNT,
     MAX_LOCKED_SPACE_BYTES, ObjectPage, ReconstructedVaultState, reconstruct_vault_state,
+    reconstruct_vault_state_at,
     run_blind_sync_while_locked, run_sync, validate_blind_kfr1,
 };
 use crate::synology::SynologyHubClient;
@@ -95,6 +96,8 @@ pub struct VaultSnapshot {
     pub vaults: Vec<VaultRecord>,
     pub default_vault_id: Option<String>,
     pub items: Vec<LoginItem>,
+    pub archived_items: Vec<LoginItem>,
+    pub deleted_items: Vec<LoginItem>,
     pub conflicts: Vec<ConflictBranch>,
     pub sync_activity_log: Vec<String>,
     pub lan_listening_port: Option<u16>,
@@ -115,6 +118,8 @@ struct VaultState {
     active_root_key: Option<VaultRootKey>,
     vaults: Vec<VaultRecord>,
     items: Vec<LoginItem>,
+    archived_items: Vec<LoginItem>,
+    deleted_items: Vec<LoginItem>,
     conflicts: Vec<ConflictBranch>,
     cached_heads_by_space: BTreeMap<String, Vec<String>>,
     sync_activity_log: Vec<String>,
@@ -168,6 +173,8 @@ impl VaultController {
                 active_root_key: None,
                 vaults: Vec::new(),
                 items: Vec::new(),
+                archived_items: Vec::new(),
+                deleted_items: Vec::new(),
                 conflicts: Vec::new(),
                 cached_heads_by_space: BTreeMap::new(),
                 sync_activity_log: Vec::new(),
@@ -287,6 +294,8 @@ impl VaultController {
             vaults: st.vaults.clone(),
             default_vault_id,
             items: st.items.clone(),
+            archived_items: st.archived_items.clone(),
+            deleted_items: st.deleted_items.clone(),
             conflicts: st.conflicts.clone(),
             sync_activity_log: st.sync_activity_log.clone(),
             lan_listening_port: st.lan_server.as_ref().map(|s| s.port),
@@ -793,6 +802,8 @@ impl VaultController {
             st.active_root_key = Some(root_key);
             st.vaults.clear();
             st.items.clear();
+            st.archived_items.clear();
+            st.deleted_items.clear();
             st.conflicts.clear();
             st.last_paired_notice = None;
             st.last_objects_digest = self.storage.objects_digest(&profile.space_id());
@@ -859,7 +870,11 @@ impl VaultController {
         if let Some(p) = active_profile_mut(&mut st) {
             p.unverified_locked_object_count = 0;
         }
+        let expired = reconstructed.expired_deleted_items.clone();
         apply_reconstructed_state(&mut st, &space_id, reconstructed, &self.storage);
+        if !expired.is_empty() {
+            let _ = self.purge_expired_items_locked(&mut st, &profile, &expired, now_unix_ms());
+        }
         Ok(active_profile_from(&st).cloned().unwrap_or(profile))
     }
 
@@ -877,6 +892,8 @@ impl VaultController {
         st.active_root_key = None;
         st.vaults.clear();
         st.items.clear();
+        st.archived_items.clear();
+        st.deleted_items.clear();
         st.conflicts.clear();
         st.selected_profile_id = Some(profile_id.to_string());
         Ok(())
@@ -889,6 +906,8 @@ impl VaultController {
             st.active_root_key = None; // Zeroized on drop by VaultRootKey!
             st.vaults.clear();
             st.items.clear();
+            st.archived_items.clear();
+            st.deleted_items.clear();
             st.conflicts.clear();
             st.last_objects_digest = [0u8; 32];
         }
@@ -1302,6 +1321,7 @@ impl VaultController {
         let vault_items: Vec<LoginItem> = st
             .items
             .iter()
+            .chain(st.archived_items.iter())
             .filter(|i| i.vault_id == vault_id)
             .cloned()
             .collect();
@@ -1315,7 +1335,7 @@ impl VaultController {
                 }
                 promoted_id = Some(dest_id.clone());
                 for item in vault_items {
-                    let prev = item.revision_id_bytes();
+                    let parents = merge_parents_for_item(&item);
                     let mut rev = [0u8; 32];
                     fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
                     let mut moved = item;
@@ -1323,26 +1343,24 @@ impl VaultController {
                     moved.updated_at_ms = now;
                     moved.revision_id_base64 = Base64::encode_string(&rev);
                     moved.author_device_name = self.device_name.clone();
-                    let parents = prev
-                        .map(|p| RecordParents::Edit(RevisionId(p)))
-                        .unwrap_or(RecordParents::Genesis);
                     self.seal_and_write_item_locked(&st, &profile, &moved, parents)?;
                     written += 1;
                 }
             }
             VaultDeleteStrategy::DeleteItems => {
                 for item in vault_items {
-                    let prev = item.revision_id_bytes();
+                    let parents = merge_parents_for_item(&item);
                     let mut rev = [0u8; 32];
                     fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
                     let mut tombstone = item;
                     tombstone.is_deleted = true;
+                    tombstone.deleted_at_ms = Some(now);
+                    tombstone.is_permanently_deleted = false;
+                    tombstone.is_archived = false;
+                    tombstone.archived_at_ms = None;
                     tombstone.updated_at_ms = now;
                     tombstone.revision_id_base64 = Base64::encode_string(&rev);
                     tombstone.author_device_name = self.device_name.clone();
-                    let parents = prev
-                        .map(|p| RecordParents::Edit(RevisionId(p)))
-                        .unwrap_or(RecordParents::Genesis);
                     self.seal_and_write_item_locked(&st, &profile, &tombstone, parents)?;
                     written += 1;
                 }
@@ -1428,30 +1446,349 @@ impl VaultController {
             .unwrap_or(moved))
     }
 
-    pub fn delete_item(&self, item_id: &str) -> Result<(), String> {
+    pub fn archive_item(&self, item_id: &str) -> Result<LoginItem, String> {
+        self.archive_item_at(item_id, now_unix_ms())
+    }
+
+    pub fn archive_item_at(&self, item_id: &str, now: u64) -> Result<LoginItem, String> {
         let mut st = self.lock_state()?;
         if st.active_root_key.is_none() {
             return Err("保险库已锁定，请先解锁".to_string());
         }
-        let Some(old) = st.items.iter().find(|i| i.id == item_id).cloned() else {
+        let old = st
+            .items
+            .iter()
+            .find(|i| i.id == item_id)
+            .cloned()
+            .ok_or_else(|| "未找到目标条目".to_string())?;
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let parents = merge_parents_for_item(&old);
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let mut archived = old;
+        archived.is_archived = true;
+        archived.archived_at_ms = Some(now);
+        archived.is_deleted = false;
+        archived.deleted_at_ms = None;
+        archived.is_permanently_deleted = false;
+        archived.updated_at_ms = now;
+        archived.revision_id_base64 = Base64::encode_string(&rev);
+        archived.author_device_name = self.device_name.clone();
+        let oid = self.seal_and_write_item_locked(&st, &profile, &archived, parents)?;
+        archived.object_id_hex = oid;
+        self.refresh_state_locked(&mut st, &profile, 1)?;
+        Ok(st
+            .archived_items
+            .iter()
+            .find(|i| i.id == archived.id)
+            .cloned()
+            .unwrap_or(archived))
+    }
+
+    pub fn unarchive_item(&self, item_id: &str) -> Result<LoginItem, String> {
+        self.unarchive_item_at(item_id, now_unix_ms())
+    }
+
+    pub fn unarchive_item_at(&self, item_id: &str, now: u64) -> Result<LoginItem, String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        let old = st
+            .archived_items
+            .iter()
+            .find(|i| i.id == item_id)
+            .cloned()
+            .ok_or_else(|| "未找到目标存档条目".to_string())?;
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let target_vault_id = if st.vaults.iter().any(|v| v.id == old.vault_id) {
+            old.vault_id.clone()
+        } else {
+            st.vaults
+                .iter()
+                .find(|v| v.is_default)
+                .or_else(|| st.vaults.first())
+                .map(|v| v.id.clone())
+                .unwrap_or_else(|| old.vault_id.clone())
+        };
+        let parents = merge_parents_for_item(&old);
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let mut restored = old;
+        restored.vault_id = target_vault_id;
+        restored.is_archived = false;
+        restored.archived_at_ms = None;
+        restored.is_deleted = false;
+        restored.deleted_at_ms = None;
+        restored.is_permanently_deleted = false;
+        restored.updated_at_ms = now;
+        restored.last_used_at_ms = now;
+        restored.revision_id_base64 = Base64::encode_string(&rev);
+        restored.author_device_name = self.device_name.clone();
+        let oid = self.seal_and_write_item_locked(&st, &profile, &restored, parents)?;
+        restored.object_id_hex = oid;
+        self.refresh_state_locked(&mut st, &profile, 1)?;
+        Ok(st
+            .items
+            .iter()
+            .find(|i| i.id == restored.id)
+            .cloned()
+            .unwrap_or(restored))
+    }
+
+    pub fn delete_item(&self, item_id: &str) -> Result<(), String> {
+        self.delete_item_at(item_id, now_unix_ms())
+    }
+
+    pub fn delete_item_at(&self, item_id: &str, now: u64) -> Result<(), String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        let Some(old) = st
+            .items
+            .iter()
+            .chain(st.archived_items.iter())
+            .find(|i| i.id == item_id)
+            .cloned()
+        else {
             return Ok(());
         };
         let profile = active_profile_from(&st)
             .cloned()
             .ok_or_else(|| "未选择身份".to_string())?;
-        let prev = old.revision_id_bytes();
+        let parents = merge_parents_for_item(&old);
         let mut rev = [0u8; 32];
         fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
         let mut tombstone = old;
         tombstone.is_deleted = true;
-        tombstone.updated_at_ms = now_unix_ms();
+        tombstone.deleted_at_ms = Some(now);
+        tombstone.is_permanently_deleted = false;
+        tombstone.is_archived = false;
+        tombstone.archived_at_ms = None;
+        tombstone.updated_at_ms = now;
         tombstone.revision_id_base64 = Base64::encode_string(&rev);
         tombstone.author_device_name = self.device_name.clone();
-        let parents = prev
-            .map(|p| RecordParents::Edit(RevisionId(p)))
-            .unwrap_or(RecordParents::Genesis);
         self.seal_and_write_item_locked(&st, &profile, &tombstone, parents)?;
         self.refresh_state_locked(&mut st, &profile, 1)
+    }
+
+    pub fn restore_deleted_item(&self, item_id: &str) -> Result<LoginItem, String> {
+        self.restore_deleted_item_at(item_id, now_unix_ms())
+    }
+
+    pub fn restore_deleted_item_at(&self, item_id: &str, now: u64) -> Result<LoginItem, String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        let old = st
+            .deleted_items
+            .iter()
+            .find(|i| i.id == item_id)
+            .cloned()
+            .ok_or_else(|| "未找到最近删除中的条目".to_string())?;
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let target_vault_id = if st.vaults.iter().any(|v| v.id == old.vault_id) {
+            old.vault_id.clone()
+        } else {
+            st.vaults
+                .iter()
+                .find(|v| v.is_default)
+                .or_else(|| st.vaults.first())
+                .map(|v| v.id.clone())
+                .unwrap_or_else(|| old.vault_id.clone())
+        };
+        let parents = merge_parents_for_item(&old);
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let mut restored = old;
+        restored.vault_id = target_vault_id;
+        restored.is_deleted = false;
+        restored.deleted_at_ms = None;
+        restored.is_permanently_deleted = false;
+        restored.is_archived = false;
+        restored.archived_at_ms = None;
+        restored.updated_at_ms = now;
+        restored.last_used_at_ms = now;
+        restored.revision_id_base64 = Base64::encode_string(&rev);
+        restored.author_device_name = self.device_name.clone();
+        let oid = self.seal_and_write_item_locked(&st, &profile, &restored, parents)?;
+        restored.object_id_hex = oid;
+        self.refresh_state_locked(&mut st, &profile, 1)?;
+        Ok(st
+            .items
+            .iter()
+            .find(|i| i.id == restored.id)
+            .cloned()
+            .unwrap_or(restored))
+    }
+
+    pub fn permanently_delete_item(&self, item_id: &str) -> Result<(), String> {
+        self.permanently_delete_item_at(item_id, now_unix_ms())
+    }
+
+    pub fn permanently_delete_item_at(&self, item_id: &str, now: u64) -> Result<(), String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        let Some(old) = st
+            .deleted_items
+            .iter()
+            .chain(st.archived_items.iter())
+            .chain(st.items.iter())
+            .find(|i| i.id == item_id)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let parents = merge_parents_for_item(&old);
+        let purged = self.make_permanent_tombstone(&old, &profile, now)?;
+        self.seal_and_write_item_locked(&st, &profile, &purged, parents)?;
+        self.refresh_state_locked(&mut st, &profile, 1)
+    }
+
+    pub fn empty_recently_deleted(&self) -> Result<usize, String> {
+        self.empty_recently_deleted_at(now_unix_ms())
+    }
+
+    pub fn empty_recently_deleted_at(&self, now: u64) -> Result<usize, String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() {
+            return Err("保险库已锁定，请先解锁".to_string());
+        }
+        let targets = st.deleted_items.clone();
+        if targets.is_empty() {
+            return Ok(0);
+        }
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        for old in &targets {
+            let parents = merge_parents_for_item(old);
+            let purged = self.make_permanent_tombstone(old, &profile, now)?;
+            self.seal_and_write_item_locked(&st, &profile, &purged, parents)?;
+        }
+        let count = targets.len();
+        self.refresh_state_locked(&mut st, &profile, count)?;
+        Ok(count)
+    }
+
+    pub fn purge_expired_deleted_items_at(&self, now_ms: u64) -> Result<usize, String> {
+        let mut st = self.lock_state()?;
+        let Some(ref root_key) = st.active_root_key else {
+            return Err("保险库已锁定，请先解锁".to_string());
+        };
+        let profile = active_profile_from(&st)
+            .cloned()
+            .ok_or_else(|| "未选择身份".to_string())?;
+        let vid = profile.vault_id_bytes().ok_or_else(|| "VaultId 无效".to_string())?;
+        let space_id = profile.space_id();
+        let rec = reconstruct_vault_state_at(
+            root_key,
+            &vid,
+            profile.key_generation,
+            &space_id,
+            &self.storage,
+            now_ms,
+        )?;
+        let expired = rec.expired_deleted_items.clone();
+        if expired.is_empty() {
+            apply_reconstructed_state(&mut st, &space_id, rec, &self.storage);
+            return Ok(0);
+        }
+        self.purge_expired_items_locked(&mut st, &profile, &expired, now_ms)
+    }
+
+    fn purge_expired_items_locked(
+        &self,
+        st: &mut VaultState,
+        profile: &IdentityProfile,
+        expired: &[LoginItem],
+        now_ms: u64,
+    ) -> Result<usize, String> {
+        if expired.is_empty() {
+            return Ok(0);
+        }
+        for old in expired {
+            let parents = merge_parents_for_item(old);
+            let purged = self.make_permanent_tombstone(old, profile, now_ms)?;
+            self.seal_and_write_item_locked(st, profile, &purged, parents)?;
+        }
+        let count = expired.len();
+        let Some(ref root_key) = st.active_root_key else {
+            return Ok(count);
+        };
+        let vid = profile.vault_id_bytes().ok_or_else(|| "VaultId 无效".to_string())?;
+        let space_id = profile.space_id();
+        let rec = reconstruct_vault_state_at(
+            root_key,
+            &vid,
+            profile.key_generation,
+            &space_id,
+            &self.storage,
+            now_ms,
+        )?;
+        st.last_objects_digest = self.storage.objects_digest(&space_id);
+        apply_reconstructed_state(st, &space_id, rec, &self.storage);
+        if let Some(p) = active_profile_mut(st) {
+            if !p.trusted_peers.is_empty() {
+                p.pending_peer_count = p.pending_peer_count.saturating_add(count);
+            }
+            if p.synology_hub.as_ref().is_some_and(|h| h.is_approved_by_dsm) {
+                p.pending_hub_count = p.pending_hub_count.saturating_add(count);
+            }
+            let all = st.profiles.clone();
+            let _ = self.storage.save_profiles(&all);
+        }
+        Ok(count)
+    }
+
+    fn make_permanent_tombstone(
+        &self,
+        old: &LoginItem,
+        profile: &IdentityProfile,
+        now_ms: u64,
+    ) -> Result<LoginItem, String> {
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        Ok(LoginItem {
+            record_type: "item".to_string(),
+            id: old.id.clone(),
+            vault_id: old.vault_id.clone(),
+            is_deleted: true,
+            deleted_at_ms: Some(old.deleted_at_ms.unwrap_or(now_ms)),
+            is_permanently_deleted: true,
+            is_archived: false,
+            archived_at_ms: None,
+            item_kind: old.item_kind,
+            title: String::new(),
+            domains: Vec::new(),
+            username: String::new(),
+            password: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            is_favorite: false,
+            sections: Vec::new(),
+            updated_at_ms: now_ms,
+            last_used_at_ms: old.last_used_at_ms,
+            revision_id_base64: Base64::encode_string(&rev),
+            object_id_hex: String::new(),
+            author_device_name: self.device_name.clone(),
+            key_generation: profile.key_generation,
+            dual_signature_verified: true,
+            head_revision_ids: Vec::new(),
+        })
     }
 
     fn seal_and_write_vault_locked(
@@ -1547,7 +1884,11 @@ impl VaultController {
             &self.storage,
         )?;
         st.last_objects_digest = self.storage.objects_digest(&space_id);
+        let expired = reconstructed.expired_deleted_items.clone();
         apply_reconstructed_state(st, &space_id, reconstructed, &self.storage);
+        if !expired.is_empty() {
+            let _ = self.purge_expired_items_locked(st, profile, &expired, now_unix_ms());
+        }
         if new_versions > 0
             && let Some(p) = active_profile_mut(st)
         {
@@ -1956,6 +2297,10 @@ impl VaultController {
                 .unwrap_or_else(|| Uuid::new_v4().to_string()),
             vault_id: resolved_vault_id,
             is_deleted: false,
+            deleted_at_ms: None,
+            is_permanently_deleted: false,
+            is_archived: false,
+            archived_at_ms: None,
             item_kind: input.item_kind,
             title: clean_title,
             domains: clean_domains,
@@ -1980,6 +2325,7 @@ impl VaultController {
             author_device_name: self.device_name.clone(),
             key_generation: profile.key_generation,
             dual_signature_verified: true,
+            head_revision_ids: Vec::new(),
         };
 
         self.persist_sealed_update(
@@ -2142,7 +2488,13 @@ impl VaultController {
         let (summary, reconstructed) = sync_res?;
         st.last_objects_digest = self.storage.objects_digest(&space_id);
         st.sync_activity_log = summary.log_lines.clone();
+        let expired = reconstructed.expired_deleted_items.clone();
         apply_reconstructed_state(&mut st, &space_id, reconstructed, &self.storage);
+        if !expired.is_empty()
+            && let Some(p) = active_profile_from(&st).cloned()
+        {
+            let _ = self.purge_expired_items_locked(&mut st, &p, &expired, now_unix_ms());
+        }
 
         if summary.missing_parent_hex.is_none()
             && let Some(p) = active_profile_mut(&mut st)
@@ -2554,6 +2906,8 @@ impl VaultController {
         st.active_root_key = None;
         st.vaults.clear();
         st.items.clear();
+        st.archived_items.clear();
+        st.deleted_items.clear();
         st.conflicts.clear();
         st.last_paired_notice = Some(format!(
             "已接收身份「{}」，请输入主密码解锁。",
@@ -2758,6 +3112,10 @@ impl VaultController {
             id: item_id.to_string(),
             vault_id: branch_a.vault_id.clone(),
             is_deleted: false,
+            deleted_at_ms: None,
+            is_permanently_deleted: false,
+            is_archived: false,
+            archived_at_ms: None,
             item_kind: item_kind.unwrap_or(branch_a.item_kind),
             title: title.trim().to_string(),
             domains: resolved_domains,
@@ -2782,6 +3140,7 @@ impl VaultController {
             author_device_name: self.device_name.clone(),
             key_generation: profile.key_generation,
             dual_signature_verified: true,
+            head_revision_ids: Vec::new(),
         };
 
         let saved = self.persist_sealed_update(merged, Some(rev_a), Some(rev_b), true)?;
@@ -3551,6 +3910,19 @@ fn accounts_for_group_key_locked(
     }
 }
 
+fn merge_parents_for_item(item: &LoginItem) -> RecordParents {
+    let heads = &item.head_revision_ids;
+    if heads.len() >= 2 && heads[0] != heads[1] {
+        return RecordParents::Merge(RevisionId(heads[0]), RevisionId(heads[1]));
+    }
+    if let Some(h) = heads.first() {
+        return RecordParents::Edit(RevisionId(*h));
+    }
+    item.revision_id_bytes()
+        .map(|p| RecordParents::Edit(RevisionId(p)))
+        .unwrap_or(RecordParents::Genesis)
+}
+
 fn apply_reconstructed_state(
     st: &mut VaultState,
     space_id: &str,
@@ -3564,6 +3936,8 @@ fn apply_reconstructed_state(
     let missing = rec.missing_parent_hex;
     st.vaults = rec.vaults;
     st.items = rec.items;
+    st.archived_items = rec.archived_items;
+    st.deleted_items = rec.deleted_items;
     st.conflicts = rec.conflicts;
 
     if let Some(p) = active_profile_mut(st) {

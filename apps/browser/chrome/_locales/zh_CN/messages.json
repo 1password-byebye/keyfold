@@ -1025,6 +1025,93 @@
   "gen_words": {
     "message": "词数：{count} 词 + 4 位数字"
   },
+  "item_actionsSection": {
+    "message": "项目操作"
+  },
+  "item_archive": {
+    "message": "存档"
+  },
+  "item_archiveBanner": {
+    "message": "此项目已存档，不会显示在主列表或自动填充中。"
+  },
+  "item_archiveEmptySub": {
+    "message": "存档不再常用但仍需保留的项目。已存档的项目不会出现在自动填充中，可随时取消存档。"
+  },
+  "item_archiveEmptyTitle": {
+    "message": "已存档"
+  },
+  "item_archived": {
+    "message": "已存档"
+  },
+  "item_archivedToast": {
+    "message": "已存档「{title}」"
+  },
+  "item_daysRemaining": {
+    "message": "剩余 {days} 天"
+  },
+  "item_deletedBanner": {
+    "message": "此项目将在 {days} 天后被永久移除。"
+  },
+  "item_emptiedTrashToast": {
+    "message": "已清空最近删除（共 {count} 项）"
+  },
+  "item_emptyTrash": {
+    "message": "清空"
+  },
+  "item_emptyTrashMsg": {
+    "message": "确定要永久删除最近删除中的全部 {count} 个项目吗？此操作无法撤销。"
+  },
+  "item_emptyTrashTitle": {
+    "message": "清空最近删除？"
+  },
+  "item_moveToTrashConfirm": {
+    "message": "移至最近删除"
+  },
+  "item_moveToTrashMsg": {
+    "message": "「{title}」将被移至最近删除，30 天后会被永久移除。期间随时可以恢复。"
+  },
+  "item_moveToTrashTitle": {
+    "message": "移至最近删除？"
+  },
+  "item_movedToTrashToast": {
+    "message": "已将「{title}」移至最近删除"
+  },
+  "item_organizeSection": {
+    "message": "整理与回收"
+  },
+  "item_permanentDelete": {
+    "message": "永久删除"
+  },
+  "item_permanentDeleteMsg": {
+    "message": "确定要永久删除「{title}」吗？此操作无法撤销，同步后其他设备也会永久移除。"
+  },
+  "item_permanentDeleteTitle": {
+    "message": "永久删除此项目？"
+  },
+  "item_permanentDeletedToast": {
+    "message": "已永久删除「{title}」"
+  },
+  "item_recentlyDeleted": {
+    "message": "最近删除"
+  },
+  "item_recentlyDeletedEmptySub": {
+    "message": "在这里可以看到被删除的项目。项目在被删除 30 天之后会被永久移除。"
+  },
+  "item_recentlyDeletedNotice": {
+    "message": "项目在被删除 30 天之后会被永久移除。"
+  },
+  "item_restore": {
+    "message": "恢复"
+  },
+  "item_restoredToast": {
+    "message": "已恢复「{title}」"
+  },
+  "item_unarchive": {
+    "message": "取消存档"
+  },
+  "item_unarchivedToast": {
+    "message": "已将「{title}」恢复到保险库"
+  },
   "kind_apiCredential": {
     "message": "API 密钥 / AK·SK"
   },

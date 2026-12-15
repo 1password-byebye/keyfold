@@ -25,6 +25,7 @@ public struct ItemDetailView: View {
     @State private var showVersionSheet: Bool = false
     @State private var showEditSheet: Bool = false
     @State private var showAddSamePlatformSheet: Bool = false
+    @State private var showDeleteConfirm: Bool = false
 
     @State private var toastMessage: String?
     @State private var now: Date = Date()
@@ -350,6 +351,60 @@ public struct ItemDetailView: View {
                         .buttonStyle(.plain)
                         .padding(.top, 15)
 
+                        // Item Lifecycle Actions (Archive & Move to Recently Deleted)
+                        GroupedCard {
+                            Button {
+                                if (try? vault.archiveItem(item.id)) != nil {
+                                    dismiss()
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Indigo21.tint)
+                                        Image(systemName: "archivebox")
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundStyle(Indigo21.brand)
+                                    }
+                                    .frame(width: 34, height: 34)
+                                    Text(kfTr("item.archive"))
+                                        .font(.system(size: 16, weight: .medium))
+                                        .foregroundStyle(Indigo21.ink)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 54)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            InsetDivider(leading: 62)
+
+                            Button(role: .destructive) {
+                                showDeleteConfirm = true
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Indigo21.dangerBg)
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundStyle(Indigo21.danger)
+                                    }
+                                    .frame(width: 34, height: 34)
+                                    Text(kfTr("app.delete"))
+                                        .font(.system(size: 16, weight: .medium))
+                                        .foregroundStyle(Indigo21.danger)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 54)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 15)
+
                         Text("上次修改于 \(formattedTimestamp(item.updatedAt))")
                             .font(.system(size: 13))
                             .foregroundStyle(Indigo21.muted)
@@ -441,6 +496,16 @@ public struct ItemDetailView: View {
                 }
                 .sheet(isPresented: $showAddSamePlatformSheet) {
                     AddLoginItemView(vault: vault, mode: .addToPlatform(title: item.title, domains: item.domains))
+                }
+                .alert(kfTr("item.moveToTrashTitle"), isPresented: $showDeleteConfirm) {
+                    Button(kfTr("item.moveToTrashConfirm"), role: .destructive) {
+                        if (try? vault.deleteItem(item.id)) != nil {
+                            dismiss()
+                        }
+                    }
+                    Button(kfTr("app.cancel"), role: .cancel) {}
+                } message: {
+                    Text(kfTr("item.moveToTrashMsg", ["title": item.title]))
                 }
             }
 

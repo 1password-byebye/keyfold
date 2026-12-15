@@ -1025,6 +1025,93 @@
   "gen_words": {
     "message": "詞數：{count} 詞 + 4 位數字"
   },
+  "item_actionsSection": {
+    "message": "項目操作"
+  },
+  "item_archive": {
+    "message": "封存"
+  },
+  "item_archiveBanner": {
+    "message": "此項目已封存，不會顯示在主列表或自動填寫中。"
+  },
+  "item_archiveEmptySub": {
+    "message": "封存不再常用但仍需保留的項目。已封存的項目不會出現在自動填寫中，可隨時取消封存。"
+  },
+  "item_archiveEmptyTitle": {
+    "message": "已封存"
+  },
+  "item_archived": {
+    "message": "已封存"
+  },
+  "item_archivedToast": {
+    "message": "已封存「{title}」"
+  },
+  "item_daysRemaining": {
+    "message": "剩餘 {days} 天"
+  },
+  "item_deletedBanner": {
+    "message": "此項目將在 {days} 天後被永久移除。"
+  },
+  "item_emptiedTrashToast": {
+    "message": "已清空最近刪除（共 {count} 項）"
+  },
+  "item_emptyTrash": {
+    "message": "清空"
+  },
+  "item_emptyTrashMsg": {
+    "message": "確定要永久刪除最近刪除中的全部 {count} 個項目嗎？此操作無法復原。"
+  },
+  "item_emptyTrashTitle": {
+    "message": "清空最近刪除？"
+  },
+  "item_moveToTrashConfirm": {
+    "message": "移至最近刪除"
+  },
+  "item_moveToTrashMsg": {
+    "message": "「{title}」將被移至最近刪除，30 天後會被永久移除。期間隨時可以還原。"
+  },
+  "item_moveToTrashTitle": {
+    "message": "移至最近刪除？"
+  },
+  "item_movedToTrashToast": {
+    "message": "已將「{title}」移至最近刪除"
+  },
+  "item_organizeSection": {
+    "message": "整理與回收"
+  },
+  "item_permanentDelete": {
+    "message": "永久刪除"
+  },
+  "item_permanentDeleteMsg": {
+    "message": "確定要永久刪除「{title}」嗎？此操作無法復原，同步後其他裝置也會永久移除。"
+  },
+  "item_permanentDeleteTitle": {
+    "message": "永久刪除此項目？"
+  },
+  "item_permanentDeletedToast": {
+    "message": "已永久刪除「{title}」"
+  },
+  "item_recentlyDeleted": {
+    "message": "最近刪除"
+  },
+  "item_recentlyDeletedEmptySub": {
+    "message": "在這裡可以看到被刪除的項目。項目在被刪除 30 天之後會被永久移除。"
+  },
+  "item_recentlyDeletedNotice": {
+    "message": "項目在被刪除 30 天之後會被永久移除。"
+  },
+  "item_restore": {
+    "message": "還原"
+  },
+  "item_restoredToast": {
+    "message": "已還原「{title}」"
+  },
+  "item_unarchive": {
+    "message": "取消封存"
+  },
+  "item_unarchivedToast": {
+    "message": "已將「{title}」還原至保險庫"
+  },
   "kind_apiCredential": {
     "message": "API 金鑰 / AK·SK"
   },

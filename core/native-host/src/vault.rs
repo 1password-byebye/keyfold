@@ -111,6 +111,8 @@ pub struct BridgeLoginItem {
     pub id: String,
     pub vault_id: String,
     pub is_deleted: bool,
+    pub is_archived: bool,
+    pub is_permanently_deleted: bool,
     pub item_kind: String,
     pub title: String,
     pub domains: Vec<String>,
@@ -250,6 +252,8 @@ impl BridgeLoginItem {
             ("id", jstr(self.id.clone())),
             ("vaultId", jstr(self.vault_id.clone())),
             ("isDeleted", JsonValue::Bool(self.is_deleted)),
+            ("isArchived", JsonValue::Bool(self.is_archived)),
+            ("isPermanentlyDeleted", JsonValue::Bool(self.is_permanently_deleted)),
             ("itemKind", jstr(self.item_kind.clone())),
             ("title", jstr(self.title.clone())),
             (
@@ -878,6 +882,8 @@ impl VaultBridge {
             id: item_id,
             vault_id: target_vault_id,
             is_deleted: false,
+            is_archived: false,
+            is_permanently_deleted: false,
             item_kind: kind.to_string(),
             title: clean_title,
             domains: clean_domains,
@@ -1052,6 +1058,8 @@ fn reconstruct_state(
                     id: item_id.clone(),
                     vault_id: item_vault_id,
                     is_deleted: val.get_bool("isDeleted").unwrap_or(false),
+                    is_archived: val.get_bool("isArchived").unwrap_or(false),
+                    is_permanently_deleted: val.get_bool("isPermanentlyDeleted").unwrap_or(false),
                     item_kind: normalize_item_kind(val.get_str("itemKind")).to_string(),
                     title: val.get_str("title").unwrap_or("").to_string(),
                     domains,
@@ -1133,7 +1141,10 @@ fn reconstruct_state(
             .filter(|r| heads.contains(&r.rev))
             .map(|r| r.item)
             .collect();
-        let active: Vec<BridgeLoginItem> = head_recs.into_iter().filter(|i| !i.is_deleted).collect();
+        let active: Vec<BridgeLoginItem> = head_recs
+            .into_iter()
+            .filter(|i| !i.is_deleted && !i.is_archived && !i.is_permanently_deleted)
+            .collect();
         if let Some(mut best) = active.into_iter().max_by_key(|i| i.updated_at_ms) {
             if !resolved_vaults.iter().any(|v| v.id == best.vault_id)
                 && let Some(ref fallback) = default_vault_id
@@ -1479,6 +1490,113 @@ mod tests {
             filtered2.get("items").and_then(JsonValue::as_array).unwrap().len(),
             1
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vault_bridge_excludes_archived_and_deleted_items() {
+        let dir = std::env::temp_dir().join(format!(
+            "kf-nh-lifecycle-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let mut bridge = VaultBridge::open(dir.clone());
+        bridge.create_identity("Lifecycle", "user", "nh-lifecycle-pw!").unwrap();
+
+        bridge
+            .save_item(
+                None,
+                None,
+                Some("login"),
+                "Active Login",
+                &["active-site.test".to_string()],
+                "alice",
+                "pw-active",
+                "",
+                "",
+                BTreeMap::new(),
+            )
+            .unwrap();
+        bridge
+            .save_item(
+                None,
+                None,
+                Some("login"),
+                "Archived Login",
+                &["archived-site.test".to_string()],
+                "bob",
+                "pw-archived",
+                "",
+                "",
+                BTreeMap::new(),
+            )
+            .unwrap();
+        bridge
+            .save_item(
+                None,
+                None,
+                Some("login"),
+                "Deleted Login",
+                &["deleted-site.test".to_string()],
+                "carol",
+                "pw-deleted",
+                "",
+                "",
+                BTreeMap::new(),
+            )
+            .unwrap();
+
+        // Seal an archived child revision and a soft-deleted child revision directly onto disk
+        let profile = bridge.profiles[0].clone();
+        let root_key = bridge.active_root_key.as_ref().unwrap();
+        let archived_orig = bridge.items.iter().find(|i| i.title == "Archived Login").unwrap().clone();
+        let deleted_orig = bridge.items.iter().find(|i| i.title == "Deleted Login").unwrap().clone();
+
+        for (orig, is_archived, is_deleted) in [
+            (archived_orig, true, false),
+            (deleted_orig, false, true),
+        ] {
+            let mut rev_bytes = [0u8; 32];
+            fill_random(&mut rev_bytes).unwrap();
+            let mut updated = orig.clone();
+            updated.is_archived = is_archived;
+            updated.is_deleted = is_deleted;
+            updated.revision_id = rev_bytes;
+            updated.updated_at_ms = orig.updated_at_ms + 1000;
+            let header = RecordHeader {
+                kind: RecordKind::ItemRevision,
+                vault_id: VaultId(profile.vault_id),
+                key_generation: KeyGeneration::new(profile.key_generation).unwrap(),
+                revision_id: RevisionId(rev_bytes),
+                parents: RecordParents::Edit(RevisionId(orig.revision_id)),
+                author: DeviceId(profile.device_id),
+            };
+            let sealed = SealedRecord::seal(
+                root_key,
+                header,
+                updated.to_record_json().to_json_string().as_bytes(),
+            )
+            .unwrap();
+            let oid_hex = bytes_to_hex(sealed.object_id().unwrap().as_bytes());
+            save_sealed_object(&dir, &profile.space_id(), &oid_hex, &sealed.to_bytes().unwrap()).unwrap();
+        }
+
+        bridge.lock();
+        bridge.unlock(None, "nh-lifecycle-pw!").unwrap();
+
+        let all = bridge.list_items("", None, None).unwrap();
+        let items = all.get("items").and_then(JsonValue::as_array).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].get_str("title"), Some("Active Login"));
+
+        let q_arch = bridge.query_domain("archived-site.test").unwrap();
+        assert!(q_arch.get("accounts").and_then(JsonValue::as_array).unwrap().is_empty());
+        let q_del = bridge.query_domain("deleted-site.test").unwrap();
+        assert!(q_del.get("accounts").and_then(JsonValue::as_array).unwrap().is_empty());
+        let q_act = bridge.query_domain("active-site.test").unwrap();
+        assert_eq!(q_act.get("accounts").and_then(JsonValue::as_array).unwrap().len(), 1);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

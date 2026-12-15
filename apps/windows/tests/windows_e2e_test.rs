@@ -2158,3 +2158,210 @@ fn test_multi_domain_subdomain_matching_and_offline_platform_recognition() {
     assert_eq!(vault.accounts_for_domain("www.icloud.com").len(), 1);
     assert_eq!(vault.accounts_for_domain("developer.apple.com").len(), 1);
 }
+
+#[test]
+fn test_archive_recently_deleted_30_day_retention_http_api_and_p2p_sync() {
+    let dir_a = TempVaultDir::new("kf-win-lifecycle-a");
+    let dir_b = TempVaultDir::new("kf-win-lifecycle-b");
+    let dev_a = VaultController::open(dir_a.path().to_path_buf(), Some("WinA".into()), None).unwrap();
+    let dev_b = VaultController::open(dir_b.path().to_path_buf(), Some("WinB".into()), None).unwrap();
+    let pw = "win-lifecycle-2026!";
+
+    dev_a.create_identity("Lifecycle", IdentityGlyph::User, pw).unwrap();
+    let keep = dev_a
+        .save_item(SaveItemInput {
+            existing_id: None,
+            vault_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "GitHub".into(),
+            domain: "github.com".into(),
+            domains: None,
+            username: "keep@dev".into(),
+            password: "pw1".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    let arch = dev_a
+        .save_item(SaveItemInput {
+            existing_id: None,
+            vault_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Old Jira".into(),
+            domain: "jira-archive.test".into(),
+            domains: None,
+            username: "arch@dev".into(),
+            password: "pw2".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    let trash = dev_a
+        .save_item(SaveItemInput {
+            existing_id: None,
+            vault_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Temp Portal".into(),
+            domain: "temp-portal.test".into(),
+            domains: None,
+            username: "trash@dev".into(),
+            password: "pw3".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    let perm = dev_a
+        .save_item(SaveItemInput {
+            existing_id: None,
+            vault_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Burn After".into(),
+            domain: "burn-after.test".into(),
+            domains: None,
+            username: "burn@dev".into(),
+            password: "pw4".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+
+    // 1. Exercise hardened Desktop UI HTTP API for archive, unarchive, delete, restore, permanent-delete
+    let srv = start_desktop_ui_server(std::sync::Arc::clone(&dev_a)).unwrap();
+    let boot_path = srv
+        .bootstrap_url
+        .split_once(&format!("127.0.0.1:{}", srv.port))
+        .unwrap()
+        .1
+        .to_string();
+    assert_eq!(http_request(srv.port, "GET", &boot_path, None, &[], None).status, 200);
+    let cookie = format!("kf_sid={}", srv.session_cookie);
+    let auth = [
+        ("Cookie", cookie.as_str()),
+        ("X-Keyfold-CSRF", srv.csrf_token.as_str()),
+    ];
+
+    let r_arch = http_request(
+        srv.port,
+        "POST",
+        "/api/items/archive",
+        None,
+        &auth,
+        Some(&json!({ "itemId": arch.id }).to_string()),
+    );
+    assert_eq!(r_arch.status, 200);
+    assert!(dev_a.accounts_for_domain("jira-archive.test").is_empty());
+    assert_eq!(dev_a.snapshot().unwrap().archived_items.len(), 1);
+    assert_eq!(dev_a.snapshot().unwrap().items.len(), 3);
+
+    let r_unarch = http_request(
+        srv.port,
+        "POST",
+        "/api/items/unarchive",
+        None,
+        &auth,
+        Some(&json!({ "itemId": arch.id }).to_string()),
+    );
+    assert_eq!(r_unarch.status, 200);
+    assert_eq!(dev_a.accounts_for_domain("jira-archive.test").len(), 1);
+    assert!(dev_a.snapshot().unwrap().archived_items.is_empty());
+    dev_a.archive_item(&arch.id).unwrap();
+
+    // 2. Soft delete -> Recently Deleted (30-day retention) -> Restore -> Delete again
+    let r_del = http_request(
+        srv.port,
+        "POST",
+        "/api/items/delete",
+        None,
+        &auth,
+        Some(&json!({ "itemId": trash.id }).to_string()),
+    );
+    assert_eq!(r_del.status, 200);
+    assert!(dev_a.accounts_for_domain("temp-portal.test").is_empty());
+    assert_eq!(dev_a.snapshot().unwrap().deleted_items.len(), 1);
+
+    let r_res = http_request(
+        srv.port,
+        "POST",
+        "/api/items/restore",
+        None,
+        &auth,
+        Some(&json!({ "itemId": trash.id }).to_string()),
+    );
+    assert_eq!(r_res.status, 200);
+    assert_eq!(dev_a.accounts_for_domain("temp-portal.test").len(), 1);
+    assert!(dev_a.snapshot().unwrap().deleted_items.is_empty());
+
+    let t0 = keyfold_windows::models::now_unix_ms();
+    dev_a.delete_item_at(&trash.id, t0).unwrap();
+    dev_a.delete_item_at(&perm.id, t0).unwrap();
+    assert_eq!(dev_a.snapshot().unwrap().deleted_items.len(), 2);
+
+    // 3. Permanent delete via HTTP API
+    let r_perm = http_request(
+        srv.port,
+        "POST",
+        "/api/items/permanent-delete",
+        None,
+        &auth,
+        Some(&json!({ "itemId": perm.id }).to_string()),
+    );
+    assert_eq!(r_perm.status, 200);
+    assert_eq!(dev_a.snapshot().unwrap().deleted_items.len(), 1);
+    assert_eq!(dev_a.snapshot().unwrap().deleted_items[0].id, trash.id);
+
+    // 4. Lock wipes archived & deleted from memory; unlock reconstructs faithfully
+    dev_a.lock_current_session();
+    let locked_snap = dev_a.snapshot().unwrap();
+    assert!(locked_snap.items.is_empty());
+    assert!(locked_snap.archived_items.is_empty());
+    assert!(locked_snap.deleted_items.is_empty());
+    dev_a.unlock_selected_identity(None, pw).unwrap();
+    let unlocked_snap = dev_a.snapshot().unwrap();
+    assert_eq!(unlocked_snap.items.len(), 1);
+    assert_eq!(unlocked_snap.items[0].id, keep.id);
+    assert_eq!(unlocked_snap.archived_items.len(), 1);
+    assert_eq!(unlocked_snap.archived_items[0].id, arch.id);
+    assert_eq!(unlocked_snap.deleted_items.len(), 1);
+    assert_eq!(unlocked_snap.deleted_items[0].id, trash.id);
+
+    // 5. Real LAN P2P sync replicates active, archived, recently deleted & permanently deleted states
+    let (port_b, offer, _fp_b, code_b) = dev_b.start_receiving_pairing(0).unwrap();
+    dev_a.complete_xwing_pairing_as_sender(&offer, &code_b, "127.0.0.1", port_b).unwrap();
+    dev_b.unlock_selected_identity(None, pw).unwrap();
+    let port_a = dev_a.start_lan_server(0).unwrap();
+    dev_b.sync_with_lan_peer("127.0.0.1", port_a, Some("WinA".into())).unwrap();
+    let snap_b = dev_b.snapshot().unwrap();
+    assert_eq!(snap_b.items.len(), 1);
+    assert_eq!(snap_b.items[0].id, keep.id);
+    assert_eq!(snap_b.archived_items.len(), 1);
+    assert_eq!(snap_b.archived_items[0].id, arch.id);
+    assert_eq!(snap_b.deleted_items.len(), 1);
+    assert_eq!(snap_b.deleted_items[0].id, trash.id);
+
+    // 6. 30-day automatic expiration purges expired Recently Deleted items permanently
+    let day_ms = 24 * 60 * 60 * 1000;
+    assert_eq!(dev_a.purge_expired_deleted_items_at(t0 + 29 * day_ms).unwrap(), 0);
+    assert_eq!(dev_a.snapshot().unwrap().deleted_items.len(), 1);
+    assert_eq!(dev_a.purge_expired_deleted_items_at(t0 + 30 * day_ms + 60_000).unwrap(), 1);
+    assert!(dev_a.snapshot().unwrap().deleted_items.is_empty());
+
+    // 7. Delete archived item & empty Recently Deleted via HTTP API
+    dev_a.delete_item(&arch.id).unwrap();
+    assert!(dev_a.snapshot().unwrap().archived_items.is_empty());
+    assert_eq!(dev_a.snapshot().unwrap().deleted_items.len(), 1);
+    let r_empty = http_request(srv.port, "POST", "/api/items/empty-trash", None, &auth, Some("{}"));
+    assert_eq!(r_empty.status, 200);
+    assert!(dev_a.snapshot().unwrap().deleted_items.is_empty());
+
+    srv.stop();
+    dev_a.stop_lan_server();
+    dev_b.stop_lan_server();
+}

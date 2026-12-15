@@ -69,6 +69,8 @@ public final class VaultController: ObservableObject {
     @Published public private(set) var vaults: [VaultRecord] = []
     @Published public var selectedVaultID: UUID? = nil
     @Published public private(set) var items: [LoginItem] = []
+    @Published public private(set) var archivedItems: [LoginItem] = []
+    @Published public private(set) var deletedItems: [LoginItem] = []
     @Published public private(set) var conflicts: [ConflictBranch] = []
     @Published public private(set) var lastErrorMessage: String?
     @Published public private(set) var syncActivityLog: [String] = []
@@ -286,6 +288,8 @@ public final class VaultController: ObservableObject {
             vaults = unlocked.state.vaults
             reconcileSelectedVault()
             items = unlocked.state.items
+            archivedItems = unlocked.state.archivedItems
+            deletedItems = unlocked.state.deletedItems
             conflicts = unlocked.state.conflicts
             updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
             var updated = profile
@@ -296,6 +300,9 @@ public final class VaultController: ObservableObject {
             updateProfile(updated)
             isUnlocked = true
             lockedSyncNotice = nil
+            if !unlocked.state.expiredDeletedItems.isEmpty {
+                _ = try? purgeExpiredItemsInternal(unlocked.state.expiredDeletedItems, at: Date())
+            }
             refreshAdvertisement()
             refreshBiometricQuickUnlockFlag()
             scheduleAutoFillIndexSync()
@@ -479,7 +486,7 @@ public final class VaultController: ObservableObject {
         }
 
         let now = Date()
-        let vaultItems = items.filter { $0.vaultID == id }
+        let vaultItems = (items + archivedItems).filter { $0.vaultID == id }
         var writtenCount = 0
         var promotedVaultID: UUID? = nil
 
@@ -495,17 +502,21 @@ public final class VaultController: ObservableObject {
                 moved.updatedAt = now
                 moved.revisionID = try RustCryptoCore.generateRootKey()
                 moved.authorDeviceName = currentDeviceDisplayName()
-                try sealAndWriteItemRecord(moved, parents: [oldItem.revisionID])
+                try sealAndWriteItemRecord(moved, parents: mergeParents(for: oldItem))
                 writtenCount += 1
             }
         case .deleteItems:
             for oldItem in vaultItems {
                 var tombstone = oldItem
                 tombstone.isDeleted = true
+                tombstone.deletedAt = now
+                tombstone.isPermanentlyDeleted = false
+                tombstone.isArchived = false
+                tombstone.archivedAt = nil
                 tombstone.updatedAt = now
                 tombstone.revisionID = try RustCryptoCore.generateRootKey()
                 tombstone.authorDeviceName = currentDeviceDisplayName()
-                try sealAndWriteItemRecord(tombstone, parents: [oldItem.revisionID])
+                try sealAndWriteItemRecord(tombstone, parents: mergeParents(for: oldItem))
                 writtenCount += 1
             }
         }
@@ -560,16 +571,187 @@ public final class VaultController: ObservableObject {
         return try persistSealedUpdate(moved, previousRevision: oldItem.revisionID)
     }
 
-    public func deleteItem(_ itemID: UUID) throws {
+    /// Archives an active item so it is hidden from the main list, AutoFill, CLI, and Browser Bridge,
+    /// while remaining encrypted, synced, and restorable anytime.
+    @discardableResult
+    public func archiveItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
         guard isUnlocked else { throw VaultActionError.locked }
-        guard let oldItem = items.first(where: { $0.id == itemID }) else { return }
+        guard let oldItem = items.first(where: { $0.id == itemID }) else {
+            throw VaultActionError.emptyRequiredFields
+        }
+        var archived = oldItem
+        archived.isArchived = true
+        archived.archivedAt = now
+        archived.isDeleted = false
+        archived.deletedAt = nil
+        archived.isPermanentlyDeleted = false
+        archived.updatedAt = now
+        archived.revisionID = try RustCryptoCore.generateRootKey()
+        archived.authorDeviceName = currentDeviceDisplayName()
+        let saved = try sealAndWriteItemRecord(archived, parents: mergeParents(for: oldItem))
+        try refreshReconstructedStateIfUnlocked(newVersions: 1)
+        return archivedItems.first(where: { $0.id == saved.id }) ?? saved
+    }
+
+    /// Restores an archived item back into its active vault (falling back to the default vault if removed).
+    @discardableResult
+    public func unarchiveItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard let oldItem = archivedItems.first(where: { $0.id == itemID }) else {
+            throw VaultActionError.emptyRequiredFields
+        }
+        let targetVaultID = vaults.contains(where: { $0.id == oldItem.vaultID })
+            ? oldItem.vaultID
+            : (try ensureDefaultVaultID())
+        var restored = oldItem
+        restored.vaultID = targetVaultID
+        restored.isArchived = false
+        restored.archivedAt = nil
+        restored.isDeleted = false
+        restored.deletedAt = nil
+        restored.isPermanentlyDeleted = false
+        restored.updatedAt = now
+        restored.lastUsedAt = now
+        restored.revisionID = try RustCryptoCore.generateRootKey()
+        restored.authorDeviceName = currentDeviceDisplayName()
+        let saved = try sealAndWriteItemRecord(restored, parents: mergeParents(for: oldItem))
+        try refreshReconstructedStateIfUnlocked(newVersions: 1)
+        return items.first(where: { $0.id == saved.id }) ?? saved
+    }
+
+    /// Soft-deletes an active or archived item into Recently Deleted (retained for 30 days).
+    public func deleteItem(_ itemID: UUID, at now: Date = Date()) throws {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard let oldItem = items.first(where: { $0.id == itemID })
+            ?? archivedItems.first(where: { $0.id == itemID }) else { return }
         var tombstone = oldItem
         tombstone.isDeleted = true
-        tombstone.updatedAt = Date()
+        tombstone.deletedAt = now
+        tombstone.isPermanentlyDeleted = false
+        tombstone.isArchived = false
+        tombstone.archivedAt = nil
+        tombstone.updatedAt = now
         tombstone.revisionID = try RustCryptoCore.generateRootKey()
         tombstone.authorDeviceName = currentDeviceDisplayName()
-        try sealAndWriteItemRecord(tombstone, parents: [oldItem.revisionID])
+        try sealAndWriteItemRecord(tombstone, parents: mergeParents(for: oldItem))
         try refreshReconstructedStateIfUnlocked(newVersions: 1)
+    }
+
+    /// Restores a recently deleted item back to its active vault (falling back to the default vault if removed).
+    @discardableResult
+    public func restoreDeletedItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard let oldItem = deletedItems.first(where: { $0.id == itemID }) else {
+            throw VaultActionError.emptyRequiredFields
+        }
+        let targetVaultID = vaults.contains(where: { $0.id == oldItem.vaultID })
+            ? oldItem.vaultID
+            : (try ensureDefaultVaultID())
+        var restored = oldItem
+        restored.vaultID = targetVaultID
+        restored.isDeleted = false
+        restored.deletedAt = nil
+        restored.isPermanentlyDeleted = false
+        restored.isArchived = false
+        restored.archivedAt = nil
+        restored.updatedAt = now
+        restored.lastUsedAt = now
+        restored.revisionID = try RustCryptoCore.generateRootKey()
+        restored.authorDeviceName = currentDeviceDisplayName()
+        let saved = try sealAndWriteItemRecord(restored, parents: mergeParents(for: oldItem))
+        try refreshReconstructedStateIfUnlocked(newVersions: 1)
+        return items.first(where: { $0.id == saved.id }) ?? saved
+    }
+
+    /// Permanently deletes an item by sealing a scrubbed tombstone revision in the DAG.
+    public func permanentlyDeleteItem(_ itemID: UUID, at now: Date = Date()) throws {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard let oldItem = deletedItems.first(where: { $0.id == itemID })
+            ?? archivedItems.first(where: { $0.id == itemID })
+            ?? items.first(where: { $0.id == itemID }) else { return }
+        let purged = try makePermanentTombstone(from: oldItem, at: now)
+        try sealAndWriteItemRecord(purged, parents: mergeParents(for: oldItem))
+        try refreshReconstructedStateIfUnlocked(newVersions: 1)
+    }
+
+    /// Permanently deletes all items currently in Recently Deleted.
+    @discardableResult
+    public func emptyRecentlyDeleted(at now: Date = Date()) throws -> Int {
+        guard isUnlocked else { throw VaultActionError.locked }
+        let targets = deletedItems
+        guard !targets.isEmpty else { return 0 }
+        for oldItem in targets {
+            let purged = try makePermanentTombstone(from: oldItem, at: now)
+            try sealAndWriteItemRecord(purged, parents: mergeParents(for: oldItem))
+        }
+        try refreshReconstructedStateIfUnlocked(newVersions: targets.count)
+        return targets.count
+    }
+
+    /// Purges all items whose 30-day Recently Deleted retention window has elapsed as of `now`.
+    @discardableResult
+    public func purgeExpiredDeletedItems(at now: Date = Date()) throws -> Int {
+        guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
+            throw VaultActionError.locked
+        }
+        let state = try rootKeyBox.withBytes { rk in
+            try SyncEngine.reconstructVaultState(
+                rootKey: rk,
+                vaultID: profile.vaultID,
+                generation: profile.keyGeneration,
+                spaceID: profile.spaceIDString,
+                storage: storage,
+                now: now
+            )
+        }
+        guard !state.expiredDeletedItems.isEmpty else { return 0 }
+        return try purgeExpiredItemsInternal(state.expiredDeletedItems, at: now)
+    }
+
+    @discardableResult
+    private func purgeExpiredItemsInternal(_ expired: [LoginItem], at now: Date) throws -> Int {
+        guard isUnlocked, !expired.isEmpty else { return 0 }
+        for oldItem in expired {
+            let purged = try makePermanentTombstone(from: oldItem, at: now)
+            try sealAndWriteItemRecord(purged, parents: mergeParents(for: oldItem))
+        }
+        try refreshReconstructedStateIfUnlocked(newVersions: expired.count, allowAutoPurge: false, now: now)
+        return expired.count
+    }
+
+    private func makePermanentTombstone(from oldItem: LoginItem, at now: Date) throws -> LoginItem {
+        LoginItem(
+            id: oldItem.id,
+            vaultID: oldItem.vaultID,
+            isDeleted: true,
+            deletedAt: oldItem.deletedAt ?? now,
+            isPermanentlyDeleted: true,
+            isArchived: false,
+            archivedAt: nil,
+            itemKind: oldItem.itemKind,
+            title: "",
+            domains: [],
+            username: "",
+            password: "",
+            notes: "",
+            devMeta: DevCredentialMeta(),
+            isFavorite: false,
+            sections: [],
+            updatedAt: now,
+            lastUsedAt: oldItem.lastUsedAt,
+            revisionID: try RustCryptoCore.generateRootKey(),
+            authorDeviceName: currentDeviceDisplayName(),
+            keyGeneration: activeProfile?.keyGeneration ?? oldItem.keyGeneration,
+            dualSignatureVerified: true
+        )
+    }
+
+    private func mergeParents(for item: LoginItem) -> [Data] {
+        let heads = item.headRevisionIDs
+        if heads.count >= 2 {
+            return [heads[0], heads[1]]
+        }
+        return [heads.first ?? item.revisionID]
     }
 
     private func mergeParents(for vault: VaultRecord) -> [Data] {
@@ -871,6 +1053,8 @@ public final class VaultController: ObservableObject {
         vaults = []
         selectedVaultID = nil
         items = []
+        archivedItems = []
+        deletedItems = []
         conflicts = []
         isUnlocked = true
 
@@ -1079,6 +1263,8 @@ public final class VaultController: ObservableObject {
             vaults = unlocked.state.vaults
             reconcileSelectedVault()
             items = unlocked.state.items
+            archivedItems = unlocked.state.archivedItems
+            deletedItems = unlocked.state.deletedItems
             conflicts = unlocked.state.conflicts
             updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
             var updated = profile
@@ -1089,6 +1275,9 @@ public final class VaultController: ObservableObject {
             updateProfile(updated)
             isUnlocked = true
             lockedSyncNotice = nil
+            if !unlocked.state.expiredDeletedItems.isEmpty {
+                _ = try? purgeExpiredItemsInternal(unlocked.state.expiredDeletedItems, at: Date())
+            }
             refreshAdvertisement()
             refreshBiometricQuickUnlockFlag()
             scheduleAutoFillIndexSync()
@@ -1124,6 +1313,8 @@ public final class VaultController: ObservableObject {
         vaults.removeAll(keepingCapacity: false)
         selectedVaultID = nil
         items.removeAll(keepingCapacity: false)
+        archivedItems.removeAll(keepingCapacity: false)
+        deletedItems.removeAll(keepingCapacity: false)
         conflicts.removeAll(keepingCapacity: false)
         isUnlocked = false
         refreshAdvertisement()
@@ -1355,7 +1546,12 @@ public final class VaultController: ObservableObject {
         return item
     }
 
-    private func refreshReconstructedStateIfUnlocked(newVersions: Int = 0, from peerID: String? = nil) throws {
+    private func refreshReconstructedStateIfUnlocked(
+        newVersions: Int = 0,
+        from peerID: String? = nil,
+        allowAutoPurge: Bool = true,
+        now: Date = Date()
+    ) throws {
         guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else { return }
         let state = try rootKeyBox.withBytes { rk in
             try SyncEngine.reconstructVaultState(
@@ -1363,7 +1559,8 @@ public final class VaultController: ObservableObject {
                 vaultID: profile.vaultID,
                 generation: profile.keyGeneration,
                 spaceID: profile.spaceIDString,
-                storage: storage
+                storage: storage,
+                now: now
             )
         }
         var updated = profile
@@ -1385,6 +1582,8 @@ public final class VaultController: ObservableObject {
         vaults = state.vaults
         reconcileSelectedVault()
         items = state.items
+        archivedItems = state.archivedItems
+        deletedItems = state.deletedItems
         conflicts = state.conflicts
         updateCachedHeads(state.headRevisionHexes, for: profile.spaceIDString)
         updated.hasConflict = !state.conflicts.isEmpty
@@ -1392,6 +1591,9 @@ public final class VaultController: ObservableObject {
         if newVersions > 0, updated.missingParentHex == nil { automaticLAN.changed(except: peerID) }
         updateProfile(updated)
         scheduleAutoFillIndexSync()
+        if allowAutoPurge, !state.expiredDeletedItems.isEmpty {
+            _ = try? purgeExpiredItemsInternal(state.expiredDeletedItems, at: now)
+        }
     }
 
     private func updateCachedHeads(_ heads: [String], for spaceID: String) {
@@ -1655,6 +1857,8 @@ public final class VaultController: ObservableObject {
         vaults = reconstructed.vaults
         reconcileSelectedVault()
         items = reconstructed.items
+        archivedItems = reconstructed.archivedItems
+        deletedItems = reconstructed.deletedItems
         conflicts = reconstructed.conflicts
         updateCachedHeads(reconstructed.headRevisionHexes, for: profile.spaceIDString)
         syncActivityLog = summary.logLines
@@ -1693,6 +1897,9 @@ public final class VaultController: ObservableObject {
             }
         }
         updateProfile(updated)
+        if !reconstructed.expiredDeletedItems.isEmpty {
+            _ = try? purgeExpiredItemsInternal(reconstructed.expiredDeletedItems, at: Date())
+        }
         return summary
     }
 

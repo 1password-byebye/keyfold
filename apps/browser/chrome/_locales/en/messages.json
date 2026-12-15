@@ -1025,6 +1025,93 @@
   "gen_words": {
     "message": "Words: {count} words + 4 digits"
   },
+  "item_actionsSection": {
+    "message": "Item Actions"
+  },
+  "item_archive": {
+    "message": "Archive"
+  },
+  "item_archiveBanner": {
+    "message": "This item is archived and hidden from your main list and AutoFill."
+  },
+  "item_archiveEmptySub": {
+    "message": "Archive items you rarely use but want to keep. Archived items are excluded from AutoFill and can be restored anytime."
+  },
+  "item_archiveEmptyTitle": {
+    "message": "Archived"
+  },
+  "item_archived": {
+    "message": "Archived"
+  },
+  "item_archivedToast": {
+    "message": "Archived \"{title}\""
+  },
+  "item_daysRemaining": {
+    "message": "{days}d left"
+  },
+  "item_deletedBanner": {
+    "message": "This item will be permanently removed in {days} days."
+  },
+  "item_emptiedTrashToast": {
+    "message": "Emptied Recently Deleted ({count} items)"
+  },
+  "item_emptyTrash": {
+    "message": "Empty"
+  },
+  "item_emptyTrashMsg": {
+    "message": "Permanently delete all {count} items in Recently Deleted? This cannot be undone."
+  },
+  "item_emptyTrashTitle": {
+    "message": "Empty Recently Deleted?"
+  },
+  "item_moveToTrashConfirm": {
+    "message": "Move to Recently Deleted"
+  },
+  "item_moveToTrashMsg": {
+    "message": "\"{title}\" will be moved to Recently Deleted and permanently removed after 30 days. You can restore it anytime before then."
+  },
+  "item_moveToTrashTitle": {
+    "message": "Move to Recently Deleted?"
+  },
+  "item_movedToTrashToast": {
+    "message": "Moved \"{title}\" to Recently Deleted"
+  },
+  "item_organizeSection": {
+    "message": "Archive & Trash"
+  },
+  "item_permanentDelete": {
+    "message": "Delete Permanently"
+  },
+  "item_permanentDeleteMsg": {
+    "message": "Permanently delete \"{title}\"? This cannot be undone and will remove it across all synced devices."
+  },
+  "item_permanentDeleteTitle": {
+    "message": "Delete Permanently?"
+  },
+  "item_permanentDeletedToast": {
+    "message": "Permanently deleted \"{title}\""
+  },
+  "item_recentlyDeleted": {
+    "message": "Recently Deleted"
+  },
+  "item_recentlyDeletedEmptySub": {
+    "message": "Items you delete appear here. They are permanently removed 30 days after deletion."
+  },
+  "item_recentlyDeletedNotice": {
+    "message": "Items are permanently removed 30 days after deletion."
+  },
+  "item_restore": {
+    "message": "Restore"
+  },
+  "item_restoredToast": {
+    "message": "Restored \"{title}\""
+  },
+  "item_unarchive": {
+    "message": "Unarchive"
+  },
+  "item_unarchivedToast": {
+    "message": "Restored \"{title}\" to vault"
+  },
   "kind_apiCredential": {
     "message": "API Key / AK·SK"
   },

@@ -1025,6 +1025,93 @@
   "gen_words": {
     "message": "Слов: {count} + 4 цифры"
   },
+  "item_actionsSection": {
+    "message": "Действия с записью"
+  },
+  "item_archive": {
+    "message": "В архив"
+  },
+  "item_archiveBanner": {
+    "message": "Эта запись в архиве и скрыта из основного списка и автозаполнения."
+  },
+  "item_archiveEmptySub": {
+    "message": "Архивируйте редко используемые записи, которые хотите сохранить. Они скрыты из автозаполнения и доступны для восстановления в любое время."
+  },
+  "item_archiveEmptyTitle": {
+    "message": "Архив"
+  },
+  "item_archived": {
+    "message": "Архив"
+  },
+  "item_archivedToast": {
+    "message": "«{title}» перемещено в архив"
+  },
+  "item_daysRemaining": {
+    "message": "Осталось {days} дн."
+  },
+  "item_deletedBanner": {
+    "message": "Эта запись будет навсегда удалена через {days} дн."
+  },
+  "item_emptiedTrashToast": {
+    "message": "Раздел «Недавно удалённые» очищен ({count})"
+  },
+  "item_emptyTrash": {
+    "message": "Очистить"
+  },
+  "item_emptyTrashMsg": {
+    "message": "Удалить навсегда все {count} записей из «Недавно удалённых»? Это действие нельзя отменить."
+  },
+  "item_emptyTrashTitle": {
+    "message": "Очистить «Недавно удалённые»?"
+  },
+  "item_moveToTrashConfirm": {
+    "message": "Удалить"
+  },
+  "item_moveToTrashMsg": {
+    "message": "Запись «{title}» будет перемещена в «Недавно удалённые» и удалена навсегда через 30 дней. До этого её можно восстановить."
+  },
+  "item_moveToTrashTitle": {
+    "message": "Переместить в «Недавно удалённые»?"
+  },
+  "item_movedToTrashToast": {
+    "message": "«{title}» перемещено в «Недавно удалённые»"
+  },
+  "item_organizeSection": {
+    "message": "Архив и корзина"
+  },
+  "item_permanentDelete": {
+    "message": "Удалить навсегда"
+  },
+  "item_permanentDeleteMsg": {
+    "message": "Удалить «{title}» навсегда? Это действие нельзя отменить, запись исчезнет на всех синхронизированных устройствах."
+  },
+  "item_permanentDeleteTitle": {
+    "message": "Удалить навсегда?"
+  },
+  "item_permanentDeletedToast": {
+    "message": "«{title}» удалено навсегда"
+  },
+  "item_recentlyDeleted": {
+    "message": "Недавно удалённые"
+  },
+  "item_recentlyDeletedEmptySub": {
+    "message": "Здесь отображаются удалённые записи. Они удаляются навсегда через 30 дней после удаления."
+  },
+  "item_recentlyDeletedNotice": {
+    "message": "Записи удаляются навсегда через 30 дней после удаления."
+  },
+  "item_restore": {
+    "message": "Восстановить"
+  },
+  "item_restoredToast": {
+    "message": "Запись «{title}» восстановлена"
+  },
+  "item_unarchive": {
+    "message": "Разархивировать"
+  },
+  "item_unarchivedToast": {
+    "message": "«{title}» возвращено в хранилище"
+  },
   "kind_apiCredential": {
     "message": "API-ключ / AK·SK"
   },

@@ -665,6 +665,14 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Ok(body) => api_result(state.vault.move_item(&body.item_id, &body.target_vault_id)),
             Err(r) => r,
         },
+        ("POST", "/api/items/archive") => match parse_json::<DeleteItemReq>(req) {
+            Ok(body) => api_result(state.vault.archive_item(&body.item_id)),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/unarchive") => match parse_json::<DeleteItemReq>(req) {
+            Ok(body) => api_result(state.vault.unarchive_item(&body.item_id)),
+            Err(r) => r,
+        },
         ("POST", "/api/items/delete") => match parse_json::<DeleteItemReq>(req) {
             Ok(body) => api_result(
                 state
@@ -674,6 +682,25 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             ),
             Err(r) => r,
         },
+        ("POST", "/api/items/restore") => match parse_json::<DeleteItemReq>(req) {
+            Ok(body) => api_result(state.vault.restore_deleted_item(&body.item_id)),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/permanent-delete") => match parse_json::<DeleteItemReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .permanently_delete_item(&body.item_id)
+                    .map(|()| json!({ "permanentlyDeleted": true })),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/empty-trash") => api_result(
+            state
+                .vault
+                .empty_recently_deleted()
+                .map(|count| json!({ "emptied": count })),
+        ),
         ("POST", "/api/items/favorite") => match parse_json::<FavReq>(req) {
             Ok(body) => api_result(
                 state

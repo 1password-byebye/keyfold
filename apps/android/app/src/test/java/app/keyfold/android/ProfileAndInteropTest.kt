@@ -39,6 +39,24 @@ class ProfileAndInteropTest {
         assertEquals(ExtraFieldType.PASSWORD, item.sections.single().fields.single().type)
         assertEquals("example", item.sections.single().fields.single().value)
         assertTrue(item.revisionID.contentEquals(ByteArray(32)))
+        assertFalse(item.isArchived)
+        assertFalse(item.isPermanentlyDeleted)
+
+        val lifecycleData = """
+            {"recordType":"item","id":"CBECEDFA-9292-4155-8233-43FD41F3DE44",
+             "vaultId":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","isDeleted":true,
+             "deletedAtMs":1700000005000,"isPermanentlyDeleted":false,"isArchived":true,
+             "archivedAtMs":1700000004000,"itemKind":"login","title":"Interop",
+             "domains":["interop.test"],"username":"alice","password":"pw","notes":"",
+             "updatedAtMs":1700000005000,"lastUsedAtMs":1700000000456,
+             "revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+        """.trimIndent()
+        val lifecycleItem = SyncEngine.decodeItem(lifecycleData.toByteArray())
+        assertTrue(lifecycleItem.isDeleted)
+        assertEquals(1700000005000L, lifecycleItem.deletedAtMs)
+        assertFalse(lifecycleItem.isPermanentlyDeleted)
+        assertTrue(lifecycleItem.isArchived)
+        assertEquals(1700000004000L, lifecycleItem.archivedAtMs)
     }
 
     @Test

@@ -14,6 +14,8 @@ public enum MacSidebarItem: Hashable, Sendable {
     case servers
     case databases
     case secureNotes
+    case archive
+    case recentlyDeleted
     case conflicts
     case syncCenter
     case browserExtension
@@ -33,8 +35,14 @@ public struct KeyfoldMacRootView: View {
     @State private var extensionBrowser = MacExtensionBrowser.preferred
     @State private var selectedDomain: String?
     @State private var selectedAccountID: UUID?
+    @State private var selectedArchivedID: UUID?
+    @State private var selectedDeletedID: UUID?
     @State private var searchText: String = ""
     @State private var sortOrder: VaultSortOrder = .recent
+
+    @State private var pendingMoveToTrashItem: LoginItem?
+    @State private var pendingPermanentDeleteItem: LoginItem?
+    @State private var showEmptyTrashConfirm: Bool = false
 
     @State private var showCreateWizard: Bool = false
     @State private var showReceiveIdentity = false
@@ -208,6 +216,63 @@ public struct KeyfoldMacRootView: View {
             } else {
                 vault.selectedVaultID = nil
             }
+        }
+        .alert(
+            kfTr("item.moveToTrashTitle"),
+            isPresented: Binding(
+                get: { pendingMoveToTrashItem != nil },
+                set: { if !$0 { pendingMoveToTrashItem = nil } }
+            ),
+            presenting: pendingMoveToTrashItem
+        ) { target in
+            Button(kfTr("item.moveToTrashConfirm"), role: .destructive) {
+                do {
+                    try vault.deleteItem(target.id)
+                    if selectedAccountID == target.id { selectedAccountID = nil }
+                    if selectedArchivedID == target.id { selectedArchivedID = nil }
+                    showToast(kfTr("item.movedToTrashToast", ["title": target.title]))
+                } catch {
+                    showToast(error.localizedDescription)
+                }
+            }
+            Button(kfTr("app.cancel"), role: .cancel) {}
+        } message: { target in
+            Text(kfTr("item.moveToTrashMsg", ["title": target.title]))
+        }
+        .alert(
+            kfTr("item.permanentDeleteTitle"),
+            isPresented: Binding(
+                get: { pendingPermanentDeleteItem != nil },
+                set: { if !$0 { pendingPermanentDeleteItem = nil } }
+            ),
+            presenting: pendingPermanentDeleteItem
+        ) { target in
+            Button(kfTr("item.permanentDelete"), role: .destructive) {
+                do {
+                    try vault.permanentlyDeleteItem(target.id)
+                    if selectedDeletedID == target.id { selectedDeletedID = nil }
+                    showToast(kfTr("item.permanentDeletedToast", ["title": target.title]))
+                } catch {
+                    showToast(error.localizedDescription)
+                }
+            }
+            Button(kfTr("app.cancel"), role: .cancel) {}
+        } message: { target in
+            Text(kfTr("item.permanentDeleteMsg", ["title": target.title]))
+        }
+        .alert(kfTr("item.emptyTrashTitle"), isPresented: $showEmptyTrashConfirm) {
+            Button(kfTr("item.permanentDelete"), role: .destructive) {
+                do {
+                    let count = try vault.emptyRecentlyDeleted()
+                    selectedDeletedID = nil
+                    showToast(kfTr("item.emptiedTrashToast", ["count": "\(count)"]))
+                } catch {
+                    showToast(error.localizedDescription)
+                }
+            }
+            Button(kfTr("app.cancel"), role: .cancel) {}
+        } message: {
+            Text(kfTr("item.emptyTrashMsg", ["count": "\(vault.deletedItems.count)"]))
         }
     }
 
@@ -687,6 +752,11 @@ public struct KeyfoldMacRootView: View {
                     sidebarRow(.secureNotes, title: "安全笔记", icon: VaultItemKind.secureNote.sfSymbol, count: vault.items.filter { $0.itemKind == .secureNote }.count)
                 }
 
+                Section(kfTr("item.organizeSection")) {
+                    sidebarRow(.archive, title: kfTr("item.archived"), icon: "archivebox", count: vault.archivedItems.count)
+                    sidebarRow(.recentlyDeleted, title: kfTr("item.recentlyDeleted"), icon: "trash", count: vault.deletedItems.count)
+                }
+
                 Section("同步与安全") {
                     Label(kfTr("sync.tab"), systemImage: "arrow.triangle.2.circlepath")
                         .tag(MacSidebarItem.syncCenter)
@@ -737,6 +807,10 @@ public struct KeyfoldMacRootView: View {
     @ViewBuilder
     private var macMiddleColumn: some View {
         switch sidebarSelection {
+        case .archive:
+            macArchivedListColumn
+        case .recentlyDeleted:
+            macDeletedListColumn
         case .conflicts:
             macConflictListColumn
         case .syncCenter:
@@ -918,6 +992,253 @@ public struct KeyfoldMacRootView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                if !group.isMultiAccount {
+                                    let target = group.primaryAccount
+                                    Button {
+                                        if (try? vault.archiveItem(target.id)) != nil {
+                                            if selectedAccountID == target.id { selectedAccountID = nil }
+                                            showToast(kfTr("item.archivedToast", ["title": target.title]))
+                                        }
+                                    } label: {
+                                        Label(kfTr("item.archive"), systemImage: "archivebox")
+                                    }
+                                    Button(role: .destructive) {
+                                        pendingMoveToTrashItem = target
+                                    } label: {
+                                        Label(kfTr("app.delete"), systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                }
+            }
+        }
+        .background(Indigo21.bg)
+    }
+
+    private var filteredArchivedItems: [LoginItem] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return vault.archivedItems }
+        return vault.archivedItems.filter { item in
+            item.title.lowercased().contains(q)
+                || item.username.lowercased().contains(q)
+                || item.domains.contains(where: { $0.lowercased().contains(q) })
+                || item.subtitleText.lowercased().contains(q)
+        }
+    }
+
+    private var filteredDeletedItems: [LoginItem] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return vault.deletedItems }
+        return vault.deletedItems.filter { item in
+            item.title.lowercased().contains(q)
+                || item.username.lowercased().contains(q)
+                || item.domains.contains(where: { $0.lowercased().contains(q) })
+                || item.subtitleText.lowercased().contains(q)
+        }
+    }
+
+    private var macArchivedListColumn: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Indigo21.muted)
+                    TextField(kfTr("win.searchPlaceholder"), text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13.5))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .padding(12)
+
+            Divider()
+
+            let list = filteredArchivedItems
+            if vault.archivedItems.isEmpty {
+                Spacer()
+                ArchivedEmptyStateView()
+                Spacer()
+            } else if list.isEmpty {
+                VStack(spacing: 10) {
+                    Spacer()
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 28))
+                        .foregroundStyle(Indigo21.brandPale)
+                    Text(kfTr("ui.searchEmpty"))
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Indigo21.ink)
+                    Spacer()
+                }
+                .padding(20)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(list) { item in
+                            let isSelected = (selectedArchivedID ?? list.first?.id) == item.id
+                            Button {
+                                selectedArchivedID = item.id
+                            } label: {
+                                HStack(spacing: 11) {
+                                    PlatformLogoView(domains: item.domains, title: item.title, size: 38, itemKind: item.itemKind)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                            .foregroundStyle(Indigo21.ink)
+                                            .lineLimit(1)
+                                        Text(item.subtitleText.isEmpty ? item.displayDomainsSummary : item.subtitleText)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(Indigo21.sub)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(
+                                    isSelected ? Indigo21.tint : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button {
+                                    if (try? vault.unarchiveItem(item.id)) != nil {
+                                        if selectedArchivedID == item.id { selectedArchivedID = nil }
+                                        showToast(kfTr("item.unarchivedToast", ["title": item.title]))
+                                    }
+                                } label: {
+                                    Label(kfTr("item.unarchive"), systemImage: "arrow.uturn.backward")
+                                }
+                                Button(role: .destructive) {
+                                    pendingMoveToTrashItem = item
+                                } label: {
+                                    Label(kfTr("app.delete"), systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                }
+            }
+        }
+        .background(Indigo21.bg)
+    }
+
+    private var macDeletedListColumn: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Indigo21.muted)
+                    TextField(kfTr("win.searchPlaceholder"), text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13.5))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                if !vault.deletedItems.isEmpty {
+                    Button(kfTr("item.emptyTrash"), role: .destructive) {
+                        showEmptyTrashConfirm = true
+                    }
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Indigo21.danger)
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(12)
+
+            if !vault.deletedItems.isEmpty {
+                Text(kfTr("item.recentlyDeletedNotice"))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Indigo21.sub)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+            }
+
+            Divider()
+
+            let list = filteredDeletedItems
+            if vault.deletedItems.isEmpty {
+                Spacer()
+                RecentlyDeletedEmptyStateView()
+                Spacer()
+            } else if list.isEmpty {
+                VStack(spacing: 10) {
+                    Spacer()
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 28))
+                        .foregroundStyle(Indigo21.brandPale)
+                    Text(kfTr("ui.searchEmpty"))
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Indigo21.ink)
+                    Spacer()
+                }
+                .padding(20)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(list) { item in
+                            let isSelected = (selectedDeletedID ?? list.first?.id) == item.id
+                            let days = item.daysRemainingInRecentlyDeleted()
+                            Button {
+                                selectedDeletedID = item.id
+                            } label: {
+                                HStack(spacing: 11) {
+                                    PlatformLogoView(domains: item.domains, title: item.title, size: 38, itemKind: item.itemKind)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                            .foregroundStyle(Indigo21.ink)
+                                            .lineLimit(1)
+                                        Text(item.subtitleText.isEmpty ? item.displayDomainsSummary : item.subtitleText)
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(Indigo21.sub)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text(kfTr("item.daysRemaining", ["days": "\(days)"]))
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(days <= 3 ? Indigo21.danger : Indigo21.sub)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background((days <= 3 ? Indigo21.dangerBg : Indigo21.tray), in: Capsule())
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(
+                                    isSelected ? Indigo21.tint : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button {
+                                    if (try? vault.restoreDeletedItem(item.id)) != nil {
+                                        if selectedDeletedID == item.id { selectedDeletedID = nil }
+                                        showToast(kfTr("item.restoredToast", ["title": item.title]))
+                                    }
+                                } label: {
+                                    Label(kfTr("item.restore"), systemImage: "arrow.uturn.backward")
+                                }
+                                Button(role: .destructive) {
+                                    pendingPermanentDeleteItem = item
+                                } label: {
+                                    Label(kfTr("item.permanentDelete"), systemImage: "trash.slash")
+                                }
+                            }
                         }
                     }
                     .padding(10)
@@ -1072,6 +1393,10 @@ public struct KeyfoldMacRootView: View {
     @ViewBuilder
     private var macDetailColumn: some View {
         switch sidebarSelection {
+        case .archive:
+            macArchivedDetailColumn
+        case .recentlyDeleted:
+            macDeletedDetailColumn
         case .conflicts:
             MacConflictWorkbenchView(vault: vault, onToast: showToast)
         case .syncCenter:
@@ -1097,7 +1422,7 @@ public struct KeyfoldMacRootView: View {
                 onOpenPairing: { showAuthorizeDevice = true }
             )
         default:
-            if let domain = selectedDomain ?? filteredPlatforms.first?.domain {
+            if let domain = filteredPlatforms.first(where: { $0.domain == selectedDomain })?.domain ?? filteredPlatforms.first?.domain {
                 MacPlatformInspectorView(
                     vault: vault,
                     domain: domain,
@@ -1108,6 +1433,18 @@ public struct KeyfoldMacRootView: View {
                     },
                     onEditAccount: { item in
                         editingAccount = item
+                    },
+                    onArchiveAccount: { item in
+                        do {
+                            _ = try vault.archiveItem(item.id)
+                            if selectedAccountID == item.id { selectedAccountID = nil }
+                            showToast(kfTr("item.archivedToast", ["title": item.title]))
+                        } catch {
+                            showToast(error.localizedDescription)
+                        }
+                    },
+                    onDeleteAccount: { item in
+                        pendingMoveToTrashItem = item
                     },
                     onToast: showToast
                 )
@@ -1121,6 +1458,119 @@ public struct KeyfoldMacRootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Indigo21.bg)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var macArchivedDetailColumn: some View {
+        let list = filteredArchivedItems
+        if let item = list.first(where: { $0.id == selectedArchivedID }) ?? list.first {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 10) {
+                        Spacer()
+                        Button {
+                            do {
+                                _ = try vault.unarchiveItem(item.id)
+                                selectedArchivedID = nil
+                                showToast(kfTr("item.unarchivedToast", ["title": item.title]))
+                            } catch {
+                                showToast(error.localizedDescription)
+                            }
+                        } label: {
+                            Label(kfTr("item.unarchive"), systemImage: "arrow.uturn.backward")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Indigo21.action)
+
+                        Button(role: .destructive) {
+                            pendingMoveToTrashItem = item
+                        } label: {
+                            Label(kfTr("app.delete"), systemImage: "trash")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    ReadOnlyLifecycleItemBody(
+                        vault: vault,
+                        item: item,
+                        bannerIcon: "archivebox.fill",
+                        bannerText: kfTr("item.archiveBanner"),
+                        bannerIsWarning: false,
+                        onCopyToast: showToast
+                    )
+                }
+                .padding(28)
+                .frame(maxWidth: 780, alignment: .leading)
+            }
+            .background(Indigo21.bg)
+        } else {
+            VStack {
+                Spacer()
+                ArchivedEmptyStateView()
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Indigo21.bg)
+        }
+    }
+
+    @ViewBuilder
+    private var macDeletedDetailColumn: some View {
+        let list = filteredDeletedItems
+        if let item = list.first(where: { $0.id == selectedDeletedID }) ?? list.first {
+            let days = item.daysRemainingInRecentlyDeleted()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 10) {
+                        Spacer()
+                        Button {
+                            do {
+                                _ = try vault.restoreDeletedItem(item.id)
+                                selectedDeletedID = nil
+                                showToast(kfTr("item.restoredToast", ["title": item.title]))
+                            } catch {
+                                showToast(error.localizedDescription)
+                            }
+                        } label: {
+                            Label(kfTr("item.restore"), systemImage: "arrow.uturn.backward")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Indigo21.action)
+
+                        Button(role: .destructive) {
+                            pendingPermanentDeleteItem = item
+                        } label: {
+                            Label(kfTr("item.permanentDelete"), systemImage: "trash.slash")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    ReadOnlyLifecycleItemBody(
+                        vault: vault,
+                        item: item,
+                        bannerIcon: "clock.arrow.circlepath",
+                        bannerText: kfTr("item.deletedBanner", ["days": "\(days)"]),
+                        bannerIsWarning: true,
+                        onCopyToast: showToast
+                    )
+                }
+                .padding(28)
+                .frame(maxWidth: 780, alignment: .leading)
+            }
+            .background(Indigo21.bg)
+        } else {
+            VStack {
+                Spacer()
+                RecentlyDeletedEmptyStateView()
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Indigo21.bg)
         }
     }
 
@@ -1142,6 +1592,8 @@ private struct MacPlatformInspectorView: View {
     @Binding var selectedAccountID: UUID?
     let onAddAccountToPlatform: (String, [String]) -> Void
     let onEditAccount: (LoginItem) -> Void
+    let onArchiveAccount: (LoginItem) -> Void
+    let onDeleteAccount: (LoginItem) -> Void
     let onToast: (String) -> Void
 
     @State private var revealPassword: Bool = false
@@ -1259,6 +1711,26 @@ private struct MacPlatformInspectorView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(Indigo21.action)
+
+                        Button {
+                            onArchiveAccount(account)
+                        } label: {
+                            Label(kfTr("item.archive"), systemImage: "archivebox")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .help(kfTr("item.archive"))
+
+                        Button(role: .destructive) {
+                            onDeleteAccount(account)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(Indigo21.danger)
+                        }
+                        .buttonStyle(.bordered)
+                        .help(kfTr("app.delete"))
+                        .accessibilityLabel(kfTr("app.delete"))
                     }
 
                     // Multi-account switcher bar when web login platform has > 1 accounts

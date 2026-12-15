@@ -1436,3 +1436,117 @@ import Testing
     let reloadedField = try #require(controller.items.first?.sections.flatMap(\.fields).first(where: { $0.type == .password }))
     #expect(reloadedField.value == receipt.emergencyKitString)
 }
+
+@MainActor
+@Test func archiveRecentlyDeletedRetentionExpiryAndP2PSync() async throws {
+    let dirA = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldLifecycleA-\(UUID().uuidString)", isDirectory: true)
+    let dirB = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldLifecycleB-\(UUID().uuidString)", isDirectory: true)
+    defer {
+        try? FileManager.default.removeItem(at: dirA)
+        try? FileManager.default.removeItem(at: dirB)
+    }
+
+    let devA = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirA))
+    let devB = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirB))
+    let pw = "lifecycle-master-2026!"
+
+    let receipt = try await devA.createIdentity(displayName: "Lifecycle", glyph: .user, masterPassword: pw, requireBiometry: false)
+    let workVault = try devA.createVault(name: "Work", icon: .work, color: .emerald)
+
+    let itemKeep = try devA.saveLoginItem(title: "GitHub", domain: "github.com", username: "keep@dev", password: "pw1")
+    let itemArchive = try devA.saveLoginItem(vaultID: workVault.id, title: "Old Jira", domain: "jira-archive.test", username: "arch@dev", password: "pw2")
+    let itemTrash = try devA.saveLoginItem(title: "Temp Portal", domain: "temp-portal.test", username: "trash@dev", password: "pw3")
+    let itemPerm = try devA.saveLoginItem(title: "Burn After", domain: "burn-after.test", username: "burn@dev", password: "pw4")
+    #expect(devA.items.count == 4)
+
+    // 1. Archive removes item from active list, domain lookup, and AutoFill index
+    let archived = try devA.archiveItem(itemArchive.id)
+    #expect(archived.isArchived)
+    #expect(archived.archivedAt != nil)
+    #expect(devA.items.count == 3)
+    #expect(devA.archivedItems.count == 1)
+    #expect(devA.accounts(forDomain: "jira-archive.test").isEmpty)
+    let afEntries = AutoFillIdentitySync.buildIndexEntries(items: devA.items, spaceID: receipt.profile.spaceIDString)
+    #expect(!afEntries.contains(where: { $0.recordRef.itemID == itemArchive.id }))
+
+    // Unarchive restores back to active list, then archive again for sync check
+    let unarchived = try devA.unarchiveItem(itemArchive.id)
+    #expect(!unarchived.isArchived)
+    #expect(devA.items.count == 4)
+    #expect(devA.archivedItems.isEmpty)
+    #expect(devA.accounts(forDomain: "jira-archive.test").count == 1)
+    _ = try devA.archiveItem(itemArchive.id)
+
+    // 2. Delete moves item into Recently Deleted (30-day retention), excluded from active & AutoFill
+    let t0 = Date()
+    try devA.deleteItem(itemTrash.id, at: t0)
+    #expect(devA.items.count == 2)
+    #expect(devA.deletedItems.count == 1)
+    #expect(devA.accounts(forDomain: "temp-portal.test").isEmpty)
+    let trashed = try #require(devA.deletedItems.first)
+    #expect(trashed.id == itemTrash.id)
+    #expect(trashed.daysRemainingInRecentlyDeleted(at: t0) == 30)
+    #expect(trashed.daysRemainingInRecentlyDeleted(at: t0.addingTimeInterval(29 * 86_400)) == 1)
+    #expect(!trashed.isExpiredInRecentlyDeleted(at: t0.addingTimeInterval(29 * 86_400)))
+    #expect(trashed.isExpiredInRecentlyDeleted(at: t0.addingTimeInterval(30 * 86_400)))
+
+    // Restore from Recently Deleted returns item to active list, then delete again
+    let restored = try devA.restoreDeletedItem(itemTrash.id)
+    #expect(!restored.isDeleted)
+    #expect(restored.deletedAt == nil)
+    #expect(devA.items.count == 3)
+    #expect(devA.deletedItems.isEmpty)
+    try devA.deleteItem(itemTrash.id, at: t0)
+
+    // 3. Permanent delete removes item from both active and Recently Deleted permanently
+    try devA.deleteItem(itemPerm.id, at: t0)
+    #expect(devA.deletedItems.count == 2)
+    try devA.permanentlyDeleteItem(itemPerm.id)
+    #expect(devA.deletedItems.count == 1)
+    #expect(!devA.items.contains(where: { $0.id == itemPerm.id }))
+    #expect(!devA.archivedItems.contains(where: { $0.id == itemPerm.id }))
+    #expect(!devA.deletedItems.contains(where: { $0.id == itemPerm.id }))
+
+    // 4. Lock wipes archivedItems & deletedItems from RAM; unlock reconstructs them faithfully
+    devA.lockCurrentSession()
+    #expect(devA.items.isEmpty)
+    #expect(devA.archivedItems.isEmpty)
+    #expect(devA.deletedItems.isEmpty)
+    #expect(await devA.unlockSelectedIdentity(masterPassword: pw))
+    #expect(devA.items.map(\.id) == [itemKeep.id])
+    #expect(devA.archivedItems.map(\.id) == [itemArchive.id])
+    #expect(devA.deletedItems.map(\.id) == [itemTrash.id])
+
+    // 5. Real LAN P2P sync replicates active, archived, recently deleted, and permanently deleted states
+    let (portB, _, _) = try await devB.startReceivingPairing(advertiseBonjour: false)
+    let (offer, _) = try await devA.fetchPeerPairingOffer(host: "127.0.0.1", port: portB)
+    _ = try await devA.completeXWingPairingAsSender(offer: offer, code: try #require(devB.pairingCode), host: "127.0.0.1", port: portB)
+    #expect(await devB.unlockSelectedIdentity(masterPassword: pw))
+    let portA = try await devA.startLANServer(advertiseBonjour: false)
+    _ = try await devB.syncWithLANPeer(host: "127.0.0.1", port: portA)
+    #expect(devB.items.map(\.id) == [itemKeep.id])
+    #expect(devB.archivedItems.map(\.id) == [itemArchive.id])
+    #expect(devB.deletedItems.map(\.id) == [itemTrash.id])
+
+    // 6. Auto-purge after 30 days permanently removes expired Recently Deleted items
+    let purgedBefore = try devA.purgeExpiredDeletedItems(at: t0.addingTimeInterval(29 * 86_400))
+    #expect(purgedBefore == 0)
+    #expect(devA.deletedItems.count == 1)
+
+    let purgedAfter = try devA.purgeExpiredDeletedItems(at: t0.addingTimeInterval(30 * 86_400 + 60))
+    #expect(purgedAfter == 1)
+    #expect(devA.deletedItems.isEmpty)
+
+    // Survives fresh unlock without resurrecting expired item
+    devA.lockCurrentSession()
+    #expect(await devA.unlockSelectedIdentity(masterPassword: pw))
+    #expect(devA.deletedItems.isEmpty)
+
+    // 7. Deleting archived item -> Recently Deleted -> Empty Recently Deleted
+    try devA.deleteItem(itemArchive.id)
+    #expect(devA.archivedItems.isEmpty)
+    #expect(devA.deletedItems.count == 1)
+    let emptied = try devA.emptyRecentlyDeleted()
+    #expect(emptied == 1)
+    #expect(devA.deletedItems.isEmpty)
+}

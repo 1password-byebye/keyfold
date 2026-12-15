@@ -246,6 +246,9 @@ pub trait CiphertextTransport: Send + Sync {
 pub struct ReconstructedVaultState {
     pub vaults: Vec<VaultRecord>,
     pub items: Vec<LoginItem>,
+    pub archived_items: Vec<LoginItem>,
+    pub deleted_items: Vec<LoginItem>,
+    pub expired_deleted_items: Vec<LoginItem>,
     pub conflicts: Vec<ConflictBranch>,
     pub head_revision_hexes: Vec<String>,
     pub missing_parent_hex: Option<String>,
@@ -277,9 +280,27 @@ pub fn reconstruct_vault_state(
     space_id: &str,
     storage: &EncryptedVaultStorage,
 ) -> Result<ReconstructedVaultState, String> {
+    reconstruct_vault_state_at(
+        root_key,
+        vault_id,
+        generation,
+        space_id,
+        storage,
+        crate::models::now_unix_ms(),
+    )
+}
+
+pub fn reconstruct_vault_state_at(
+    root_key: &VaultRootKey,
+    vault_id: &[u8; 16],
+    generation: u32,
+    space_id: &str,
+    storage: &EncryptedVaultStorage,
+    now_ms: u64,
+) -> Result<ReconstructedVaultState, String> {
     let sealed = storage.load_all_sealed_objects(space_id);
     let auth = authenticate_records(&sealed, root_key, vault_id, generation)?;
-    Ok(evaluate_history(auth, vault_id, generation))
+    Ok(evaluate_history(auth, vault_id, generation, now_ms))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -387,7 +408,7 @@ where
     let mut combined = storage.load_all_sealed_objects(space_id);
     combined.extend(verified_remote.iter().cloned());
     let combined_auth = authenticate_records(&combined, root_key, vault_id, generation)?;
-    let reconstructed = evaluate_history(combined_auth, vault_id, generation);
+    let reconstructed = evaluate_history(combined_auth, vault_id, generation, crate::models::now_unix_ms());
 
     if let Some(ref missing_hex) = reconstructed.missing_parent_hex {
         logs.push(format!(
@@ -660,6 +681,7 @@ fn evaluate_history(
     records: Vec<AuthenticatedRecord>,
     vault_id: &[u8; 16],
     generation: u32,
+    now_ms: u64,
 ) -> ReconstructedVaultState {
     let scope = compute_sync_scope(vault_id, generation);
     let mut vault_groups: BTreeMap<String, Vec<&AuthenticatedRecord>> = BTreeMap::new();
@@ -673,6 +695,9 @@ fn evaluate_history(
 
     let mut resolved_vaults: Vec<VaultRecord> = Vec::new();
     let mut resolved_items: Vec<LoginItem> = Vec::new();
+    let mut archived_items: Vec<LoginItem> = Vec::new();
+    let mut deleted_items: Vec<LoginItem> = Vec::new();
+    let mut expired_deleted_items: Vec<LoginItem> = Vec::new();
     let mut conflicts: Vec<ConflictBranch> = Vec::new();
     let mut all_heads: Vec<String> = Vec::new();
 
@@ -687,6 +712,9 @@ fn evaluate_history(
                 return ReconstructedVaultState {
                     vaults: Vec::new(),
                     items: Vec::new(),
+                    archived_items: Vec::new(),
+                    deleted_items: Vec::new(),
+                    expired_deleted_items: Vec::new(),
                     conflicts: Vec::new(),
                     head_revision_hexes: Vec::new(),
                     missing_parent_hex: Some(short),
@@ -754,6 +782,9 @@ fn evaluate_history(
                 return ReconstructedVaultState {
                     vaults: Vec::new(),
                     items: Vec::new(),
+                    archived_items: Vec::new(),
+                    deleted_items: Vec::new(),
+                    expired_deleted_items: Vec::new(),
                     conflicts: Vec::new(),
                     head_revision_hexes: Vec::new(),
                     missing_parent_hex: Some(short),
@@ -761,6 +792,10 @@ fn evaluate_history(
             }
             DagOutcome::Resolved(head_hexes) => {
                 all_heads.extend(head_hexes.iter().cloned());
+                let head_rev_bytes: Vec<[u8; 32]> = head_hexes
+                    .iter()
+                    .filter_map(|h| by_rev.get(h).map(|r| r.revision_id))
+                    .collect();
                 let mut head_items: Vec<LoginItem> = head_hexes
                     .iter()
                     .filter_map(|h| match by_rev.get(h).map(|r| &r.payload) {
@@ -776,34 +811,77 @@ fn evaluate_history(
                 if head_items.is_empty() {
                     continue;
                 }
-                let live_heads: Vec<LoginItem> = head_items
+                let active_heads: Vec<LoginItem> = head_items
                     .iter()
-                    .filter(|i| !i.is_deleted)
+                    .filter(|i| !i.is_deleted && !i.is_permanently_deleted && !i.is_archived)
                     .cloned()
                     .collect();
-                if live_heads.is_empty() {
-                    continue;
+                let archived_heads: Vec<LoginItem> = head_items
+                    .iter()
+                    .filter(|i| !i.is_deleted && !i.is_permanently_deleted && i.is_archived)
+                    .cloned()
+                    .collect();
+                let trashed_heads: Vec<LoginItem> = head_items
+                    .iter()
+                    .filter(|i| {
+                        i.is_deleted
+                            && !i.is_permanently_deleted
+                            && i.deleted_at_ms.is_some()
+                            && !i.is_expired_in_recently_deleted(now_ms)
+                    })
+                    .cloned()
+                    .collect();
+                let expired_heads: Vec<LoginItem> = head_items
+                    .iter()
+                    .filter(|i| i.is_expired_in_recently_deleted(now_ms))
+                    .cloned()
+                    .collect();
+
+                let normalize = |it: &mut LoginItem| {
+                    it.head_revision_ids = head_rev_bytes.clone();
+                    if !active_vault_ids.contains(&it.vault_id)
+                        && let Some(ref fb) = fallback_vault_id
+                    {
+                        it.vault_id = fb.clone();
+                    }
+                };
+
+                if let Some(mut primary) = active_heads.into_iter().next() {
+                    normalize(&mut primary);
+                    if head_items.len() > 1 {
+                        conflicts.push(ConflictBranch {
+                            id: item_id,
+                            item_title: primary.title.clone(),
+                            domain: primary.primary_domain().to_string(),
+                            branches: head_items,
+                        });
+                    }
+                    resolved_items.push(primary);
+                } else if let Some(mut primary) = archived_heads.into_iter().next() {
+                    normalize(&mut primary);
+                    if head_items.len() > 1 {
+                        conflicts.push(ConflictBranch {
+                            id: item_id,
+                            item_title: primary.title.clone(),
+                            domain: primary.primary_domain().to_string(),
+                            branches: head_items,
+                        });
+                    }
+                    archived_items.push(primary);
+                } else if let Some(mut primary) = trashed_heads.into_iter().next() {
+                    normalize(&mut primary);
+                    deleted_items.push(primary);
+                } else if let Some(mut expired) = expired_heads.into_iter().next() {
+                    normalize(&mut expired);
+                    expired_deleted_items.push(expired);
                 }
-                let mut primary = live_heads[0].clone();
-                if !active_vault_ids.contains(&primary.vault_id)
-                    && let Some(ref fb) = fallback_vault_id
-                {
-                    primary.vault_id = fb.clone();
-                }
-                if head_items.len() > 1 {
-                    conflicts.push(ConflictBranch {
-                        id: item_id,
-                        item_title: primary.title.clone(),
-                        domain: primary.primary_domain().to_string(),
-                        branches: head_items,
-                    });
-                }
-                resolved_items.push(primary);
             }
         }
     }
 
     resolved_items.sort_by_key(|a| std::cmp::Reverse(a.last_used_at_ms));
+    archived_items.sort_by_key(|a| std::cmp::Reverse(a.archived_at_ms.unwrap_or(a.updated_at_ms)));
+    deleted_items.sort_by_key(|a| std::cmp::Reverse(a.deleted_at_ms.unwrap_or(a.updated_at_ms)));
     conflicts.sort_by(|a, b| {
         a.item_title
             .to_ascii_lowercase()
@@ -814,6 +892,9 @@ fn evaluate_history(
     ReconstructedVaultState {
         vaults: resolved_vaults,
         items: resolved_items,
+        archived_items,
+        deleted_items,
+        expired_deleted_items,
         conflicts,
         head_revision_hexes: all_heads,
         missing_parent_hex: None,

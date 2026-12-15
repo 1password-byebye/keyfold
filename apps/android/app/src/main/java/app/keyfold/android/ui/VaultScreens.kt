@@ -75,6 +75,8 @@ fun VaultHomeScreen(
     onAddLogin: () -> Unit,
     onOpenPlatform: (PlatformGroup) -> Unit,
     onOpenAccount: (LoginItem) -> Unit,
+    onOpenArchived: () -> Unit,
+    onOpenRecentlyDeleted: () -> Unit,
     onLock: () -> Unit,
     onToast: (String) -> Unit = {}
 ) {
@@ -433,6 +435,73 @@ fun VaultHomeScreen(
                         else onOpenAccount(group.primaryAccount)
                     }
                 )
+            }
+        }
+
+        // Archive & Recently Deleted section
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    kfTr("item.organizeSection"),
+                    color = palette.muted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                GroupedCard(contentPadding = 0.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenArchived)
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        KeyfoldIconTile(KeyfoldIcons.Archive, tone = CalloutTone.BRAND)
+                        Text(
+                            kfTr("item.archived"),
+                            color = palette.ink,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (uiState.archivedItems.isNotEmpty()) {
+                            Text(
+                                "${uiState.archivedItems.size}",
+                                color = palette.sub,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                    }
+                    HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenRecentlyDeleted)
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        KeyfoldIconTile(KeyfoldIcons.Trash, tone = CalloutTone.DANGER)
+                        Text(
+                            kfTr("item.recentlyDeleted"),
+                            color = palette.ink,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (uiState.deletedItems.isNotEmpty()) {
+                            Text(
+                                "${uiState.deletedItems.size}",
+                                color = palette.sub,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                    }
+                }
             }
         }
     }
@@ -879,6 +948,7 @@ fun AccountDetailScreen(
     var revealPassword by remember(item.id) { mutableStateOf(false) }
     val revealedFields = remember(item.id) { mutableStateMapOf<String, Boolean>() }
     var showSecuritySheet by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1208,6 +1278,76 @@ fun AccountDetailScreen(
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.brand)
             }
         }
+
+        // Archive & Move to Recently Deleted actions
+        GroupedCard(contentPadding = 0.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        runCatching { controller.archiveItem(item.id) }
+                            .onSuccess {
+                                onToast(KeyfoldI18n.tr(context, "item.archivedToast", "title" to item.title))
+                                onBack()
+                            }
+                            .onFailure { onToast(it.message ?: "Error") }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                KeyfoldIconTile(KeyfoldIcons.Archive, tone = CalloutTone.BRAND)
+                Text(
+                    kfTr("item.archive"),
+                    color = palette.ink,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showDeleteConfirm = true }
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                KeyfoldIconTile(KeyfoldIcons.Trash, tone = CalloutTone.DANGER)
+                Text(
+                    kfTr("app.delete"),
+                    color = palette.danger,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text(kfTr("item.moveToTrashTitle"), fontWeight = FontWeight.Bold) },
+            text = { Text(KeyfoldI18n.tr(context, "item.moveToTrashMsg", "title" to item.title)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    runCatching { controller.deleteItem(item.id) }
+                        .onSuccess {
+                            onToast(KeyfoldI18n.tr(context, "item.movedToTrashToast", "title" to item.title))
+                            onBack()
+                        }
+                        .onFailure { onToast(it.message ?: "Error") }
+                }) {
+                    Text(kfTr("item.moveToTrashConfirm"), color = palette.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text(kfTr("app.cancel")) }
+            }
+        )
     }
 
     if (showSecuritySheet) {

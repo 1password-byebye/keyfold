@@ -978,4 +978,104 @@ class KeyfoldAndroidCoreTest {
         val reloadedSecret = controller.uiState.value.items.first().sections.flatMap { it.fields }.first { it.type == ExtraFieldType.PASSWORD }
         assertEquals(receipt.emergencyKitString, reloadedSecret.value)
     }
+
+    @Test
+    fun archiveRecentlyDeletedRetentionExpiryAndP2PSync() = runBlocking {
+        val dirA = Files.createTempDirectory("kf-and-lifecycle-a").toFile()
+        val dirB = Files.createTempDirectory("kf-and-lifecycle-b").toFile()
+        val devA = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dirA), deviceDisplayNameOverride = "Pixel A")
+        val devB = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dirB), deviceDisplayNameOverride = "Pixel B")
+        try {
+            val pw = "android-lifecycle-2026!"
+            devA.createIdentity("Lifecycle", IdentityGlyph.USER, pw)
+            val work = devA.createVault("Work", VaultIcon.WORK, VaultColor.EMERALD)
+
+            val keep = devA.saveLoginItem(title = "GitHub", domain = "github.com", username = "keep@dev", password = "pw1")
+            val arch = devA.saveLoginItem(vaultId = work.id, title = "Old Jira", domain = "jira-archive.test", username = "arch@dev", password = "pw2")
+            val trash = devA.saveLoginItem(title = "Temp Portal", domain = "temp-portal.test", username = "trash@dev", password = "pw3")
+            val perm = devA.saveLoginItem(title = "Burn After", domain = "burn-after.test", username = "burn@dev", password = "pw4")
+            assertEquals(4, devA.uiState.value.items.size)
+
+            // 1. Archive & Unarchive + autofill isolation
+            val archived = devA.archiveItem(arch.id)
+            assertTrue(archived.isArchived)
+            assertNotNull(archived.archivedAtMs)
+            assertEquals(3, devA.uiState.value.items.size)
+            assertEquals(1, devA.uiState.value.archivedItems.size)
+            assertTrue(devA.accounts("jira-archive.test").isEmpty())
+
+            val unarchived = devA.unarchiveItem(arch.id)
+            assertFalse(unarchived.isArchived)
+            assertEquals(4, devA.uiState.value.items.size)
+            assertTrue(devA.uiState.value.archivedItems.isEmpty())
+            assertEquals(1, devA.accounts("jira-archive.test").size)
+            devA.archiveItem(arch.id)
+
+            // 2. Soft-delete to Recently Deleted (30-day retention) & Restore
+            val t0 = System.currentTimeMillis()
+            devA.deleteItem(trash.id, nowMs = t0)
+            assertEquals(2, devA.uiState.value.items.size)
+            assertEquals(1, devA.uiState.value.deletedItems.size)
+            assertTrue(devA.accounts("temp-portal.test").isEmpty())
+            val trashed = devA.uiState.value.deletedItems.single()
+            assertEquals(30, trashed.daysRemainingInRecentlyDeleted(t0))
+            assertEquals(1, trashed.daysRemainingInRecentlyDeleted(t0 + 29L * 86_400_000L))
+            assertFalse(trashed.isExpiredInRecentlyDeleted(t0 + 29L * 86_400_000L))
+            assertTrue(trashed.isExpiredInRecentlyDeleted(t0 + 30L * 86_400_000L))
+
+            val restored = devA.restoreDeletedItem(trash.id)
+            assertFalse(restored.isDeleted)
+            assertNull(restored.deletedAtMs)
+            assertEquals(3, devA.uiState.value.items.size)
+            assertTrue(devA.uiState.value.deletedItems.isEmpty())
+            devA.deleteItem(trash.id, nowMs = t0)
+
+            // 3. Permanent delete
+            devA.deleteItem(perm.id, nowMs = t0)
+            assertEquals(2, devA.uiState.value.deletedItems.size)
+            devA.permanentlyDeleteItem(perm.id)
+            assertEquals(1, devA.uiState.value.deletedItems.size)
+            assertNull(devA.uiState.value.items.firstOrNull { it.id == perm.id })
+            assertNull(devA.uiState.value.deletedItems.firstOrNull { it.id == perm.id })
+
+            // 4. Lock wipes archivedItems & deletedItems from RAM; unlock reconstructs
+            devA.lockCurrentSession()
+            assertTrue(devA.uiState.value.items.isEmpty())
+            assertTrue(devA.uiState.value.archivedItems.isEmpty())
+            assertTrue(devA.uiState.value.deletedItems.isEmpty())
+            assertTrue(devA.unlockSelectedIdentity(pw))
+            assertEquals(listOf(keep.id), devA.uiState.value.items.map { it.id })
+            assertEquals(listOf(arch.id), devA.uiState.value.archivedItems.map { it.id })
+            assertEquals(listOf(trash.id), devA.uiState.value.deletedItems.map { it.id })
+
+            // 5. Real LAN P2P sync replicates lifecycle states
+            val (portB, _, _) = devB.startReceivingPairing(port = 0, advertiseNsd = false)
+            val (offer, _) = devA.fetchPeerPairingOffer("127.0.0.1", portB)
+            devA.completeXWingPairingAsSender(offer, "127.0.0.1", portB, devB.uiState.value.pairingCode!!)
+            assertTrue(devB.unlockSelectedIdentity(pw))
+            val portA = devA.startLANServer(port = 0, advertiseNsd = false)
+            devB.syncWithLANPeer("127.0.0.1", portA)
+            assertEquals(listOf(keep.id), devB.uiState.value.items.map { it.id })
+            assertEquals(listOf(arch.id), devB.uiState.value.archivedItems.map { it.id })
+            assertEquals(listOf(trash.id), devB.uiState.value.deletedItems.map { it.id })
+
+            // 6. Auto-purge after 30 days
+            assertEquals(0, devA.purgeExpiredDeletedItems(nowMs = t0 + 29L * 86_400_000L))
+            assertEquals(1, devA.uiState.value.deletedItems.size)
+            assertEquals(1, devA.purgeExpiredDeletedItems(nowMs = t0 + 30L * 86_400_000L + 60_000L))
+            assertTrue(devA.uiState.value.deletedItems.isEmpty())
+
+            // 7. Delete archived item & empty Recently Deleted
+            devA.deleteItem(arch.id)
+            assertTrue(devA.uiState.value.archivedItems.isEmpty())
+            assertEquals(1, devA.uiState.value.deletedItems.size)
+            assertEquals(1, devA.emptyRecentlyDeleted())
+            assertTrue(devA.uiState.value.deletedItems.isEmpty())
+        } finally {
+            devA.stopLANServer()
+            devB.stopLANServer()
+            dirA.deleteRecursively()
+            dirB.deleteRecursively()
+        }
+    }
 }

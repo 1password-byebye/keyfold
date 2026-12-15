@@ -32,6 +32,10 @@ private sealed class ModalRoute {
     data class AccountDetail(val accountId: String, val returnDomain: String? = null) : ModalRoute()
     data class Editor(val mode: AccountEditorMode, val returnDomain: String? = null) : ModalRoute()
     data class ConflictMerge(val conflict: ConflictBranch) : ModalRoute()
+    data object ArchivedList : ModalRoute()
+    data object RecentlyDeletedList : ModalRoute()
+    data class ArchivedDetail(val itemId: String) : ModalRoute()
+    data class DeletedDetail(val itemId: String) : ModalRoute()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,6 +173,36 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                     }
                 )
 
+                is ModalRoute.ArchivedList -> ArchivedItemsScreen(
+                    uiState = uiState,
+                    onBack = { modalRoute = ModalRoute.None },
+                    onOpenItem = { item -> modalRoute = ModalRoute.ArchivedDetail(item.id) }
+                )
+
+                is ModalRoute.RecentlyDeletedList -> RecentlyDeletedScreen(
+                    uiState = uiState,
+                    controller = controller,
+                    onBack = { modalRoute = ModalRoute.None },
+                    onOpenItem = { item -> modalRoute = ModalRoute.DeletedDetail(item.id) },
+                    onToast = { toastMessage = it }
+                )
+
+                is ModalRoute.ArchivedDetail -> ArchivedItemDetailScreen(
+                    itemId = route.itemId,
+                    uiState = uiState,
+                    controller = controller,
+                    onBack = { modalRoute = ModalRoute.ArchivedList },
+                    onToast = { toastMessage = it }
+                )
+
+                is ModalRoute.DeletedDetail -> DeletedItemDetailScreen(
+                    itemId = route.itemId,
+                    uiState = uiState,
+                    controller = controller,
+                    onBack = { modalRoute = ModalRoute.RecentlyDeletedList },
+                    onToast = { toastMessage = it }
+                )
+
                 ModalRoute.None -> {
                     when {
                         uiState.profiles.isEmpty() -> WelcomeScreen(
@@ -197,6 +231,8 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                                         onAddLogin = { modalRoute = ModalRoute.Editor(AccountEditorMode.NewLogin) },
                                         onOpenPlatform = { g -> modalRoute = ModalRoute.PlatformAccounts(g.domain) },
                                         onOpenAccount = { acc -> modalRoute = ModalRoute.AccountDetail(acc.id) },
+                                        onOpenArchived = { modalRoute = ModalRoute.ArchivedList },
+                                        onOpenRecentlyDeleted = { modalRoute = ModalRoute.RecentlyDeletedList },
                                         onLock = {
                                             controller.lockCurrentSession()
                                             toastMessage = KeyfoldI18n.tr(context, "auth.lockedToast")

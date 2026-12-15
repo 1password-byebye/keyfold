@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.util.Base64
 import kotlin.math.roundToLong
 
 class TransportException(message: String) : Exception(message)
@@ -44,6 +45,9 @@ interface CiphertextTransport {
 data class ReconstructedVaultState(
     val vaults: List<VaultRecord>,
     val items: List<LoginItem>,
+    val archivedItems: List<LoginItem> = emptyList(),
+    val deletedItems: List<LoginItem> = emptyList(),
+    val expiredDeletedItems: List<LoginItem> = emptyList(),
     val conflicts: List<ConflictBranch>,
     val headRevisionHexes: List<String>,
     val missingParentHex: String?
@@ -227,11 +231,12 @@ object SyncEngine {
         vaultId: ByteArray,
         generation: Int,
         spaceId: String,
-        storage: EncryptedVaultStorage
+        storage: EncryptedVaultStorage,
+        nowMs: Long = System.currentTimeMillis()
     ): ReconstructedVaultState {
         val sealed = storage.loadAllSealedObjects(spaceId)
         val records = authenticateRecords(sealed, rootKey, vaultId, generation)
-        return evaluateHistory(records, vaultId, generation)
+        return evaluateHistory(records, vaultId, generation, nowMs)
     }
 
     suspend fun sync(
@@ -515,7 +520,8 @@ object SyncEngine {
     private fun evaluateHistory(
         records: List<AuthenticatedRecord>,
         vaultId: ByteArray,
-        generation: Int
+        generation: Int,
+        nowMs: Long = System.currentTimeMillis()
     ): ReconstructedVaultState {
         val scope = RustCryptoCore.computeSyncScope(vaultId, generation)
 
@@ -530,6 +536,9 @@ object SyncEngine {
 
         val resolvedVaults = mutableListOf<VaultRecord>()
         val resolvedItems = mutableListOf<LoginItem>()
+        val archivedItems = mutableListOf<LoginItem>()
+        val deletedItems = mutableListOf<LoginItem>()
+        val expiredDeletedItems = mutableListOf<LoginItem>()
         val conflicts = mutableListOf<ConflictBranch>()
         val allHeads = mutableListOf<String>()
 
@@ -538,7 +547,11 @@ object SyncEngine {
             val byRevHex = vaultRecs.associateBy { it.revisionId.toHexLower() }
             when (val outcome = evaluateEntityDag(vaultRecs, scope)) {
                 is DagOutcome.MissingParent -> return ReconstructedVaultState(
-                    emptyList(), emptyList(), emptyList(), emptyList(), outcome.shortHex
+                    vaults = emptyList(),
+                    items = emptyList(),
+                    conflicts = emptyList(),
+                    headRevisionHexes = emptyList(),
+                    missingParentHex = outcome.shortHex
                 )
                 is DagOutcome.Resolved -> {
                     allHeads.addAll(outcome.headHexes)
@@ -572,16 +585,24 @@ object SyncEngine {
         }
         val activeVaultIds = normalizedVaults.mapTo(hashSetOf()) { it.id }
         val fallbackVaultId = normalizedVaults.firstOrNull { it.isDefault }?.id ?: normalizedVaults.firstOrNull()?.id
+        val b64 = Base64.getEncoder()
 
         // 2. Evaluate Item DAGs
         for ((itemId, itemRecs) in itemGroups) {
             val byRevHex = itemRecs.associateBy { it.revisionId.toHexLower() }
             when (val outcome = evaluateEntityDag(itemRecs, scope)) {
                 is DagOutcome.MissingParent -> return ReconstructedVaultState(
-                    emptyList(), emptyList(), emptyList(), emptyList(), outcome.shortHex
+                    vaults = emptyList(),
+                    items = emptyList(),
+                    conflicts = emptyList(),
+                    headRevisionHexes = emptyList(),
+                    missingParentHex = outcome.shortHex
                 )
                 is DagOutcome.Resolved -> {
                     allHeads.addAll(outcome.headHexes)
+                    val headB64 = outcome.headHexes.mapNotNull { hex ->
+                        byRevHex[hex]?.revisionId?.let { b64.encodeToString(it) }
+                    }
                     val headItems = outcome.headHexes.mapNotNull { hex ->
                         (byRevHex[hex]?.payload as? DecodedPayload.Item)?.item
                     }.sortedWith(
@@ -589,16 +610,41 @@ object SyncEngine {
                             .thenBy { it.revisionID.toHexLower() }
                     )
                     if (headItems.isEmpty()) continue
-                    val liveHeads = headItems.filter { !it.isDeleted }
-                    if (liveHeads.isEmpty()) continue
-                    val primary = liveHeads.first().let { item ->
-                        if (item.vaultId !in activeVaultIds && fallbackVaultId != null) {
+                    val activeHeads = headItems.filter { !it.isDeleted && !it.isPermanentlyDeleted && !it.isArchived }
+                    val archivedHeads = headItems.filter { !it.isDeleted && !it.isPermanentlyDeleted && it.isArchived }
+                    val trashedHeads = headItems.filter {
+                        it.isDeleted && !it.isPermanentlyDeleted && it.deletedAtMs != null && !it.isExpiredInRecentlyDeleted(nowMs)
+                    }
+                    val expiredHeads = headItems.filter { it.isExpiredInRecentlyDeleted(nowMs) }
+
+                    fun normalizeItem(item: LoginItem): LoginItem {
+                        val withVault = if (item.vaultId !in activeVaultIds && fallbackVaultId != null) {
                             item.copy(vaultId = fallbackVaultId)
                         } else item
+                        return withVault.copy(headRevisionIDsBase64 = headB64)
                     }
-                    resolvedItems.add(primary)
-                    if (headItems.size > 1) {
-                        conflicts.add(ConflictBranch(itemId, primary.title, primary.domain, headItems))
+
+                    when {
+                        activeHeads.isNotEmpty() -> {
+                            val primary = normalizeItem(activeHeads.first())
+                            resolvedItems.add(primary)
+                            if (headItems.size > 1) {
+                                conflicts.add(ConflictBranch(itemId, primary.title, primary.domain, headItems))
+                            }
+                        }
+                        archivedHeads.isNotEmpty() -> {
+                            val primary = normalizeItem(archivedHeads.first())
+                            archivedItems.add(primary)
+                            if (headItems.size > 1) {
+                                conflicts.add(ConflictBranch(itemId, primary.title, primary.domain, headItems))
+                            }
+                        }
+                        trashedHeads.isNotEmpty() -> {
+                            deletedItems.add(normalizeItem(trashedHeads.first()))
+                        }
+                        expiredHeads.isNotEmpty() -> {
+                            expiredDeletedItems.add(normalizeItem(expiredHeads.first()))
+                        }
                     }
                 }
             }
@@ -607,6 +653,9 @@ object SyncEngine {
         return ReconstructedVaultState(
             vaults = normalizedVaults,
             items = resolvedItems.sortedByDescending { it.lastUsedAtMs },
+            archivedItems = archivedItems.sortedByDescending { it.archivedAtMs ?: it.updatedAtMs },
+            deletedItems = deletedItems.sortedByDescending { it.deletedAtMs ?: it.updatedAtMs },
+            expiredDeletedItems = expiredDeletedItems,
             conflicts = conflicts.sortedBy { it.itemTitle.lowercase() },
             headRevisionHexes = allHeads.sorted(),
             missingParentHex = null

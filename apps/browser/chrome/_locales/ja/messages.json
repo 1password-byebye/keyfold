@@ -1025,6 +1025,93 @@
   "gen_words": {
     "message": "単語数：{count} 語 + 数字 4 桁"
   },
+  "item_actionsSection": {
+    "message": "項目操作"
+  },
+  "item_archive": {
+    "message": "アーカイブ"
+  },
+  "item_archiveBanner": {
+    "message": "この項目はアーカイブ済みのため、メイン一覧や自動入力には表示されません。"
+  },
+  "item_archiveEmptySub": {
+    "message": "普段使わないけれど残しておきたい項目をアーカイブできます。自動入力には表示されず、いつでも元に戻せます。"
+  },
+  "item_archiveEmptyTitle": {
+    "message": "アーカイブ済み"
+  },
+  "item_archived": {
+    "message": "アーカイブ済み"
+  },
+  "item_archivedToast": {
+    "message": "「{title}」をアーカイブしました"
+  },
+  "item_daysRemaining": {
+    "message": "残り {days} 日"
+  },
+  "item_deletedBanner": {
+    "message": "この項目は {days} 日後に完全に削除されます。"
+  },
+  "item_emptiedTrashToast": {
+    "message": "最近削除した項目を空にしました（{count} 件）"
+  },
+  "item_emptyTrash": {
+    "message": "空にする"
+  },
+  "item_emptyTrashMsg": {
+    "message": "最近削除した {count} 件の項目をすべて完全に削除しますか？この操作は取り消せません。"
+  },
+  "item_emptyTrashTitle": {
+    "message": "最近削除した項目を空にしますか？"
+  },
+  "item_moveToTrashConfirm": {
+    "message": "最近削除した項目に移動"
+  },
+  "item_moveToTrashMsg": {
+    "message": "「{title}」は最近削除した項目に移動され、30 日後に完全に削除されます。それまではいつでも復元できます。"
+  },
+  "item_moveToTrashTitle": {
+    "message": "最近削除した項目に移動しますか？"
+  },
+  "item_movedToTrashToast": {
+    "message": "「{title}」を最近削除した項目に移動しました"
+  },
+  "item_organizeSection": {
+    "message": "アーカイブとゴミ箱"
+  },
+  "item_permanentDelete": {
+    "message": "完全に削除"
+  },
+  "item_permanentDeleteMsg": {
+    "message": "「{title}」を完全に削除しますか？この操作は取り消せず、同期済みの他のデバイスからも完全に削除されます。"
+  },
+  "item_permanentDeleteTitle": {
+    "message": "完全に削除しますか？"
+  },
+  "item_permanentDeletedToast": {
+    "message": "「{title}」を完全に削除しました"
+  },
+  "item_recentlyDeleted": {
+    "message": "最近削除した項目"
+  },
+  "item_recentlyDeletedEmptySub": {
+    "message": "削除した項目がここに表示されます。項目は削除から 30 日後に完全に削除されます。"
+  },
+  "item_recentlyDeletedNotice": {
+    "message": "項目は削除から 30 日後に完全に削除されます。"
+  },
+  "item_restore": {
+    "message": "復元"
+  },
+  "item_restoredToast": {
+    "message": "「{title}」を復元しました"
+  },
+  "item_unarchive": {
+    "message": "アーカイブ解除"
+  },
+  "item_unarchivedToast": {
+    "message": "「{title}」を保管庫に戻しました"
+  },
   "kind_apiCredential": {
     "message": "API キー / AK·SK"
   },

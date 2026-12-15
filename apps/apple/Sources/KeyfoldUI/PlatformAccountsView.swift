@@ -229,6 +229,9 @@ public struct PlatformAccountsView: View {
             }
         }
         .onReceive(timer) { now = $0 }
+        .onChange(of: accounts.isEmpty) { _, empty in
+            if empty { dismiss() }
+        }
         .sheet(isPresented: $showSetDefaultSheet) {
             SelectDefaultAccountSheet(
                 vault: vault,

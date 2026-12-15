@@ -955,9 +955,16 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
 
 /// Decrypted vault record held strictly in memory while the owning identity is unlocked.
 public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
+    public static let recentlyDeletedRetentionDays: Int = 30
+    public static let recentlyDeletedRetentionInterval: TimeInterval = TimeInterval(recentlyDeletedRetentionDays * 24 * 60 * 60)
+
     public let id: UUID
     public var vaultID: UUID
     public var isDeleted: Bool
+    public var deletedAt: Date?
+    public var isPermanentlyDeleted: Bool
+    public var isArchived: Bool
+    public var archivedAt: Date?
     public var itemKind: VaultItemKind
     public var title: String
     public var domains: [String]
@@ -989,11 +996,17 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     public var authorDeviceName: String
     public var keyGeneration: UInt32
     public var dualSignatureVerified: Bool
+    /// Runtime-only current DAG head revisions populated by `SyncEngine` so lifecycle transitions merge cleanly.
+    public var headRevisionIDs: [Data]
 
     public init(
         id: UUID = UUID(),
         vaultID: UUID,
         isDeleted: Bool = false,
+        deletedAt: Date? = nil,
+        isPermanentlyDeleted: Bool = false,
+        isArchived: Bool = false,
+        archivedAt: Date? = nil,
         itemKind: VaultItemKind = .login,
         title: String,
         domains: [String],
@@ -1010,11 +1023,16 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         objectIDHex: String = "",
         authorDeviceName: String = "本机",
         keyGeneration: UInt32 = 1,
-        dualSignatureVerified: Bool = true
+        dualSignatureVerified: Bool = true,
+        headRevisionIDs: [Data] = []
     ) {
         self.id = id
         self.vaultID = vaultID
         self.isDeleted = isDeleted
+        self.deletedAt = deletedAt
+        self.isPermanentlyDeleted = isPermanentlyDeleted
+        self.isArchived = isArchived
+        self.archivedAt = archivedAt
         self.itemKind = itemKind
         self.title = title
         self.domains = domains
@@ -1039,12 +1057,17 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.authorDeviceName = authorDeviceName
         self.keyGeneration = keyGeneration
         self.dualSignatureVerified = dualSignatureVerified
+        self.headRevisionIDs = headRevisionIDs.isEmpty ? [revisionID] : headRevisionIDs
     }
 
     public init(
         id: UUID = UUID(),
         vaultID: UUID,
         isDeleted: Bool = false,
+        deletedAt: Date? = nil,
+        isPermanentlyDeleted: Bool = false,
+        isArchived: Bool = false,
+        archivedAt: Date? = nil,
         itemKind: VaultItemKind = .login,
         title: String,
         domain: String,
@@ -1061,13 +1084,18 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         objectIDHex: String = "",
         authorDeviceName: String = "本机",
         keyGeneration: UInt32 = 1,
-        dualSignatureVerified: Bool = true
+        dualSignatureVerified: Bool = true,
+        headRevisionIDs: [Data] = []
     ) {
         let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.init(
             id: id,
             vaultID: vaultID,
             isDeleted: isDeleted,
+            deletedAt: deletedAt,
+            isPermanentlyDeleted: isPermanentlyDeleted,
+            isArchived: isArchived,
+            archivedAt: archivedAt,
             itemKind: itemKind,
             title: title,
             domains: trimmed.isEmpty ? [] : [trimmed],
@@ -1084,7 +1112,8 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
             objectIDHex: objectIDHex,
             authorDeviceName: authorDeviceName,
             keyGeneration: keyGeneration,
-            dualSignatureVerified: dualSignatureVerified
+            dualSignatureVerified: dualSignatureVerified,
+            headRevisionIDs: headRevisionIDs
         )
     }
 
@@ -1093,6 +1122,10 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         case id
         case vaultId
         case isDeleted
+        case deletedAtMs
+        case isPermanentlyDeleted
+        case isArchived
+        case archivedAtMs
         case itemKind
         case title
         case domains
@@ -1128,6 +1161,18 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.id = uuid
         self.vaultID = vaultUUID
         self.isDeleted = (try? c.decode(Bool.self, forKey: .isDeleted)) ?? false
+        if let deletedMs = try? c.decodeIfPresent(Int64.self, forKey: .deletedAtMs) {
+            self.deletedAt = Date(timeIntervalSince1970: Double(deletedMs) / 1000.0)
+        } else {
+            self.deletedAt = nil
+        }
+        self.isPermanentlyDeleted = (try? c.decode(Bool.self, forKey: .isPermanentlyDeleted)) ?? false
+        self.isArchived = (try? c.decode(Bool.self, forKey: .isArchived)) ?? false
+        if let archivedMs = try? c.decodeIfPresent(Int64.self, forKey: .archivedAtMs) {
+            self.archivedAt = Date(timeIntervalSince1970: Double(archivedMs) / 1000.0)
+        } else {
+            self.archivedAt = nil
+        }
         self.itemKind = (try? c.decode(VaultItemKind.self, forKey: .itemKind)) ?? .login
         self.title = try c.decode(String.self, forKey: .title)
         let rawDomains = (try? c.decode([String].self, forKey: .domains)) ?? []
@@ -1159,6 +1204,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.authorDeviceName = (try? c.decode(String.self, forKey: .authorDeviceName)) ?? "本机"
         self.keyGeneration = (try? c.decode(UInt32.self, forKey: .keyGeneration)) ?? 1
         self.dualSignatureVerified = (try? c.decode(Bool.self, forKey: .dualSignatureVerified)) ?? true
+        self.headRevisionIDs = [revData]
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1167,6 +1213,18 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         try c.encode(id.uuidString.lowercased(), forKey: .id)
         try c.encode(vaultID.uuidString.lowercased(), forKey: .vaultId)
         try c.encode(isDeleted, forKey: .isDeleted)
+        if let deletedAt {
+            try c.encode(Int64((deletedAt.timeIntervalSince1970 * 1000.0).rounded()), forKey: .deletedAtMs)
+        }
+        if isPermanentlyDeleted {
+            try c.encode(true, forKey: .isPermanentlyDeleted)
+        }
+        if isArchived {
+            try c.encode(true, forKey: .isArchived)
+        }
+        if let archivedAt {
+            try c.encode(Int64((archivedAt.timeIntervalSince1970 * 1000.0).rounded()), forKey: .archivedAtMs)
+        }
         try c.encode(itemKind, forKey: .itemKind)
         try c.encode(title, forKey: .title)
         try c.encode(domains, forKey: .domains)
@@ -1183,6 +1241,18 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         try c.encode(authorDeviceName, forKey: .authorDeviceName)
         try c.encode(keyGeneration, forKey: .keyGeneration)
         try c.encode(dualSignatureVerified, forKey: .dualSignatureVerified)
+    }
+
+    public func isExpiredInRecentlyDeleted(at now: Date = Date()) -> Bool {
+        guard isDeleted, !isPermanentlyDeleted, let deletedAt else { return false }
+        return now.timeIntervalSince(deletedAt) >= Self.recentlyDeletedRetentionInterval
+    }
+
+    public func daysRemainingInRecentlyDeleted(at now: Date = Date()) -> Int {
+        guard let deletedAt else { return 0 }
+        let remaining = Self.recentlyDeletedRetentionInterval - now.timeIntervalSince(deletedAt)
+        if remaining <= 0 { return 0 }
+        return min(Self.recentlyDeletedRetentionDays, max(1, Int(ceil(remaining / 86_400.0))))
     }
 
     /// Unique grouping key: registrable site domain for domain-bound logins; isolated item key otherwise.

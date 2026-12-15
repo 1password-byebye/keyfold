@@ -294,6 +294,36 @@ object KeyfoldIcons {
             fill("M2.75 9.75h18.5v8a2 2 0 0 1-2 2H4.75a2 2 0 0 1-2-2z")
         )
     }
+
+    /** Archive item / archived folder (SF `archivebox`). */
+    val Archive: ImageVector by lazy {
+        glyph(
+            "Archive",
+            stroke("M3 4.5h18a1.4 1.4 0 0 1 1.4 1.4v1.4a1.4 1.4 0 0 1-1.4 1.4H3a1.4 1.4 0 0 1-1.4-1.4V5.9A1.4 1.4 0 0 1 3 4.5z"),
+            stroke("M4.5 8.7v9.3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8.7"),
+            stroke("M9.5 13h5")
+        )
+    }
+
+    /** Trash / delete item (SF `trash`). */
+    val Trash: ImageVector by lazy {
+        glyph(
+            "Trash",
+            stroke("M4 6.5h16"),
+            stroke("M9.5 6.5V4.8c0-.7.5-1.3 1.2-1.3h2.6c.7 0 1.2.6 1.2 1.3v1.7"),
+            stroke("M6 6.5l.9 12.6c.1 1.2 1 1.9 2.1 1.9h6c1.1 0 2-.7 2.1-1.9L18 6.5"),
+            stroke("M10 10.5v6M14 10.5v6")
+        )
+    }
+
+    /** Restore / unarchive item (SF `arrow.uturn.backward`). */
+    val Restore: ImageVector by lazy {
+        glyph(
+            "Restore",
+            stroke("M4.5 9.5a7.5 7.5 0 1 1 2.2 8.3"),
+            stroke("M4.5 4.8v4.7h4.7")
+        )
+    }
 }
 
 private const val GLYPH_STROKE = 1.75f

@@ -23,6 +23,26 @@ import Testing
     #expect(item.lastUsedAt == Date(timeIntervalSince1970: 1700000000.456))
     #expect(item.sections.first?.fields.first?.type == .password)
     #expect(item.sections.first?.fields.first?.value == "example")
+    #expect(!item.isArchived)
+    #expect(item.archivedAt == nil)
+    #expect(item.deletedAt == nil)
+    #expect(!item.isPermanentlyDeleted)
+
+    let archivedData = Data("""
+        {"recordType":"item","id":"cbecedfa-9292-4155-8233-43fd41f3de44",
+         "vaultId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","isDeleted":true,
+         "deletedAtMs":1700000005000,"isPermanentlyDeleted":false,"isArchived":true,
+         "archivedAtMs":1700000004000,"itemKind":"login","title":"Interop",
+         "domains":["interop.test"],"username":"alice","password":"pw","notes":"",
+         "updatedAtMs":1700000005000,"lastUsedAtMs":1700000000456,
+         "revisionIDBase64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+        """.utf8)
+    let lifecycleItem = try JSONDecoder().decode(LoginItem.self, from: archivedData)
+    #expect(lifecycleItem.isDeleted)
+    #expect(lifecycleItem.deletedAt == Date(timeIntervalSince1970: 1700000005.0))
+    #expect(!lifecycleItem.isPermanentlyDeleted)
+    #expect(lifecycleItem.isArchived)
+    #expect(lifecycleItem.archivedAt == Date(timeIntervalSince1970: 1700000004.0))
 }
 
 @Test func legacyCatalogProtectsSettingsAndRetainsDefaults() throws {

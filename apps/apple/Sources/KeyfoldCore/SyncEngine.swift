@@ -34,9 +34,32 @@ public enum SyncEngineError: LocalizedError, Equatable, Sendable {
 public struct ReconstructedVaultState: Sendable, Equatable {
     public let vaults: [VaultRecord]
     public let items: [LoginItem]
+    public let archivedItems: [LoginItem]
+    public let deletedItems: [LoginItem]
+    public let expiredDeletedItems: [LoginItem]
     public let conflicts: [ConflictBranch]
     public let headRevisionHexes: [String]
     public let missingParentHex: String?
+
+    public init(
+        vaults: [VaultRecord],
+        items: [LoginItem],
+        archivedItems: [LoginItem] = [],
+        deletedItems: [LoginItem] = [],
+        expiredDeletedItems: [LoginItem] = [],
+        conflicts: [ConflictBranch],
+        headRevisionHexes: [String],
+        missingParentHex: String?
+    ) {
+        self.vaults = vaults
+        self.items = items
+        self.archivedItems = archivedItems
+        self.deletedItems = deletedItems
+        self.expiredDeletedItems = expiredDeletedItems
+        self.conflicts = conflicts
+        self.headRevisionHexes = headRevisionHexes
+        self.missingParentHex = missingParentHex
+    }
 }
 
 /// Result of direct-peer checkpoint verification after exchanging ciphertext objects.
@@ -226,7 +249,8 @@ public enum SyncEngine {
         vaultID: Data,
         generation: UInt32,
         spaceID: String,
-        storage: EncryptedVaultStorage
+        storage: EncryptedVaultStorage,
+        now: Date = Date()
     ) throws -> ReconstructedVaultState {
         let sealedObjects = try storage.loadAllSealedObjects(spaceID: spaceID)
         let records = try authenticateRecords(
@@ -235,7 +259,7 @@ public enum SyncEngine {
             vaultID: vaultID,
             generation: generation
         )
-        return try evaluateHistory(records: records, vaultID: vaultID, generation: generation)
+        return try evaluateHistory(records: records, vaultID: vaultID, generation: generation, now: now)
     }
 
     /// Runs a full bidirectional encrypted sync cycle over ANY `CiphertextTransport`
@@ -369,6 +393,9 @@ public enum SyncEngine {
             return (summary, ReconstructedVaultState(
                 vaults: localOnlyReconstructed.vaults,
                 items: localOnlyReconstructed.items,
+                archivedItems: localOnlyReconstructed.archivedItems,
+                deletedItems: localOnlyReconstructed.deletedItems,
+                expiredDeletedItems: localOnlyReconstructed.expiredDeletedItems,
                 conflicts: localOnlyReconstructed.conflicts,
                 headRevisionHexes: localOnlyReconstructed.headRevisionHexes,
                 missingParentHex: missingParent
@@ -558,7 +585,8 @@ public enum SyncEngine {
     private static func evaluateHistory(
         records: [AuthenticatedRecord],
         vaultID: Data,
-        generation: UInt32
+        generation: UInt32,
+        now: Date = Date()
     ) throws -> ReconstructedVaultState {
         let scope = RustCryptoCore.computeSyncScope(vaultID: vaultID, generation: generation)
 
@@ -575,6 +603,9 @@ public enum SyncEngine {
 
         var resolvedVaults: [VaultRecord] = []
         var resolvedItems: [LoginItem] = []
+        var archivedItems: [LoginItem] = []
+        var deletedItems: [LoginItem] = []
+        var expiredDeletedItems: [LoginItem] = []
         var conflicts: [ConflictBranch] = []
         var allHeads: [String] = []
 
@@ -645,35 +676,64 @@ public enum SyncEngine {
                     }
 
                 guard !headItems.isEmpty else { continue }
-                let liveHeads = headItems.filter { !$0.isDeleted }
-                if liveHeads.isEmpty {
-                    // Deleted (tombstone head, or all concurrent branches agreed on deletion).
-                    continue
+                let activeHeads = headItems.filter { !$0.isDeleted && !$0.isPermanentlyDeleted && !$0.isArchived }
+                let archivedHeads = headItems.filter { !$0.isDeleted && !$0.isPermanentlyDeleted && $0.isArchived }
+                let trashedHeads = headItems.filter {
+                    $0.isDeleted && !$0.isPermanentlyDeleted && $0.deletedAt != nil && !$0.isExpiredInRecentlyDeleted(at: now)
                 }
-                if var primary = liveHeads.first {
-                    if !activeVaultIDs.contains(primary.vaultID), let fallback = fallbackVaultID {
-                        primary.vaultID = fallback
+                let expiredHeads = headItems.filter { $0.isExpiredInRecentlyDeleted(at: now) }
+
+                func normalizeVault(_ item: inout LoginItem) {
+                    item.headRevisionIDs = headIDs
+                    if !activeVaultIDs.contains(item.vaultID), let fallback = fallbackVaultID {
+                        item.vaultID = fallback
                     }
-                    resolvedItems.append(primary)
                 }
-                if headItems.count > 1, let first = liveHeads.first ?? headItems.first {
-                    conflicts.append(ConflictBranch(
-                        id: itemID,
-                        itemTitle: first.title,
-                        domain: first.domain,
-                        branches: headItems
-                    ))
+
+                if var primary = activeHeads.first {
+                    normalizeVault(&primary)
+                    resolvedItems.append(primary)
+                    if headItems.count > 1 {
+                        conflicts.append(ConflictBranch(
+                            id: itemID,
+                            itemTitle: primary.title,
+                            domain: primary.domain,
+                            branches: headItems
+                        ))
+                    }
+                } else if var primary = archivedHeads.first {
+                    normalizeVault(&primary)
+                    archivedItems.append(primary)
+                    if headItems.count > 1 {
+                        conflicts.append(ConflictBranch(
+                            id: itemID,
+                            itemTitle: primary.title,
+                            domain: primary.domain,
+                            branches: headItems
+                        ))
+                    }
+                } else if var primary = trashedHeads.first {
+                    normalizeVault(&primary)
+                    deletedItems.append(primary)
+                } else if var expired = expiredHeads.first {
+                    normalizeVault(&expired)
+                    expiredDeletedItems.append(expired)
                 }
             }
         }
 
         resolvedItems.sort { $0.lastUsedAt > $1.lastUsedAt }
+        archivedItems.sort { ($0.archivedAt ?? $0.updatedAt) > ($1.archivedAt ?? $1.updatedAt) }
+        deletedItems.sort { ($0.deletedAt ?? $0.updatedAt) > ($1.deletedAt ?? $1.updatedAt) }
         conflicts.sort { $0.itemTitle.localizedCompare($1.itemTitle) == .orderedAscending }
         allHeads.sort()
 
         return ReconstructedVaultState(
             vaults: resolvedVaults,
             items: resolvedItems,
+            archivedItems: archivedItems,
+            deletedItems: deletedItems,
+            expiredDeletedItems: expiredDeletedItems,
             conflicts: conflicts,
             headRevisionHexes: allHeads,
             missingParentHex: nil

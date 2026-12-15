@@ -29,6 +29,8 @@ data class VaultUiState(
     val vaults: List<VaultRecord> = emptyList(),
     val selectedVaultId: String? = null,
     val items: List<LoginItem> = emptyList(),
+    val archivedItems: List<LoginItem> = emptyList(),
+    val deletedItems: List<LoginItem> = emptyList(),
     val conflicts: List<ConflictBranch> = emptyList(),
     val lastErrorMessage: String? = null,
     val syncActivityLog: List<String> = emptyList(),
@@ -392,7 +394,7 @@ class VaultController(
 
         val now = System.currentTimeMillis()
         val enc = Base64.getEncoder()
-        val vaultItems = _uiState.value.items.filter { it.vaultId == vaultId }
+        val vaultItems = (_uiState.value.items + _uiState.value.archivedItems).filter { it.vaultId == vaultId }
         var written = 0
         var promotedId: String? = null
 
@@ -410,7 +412,7 @@ class VaultController(
                         revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
                         authorDeviceName = currentDeviceDisplayName()
                     )
-                    sealAndWriteItemRecord(moved, listOf(item.revisionID))
+                    sealAndWriteItemRecord(moved, mergeParentsForItem(item))
                     written++
                 }
             }
@@ -418,11 +420,15 @@ class VaultController(
                 for (item in vaultItems) {
                     val tombstone = item.copy(
                         isDeleted = true,
+                        deletedAtMs = now,
+                        isPermanentlyDeleted = false,
+                        isArchived = false,
+                        archivedAtMs = null,
                         updatedAtMs = now,
                         revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
                         authorDeviceName = currentDeviceDisplayName()
                     )
-                    sealAndWriteItemRecord(tombstone, listOf(item.revisionID))
+                    sealAndWriteItemRecord(tombstone, mergeParentsForItem(item))
                     written++
                 }
             }
@@ -480,19 +486,195 @@ class VaultController(
     }
 
     @Synchronized
-    fun deleteItem(itemId: String) {
+    fun archiveItem(itemId: String, nowMs: Long = System.currentTimeMillis()): LoginItem {
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
-        val oldItem = _uiState.value.items.firstOrNull { it.id == itemId } ?: return
-        val tombstone = oldItem.copy(
-            isDeleted = true,
-            updatedAtMs = System.currentTimeMillis(),
+        val oldItem = _uiState.value.items.firstOrNull { it.id == itemId }
+            ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到记录")
+        val archived = oldItem.copy(
+            isArchived = true,
+            archivedAtMs = nowMs,
+            isDeleted = false,
+            deletedAtMs = null,
+            isPermanentlyDeleted = false,
+            updatedAtMs = nowMs,
             revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
             authorDeviceName = currentDeviceDisplayName()
         )
-        sealAndWriteItemRecord(tombstone, listOf(oldItem.revisionID))
+        val saved = sealAndWriteItemRecord(archived, mergeParentsForItem(oldItem))
         refreshReconstructedStateIfUnlocked(newVersions = 1)
+        return _uiState.value.archivedItems.firstOrNull { it.id == saved.id } ?: saved
+    }
+
+    @Synchronized
+    fun unarchiveItem(itemId: String, nowMs: Long = System.currentTimeMillis()): LoginItem {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val oldItem = _uiState.value.archivedItems.firstOrNull { it.id == itemId }
+            ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到存档记录")
+        val targetVaultId = if (_uiState.value.vaults.any { it.id == oldItem.vaultId }) {
+            oldItem.vaultId
+        } else {
+            ensureDefaultVaultId()
+        }
+        val restored = oldItem.copy(
+            vaultId = targetVaultId,
+            isArchived = false,
+            archivedAtMs = null,
+            isDeleted = false,
+            deletedAtMs = null,
+            isPermanentlyDeleted = false,
+            updatedAtMs = nowMs,
+            lastUsedAtMs = nowMs,
+            revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
+            authorDeviceName = currentDeviceDisplayName()
+        )
+        val saved = sealAndWriteItemRecord(restored, mergeParentsForItem(oldItem))
+        refreshReconstructedStateIfUnlocked(newVersions = 1)
+        return _uiState.value.items.firstOrNull { it.id == saved.id } ?: saved
+    }
+
+    @Synchronized
+    fun deleteItem(itemId: String, nowMs: Long = System.currentTimeMillis()) {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val oldItem = _uiState.value.items.firstOrNull { it.id == itemId }
+            ?: _uiState.value.archivedItems.firstOrNull { it.id == itemId }
+            ?: return
+        val tombstone = oldItem.copy(
+            isDeleted = true,
+            deletedAtMs = nowMs,
+            isPermanentlyDeleted = false,
+            isArchived = false,
+            archivedAtMs = null,
+            updatedAtMs = nowMs,
+            revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
+            authorDeviceName = currentDeviceDisplayName()
+        )
+        sealAndWriteItemRecord(tombstone, mergeParentsForItem(oldItem))
+        refreshReconstructedStateIfUnlocked(newVersions = 1)
+    }
+
+    @Synchronized
+    fun restoreDeletedItem(itemId: String, nowMs: Long = System.currentTimeMillis()): LoginItem {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val oldItem = _uiState.value.deletedItems.firstOrNull { it.id == itemId }
+            ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到最近删除的记录")
+        val targetVaultId = if (_uiState.value.vaults.any { it.id == oldItem.vaultId }) {
+            oldItem.vaultId
+        } else {
+            ensureDefaultVaultId()
+        }
+        val restored = oldItem.copy(
+            vaultId = targetVaultId,
+            isDeleted = false,
+            deletedAtMs = null,
+            isPermanentlyDeleted = false,
+            isArchived = false,
+            archivedAtMs = null,
+            updatedAtMs = nowMs,
+            lastUsedAtMs = nowMs,
+            revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
+            authorDeviceName = currentDeviceDisplayName()
+        )
+        val saved = sealAndWriteItemRecord(restored, mergeParentsForItem(oldItem))
+        refreshReconstructedStateIfUnlocked(newVersions = 1)
+        return _uiState.value.items.firstOrNull { it.id == saved.id } ?: saved
+    }
+
+    @Synchronized
+    fun permanentlyDeleteItem(itemId: String, nowMs: Long = System.currentTimeMillis()) {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val oldItem = _uiState.value.deletedItems.firstOrNull { it.id == itemId }
+            ?: _uiState.value.archivedItems.firstOrNull { it.id == itemId }
+            ?: _uiState.value.items.firstOrNull { it.id == itemId }
+            ?: return
+        val purged = makePermanentTombstone(oldItem, nowMs)
+        sealAndWriteItemRecord(purged, mergeParentsForItem(oldItem))
+        refreshReconstructedStateIfUnlocked(newVersions = 1)
+    }
+
+    @Synchronized
+    fun emptyRecentlyDeleted(nowMs: Long = System.currentTimeMillis()): Int {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val targets = _uiState.value.deletedItems
+        if (targets.isEmpty()) return 0
+        for (oldItem in targets) {
+            val purged = makePermanentTombstone(oldItem, nowMs)
+            sealAndWriteItemRecord(purged, mergeParentsForItem(oldItem))
+        }
+        refreshReconstructedStateIfUnlocked(newVersions = targets.size)
+        return targets.size
+    }
+
+    @Synchronized
+    fun purgeExpiredDeletedItems(nowMs: Long = System.currentTimeMillis()): Int {
+        val rootBox = activeRootKey ?: throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        val profile = activeProfile ?: throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val state = rootBox.withBytes { rk ->
+            SyncEngine.reconstructVaultState(
+                rootKey = rk,
+                vaultId = profile.vaultID,
+                generation = profile.keyGeneration,
+                spaceId = profile.spaceIDString,
+                storage = storage,
+                nowMs = nowMs
+            )
+        }
+        if (state.expiredDeletedItems.isEmpty()) return 0
+        return purgeExpiredItemsInternal(state.expiredDeletedItems, nowMs)
+    }
+
+    private fun purgeExpiredItemsInternal(expired: List<LoginItem>, nowMs: Long): Int {
+        if (!_uiState.value.isUnlocked || expired.isEmpty()) return 0
+        for (oldItem in expired) {
+            val purged = makePermanentTombstone(oldItem, nowMs)
+            sealAndWriteItemRecord(purged, mergeParentsForItem(oldItem))
+        }
+        refreshReconstructedStateIfUnlocked(newVersions = expired.size, allowAutoPurge = false, nowMs = nowMs)
+        return expired.size
+    }
+
+    private fun makePermanentTombstone(oldItem: LoginItem, nowMs: Long): LoginItem = LoginItem(
+        id = oldItem.id,
+        vaultId = oldItem.vaultId,
+        isDeleted = true,
+        deletedAtMs = oldItem.deletedAtMs ?: nowMs,
+        isPermanentlyDeleted = true,
+        isArchived = false,
+        archivedAtMs = null,
+        itemKind = oldItem.resolvedItemKind,
+        title = "",
+        domains = emptyList(),
+        username = "",
+        password = "",
+        notes = "",
+        devMeta = DevCredentialMeta(),
+        isFavorite = false,
+        sections = emptyList(),
+        updatedAtMs = nowMs,
+        lastUsedAtMs = oldItem.lastUsedAtMs,
+        revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
+        authorDeviceName = currentDeviceDisplayName(),
+        keyGeneration = activeProfile?.keyGeneration ?: oldItem.keyGeneration,
+        dualSignatureVerified = true
+    )
+
+    private fun mergeParentsForItem(item: LoginItem): List<ByteArray> {
+        val heads = item.headRevisionBytes()
+        return if (heads.size >= 2) listOf(heads[0], heads[1]) else listOf(heads.firstOrNull() ?: item.revisionID)
     }
 
     // MARK: - Platform Grouping & Multi-Kind Isolation
@@ -722,6 +904,8 @@ class VaultController(
                     vaults = emptyList(),
                     selectedVaultId = null,
                     items = emptyList(),
+                    archivedItems = emptyList(),
+                    deletedItems = emptyList(),
                     conflicts = emptyList(),
                     isUnlocked = true,
                     isBusy = false
@@ -928,11 +1112,16 @@ class VaultController(
                     vaults = state.vaults,
                     selectedVaultId = keptSelected,
                     items = state.items,
+                    archivedItems = state.archivedItems,
+                    deletedItems = state.deletedItems,
                     conflicts = state.conflicts,
                     isUnlocked = true,
                     isBusy = false,
                     lockedSyncNotice = null
                 )
+            }
+            if (state.expiredDeletedItems.isNotEmpty()) {
+                runCatching { purgeExpiredItemsInternal(state.expiredDeletedItems, System.currentTimeMillis()) }
             }
             lanServer?.advertise(advertisement())
             true
@@ -972,6 +1161,8 @@ class VaultController(
                 vaults = emptyList(),
                 selectedVaultId = null,
                 items = emptyList(),
+                archivedItems = emptyList(),
+                deletedItems = emptyList(),
                 conflicts = emptyList(),
                 isUnlocked = false
             )
@@ -1202,7 +1393,12 @@ class VaultController(
         return savedItem
     }
 
-    @Synchronized private fun refreshReconstructedStateIfUnlocked(newVersions: Int = 0, from: String? = null) {
+    @Synchronized private fun refreshReconstructedStateIfUnlocked(
+        newVersions: Int = 0,
+        from: String? = null,
+        allowAutoPurge: Boolean = true,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
         val rootBox = activeRootKey ?: return
         val profile = activeProfile ?: return
         if (!_uiState.value.isUnlocked) return
@@ -1213,7 +1409,8 @@ class VaultController(
                 vaultId = profile.vaultID,
                 generation = profile.keyGeneration,
                 spaceId = profile.spaceIDString,
-                storage = storage
+                storage = storage,
+                nowMs = nowMs
             )
         }
         var updated = profile.copy(
@@ -1236,7 +1433,17 @@ class VaultController(
             conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle))
         _uiState.update {
             val keptSelected = it.selectedVaultId?.takeIf { sel -> state.vaults.any { v -> v.id == sel } }
-            it.copy(vaults = state.vaults, selectedVaultId = keptSelected, items = state.items, conflicts = state.conflicts)
+            it.copy(
+                vaults = state.vaults,
+                selectedVaultId = keptSelected,
+                items = state.items,
+                archivedItems = state.archivedItems,
+                deletedItems = state.deletedItems,
+                conflicts = state.conflicts
+            )
+        }
+        if (allowAutoPurge && state.expiredDeletedItems.isNotEmpty()) {
+            runCatching { purgeExpiredItemsInternal(state.expiredDeletedItems, nowMs) }
         }
     }
 
@@ -1539,9 +1746,14 @@ class VaultController(
                         vaults = reconstructed.vaults,
                         selectedVaultId = keptSelected,
                         items = reconstructed.items,
+                        archivedItems = reconstructed.archivedItems,
+                        deletedItems = reconstructed.deletedItems,
                         conflicts = reconstructed.conflicts,
                         syncActivityLog = summary.logLines
                     )
+                }
+                if (reconstructed.expiredDeletedItems.isNotEmpty()) {
+                    runCatching { purgeExpiredItemsInternal(reconstructed.expiredDeletedItems, System.currentTimeMillis()) }
                 }
             }
             summary

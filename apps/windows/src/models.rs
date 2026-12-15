@@ -685,6 +685,9 @@ pub struct QuickCopySnippet {
     pub value: String,
 }
 
+pub const RECENTLY_DELETED_RETENTION_DAYS: u64 = 30;
+pub const RECENTLY_DELETED_RETENTION_MS: u64 = RECENTLY_DELETED_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginItem {
@@ -696,6 +699,14 @@ pub struct LoginItem {
     pub vault_id: String,
     #[serde(default)]
     pub is_deleted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_permanently_deleted: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at_ms: Option<u64>,
     #[serde(default)]
     pub item_kind: VaultItemKind,
     #[serde(default)]
@@ -728,6 +739,13 @@ pub struct LoginItem {
     pub key_generation: u32,
     #[serde(default = "default_true")]
     pub dual_signature_verified: bool,
+    /// Runtime-only DAG head revision IDs populated by `sync::evaluate_history`.
+    #[serde(skip)]
+    pub head_revision_ids: Vec<[u8; 32]>,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 fn default_author() -> String {
@@ -739,6 +757,29 @@ fn default_true() -> bool {
 }
 
 impl LoginItem {
+    pub fn is_expired_in_recently_deleted(&self, now_ms: u64) -> bool {
+        if !self.is_deleted || self.is_permanently_deleted {
+            return false;
+        }
+        match self.deleted_at_ms {
+            Some(deleted_at) => now_ms.saturating_sub(deleted_at) >= RECENTLY_DELETED_RETENTION_MS,
+            None => false,
+        }
+    }
+
+    pub fn days_remaining_in_recently_deleted(&self, now_ms: u64) -> u64 {
+        let Some(deleted_at) = self.deleted_at_ms else {
+            return 0;
+        };
+        let elapsed = now_ms.saturating_sub(deleted_at);
+        if elapsed >= RECENTLY_DELETED_RETENTION_MS {
+            return 0;
+        }
+        let rem = RECENTLY_DELETED_RETENTION_MS - elapsed;
+        let day_ms = 24 * 60 * 60 * 1000;
+        rem.div_ceil(day_ms).clamp(1, RECENTLY_DELETED_RETENTION_DAYS)
+    }
+
     pub fn revision_id_bytes(&self) -> Option<[u8; 32]> {
         let raw = Base64::decode_vec(&self.revision_id_base64).ok()?;
         raw.try_into().ok()

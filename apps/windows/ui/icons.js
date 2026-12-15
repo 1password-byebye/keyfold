@@ -57,7 +57,10 @@
     clipboard: p('M9 4.5H7.5A2.5 2.5 0 0 0 5 7v12a2.5 2.5 0 0 0 2.5 2.5h9A2.5 2.5 0 0 0 19 19V7a2.5 2.5 0 0 0-2.5-2.5H15') + '<rect x="9" y="3" width="6" height="3.2" rx="1.2"/>' + p('M9 11.5h6M9 15.5h4'),
     photo: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.7"/>' + p('m3.5 17.5 5-4.5 3.5 3 3-2.5 5.5 4.5'),
     timer: '<circle cx="12" cy="13.5" r="7.5"/>' + p('M12 13.5V9.5M10 2.5h4M12 2.5V6M18.2 6.8l1.3-1.3'),
-    dice: '<rect x="4" y="4" width="16" height="16" rx="3.5"/>' + dot(8.5, 8.5, 1.3) + dot(15.5, 8.5, 1.3) + dot(12, 12, 1.3) + dot(8.5, 15.5, 1.3) + dot(15.5, 15.5, 1.3)
+    dice: '<rect x="4" y="4" width="16" height="16" rx="3.5"/>' + dot(8.5, 8.5, 1.3) + dot(15.5, 8.5, 1.3) + dot(12, 12, 1.3) + dot(8.5, 15.5, 1.3) + dot(15.5, 15.5, 1.3),
+    archive: '<rect x="3" y="4.5" width="18" height="4.2" rx="1.4"/>' + p('M4.5 8.7v9.3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8.7M9.5 13h5'),
+    restore: p('M4.5 9.5A7.5 7.5 0 1 1 6.7 17.8M4.5 4.8v4.7h4.7'),
+    recentlyDeleted: '<circle cx="13.2" cy="13" r="7.2"/>' + p('M13.5 5.8V3.4M11.6 3.1l3.6.7M18.6 7.4l1.4-1.3M19.5 5.3l1.3 1.5M13.2 13l1.4-4M13.2 13l2.1 3M10.8 3.6A9.7 9.7 0 0 0 3.2 12.6M1.8 11.1l1.4 2.1 1.9-1.6') + '<circle cx="6.8" cy="18.2" r="3.4" fill="var(--bg)"/>' + p('M5.6 17l2.4 2.4M8 17l-2.4 2.4')
   };
 
   // Filled glyphs: state or solid-fill contexts. Holes use the even-odd rule, never masks.

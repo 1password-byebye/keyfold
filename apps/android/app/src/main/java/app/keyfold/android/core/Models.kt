@@ -521,6 +521,10 @@ data class LoginItem(
     val id: String = UUID.randomUUID().toString().lowercase(),
     val vaultId: String = "",
     val isDeleted: Boolean = false,
+    val deletedAtMs: Long? = null,
+    val isPermanentlyDeleted: Boolean = false,
+    val isArchived: Boolean = false,
+    val archivedAtMs: Long? = null,
     val itemKind: VaultItemKind? = VaultItemKind.LOGIN,
     val title: String,
     val domains: List<String> = emptyList(),
@@ -536,13 +540,42 @@ data class LoginItem(
     val objectIDHex: String = "",
     val authorDeviceName: String = "Android",
     val keyGeneration: Int = 1,
-    val dualSignatureVerified: Boolean = true
+    val dualSignatureVerified: Boolean = true,
+    @Transient val headRevisionIDsBase64: List<String> = emptyList()
 ) {
+    companion object {
+        const val RECENTLY_DELETED_RETENTION_DAYS = 30
+        const val RECENTLY_DELETED_RETENTION_MS = RECENTLY_DELETED_RETENTION_DAYS * 24L * 60L * 60L * 1000L
+    }
+
     val resolvedItemKind: VaultItemKind get() = itemKind ?: VaultItemKind.LOGIN
     val resolvedDevMeta: DevCredentialMeta get() = (devMeta ?: DevCredentialMeta()).safe()
     @Suppress("USELESS_ELVIS")
     val resolvedDomains: List<String> get() = (domains ?: emptyList()).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
     val domain: String get() = resolvedDomains.firstOrNull() ?: ""
+
+    fun isExpiredInRecentlyDeleted(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isDeleted || isPermanentlyDeleted) return false
+        val deletedAt = deletedAtMs ?: return false
+        return (nowMs - deletedAt) >= RECENTLY_DELETED_RETENTION_MS
+    }
+
+    fun daysRemainingInRecentlyDeleted(nowMs: Long = System.currentTimeMillis()): Int {
+        val deletedAt = deletedAtMs ?: return 0
+        val remaining = RECENTLY_DELETED_RETENTION_MS - (nowMs - deletedAt)
+        if (remaining <= 0L) return 0
+        val dayMs = 24L * 60L * 60L * 1000L
+        val days = ((remaining + dayMs - 1L) / dayMs).toInt()
+        return days.coerceIn(1, RECENTLY_DELETED_RETENTION_DAYS)
+    }
+
+    @Suppress("USELESS_ELVIS")
+    fun headRevisionBytes(): List<ByteArray> {
+        val raw = headRevisionIDsBase64 ?: emptyList()
+        if (raw.isEmpty()) return listOf(revisionID)
+        val dec = Base64.getDecoder()
+        return raw.mapNotNull { runCatching { dec.decode(it) }.getOrNull() }.ifEmpty { listOf(revisionID) }
+    }
 
     @Suppress("USELESS_ELVIS")
     fun normalized(): LoginItem = copy(
@@ -557,7 +590,8 @@ data class LoginItem(
         devMeta = resolvedDevMeta,
         sections = sections ?: listOf(FieldSection(name = "", fields = emptyList())),
         objectIDHex = objectIDHex ?: "",
-        authorDeviceName = authorDeviceName ?: "Android"
+        authorDeviceName = authorDeviceName ?: "Android",
+        headRevisionIDsBase64 = headRevisionIDsBase64 ?: emptyList()
     )
 
     val groupKey: String

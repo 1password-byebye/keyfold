@@ -15,6 +15,8 @@ public struct VaultHomeView: View {
     @State private var showAddNewItem: Bool = false
     @State private var showCreateVault: Bool = false
     @State private var showManageVaults: Bool = false
+    @State private var pendingDeleteItem: LoginItem? = nil
+    @State private var toastMessage: String? = nil
 
     public init(
         vault: VaultController,
@@ -109,12 +111,63 @@ public struct VaultHomeView: View {
                                     PlatformListRow(group: group, isSearching: false, badgeVault: badgeVault)
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    if !group.isMultiAccount {
+                                        let target = group.primaryAccount
+                                        Button {
+                                            if (try? vault.archiveItem(target.id)) != nil {
+                                                showToast(kfTr("item.archivedToast", ["title": target.title]))
+                                            }
+                                        } label: {
+                                            Label(kfTr("item.archive"), systemImage: "archivebox")
+                                        }
+                                        Button(role: .destructive) {
+                                            pendingDeleteItem = target
+                                        } label: {
+                                            Label(kfTr("app.delete"), systemImage: "trash")
+                                        }
+                                    }
+                                }
                             }
                         }
+                    }
+
+                    sectionHeader(kfTr("item.organizeSection"))
+                    GroupedCard {
+                        NavigationLink {
+                            ArchivedItemsView(vault: vault)
+                        } label: {
+                            organizeLinkRow(
+                                icon: "archivebox",
+                                title: kfTr("item.archived"),
+                                count: vault.archivedItems.count,
+                                tint: Indigo21.brand
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        InsetDivider(leading: 62)
+
+                        NavigationLink {
+                            RecentlyDeletedView(vault: vault)
+                        } label: {
+                            organizeLinkRow(
+                                icon: "trash",
+                                title: kfTr("item.recentlyDeleted"),
+                                count: vault.deletedItems.count,
+                                tint: Indigo21.danger
+                            )
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, Indigo21.gutter)
                 .padding(.bottom, 28)
+            }
+            .overlay(alignment: .bottom) {
+                if let toastMessage {
+                    DesignToastBanner(toastMessage).padding(.bottom, 16)
+                }
             }
             .background(Indigo21.bg.ignoresSafeArea())
             #if os(iOS)
@@ -148,6 +201,61 @@ public struct VaultHomeView: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
+            .alert(
+                kfTr("item.moveToTrashTitle"),
+                isPresented: Binding(
+                    get: { pendingDeleteItem != nil },
+                    set: { if !$0 { pendingDeleteItem = nil } }
+                ),
+                presenting: pendingDeleteItem
+            ) { target in
+                Button(kfTr("item.moveToTrashConfirm"), role: .destructive) {
+                    if (try? vault.deleteItem(target.id)) != nil {
+                        showToast(kfTr("item.movedToTrashToast", ["title": target.title]))
+                    }
+                }
+                Button(kfTr("app.cancel"), role: .cancel) {}
+            } message: { target in
+                Text(kfTr("item.moveToTrashMsg", ["title": target.title]))
+            }
+        }
+    }
+
+    private func organizeLinkRow(icon: String, title: String, count: Int, tint: Color) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(tint == Indigo21.danger ? Indigo21.dangerBg : Indigo21.tint)
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            .frame(width: 34, height: 34)
+
+            Text(title)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Indigo21.ink)
+            Spacer()
+            if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Indigo21.sub)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Indigo21.hint)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 54)
+        .contentShape(Rectangle())
+    }
+
+    private func showToast(_ msg: String) {
+        withAnimation { toastMessage = msg }
+        Task {
+            try? await Task.sleep(for: .seconds(2.4))
+            withAnimation { if toastMessage == msg { toastMessage = nil } }
         }
     }
 
