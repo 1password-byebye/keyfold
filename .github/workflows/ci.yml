@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  locales-and-extension:
+    name: Locales, Extension & Pages Generator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check 5-language locale parity
+        run: node scripts/sync-locales.mjs --check
+
+      - name: Run Chrome MV3 extension security E2E tests
+        run: node apps/browser/chrome/tests/e2e_security_test.mjs
+
+      - name: Smoke-test Pages site builder
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/build-pages.mjs --out dist/pages --repo "${{ github.repository }}" --limit 3
+
+  rust-core-and-syncd:
+    name: Rust Core & Syncd Tests + Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core
+            server/syncd
+
+      - name: Test & lint core workspace
+        working-directory: core
+        run: |
+          cargo test --locked
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test & lint server/syncd
+        working-directory: server/syncd
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets -- -D warnings
+
+  windows-client:
+    name: Windows Client Tests + Clippy
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core
+            apps/windows
+
+      - name: Test & lint apps/windows
+        working-directory: apps/windows
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked
+          cargo clippy --all-targets -- -D warnings

@@ -37,6 +37,11 @@ sha256_of_file() {
     fi
 }
 
+CARGO_FLAGS=(--release --locked)
+if [ "${KEYFOLD_CARGO_OFFLINE:-0}" = "1" ]; then
+    CARGO_FLAGS+=(--offline)
+fi
+
 build_binary() {
     local dsm_arch="$1"
     local rust_target="$2"
@@ -47,7 +52,7 @@ build_binary() {
         rustup target add "${rust_target}" >/dev/null 2>&1 || true
         (
             cd "${SYNCD_DIR}"
-            cargo zigbuild --release --target "${rust_target}"
+            cargo zigbuild "${CARGO_FLAGS[@]}" --target "${rust_target}"
         )
         cp "${SYNCD_DIR}/target/${rust_target}/release/keyfold-syncd" "${out_bin}"
     elif command -v docker >/dev/null 2>&1; then
@@ -57,13 +62,21 @@ build_binary() {
         fi
         docker run --rm --platform "${docker_plat}" \
             -v "${SYNCD_DIR}:/src" -w /src rust:1.88-alpine \
-            sh -c "apk add --no-cache musl-dev >/dev/null && cargo build --release && cp target/release/keyfold-syncd /src/target/keyfold-syncd-${dsm_arch}"
+            sh -c "apk add --no-cache musl-dev >/dev/null && cargo build --release --locked && cp target/release/keyfold-syncd /src/target/keyfold-syncd-${dsm_arch}"
         mv "${SYNCD_DIR}/target/keyfold-syncd-${dsm_arch}" "${out_bin}"
     else
         echo "ERROR: Install cargo-zigbuild + zig OR Docker to cross-compile Linux musl binaries." >&2
         exit 1
     fi
     chmod 0755 "${out_bin}"
+}
+
+tar_posix() {
+    if tar --version 2>/dev/null | grep -qi "GNU tar"; then
+        tar --format=ustar --owner=0 --group=0 "$@"
+    else
+        tar --format ustar --uid 0 --gid 0 --uname root --gname root "$@"
+    fi
 }
 
 pack_spk() {
@@ -87,7 +100,7 @@ pack_spk() {
     # 3. Create package.tgz (clean POSIX format, root:root ownership inside tar)
     (
         cd "${pkg_stage}"
-        tar --format ustar -czf "${spk_stage}/package.tgz" bin ui
+        tar_posix -czf "${spk_stage}/package.tgz" bin ui
     )
 
     local extract_kb
@@ -115,7 +128,7 @@ pack_spk() {
     local spk_path="${OUT_DIR}/${spk_name}"
     (
         cd "${spk_stage}"
-        tar --format ustar -cf "${spk_path}" \
+        tar_posix -cf "${spk_path}" \
             INFO \
             PACKAGE_ICON.PNG \
             PACKAGE_ICON_256.PNG \

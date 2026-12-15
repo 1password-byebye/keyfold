@@ -1,0 +1,557 @@
+name: Release & Deploy Pages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build and publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare & Pre-flight Checks
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      short_version: ${{ steps.meta.outputs.short_version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      android_version_code: ${{ steps.meta.outputs.android_version_code }}
+      spk_version: ${{ steps.meta.outputs.spk_version }}
+    steps:
+      - name: Resolve tag & version metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+
+          if ! [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag '$TAG' must match vMAJOR.MINOR.PATCH (e.g. v0.1.0 or v1.0.0-beta.1)"
+            exit 1
+          fi
+
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          SUFFIX="${BASH_REMATCH[4]:-}"
+          VERSION="${TAG#v}"
+          SHORT_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+
+          PRERELEASE="false"
+          if [ -n "$SUFFIX" ]; then
+            PRERELEASE="true"
+          fi
+
+          # Monotonic Android versionCode: MAJOR*1000000 + MINOR*10000 + PATCH*100 + (0 for prerelease, 50 for stable)
+          # Fits well within Android's 2,100,000,000 limit and guarantees upgrades from prerelease -> stable -> next version.
+          BUILD_OFFSET=50
+          if [ "$PRERELEASE" = "true" ]; then
+            BUILD_OFFSET=$(( RUN_NUMBER % 50 ))
+          fi
+          ANDROID_CODE=$(( MAJOR * 1000000 + MINOR * 10000 + PATCH * 100 + BUILD_OFFSET ))
+          if [ "$ANDROID_CODE" -lt 1 ]; then
+            ANDROID_CODE=1
+          fi
+
+          SPK_BUILD="$(printf '%04d' "$(( RUN_NUMBER % 10000 ))")"
+          if [ "$SPK_BUILD" = "0000" ]; then
+            SPK_BUILD="0001"
+          fi
+          SPK_VERSION="${SHORT_VERSION}-${SPK_BUILD}"
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "short_version=$SHORT_VERSION"
+            echo "prerelease=$PRERELEASE"
+            echo "android_version_code=$ANDROID_CODE"
+            echo "spk_version=$SPK_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Tag: $TAG (version=$VERSION, short=$SHORT_VERSION, prerelease=$PRERELEASE, androidCode=$ANDROID_CODE, spk=$SPK_VERSION)"
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify 5-language localization parity
+        run: node scripts/sync-locales.mjs --check
+
+      - name: Run Chrome MV3 extension security tests
+        run: node apps/browser/chrome/tests/e2e_security_test.mjs
+
+  build-macos:
+    name: Build macOS DMG (with bundled extension & kf CLI)
+    needs: prepare
+    runs-on: macos-26
+    outputs:
+      signing_mode: ${{ steps.build.outputs.signing_mode }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up Rust (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Rebuild Rust KeyfoldCoreFFI.xcframework (macOS arm64)
+        run: ./scripts/build-apple-core.sh --mac-only
+
+      - name: Run Apple SwiftPM tests
+        working-directory: apps/apple
+        run: swift test
+
+      - name: Build macOS direct-distribution DMG
+        id: build
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHORT_VERSION: ${{ needs.prepare.outputs.short_version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_APPLE_TEAM_ID: ${{ secrets.MACOS_APPLE_TEAM_ID }}
+          MACOS_PROVISION_PROFILE_BASE64: ${{ secrets.MACOS_PROVISION_PROFILE_BASE64 }}
+          MACOS_AUTOFILL_PROVISION_PROFILE_BASE64: ${{ secrets.MACOS_AUTOFILL_PROVISION_PROFILE_BASE64 }}
+          APPLE_NOTARY_API_KEY_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          SIGN_TMP="$RUNNER_TEMP/macos-sign"
+          mkdir -p "$SIGN_TMP"
+          chmod 700 "$SIGN_TMP"
+
+          SIGNING_MODE="ad-hoc"
+          export KEYFOLD_REBUILD_CORE=0
+          export KEYFOLD_VERSION="$SHORT_VERSION"
+          export KEYFOLD_BUILD_NUMBER="$BUILD_NUMBER"
+          export KEYFOLD_DMG_PATH="$PWD/dist/macos/Keyfold-${VERSION}-macOS-arm64.dmg"
+
+          if [ -n "$MACOS_CERT_P12_BASE64" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$MACOS_SIGN_IDENTITY" ]; then
+            KEYCHAIN_PATH="$SIGN_TMP/keyfold-build.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+            CERT_PATH="$SIGN_TMP/devid.p12"
+
+            printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+            chmod 600 "$CERT_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+            export KEYFOLD_MAC_SIGN_IDENTITY="$MACOS_SIGN_IDENTITY"
+            if [ -n "$MACOS_APPLE_TEAM_ID" ]; then
+              export KEYFOLD_APPLE_TEAM_ID="$MACOS_APPLE_TEAM_ID"
+            fi
+            if [ -n "$MACOS_PROVISION_PROFILE_BASE64" ]; then
+              printf '%s' "$MACOS_PROVISION_PROFILE_BASE64" | base64 --decode > "$SIGN_TMP/app.provisionprofile"
+              export KEYFOLD_MAC_PROVISION_PROFILE="$SIGN_TMP/app.provisionprofile"
+            fi
+            if [ -n "$MACOS_AUTOFILL_PROVISION_PROFILE_BASE64" ]; then
+              printf '%s' "$MACOS_AUTOFILL_PROVISION_PROFILE_BASE64" | base64 --decode > "$SIGN_TMP/autofill.provisionprofile"
+              export KEYFOLD_MAC_AUTOFILL_PROVISION_PROFILE="$SIGN_TMP/autofill.provisionprofile"
+            fi
+
+            SIGNING_MODE="developer-id"
+            if [ -n "$APPLE_NOTARY_API_KEY_BASE64" ] && [ -n "$APPLE_NOTARY_KEY_ID" ] && [ -n "$APPLE_NOTARY_ISSUER_ID" ]; then
+              printf '%s' "$APPLE_NOTARY_API_KEY_BASE64" | base64 --decode > "$SIGN_TMP/notary-key.p8"
+              chmod 600 "$SIGN_TMP/notary-key.p8"
+              export KEYFOLD_NOTARY_KEY_PATH="$SIGN_TMP/notary-key.p8"
+              export KEYFOLD_NOTARY_KEY_ID="$APPLE_NOTARY_KEY_ID"
+              export KEYFOLD_NOTARY_ISSUER_ID="$APPLE_NOTARY_ISSUER_ID"
+              SIGNING_MODE="notarized"
+            fi
+          fi
+
+          ./scripts/build-mac-dmg.sh
+          test -f "$KEYFOLD_DMG_PATH"
+          echo "signing_mode=$SIGNING_MODE" >> "$GITHUB_OUTPUT"
+
+      - name: Clean up signing keychain & temporary credentials
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/macos-sign/keyfold-build.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/macos-sign"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/macos/Keyfold-${{ needs.prepare.outputs.version }}-macOS-arm64.dmg
+          retention-days: 1
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows Portable EXE (with bundled extension & kf.exe)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core
+            apps/windows
+
+      - name: Run Rust Core & Windows desktop tests
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Push-Location core
+          cargo test --locked
+          Pop-Location
+          Push-Location apps\windows
+          cargo test --locked
+          Pop-Location
+
+      - name: Build standalone Windows executable
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $exeName = "Keyfold-$env:VERSION-Windows-x64.exe"
+          .\scripts\build-windows.ps1 -OutputExeName $exeName
+          $outPath = Join-Path "dist\windows" $exeName
+          if (-not (Test-Path $outPath)) { throw "Missing built Windows executable: $outPath" }
+          $bytes = (Get-Item $outPath).Length
+          if ($bytes -lt 2MB) { throw "Unexpectedly small Windows binary ($bytes bytes); bundled payloads may be missing." }
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/windows/Keyfold-${{ needs.prepare.outputs.version }}-Windows-x64.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  build-android:
+    name: Build Signed Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required Android signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && missing+=("ANDROID_KEYSTORE_BASE64")
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && missing+=("ANDROID_KEYSTORE_PASSWORD")
+          [ -z "$ANDROID_KEY_ALIAS" ] && missing+=("ANDROID_KEY_ALIAS")
+          [ -z "$ANDROID_KEY_PASSWORD" ] && missing+=("ANDROID_KEY_PASSWORD")
+
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required Android signing secret(s): ${missing[*]}"
+            echo "Android Release APKs must be signed with a persistent keystore so users can install and upgrade cleanly."
+            echo "See docs/release-workflow.md for the exact keytool + gh secret set commands."
+            exit 1
+          fi
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android SDK, NDK 28.1.13356709 & CMake 3.22.1
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "ndk;28.1.13356709" \
+            "cmake;3.22.1"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.1.13356709" >> "$GITHUB_ENV"
+
+      - name: Set up Rust (Android arm64-v8a & x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Build Android Rust FFI static libraries
+        run: KEYFOLD_SKIP_HOST_JNI=1 ./scripts/build-android-core.sh
+
+      - name: Build & verify signed Android Release APK
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ANDROID_VERSION_CODE: ${{ needs.prepare.outputs.android_version_code }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYFOLD_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYFOLD_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYFOLD_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/keyfold-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          export KEYFOLD_ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH"
+
+          chmod +x apps/android/gradlew
+          (
+            cd apps/android
+            ./gradlew assembleRelease \
+              -PkeyfoldVersionName="$VERSION" \
+              -PkeyfoldVersionCode="$ANDROID_VERSION_CODE" \
+              --no-daemon
+          )
+
+          APK_SRC="apps/android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK_SRC"
+
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose "$APK_SRC"
+
+          mkdir -p dist/android
+          cp "$APK_SRC" "dist/android/Keyfold-${VERSION}-Android.apk"
+
+      - name: Clean up Android keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/keyfold-release.jks"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/android/Keyfold-${{ needs.prepare.outputs.version }}-Android.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  build-synology:
+    name: Build Synology DSM 7.x SPK (x86_64 & armv8)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up Rust (Linux musl x86_64 & aarch64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server/syncd
+
+      - name: Run keyfold-syncd tests
+        working-directory: server/syncd
+        run: cargo test --locked
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+
+      - name: Install cargo-zigbuild
+        uses: taiki-e/install-action@cargo-zigbuild
+
+      - name: Build Synology DSM SPK packages
+        env:
+          KEYFOLD_SPK_VERSION: ${{ needs.prepare.outputs.spk_version }}
+        run: ./scripts/build-synology-spk.sh x86_64 armv8
+
+      - name: Upload Synology SPK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-synology
+          path: dist/synology/*.spk
+          retention-days: 1
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-macos, build-windows, build-android, build-synology]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-staging
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt & release notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          MACOS_SIGNING_MODE: ${{ needs.build-macos.outputs.signing_mode }}
+          PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: |
+          set -euo pipefail
+          cd release-staging
+          rm -f SHA256SUMS.txt
+          LC_ALL=C sha256sum Keyfold-* keyfold-sync-*.spk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+          case "$MACOS_SIGNING_MODE" in
+            notarized)
+              MAC_SIGN_NOTE="已使用 Developer ID 签名并通过 Apple 公证（Notarized）。"
+              ;;
+            developer-id)
+              MAC_SIGN_NOTE="已使用 Developer ID 签名（未附带公证票据）。"
+              ;;
+            *)
+              MAC_SIGN_NOTE="当前为 ad-hoc 签名直发包（不上架 Mac App Store）；首次打开如遇 Gatekeeper 提示，请右键 Keyfold.app 选择“打开”或在「系统设置 → 隐私与安全性」点击“仍要打开”。"
+              ;;
+          esac
+
+          cat > ../release-notes.md <<EOF
+          ## Keyfold ${TAG}
+
+          官网下载页与完整校验值：${PAGES_URL}
+
+          ### 本次发布产物
+
+          | 平台 | 文件 | 说明 |
+          | :--- | :--- | :--- |
+          | **macOS (Apple Silicon)** | \`Keyfold-${VERSION}-macOS-arm64.dmg\` | 非 App Store 直发 DMG；已内置浏览器扩展与 \`kf\` CLI（\`Keyfold.app/Contents/Resources/bin/kf\`）。${MAC_SIGN_NOTE} |
+          | **Windows (x64)** | \`Keyfold-${VERSION}-Windows-x64.exe\` | 单文件免安装便携版；已内嵌浏览器扩展、Native Messaging 宿主与 \`kf.exe\` CLI（应用内一键配置）。 |
+          | **Android (arm64-v8a + x86_64)** | \`Keyfold-${VERSION}-Android.apk\` | 正式签名通用 APK（Android 8.0+）。 |
+          | **Synology DSM 7.x** | \`keyfold-sync-*.spk\` | 群晖 NAS 零明文盲密文同步中心套件（Intel/AMD \`x86_64\` 与 ARM64 \`armv8\`）。 |
+
+          ### SHA-256 Checksums
+
+          \`\`\`text
+          $(cat SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-staging/* --clobber
+            gh release edit "$TAG" --title "Keyfold $TAG" --notes-file release-notes.md
+          else
+            ARGS=(--verify-tag --title "Keyfold $TAG" --notes-file release-notes.md --generate-notes)
+            if [ "$PRERELEASE" = "true" ]; then
+              ARGS+=(--prerelease --latest=false)
+            else
+              ARGS+=(--latest)
+            fi
+            gh release create "$TAG" release-staging/* "${ARGS[@]}"
+          fi
+
+  deploy-pages:
+    name: Update & Deploy GitHub Pages
+    needs: [prepare, publish-release]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Build static Pages site from GitHub Releases
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/build-pages.mjs --out dist/pages --repo "${{ github.repository }}" --limit 3
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/pages
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

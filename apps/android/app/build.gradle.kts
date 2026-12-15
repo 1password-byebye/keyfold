@@ -14,8 +14,8 @@ android {
         applicationId = "app.keyfold"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (project.findProperty("keyfoldVersionCode") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("keyfoldVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -28,9 +28,36 @@ android {
         }
     }
 
+    val releaseKeystorePath = System.getenv("KEYFOLD_ANDROID_KEYSTORE_PATH")
+        ?: (project.findProperty("keyfoldKeystorePath") as String?)
+    val releaseKeystorePassword = System.getenv("KEYFOLD_ANDROID_KEYSTORE_PASSWORD")
+        ?: (project.findProperty("keyfoldKeystorePassword") as String?)
+    val releaseKeyAlias = System.getenv("KEYFOLD_ANDROID_KEY_ALIAS")
+        ?: (project.findProperty("keyfoldKeyAlias") as String?)
+    val releaseKeyPassword = System.getenv("KEYFOLD_ANDROID_KEY_PASSWORD")
+        ?: (project.findProperty("keyfoldKeyPassword") as String?)
+    val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+        !releaseKeystorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

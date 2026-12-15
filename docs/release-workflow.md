@@ -1,0 +1,100 @@
+# Keyfold 自动发版与 GitHub Pages 工作流说明
+
+## 总体架构
+
+- **打 Tag 自动发版**（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：推送 `v*` 标签（如 `v0.1.0`、`v1.0.0`、`v1.1.0-beta.1`）或在 Actions 页面手动触发 `workflow_dispatch`，自动并行打包全平台产物，发布到 **GitHub Releases**，随后重新构建并部署 **GitHub Pages**。
+- **GitHub Pages 独立更新**（[`.github/workflows/pages.yml`](../.github/workflows/pages.yml)）：修改 `site/` 或 `scripts/build-pages.mjs` 推送到 `main`，或在网页端编辑/删除 Release 时，自动重新部署官网。
+- **日常 CI**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）：每次推送或 PR 到 `main` 时运行词库一致性、Chrome 扩展安全测试、Rust `core` / `server/syncd` / `apps/windows` 单元测试与 Clippy，以及静态站构建冒烟检查。
+
+### 存储与限额设计（免费个人账号 + 公开仓库）
+
+- **安装包托管在 GitHub Releases**：公开仓库的 GitHub Releases **无总空间上限、无流量上限**（仅单文件 `< 2 GiB`，单次最多 1,000 个附件），因此保留全部历史 Release 归档。
+- **官网托管在 GitHub Pages**：Pages 有 **1 GB 站点硬上限**与 **100 GB/月流量软上限**，因此不把二进制提交到分支或打包进 Pages；`scripts/build-pages.mjs` 仅拉取最近 3 个 Release 的元数据与 `SHA256SUMS.txt`，生成纯静态下载页（直链 Releases），同时完整保留 iOS App Store 审核所需的**技术支持**与 **`privacy.html` 隐私政策**。
+- **Actions 临时构建缓存**：各平台 Job 上传的中间 Artifact 均设为 `retention-days: 1`，发布完成后自动过期。
+
+---
+
+## 产物清单（CLI 与浏览器扩展随 PC 安装包分发）
+
+每次打 Tag（如 `v0.1.0`）会在 GitHub Release 上传以下文件：
+
+| 文件 | 平台 | 包含内容 |
+| :--- | :--- | :--- |
+| `Keyfold-<ver>-macOS-arm64.dmg` | macOS (Apple Silicon) | 非 App Store 直发 DMG；`Keyfold.app` 内置 Chrome/Edge/Brave 扩展与 `Contents/Resources/bin/kf` CLI |
+| `Keyfold-<ver>-Windows-x64.exe` | Windows 10/11 (x64) | 单文件便携程序；内嵌浏览器扩展、`keyfold-native-host.exe` 与 `kf.exe` CLI（应用内一键安装） |
+| `Keyfold-<ver>-Android.apk` | Android 8.0+ | 正式签名的通用 APK（含 `arm64-v8a` + `x86_64` Rust JNI 核心） |
+| `keyfold-sync-<ver>-<build>-x86_64.spk` | 群晖 DSM 7.x (Intel/AMD) | 零明文盲密文同步中心套件 |
+| `keyfold-sync-<ver>-<build>-armv8.spk` | 群晖 DSM 7.x (ARM64) | 零明文盲密文同步中心套件 |
+| `SHA256SUMS.txt` | 全平台 | 本次发版全部产物的 SHA-256 校验值 |
+
+---
+
+## GitHub Secrets 配置
+
+在仓库 **Settings → Secrets and variables → Actions** 中配置以下 Secret（或使用 `gh secret set`）：
+
+### 1. Android 签名（必需）
+
+Android Release APK 必须使用固定密钥库签名才能安装和无缝覆盖升级；缺少任一 Secret 时，`build-android` 任务会立即报错提示。
+
+如尚未生成发布密钥库，可在本机执行一次并妥善离线备份 `.jks` 文件（切勿提交到 Git）：
+
+```bash
+keytool -genkeypair -v \
+  -keystore keyfold-release.jks \
+  -alias keyfold \
+  -keyalg RSA \
+  -keysize 4096 \
+  -validity 10000
+
+base64 -i keyfold-release.jks | tr -d '\n' | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEY_ALIAS --body "keyfold"
+gh secret set ANDROID_KEYSTORE_PASSWORD
+gh secret set ANDROID_KEY_PASSWORD
+```
+
+| Secret 名称 | 必需 | 说明 |
+| :--- | :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | 是 | `.jks` / `.keystore` 文件的 Base64 单行字符串 |
+| `ANDROID_KEYSTORE_PASSWORD` | 是 | Keystore 密码 |
+| `ANDROID_KEY_ALIAS` | 是 | Key alias（如 `keyfold`） |
+| `ANDROID_KEY_PASSWORD` | 是 | Key 密码 |
+
+### 2. macOS Developer ID 签名与 Apple 公证（可选）
+
+macOS 不上架 Mac App Store，采用 DMG 直接分发：
+- **未配置下列 Secret 时**：工作流仍可正常出包（ad-hoc 签名，Apple Silicon 可直接运行；用户首次打开按 Gatekeeper 提示右键打开即可）。
+- **配置证书 Secret 后**：自动使用 `Developer ID Application` + Hardened Runtime 签名；若再配置公证 API Key，会自动向 Apple Notary Service 提交公证并 `stapler staple` 装订票据，用户双击即可无拦截打开。
+
+| Secret 名称 | 必需 | 说明 |
+| :--- | :--- | :--- |
+| `MACOS_CERT_P12_BASE64` | 可选 | `Developer ID Application` 证书导出的 `.p12`（Base64 单行） |
+| `MACOS_CERT_PASSWORD` | 可选 | `.p12` 导出密码 |
+| `MACOS_SIGN_IDENTITY` | 可选 | 证书完整名称，如 `Developer ID Application: Your Name (K92KF5CD2Z)` |
+| `MACOS_APPLE_TEAM_ID` | 可选 | Apple 团队 ID（默认 `K92KF5CD2Z`） |
+| `MACOS_PROVISION_PROFILE_BASE64` | 可选 | Developer ID 主应用描述文件（Base64，需系统 AutoFill / App Group 时提供） |
+| `MACOS_AUTOFILL_PROVISION_PROFILE_BASE64` | 可选 | Developer ID AutoFill 扩展描述文件（Base64） |
+| `APPLE_NOTARY_API_KEY_BASE64` | 可选 | App Store Connect API `.p8` 私钥（Base64） |
+| `APPLE_NOTARY_KEY_ID` | 可选 | App Store Connect API Key ID |
+| `APPLE_NOTARY_ISSUER_ID` | 可选 | App Store Connect Issuer ID |
+
+---
+
+## 发版操作步骤
+
+```bash
+# 1. 确保 main 分支已同步并推送
+git checkout main
+git pull
+
+# 2. 打语义化版本标签并推送（自动触发全平台打包 + Release + Pages 更新）
+git tag -a v0.1.0 -m "Release v0.1.0"
+git push origin v0.1.0
+```
+
+如需发布测试版，打带连字符后缀的标签即可（自动标记为 GitHub Pre-release，不会覆盖官网“最新版本”稳定推荐）：
+
+```bash
+git tag -a v0.2.0-beta.1 -m "Beta release v0.2.0-beta.1"
+git push origin v0.2.0-beta.1
+```
