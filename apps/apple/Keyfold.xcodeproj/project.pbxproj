@@ -300,6 +300,7 @@
 				6A4882CBD6616B1DD6E99200 /* Frameworks */,
 				C6F66CD569FA5B893C903E4B /* Embed Foundation Extensions */,
 				B6F672AC23B5C69CEA852E5A /* Bundle Keyfold browser extension */,
+				AC267FE475FE131B64F02F05 /* Bundle Keyfold CLI (kf) */,
 			);
 			buildRules = (
 			);
@@ -476,6 +477,26 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		AC267FE475FE131B64F02F05 /* Bundle Keyfold CLI (kf) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Keyfold CLI (kf)";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/kf",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nexport PATH=\"$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\nCORE_DIR=\"$SRCROOT/../../core\"\nDEST=\"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$(dirname \"$DEST\")\"\n\nSRC_BIN=\"${KEYFOLD_CLI_BIN:-}\"\nif [ -z \"$SRC_BIN\" ] || [ ! -f \"$SRC_BIN\" ]; then\n  if [ -f \"$CORE_DIR/target/aarch64-apple-darwin/release/kf\" ]; then\n    SRC_BIN=\"$CORE_DIR/target/aarch64-apple-darwin/release/kf\"\n  elif [ -f \"$CORE_DIR/target/release/kf\" ]; then\n    SRC_BIN=\"$CORE_DIR/target/release/kf\"\n  elif command -v cargo >/dev/null 2>&1; then\n    (cd \"$CORE_DIR\" && cargo build --release --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)\n    SRC_BIN=\"$CORE_DIR/target/aarch64-apple-darwin/release/kf\"\n  elif [ -f \"$CORE_DIR/target/debug/kf\" ]; then\n    SRC_BIN=\"$CORE_DIR/target/debug/kf\"\n  else\n    echo \"error: kf CLI binary not found and cargo unavailable\" >&2\n    exit 1\n  fi\nfi\n\ncp -f \"$SRC_BIN\" \"$DEST\"\nchmod 0755 \"$DEST\"\n\n# Sign kf with Hardened Runtime (without App Sandbox) when code signing is active.\nif [ \"${CODE_SIGNING_ALLOWED:-NO}\" = \"YES\" ] && [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ] && [ \"${EXPANDED_CODE_SIGN_IDENTITY}\" != \"-\" ]; then\n  /usr/bin/codesign --force --options runtime --timestamp=none --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$DEST\"\nfi\n";
+		};
 		B6F672AC23B5C69CEA852E5A /* Bundle Keyfold browser extension */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -652,7 +673,6 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
-				PROVISIONING_PROFILE_SPECIFIER = "Keyfold macOS App Store";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};

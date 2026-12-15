@@ -21,6 +21,7 @@ use crate::models::ChromeBrowserRegistration;
 
 pub const NATIVE_HOST_NAME: &str = "app.keyfold.native_host";
 const BUNDLED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/native-host.bin"));
+const BUNDLED_CLI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cli.bin"));
 
 pub fn default_vault_dir() -> PathBuf {
     keyfold_native_host::default_vault_dir()
@@ -125,6 +126,121 @@ pub(crate) fn prepare_native_host(vault_dir: &Path) -> Result<PathBuf, String> {
         return Err("extension.missingHost".into());
     }
     Ok(path)
+}
+
+pub fn cli_install_dir(vault_dir: &Path) -> PathBuf {
+    vault_dir.join("bin")
+}
+
+pub fn cli_binary_path(vault_dir: &Path) -> PathBuf {
+    let exe_name = if cfg!(windows) { "kf.exe" } else { "kf" };
+    cli_install_dir(vault_dir).join(exe_name)
+}
+
+fn find_sibling_cli_binary() -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) { "kf.exe" } else { "kf" };
+    if let Ok(current_exe) = env::current_exe()
+        && let Some(dir) = current_exe.parent()
+    {
+        let sibling = dir.join(exe_name);
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    None
+}
+
+pub fn inspect_cli_install(vault_dir: &Path) -> serde_json::Value {
+    let installed_path = cli_binary_path(vault_dir);
+    let installed = installed_path.is_file();
+    let bundled_available = !BUNDLED_CLI.is_empty() || find_sibling_cli_binary().is_some();
+    let dir_str = cli_install_dir(vault_dir).to_string_lossy().to_string();
+    let in_path = is_dir_in_user_path(&dir_str);
+    serde_json::json!({
+        "bundledAvailable": bundled_available,
+        "installed": installed,
+        "installedPath": installed_path.to_string_lossy(),
+        "installDir": dir_str,
+        "inPath": in_path,
+    })
+}
+
+/// Installs the bundled `kf` CLI into `<vault_dir>/bin/kf[.exe]` and (on Windows)
+/// adds that directory to the current user's `HKCU\Environment\Path` without admin rights.
+pub fn install_cli_binary(vault_dir: &Path) -> Result<serde_json::Value, String> {
+    let target = cli_binary_path(vault_dir);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("无法创建 CLI 目录：{e}"))?;
+    }
+
+    if !BUNDLED_CLI.is_empty() {
+        if fs::read(&target).as_deref().ok() != Some(BUNDLED_CLI) {
+            crate::storage::atomic_write(&target, BUNDLED_CLI)?;
+        }
+    } else if let Some(sibling) = find_sibling_cli_binary() {
+        let bytes = fs::read(&sibling).map_err(|e| format!("读取随附 kf 失败：{e}"))?;
+        crate::storage::atomic_write(&target, &bytes)?;
+    } else {
+        return Err("当前开发构建未内嵌 kf，请使用 build-windows.ps1 打包或先编译 core/cli".into());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("设置 kf 执行权限失败：{e}"))?;
+    }
+
+    #[cfg(windows)]
+    {
+        let dir = cli_install_dir(vault_dir);
+        let dir_str = dir.to_string_lossy().to_string();
+        add_dir_to_windows_user_path(&dir_str)?;
+    }
+
+    Ok(inspect_cli_install(vault_dir))
+}
+
+fn is_dir_in_user_path(dir: &str) -> bool {
+    #[cfg(windows)]
+    {
+        if let Ok(env_key) = windows_registry::CURRENT_USER.open("Environment")
+            && let Ok(current) = env_key.get_string("Path")
+        {
+            return current
+                .split(';')
+                .any(|p| p.trim().eq_ignore_ascii_case(dir));
+        }
+    }
+    env::var_os("PATH")
+        .map(|p| env::split_paths(&p).any(|entry| entry.to_string_lossy().eq_ignore_ascii_case(dir)))
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn add_dir_to_windows_user_path(dir: &str) -> Result<(), String> {
+    let env_key = windows_registry::CURRENT_USER
+        .create("Environment")
+        .map_err(|e| format!("无法打开用户环境变量注册表：{e}"))?;
+    let current = env_key.get_string("Path").unwrap_or_default();
+    if current
+        .split(';')
+        .any(|p| p.trim().eq_ignore_ascii_case(dir))
+    {
+        return Ok(());
+    }
+    let updated = if current.trim().is_empty() {
+        dir.to_string()
+    } else if current.ends_with(';') {
+        format!("{current}{dir}")
+    } else {
+        format!("{current};{dir}")
+    };
+    env_key
+        .set_expand_string("Path", &updated)
+        .or_else(|_| env_key.set_string("Path", &updated))
+        .map_err(|e| format!("更新用户 PATH 失败：{e}"))?;
+    Ok(())
 }
 
 pub fn native_host_manifest_path(vault_dir: &Path) -> PathBuf {

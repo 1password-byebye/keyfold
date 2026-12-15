@@ -408,11 +408,11 @@ function renderMiddleColumn() {
   }
 
   if (nav === 'chromeBridge') { renderBrowserList(mid); return; }
-  if (nav === 'syncCenter' || nav === 'identitySecurity' || nav === 'migration') {
+  if (nav === 'syncCenter' || nav === 'identitySecurity' || nav === 'migration' || nav === 'cliAgent') {
     const p = state.activeProfile;
     mid.innerHTML = `
       <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <strong style="font-size:16px">${nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'migration' ? t('migrate.title') : t('win.navSecurity')}</strong>
+        <strong style="font-size:16px">${nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'migration' ? t('migrate.title') : nav === 'cliAgent' ? t('cli.navTitle') : t('win.navSecurity')}</strong>
         <div class="card">
           <div class="row-label">${esc(t('auth.activeIdentity'))}</div>
           <div class="row-value">${esc(p?.displayName || '—')}</div>
@@ -532,6 +532,7 @@ function renderDetailColumn() {
   if (nav === 'conflicts') { renderConflictWorkbench(det); return; }
   if (nav === 'syncCenter') { renderSyncCenter(det); return; }
   if (nav === 'chromeBridge') { renderChromeBridgePanel(det); return; }
+  if (nav === 'cliAgent') { renderCliAgentPanel(det); return; }
   if (nav === 'migration') { renderMigrationCenter(det); return; }
   if (nav === 'identitySecurity') { renderIdentitySecurity(det); return; }
 
@@ -1118,6 +1119,211 @@ async function updateConnection() {
 }
 setInterval(updateConnection, 1200);
 document.addEventListener('visibilitychange', updateConnection);
+
+let checkingCli = false;
+let latestCliStatus = null;
+
+async function pollCliBridge() {
+  if (checkingCli || !state || document.hidden) return;
+  checkingCli = true;
+  try {
+    const status = await api('/api/cli/status');
+    latestCliStatus = status;
+    const pending = status.pending;
+    if ($('denyCliApproval') && $('denyCliApproval').dataset.request !== pending?.id) {
+      modalCleanup = null;
+      closeModal();
+    }
+    if (pending && $('modalBackdrop').classList.contains('hidden')) {
+      let decided = false;
+      const sendDeny = () => {
+        if (decided) return;
+        decided = true;
+        api('/api/cli/decide', { requestId: pending.id, allow: false }).catch(() => {});
+      };
+      const targets = [...(pending.targetVaults || []), ...(pending.targetItems || [])].join(' · ');
+      const cmdHtml = pending.commandPreview
+        ? `<div class="callout neutral mono" style="margin:8px 0;font-size:12px">${esc(pending.commandPreview)}</div>`
+        : '';
+      const winMins = Math.max(1, Math.floor((pending.defaultWindowSecs || 600) / 60));
+      const winToggle = pending.allowWindowOption
+        ? `<label style="display:flex;align-items:center;gap:8px;margin:10px 0"><input type="checkbox" id="cliGrantWindow" ${pending.tier !== 'L2' ? 'checked' : ''}><span>${esc(t('cli.grantWindowToggle', { minutes: String(winMins) }))}</span></label>`
+        : '';
+      showModal(
+        `[${pending.tier}] ${t('cli.navTitle')}`,
+        `<p><strong>${esc(pending.op)}</strong>${pending.isVaultLocked ? ` · <span style="color:var(--warn)">${esc(t('cli.lockedWillUnlock'))}</span>` : ''}</p>
+         ${targets ? `<p class="sub">${esc(targets)}</p>` : ''}
+         ${cmdHtml}
+         <p class="sub" style="font-size:12px">${esc(pending.terminalHint || 'CLI')}${pending.clientCwd ? ' · ' + esc(pending.clientCwd) : ''}${pending.clientPid ? ' (PID ' + esc(String(pending.clientPid)) + ')' : ''}</p>
+         ${winToggle}
+         <div class="field-group" style="margin:10px 0">
+           <label>${esc(t('cli.masterPasswordHint'))}</label>
+           <input type="password" id="cliMasterPw" placeholder="${esc(t('auth.masterPwPlaceholder'))}">
+         </div>
+         <div id="cliApprovalErr" style="color:var(--danger);font-size:12px;margin-bottom:8px"></div>
+         <div class="row-between">
+           <button id="denyCliApproval" class="btn secondary">${esc(t('bridge.deny'))}</button>
+           <button id="allowCliApproval" class="btn primary">${esc(t('cli.approvePassword'))}</button>
+         </div>`
+      );
+      modalCleanup = sendDeny;
+      $('denyCliApproval').dataset.request = pending.id;
+      $('denyCliApproval').onclick = closeModal;
+      const submit = async () => {
+        if (decided) return;
+        const pw = $('cliMasterPw')?.value || '';
+        const grantWindow = Boolean($('cliGrantWindow')?.checked);
+        try {
+          await api('/api/cli/decide', {
+            requestId: pending.id,
+            allow: true,
+            masterPassword: pw,
+            grantWindow,
+            allowPlainRead: pending.tier === 'L2' && !status.settings?.alwaysConfirmSecretRead,
+          });
+          decided = true;
+          modalCleanup = null;
+          closeModal();
+          if (pending.isVaultLocked) await refreshAll();
+        } catch (err) {
+          if ($('cliApprovalErr')) $('cliApprovalErr').textContent = err.message;
+        }
+      };
+      $('allowCliApproval').onclick = submit;
+      $('cliMasterPw')?.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') submit();
+      });
+    }
+  } catch {} finally {
+    checkingCli = false;
+  }
+}
+setInterval(pollCliBridge, 1000);
+document.addEventListener('visibilitychange', pollCliBridge);
+
+async function renderCliAgentPanel(det) {
+  det.innerHTML = `<div class="detail-wrap"><h2>${esc(t('cli.navTitle'))}</h2><p class="sub">${esc(t('cli.subtitle'))}</p><div id="cliPanelBody" class="card">Loading...</div></div>`;
+  try {
+    const status = await api('/api/cli/status');
+    latestCliStatus = status;
+    const s = status.settings || {};
+    const inst = status.install || {};
+    const vaults = state.vaults || [];
+    const allowedSet = new Set(s.allowedVaultIds || []);
+    const sessions = status.sessions || [];
+    const audit = status.auditLog || [];
+
+    const vaultChecks = vaults.map((v) => `
+      <label style="display:flex;align-items:center;gap:8px;margin:4px 0">
+        <input type="checkbox" class="cliVaultCb" value="${esc(v.id)}" ${allowedSet.has(v.id) ? 'checked' : ''}>
+        <span>${esc(v.name)}</span>
+      </label>`).join('');
+
+    const sessRows = sessions.length === 0
+      ? `<p class="sub">${esc(t('cli.noActiveSessions'))}</p>`
+      : sessions.map((x) => `
+        <div class="row-between" style="padding:6px 0;border-bottom:1px solid var(--line)">
+          <div><strong>${esc(x.name)}</strong> <span class="sub">(${esc(x.kind)} · ${(x.capabilities || []).join(', ')} · ${x.useCount || 0} calls)</span></div>
+          <button class="btn secondary btnRevokeCli" data-id="${esc(x.id)}">${esc(t('cli.revokeOne'))}</button>
+        </div>`).join('');
+
+    const auditRows = audit.length === 0
+      ? `<p class="sub">${esc(t('cli.auditEmpty'))}</p>`
+      : audit.map((a) => `
+        <div class="row-between" style="font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)">
+          <span><strong>${esc(a.actor)}</strong> · <span class="mono">${esc(a.operation)}</span> · ${esc(a.targetSummary)}</span>
+          <span class="mono">${esc(a.outcome)}</span>
+        </div>`).join('');
+
+    $('cliPanelBody').innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <label style="display:flex;align-items:center;gap:10px;font-weight:600">
+          <input type="checkbox" id="cliEnableToggle" ${s.enabled ? 'checked' : ''}>
+          <span>${esc(t('cli.enableTitle'))}</span>
+        </label>
+        <div class="callout ${s.enabled ? 'ok' : 'neutral'}">${esc(t(s.enabled ? 'cli.statusReady' : 'cli.statusDisabled'))} · <span class="mono" style="font-size:11px">${esc(status.endpoint || '')}</span></div>
+        <div class="field-group">
+          <label>${esc(t('cli.authWindowTitle'))}</label>
+          <select id="cliWindowSelect">
+            <option value="0" ${s.authWindowSecs === 0 ? 'selected' : ''}>${esc(t('cli.windowEveryTime'))}</option>
+            <option value="300" ${s.authWindowSecs === 300 ? 'selected' : ''}>${esc(t('cli.window5m'))}</option>
+            <option value="600" ${(s.authWindowSecs ?? 600) === 600 ? 'selected' : ''}>${esc(t('cli.window10m'))}</option>
+            <option value="1800" ${s.authWindowSecs === 1800 ? 'selected' : ''}>${esc(t('cli.window30m'))}</option>
+          </select>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px">
+          <input type="checkbox" id="cliAlwaysConfirmRead" ${s.alwaysConfirmSecretRead !== false ? 'checked' : ''}>
+          <span>${esc(t('cli.alwaysConfirmRead'))}</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px">
+          <input type="checkbox" id="cliRestrictVaults" ${s.restrictVaults ? 'checked' : ''}>
+          <span>${esc(t('cli.restrictVaultsTitle'))}</span>
+        </label>
+        <div id="cliVaultList" style="${s.restrictVaults ? '' : 'display:none'};padding-left:18px">${vaultChecks}</div>
+        <div><button id="btnSaveCliSettings" class="btn primary">${esc(t('app.save'))}</button></div>
+        <hr>
+        <div class="row-between">
+          <div>
+            <strong>${esc(t('cli.installTitle'))}</strong>
+            <div class="sub" style="font-size:12px">${esc(t(inst.bundledAvailable ? 'cli.installBundledDesc' : 'cli.installMissingDesc'))}</div>
+            ${inst.installed ? `<div class="mono" style="font-size:11.5px;color:var(--ok);margin-top:4px">${esc(t('cli.installedAt', { path: inst.installedPath || '' }))}</div>` : ''}
+          </div>
+          ${inst.bundledAvailable ? `<button id="btnInstallCli" class="btn primary">${esc(t('cli.installButton'))}</button>` : ''}
+        </div>
+        <hr>
+        <div class="row-between">
+          <strong>${esc(t('cli.activeSessionsTitle'))}</strong>
+          ${sessions.length ? `<button id="btnRevokeAllCli" class="btn secondary">${esc(t('cli.revokeAll'))}</button>` : ''}
+        </div>
+        <div>${sessRows}</div>
+        <hr>
+        <strong>${esc(t('cli.quickStartTitle'))}</strong>
+        <pre class="mono" style="font-size:12px;background:var(--bg);padding:10px;border-radius:8px;overflow:auto">kf status --json
+kf run --env-file .env.kf -- pytest
+eval $(kf auth --name "Agent" --vault "Work" --allow list,run --ttl 30m)</pre>
+        <hr>
+        <strong>${esc(t('cli.auditLogTitle'))}</strong>
+        <div>${auditRows}</div>
+      </div>`;
+
+    $('cliRestrictVaults').onchange = () => {
+      $('cliVaultList').style.display = $('cliRestrictVaults').checked ? '' : 'none';
+    };
+    $('btnSaveCliSettings').onclick = async () => {
+      const allowedVaultIds = Array.from(document.querySelectorAll('.cliVaultCb:checked')).map((el) => el.value);
+      await api('/api/cli/settings', {
+        enabled: $('cliEnableToggle').checked,
+        restrictVaults: $('cliRestrictVaults').checked,
+        allowedVaultIds,
+        authWindowSecs: Number($('cliWindowSelect').value || 600),
+        alwaysConfirmSecretRead: $('cliAlwaysConfirmRead').checked,
+      });
+      renderCliAgentPanel(det);
+    };
+    $('btnInstallCli')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/cli/install', {});
+        showToast(t('cli.installedAt', { path: res.installedPath || '' }));
+        renderCliAgentPanel(det);
+      } catch (err) {
+        showToast(err.message || t('cli.installFailed'));
+      }
+    });
+    $('btnRevokeAllCli')?.addEventListener('click', async () => {
+      await api('/api/cli/revoke', { all: true });
+      showToast(t('cli.revokedAllToast'));
+      renderCliAgentPanel(det);
+    });
+    document.querySelectorAll('.btnRevokeCli').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await api('/api/cli/revoke', { sessionId: btn.dataset.id, all: false });
+        renderCliAgentPanel(det);
+      });
+    });
+  } catch (e) {
+    $('cliPanelBody').textContent = e.message;
+  }
+}
 
 function renderBrowserList(mid) {
   mid.innerHTML = `

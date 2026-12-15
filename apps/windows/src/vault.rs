@@ -123,6 +123,7 @@ struct VaultState {
     locked_sync_notice: Option<String>,
     last_objects_digest: [u8; 32],
     browser_access: crate::browser_access::BrowserAccess,
+    cli_access: crate::cli_access::CliAccess,
     share_session_with_browser: bool,
     active_chrome_connections: usize,
     last_chrome_sas: Option<String>,
@@ -133,6 +134,7 @@ pub struct VaultController {
     storage: EncryptedVaultStorage,
     device_name: String,
     ipc_endpoint: String,
+    cli_ipc_endpoint: String,
     state: Mutex<VaultState>,
 }
 
@@ -148,12 +150,16 @@ impl VaultController {
         let ipc_endpoint = ipc_endpoint_override.unwrap_or_else(|| {
             keyfold_native_host::desktop_ipc::default_desktop_ipc_endpoint(&vault_dir)
         });
+        let cli_ipc_endpoint =
+            keyfold_native_host::desktop_ipc::default_cli_ipc_endpoint(&vault_dir);
         let device_name = device_name_override.unwrap_or_else(platform_win::default_device_name);
+        let cli_access = crate::cli_access::CliAccess::load(&vault_dir);
 
         Ok(Arc::new(Self {
             storage,
             device_name,
             ipc_endpoint,
+            cli_ipc_endpoint,
             state: Mutex::new(VaultState {
                 profiles,
                 selected_profile_id: selected,
@@ -170,6 +176,7 @@ impl VaultController {
                 locked_sync_notice: None,
                 last_objects_digest: [0u8; 32],
                 browser_access: Default::default(),
+                cli_access,
                 share_session_with_browser: !vault_dir.join("disable-browser-sharing").exists(),
                 active_chrome_connections: 0,
                 last_chrome_sas: None,
@@ -183,6 +190,17 @@ impl VaultController {
 
     pub fn ipc_endpoint(&self) -> &str {
         &self.ipc_endpoint
+    }
+
+    pub fn cli_ipc_endpoint(&self) -> &str {
+        &self.cli_ipc_endpoint
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        self.state
+            .lock()
+            .map(|s| s.active_root_key.is_some())
+            .unwrap_or(false)
     }
 
     pub fn device_name(&self) -> &str {
@@ -381,6 +399,225 @@ impl VaultController {
         if let Ok(mut st) = self.state.lock() {
             st.browser_access.disconnect(connection);
         }
+    }
+
+    // MARK: - CLI & Agent Bridge (`KFCLI1`)
+
+    pub fn is_cli_enabled(&self) -> bool {
+        self.state
+            .lock()
+            .map(|s| s.cli_access.settings.enabled)
+            .unwrap_or(false)
+    }
+
+    pub fn cli_auth_window_secs(&self) -> u64 {
+        self.state
+            .lock()
+            .map(|s| s.cli_access.settings.auth_window_secs)
+            .unwrap_or(600)
+    }
+
+    pub fn cli_status(&self) -> Result<serde_json::Value, String> {
+        let mut st = self.lock_state()?;
+        let unlocked = st.active_root_key.is_some();
+        let mut val = st.cli_access.status_json(&self.cli_ipc_endpoint, unlocked);
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert(
+                "install".into(),
+                platform_win::inspect_cli_install(self.storage.root_dir()),
+            );
+        }
+        Ok(val)
+    }
+
+    pub fn install_cli(&self) -> Result<serde_json::Value, String> {
+        platform_win::install_cli_binary(self.storage.root_dir())
+    }
+
+    pub fn update_cli_settings(
+        &self,
+        settings: crate::cli_access::CliSettings,
+    ) -> Result<serde_json::Value, String> {
+        let mut st = self.lock_state()?;
+        if !settings.enabled || settings.restrict_vaults != st.cli_access.settings.restrict_vaults
+            || settings.allowed_vault_ids != st.cli_access.settings.allowed_vault_ids
+        {
+            st.cli_access.invalidate_all();
+        }
+        settings.save(self.storage.root_dir())?;
+        st.cli_access.settings = settings;
+        let unlocked = st.active_root_key.is_some();
+        Ok(st.cli_access.status_json(&self.cli_ipc_endpoint, unlocked))
+    }
+
+    pub fn verify_active_master_password(&self, master_password: &str) -> Result<(), String> {
+        if master_password.is_empty() {
+            return Err("主密码不能为空".to_string());
+        }
+        let profile = {
+            let st = self.lock_state()?;
+            active_profile_from(&st)
+                .cloned()
+                .ok_or_else(|| "未选择身份".to_string())?
+        };
+        let vid = profile
+            .vault_id_bytes()
+            .ok_or_else(|| "VaultId 无效".to_string())?;
+        let space_id = profile.space_id();
+        let sk = self.storage.load_secret_key(&vid)?;
+        let existing_bytes = self.storage.load_wrapped_root_key(&space_id)?;
+        let existing = WrappedRootKey::from_bytes(&existing_bytes)
+            .map_err(|_| "解锁信息已损坏".to_string())?;
+        let _rk = existing
+            .open_with_password(master_password, &sk, VaultId(vid))
+            .map_err(|_| "主密码验证失败".to_string())?;
+        Ok(())
+    }
+
+    pub fn decide_cli_approval(
+        &self,
+        request_id: &str,
+        allow: bool,
+        master_password: Option<&str>,
+        grant_window: bool,
+        window_secs: Option<u64>,
+        allow_plain_read: bool,
+    ) -> Result<(), String> {
+        if allow {
+            let pw = master_password.unwrap_or("");
+            if !self.is_unlocked() {
+                self.unlock_selected_identity(None, pw)?;
+            } else {
+                self.verify_active_master_password(pw)?;
+            }
+        }
+        let mut st = self.lock_state()?;
+        st.cli_access.decide_pending(
+            request_id,
+            allow,
+            grant_window,
+            window_secs,
+            allow_plain_read,
+        )
+    }
+
+    pub fn revoke_cli_session(&self, session_id: &str) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.revoke_session(session_id);
+        }
+    }
+
+    pub fn revoke_all_cli_sessions(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.invalidate_all();
+        }
+    }
+
+    pub(crate) fn lookup_cli_lease(&self, token: &str) -> Option<crate::cli_access::ScopedAgentLease> {
+        self.state.lock().ok()?.cli_access.lookup_lease(token)
+    }
+
+    pub(crate) fn increment_cli_lease_usage(&self, lease_id: &str) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.increment_lease_usage(lease_id);
+        }
+    }
+
+    pub(crate) fn effective_cli_scope(
+        &self,
+        lease: Option<&crate::cli_access::ScopedAgentLease>,
+    ) -> crate::cli_access::CliScope {
+        self.state
+            .lock()
+            .map(|st| st.cli_access.effective_scope(lease))
+            .unwrap_or(crate::cli_access::CliScope {
+                allowed_vault_ids: None,
+                allowed_item_ids: None,
+            })
+    }
+
+    pub(crate) fn should_prompt_cli_interactive(
+        &self,
+        tier: crate::cli_access::CliTier,
+        op: &str,
+    ) -> bool {
+        self.state
+            .lock()
+            .map(|mut st| {
+                let unlocked = st.active_root_key.is_some();
+                st.cli_access.should_prompt_interactive(tier, op, unlocked)
+            })
+            .unwrap_or(true)
+    }
+
+    pub(crate) fn begin_cli_approval(
+        &self,
+        view: crate::cli_access::PendingPromptView,
+    ) -> Result<std::sync::mpsc::Receiver<crate::cli_access::ApprovalOutcome>, &'static str> {
+        let mut st = self.state.lock().map_err(|_| "lock_failed")?;
+        st.cli_access.begin_approval(view)
+    }
+
+    pub(crate) fn cancel_cli_pending(&self, request_id: &str) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.cancel_pending_by_id(request_id);
+        }
+    }
+
+    pub(crate) fn grant_cli_interactive_window(&self, window_secs: u64, allow_plain_read: bool) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access
+                .grant_interactive_window(window_secs, allow_plain_read);
+        }
+    }
+
+    pub(crate) fn touch_cli_interactive(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.touch_interactive();
+        }
+    }
+
+    pub(crate) fn enforce_cli_rate_limit(
+        &self,
+        tier: crate::cli_access::CliTier,
+        actor: &str,
+        op: &str,
+    ) -> Result<(), &'static str> {
+        let mut st = self.state.lock().map_err(|_| "lock_failed")?;
+        st.cli_access.enforce_rate_limit(tier, actor, op)
+    }
+
+    pub(crate) fn record_cli_audit(&self, actor: &str, op: &str, target: &str, outcome: &str) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.append_audit(actor, op, target, outcome);
+        }
+    }
+
+    pub(crate) fn cli_sessions_json(&self) -> Vec<serde_json::Value> {
+        self.state
+            .lock()
+            .map(|mut st| st.cli_access.sessions_json())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn create_cli_lease(
+        &self,
+        name: String,
+        vault_ids: Option<std::collections::BTreeSet<String>>,
+        item_ids: Option<std::collections::BTreeSet<String>>,
+        capabilities: std::collections::BTreeSet<String>,
+        allowed_commands: std::collections::BTreeSet<String>,
+        ttl_secs: u64,
+    ) -> Result<(String, crate::cli_access::ScopedAgentLease), String> {
+        let mut st = self.lock_state()?;
+        st.cli_access.create_lease(
+            name,
+            vault_ids,
+            item_ids,
+            capabilities,
+            allowed_commands,
+            ttl_secs,
+        )
     }
 
     pub(crate) fn install_extension(
@@ -610,6 +847,7 @@ impl VaultController {
             return Ok(());
         }
         st.browser_access.cancel();
+        st.cli_access.invalidate_all();
         // Strictly lock & zeroize root key and wipe all decrypted items in RAM!
         st.active_root_key = None;
         st.vaults.clear();
@@ -622,6 +860,7 @@ impl VaultController {
     pub fn lock_current_session(&self) {
         if let Ok(mut st) = self.state.lock() {
             st.browser_access.cancel();
+            st.cli_access.invalidate_all();
             st.active_root_key = None; // Zeroized on drop by VaultRootKey!
             st.vaults.clear();
             st.items.clear();

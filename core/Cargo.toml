@@ -6,6 +6,7 @@ members = [
     "migration",
     "ffi",
     "native-host",
+    "cli",
 ]
 
 [workspace.package]

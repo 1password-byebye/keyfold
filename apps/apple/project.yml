@@ -127,11 +127,45 @@ targets:
           /usr/bin/rsync -a --delete --exclude='.*' manifest.json icons _locales popup src "$dest/Keyfold/"
           key=$(/usr/bin/plutil -extract unpackedKey raw -o - "$SCRIPT_INPUT_FILE_1")
           /usr/bin/plutil -insert key -string "$key" "$dest/Keyfold/manifest.json"
+      - name: Bundle Keyfold CLI (kf)
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/kf"
+        script: |
+          set -eu
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          CORE_DIR="$SRCROOT/../../core"
+          DEST="$SCRIPT_OUTPUT_FILE_0"
+          mkdir -p "$(dirname "$DEST")"
+
+          SRC_BIN="${KEYFOLD_CLI_BIN:-}"
+          if [ -z "$SRC_BIN" ] || [ ! -f "$SRC_BIN" ]; then
+            if [ -f "$CORE_DIR/target/aarch64-apple-darwin/release/kf" ]; then
+              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kf"
+            elif [ -f "$CORE_DIR/target/release/kf" ]; then
+              SRC_BIN="$CORE_DIR/target/release/kf"
+            elif command -v cargo >/dev/null 2>&1; then
+              (cd "$CORE_DIR" && cargo build --release --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)
+              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kf"
+            elif [ -f "$CORE_DIR/target/debug/kf" ]; then
+              SRC_BIN="$CORE_DIR/target/debug/kf"
+            else
+              echo "error: kf CLI binary not found and cargo unavailable" >&2
+              exit 1
+            fi
+          fi
+
+          cp -f "$SRC_BIN" "$DEST"
+          chmod 0755 "$DEST"
+
+          # Sign kf with Hardened Runtime (without App Sandbox) when code signing is active.
+          if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${EXPANDED_CODE_SIGN_IDENTITY}" != "-" ]; then
+            /usr/bin/codesign --force --options runtime --timestamp=none --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$DEST"
+          fi
     settings:
       groups: [KeyfoldSigning]
-      configs:
-        AppStore:
-          PROVISIONING_PROFILE_SPECIFIER: Keyfold macOS App Store
+      # macOS distributes as a direct DMG (not Mac App Store) so the bundled `kf` CLI
+      # can execute unsandboxed user commands (`kf run -- <cmd>`) cleanly.
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
         INFOPLIST_FILE: KeyfoldMac/App/Info.plist
@@ -225,4 +259,4 @@ schemes:
     analyze:
       config: Debug
     archive:
-      config: AppStore
+      config: Release

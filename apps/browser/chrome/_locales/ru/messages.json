@@ -551,6 +551,162 @@
   "chrome_unlockHint": {
     "message": "Для доступа введите мастер-пароль"
   },
+  "cli_activeSessionsTitle": {
+    "message": "Активные сессии и аренды Agent"
+  },
+  "cli_alwaysConfirmRead": {
+    "message": "Всегда подтверждать чтение открытого текста (kf read / --reveal)"
+  },
+  "cli_approveBiometry": {
+    "message": "Подтвердить Touch ID"
+  },
+  "cli_approvePassword": {
+    "message": "Проверить и разрешить"
+  },
+  "cli_auditEmpty": {
+    "message": "Записей о доступе CLI пока нет."
+  },
+  "cli_auditLogTitle": {
+    "message": "Журнал доступа (без открытых секретов)"
+  },
+  "cli_authWindowTitle": {
+    "message": "Окно кэширования авторизации"
+  },
+  "cli_copyLinkCmd": {
+    "message": "Скопировать команду ссылки"
+  },
+  "cli_enableTitle": {
+    "message": "Включить интеграцию CLI (kf)"
+  },
+  "cli_errAuthFailed": {
+    "message": "Ошибка биометрической или системной проверки"
+  },
+  "cli_fieldCaps": {
+    "message": "Права"
+  },
+  "cli_fieldCommand": {
+    "message": "Команда"
+  },
+  "cli_fieldSession": {
+    "message": "Аренда"
+  },
+  "cli_fieldSource": {
+    "message": "Источник"
+  },
+  "cli_fieldTTL": {
+    "message": "Срок"
+  },
+  "cli_fieldTarget": {
+    "message": "Цель"
+  },
+  "cli_fieldVault": {
+    "message": "Хранилище"
+  },
+  "cli_grantWindowToggle": {
+    "message": "Не спрашивать повторно {minutes} мин в пределах этой области"
+  },
+  "cli_installBundledDesc": {
+    "message": "Исполняемый файл kf встроен прямо в приложение Keyfold — установка через npm или Homebrew не требуется."
+  },
+  "cli_installButton": {
+    "message": "Установить kf в PATH"
+  },
+  "cli_installFailed": {
+    "message": "Не удалось установить kf; проверьте права каталога или выполните команду выше"
+  },
+  "cli_installFolderHint": {
+    "message": "Выберите каталог из PATH (рекомендуется ~/.local/bin) для создания символической ссылки kf."
+  },
+  "cli_installMissingDesc": {
+    "message": "В этой тестовой сборке kf не встроен; используйте релизный пакет или соберите core/cli."
+  },
+  "cli_installSelectFolder": {
+    "message": "Установить сюда"
+  },
+  "cli_installTitle": {
+    "message": "Установка встроенного CLI kf"
+  },
+  "cli_installedAt": {
+    "message": "Установлено в {path}"
+  },
+  "cli_interactiveSessionName": {
+    "message": "Окно интерактивного терминала"
+  },
+  "cli_lockedWillUnlock": {
+    "message": "Разблокирует хранилище"
+  },
+  "cli_masterPasswordHint": {
+    "message": "Подтвердите мастер-паролем Keyfold (остаётся строго внутри приложения):"
+  },
+  "cli_navTitle": {
+    "message": "CLI и Agent"
+  },
+  "cli_noActiveSessions": {
+    "message": "Нет активных сессий CLI или Agent."
+  },
+  "cli_promptInjectTitle": {
+    "message": "CLI запрашивает рендеринг шаблона с секретами"
+  },
+  "cli_promptListTitle": {
+    "message": "CLI запрашивает метаданные хранилища"
+  },
+  "cli_promptReadTitle": {
+    "message": "CLI запрашивает чтение секрета в открытом виде"
+  },
+  "cli_promptRunTitle": {
+    "message": "CLI запрашивает запуск команды с подстановкой секретов"
+  },
+  "cli_promptSaveTitle": {
+    "message": "CLI запрашивает создание новой записи"
+  },
+  "cli_promptSessionTitle": {
+    "message": "CLI запрашивает ограниченную аренду Agent"
+  },
+  "cli_promptTotpTitle": {
+    "message": "CLI запрашивает одноразовый код TOTP"
+  },
+  "cli_quickStartTitle": {
+    "message": "Примеры команд"
+  },
+  "cli_restrictVaultsTitle": {
+    "message": "Ограничить доступ CLI только выбранными хранилищами"
+  },
+  "cli_revokeAll": {
+    "message": "Отозвать все"
+  },
+  "cli_revokeOne": {
+    "message": "Отозвать"
+  },
+  "cli_revokedAllToast": {
+    "message": "Все сессии CLI и Agent отозваны"
+  },
+  "cli_statusDisabled": {
+    "message": "Отключено (подключения CLI по умолчанию запрещены)"
+  },
+  "cli_statusReady": {
+    "message": "Локальный зашифрованный мост готов к подключениям kf"
+  },
+  "cli_statusUnavailable": {
+    "message": "Локальный мост недоступен; переключите тумблер или перезапустите приложение"
+  },
+  "cli_subtitle": {
+    "message": "Безопасное подключение CLI kf и ИИ-агентов по зашифрованному локальному каналу (KFCLI1). Мастер-пароль никогда не попадает в терминал."
+  },
+  "cli_useMasterPassword": {
+    "message": "Использовать мастер-пароль"
+  },
+  "cli_window10m": {
+    "message": "10 мин"
+  },
+  "cli_window30m": {
+    "message": "30 мин"
+  },
+  "cli_window5m": {
+    "message": "5 мин"
+  },
+  "cli_windowEveryTime": {
+    "message": "Каждый раз"
+  },
   "dev_apiKeyOptionalHint": {
     "message": "напр. AKIA... (можно пустым для токена)"
   },

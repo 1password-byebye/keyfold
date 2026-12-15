@@ -2,6 +2,8 @@
 
 mod browser_access;
 pub mod chrome_bridge;
+pub mod cli_access;
+pub mod cli_bridge;
 pub mod desktop_server;
 mod extension;
 #[cfg(windows)]

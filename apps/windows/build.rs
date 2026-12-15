@@ -15,7 +15,8 @@ fn main() -> std::io::Result<()> {
     }
 
     println!("cargo:rerun-if-env-changed=KEYFOLD_BUNDLED_HOST");
-    let dest = PathBuf::from(env::var_os("OUT_DIR").unwrap_or_default()).join("native-host.bin");
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap_or_default());
+    let dest = out_dir.join("native-host.bin");
     if let Some(host) = env::var_os("KEYFOLD_BUNDLED_HOST") {
         let host = PathBuf::from(host).canonicalize()?;
         println!("cargo:rerun-if-changed={}", host.display());
@@ -24,6 +25,18 @@ fn main() -> std::io::Result<()> {
         }
     } else {
         fs::write(dest, [])?;
+    }
+
+    println!("cargo:rerun-if-env-changed=KEYFOLD_BUNDLED_CLI");
+    let cli_dest = out_dir.join("cli.bin");
+    if let Some(cli) = env::var_os("KEYFOLD_BUNDLED_CLI") {
+        let cli = PathBuf::from(cli).canonicalize()?;
+        println!("cargo:rerun-if-changed={}", cli.display());
+        if fs::copy(cli, cli_dest)? == 0 {
+            return Err(std::io::Error::other("Empty Keyfold CLI (kf) binary"));
+        }
+    } else {
+        fs::write(cli_dest, [])?;
     }
     Ok(())
 }

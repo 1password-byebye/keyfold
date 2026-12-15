@@ -884,6 +884,25 @@ public final class VaultController: ObservableObject {
         try storage.saveWrappedRootKey(newEnvelope, spaceID: profile.spaceIDString)
     }
 
+    /// Verifies the master password for the currently active profile without mutating session state.
+    public func verifyActiveMasterPassword(_ masterPassword: String) async -> Bool {
+        guard let profile = activeProfile, !masterPassword.isEmpty else { return false }
+        do {
+            let secretKey = try keychain.loadSecretKey(forVaultID: profile.vaultID)
+            let existingEnvelope = try storage.loadWrappedRootKey(spaceID: profile.spaceIDString)
+            return await Task.detached(priority: .userInitiated) {
+                (try? RustCryptoCore.unwrapRootKey(
+                    envelope: existingEnvelope,
+                    masterPassword: masterPassword,
+                    secretKey: secretKey,
+                    expectedVaultID: profile.vaultID
+                )) != nil
+            }.value
+        } catch {
+            return false
+        }
+    }
+
     public func loadEmergencyKitGroupsForActiveProfile() throws -> [String] {
         try loadEmergencyKitPayloadForActiveProfile().groups
     }

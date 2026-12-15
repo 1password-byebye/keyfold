@@ -17,6 +17,7 @@ public enum MacSidebarItem: Hashable, Sendable {
     case conflicts
     case syncCenter
     case browserExtension
+    case cliAgent
     case migration
     case identitySecurity
 }
@@ -51,6 +52,8 @@ public struct KeyfoldMacRootView: View {
     @State private var toastMessage: String?
     @ObservedObject private var browserBridge = MacBrowserBridge.shared
     @State private var browserPrompt: MacBrowserBridge.Prompt?
+    @ObservedObject private var cliBridge = MacCLIBridge.shared
+    @State private var cliPrompt: CLIApprovalPrompt?
 
     public init(vault: VaultController) {
         self.vault = vault
@@ -76,16 +79,29 @@ public struct KeyfoldMacRootView: View {
         }
         .background(Indigo21.bg)
         .environment(\.locale, i18n.effectiveFoundationLocale)
-        .onAppear { browserBridge.start(vault, origins: MacExtensionRegistration.allowedOrigins) }
+        .onAppear {
+            browserBridge.start(vault, origins: MacExtensionRegistration.allowedOrigins)
+            cliBridge.start(vault)
+        }
         .onChange(of: vault.isUnlocked) { _, unlocked in
-            if !unlocked { browserBridge.invalidate() }
+            if !unlocked {
+                browserBridge.invalidate()
+                cliBridge.invalidateAllOnLockOrSleep()
+            }
+        }
+        .onChange(of: vault.selectedProfileID) { _, _ in
+            cliBridge.invalidateAllOnLockOrSleep()
         }
         .onReceive(browserBridge.$pending) { browserPrompt = $0 }
+        .onReceive(cliBridge.$pendingApproval) { cliPrompt = $0 }
         .sheet(item: $browserPrompt) { prompt in
             MacBrowserPrompt(prompt: prompt) { allow in
                 do { try browserBridge.decide(prompt, allow: allow) }
                 catch { showToast(kfTr("extension.registerFailed")) }
             }
+        }
+        .sheet(item: $cliPrompt) { prompt in
+            MacCLIApprovalSheet(prompt: prompt, bridge: cliBridge)
         }
         .sheet(isPresented: $showCreateWizard) {
             CreateIdentityWizardView(
@@ -676,6 +692,8 @@ public struct KeyfoldMacRootView: View {
                         .tag(MacSidebarItem.syncCenter)
                     Label(kfTr("win.navChromeBridge"), systemImage: "puzzlepiece.extension")
                         .tag(MacSidebarItem.browserExtension)
+                    Label(kfTr("cli.navTitle"), systemImage: "terminal")
+                        .tag(MacSidebarItem.cliAgent)
                     Label(kfTr("migrate.navTitle"), systemImage: "square.and.arrow.down.on.square")
                         .tag(MacSidebarItem.migration)
                     Label(kfTr("win.navSecurity"), systemImage: "checkmark.shield")
@@ -725,6 +743,8 @@ public struct KeyfoldMacRootView: View {
             macSyncSummaryColumn
         case .browserExtension:
             MacBrowserList(selection: $extensionBrowser)
+        case .cliAgent:
+            macSecuritySummaryColumn
         case .migration:
             macSecuritySummaryColumn
         case .identitySecurity:
@@ -1064,6 +1084,8 @@ public struct KeyfoldMacRootView: View {
         case .browserExtension:
             MacBrowserExtensionView(vault: vault, browser: extensionBrowser, onToast: showToast)
                 .id(extensionBrowser)
+        case .cliAgent:
+            MacCLISettingsView(vault: vault, onToast: showToast)
         case .migration:
             MacMigrationCenterDetailView(vault: vault, onToast: showToast)
         case .identitySecurity:

@@ -855,6 +855,39 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/chrome/unregister") => api_result(state.vault.unregister_chrome_host()),
+        ("GET", "/api/cli/status") => api_result(state.vault.cli_status()),
+        ("POST", "/api/cli/install") => api_result(state.vault.install_cli()),
+        ("POST", "/api/cli/settings") => match parse_json::<crate::cli_access::CliSettings>(req) {
+            Ok(body) => api_result(state.vault.update_cli_settings(body)),
+            Err(r) => r,
+        },
+        ("POST", "/api/cli/decide") => match parse_json::<CliDecisionReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .decide_cli_approval(
+                        &body.request_id,
+                        body.allow,
+                        body.master_password.as_deref(),
+                        body.grant_window,
+                        body.window_secs,
+                        body.allow_plain_read,
+                    )
+                    .map(|()| json!({ "ok": true })),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/cli/revoke") => match parse_json::<CliRevokeReq>(req) {
+            Ok(body) => {
+                if body.all {
+                    state.vault.revoke_all_cli_sessions();
+                } else if let Some(id) = body.session_id.as_deref() {
+                    state.vault.revoke_cli_session(id);
+                }
+                api_result(state.vault.cli_status())
+            }
+            Err(r) => r,
+        },
         ("GET", "/api/migration/providers") => api_result::<Value>(Ok(migration_bridge::providers_payload())),
         ("POST", "/api/migration/preview-file") => match parse_json::<MigrationPreviewFileReq>(req) {
             Ok(body) => handle_migration_preview_file(body, state),
@@ -1293,4 +1326,25 @@ struct ChromeRegisterReq {
 struct BrowserDecision {
     request: String,
     allow: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CliDecisionReq {
+    request_id: String,
+    allow: bool,
+    master_password: Option<String>,
+    #[serde(default)]
+    grant_window: bool,
+    window_secs: Option<u64>,
+    #[serde(default)]
+    allow_plain_read: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CliRevokeReq {
+    session_id: Option<String>,
+    #[serde(default)]
+    all: bool,
 }

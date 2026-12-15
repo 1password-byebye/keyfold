@@ -551,6 +551,162 @@
   "chrome_unlockHint": {
     "message": "Enter your master password to access saved accounts"
   },
+  "cli_activeSessionsTitle": {
+    "message": "Active Sessions & Agent Leases"
+  },
+  "cli_alwaysConfirmRead": {
+    "message": "Always confirm plaintext reads (kf read / --reveal)"
+  },
+  "cli_approveBiometry": {
+    "message": "Approve with Touch ID"
+  },
+  "cli_approvePassword": {
+    "message": "Verify & Approve"
+  },
+  "cli_auditEmpty": {
+    "message": "No CLI activity recorded yet."
+  },
+  "cli_auditLogTitle": {
+    "message": "Recent Access Audit (Zero Plaintext)"
+  },
+  "cli_authWindowTitle": {
+    "message": "Authorization cache window"
+  },
+  "cli_copyLinkCmd": {
+    "message": "Copy symlink command"
+  },
+  "cli_enableTitle": {
+    "message": "Enable CLI (kf) integration"
+  },
+  "cli_errAuthFailed": {
+    "message": "Biometric or system authentication failed"
+  },
+  "cli_fieldCaps": {
+    "message": "Capabilities"
+  },
+  "cli_fieldCommand": {
+    "message": "Command"
+  },
+  "cli_fieldSession": {
+    "message": "Lease"
+  },
+  "cli_fieldSource": {
+    "message": "Caller"
+  },
+  "cli_fieldTTL": {
+    "message": "Duration"
+  },
+  "cli_fieldTarget": {
+    "message": "Target"
+  },
+  "cli_fieldVault": {
+    "message": "Vault"
+  },
+  "cli_grantWindowToggle": {
+    "message": "Allow matching requests for {minutes} min without prompting again"
+  },
+  "cli_installBundledDesc": {
+    "message": "The kf CLI binary is bundled directly inside Keyfold — no npm or Homebrew install needed."
+  },
+  "cli_installButton": {
+    "message": "Install kf to PATH"
+  },
+  "cli_installFailed": {
+    "message": "Could not install kf; check folder permissions or run the symlink command above"
+  },
+  "cli_installFolderHint": {
+    "message": "Choose a directory on your PATH (recommended: ~/.local/bin) to symlink kf."
+  },
+  "cli_installMissingDesc": {
+    "message": "This preview build does not embed kf; use the release package or build core/cli from source."
+  },
+  "cli_installSelectFolder": {
+    "message": "Install Here"
+  },
+  "cli_installTitle": {
+    "message": "Install Bundled kf CLI"
+  },
+  "cli_installedAt": {
+    "message": "Installed at {path}"
+  },
+  "cli_interactiveSessionName": {
+    "message": "Interactive Terminal Window"
+  },
+  "cli_lockedWillUnlock": {
+    "message": "Will unlock vault"
+  },
+  "cli_masterPasswordHint": {
+    "message": "Confirm with your Keyfold Master Password (stays strictly inside Keyfold):"
+  },
+  "cli_navTitle": {
+    "message": "CLI & Agent"
+  },
+  "cli_noActiveSessions": {
+    "message": "No active CLI or Agent sessions."
+  },
+  "cli_promptInjectTitle": {
+    "message": "CLI requests secret template rendering"
+  },
+  "cli_promptListTitle": {
+    "message": "CLI requests vault metadata access"
+  },
+  "cli_promptReadTitle": {
+    "message": "CLI requests plaintext secret read"
+  },
+  "cli_promptRunTitle": {
+    "message": "CLI requests secret-injected command execution"
+  },
+  "cli_promptSaveTitle": {
+    "message": "CLI requests creating a new vault item"
+  },
+  "cli_promptSessionTitle": {
+    "message": "CLI requests a scoped Agent lease"
+  },
+  "cli_promptTotpTitle": {
+    "message": "CLI requests live TOTP code"
+  },
+  "cli_quickStartTitle": {
+    "message": "Quick Start Commands"
+  },
+  "cli_restrictVaultsTitle": {
+    "message": "Restrict CLI access to selected vaults only"
+  },
+  "cli_revokeAll": {
+    "message": "Revoke All"
+  },
+  "cli_revokeOne": {
+    "message": "Revoke"
+  },
+  "cli_revokedAllToast": {
+    "message": "All CLI & Agent sessions revoked"
+  },
+  "cli_statusDisabled": {
+    "message": "Disabled (external CLI connections are blocked by default)"
+  },
+  "cli_statusReady": {
+    "message": "Encrypted local bridge is ready for kf connections"
+  },
+  "cli_statusUnavailable": {
+    "message": "Local bridge is unavailable; toggle the switch or reopen Keyfold"
+  },
+  "cli_subtitle": {
+    "message": "Connect the kf CLI and AI agents over an encrypted local tunnel (KFCLI1). Your Master Password never enters the terminal."
+  },
+  "cli_useMasterPassword": {
+    "message": "Use Master Password"
+  },
+  "cli_window10m": {
+    "message": "10 min"
+  },
+  "cli_window30m": {
+    "message": "30 min"
+  },
+  "cli_window5m": {
+    "message": "5 min"
+  },
+  "cli_windowEveryTime": {
+    "message": "Every time"
+  },
   "dev_apiKeyOptionalHint": {
     "message": "e.g. AKIA... (optional for single API token)"
   },

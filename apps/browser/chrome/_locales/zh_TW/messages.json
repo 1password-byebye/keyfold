@@ -551,6 +551,162 @@
   "chrome_unlockHint": {
     "message": "輸入主密碼以存取已儲存的帳號"
   },
+  "cli_activeSessionsTitle": {
+    "message": "活躍工作階段與 Agent 租約"
+  },
+  "cli_alwaysConfirmRead": {
+    "message": "明文讀取（kf read / --reveal）每次重新確認"
+  },
+  "cli_approveBiometry": {
+    "message": "生物辨識核准"
+  },
+  "cli_approvePassword": {
+    "message": "驗證並核准"
+  },
+  "cli_auditEmpty": {
+    "message": "尚無命令列存取記錄。"
+  },
+  "cli_auditLogTitle": {
+    "message": "最近存取稽核（零明文）"
+  },
+  "cli_authWindowTitle": {
+    "message": "驗證後的免重複確認視窗"
+  },
+  "cli_copyLinkCmd": {
+    "message": "複製軟連結指令"
+  },
+  "cli_enableTitle": {
+    "message": "啟用命令列（kf）整合"
+  },
+  "cli_errAuthFailed": {
+    "message": "生物辨識或系統密碼驗證未通過"
+  },
+  "cli_fieldCaps": {
+    "message": "授權能力"
+  },
+  "cli_fieldCommand": {
+    "message": "待執行命令"
+  },
+  "cli_fieldSession": {
+    "message": "租約名稱"
+  },
+  "cli_fieldSource": {
+    "message": "呼叫來源"
+  },
+  "cli_fieldTTL": {
+    "message": "有效期"
+  },
+  "cli_fieldTarget": {
+    "message": "目標項目"
+  },
+  "cli_fieldVault": {
+    "message": "目標庫"
+  },
+  "cli_grantWindowToggle": {
+    "message": "核准後 {minutes} 分鐘內同範圍免重複驗證"
+  },
+  "cli_installBundledDesc": {
+    "message": "執行套件已內建 kf 執行檔，無需透過 npm 或 Homebrew 另行安裝。"
+  },
+  "cli_installButton": {
+    "message": "一鍵安裝到命令列"
+  },
+  "cli_installFailed": {
+    "message": "安裝 kf 命令列失敗，請檢查目錄權限或改用上方軟連結指令"
+  },
+  "cli_installFolderHint": {
+    "message": "請選擇 PATH 中的目錄（建議 ~/.local/bin）以建立 kf 符號連結。"
+  },
+  "cli_installMissingDesc": {
+    "message": "目前預覽建置未內建 kf，請使用桌面發行套件或從原始碼編譯 core/cli。"
+  },
+  "cli_installSelectFolder": {
+    "message": "安裝到此處"
+  },
+  "cli_installTitle": {
+    "message": "安裝內建 kf 命令列"
+  },
+  "cli_installedAt": {
+    "message": "已安裝到 {path}"
+  },
+  "cli_interactiveSessionName": {
+    "message": "互動式終端視窗"
+  },
+  "cli_lockedWillUnlock": {
+    "message": "將自動解鎖"
+  },
+  "cli_masterPasswordHint": {
+    "message": "輸入 Keyfold 主密碼確認（密碼僅留在桌面應用內）："
+  },
+  "cli_navTitle": {
+    "message": "命令列與 Agent"
+  },
+  "cli_noActiveSessions": {
+    "message": "目前沒有活躍的命令列或 Agent 工作階段。"
+  },
+  "cli_promptInjectTitle": {
+    "message": "命令列請求渲染憑據範本"
+  },
+  "cli_promptListTitle": {
+    "message": "命令列請求存取保險庫中繼資料"
+  },
+  "cli_promptReadTitle": {
+    "message": "命令列請求讀取明文憑據"
+  },
+  "cli_promptRunTitle": {
+    "message": "命令列請求注入執行命令"
+  },
+  "cli_promptSaveTitle": {
+    "message": "命令列請求寫入新憑據"
+  },
+  "cli_promptSessionTitle": {
+    "message": "命令列請求建立 Agent 最小權限租約"
+  },
+  "cli_promptTotpTitle": {
+    "message": "命令列請求取得動態驗證碼"
+  },
+  "cli_quickStartTitle": {
+    "message": "快速使用範例"
+  },
+  "cli_restrictVaultsTitle": {
+    "message": "僅允許 CLI 存取勾選的保險庫"
+  },
+  "cli_revokeAll": {
+    "message": "全部撤銷"
+  },
+  "cli_revokeOne": {
+    "message": "撤銷"
+  },
+  "cli_revokedAllToast": {
+    "message": "已撤銷全部命令列與 Agent 工作階段"
+  },
+  "cli_statusDisabled": {
+    "message": "已關閉（預設禁止外部命令列連線）"
+  },
+  "cli_statusReady": {
+    "message": "本機加密通道已就緒，等待 kf 連線"
+  },
+  "cli_statusUnavailable": {
+    "message": "本機通道未就緒，請重新開啟開關或重啟應用"
+  },
+  "cli_subtitle": {
+    "message": "透過加密本機通道（KFCLI1）安全接入 kf 命令列與 AI Agent，主密碼永不經過終端。"
+  },
+  "cli_useMasterPassword": {
+    "message": "改用主密碼"
+  },
+  "cli_window10m": {
+    "message": "10 分鐘"
+  },
+  "cli_window30m": {
+    "message": "30 分鐘"
+  },
+  "cli_window5m": {
+    "message": "5 分鐘"
+  },
+  "cli_windowEveryTime": {
+    "message": "每次都驗證"
+  },
   "dev_apiKeyOptionalHint": {
     "message": "如：LTAI5t... / AKIA...（單一 Token 可留空）"
   },

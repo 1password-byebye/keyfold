@@ -1818,3 +1818,228 @@ fn test_locked_synology_hub_blind_sync_summary_fast_path_and_offline_unlock() {
     assert_eq!(snap_b.items.len(), 1);
     assert_eq!(snap_b.items[0].password, "nas-pw-synced-while-locked!");
 }
+
+#[test]
+fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation() {
+    use keyfold_native_host::desktop_ipc::DesktopRelay;
+    use keyfold_native_host::tunnel::PendingClientHandshake;
+    use keyfold_windows::cli_access::CliSettings;
+    use keyfold_windows::cli_bridge::start_cli_bridge_server;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    let kf_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../core/target/debug/kf");
+    assert!(
+        kf_bin.is_file(),
+        "Build core/target/debug/kf first (`cd core && cargo build --offline -p keyfold-cli --bin kf`)"
+    );
+
+    let tmp = TempVaultDir::new("cli-e2e");
+    let pw = "win-cli-master-2026!";
+    let vault = VaultController::open(tmp.0.clone(), Some("WinCLI".into()), None).unwrap();
+    vault
+        .create_identity("Dev Win", IdentityGlyph::Work, pw)
+        .unwrap();
+
+    let agent_vault = vault
+        .create_vault("Agent-Dev", VaultIcon::Server, VaultColor::Emerald, "", false)
+        .unwrap();
+    let api_secret = "sk_win_live_112233445566";
+    vault
+        .save_item(SaveItemInput {
+            vault_id: Some(agent_vault.id.clone()),
+            existing_id: None,
+            item_kind: VaultItemKind::ApiCredential,
+            title: "OpenAI Dev".into(),
+            domain: "api.openai.com".into(),
+            username: "ak_dev_01".into(),
+            password: api_secret.into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta {
+                provider: "OpenAI".into(),
+                env_prefix: "OPENAI".into(),
+                ..DevCredentialMeta::default()
+            },
+            sections: None,
+        })
+        .unwrap();
+    vault
+        .save_item(SaveItemInput {
+            vault_id: None,
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Personal Bank".into(),
+            domain: "bank.example".into(),
+            username: "me".into(),
+            password: "bank-secret-password".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+
+    let cli_server = start_cli_bridge_server(vault.clone()).unwrap();
+    let ep = cli_server.endpoint.clone();
+
+    // 1. Default opt-in disabled: CLI receives `cli_disabled` before user turns switch on!
+    let disabled_out = Command::new(&kf_bin)
+        .args(["--endpoint", &ep, "--json", "status"])
+        .env_remove("KEYFOLD_SESSION")
+        .output()
+        .unwrap();
+    assert!(!disabled_out.status.success());
+    let disabled_stdout = String::from_utf8_lossy(&disabled_out.stdout);
+    assert!(disabled_stdout.contains("cli_disabled"), "got: {disabled_stdout}");
+
+    // 2. Cross-domain KFNM1 browser handshake MUST be rejected by KFCLI1 CLI bridge!
+    {
+        let mut relay = DesktopRelay::connect(&ep).unwrap();
+        let browser_hello = PendingClientHandshake::initiate().unwrap();
+        let bad_hello = serde_json::json!({
+            "v": 1,
+            "type": "hello",
+            "protocol": "KFNM1",
+            "client_epk_b64": browser_hello.client_epk_b64,
+            "client_nonce_b64": browser_hello.client_nonce_b64,
+        });
+        let reply = relay.forward(&bad_hello.to_string()).unwrap();
+        assert!(reply.contains("protocol_mismatch"), "got: {reply}");
+    }
+
+    // 3. Enable CLI bridge and lock vault -> test locked on-demand unlock + approve!
+    vault
+        .update_cli_settings(CliSettings {
+            enabled: true,
+            restrict_vaults: false,
+            allowed_vault_ids: Vec::new(),
+            auth_window_secs: 600,
+            always_confirm_secret_read: true,
+        })
+        .unwrap();
+    vault.lock_current_session();
+    assert!(!vault.is_unlocked());
+
+    let approve_vault = vault.clone();
+    let approver = std::thread::spawn(move || {
+        for _ in 0..200 {
+            if let Ok(st) = approve_vault.cli_status()
+                && let Some(id) = st.pointer("/pending/id").and_then(|v| v.as_str())
+            {
+                assert_eq!(st.pointer("/pending/isVaultLocked").and_then(|v| v.as_bool()), Some(true));
+                // Wrong password must fail while keeping prompt open
+                assert!(approve_vault.decide_cli_approval(id, true, Some("wrong"), true, None, false).is_err());
+                // Correct password unlocks vault + approves!
+                approve_vault.decide_cli_approval(id, true, Some(pw), true, None, false).unwrap();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("never saw pending CLI approval");
+    });
+
+    let list_out = Command::new(&kf_bin)
+        .args(["--endpoint", &ep, "--json", "item", "list", "--vault", "Agent-Dev"])
+        .env_remove("KEYFOLD_SESSION")
+        .output()
+        .unwrap();
+    approver.join().unwrap();
+    assert!(list_out.status.success(), "stderr: {}", String::from_utf8_lossy(&list_out.stderr));
+    let list_stdout = String::from_utf8_lossy(&list_out.stdout);
+    assert!(list_stdout.contains("OpenAI Dev"));
+    assert!(!list_stdout.contains(api_secret));
+    assert!(vault.is_unlocked());
+
+    // 4. Inside auth window: `kf item get` redacts secrets & `kf run` masks stdout!
+    let get_out = Command::new(&kf_bin)
+        .args(["--endpoint", &ep, "--json", "item", "get", "OpenAI Dev", "--vault", "Agent-Dev"])
+        .env_remove("KEYFOLD_SESSION")
+        .output()
+        .unwrap();
+    assert!(get_out.status.success());
+    let get_stdout = String::from_utf8_lossy(&get_out.stdout);
+    assert!(get_stdout.contains("[REDACTED]"));
+    assert!(!get_stdout.contains(api_secret));
+
+    #[cfg(unix)]
+    {
+        let run_out = Command::new(&kf_bin)
+            .args([
+                "--endpoint",
+                &ep,
+                "run",
+                "--item",
+                "Agent-Dev/OpenAI Dev",
+                "--",
+                "/bin/sh",
+                "-c",
+                "printf 'secret=%s len=%d\\n' \"$OPENAI_SECRET_ACCESS_KEY\" \"${#OPENAI_SECRET_ACCESS_KEY}\"",
+            ])
+            .env_remove("KEYFOLD_SESSION")
+            .output()
+            .unwrap();
+        assert!(run_out.status.success(), "stderr: {}", String::from_utf8_lossy(&run_out.stderr));
+        let run_stdout = String::from_utf8_lossy(&run_out.stdout);
+        assert!(run_stdout.contains("secret=<concealed by keyfold>"), "got: {run_stdout}");
+        assert!(run_stdout.contains(&format!("len={}", api_secret.len())));
+        assert!(!run_stdout.contains(api_secret));
+    }
+
+    // 5. Mint scoped Agent lease (`list,run` only on `Agent-Dev`) -> verify read & Personal vault denied!
+    let approve_vault2 = vault.clone();
+    let approver2 = std::thread::spawn(move || {
+        for _ in 0..200 {
+            if let Ok(st) = approve_vault2.cli_status()
+                && let Some(id) = st.pointer("/pending/id").and_then(|v| v.as_str())
+            {
+                approve_vault2.decide_cli_approval(id, true, Some(pw), false, None, false).unwrap();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("never saw pending session approval");
+    });
+    let auth_out = Command::new(&kf_bin)
+        .args([
+            "--endpoint", &ep, "--json", "auth",
+            "--name", "WinAgent", "--vault", "Agent-Dev",
+            "--allow", "list,run", "--ttl", "15m",
+        ])
+        .env_remove("KEYFOLD_SESSION")
+        .output()
+        .unwrap();
+    approver2.join().unwrap();
+    assert!(auth_out.status.success());
+    let auth_json: serde_json::Value = serde_json::from_slice(&auth_out.stdout).unwrap();
+    let token = auth_json["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("kfs_"));
+
+    let read_blocked = Command::new(&kf_bin)
+        .args(["--endpoint", &ep, "--json", "read", "kf://Agent-Dev/OpenAI%20Dev/secret_key"])
+        .env("KEYFOLD_SESSION", &token)
+        .output()
+        .unwrap();
+    assert!(!read_blocked.status.success());
+    assert!(String::from_utf8_lossy(&read_blocked.stdout).contains("scope_denied"));
+
+    // Lock wipes Agent session immediately!
+    let lock_out = Command::new(&kf_bin)
+        .args(["--endpoint", &ep, "--json", "lock"])
+        .env("KEYFOLD_SESSION", &token)
+        .output()
+        .unwrap();
+    assert!(lock_out.status.success());
+    assert!(!vault.is_unlocked());
+
+    let after_lock = Command::new(&kf_bin)
+        .args(["--endpoint", &ep, "--json", "item", "list"])
+        .env("KEYFOLD_SESSION", &token)
+        .output()
+        .unwrap();
+    assert!(!after_lock.status.success());
+    assert!(String::from_utf8_lossy(&after_lock.stdout).contains("session_invalid"));
+
+    drop(cli_server);
+}

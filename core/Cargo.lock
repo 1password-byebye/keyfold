@@ -370,6 +370,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyfold-cli"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "keyfold-native-host",
+ "zeroize",
+]
+
+[[package]]
 name = "keyfold-crypto"
 version = "0.1.0"
 dependencies = [
