@@ -7,15 +7,27 @@
 //! - `spaces/<space_id>/objects/<oid>.kfobj` (immutable content-addressed `KFR1` sealed records)
 //! - `spaces/<space_id>/sync-state.json`   (opaque uploaded object IDs only — zero plaintext)
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use keyfold_crypto::SecretKey;
+use keyfold_crypto::{
+    DeviceId, KeyGeneration, RecordHeader, RecordKind, RecordParents, RevisionId, SealedRecord,
+    SecretKey, VaultId, VaultRootKey, fill_random,
+};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::models::{IdentityProfile, SyncPersistenceState, bytes_to_hex};
 use crate::platform_win;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SealedLanLocalSettings {
+    discovery_key: Option<String>,
+    links: BTreeMap<String, String>,
+}
 
 #[derive(Clone, Debug)]
 pub struct EncryptedVaultStorage {
@@ -39,14 +51,133 @@ impl EncryptedVaultStorage {
             return Ok(Vec::new());
         }
         let text = fs::read_to_string(&p).map_err(|e| format!("读取 profiles.json 失败：{e}"))?;
-        serde_json::from_str(&text).map_err(|e| format!("解析 profiles.json 失败：{e}"))
+        let mut profiles: Vec<IdentityProfile> =
+            serde_json::from_str(&text).map_err(|e| format!("解析 profiles.json 失败：{e}"))?;
+        for profile in &mut profiles {
+            if let Ok(Some(settings)) = self.load_lan_local_settings(profile) {
+                profile.lan_discovery_key = settings.discovery_key;
+                profile.lan_links = settings.links;
+            }
+        }
+        Ok(profiles)
     }
 
     pub fn save_profiles(&self, profiles: &[IdentityProfile]) -> Result<(), String> {
+        for profile in profiles {
+            if profile.lan_discovery_key.is_some() || !profile.lan_links.is_empty() {
+                self.save_lan_local_settings(profile)?;
+            }
+        }
         let p = self.root_dir.join("profiles.json");
         let bytes =
             serde_json::to_vec_pretty(profiles).map_err(|e| format!("序列化 profiles 失败：{e}"))?;
         atomic_write(&p, &bytes)
+    }
+
+    fn lan_settings_key_path(&self, vid: &[u8; 16], dev_id: &[u8; 16]) -> PathBuf {
+        self.root_dir
+            .join("bridge-keys")
+            .join(format!("lan-{}-{}.lsk", bytes_to_hex(vid), bytes_to_hex(dev_id)))
+    }
+
+    fn lan_settings_file_path(&self, space_id: &str) -> PathBuf {
+        self.root_dir
+            .join("spaces")
+            .join(space_id)
+            .join("local-lan.kfset")
+    }
+
+    fn load_or_create_lan_settings_key(
+        &self,
+        vid: &[u8; 16],
+        dev_id: &[u8; 16],
+    ) -> Result<VaultRootKey, String> {
+        let path = self.lan_settings_key_path(vid, dev_id);
+        if path.exists() {
+            let raw = fs::read(&path).map_err(|e| format!("读取本地同步配置密钥失败：{e}"))?;
+            let unwrapped = platform_win::unprotect_secret_key(&raw)?;
+            return Ok(VaultRootKey::from_bytes(*unwrapped));
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建密钥目录失败：{e}"))?;
+            enforce_private_dir(parent);
+        }
+        let mut raw_key = [0u8; 32];
+        fill_random(&mut raw_key).map_err(|_| "生成本地同步密钥失败".to_string())?;
+        let protected = platform_win::protect_secret_key(&raw_key)?;
+        atomic_write(&path, &protected)?;
+        Ok(VaultRootKey::from_bytes(raw_key))
+    }
+
+    fn save_lan_local_settings(&self, profile: &IdentityProfile) -> Result<(), String> {
+        let Some(vid) = profile.vault_id_bytes() else {
+            return Ok(());
+        };
+        let Some(dev_id) = profile.local_device_id_bytes() else {
+            return Ok(());
+        };
+        let key = self.load_or_create_lan_settings_key(&vid, &dev_id)?;
+        let settings = SealedLanLocalSettings {
+            discovery_key: profile.lan_discovery_key.clone(),
+            links: profile.lan_links.clone(),
+        };
+        let plaintext = serde_json::to_vec(&settings)
+            .map_err(|e| format!("序列化本地同步配置失败：{e}"))?;
+        let mut rev = [0u8; 32];
+        fill_random(&mut rev).map_err(|_| "随机数生成失败".to_string())?;
+        let kgen = KeyGeneration::new(profile.key_generation.max(1))
+            .map_err(|_| "无效密钥代次".to_string())?;
+        let sealed = SealedRecord::seal(
+            &key,
+            RecordHeader {
+                kind: RecordKind::ItemRevision,
+                vault_id: VaultId(vid),
+                key_generation: kgen,
+                revision_id: RevisionId(rev),
+                parents: RecordParents::Genesis,
+                author: DeviceId(dev_id),
+            },
+            &plaintext,
+        )
+        .and_then(|r| r.to_bytes())
+        .map_err(|_| "加密本地同步配置失败".to_string())?;
+        let target = self.lan_settings_file_path(&profile.space_id());
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建空间目录失败：{e}"))?;
+            enforce_private_dir(parent);
+        }
+        atomic_write(&target, &sealed)
+    }
+
+    fn load_lan_local_settings(
+        &self,
+        profile: &IdentityProfile,
+    ) -> Result<Option<SealedLanLocalSettings>, String> {
+        let (Some(vid), Some(dev_id)) = (profile.vault_id_bytes(), profile.local_device_id_bytes()) else {
+            return Ok(None);
+        };
+        let path = self.lan_settings_file_path(&profile.space_id());
+        if !path.exists() {
+            return Ok(None);
+        }
+        let key_path = self.lan_settings_key_path(&vid, &dev_id);
+        if !key_path.exists() {
+            return Ok(None);
+        }
+        let raw_key = fs::read(&key_path).map_err(|e| format!("读取本地同步配置密钥失败：{e}"))?;
+        let unwrapped = platform_win::unprotect_secret_key(&raw_key)?;
+        let key = VaultRootKey::from_bytes(*unwrapped);
+        let bytes = fs::read(&path).map_err(|e| format!("读取本地同步配置失败：{e}"))?;
+        let record =
+            SealedRecord::from_bytes(&bytes).map_err(|_| "本地同步配置已损坏".to_string())?;
+        let kgen = KeyGeneration::new(profile.key_generation.max(1))
+            .map_err(|_| "无效密钥代次".to_string())?;
+        let plain = record
+            .open(&key, VaultId(vid), kgen)
+            .map_err(|_| "解密本地同步配置失败".to_string())?;
+        let decoded: SealedLanLocalSettings = serde_json::from_slice(&plain)
+            .map_err(|e| format!("解析本地同步配置失败：{e}"))?;
+        Ok(Some(decoded))
     }
 
     pub fn save_secret_key(&self, vault_id: &[u8; 16], sk: &SecretKey) -> Result<(), String> {
@@ -153,6 +284,26 @@ impl EncryptedVaultStorage {
             hasher.update(b"\n");
         }
         hasher.finalize().into()
+    }
+
+    pub fn objects_digest_hex(&self, space_id: &str) -> String {
+        bytes_to_hex(&self.objects_digest(space_id))
+    }
+
+    pub fn total_objects_bytes(&self, space_id: &str) -> u64 {
+        let dir = self.root_dir.join("spaces").join(space_id).join("objects");
+        let mut total = 0u64;
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                if e.path().extension().and_then(|s| s.to_str()) == Some("kfobj")
+                    && let Ok(meta) = e.metadata()
+                    && meta.is_file()
+                {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+        total
     }
 
     pub fn load_sync_state(&self, space_id: &str) -> SyncPersistenceState {

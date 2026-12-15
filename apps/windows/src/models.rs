@@ -64,6 +64,12 @@ pub enum HonestSyncState {
         #[serde(rename = "verifiedAtMs")]
         verified_at_ms: u64,
     },
+    PeerDeliveredPendingUnlock {
+        #[serde(rename = "peerName")]
+        peer_name: String,
+        #[serde(rename = "deliveredAtMs")]
+        delivered_at_ms: u64,
+    },
     HubUnverified {
         #[serde(rename = "endpointHost")]
         endpoint_host: String,
@@ -283,6 +289,10 @@ pub struct TrustedPeer {
     pub p256_fingerprint: String,
     pub mldsa65_fingerprint: String,
     pub last_verified_at_ms: Option<u64>,
+    #[serde(default)]
+    pub last_ciphertext_delivered_at_ms: Option<u64>,
+    #[serde(default)]
+    pub pending_versions: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -341,6 +351,8 @@ pub struct IdentityProfile {
     #[serde(default)]
     pub last_peer_verified_at_ms: Option<u64>,
     #[serde(default)]
+    pub last_peer_delivered_at_ms: Option<u64>,
+    #[serde(default)]
     pub pending_peer_count: usize,
     #[serde(default)]
     pub pending_hub_count: usize,
@@ -350,8 +362,18 @@ pub struct IdentityProfile {
     pub conflict_item_title: Option<String>,
     #[serde(default)]
     pub missing_parent_hex: Option<String>,
+    #[serde(default = "default_true")]
+    pub sync_while_locked: bool,
+    #[serde(default)]
+    pub unverified_locked_object_count: usize,
     #[serde(rename = "defaultAccountIDs", default)]
     pub default_account_ids: BTreeMap<String, String>,
+    /// Protected on disk via DPAPI-wrapped local LAN settings; NEVER written to plaintext `profiles.json`.
+    #[serde(skip)]
+    pub lan_discovery_key: Option<String>,
+    /// Per-peer 256-bit `linkSecret` (Base64); NEVER written to plaintext `profiles.json`.
+    #[serde(skip)]
+    pub lan_links: BTreeMap<String, String>,
 }
 
 fn default_key_gen() -> u32 {
@@ -424,8 +446,22 @@ impl IdentityProfile {
                 count: self.total_queue_count(),
             };
         }
-        if let Some(peer) = self.trusted_peers.first()
-            && let Some(verified_at) = self.last_peer_verified_at_ms
+        let verified_peer = self.last_peer_verified_at_ms.and_then(|ts| {
+            self.trusted_peers
+                .iter()
+                .find(|tp| tp.last_verified_at_ms == Some(ts))
+                .or_else(|| self.trusted_peers.first())
+                .map(|tp| (tp, ts))
+        });
+        let delivered_peer = self.last_peer_delivered_at_ms.and_then(|ts| {
+            self.trusted_peers
+                .iter()
+                .find(|tp| tp.last_ciphertext_delivered_at_ms == Some(ts))
+                .or_else(|| self.trusted_peers.first())
+                .map(|tp| (tp, ts))
+        });
+        if let Some((peer, verified_at)) = verified_peer
+            && delivered_peer.is_none_or(|(_, d_at)| verified_at >= d_at)
         {
             if let Some(ref hub) = self.synology_hub
                 && let Some(hub_at) = hub.last_synced_at_ms
@@ -440,6 +476,22 @@ impl IdentityProfile {
             return HonestSyncState::P2pVerified {
                 peer_name: peer.name.clone(),
                 verified_at_ms: verified_at,
+            };
+        }
+        if let Some((peer, delivered_at)) = delivered_peer {
+            if let Some(ref hub) = self.synology_hub
+                && let Some(hub_at) = hub.last_synced_at_ms
+                && hub_at > delivered_at
+            {
+                return HonestSyncState::HubUnverified {
+                    endpoint_host: hub.host_display(),
+                    pending_uploads: self.pending_hub_count,
+                    last_sync_at_ms: Some(hub_at),
+                };
+            }
+            return HonestSyncState::PeerDeliveredPendingUnlock {
+                peer_name: peer.name.clone(),
+                delivered_at_ms: delivered_at,
             };
         }
         if let Some(ref hub) = self.synology_hub
@@ -946,6 +998,8 @@ pub struct SyncRunSummary {
     pub conflict_count: usize,
     pub missing_parent_hex: Option<String>,
     pub checkpoint_verified: bool,
+    #[serde(default)]
+    pub peer_locked_delivered: bool,
     pub log_lines: Vec<String>,
 }
 
@@ -968,12 +1022,18 @@ pub struct CreatedIdentityReceipt {
     pub emergency_kit_groups: Vec<String>,
 }
 
+fn default_pairing_version() -> u32 {
+    2
+}
+
 /// Wire-compatible X-Wing pairing offer matching Apple & Android `PairingOfferDTO`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingOfferDTO {
+    #[serde(default = "default_pairing_version")]
+    pub protocol_version: u32,
     pub receiver_device_name: String,
-    #[serde(rename = "receiverDeviceIDHex")]
+    #[serde(rename = "receiverDeviceIDHex", default, skip_serializing_if = "String::is_empty")]
     pub receiver_device_id_hex: String,
     pub xwing_public_key_base64: String,
     pub session_nonce_base64: String,
@@ -991,6 +1051,8 @@ pub struct PairingSecretPayload {
     pub key_generation: u32,
     pub secret_key: String,
     pub wrapped_root_key: String,
+    pub link_secret: String,
+    pub lan_discovery_key: String,
     pub sender_device_name: String,
     #[serde(rename = "senderDeviceIDHex")]
     pub sender_device_id_hex: String,

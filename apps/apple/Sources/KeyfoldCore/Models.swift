@@ -6,6 +6,7 @@ public enum HonestSyncState: Sendable, Equatable {
     case localOnly
     case queued(count: Int)
     case p2pVerified(peerName: String, verifiedAt: Date)
+    case peerDeliveredPendingUnlock(peerName: String, deliveredAt: Date)
     case hubUnverified(endpointHost: String, pendingUploads: Int, lastSyncAt: Date?)
     case hubOffline(endpointHost: String, pendingUploads: Int)
     case concurrentConflict(branchCount: Int, itemTitle: String)
@@ -223,6 +224,7 @@ public struct TrustedPeer: Identifiable, Codable, Sendable, Equatable {
     public var name: String
     public var deviceIDHex: String
     public var lastVerifiedAt: Date?
+    public var lastCiphertextDeliveredAt: Date?
     // Optional so profiles saved before per-peer queue tracking still decode.
     var pendingVersions: Int?
 
@@ -230,12 +232,14 @@ public struct TrustedPeer: Identifiable, Codable, Sendable, Equatable {
         id: UUID = UUID(),
         name: String,
         deviceIDHex: String,
-        lastVerifiedAt: Date? = nil
+        lastVerifiedAt: Date? = nil,
+        lastCiphertextDeliveredAt: Date? = nil
     ) {
         self.id = id
         self.name = name
         self.deviceIDHex = deviceIDHex
         self.lastVerifiedAt = lastVerifiedAt
+        self.lastCiphertextDeliveredAt = lastCiphertextDeliveredAt
     }
 }
 
@@ -321,6 +325,7 @@ public struct SyncRunSummary: Sendable, Equatable {
     public let conflictCount: Int
     public let missingParentHex: String?
     public let checkpointVerified: Bool
+    public let peerLockedDelivered: Bool
     public let logLines: [String]
 
     public init(
@@ -331,6 +336,7 @@ public struct SyncRunSummary: Sendable, Equatable {
         conflictCount: Int,
         missingParentHex: String?,
         checkpointVerified: Bool,
+        peerLockedDelivered: Bool = false,
         logLines: [String]
     ) {
         self.channel = channel
@@ -340,6 +346,7 @@ public struct SyncRunSummary: Sendable, Equatable {
         self.conflictCount = conflictCount
         self.missingParentHex = missingParentHex
         self.checkpointVerified = checkpointVerified
+        self.peerLockedDelivered = peerLockedDelivered
         self.logLines = logLines
     }
 }
@@ -375,14 +382,20 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
     public var trustedPeers: [TrustedPeer]
     public var synologyHub: SynologyHubConfig?
     public var lastPeerVerifiedAt: Date?
+    public var lastPeerDeliveredAt: Date?
     public var pendingPeerCount: Int
     public var pendingHubCount: Int
     public var hasConflict: Bool
     public var conflictItemTitle: String?
     public var missingParentHex: String?
+    /// Allows exchanging opaque KFR1 ciphertext with paired peers & hub while this device is locked.
+    public var syncWhileLocked: Bool
+    /// Count of blind KFR1 objects downloaded while locked, awaiting AEAD + DAG verification on unlock.
+    public var unverifiedLockedObjectCount: Int
     /// Per exact domain default account ID (`domain -> LoginItem.id`).
     public var defaultAccountIDs: [String: UUID]
-    // Only persisted inside sealedLocalSettings. One random secret per pairing.
+    // Only persisted inside sealedLocalSettings. Never written in plaintext to profiles.json.
+    var lanDiscoveryKey: Data?
     var lanLinks: [String: Data]?
     var sealedLocalSettings: Data?
 
@@ -397,12 +410,16 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
         trustedPeers: [TrustedPeer] = [],
         synologyHub: SynologyHubConfig? = nil,
         lastPeerVerifiedAt: Date? = nil,
+        lastPeerDeliveredAt: Date? = nil,
         pendingPeerCount: Int = 0,
         pendingHubCount: Int = 0,
         hasConflict: Bool = false,
         conflictItemTitle: String? = nil,
         missingParentHex: String? = nil,
-        defaultAccountIDs: [String: UUID] = [:]
+        syncWhileLocked: Bool = true,
+        unverifiedLockedObjectCount: Int = 0,
+        defaultAccountIDs: [String: UUID] = [:],
+        lanDiscoveryKey: Data? = nil
     ) {
         self.id = id
         self.vaultID = vaultID
@@ -414,12 +431,50 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
         self.trustedPeers = trustedPeers
         self.synologyHub = synologyHub
         self.lastPeerVerifiedAt = lastPeerVerifiedAt
+        self.lastPeerDeliveredAt = lastPeerDeliveredAt
         self.pendingPeerCount = pendingPeerCount
         self.pendingHubCount = pendingHubCount
         self.hasConflict = hasConflict
         self.conflictItemTitle = conflictItemTitle
         self.missingParentHex = missingParentHex
+        self.syncWhileLocked = syncWhileLocked
+        self.unverifiedLockedObjectCount = unverifiedLockedObjectCount
         self.defaultAccountIDs = defaultAccountIDs
+        self.lanDiscoveryKey = lanDiscoveryKey
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, vaultID, displayName, glyph, keyGeneration, localDeviceID, createdAt
+        case trustedPeers, synologyHub, lastPeerVerifiedAt, lastPeerDeliveredAt
+        case pendingPeerCount, pendingHubCount, hasConflict, conflictItemTitle, missingParentHex
+        case syncWhileLocked, unverifiedLockedObjectCount, defaultAccountIDs
+        case lanDiscoveryKey, lanLinks, sealedLocalSettings
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.vaultID = try c.decode(Data.self, forKey: .vaultID)
+        self.displayName = try c.decode(String.self, forKey: .displayName)
+        self.glyph = try c.decodeIfPresent(IdentityGlyph.self, forKey: .glyph) ?? .user
+        self.keyGeneration = try c.decodeIfPresent(UInt32.self, forKey: .keyGeneration) ?? 1
+        self.localDeviceID = try c.decode(Data.self, forKey: .localDeviceID)
+        self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        self.trustedPeers = try c.decodeIfPresent([TrustedPeer].self, forKey: .trustedPeers) ?? []
+        self.synologyHub = try c.decodeIfPresent(SynologyHubConfig.self, forKey: .synologyHub)
+        self.lastPeerVerifiedAt = try c.decodeIfPresent(Date.self, forKey: .lastPeerVerifiedAt)
+        self.lastPeerDeliveredAt = try c.decodeIfPresent(Date.self, forKey: .lastPeerDeliveredAt)
+        self.pendingPeerCount = try c.decodeIfPresent(Int.self, forKey: .pendingPeerCount) ?? 0
+        self.pendingHubCount = try c.decodeIfPresent(Int.self, forKey: .pendingHubCount) ?? 0
+        self.hasConflict = try c.decodeIfPresent(Bool.self, forKey: .hasConflict) ?? false
+        self.conflictItemTitle = try c.decodeIfPresent(String.self, forKey: .conflictItemTitle)
+        self.missingParentHex = try c.decodeIfPresent(String.self, forKey: .missingParentHex)
+        self.syncWhileLocked = try c.decodeIfPresent(Bool.self, forKey: .syncWhileLocked) ?? true
+        self.unverifiedLockedObjectCount = try c.decodeIfPresent(Int.self, forKey: .unverifiedLockedObjectCount) ?? 0
+        self.defaultAccountIDs = try c.decodeIfPresent([String: UUID].self, forKey: .defaultAccountIDs) ?? [:]
+        self.lanDiscoveryKey = try c.decodeIfPresent(Data.self, forKey: .lanDiscoveryKey)
+        self.lanLinks = try c.decodeIfPresent([String: Data].self, forKey: .lanLinks)
+        self.sealedLocalSettings = try c.decodeIfPresent(Data.self, forKey: .sealedLocalSettings)
     }
 
     public var spaceIDString: String {
@@ -449,11 +504,24 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
         if totalQueueCount > 0 && (!trustedPeers.isEmpty || synologyHub?.isApprovedByDSM == true) {
             return .queued(count: totalQueueCount)
         }
-        if let verifiedAt = lastPeerVerifiedAt, let peer = trustedPeers.first(where: { $0.lastVerifiedAt == verifiedAt }) {
+        let verifiedPeer = lastPeerVerifiedAt.flatMap { ts in
+            trustedPeers.first(where: { $0.lastVerifiedAt == ts }).map { ($0, ts) }
+        }
+        let deliveredPeer = lastPeerDeliveredAt.flatMap { ts in
+            trustedPeers.first(where: { $0.lastCiphertextDeliveredAt == ts }).map { ($0, ts) }
+        }
+        if let (peer, verifiedAt) = verifiedPeer,
+           deliveredPeer == nil || verifiedAt >= deliveredPeer!.1 {
             if let hub = synologyHub, let hubAt = hub.lastSyncedAt, hubAt > verifiedAt {
                 return .hubUnverified(endpointHost: hub.hostDisplay, pendingUploads: pendingHubCount, lastSyncAt: hubAt)
             }
             return .p2pVerified(peerName: peer.name, verifiedAt: verifiedAt)
+        }
+        if let (peer, deliveredAt) = deliveredPeer {
+            if let hub = synologyHub, let hubAt = hub.lastSyncedAt, hubAt > deliveredAt {
+                return .hubUnverified(endpointHost: hub.hostDisplay, pendingUploads: pendingHubCount, lastSyncAt: hubAt)
+            }
+            return .peerDeliveredPendingUnlock(peerName: peer.name, deliveredAt: deliveredAt)
         }
         if let hub = synologyHub, hub.isApprovedByDSM {
             return .hubUnverified(endpointHost: hub.hostDisplay, pendingUploads: pendingHubCount, lastSyncAt: hub.lastSyncedAt)

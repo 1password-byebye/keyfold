@@ -1,6 +1,8 @@
 package app.keyfold.android
 
+import app.keyfold.android.core.CheckpointOutcome
 import app.keyfold.android.core.CiphertextTransport
+import app.keyfold.android.core.SyncEngine
 import app.keyfold.android.core.DevCredentialMeta
 import app.keyfold.android.core.EncryptedVaultStorage
 import app.keyfold.android.core.ExtraField
@@ -434,7 +436,7 @@ class KeyfoldAndroidCoreTest {
         // The same channel can point to another, empty, server.
         blindHubObjects.clear()
         assertEquals(2, controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB).uploadedCount)
-        val mismatch = controller.syncWithTransport(hubTransport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { false })
+        val mismatch = controller.syncWithTransport(hubTransport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { _, _ -> CheckpointOutcome.MISMATCH })
         assertFalse(mismatch.checkpointVerified)
         assertNull(controller.activeProfile?.lastPeerVerifiedAtMs)
         // Honest status MUST be HubUnverified, NEVER P2pVerified!
@@ -483,15 +485,31 @@ class KeyfoldAndroidCoreTest {
         val recoveredSync = freshPhone.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB)
         assertEquals(2, recoveredSync.downloadedCount) // 1 default VaultRecord + 1 LoginItem
         assertEquals("notion-secret-pw", freshPhone.uiState.value.items.first().password)
-        val stale = controller.syncWithTransport(hubTransport, SyncChannelKind.PEER_DIRECT) {
+        val stale = controller.syncWithTransport(hubTransport, SyncChannelKind.PEER_DIRECT) { _, _ ->
             controller.saveLoginItem(existingId = item.id, title = item.title, domain = item.domain,
                 username = item.username, password = "edited-in-flight")
-            true
+            CheckpointOutcome.VERIFIED
         }
         assertFalse(stale.checkpointVerified)
         assertEquals("edited-in-flight", controller.uiState.value.items.single().password)
         assertEquals(1, controller.activeProfile?.pendingHubCount)
         assertEquals(1, controller.syncWithTransport(hubTransport, SyncChannelKind.SYNOLOGY_HUB).uploadedCount)
+
+        // Locked freshPhone pulls the latest blind ciphertext from hub WITHOUT holding VaultRootKey,
+        // then unlocks offline and sees "edited-in-flight"!
+        freshPhone.lockCurrentSession()
+        assertFalse(freshPhone.uiState.value.isUnlocked)
+        val blindPull = SyncEngine.syncBlindWhileLocked(
+            transport = hubTransport,
+            channel = SyncChannelKind.SYNOLOGY_HUB,
+            vaultId = receipt.profile.vaultID,
+            generation = receipt.profile.keyGeneration,
+            spaceId = receipt.profile.spaceIDString,
+            storage = EncryptedVaultStorage(freshDir)
+        )
+        assertEquals(1, blindPull.downloaded)
+        assertTrue(freshPhone.unlockSelectedIdentity("family-master-pw"))
+        assertEquals("edited-in-flight", freshPhone.uiState.value.items.single().password)
     }
 
     @Test

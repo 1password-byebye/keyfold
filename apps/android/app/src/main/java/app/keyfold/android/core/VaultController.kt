@@ -37,7 +37,8 @@ data class VaultUiState(
     val activePairingOffer: PairingOfferDTO? = null,
     val activePairingFingerprint: String? = null,
     val pairingCode: String? = null,
-    val lastPairedNotice: String? = null
+    val lastPairedNotice: String? = null,
+    val lockedSyncNotice: String? = null
 ) {
     val activeProfile: IdentityProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -72,22 +73,45 @@ class VaultController(
     private var catalogError: Exception? = null
     @Volatile private var activeRootKey: MutableSecretBox? = null
 
+    @Synchronized private fun lanIdentities(): List<LanIdentity> {
+        val state = _uiState.value
+        if (state.isUnlocked) {
+            val profile = state.activeProfile ?: return emptyList()
+            val id = LanIdentity.from(profile, isLocked = false) ?: return emptyList()
+            return if (id.contacts.isEmpty()) emptyList() else listOf(id)
+        }
+        return state.profiles.mapNotNull { profile ->
+            if (!profile.syncWhileLocked) return@mapNotNull null
+            val id = LanIdentity.from(profile, isLocked = true) ?: return@mapNotNull null
+            if (id.contacts.isEmpty()) null else id
+        }
+    }
+
     @Synchronized private fun lanIdentity(): LanIdentity? {
         val state = _uiState.value
         val profile = state.activeProfile ?: return null
         if (!state.isUnlocked) return null
-        return activeRootKey?.withBytes { LanIdentity(profile, it) }
+        return LanIdentity.from(profile, isLocked = false)
     }
 
-    private fun advertisement(): String? =
-        _uiState.value.activePairingOffer?.serviceName ?: lanIdentity()?.takeIf { it.contacts.isNotEmpty() }?.tag
+    private fun advertisement(): String? {
+        val state = _uiState.value
+        state.activePairingOffer?.serviceName?.let { return it }
+        if (state.isUnlocked) {
+            return lanIdentity()?.takeIf { it.contacts.isNotEmpty() }?.tag
+        }
+        state.activeProfile?.takeIf { it.syncWhileLocked }?.let { active ->
+            LanIdentity.from(active, isLocked = true)?.takeIf { it.contacts.isNotEmpty() }?.tag?.let { return it }
+        }
+        return lanIdentities().firstOrNull()?.tag
+    }
 
     fun lanDeviceLabel(): String? = lanIdentity()?.tag?.takeLast(6)
 
     fun lanLabel(peer: TrustedPeer): String? =
-        lanIdentity()?.contacts?.entries?.firstOrNull { it.value.deviceID == peer.deviceIDHex }?.key?.takeLast(6)
+        lanIdentity()?.peerTags?.get(peer.deviceIDHex)?.takeLast(6)
 
-    fun pairedServiceNames(): Set<String> = lanIdentity()?.contacts?.keys.orEmpty()
+    fun pairedServiceNames(): Set<String> = lanIdentity()?.peerTags?.values?.toSet().orEmpty()
 
     fun recognizedPeers(candidates: List<DiscoveredLanPeer>): List<DiscoveredLanPeer> {
         val identity = lanIdentity() ?: return emptyList()
@@ -97,6 +121,7 @@ class VaultController(
         }
     }
     private var lanServer: LanPeerSyncServer? = null
+    private var tagRotationJob: Job? = null
 
     private var expiry: Job? = null
     private val pairingLock = Any()
@@ -633,12 +658,14 @@ class VaultController(
             }
 
             val enc = Base64.getEncoder()
+            val discoveryKey = RustCryptoCore.generateRootKey()
             val profile = IdentityProfile(
                 vaultIDBase64 = enc.encodeToString(vaultId),
                 displayName = trimmed,
                 glyph = glyph,
                 keyGeneration = 1,
-                localDeviceIDBase64 = enc.encodeToString(deviceId)
+                localDeviceIDBase64 = enc.encodeToString(deviceId),
+                lanDiscoveryKey = enc.encodeToString(discoveryKey)
             )
             storage.saveWrappedRootKey(wrappedRoot, profile.spaceIDString)
 
@@ -852,7 +879,8 @@ class VaultController(
             val updated = profile.copy(
                 hasConflict = state.conflicts.isNotEmpty(),
                 conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle,
-                missingParentHex = state.missingParentHex
+                missingParentHex = state.missingParentHex,
+                unverifiedLockedObjectCount = 0
             )
             updateProfile(updated)
             _uiState.update {
@@ -863,7 +891,8 @@ class VaultController(
                     items = state.items,
                     conflicts = state.conflicts,
                     isUnlocked = true,
-                    isBusy = false
+                    isBusy = false,
+                    lockedSyncNotice = null
                 )
             }
             lanServer?.advertise(advertisement())
@@ -908,6 +937,23 @@ class VaultController(
                 isUnlocked = false
             )
         }
+        lanServer?.advertise(advertisement())
+    }
+
+    @Synchronized fun setSyncWhileLocked(enabled: Boolean) {
+        val profile = activeProfile ?: return
+        updateProfile(profile.copy(syncWhileLockedRaw = enabled))
+        lanServer?.advertise(advertisement())
+    }
+
+    @Synchronized fun prepareLockedPassiveSync() {
+        if (_uiState.value.isUnlocked) return
+        if (lanIdentities().isEmpty()) {
+            lanServer?.advertise(advertisement())
+            return
+        }
+        startLANServer()
+        lanServer?.advertise(advertisement())
     }
 
     // MARK: - Save / Edit Encrypted Login Item (Multi-Account & 8-Type Custom Sections)
@@ -1192,6 +1238,31 @@ class VaultController(
             pendingPeerCount = peers.maxOfOrNull { it.pendingVersions } ?: 0)
     }
 
+    private fun IdentityProfile.deliveredTo(id: String): IdentityProfile {
+        automaticLan?.verified(id)
+        val now = System.currentTimeMillis()
+        val peers = trustedPeers.map {
+            if (it.deviceIDHex == id) it.copy(lastCiphertextDeliveredAtMs = now, pendingVersions = 0) else it
+        }
+        return copy(trustedPeers = peers, lastPeerDeliveredAtMs = now,
+            pendingPeerCount = peers.maxOfOrNull { it.pendingVersions } ?: 0)
+    }
+
+    private fun startTagRotationTimer() {
+        tagRotationJob?.cancel()
+        tagRotationJob = CoroutineScope(Dispatchers.Default).launch {
+            while (true) {
+                val nowMs = System.currentTimeMillis()
+                val nextHourMs = (Math.floorDiv(nowMs, 3_600_000L) + 1L) * 3_600_000L + 2_000L
+                delay((nextHourMs - nowMs).coerceAtLeast(5_000L))
+                synchronized(this@VaultController) {
+                    if (lanServer == null) return@launch
+                    lanServer?.advertise(advertisement())
+                }
+            }
+        }
+    }
+
     @Synchronized fun startLANServer(port: Int = 0, advertiseNsd: Boolean = true): Int {
         lanServer?.let { existing ->
             if (existing.boundPort > 0) {
@@ -1201,7 +1272,7 @@ class VaultController(
         }
         val deviceName = currentDeviceDisplayName()
         val delegate = object : LanPeerSyncServer.Delegate {
-            override fun identity(): LanIdentity? = lanIdentity()
+            override fun identities(): List<LanIdentity> = lanIdentities()
             override val sessionLock: Any get() = this@VaultController
             override fun deviceName(): String = deviceName
 
@@ -1219,25 +1290,68 @@ class VaultController(
             override fun receiveObject(spaceId: String, peerId: String, objectId: String, bytes: ByteArray): Boolean =
                 synchronized(this@VaultController) {
                     val state = _uiState.value
-                    val p = state.activeProfile ?: return false
-                    val box = activeRootKey ?: return false
-                    if (!state.isUnlocked || p.spaceIDString != spaceId) return false
-                    try {
-                        box.withBytes { RustCryptoCore.openItemRecord(it, p.vaultID, p.keyGeneration, bytes) }
-                        if (storage.loadSealedObject(objectId, spaceId) != null) return true
+                    if (state.isUnlocked) {
+                        val p = state.activeProfile ?: return false
+                        val box = activeRootKey ?: return false
+                        if (p.spaceIDString != spaceId) return false
+                        return try {
+                            box.withBytes { RustCryptoCore.openItemRecord(it, p.vaultID, p.keyGeneration, bytes) }
+                            if (storage.loadSealedObject(objectId, spaceId) != null) return true
+                            storage.saveSealedObject(bytes, objectId, spaceId)
+                            refreshReconstructedStateIfUnlocked(newVersions = 1, from = peerId)
+                            true
+                        } catch (_: Exception) { false }
+                    }
+                    // Locked blind-ciphertext mode: ZERO VaultRootKey touched!
+                    val lockedProfile = state.profiles.firstOrNull {
+                        it.spaceIDString == spaceId && it.syncWhileLocked && it.lanLinks?.containsKey(peerId) == true
+                    } ?: return false
+                    if (!SyncEngine.validateBlindKFR1(bytes, lockedProfile.vaultID, lockedProfile.keyGeneration, objectId)) {
+                        return false
+                    }
+                    if (storage.loadSealedObject(objectId, spaceId) != null) return true
+                    val currentCount = storage.listSealedObjectIds(spaceId).size
+                    val currentBytes = storage.totalObjectsBytes(spaceId)
+                    if (currentCount >= SyncEngine.MAX_LOCKED_OBJECT_COUNT ||
+                        currentBytes + bytes.size.toLong() > SyncEngine.MAX_LOCKED_SPACE_BYTES
+                    ) {
+                        return false
+                    }
+                    return try {
                         storage.saveSealedObject(bytes, objectId, spaceId)
-                        refreshReconstructedStateIfUnlocked(newVersions = 1, from = peerId)
+                        updateProfile(lockedProfile.copy(unverifiedLockedObjectCount = lockedProfile.unverifiedLockedObjectCount + 1))
                         true
                     } catch (_: Exception) { false }
                 }
 
-            override fun exchangeCheckpoint(spaceId: String, peerId: String, remote: List<String>): List<String> {
-                val local = synchronized(headsLock) { cachedHeadsBySpace[spaceId].orEmpty() }
-                val p = activeProfile
-                if (p != null && p.spaceIDString == spaceId && p.missingParentHex == null && local.toSet() == remote.toSet()) {
-                    updateProfile(p.verifiedWith(peerId))
+            override fun exchangeCheckpoint(
+                spaceId: String,
+                peerId: String,
+                remote: List<String>,
+                remoteLocked: Boolean,
+                remoteDigest: String?
+            ): PeerCheckpointReply {
+                val ids = storage.listSealedObjectIds(spaceId)
+                val digest = storage.objectsDigest(spaceId)
+                val state = _uiState.value
+                if (state.isUnlocked) {
+                    val local = synchronized(headsLock) { cachedHeadsBySpace[spaceId].orEmpty() }
+                    val p = state.activeProfile
+                    if (p != null && p.spaceIDString == spaceId && !remoteLocked &&
+                        p.missingParentHex == null && local.toSet() == remote.toSet()
+                    ) {
+                        updateProfile(p.verifiedWith(peerId))
+                    }
+                    return PeerCheckpointReply(heads = local, locked = false, objectDigest = digest, objectCount = ids.size)
                 }
-                return local
+                val eligible = state.profiles.any {
+                    it.spaceIDString == spaceId && it.syncWhileLocked && it.lanLinks?.containsKey(peerId) == true
+                }
+                return if (eligible) {
+                    PeerCheckpointReply(heads = emptyList(), locked = true, objectDigest = digest, objectCount = ids.size)
+                } else {
+                    PeerCheckpointReply(heads = emptyList(), locked = true, objectDigest = "", objectCount = 0)
+                }
             }
 
             override fun activePairingSession(): EphemeralPairingSession? = synchronized(pairingLock) {
@@ -1265,12 +1379,15 @@ class VaultController(
         )
         val bound = server.start()
         lanServer = server
+        if (advertiseNsd) startTagRotationTimer()
         _uiState.update { it.copy(lanListeningPort = bound) }
         return bound
     }
 
     @Synchronized fun stopLANServer() {
         stopAutomaticLanSync()
+        tagRotationJob?.cancel()
+        tagRotationJob = null
         manualPeers.value = emptyList()
         cancelReceivingPairing()
         lanServer?.stop()
@@ -1281,7 +1398,7 @@ class VaultController(
     suspend fun syncWithTransport(
         transport: CiphertextTransport,
         channel: SyncChannelKind,
-        checkpointVerifier: (suspend (List<String>) -> Boolean)? = null
+        checkpointVerifier: (suspend (List<String>, String) -> CheckpointOutcome)? = null
     ): SyncRunSummary {
         val session = activeRootKey
         return syncMutex.withLock {
@@ -1293,7 +1410,7 @@ class VaultController(
     private suspend fun performSync(
         transport: CiphertextTransport,
         channel: SyncChannelKind,
-        checkpointVerifier: (suspend (List<String>) -> Boolean)?
+        checkpointVerifier: (suspend (List<String>, String) -> CheckpointOutcome)?
     ): SyncRunSummary {
         val rootBox = activeRootKey
         val profile = activeProfile
@@ -1353,8 +1470,11 @@ class VaultController(
                     automaticLan?.changed(except = id)
                 }
                 if (channel == SyncChannelKind.PEER_DIRECT) {
-                    updated = if (summary.checkpointVerified && id != null) updated.verifiedWith(id)
-                        else updated.copy(lastPeerVerifiedAtMs = null)
+                    updated = when {
+                        summary.checkpointVerified && id != null -> updated.verifiedWith(id)
+                        summary.peerLockedDelivered && id != null -> updated.deliveredTo(id)
+                        else -> updated.copy(lastPeerVerifiedAtMs = null)
+                    }
                 } else {
                     val hub = updated.synologyHub?.copy(lastSyncedAtMs = System.currentTimeMillis(), isSimulatedOffline = false)
                     updated = updated.copy(pendingHubCount = 0, synologyHub = hub)
@@ -1389,11 +1509,17 @@ class VaultController(
         val transport = LanPeerTransport(host.trim(), port, identity.space, expected) {
             if (activeRootKey === box) lanIdentity() else null
         }
-        val result = syncWithTransport(transport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { heads ->
-            val (_, remote) = transport.exchangeCheckpoint(heads)
-            heads.toSet() == remote.toSet()
+        val result = syncWithTransport(transport, SyncChannelKind.PEER_DIRECT, checkpointVerifier = { heads, localDigest ->
+            val remote = transport.exchangeCheckpoint(heads, localLocked = false, localObjectDigest = localDigest)
+            if (remote.remoteLocked) {
+                if (remote.remoteObjectDigest == localDigest) CheckpointOutcome.PEER_LOCKED_DELIVERED
+                else CheckpointOutcome.MISMATCH
+            } else {
+                if (heads.toSet() == remote.remoteHeads.toSet()) CheckpointOutcome.VERIFIED
+                else CheckpointOutcome.MISMATCH
+            }
         })
-        if (serviceName == null && result.checkpointVerified) synchronized(this) {
+        if (serviceName == null && (result.checkpointVerified || result.peerLockedDelivered)) synchronized(this) {
             if (activeRootKey === box) transport.peerID?.let { rememberAddress(it, host, port) }
         }
         return result
@@ -1464,6 +1590,16 @@ class VaultController(
 
         val secretKey = secretStore.loadSecretKey(profile.vaultID)
         val wrappedRoot = storage.loadWrappedRootKey(profile.spaceIDString)
+        val discoveryKeyBytes = profile.lanDiscoveryKey
+            ?.let { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
+            ?.takeIf { it.size == 32 }
+            ?: RustCryptoCore.generateRootKey().also { fresh ->
+                synchronized(this) {
+                    activeProfile?.takeIf { it.id == profile.id }?.let { cur ->
+                        persistPairing(cur.copy(lanDiscoveryKey = Base64.getEncoder().encodeToString(fresh)))
+                    }
+                }
+            }
         val payload = try {
             PairingSecretPayload.fromBytes(
                 vaultId = profile.vaultID,
@@ -1473,6 +1609,7 @@ class VaultController(
                 secretKey = secretKey,
                 wrappedRootKey = wrappedRoot,
                 linkSecret = linkSecret,
+                lanDiscoveryKey = discoveryKeyBytes,
                 senderDeviceName = currentDeviceDisplayName(),
                 senderDeviceIDHex = profile.localDeviceID.toHexLower()
             )
@@ -1528,7 +1665,9 @@ class VaultController(
         val wrap = payload.wrappedRootKeyBytes
         val enc = Base64.getEncoder()
         val profile = try {
+            val discoveryKey = Base64.getDecoder().decode(payload.lanDiscoveryKey)
             require(vaultId.size == 16 && secret.size == 32 && Base64.getDecoder().decode(payload.linkSecret).size == 32 &&
+                discoveryKey.size == 32 &&
                 wrap.size == 115 && wrap.copyOf(4).contentEquals("KFW1".toByteArray()) &&
                 LanIdentity.validID(payload.senderDeviceIDHex) && payload.keyGeneration > 0)
             val existing = _uiState.value.profiles.firstOrNull { it.vaultID.contentEquals(vaultId) }
@@ -1537,12 +1676,13 @@ class VaultController(
                 try {
                     require(existing.keyGeneration == payload.keyGeneration && java.security.MessageDigest.isEqual(original, secret))
                 } finally { original.fill(0) }
-                existing
+                if (existing.lanDiscoveryKey == null) existing.copy(lanDiscoveryKey = payload.lanDiscoveryKey) else existing
             } else {
                 val created = IdentityProfile(
                     vaultIDBase64 = enc.encodeToString(vaultId), displayName = payload.displayName,
                     glyph = IdentityGlyph.fromRaw(payload.glyphRaw), keyGeneration = payload.keyGeneration,
-                    localDeviceIDBase64 = enc.encodeToString(RustCryptoCore.generateVaultID())
+                    localDeviceIDBase64 = enc.encodeToString(RustCryptoCore.generateVaultID()),
+                    lanDiscoveryKey = payload.lanDiscoveryKey
                 )
                 secretStore.saveSecretKey(secret, vaultId)
                 storage.saveWrappedRootKey(wrap, created.spaceIDString)
@@ -1554,6 +1694,7 @@ class VaultController(
         persistPairing(bind(profile, payload.senderDeviceIDHex, payload.senderDeviceName, payload.linkSecret))
         lockCurrentSession()
         _uiState.update { it.copy(selectedProfileId = profile.id, lastPairedNotice = "已接收配对身份，请输入主密码解锁") }
+        lanServer?.advertise(advertisement())
         return local
     }
 
@@ -1749,7 +1890,8 @@ class VaultController(
                     glyph = glyph,
                     keyGeneration = generation,
                     localDeviceIDBase64 = enc.encodeToString(localDevId),
-                    synologyHub = hubCfg
+                    synologyHub = hubCfg,
+                    lanDiscoveryKey = enc.encodeToString(RustCryptoCore.generateRootKey())
                 )
                 list.add(created)
                 created
@@ -1869,6 +2011,84 @@ class VaultController(
                     )
                 )
             }
+        }
+    }
+
+    /**
+     * Blind-ciphertext bidirectional Synology Hub sync while LOCKED (zero VaultRootKey, zero SecretKey).
+     * Polls `/v0/spaces/{space}/summary` first to skip pagination when digests already match.
+     */
+    suspend fun syncSynologyHubWhileLocked(profileId: String? = null): Pair<Int, Int>? = syncMutex.withLock {
+        if (_uiState.value.isUnlocked) return@withLock null
+        val profile = if (profileId != null) {
+            _uiState.value.profiles.firstOrNull { it.id == profileId }
+        } else {
+            activeProfile
+        } ?: return@withLock null
+        val hub = profile.synologyHub ?: return@withLock null
+        if (!profile.syncWhileLocked || !hub.isApprovedByDSM) return@withLock null
+
+        _uiState.update { it.copy(isSyncing = true) }
+        val client = SynologyHubClient(
+            baseUrl = hub.endpointURL,
+            spaceId = profile.spaceIDString,
+            authTokenProvider = { hub.authToken }
+        )
+        try {
+            val localDigest = storage.objectsDigest(profile.spaceIDString)
+            val summary = runCatching { client.fetchSummary() }.getOrNull()
+            if (summary != null && summary.object_digest == localDigest && summary.has_root_wrap) {
+                if (_uiState.value.isUnlocked) return@withLock null
+                updateProfile(
+                    profile.copy(
+                        pendingHubCount = 0,
+                        synologyHub = hub.copy(lastSyncedAtMs = System.currentTimeMillis(), isSimulatedOffline = false)
+                    )
+                )
+                val notice = KeyfoldI18n.tr(appContext, "sync.lockedSyncDone", "up" to 0, "down" to 0)
+                _uiState.update { it.copy(lockedSyncNotice = notice) }
+                return@withLock (0 to 0)
+            }
+            runCatching { storage.loadWrappedRootKey(profile.spaceIDString) }.getOrNull()?.let { wrap ->
+                client.putRootWrap(wrap)
+            }
+            val result = SyncEngine.syncBlindWhileLocked(
+                transport = client,
+                channel = SyncChannelKind.SYNOLOGY_HUB,
+                vaultId = profile.vaultID,
+                generation = profile.keyGeneration,
+                spaceId = profile.spaceIDString,
+                storage = storage
+            )
+            if (_uiState.value.isUnlocked) return@withLock null
+            val latest = _uiState.value.profiles.firstOrNull { it.id == profile.id } ?: profile
+            val latestHub = latest.synologyHub ?: hub
+            updateProfile(
+                latest.copy(
+                    pendingHubCount = 0,
+                    unverifiedLockedObjectCount = latest.unverifiedLockedObjectCount + result.downloaded,
+                    synologyHub = latestHub.copy(lastSyncedAtMs = System.currentTimeMillis(), isSimulatedOffline = false)
+                )
+            )
+            val notice = KeyfoldI18n.tr(
+                appContext,
+                "sync.lockedSyncDone",
+                "up" to result.uploaded,
+                "down" to result.downloaded
+            )
+            _uiState.update { it.copy(lockedSyncNotice = notice) }
+            result.uploaded to result.downloaded
+        } catch (_: Exception) {
+            if (!_uiState.value.isUnlocked) {
+                val latest = _uiState.value.profiles.firstOrNull { it.id == profile.id }
+                val latestHub = latest?.synologyHub
+                if (latest != null && latestHub != null) {
+                    updateProfile(latest.copy(synologyHub = latestHub.copy(isSimulatedOffline = true)))
+                }
+            }
+            null
+        } finally {
+            _uiState.update { it.copy(isSyncing = false) }
         }
     }
 

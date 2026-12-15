@@ -12,6 +12,7 @@ use std::path::Path;
 
 use crate::security::{
     is_valid_object_id, is_valid_space_id, json_escape, now_unix_secs, sha256_hex,
+    validate_kfr1_for_space, validate_kfw1_for_space,
 };
 use crate::{MAX_OBJECT_BYTES, MAX_ROOT_WRAP_BYTES};
 
@@ -85,10 +86,7 @@ pub fn scrub_ciphertext_integrity(data_dir: &Path) -> IntegrityReport {
         if wrap_path.exists() {
             report.root_wraps_checked += 1;
             match fs::read(&wrap_path) {
-                Ok(bytes)
-                    if bytes.len() >= 25
-                        && bytes.len() <= MAX_ROOT_WRAP_BYTES
-                        && bytes.get(0..4) == Some(b"KFW1") => {}
+                Ok(bytes) if validate_kfw1_for_space(&bytes, &sp).is_ok() => {}
                 _ => report.corrupted_items.push(format!("{sp}/root-key.kfwrap")),
             }
         }
@@ -110,9 +108,7 @@ pub fn scrub_ciphertext_integrity(data_dir: &Path) -> IntegrityReport {
                 report.objects_checked += 1;
                 match fs::read(&path) {
                     Ok(bytes)
-                        if !bytes.is_empty()
-                            && bytes.len() <= MAX_OBJECT_BYTES
-                            && bytes.get(0..4) == Some(b"KFR1")
+                        if validate_kfr1_for_space(&bytes, &sp, MAX_OBJECT_BYTES).is_ok()
                             && sha256_hex(&bytes) == stem => {}
                     _ => report.corrupted_items.push(format!("{sp}/objects/{stem}.kfobj")),
                 }

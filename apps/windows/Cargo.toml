@@ -17,6 +17,7 @@ panic = "deny"
 indexing_slicing = "warn"
 
 [dependencies]
+aes-gcm = "0.11"
 base64ct = { version = "1.8", features = ["alloc"] }
 getrandom = "0.4"
 hmac = "0.13"

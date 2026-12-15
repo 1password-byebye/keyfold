@@ -125,6 +125,119 @@ pub fn is_valid_space_id(space: &str) -> bool {
     hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+pub fn space_id_to_vault_id(space: &str) -> Option<[u8; 16]> {
+    let hex = space.strip_prefix("sp_")?;
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    let raw = hex.as_bytes();
+    for (i, slot) in out.iter_mut().enumerate() {
+        let hi = from_hex_nibble(*raw.get(i * 2)?)?;
+        let lo = from_hex_nibble(*raw.get(i * 2 + 1)?)?;
+        *slot = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+/// Validates canonical encrypted `KFR1` envelope structure AND binds header `vault_id`
+/// strictly to the target anonymous space (`sp_<32hex>`) without ever touching decryption keys.
+pub fn validate_kfr1_for_space(
+    body: &[u8],
+    space: &str,
+    max_bytes: usize,
+) -> Result<(), &'static str> {
+    let Some(expected_vid) = space_id_to_vault_id(space) else {
+        return Err("invalid_space_id");
+    };
+    if body.len() < 107 || body.len() > max_bytes {
+        return Err("plaintext_or_invalid_envelope_rejected");
+    }
+    if body.get(0..4) != Some(b"KFR1") || body.get(4) != Some(&1u8) {
+        return Err("plaintext_or_invalid_envelope_rejected");
+    }
+    if !matches!(body.get(5), Some(1..=3)) {
+        return Err("plaintext_or_invalid_envelope_rejected");
+    }
+    if body.get(6..22) != Some(expected_vid.as_slice()) {
+        return Err("vault_space_mismatch");
+    }
+    let gen_bytes: [u8; 4] = body
+        .get(22..26)
+        .and_then(|s| s.try_into().ok())
+        .ok_or("plaintext_or_invalid_envelope_rejected")?;
+    if u32::from_be_bytes(gen_bytes) == 0 {
+        return Err("plaintext_or_invalid_envelope_rejected");
+    }
+    let parent_count = usize::from(*body.get(58).ok_or("plaintext_or_invalid_envelope_rejected")?);
+    if parent_count > 2 {
+        return Err("plaintext_or_invalid_envelope_rejected");
+    }
+    if parent_count == 2 && body.get(59..91) == body.get(91..123) {
+        return Err("plaintext_or_invalid_envelope_rejected");
+    }
+    let ct_len_offset = 59usize
+        .saturating_add(parent_count.saturating_mul(32))
+        .saturating_add(16)
+        .saturating_add(12);
+    let ct_len_bytes: [u8; 4] = body
+        .get(ct_len_offset..ct_len_offset.saturating_add(4))
+        .and_then(|s| s.try_into().ok())
+        .ok_or("plaintext_or_invalid_envelope_rejected")?;
+    let ct_len = usize::try_from(u32::from_be_bytes(ct_len_bytes))
+        .map_err(|_| "plaintext_or_invalid_envelope_rejected")?;
+    if ct_len < 16 {
+        return Err("plaintext_or_invalid_envelope_rejected");
+    }
+    let expected_total = ct_len_offset
+        .saturating_add(4)
+        .saturating_add(ct_len);
+    if expected_total != body.len() {
+        return Err("plaintext_or_invalid_envelope_rejected");
+    }
+    Ok(())
+}
+
+/// Validates canonical 115-byte `KFW1` root-wrap envelope AND binds `vault_id` to `space`.
+pub fn validate_kfw1_for_space(body: &[u8], space: &str) -> Result<(), &'static str> {
+    let Some(expected_vid) = space_id_to_vault_id(space) else {
+        return Err("invalid_space_id");
+    };
+    if body.len() != 115 || body.get(0..4) != Some(b"KFW1") || body.get(4) != Some(&1u8) {
+        return Err("invalid_root_wrap");
+    }
+    if body.get(5..21) != Some(expected_vid.as_slice()) {
+        return Err("vault_space_mismatch");
+    }
+    let gen_bytes: [u8; 4] = body
+        .get(21..25)
+        .and_then(|s| s.try_into().ok())
+        .ok_or("invalid_root_wrap")?;
+    if u32::from_be_bytes(gen_bytes) == 0 {
+        return Err("invalid_root_wrap");
+    }
+    let ct_len_bytes: [u8; 2] = body
+        .get(65..67)
+        .and_then(|s| s.try_into().ok())
+        .ok_or("invalid_root_wrap")?;
+    if u16::from_be_bytes(ct_len_bytes) != 48 {
+        return Err("invalid_root_wrap");
+    }
+    Ok(())
+}
+
+/// Canonical space object inventory digest (`SHA-256` of sorted lowercase object IDs separated by `\n`).
+/// Identical across Apple, Android, Windows, and `keyfold-syncd`.
+pub fn compute_objects_digest(sorted_ids: &[String]) -> String {
+    let mut hasher = Sha256::new();
+    for id in sorted_ids {
+        hasher.update(id.as_bytes());
+        hasher.update(b"\n");
+    }
+    let digest: [u8; 32] = hasher.finalize().into();
+    bytes_to_hex(&digest)
+}
+
 pub fn is_valid_object_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }

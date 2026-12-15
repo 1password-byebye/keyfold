@@ -1,11 +1,40 @@
 use std::env;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
 use keyfold_syncd::security::{enforce_private_dir_mode, enforce_private_file_mode, random_hex};
 use keyfold_syncd::{DEFAULT_SPACE_QUOTA_BYTES, SyncdConfig, SyncdServer};
+
+fn run_healthcheck(bind: &str) -> bool {
+    let target = if let Some(port) = bind.strip_prefix("0.0.0.0:") {
+        format!("127.0.0.1:{port}")
+    } else if let Some(port) = bind.strip_prefix("[::]:") {
+        format!("[::1]:{port}")
+    } else {
+        bind.to_string()
+    };
+    let Ok(mut stream) = TcpStream::connect(&target) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
+    if stream
+        .write_all(b"GET /v0/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = [0u8; 512];
+    let Ok(n) = stream.read(&mut buf) else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(buf.get(..n).unwrap_or(&[]));
+    head.starts_with("HTTP/1.1 200") && head.contains(r#""status":"ok""#)
+}
 
 fn load_or_generate_admin_secret(data_dir: &Path) -> Option<String> {
     if let Ok(raw) = env::var("KEYFOLD_ADMIN_SECRET") {
@@ -46,6 +75,13 @@ fn load_or_generate_admin_secret(data_dir: &Path) -> Option<String> {
 
 fn main() {
     let bind = env::var("KEYFOLD_BIND").unwrap_or_else(|_| "127.0.0.1:8443".to_string());
+    if env::args().any(|a| a == "--healthcheck") {
+        if run_healthcheck(&bind) {
+            std::process::exit(0);
+        } else {
+            std::process::exit(1);
+        }
+    }
     let admin_bind = env::var("KEYFOLD_ADMIN_BIND")
         .ok()
         .map(|v| v.trim().to_string())

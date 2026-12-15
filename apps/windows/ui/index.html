@@ -54,6 +54,14 @@
       <p id="unlockErr" class="err-text"></p>
       <button id="btnUnlockSubmit" class="btn primary lg" data-i18n="auth.unlockBtn">解锁保险库</button>
 
+      <div id="unlockLockedSyncBox" class="hidden" style="margin-top:12px;text-align:center">
+        <div id="unlockLockedSyncBadge" class="pill" style="display:inline-flex;margin-bottom:6px"></div>
+        <div id="unlockLockedHubWrap" class="hidden">
+          <button id="btnUnlockSyncHub" class="btn link" type="button" data-i18n="sync.lockedSyncHubBtn">同步加密更新</button>
+        </div>
+        <div id="unlockLockedSyncNotice" style="font-size:12px;color:var(--sub);margin-top:4px"></div>
+      </div>
+
       <div class="unlock-links">
         <button id="btnUnlockCreate" class="btn link" data-i18n="auth.createNew">创建新身份</button>
         <button id="btnUnlockPair" class="btn link" data-i18n="auth.receivePairing">从其他设备接收</button>

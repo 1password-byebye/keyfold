@@ -204,7 +204,8 @@ data class PairingSecretPayload(
     val keyGeneration: Int,
     val secretKey: String,        // Base64 of 32-byte SecretKey
     val wrappedRootKey: String,   // Base64 of 115-byte KFW1 envelope
-    val linkSecret: String,
+    val linkSecret: String,       // Base64 of 32-byte pairwise channel secret
+    val lanDiscoveryKey: String,  // Base64 of 32-byte hourly-rotating discovery key
     val senderDeviceName: String,
     val senderDeviceIDHex: String
 ) {
@@ -221,6 +222,7 @@ data class PairingSecretPayload(
             secretKey: ByteArray,
             wrappedRootKey: ByteArray,
             linkSecret: ByteArray,
+            lanDiscoveryKey: ByteArray,
             senderDeviceName: String,
             senderDeviceIDHex: String
         ): PairingSecretPayload {
@@ -233,6 +235,7 @@ data class PairingSecretPayload(
                 secretKey = enc.encodeToString(secretKey),
                 wrappedRootKey = enc.encodeToString(wrappedRootKey),
                 linkSecret = enc.encodeToString(linkSecret),
+                lanDiscoveryKey = enc.encodeToString(lanDiscoveryKey),
                 senderDeviceName = senderDeviceName,
                 senderDeviceIDHex = senderDeviceIDHex
             )
@@ -334,6 +337,9 @@ private data class FrameEnvelope(
     val next: String? = null,
     val deviceName: String? = null,
     val heads: List<String>? = null,
+    val locked: Boolean? = null,
+    val objectDigest: String? = null,
+    val objectCount: Int? = null,
     val pairingOffer: PairingOfferDTO? = null,
     val encapsulatedKeyBase64: String? = null,
     val aadBase64: String? = null
@@ -391,9 +397,24 @@ private object LanFrameCodec {
     }
 }
 
+internal data class PeerCheckpointReply(
+    val heads: List<String>,
+    val locked: Boolean,
+    val objectDigest: String,
+    val objectCount: Int
+)
+
+internal data class PeerCheckpointResult(
+    val deviceName: String,
+    val remoteHeads: List<String>,
+    val remoteLocked: Boolean,
+    val remoteObjectDigest: String?,
+    val remoteObjectCount: Int?
+)
+
 /**
- * Real LAN direct peer server implementing framed Rust `KFS1` ciphertext exchange
- * AND ephemeral X-Wing HPKE face-to-face pairing receiver over TCP + optional Android NSD.
+ * Real LAN direct peer server implementing authenticated LAN v3 ciphertext exchange
+ * (both unlocked verified mode and locked blind-ciphertext mode) AND X-Wing HPKE pairing.
  */
 internal class LanPeerSyncServer(
     private val context: Context?,
@@ -403,12 +424,18 @@ internal class LanPeerSyncServer(
 ) {
     interface Delegate {
         val sessionLock: Any
-        fun identity(): LanIdentity?
+        fun identities(): List<LanIdentity>
         fun deviceName(): String
         fun listObjects(spaceId: String, after: String?): ObjectPage
         fun fetchObject(spaceId: String, objectId: String): ByteArray?
         fun receiveObject(spaceId: String, peerId: String, objectId: String, bytes: ByteArray): Boolean
-        fun exchangeCheckpoint(spaceId: String, peerId: String, remote: List<String>): List<String>
+        fun exchangeCheckpoint(
+            spaceId: String,
+            peerId: String,
+            remote: List<String>,
+            remoteLocked: Boolean,
+            remoteDigest: String?
+        ): PeerCheckpointReply
         fun activePairingSession(): EphemeralPairingSession?
         fun onPairingRejected(session: EphemeralPairingSession)
         fun onPairingReceived(payload: PairingSecretPayload, session: EphemeralPairingSession): String?
@@ -518,18 +545,21 @@ internal class LanPeerSyncServer(
                     LanFrameCodec.sendFrame(output, env, body)
                     return
                 }
-                if (hello.op != "HELLO2") return
+                if (hello.op != "HELLO3") return
                 val tag = hello.tag ?: return
                 val c = hello.nonce ?: return
-                val identity = delegate.identity() ?: return
+                val allIdentities = delegate.identities()
+                val identity = allIdentities.firstOrNull { it.contacts[tag] != null } ?: return
                 val link = identity.contacts[tag] ?: return
                 val nonce = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey())
                 val channel = LanChannel(link, tag, identity.tag, c, nonce)
-                LanFrameCodec.sendFrame(output, FrameEnvelope("HELLO2_OK", tag = identity.tag, nonce = nonce, proof = channel.proof))
+                LanFrameCodec.sendFrame(output, FrameEnvelope("HELLO3_OK", tag = identity.tag, nonce = nonce, proof = channel.proof))
                 val (req, body) = LanFrameCodec.receiveSecure(input, channel, false)
                 val (env, result) = synchronized(delegate.sessionLock) {
-                    val current = delegate.identity() ?: return
-                    if (req.spaceID != current.space || current.contacts[tag]?.key?.contentEquals(link.key) != true) return
+                    val live = delegate.identities().firstOrNull {
+                        it.space == identity.space && it.contacts[tag]?.key?.contentEquals(link.key) == true
+                    } ?: return
+                    if (req.spaceID != live.space) return
                     if (req.op !in setOf("LIST", "FETCH", "PUT", "CHECKPOINT")) return
                     if (req.objectID != null && (req.objectID.length != 64 || req.objectID.hexToBytesOrNull() == null)) return
                     process(req, body, link.deviceID)
@@ -583,12 +613,21 @@ internal class LanPeerSyncServer(
             "CHECKPOINT" -> {
                 val spaceId = req.spaceID
                     ?: return FrameEnvelope(op = "ERR", ok = false, error = "missing_space") to ByteArray(0)
-                val heads = delegate.exchangeCheckpoint(spaceId, requireNotNull(peerId), requireNotNull(req.heads))
+                val reply = delegate.exchangeCheckpoint(
+                    spaceId,
+                    requireNotNull(peerId),
+                    req.heads ?: emptyList(),
+                    req.locked ?: false,
+                    req.objectDigest
+                )
                 FrameEnvelope(
                     op = "CHECKPOINT_OK",
                     ok = true,
                     deviceName = delegate.deviceName(),
-                    heads = heads
+                    heads = reply.heads,
+                    locked = reply.locked,
+                    objectDigest = reply.objectDigest,
+                    objectCount = reply.objectCount
                 ) to ByteArray(0)
             }
 
@@ -654,9 +693,9 @@ internal class LanPeerTransport(
                 val identity = current.invoke() ?: throw LanPeerException("请先解锁")
                 require(identity.space == spaceId)
                 val c = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey())
-                LanFrameCodec.sendFrame(out, FrameEnvelope("HELLO2", tag = identity.tag, nonce = c))
+                LanFrameCodec.sendFrame(out, FrameEnvelope("HELLO3", tag = identity.tag, nonce = c))
                 val ack = LanFrameCodec.receiveFrame(input).first
-                if (ack.op != "HELLO2_OK") throw LanPeerException("无法核验对端，请确认双方已解锁并完成配对")
+                if (ack.op != "HELLO3_OK") throw LanPeerException("无法核验对端，请确认双方已完成配对")
                 val tag = ack.tag ?: throw LanPeerException("设备未配对")
                 val link = identity.contacts[tag] ?: throw LanPeerException("设备未配对")
                 val channel = LanChannel(link, identity.tag, tag, c, requireNotNull(ack.nonce))
@@ -717,9 +756,27 @@ internal class LanPeerTransport(
         return payload
     }
 
-    suspend fun exchangeCheckpoint(localHeads: List<String>): Pair<String, List<String>> {
-        val (resp, _) = request(FrameEnvelope(op = "CHECKPOINT", spaceID = spaceId, heads = localHeads))
-        return (resp.deviceName ?: "可信设备") to (resp.heads ?: emptyList())
+    suspend fun exchangeCheckpoint(
+        localHeads: List<String>,
+        localLocked: Boolean = false,
+        localObjectDigest: String? = null
+    ): PeerCheckpointResult {
+        val (resp, _) = request(
+            FrameEnvelope(
+                op = "CHECKPOINT",
+                spaceID = spaceId,
+                heads = localHeads,
+                locked = localLocked,
+                objectDigest = localObjectDigest
+            )
+        )
+        return PeerCheckpointResult(
+            deviceName = resp.deviceName ?: "可信设备",
+            remoteHeads = resp.heads ?: emptyList(),
+            remoteLocked = resp.locked ?: false,
+            remoteObjectDigest = resp.objectDigest,
+            remoteObjectCount = resp.objectCount
+        )
     }
 
     suspend fun fetchPairingOffer(): PairingOfferDTO {

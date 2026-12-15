@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 #if os(macOS)
 import Security
@@ -131,6 +132,7 @@ public final class EncryptedVaultStorage: Sendable {
         let hub: SynologyHubConfig?
         let defaults: [String: UUID]
         let links: [String: Data]?
+        let discoveryKey: Data?
     }
 
     // A separate device-local key, never the paired Secret Key or vault root key.
@@ -148,7 +150,7 @@ public final class EncryptedVaultStorage: Sendable {
         var migrate = false
         for i in profiles.indices {
             let profile = profiles[i]
-            if profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty || profile.conflictItemTitle != nil {
+            if profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty || profile.conflictItemTitle != nil || profile.lanDiscoveryKey != nil || profile.lanLinks != nil {
                 migrate = true
             }
             guard let sealed = profile.sealedLocalSettings else {
@@ -165,6 +167,7 @@ public final class EncryptedVaultStorage: Sendable {
             profiles[i].synologyHub = settings.hub
             profiles[i].defaultAccountIDs = settings.defaults
             profiles[i].lanLinks = settings.links
+            profiles[i].lanDiscoveryKey = settings.discoveryKey
             profiles[i].sealedLocalSettings = nil
         }
         // Only replace the legacy catalog once all profiles can be read and sealed.
@@ -177,7 +180,7 @@ public final class EncryptedVaultStorage: Sendable {
         let catalog = try profiles.map { profile in
             var entry = profile
             entry.conflictItemTitle = nil // Reconstructed from authenticated objects on unlock.
-            guard profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty || profile.lanLinks != nil else { return entry }
+            guard profile.synologyHub != nil || !profile.defaultAccountIDs.isEmpty || profile.lanLinks != nil || profile.lanDiscoveryKey != nil else { return entry }
             let account = Self.settingsKeyID(profile)
             var key: Data
             do {
@@ -187,12 +190,18 @@ public final class EncryptedVaultStorage: Sendable {
                 try keys.saveSecretKey(key, forVaultID: account, requireBiometry: false)
             }
             defer { key.resetBytes(in: 0..<key.count) }
-            let settings = LocalSettings(hub: profile.synologyHub, defaults: profile.defaultAccountIDs, links: profile.lanLinks)
+            let settings = LocalSettings(
+                hub: profile.synologyHub,
+                defaults: profile.defaultAccountIDs,
+                links: profile.lanLinks,
+                discoveryKey: profile.lanDiscoveryKey
+            )
             entry.sealedLocalSettings = try RustCryptoCore.sealItemRecord(
                 rootKey: key, vaultID: profile.vaultID, generation: profile.keyGeneration,
                 revisionID: RustCryptoCore.generateRootKey(), authorDeviceID: profile.localDeviceID,
                 plaintext: encoder.encode(settings)
             ).sealedBytes
+            entry.lanDiscoveryKey = nil
             entry.lanLinks = nil
             entry.synologyHub = nil
             entry.defaultAccountIDs = [:]
@@ -254,8 +263,34 @@ public final class EncryptedVaultStorage: Sendable {
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
         return files
             .filter { $0.pathExtension == "kfobj" }
-            .map { $0.deletingPathExtension().lastPathComponent }
+            .map { $0.deletingPathExtension().lastPathComponent.lowercased() }
             .sorted()
+    }
+
+    /// Canonical space object inventory digest (`SHA-256` of sorted lowercase IDs separated by `\n`).
+    /// Identical across Apple, Android, Windows, and `keyfold-syncd`.
+    public func objectsDigest(spaceID: String) throws -> String {
+        let ids = try listSealedObjectIDs(spaceID: spaceID)
+        var hasher = SHA256()
+        for id in ids {
+            hasher.update(data: Data(id.utf8))
+            hasher.update(data: Data("\n".utf8))
+        }
+        return Data(hasher.finalize()).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public func totalObjectsBytes(spaceID: String) -> UInt64 {
+        guard let dir = try? objectsDir(for: spaceID),
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return 0
+        }
+        var total: UInt64 = 0
+        for file in files where file.pathExtension == "kfobj" {
+            if let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0 {
+                total = total &+ UInt64(size)
+            }
+        }
+        return total
     }
 
     public func hasSealedObject(objectIDHex: String, spaceID: String) -> Bool {

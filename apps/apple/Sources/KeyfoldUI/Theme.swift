@@ -786,6 +786,8 @@ public struct InlineSyncStatusLink: View {
             return ("cloud", "已同步到群晖，待与其他设备核对", Indigo21.pending)
         case .p2pVerified(let peer, _):
             return ("checkmark.shield", "已与 \(peer) 核对", Indigo21.ok)
+        case .peerDeliveredPendingUnlock(let peer, _):
+            return ("lock.shield", kfTr("sync.state.peerDeliveredPeer", ["peer": peer]), Indigo21.pending)
         case .localOnly:
             return ("iphone", "仅保存在本机", Indigo21.sub)
         case .queued:

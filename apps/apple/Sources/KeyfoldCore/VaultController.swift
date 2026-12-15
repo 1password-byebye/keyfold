@@ -96,26 +96,81 @@ public final class VaultController: ObservableObject {
     private var lanServer: LANPeerSyncServer?
     private var startingServer: Task<UInt16, Error>?
     private var advertiseLAN = false
+    private var tagRotationTask: Task<Void, Never>?
     private var pairExpiry: Task<Void, Never>?
     @Published public private(set) var pairingCode: String?
-    private var lanIdentity: LANIdentity? {
-        guard isUnlocked, let profile = activeProfile, let box = activeRootKey else { return nil }
-        return box.withBytes { LANIdentity(profile: profile, root: $0) }
+    @Published public private(set) var lockedSyncNotice: String?
+
+    /// Active LAN v3 identities authorized to serve requests RIGHT NOW.
+    /// - Unlocked: ONLY the single unlocked identity (strict multi-identity isolation).
+    /// - Locked: all paired identities with `syncWhileLocked == true` (blind ciphertext mode, zero VaultRootKey).
+    private var lanIdentities: [LANIdentity] {
+        if isUnlocked {
+            guard let profile = activeProfile,
+                  let identity = LANIdentity(profile: profile, isLocked: false),
+                  !identity.contacts.isEmpty else { return [] }
+            return [identity]
+        }
+        return profiles.compactMap { profile in
+            guard profile.syncWhileLocked,
+                  let identity = LANIdentity(profile: profile, isLocked: true),
+                  !identity.contacts.isEmpty else { return nil }
+            return identity
+        }
     }
+
+    private var lanIdentity: LANIdentity? {
+        guard isUnlocked, let profile = activeProfile else { return nil }
+        return LANIdentity(profile: profile, isLocked: false)
+    }
+
     private var lanServiceName: String? {
         if let offer = activePairingOffer { return offer.serviceName }
-        guard let identity = lanIdentity, !identity.contacts.isEmpty else { return nil }
-        return identity.tag
+        if isUnlocked {
+            guard let identity = lanIdentity, !identity.contacts.isEmpty else { return nil }
+            return identity.tag
+        }
+        if let active = activeProfile, active.syncWhileLocked,
+           let identity = LANIdentity(profile: active, isLocked: true), !identity.contacts.isEmpty {
+            return identity.tag
+        }
+        return lanIdentities.first?.tag
     }
+
+    /// Stable trigger key for starting passive locked-state LAN sync on app launch / lock.
+    public var lockedPassiveSyncKey: String {
+        guard !isUnlocked else { return "" }
+        let eligible = profiles
+            .filter { $0.syncWhileLocked && !($0.lanLinks ?? [:]).isEmpty }
+            .map { $0.id.uuidString }
+            .sorted()
+            .joined(separator: ",")
+        return eligible
+    }
+
     private func refreshAdvertisement() {
         if advertiseLAN { lanServer?.advertise(lanServiceName) }
+    }
+
+    private func startTagRotationTimer() {
+        tagRotationTask?.cancel()
+        tagRotationTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let now = Date().timeIntervalSince1970
+                let nextHour = (floor(now / 3600.0) + 1.0) * 3600.0 + 2.0
+                let sleepSecs = max(5.0, nextHour - now)
+                do { try await Task.sleep(for: .seconds(sleepSecs)) } catch { return }
+                guard let self, self.lanServer != nil else { return }
+                self.refreshAdvertisement()
+            }
+        }
     }
 
     public var lanDeviceLabel: String? { lanIdentity.map { String($0.tag.suffix(6)) } }
     public var hasLANPeers: Bool { lanIdentity?.contacts.isEmpty == false }
 
     public func lanLabel(for peer: TrustedPeer) -> String? {
-        guard let tag = lanIdentity?.contacts.first(where: { $0.value.deviceID == peer.deviceIDHex })?.key else { return nil }
+        guard let tag = lanIdentity?.peerTags[peer.deviceIDHex] else { return nil }
         return String(tag.suffix(6))
     }
 
@@ -237,8 +292,11 @@ public final class VaultController: ObservableObject {
             updated.hasConflict = !unlocked.state.conflicts.isEmpty
             updated.conflictItemTitle = unlocked.state.conflicts.first?.itemTitle
             updated.missingParentHex = unlocked.state.missingParentHex
+            updated.unverifiedLockedObjectCount = 0
             updateProfile(updated)
             isUnlocked = true
+            lockedSyncNotice = nil
+            refreshAdvertisement()
             refreshBiometricQuickUnlockFlag()
             scheduleAutoFillIndexSync()
             return true
@@ -747,12 +805,14 @@ public final class VaultController: ObservableObject {
             requireBiometry: requireBiometry
         )
 
+        let discoveryKey = try RustCryptoCore.generateRootKey()
         let profile = IdentityProfile(
             vaultID: cryptoResult.vaultID,
             displayName: trimmed,
             glyph: glyph,
             keyGeneration: 1,
-            localDeviceID: cryptoResult.deviceID
+            localDeviceID: cryptoResult.deviceID,
+            lanDiscoveryKey: discoveryKey
         )
 
         try storage.saveWrappedRootKey(cryptoResult.wrappedRoot, spaceID: profile.spaceIDString)
@@ -960,8 +1020,11 @@ public final class VaultController: ObservableObject {
             updated.hasConflict = !unlocked.state.conflicts.isEmpty
             updated.conflictItemTitle = unlocked.state.conflicts.first?.itemTitle
             updated.missingParentHex = unlocked.state.missingParentHex
+            updated.unverifiedLockedObjectCount = 0
             updateProfile(updated)
             isUnlocked = true
+            lockedSyncNotice = nil
+            refreshAdvertisement()
             refreshBiometricQuickUnlockFlag()
             scheduleAutoFillIndexSync()
             return true
@@ -998,6 +1061,29 @@ public final class VaultController: ObservableObject {
         items.removeAll(keepingCapacity: false)
         conflicts.removeAll(keepingCapacity: false)
         isUnlocked = false
+        refreshAdvertisement()
+    }
+
+    /// Toggles per-identity blind ciphertext sync while locked (`syncWhileLocked`).
+    public func setSyncWhileLocked(_ enabled: Bool) {
+        guard var profile = activeProfile else { return }
+        profile.syncWhileLocked = enabled
+        updateProfile(profile)
+        refreshAdvertisement()
+    }
+
+    /// Starts the passive LAN listener while locked when at least one paired identity enables `syncWhileLocked`.
+    public func prepareLockedPassiveSync() async {
+        guard !isUnlocked, !lanIdentities.isEmpty else {
+            refreshAdvertisement()
+            return
+        }
+        do {
+            _ = try await startLANServer()
+            refreshAdvertisement()
+        } catch {
+            lanServerError = error.localizedDescription
+        }
     }
 
     // MARK: - Save / Edit Encrypted Login Item (with Multi-Account & Custom Sections)
@@ -1234,7 +1320,7 @@ public final class VaultController: ObservableObject {
         let vaultStorage = try self.storage
 
         let delegate = LANPeerSyncServer.Delegate(
-            identity: { [weak self] in self?.lanIdentity },
+            identities: { [weak self] in self?.lanIdentities ?? [] },
             deviceName: { deviceName },
             listObjects: { spaceID, after in
                 let allIDs = (try? vaultStorage.listSealedObjectIDs(spaceID: spaceID)) ?? []
@@ -1247,33 +1333,78 @@ public final class VaultController: ObservableObject {
                 try? vaultStorage.loadSealedObject(objectIDHex: objectID, spaceID: spaceID)
             },
             receiveObject: { [weak self] spaceID, peerID, objectID, bytes in
+                guard let self else { return false }
                 do {
-                    guard let self, let box = self.activeRootKey, let p = self.activeProfile, self.isUnlocked,
-                          p.spaceIDString == spaceID else { return false }
-                    _ = try box.withBytes { root in
-                        try RustCryptoCore.openItemRecord(rootKey: root, expectedVaultID: p.vaultID,
-                                                         expectedGeneration: p.keyGeneration, sealedBytes: bytes)
+                    if self.isUnlocked, let box = self.activeRootKey, let p = self.activeProfile {
+                        guard p.spaceIDString == spaceID else { return false }
+                        _ = try box.withBytes { root in
+                            try RustCryptoCore.openItemRecord(rootKey: root, expectedVaultID: p.vaultID,
+                                                             expectedGeneration: p.keyGeneration, sealedBytes: bytes)
+                        }
+                        if vaultStorage.hasSealedObject(objectIDHex: objectID, spaceID: spaceID) { return true }
+                        try vaultStorage.saveSealedObject(bytes, objectIDHex: objectID, spaceID: spaceID)
+                        try self.refreshReconstructedStateIfUnlocked(newVersions: 1, from: peerID)
+                        return true
                     }
+                    // Locked blind-ciphertext mode: ZERO VaultRootKey touched!
+                    guard !self.isUnlocked,
+                          var lockedProfile = self.profiles.first(where: {
+                              $0.spaceIDString == spaceID && $0.syncWhileLocked && $0.lanLinks?[peerID] != nil
+                          }) else { return false }
+                    guard SyncEngine.validateBlindKFR1(
+                        bytes,
+                        expectedVaultID: lockedProfile.vaultID,
+                        expectedGeneration: lockedProfile.keyGeneration,
+                        expectedObjectIDHex: objectID
+                    ) else { return false }
                     if vaultStorage.hasSealedObject(objectIDHex: objectID, spaceID: spaceID) { return true }
+                    let currentCount = (try? vaultStorage.listSealedObjectIDs(spaceID: spaceID).count) ?? 0
+                    let currentBytes = vaultStorage.totalObjectsBytes(spaceID: spaceID)
+                    guard currentCount < SyncEngine.maxLockedObjectCount,
+                          currentBytes &+ UInt64(bytes.count) <= SyncEngine.maxLockedSpaceBytes else {
+                        return false
+                    }
                     try vaultStorage.saveSealedObject(bytes, objectIDHex: objectID, spaceID: spaceID)
-                    try self.refreshReconstructedStateIfUnlocked(newVersions: 1, from: peerID)
+                    lockedProfile.unverifiedLockedObjectCount += 1
+                    self.updateProfile(lockedProfile)
                     return true
                 } catch {
                     return false
                 }
             },
-            exchangeCheckpoint: { [weak self] spaceID, peerID, remote in
-                guard let self else { return [] }
-                let local = self.cachedHeadsBySpace[spaceID] ?? []
-                // The peer can initiate the transfer. Publish success on both devices only
-                // after the authenticated checkpoint matches the current unlocked vault.
-                if var profile = self.activeProfile, profile.spaceIDString == spaceID,
-                   profile.missingParentHex == nil, Set(local) == Set(remote) {
-                    Self.recordPeerVerification(&profile, deviceID: peerID)
-                    self.automaticLAN.clearPending(peerID)
-                    self.updateProfile(profile)
+            exchangeCheckpoint: { [weak self] spaceID, peerID, remote, remoteLocked, _ in
+                guard let self else {
+                    return PeerCheckpointReply(heads: [], locked: true, objectDigest: "", objectCount: 0)
                 }
-                return local
+                let objectIDs = (try? vaultStorage.listSealedObjectIDs(spaceID: spaceID)) ?? []
+                let objectDigest = (try? vaultStorage.objectsDigest(spaceID: spaceID)) ?? ""
+                if self.isUnlocked, var profile = self.activeProfile, profile.spaceIDString == spaceID {
+                    let local = self.cachedHeadsBySpace[spaceID] ?? []
+                    // Publish verified status ONLY when both sides are unlocked and DAG heads match.
+                    if !remoteLocked, profile.missingParentHex == nil, Set(local) == Set(remote) {
+                        Self.recordPeerVerification(&profile, deviceID: peerID)
+                        self.automaticLAN.clearPending(peerID)
+                        self.updateProfile(profile)
+                    }
+                    return PeerCheckpointReply(
+                        heads: local,
+                        locked: false,
+                        objectDigest: objectDigest,
+                        objectCount: objectIDs.count
+                    )
+                }
+                if !self.isUnlocked,
+                   self.profiles.contains(where: {
+                       $0.spaceIDString == spaceID && $0.syncWhileLocked && $0.lanLinks?[peerID] != nil
+                   }) {
+                    return PeerCheckpointReply(
+                        heads: [],
+                        locked: true,
+                        objectDigest: objectDigest,
+                        objectCount: objectIDs.count
+                    )
+                }
+                return PeerCheckpointReply(heads: [], locked: true, objectDigest: "", objectCount: 0)
             },
             activePairingSession: { [weak self] in self?.currentPairingSession },
             onPairingRejected: { [weak self] session in
@@ -1303,6 +1434,7 @@ public final class VaultController: ObservableObject {
                 guard lanServer === server else { throw CancellationError() }
                 lanListeningPort = bound
                 refreshAdvertisement()
+                if advertiseBonjour { startTagRotationTimer() }
                 return bound
             } catch {
                 if lanServer === server { stopLANServer() }
@@ -1316,6 +1448,8 @@ public final class VaultController: ObservableObject {
     public func stopLANServer() {
         stopAutomaticLANSync()
         cancelReceivingPairing()
+        tagRotationTask?.cancel()
+        tagRotationTask = nil
         lanServer?.stop()
         startingServer = nil
         lanServer = nil
@@ -1331,9 +1465,20 @@ public final class VaultController: ObservableObject {
     }
 
     private static func recordPeerVerification(_ profile: inout IdentityProfile, deviceID: String?) {
-        profile.lastPeerVerifiedAt = Date()
+        let now = Date()
+        profile.lastPeerVerifiedAt = now
         if let deviceID, let i = profile.trustedPeers.firstIndex(where: { $0.deviceIDHex == deviceID }) {
-            profile.trustedPeers[i].lastVerifiedAt = profile.lastPeerVerifiedAt
+            profile.trustedPeers[i].lastVerifiedAt = now
+            profile.trustedPeers[i].pendingVersions = 0
+        }
+        profile.pendingPeerCount = profile.trustedPeers.compactMap(\.pendingVersions).max() ?? 0
+    }
+
+    private static func recordPeerCiphertextDelivery(_ profile: inout IdentityProfile, deviceID: String?) {
+        let now = Date()
+        profile.lastPeerDeliveredAt = now
+        if let deviceID, let i = profile.trustedPeers.firstIndex(where: { $0.deviceIDHex == deviceID }) {
+            profile.trustedPeers[i].lastCiphertextDeliveredAt = now
             profile.trustedPeers[i].pendingVersions = 0
         }
         profile.pendingPeerCount = profile.trustedPeers.compactMap(\.pendingVersions).max() ?? 0
@@ -1344,7 +1489,7 @@ public final class VaultController: ObservableObject {
     public func syncWithTransport(
         _ transport: any CiphertextTransport,
         channel: SyncChannelKind,
-        checkpointVerifier: (@Sendable ([String]) async throws -> Bool)? = nil
+        checkpointVerifier: (@Sendable ([String], String) async throws -> CheckpointOutcome)? = nil
     ) async throws -> SyncRunSummary {
         guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
             throw SyncEngineError.locked
@@ -1412,14 +1557,21 @@ public final class VaultController: ObservableObject {
             automaticLAN.changed(except: peer?.peerID)
             scheduleAutoFillIndexSync()
         }
-        if channel == .peerDirect && !summary.checkpointVerified {
-            updated.lastPeerVerifiedAt = nil
-        } else if channel == .peerDirect {
+        if channel == .peerDirect && summary.checkpointVerified {
             Self.recordPeerVerification(&updated, deviceID: peer?.peerID)
             if let peer, let id = peer.peerID {
                 automaticLAN.remember(peer.endpoint, for: id)
                 automaticLAN.clearPending(id)
             }
+        } else if channel == .peerDirect && summary.peerLockedDelivered {
+            // Honest delivery status: ciphertext reached the locked peer, awaiting peer unlock for DAG verification.
+            Self.recordPeerCiphertextDelivery(&updated, deviceID: peer?.peerID)
+            if let peer, let id = peer.peerID {
+                automaticLAN.remember(peer.endpoint, for: id)
+                automaticLAN.clearPending(id)
+            }
+        } else if channel == .peerDirect {
+            updated.lastPeerVerifiedAt = nil
         } else {
             updated.pendingHubCount = 0
             if var hub = updated.synologyHub {
@@ -1462,9 +1614,16 @@ public final class VaultController: ObservableObject {
             guard let self, self.activeRootKey === root else { return nil }
             return self.lanIdentity
         }
-        return try await syncWithTransport(transport, channel: .peerDirect, checkpointVerifier: { localHeads in
-            let remote = try await transport.exchangeCheckpoint(localHeads: localHeads)
-            return Set(localHeads) == Set(remote.remoteHeads)
+        return try await syncWithTransport(transport, channel: .peerDirect, checkpointVerifier: { localHeads, localDigest in
+            let remote = try await transport.exchangeCheckpoint(
+                localHeads: localHeads,
+                localLocked: false,
+                localObjectDigest: localDigest
+            )
+            if remote.remoteLocked {
+                return remote.remoteObjectDigest == localDigest ? .peerLockedDelivered : .mismatch
+            }
+            return Set(localHeads) == Set(remote.remoteHeads) ? .verified : .mismatch
         })
     }
 
@@ -1551,6 +1710,15 @@ public final class VaultController: ObservableObject {
         let secretKey = try keychain.loadSecretKey(forVaultID: profile.vaultID)
         let wrappedRoot = try storage.loadWrappedRootKey(spaceID: profile.spaceIDString)
         let senderDevHex = profile.localDeviceID.map { String(format: "%02x", $0) }.joined()
+        let discoveryKey: Data
+        if let existingKey = profile.lanDiscoveryKey, existingKey.count == 32 {
+            discoveryKey = existingKey
+        } else {
+            discoveryKey = try RustCryptoCore.generateRootKey()
+            var mutable = profile
+            mutable.lanDiscoveryKey = discoveryKey
+            try persistPairing(mutable)
+        }
 
         let payload = PairingSecretPayload(
             vaultID: profile.vaultID,
@@ -1560,6 +1728,7 @@ public final class VaultController: ObservableObject {
             secretKey: secretKey,
             wrappedRootKey: wrappedRoot,
             linkSecret: linkSecret,
+            lanDiscoveryKey: discoveryKey,
             senderDeviceName: currentDeviceDisplayName(),
             senderDeviceIDHex: senderDevHex
         )
@@ -1620,6 +1789,7 @@ public final class VaultController: ObservableObject {
     private func importPairedPayload(_ payload: PairingSecretPayload) throws -> String {
         if let catalogError { throw catalogError }
         guard payload.vaultID.count == 16, payload.secretKey.count == 32, payload.linkSecret.count == 32,
+              payload.lanDiscoveryKey.count == 32,
               payload.wrappedRootKey.count == 115, payload.wrappedRootKey.starts(with: Data("KFW1".utf8)),
               LANIdentity.validID(payload.senderDeviceIDHex), payload.keyGeneration > 0 else {
             throw LANPeerError.malformedFrame
@@ -1629,10 +1799,14 @@ public final class VaultController: ObservableObject {
             guard try keychain.loadSecretKey(forVaultID: existing.vaultID) == payload.secretKey,
                   existing.keyGeneration == payload.keyGeneration else { throw LANPeerError.fingerprintMismatch }
             profile = existing
+            if profile.lanDiscoveryKey == nil {
+                profile.lanDiscoveryKey = payload.lanDiscoveryKey
+            }
         } else {
             profile = IdentityProfile(vaultID: payload.vaultID, displayName: payload.displayName,
                 glyph: IdentityGlyph(rawValue: payload.glyphRaw) ?? .user, keyGeneration: payload.keyGeneration,
-                localDeviceID: try RustCryptoCore.generateVaultID())
+                localDeviceID: try RustCryptoCore.generateVaultID(),
+                lanDiscoveryKey: payload.lanDiscoveryKey)
             try keychain.saveSecretKey(payload.secretKey, forVaultID: payload.vaultID, requireBiometry: true)
             try storage.saveWrappedRootKey(payload.wrappedRootKey, spaceID: profile.spaceIDString)
         }
@@ -1643,6 +1817,7 @@ public final class VaultController: ObservableObject {
         lockCurrentSession()
         selectedProfileID = profile.id
         refreshBiometricQuickUnlockFlag()
+        refreshAdvertisement()
         lastPairedNotice = "已接收身份「\(profile.displayName)」，请输入主密码解锁"
         return localID
     }
@@ -1780,13 +1955,15 @@ public final class VaultController: ObservableObject {
         if let existing = profiles.first(where: { $0.vaultID == vaultID }) {
             profile = existing
         } else {
+            let discoveryKey = try RustCryptoCore.generateRootKey()
             profile = IdentityProfile(
                 vaultID: vaultID,
                 displayName: trimmed,
                 glyph: glyph,
                 keyGeneration: generation,
                 localDeviceID: localDevID,
-                synologyHub: hubCfg
+                synologyHub: hubCfg,
+                lanDiscoveryKey: discoveryKey
             )
             profiles.append(profile)
         }
@@ -1933,6 +2110,87 @@ public final class VaultController: ObservableObject {
                 "更改已保存在本机，网络恢复后可继续同步。"
             ]
             updateProfile(profile)
+        }
+    }
+
+    /// Blind-ciphertext bidirectional Synology Hub sync while LOCKED (zero VaultRootKey, zero SecretKey).
+    /// Polls `/v0/spaces/{space}/summary` first to skip full pagination when object digests match.
+    @discardableResult
+    public func syncSynologyHubWhileLocked(profileID: UUID? = nil) async -> (uploaded: Int, downloaded: Int)? {
+        guard !isUnlocked, !isSyncing else { return nil }
+        let targetProfile: IdentityProfile?
+        if let profileID {
+            targetProfile = profiles.first(where: { $0.id == profileID })
+        } else {
+            targetProfile = activeProfile
+        }
+        guard var profile = targetProfile,
+              profile.syncWhileLocked,
+              var hub = profile.synologyHub,
+              hub.isApprovedByDSM,
+              let baseURL = URL(string: hub.endpointURL) else {
+            return nil
+        }
+
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let token = hub.authToken
+        let client = SynologyHubClient(
+            baseURL: baseURL,
+            spaceID: profile.spaceIDString,
+            deviceAuthTokenProvider: { token }
+        )
+        do {
+            let vaultStorage = try self.storage
+            let localDigest = try vaultStorage.objectsDigest(spaceID: profile.spaceIDString)
+            if let summary = try? await client.fetchSummary(),
+               summary.objectDigest == localDigest,
+               summary.hasRootWrap {
+                guard !isUnlocked else { return nil }
+                hub.lastSyncedAt = Date()
+                hub.isSimulatedOffline = false
+                profile.synologyHub = hub
+                profile.pendingHubCount = 0
+                updateProfile(profile)
+                lockedSyncNotice = kfTr("sync.lockedSyncDone", ["up": "0", "down": "0"])
+                return (0, 0)
+            }
+            if let wrappedRoot = try? vaultStorage.loadWrappedRootKey(spaceID: profile.spaceIDString) {
+                try await client.putRootWrap(wrappedRoot)
+            }
+            let result = try await SyncEngine.syncBlindWhileLocked(
+                transport: client,
+                channel: .synologyHub,
+                vaultID: profile.vaultID,
+                generation: profile.keyGeneration,
+                spaceID: profile.spaceIDString,
+                storage: vaultStorage
+            )
+            guard !isUnlocked else { return nil }
+            if var latest = profiles.first(where: { $0.id == profile.id }) {
+                if var latestHub = latest.synologyHub {
+                    latestHub.lastSyncedAt = Date()
+                    latestHub.isSimulatedOffline = false
+                    latest.synologyHub = latestHub
+                }
+                latest.pendingHubCount = 0
+                latest.unverifiedLockedObjectCount += result.downloaded
+                updateProfile(latest)
+            }
+            lockedSyncNotice = kfTr("sync.lockedSyncDone", [
+                "up": String(result.uploaded),
+                "down": String(result.downloaded)
+            ])
+            return (result.uploaded, result.downloaded)
+        } catch {
+            guard !isUnlocked else { return nil }
+            if var latest = profiles.first(where: { $0.id == profile.id }), var latestHub = latest.synologyHub {
+                latestHub.isSimulatedOffline = true
+                latest.synologyHub = latestHub
+                updateProfile(latest)
+            }
+            return nil
         }
     }
 

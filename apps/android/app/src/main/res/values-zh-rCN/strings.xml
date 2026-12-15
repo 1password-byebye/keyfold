@@ -455,7 +455,7 @@
     <string name="kf_perm_mac_screenCapture">点击“截屏扫码”后，Keyfold 会读取所选区域里的二维码。画面只在本机处理，不会录制或上传。</string>
     <string name="kf_sync_auditLog">最近的同步记录</string>
     <string name="kf_sync_autoLAN">保存更改后，会自动同步到在线的已配对设备。</string>
-    <string name="kf_sync_autoWaiting">正在查找已配对设备。在同一局域网内解锁两端的 Keyfold，记录会自动同步。</string>
+    <string name="kf_sync_autoWaiting">正在查找已配对设备。连在同一局域网内时，已配对设备（含开启锁定同步的设备）会自动同步密文。</string>
     <string name="kf_sync_conflictsAdopt">保留这个版本</string>
     <string name="kf_sync_conflictsClean">没有需要处理的版本冲突</string>
     <string name="kf_sync_conflictsDemo">模拟版本冲突</string>
@@ -473,6 +473,10 @@
     <string name="kf_sync_lanListening">本机端口 {port}</string>
     <string name="kf_sync_lanSyncNow">手动连接设备</string>
     <string name="kf_sync_lanTitle">与附近的设备同步</string>
+    <string name="kf_sync_lockedStandby">锁定同步已就绪（仅收发密文，零明文）</string>
+    <string name="kf_sync_lockedSyncDone">已完成密文同步（上传 {up} 项，接收 {down} 项），解锁后自动校验生效。</string>
+    <string name="kf_sync_lockedSyncHubBtn">同步加密更新</string>
+    <string name="kf_sync_lockedWaitingBadge">已收到 {count} 项加密更新，解锁后生效</string>
     <string name="kf_sync_now">立即同步</string>
     <string name="kf_sync_pairConfirmSend">核对码一致，允许同步</string>
     <string name="kf_sync_pairFetchOffer">连接并核对</string>
@@ -487,10 +491,14 @@
     <string name="kf_sync_state_hubUnverified">已同步，尚未与其他设备核对</string>
     <string name="kf_sync_state_localOnly">仅存本机</string>
     <string name="kf_sync_state_p2pVerified">两台设备的记录一致</string>
+    <string name="kf_sync_state_peerDelivered">密文已送达，待对方解锁核验</string>
+    <string name="kf_sync_state_peerDeliveredPeer">密文已送达 {peer}（待对方解锁核验）</string>
     <string name="kf_sync_state_pending">有 {count} 项待同步</string>
     <string name="kf_sync_subtitle">可以直接与同一网络上的设备同步，也可以用自己的同步中心。</string>
     <string name="kf_sync_tab">同步</string>
     <string name="kf_sync_title">同步</string>
+    <string name="kf_sync_whileLockedSub">允许已配对设备与同步中心在锁定时双向收发不可变密文。主密钥不会加载到内存，所有更新在下次解锁时完成解密与冲突核验。</string>
+    <string name="kf_sync_whileLockedTitle">锁定时仍同步加密数据</string>
     <string name="kf_sync_xwingPair">设备配对</string>
     <string name="kf_vault_allVaults">全部保险库</string>
     <string name="kf_vault_belongsTo">所属保险库</string>

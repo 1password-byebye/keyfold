@@ -452,7 +452,7 @@
 "perm.mac.screenCapture" = "When you scan your screen, Keyfold reads the QR code in the selected area on your Mac. It never records or uploads the image.";
 "sync.auditLog" = "Recent sync activity";
 "sync.autoLAN" = "Changes sync automatically to paired devices that are online.";
-"sync.autoWaiting" = "Looking for paired devices. Unlock Keyfold on both devices on the same local network to sync automatically.";
+"sync.autoWaiting" = "Looking for paired devices. Paired devices on the same local network sync encrypted records automatically, even while locked.";
 "sync.conflictsAdopt" = "Keep this version";
 "sync.conflictsClean" = "No conflicts to resolve";
 "sync.conflictsDemo" = "Simulate a conflict";
@@ -470,6 +470,10 @@
 "sync.lanListening" = "This device’s port {port}";
 "sync.lanSyncNow" = "Connect manually";
 "sync.lanTitle" = "Sync with nearby devices";
+"sync.lockedStandby" = "Locked sync ready (ciphertext only)";
+"sync.lockedSyncDone" = "Encrypted sync complete (sent {up}, received {down}). Updates will verify on unlock.";
+"sync.lockedSyncHubBtn" = "Sync Encrypted Updates";
+"sync.lockedWaitingBadge" = "{count} encrypted update(s) ready on unlock";
 "sync.now" = "Sync Now";
 "sync.pairConfirmSend" = "Codes match. Allow sync";
 "sync.pairFetchOffer" = "Connect and compare codes";
@@ -484,10 +488,14 @@
 "sync.state.hubUnverified" = "Synced, not yet checked against another device";
 "sync.state.localOnly" = "Local Only";
 "sync.state.p2pVerified" = "Devices match";
+"sync.state.peerDelivered" = "Ciphertext delivered, awaiting unlock";
+"sync.state.peerDeliveredPeer" = "Ciphertext delivered to {peer} (awaiting unlock)";
 "sync.state.pending" = "{count} Pending Sync";
 "sync.subtitle" = "Sync directly with other devices on this network or use your own sync server.";
 "sync.tab" = "Sync";
 "sync.title" = "Sync";
+"sync.whileLockedSub" = "Let paired devices and your sync server exchange immutable ciphertext while locked. Your vault key stays unloaded and updates verify when you unlock.";
+"sync.whileLockedTitle" = "Sync encrypted data while locked";
 "sync.xwingPair" = "Pair Devices";
 "vault.allVaults" = "All Vaults";
 "vault.belongsTo" = "Vault";

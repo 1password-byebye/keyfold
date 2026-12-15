@@ -130,6 +130,53 @@ public struct UnlockView: View {
                         Task { await performUnlock() }
                     }
                     .padding(.top, vault.biometricQuickUnlockEnabled ? 10 : 16)
+
+                    if active.syncWhileLocked && (active.unverifiedLockedObjectCount > 0 || !active.trustedPeers.isEmpty || active.synologyHub?.isApprovedByDSM == true) {
+                        VStack(spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: active.unverifiedLockedObjectCount > 0 ? "arrow.down.circle.fill" : "lock.shield")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text(
+                                    active.unverifiedLockedObjectCount > 0
+                                        ? kfTr("sync.lockedWaitingBadge", ["count": String(active.unverifiedLockedObjectCount)])
+                                        : kfTr("sync.lockedStandby")
+                                )
+                                .font(.system(size: 12.5, weight: .medium))
+                            }
+                            .foregroundStyle(active.unverifiedLockedObjectCount > 0 ? Indigo21.ok : Indigo21.brand)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background((active.unverifiedLockedObjectCount > 0 ? Indigo21.okBg : Indigo21.tint), in: Capsule())
+
+                            if active.synologyHub?.isApprovedByDSM == true {
+                                Button {
+                                    Task { _ = await vault.syncSynologyHubWhileLocked(profileID: active.id) }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if vault.isSyncing {
+                                            ProgressView().controlSize(.mini)
+                                        } else {
+                                            Image(systemName: "arrow.triangle.2.circlepath")
+                                                .font(.system(size: 12, weight: .semibold))
+                                        }
+                                        Text(kfTr("sync.lockedSyncHubBtn"))
+                                            .font(.system(size: 13, weight: .semibold))
+                                    }
+                                    .foregroundStyle(Indigo21.brand)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(vault.isSyncing)
+                            }
+
+                            if let notice = vault.lockedSyncNotice {
+                                Text(notice)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Indigo21.sub)
+                                    .multilineTextAlignment(.center)
+                            }
+                        }
+                        .padding(.top, 14)
+                    }
                 }
 
                 Button(kfTr("auth.createNew"), action: onAddIdentity)

@@ -1368,7 +1368,7 @@
     "message": "保存更改后，会自动同步到在线的已配对设备。"
   },
   "sync_autoWaiting": {
-    "message": "正在查找已配对设备。在同一局域网内解锁两端的 Keyfold，记录会自动同步。"
+    "message": "正在查找已配对设备。连在同一局域网内时，已配对设备（含开启锁定同步的设备）会自动同步密文。"
   },
   "sync_conflictsAdopt": {
     "message": "保留这个版本"
@@ -1421,6 +1421,18 @@
   "sync_lanTitle": {
     "message": "与附近的设备同步"
   },
+  "sync_lockedStandby": {
+    "message": "锁定同步已就绪（仅收发密文，零明文）"
+  },
+  "sync_lockedSyncDone": {
+    "message": "已完成密文同步（上传 {up} 项，接收 {down} 项），解锁后自动校验生效。"
+  },
+  "sync_lockedSyncHubBtn": {
+    "message": "同步加密更新"
+  },
+  "sync_lockedWaitingBadge": {
+    "message": "已收到 {count} 项加密更新，解锁后生效"
+  },
   "sync_now": {
     "message": "立即同步"
   },
@@ -1463,6 +1475,12 @@
   "sync_state_p2pVerified": {
     "message": "两台设备的记录一致"
   },
+  "sync_state_peerDelivered": {
+    "message": "密文已送达，待对方解锁核验"
+  },
+  "sync_state_peerDeliveredPeer": {
+    "message": "密文已送达 {peer}（待对方解锁核验）"
+  },
   "sync_state_pending": {
     "message": "有 {count} 项待同步"
   },
@@ -1474,6 +1492,12 @@
   },
   "sync_title": {
     "message": "同步"
+  },
+  "sync_whileLockedSub": {
+    "message": "允许已配对设备与同步中心在锁定时双向收发不可变密文。主密钥不会加载到内存，所有更新在下次解锁时完成解密与冲突核验。"
+  },
+  "sync_whileLockedTitle": {
+    "message": "锁定时仍同步加密数据"
   },
   "sync_xwingPair": {
     "message": "设备配对"

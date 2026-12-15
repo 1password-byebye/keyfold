@@ -750,6 +750,10 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             )),
             Err(r) => r,
         },
+        ("POST", "/api/sync/locked-mode") => match parse_json::<LockedModeReq>(req) {
+            Ok(body) => api_result(state.vault.set_sync_while_locked(body.enabled)),
+            Err(r) => r,
+        },
         ("POST", "/api/sync/lan/sync") => match parse_json::<LanSyncReq>(req) {
             Ok(body) => api_result(
                 state
@@ -762,7 +766,9 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             state
                 .vault
                 .start_receiving_pairing(0)
-                .map(|(port, offer, fp)| json!({ "port": port, "offer": offer, "fingerprint": fp })),
+                .map(|(port, offer, fp, code)| {
+                    json!({ "port": port, "offer": offer, "fingerprint": fp, "code": code })
+                }),
         ),
         ("POST", "/api/sync/pairing/cancel") => {
             state.vault.cancel_receiving_pairing();
@@ -781,7 +787,7 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Ok(body) => api_result(
                 state
                     .vault
-                    .complete_xwing_pairing_as_sender(&body.offer, &body.host, body.port)
+                    .complete_xwing_pairing_as_sender(&body.offer, &body.code, &body.host, body.port)
                     .map(|peer| json!({ "peerName": peer })),
             ),
             Err(r) => r,
@@ -801,6 +807,22 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/sync/synology/sync") => api_result(state.vault.run_synology_async_sync()),
+        ("POST", "/api/sync/synology/sync-locked") => match parse_json::<LockedSyncHubReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .sync_synology_hub_while_locked(body.identity_id.as_deref())
+                    .map(|res| {
+                        json!({
+                            "uploaded": res.uploaded,
+                            "downloaded": res.downloaded,
+                            "skipped": res.skipped,
+                            "objectDigest": res.object_digest,
+                        })
+                    }),
+            ),
+            Err(r) => r,
+        },
         ("POST", "/api/sync/synology/unbind") => api_result(
             state
                 .vault
@@ -1141,10 +1163,24 @@ struct PairHostReq {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct LockedModeReq {
+    enabled: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct LockedSyncHubReq {
+    #[serde(default)]
+    identity_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PairSendReq {
     host: String,
     port: u16,
     offer: PairingOfferDTO,
+    code: String,
 }
 
 #[derive(Deserialize)]

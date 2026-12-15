@@ -452,7 +452,7 @@
 "perm.mac.screenCapture" = "画面の選択範囲からQRコードを読み取ります。処理はMac上で行い、映像を録画したりアップロードしたりしません。";
 "sync.auditLog" = "最近の同期履歴";
 "sync.autoLAN" = "保存した変更は、オンラインのペアリング済みデバイスに自動で同期されます。";
-"sync.autoWaiting" = "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上の両方のデバイスで Keyfold のロックを解除すると、自動的に同期されます。";
+"sync.autoWaiting" = "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上では、ロック中でも暗号化データを自動で同期します。";
 "sync.conflictsAdopt" = "このバージョンを残す";
 "sync.conflictsClean" = "確認が必要な競合はありません";
 "sync.conflictsDemo" = "競合をシミュレート";
@@ -470,6 +470,10 @@
 "sync.lanListening" = "この端末のポート {port}";
 "sync.lanSyncNow" = "手動で接続";
 "sync.lanTitle" = "近くの端末と同期";
+"sync.lockedStandby" = "ロック中同期が有効（暗号文のみ・平文なし）";
+"sync.lockedSyncDone" = "暗号文の同期が完了しました（送信 {up} 件・受信 {down} 件）。ロック解除後に自動検証されます。";
+"sync.lockedSyncHubBtn" = "暗号化更新を同期";
+"sync.lockedWaitingBadge" = "{count} 件の暗号化更新を受信済み（解除後に反映）";
 "sync.now" = "今すぐ同期";
 "sync.pairConfirmSend" = "コードの一致を確認して同期を許可";
 "sync.pairFetchOffer" = "接続してコードを確認";
@@ -484,10 +488,14 @@
 "sync.state.hubUnverified" = "同期済み・他の端末との照合待ち";
 "sync.state.localOnly" = "ローカルのみ";
 "sync.state.p2pVerified" = "端末間で記録が一致";
+"sync.state.peerDelivered" = "暗号文を送信済み（相手の解除待ち）";
+"sync.state.peerDeliveredPeer" = "{peer} に暗号文を送信済み（解除後に検証）";
 "sync.state.pending" = "{count} 件の未同期変更";
 "sync.subtitle" = "同じネットワークの端末と直接同期するか、自分の同期サーバーを使えます。";
 "sync.tab" = "同期";
 "sync.title" = "同期";
+"sync.whileLockedSub" = "ロック中でもペアリング済み端末や同期サーバーと暗号文のみを自動送受信します。保管庫の鍵はメモリに読み込まれず、次回のロック解除時に復号・検証されます。";
+"sync.whileLockedTitle" = "ロック中も暗号化データを同期";
 "sync.xwingPair" = "デバイスのペアリング";
 "vault.allVaults" = "すべての保管庫";
 "vault.belongsTo" = "保管庫";

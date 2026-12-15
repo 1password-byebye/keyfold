@@ -25,3 +25,9 @@ services:
     ports:
       - "127.0.0.1:8443:8443"
       - "127.0.0.1:18443:18443"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/keyfold-syncd", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

@@ -455,7 +455,7 @@
     <string name="kf_perm_mac_screenCapture">画面の選択範囲からQRコードを読み取ります。処理はMac上で行い、映像を録画したりアップロードしたりしません。</string>
     <string name="kf_sync_auditLog">最近の同期履歴</string>
     <string name="kf_sync_autoLAN">保存した変更は、オンラインのペアリング済みデバイスに自動で同期されます。</string>
-    <string name="kf_sync_autoWaiting">ペアリング済みのデバイスを検索中です。同じローカルネットワーク上の両方のデバイスで Keyfold のロックを解除すると、自動的に同期されます。</string>
+    <string name="kf_sync_autoWaiting">ペアリング済みのデバイスを検索中です。同じローカルネットワーク上では、ロック中でも暗号化データを自動で同期します。</string>
     <string name="kf_sync_conflictsAdopt">このバージョンを残す</string>
     <string name="kf_sync_conflictsClean">確認が必要な競合はありません</string>
     <string name="kf_sync_conflictsDemo">競合をシミュレート</string>
@@ -473,6 +473,10 @@
     <string name="kf_sync_lanListening">この端末のポート {port}</string>
     <string name="kf_sync_lanSyncNow">手動で接続</string>
     <string name="kf_sync_lanTitle">近くの端末と同期</string>
+    <string name="kf_sync_lockedStandby">ロック中同期が有効（暗号文のみ・平文なし）</string>
+    <string name="kf_sync_lockedSyncDone">暗号文の同期が完了しました（送信 {up} 件・受信 {down} 件）。ロック解除後に自動検証されます。</string>
+    <string name="kf_sync_lockedSyncHubBtn">暗号化更新を同期</string>
+    <string name="kf_sync_lockedWaitingBadge">{count} 件の暗号化更新を受信済み（解除後に反映）</string>
     <string name="kf_sync_now">今すぐ同期</string>
     <string name="kf_sync_pairConfirmSend">コードの一致を確認して同期を許可</string>
     <string name="kf_sync_pairFetchOffer">接続してコードを確認</string>
@@ -487,10 +491,14 @@
     <string name="kf_sync_state_hubUnverified">同期済み・他の端末との照合待ち</string>
     <string name="kf_sync_state_localOnly">ローカルのみ</string>
     <string name="kf_sync_state_p2pVerified">端末間で記録が一致</string>
+    <string name="kf_sync_state_peerDelivered">暗号文を送信済み（相手の解除待ち）</string>
+    <string name="kf_sync_state_peerDeliveredPeer">{peer} に暗号文を送信済み（解除後に検証）</string>
     <string name="kf_sync_state_pending">{count} 件の未同期変更</string>
     <string name="kf_sync_subtitle">同じネットワークの端末と直接同期するか、自分の同期サーバーを使えます。</string>
     <string name="kf_sync_tab">同期</string>
     <string name="kf_sync_title">同期</string>
+    <string name="kf_sync_whileLockedSub">ロック中でもペアリング済み端末や同期サーバーと暗号文のみを自動送受信します。保管庫の鍵はメモリに読み込まれず、次回のロック解除時に復号・検証されます。</string>
+    <string name="kf_sync_whileLockedTitle">ロック中も暗号化データを同期</string>
     <string name="kf_sync_xwingPair">デバイスのペアリング</string>
     <string name="kf_vault_allVaults">すべての保管庫</string>
     <string name="kf_vault_belongsTo">保管庫</string>

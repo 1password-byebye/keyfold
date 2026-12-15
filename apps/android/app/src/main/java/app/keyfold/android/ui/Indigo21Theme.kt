@@ -648,6 +648,7 @@ fun InlineSyncStatusLink(state: HonestSyncState, onClick: () -> Unit) {
         is HonestSyncState.LocalOnly -> palette.hint to "仅保存在本机 · 配置同步 ›"
         is HonestSyncState.Queued -> palette.pending to "有 ${state.count} 项待同步 ›"
         is HonestSyncState.P2pVerified -> palette.ok to "已与 ${state.peerName} 核对 ›"
+        is HonestSyncState.PeerDeliveredPendingUnlock -> palette.pending to "${kfTr("sync.state.peerDeliveredPeer", "peer" to state.peerName)} ›"
         is HonestSyncState.HubUnverified -> palette.pending to "已同步，待与其他设备核对›"
         is HonestSyncState.HubOffline -> palette.pending to "同步中心离线，更改已保存在本机 ›"
         is HonestSyncState.ConcurrentConflict -> palette.danger to "${state.branchCount} 处版本冲突待处理 ›"

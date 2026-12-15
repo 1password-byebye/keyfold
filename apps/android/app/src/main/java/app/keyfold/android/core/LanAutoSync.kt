@@ -64,7 +64,7 @@ internal class LanAutoSync(
             // Once the transfer has started, edits queue a follow-up instead of cancelling it.
             try {
                 val result = sync(address.host, address.port, address.tag)
-                if (result.checkpointVerified || result.missingParentHex != null) return@launch
+                if (result.checkpointVerified || result.peerLockedDelivered || result.missingParentHex != null) return@launch
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

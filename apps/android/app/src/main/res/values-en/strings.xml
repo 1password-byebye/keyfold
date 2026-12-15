@@ -455,7 +455,7 @@
     <string name="kf_perm_mac_screenCapture">When you scan your screen, Keyfold reads the QR code in the selected area on your Mac. It never records or uploads the image.</string>
     <string name="kf_sync_auditLog">Recent sync activity</string>
     <string name="kf_sync_autoLAN">Changes sync automatically to paired devices that are online.</string>
-    <string name="kf_sync_autoWaiting">Looking for paired devices. Unlock Keyfold on both devices on the same local network to sync automatically.</string>
+    <string name="kf_sync_autoWaiting">Looking for paired devices. Paired devices on the same local network sync encrypted records automatically, even while locked.</string>
     <string name="kf_sync_conflictsAdopt">Keep this version</string>
     <string name="kf_sync_conflictsClean">No conflicts to resolve</string>
     <string name="kf_sync_conflictsDemo">Simulate a conflict</string>
@@ -473,6 +473,10 @@
     <string name="kf_sync_lanListening">This device’s port {port}</string>
     <string name="kf_sync_lanSyncNow">Connect manually</string>
     <string name="kf_sync_lanTitle">Sync with nearby devices</string>
+    <string name="kf_sync_lockedStandby">Locked sync ready (ciphertext only)</string>
+    <string name="kf_sync_lockedSyncDone">Encrypted sync complete (sent {up}, received {down}). Updates will verify on unlock.</string>
+    <string name="kf_sync_lockedSyncHubBtn">Sync Encrypted Updates</string>
+    <string name="kf_sync_lockedWaitingBadge">{count} encrypted update(s) ready on unlock</string>
     <string name="kf_sync_now">Sync Now</string>
     <string name="kf_sync_pairConfirmSend">Codes match. Allow sync</string>
     <string name="kf_sync_pairFetchOffer">Connect and compare codes</string>
@@ -487,10 +491,14 @@
     <string name="kf_sync_state_hubUnverified">Synced, not yet checked against another device</string>
     <string name="kf_sync_state_localOnly">Local Only</string>
     <string name="kf_sync_state_p2pVerified">Devices match</string>
+    <string name="kf_sync_state_peerDelivered">Ciphertext delivered, awaiting unlock</string>
+    <string name="kf_sync_state_peerDeliveredPeer">Ciphertext delivered to {peer} (awaiting unlock)</string>
     <string name="kf_sync_state_pending">{count} Pending Sync</string>
     <string name="kf_sync_subtitle">Sync directly with other devices on this network or use your own sync server.</string>
     <string name="kf_sync_tab">Sync</string>
     <string name="kf_sync_title">Sync</string>
+    <string name="kf_sync_whileLockedSub">Let paired devices and your sync server exchange immutable ciphertext while locked. Your vault key stays unloaded and updates verify when you unlock.</string>
+    <string name="kf_sync_whileLockedTitle">Sync encrypted data while locked</string>
     <string name="kf_sync_xwingPair">Pair Devices</string>
     <string name="kf_vault_allVaults">All Vaults</string>
     <string name="kf_vault_belongsTo">Vault</string>

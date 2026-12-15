@@ -39,6 +39,17 @@ public struct ReconstructedVaultState: Sendable, Equatable {
     public let missingParentHex: String?
 }
 
+/// Result of direct-peer checkpoint verification after exchanging ciphertext objects.
+public enum CheckpointOutcome: Sendable, Equatable {
+    /// Remote peer is unlocked and its decrypted DAG heads match ours identically.
+    case verified
+    /// Remote peer is locked (`syncWhileLocked == true`); byte-level ciphertext inventory
+    /// digest matches ours, and AEAD + DAG verification will run when the peer unlocks.
+    case peerLockedDelivered
+    /// Heads or object digest still differ (e.g. concurrent edit during sync).
+    case mismatch
+}
+
 /// Core 5-step authenticated sync engine implementing `protocol/README.md`:
 /// 1. Transport layer checks size cap & SHA-256 content digest (`fetchMatching`).
 /// 2. Rust `keyfold-crypto` authenticates vault scope, generation, AAD & AES-256-GCM tag.
@@ -49,6 +60,146 @@ public struct ReconstructedVaultState: Sendable, Equatable {
 public enum SyncEngine {
     public static let maxObjectBytes: Int = 4 * 1024 * 1024 // 4 MiB
     public static let maxPaginationPages: Int = 256
+    public static let maxLockedSpaceBytes: UInt64 = 256 * 1024 * 1024 // 256 MiB
+    public static let maxLockedObjectCount: Int = 50_000
+
+    /// Validates canonical encrypted `KFR1` framing, header `vault_id`, `key_generation`,
+    /// and exact `SHA-256` content addressing WITHOUT ever touching `VaultRootKey`.
+    public static func validateBlindKFR1(
+        _ bytes: Data,
+        expectedVaultID: Data,
+        expectedGeneration: UInt32,
+        expectedObjectIDHex: String
+    ) -> Bool {
+        guard expectedVaultID.count == 16,
+              bytes.count >= 107,
+              bytes.count <= maxObjectBytes else { return false }
+        let b = [UInt8](bytes)
+        // Magic "KFR1" + version 1 + RecordKind in 1...3
+        guard b[0] == 0x4B, b[1] == 0x46, b[2] == 0x52, b[3] == 0x31,
+              b[4] == 1,
+              (1...3).contains(b[5]) else { return false }
+        // Header vault_id [6..<22] MUST match target space vaultID
+        guard Data(b[6..<22]) == expectedVaultID else { return false }
+        // Header key_generation [22..<26] (big-endian u32)
+        let keyGen = (UInt32(b[22]) << 24) | (UInt32(b[23]) << 16) | (UInt32(b[24]) << 8) | UInt32(b[25])
+        guard keyGen >= 1, keyGen == expectedGeneration else { return false }
+        // Parent count [58] in 0...2
+        let parentCount = Int(b[58])
+        guard parentCount <= 2 else { return false }
+        if parentCount == 2 {
+            guard b[59..<91] != b[91..<123] else { return false }
+        }
+        let ctLenOffset = 59 + parentCount * 32 + 16 + 12
+        guard b.count >= ctLenOffset + 4 else { return false }
+        let ctLen = Int(
+            (UInt32(b[ctLenOffset]) << 24)
+            | (UInt32(b[ctLenOffset + 1]) << 16)
+            | (UInt32(b[ctLenOffset + 2]) << 8)
+            | UInt32(b[ctLenOffset + 3])
+        )
+        guard ctLen >= 16, ctLenOffset + 4 + ctLen == b.count else { return false }
+        let actualHex = Data(SHA256.hash(data: bytes)).hexLowercased
+        return actualHex == expectedObjectIDHex.lowercased()
+    }
+
+    /// Blind ciphertext bidirectional sync executed while locked (zero `VaultRootKey` in RAM).
+    /// Exchanges immutable `.kfobj` objects, strictly verifying `KFR1` framing, `vaultID`,
+    /// `keyGeneration`, exact `SHA-256`, and storage quotas before append-only persistence.
+    public static func syncBlindWhileLocked(
+        transport: any CiphertextTransport,
+        channel: SyncChannelKind,
+        vaultID: Data,
+        generation: UInt32,
+        spaceID: String,
+        storage: EncryptedVaultStorage
+    ) async throws -> (uploaded: Int, downloaded: Int, skipped: Int, objectDigest: String) {
+        var syncState = storage.loadSyncState(spaceID: spaceID)
+        let localObjectIDs = try storage.listSealedObjectIDs(spaceID: spaceID)
+        let localIDSet = Set(localObjectIDs)
+
+        var remoteIDs: [ObjectID] = []
+        var seenRemoteHex: Set<String> = []
+        var seenCursors: Set<Data> = []
+        var cursor: Data? = nil
+        var pageCount = 0
+
+        while true {
+            pageCount += 1
+            if pageCount > maxPaginationPages {
+                throw SyncEngineError.tooManyPages
+            }
+            let page = try await transport.list(after: cursor)
+            for oid in page.ids {
+                let hex = oid.digest.hexLowercased
+                if seenRemoteHex.insert(hex).inserted {
+                    remoteIDs.append(oid)
+                }
+            }
+            guard let nextCursor = page.next, !nextCursor.isEmpty else { break }
+            if !seenCursors.insert(nextCursor).inserted {
+                throw SyncEngineError.paginationLoopDetected
+            }
+            cursor = nextCursor
+        }
+
+        var uploadedCount = 0
+        var skippedCount = 0
+        for hexID in localObjectIDs {
+            if seenRemoteHex.contains(hexID) {
+                skippedCount += 1
+                continue
+            }
+            let rawBytes = try storage.loadSealedObject(objectIDHex: hexID, spaceID: spaceID)
+            guard validateBlindKFR1(rawBytes, expectedVaultID: vaultID, expectedGeneration: generation, expectedObjectIDHex: hexID) else {
+                throw TransportError.mismatchedContent
+            }
+            let sealedObj = try SealedObject(sealedBytes: rawBytes, limit: maxObjectBytes)
+            try await transport.put(sealedObj)
+            uploadedCount += 1
+            if channel == .peerDirect {
+                syncState.uploadedPeerObjectIDs.insert(hexID)
+            } else {
+                syncState.uploadedHubObjectIDs.insert(hexID)
+            }
+        }
+
+        let missingRemoteIDs = remoteIDs.filter { !localIDSet.contains($0.digest.hexLowercased) }
+        var downloadedCount = 0
+        var currentBytes = storage.totalObjectsBytes(spaceID: spaceID)
+        var currentCount = localObjectIDs.count
+
+        for oid in missingRemoteIDs {
+            try Task.checkCancellation()
+            let hex = oid.digest.hexLowercased
+            guard currentCount < maxLockedObjectCount else {
+                throw SyncEngineError.remoteObjectRejected("locked_object_quota_exceeded")
+            }
+            let obj = try await transport.fetchMatching(oid, limit: maxObjectBytes)
+            guard validateBlindKFR1(obj.bytes, expectedVaultID: vaultID, expectedGeneration: generation, expectedObjectIDHex: hex) else {
+                throw SyncEngineError.remoteObjectRejected("invalid_kfr1_or_vault_mismatch")
+            }
+            let nextBytes = currentBytes &+ UInt64(obj.bytes.count)
+            guard nextBytes <= maxLockedSpaceBytes else {
+                throw SyncEngineError.remoteObjectRejected("locked_storage_quota_exceeded")
+            }
+            if !storage.hasSealedObject(objectIDHex: hex, spaceID: spaceID) {
+                try storage.saveSealedObject(obj.bytes, objectIDHex: hex, spaceID: spaceID)
+                currentBytes = nextBytes
+                currentCount += 1
+                downloadedCount += 1
+            }
+            if channel == .peerDirect {
+                syncState.uploadedPeerObjectIDs.insert(hex)
+            } else {
+                syncState.uploadedHubObjectIDs.insert(hex)
+            }
+        }
+
+        try storage.saveSyncState(syncState, spaceID: spaceID)
+        let digest = try storage.objectsDigest(spaceID: spaceID)
+        return (uploadedCount, downloadedCount, skippedCount, digest)
+    }
 
     private enum DecodedPayload: Sendable {
         case vault(VaultRecord)
@@ -97,7 +248,7 @@ public enum SyncEngine {
         generation: UInt32,
         spaceID: String,
         storage: EncryptedVaultStorage,
-        checkpointVerifier: (@Sendable ([String]) async throws -> Bool)? = nil
+        checkpointVerifier: (@Sendable ([String], String) async throws -> CheckpointOutcome)? = nil
     ) async throws -> (summary: SyncRunSummary, reconstructed: ReconstructedVaultState) {
         var logs: [String] = []
         var syncState = storage.loadSyncState(spaceID: spaceID)
@@ -243,12 +394,19 @@ public enum SyncEngine {
 
         // Step 6: Optional direct-peer checkpoint verification (hubs NEVER grant verified status).
         var checkpointVerified = false
+        var peerLockedDelivered = false
         if channel == .peerDirect {
-            checkpointVerified = try await checkpointVerifier?(reconstructed.headRevisionHexes) ?? false
-            if checkpointVerified {
+            let localDigest = try storage.objectsDigest(spaceID: spaceID)
+            let outcome = try await checkpointVerifier?(reconstructed.headRevisionHexes, localDigest) ?? .mismatch
+            switch outcome {
+            case .verified:
+                checkpointVerified = true
                 syncState.lastVerifiedHeadHexes = reconstructed.headRevisionHexes
                 logs.append("[4/4] 两台设备上的记录一致。")
-            } else {
+            case .peerLockedDelivered:
+                peerLockedDelivered = true
+                logs.append("[4/4] 密文已送达对方设备，待对方解锁后完成解密与一致性核验。")
+            case .mismatch:
                 logs.append("[4/4] 两台设备的记录还不一致，请再次同步。")
             }
         } else {
@@ -265,6 +423,7 @@ public enum SyncEngine {
             conflictCount: reconstructed.conflicts.count,
             missingParentHex: nil,
             checkpointVerified: checkpointVerified,
+            peerLockedDelivered: peerLockedDelivered,
             logLines: logs
         )
         return (summary, reconstructed)

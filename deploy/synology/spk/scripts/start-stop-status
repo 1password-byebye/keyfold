@@ -45,12 +45,19 @@ start_service() {
     printf '%s\n' "${NEW_PID}" > "${PID_FILE}"
     chmod 600 "${PID_FILE}" "${LOG_FILE}" 2>/dev/null || true
 
-    # Wait briefly to verify clean startup.
-    sleep 1
-    if ! kill -0 "${NEW_PID}" 2>/dev/null; then
-        rm -f "${PID_FILE}"
-        return 1
-    fi
+    # Wait briefly to verify clean startup and HTTP /v0/health readiness.
+    WAIT=0
+    while [ "${WAIT}" -lt 5 ]; do
+        if ! kill -0 "${NEW_PID}" 2>/dev/null; then
+            rm -f "${PID_FILE}"
+            return 1
+        fi
+        if "${BIN}" --healthcheck >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+        WAIT=$((WAIT + 1))
+    done
     return 0
 }
 

@@ -452,7 +452,7 @@
 "perm.mac.screenCapture" = "按一下「截圖掃碼」後，Keyfold 會讀取所選區域裡的 QR Code。畫面只在本機處理，不會錄製或上傳。";
 "sync.auditLog" = "最近的同步記錄";
 "sync.autoLAN" = "儲存變更後，會自動同步到在線上的已配對裝置。";
-"sync.autoWaiting" = "正在尋找已配對的裝置。在同一區域網路內解鎖兩端的 Keyfold，記錄就會自動同步。";
+"sync.autoWaiting" = "正在尋找已配對的裝置。連在同一區域網路時，已配對裝置（含開啟鎖定同步的裝置）會自動同步密文。";
 "sync.conflictsAdopt" = "保留這個版本";
 "sync.conflictsClean" = "沒有需要處理的版本衝突";
 "sync.conflictsDemo" = "模擬版本衝突";
@@ -470,6 +470,10 @@
 "sync.lanListening" = "本機連接埠 {port}";
 "sync.lanSyncNow" = "手動連接裝置";
 "sync.lanTitle" = "與附近的裝置同步";
+"sync.lockedStandby" = "鎖定同步已就緒（僅收發密文，零明文）";
+"sync.lockedSyncDone" = "已完成密文同步（上傳 {up} 項，接收 {down} 項），解鎖後自動校驗生效。";
+"sync.lockedSyncHubBtn" = "同步加密更新";
+"sync.lockedWaitingBadge" = "已收到 {count} 項加密更新，解鎖後生效";
 "sync.now" = "立即同步";
 "sync.pairConfirmSend" = "核對碼一致，允許同步";
 "sync.pairFetchOffer" = "連接並核對";
@@ -484,10 +488,14 @@
 "sync.state.hubUnverified" = "已同步，尚未與其他裝置核對";
 "sync.state.localOnly" = "僅存本機";
 "sync.state.p2pVerified" = "兩台裝置的記錄一致";
+"sync.state.peerDelivered" = "密文已送達，待對方解鎖核驗";
+"sync.state.peerDeliveredPeer" = "密文已送達 {peer}（待對方解鎖核驗）";
 "sync.state.pending" = "有 {count} 項待同步";
 "sync.subtitle" = "可以直接與同一網路上的裝置同步，也可以使用自己的同步中心。";
 "sync.tab" = "同步";
 "sync.title" = "同步";
+"sync.whileLockedSub" = "允許已配對裝置與同步中心在鎖定時雙向收發不可變密文。主金鑰不會載入記憶體，所有更新將在下次解鎖時完成解密與衝突核驗。";
+"sync.whileLockedTitle" = "鎖定時仍同步加密資料";
 "sync.xwingPair" = "裝置配對";
 "vault.allVaults" = "全部保險庫";
 "vault.belongsTo" = "所屬保險庫";

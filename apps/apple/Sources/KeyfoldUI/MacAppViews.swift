@@ -179,6 +179,7 @@ public struct KeyfoldMacRootView: View {
             if vault.isUnlocked { sidebarSelection = .migration }
         }
         .task(id: vault.hasLANPeers ? vault.activeProfile?.id : nil) { await vault.prepareForLANSync() }
+        .task(id: vault.lockedPassiveSyncKey) { await vault.prepareLockedPassiveSync() }
         .onChange(of: vault.lastPairedNotice) { _, notice in
             if notice != nil {
                 unlockPassword = ""
@@ -371,6 +372,49 @@ public struct KeyfoldMacRootView: View {
 
                         IndigoPrimaryButton(kfTr("auth.unlockBtn"), systemImage: "lock.open", isLoading: vault.isBusy) {
                             Task { await performMacUnlock() }
+                        }
+
+                        if active.syncWhileLocked && (active.unverifiedLockedObjectCount > 0 || !active.trustedPeers.isEmpty || active.synologyHub?.isApprovedByDSM == true) {
+                            VStack(spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: active.unverifiedLockedObjectCount > 0 ? "arrow.down.circle.fill" : "lock.shield")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                    Text(
+                                        active.unverifiedLockedObjectCount > 0
+                                            ? kfTr("sync.lockedWaitingBadge", ["count": String(active.unverifiedLockedObjectCount)])
+                                            : kfTr("sync.lockedStandby")
+                                    )
+                                    .font(.system(size: 12.5, weight: .medium))
+                                }
+                                .foregroundStyle(active.unverifiedLockedObjectCount > 0 ? Indigo21.ok : Indigo21.brand)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background((active.unverifiedLockedObjectCount > 0 ? Indigo21.okBg : Indigo21.tint), in: Capsule())
+
+                                if active.synologyHub?.isApprovedByDSM == true {
+                                    Button {
+                                        Task { _ = await vault.syncSynologyHubWhileLocked(profileID: active.id) }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "arrow.triangle.2.circlepath")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                            Text(kfTr("sync.lockedSyncHubBtn"))
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                        }
+                                        .foregroundStyle(Indigo21.brand)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(vault.isSyncing)
+                                }
+
+                                if let notice = vault.lockedSyncNotice {
+                                    Text(notice)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Indigo21.sub)
+                                        .multilineTextAlignment(.center)
+                                }
+                            }
+                            .padding(.top, 4)
                         }
 
                         HStack(spacing: 20) {
@@ -1626,6 +1670,26 @@ private struct MacSyncCenterDetailView: View {
                         }
                     }
                     .padding(18)
+                }
+
+                if let profile = vault.activeProfile {
+                    GroupedCard {
+                        Toggle(isOn: Binding(
+                            get: { profile.syncWhileLocked },
+                            set: { vault.setSyncWhileLocked($0) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(kfTr("sync.whileLockedTitle"))
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Indigo21.ink)
+                                Text(kfTr("sync.whileLockedSub"))
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Indigo21.sub)
+                            }
+                        }
+                        .tint(Indigo21.brand)
+                        .padding(16)
+                    }
                 }
 
                 #if DEBUG

@@ -10,6 +10,7 @@ sealed class HonestSyncState {
     data object LocalOnly : HonestSyncState()
     data class Queued(val count: Int) : HonestSyncState()
     data class P2pVerified(val peerName: String, val verifiedAtMs: Long) : HonestSyncState()
+    data class PeerDeliveredPendingUnlock(val peerName: String, val deliveredAtMs: Long) : HonestSyncState()
     data class HubUnverified(val endpointHost: String, val pendingUploads: Int, val lastSyncAtMs: Long?) : HonestSyncState()
     data class HubOffline(val endpointHost: String, val pendingUploads: Int) : HonestSyncState()
     data class ConcurrentConflict(val branchCount: Int, val itemTitle: String) : HonestSyncState()
@@ -106,6 +107,7 @@ data class TrustedPeer(
     val name: String,
     val deviceIDHex: String,
     val lastVerifiedAtMs: Long? = null,
+    val lastCiphertextDeliveredAtMs: Long? = null,
     val pendingVersions: Int = 0
 )
 
@@ -138,15 +140,20 @@ data class IdentityProfile(
     val trustedPeers: List<TrustedPeer> = emptyList(),
     val synologyHub: SynologyHubConfig? = null,
     val lastPeerVerifiedAtMs: Long? = null,
+    val lastPeerDeliveredAtMs: Long? = null,
     val pendingPeerCount: Int = 0,
     val pendingHubCount: Int = 0,
     val hasConflict: Boolean = false,
     val conflictItemTitle: String? = null,
     val missingParentHex: String? = null,
+    @SerializedName("syncWhileLocked") val syncWhileLockedRaw: Boolean? = true,
+    val unverifiedLockedObjectCount: Int = 0,
     val defaultAccountIDs: Map<String, String> = emptyMap(),
+    @Transient internal val lanDiscoveryKey: String? = null,
     @Transient internal val lanLinks: Map<String, String>? = null,
     internal val sealedLocalSettings: String? = null
 ) {
+    val syncWhileLocked: Boolean get() = syncWhileLockedRaw != false
     val vaultID: ByteArray get() = Base64.getDecoder().decode(vaultIDBase64)
     val localDeviceID: ByteArray get() = Base64.getDecoder().decode(localDeviceIDBase64)
     val spaceIDString: String get() = "sp_" + vaultID.toHexLower()
@@ -171,13 +178,25 @@ data class IdentityProfile(
             if (totalQueueCount > 0 && (trustedPeers.isNotEmpty() || synologyHub?.isApprovedByDSM == true)) {
                 return HonestSyncState.Queued(totalQueueCount)
             }
-            val peer = trustedPeers.firstOrNull { it.lastVerifiedAtMs == lastPeerVerifiedAtMs }
-            if (peer != null && lastPeerVerifiedAtMs != null) {
+            val verifiedPeer = lastPeerVerifiedAtMs?.let { ts ->
+                trustedPeers.firstOrNull { it.lastVerifiedAtMs == ts }?.let { it to ts }
+            }
+            val deliveredPeer = lastPeerDeliveredAtMs?.let { ts ->
+                trustedPeers.firstOrNull { it.lastCiphertextDeliveredAtMs == ts }?.let { it to ts }
+            }
+            if (verifiedPeer != null && (deliveredPeer == null || verifiedPeer.second >= deliveredPeer.second)) {
                 val hub = synologyHub
-                if (hub != null && hub.lastSyncedAtMs != null && hub.lastSyncedAtMs > lastPeerVerifiedAtMs) {
+                if (hub != null && hub.lastSyncedAtMs != null && hub.lastSyncedAtMs > verifiedPeer.second) {
                     return HonestSyncState.HubUnverified(hub.hostDisplay, pendingHubCount, hub.lastSyncedAtMs)
                 }
-                return HonestSyncState.P2pVerified(peer.name, lastPeerVerifiedAtMs)
+                return HonestSyncState.P2pVerified(verifiedPeer.first.name, verifiedPeer.second)
+            }
+            if (deliveredPeer != null) {
+                val hub = synologyHub
+                if (hub != null && hub.lastSyncedAtMs != null && hub.lastSyncedAtMs > deliveredPeer.second) {
+                    return HonestSyncState.HubUnverified(hub.hostDisplay, pendingHubCount, hub.lastSyncedAtMs)
+                }
+                return HonestSyncState.PeerDeliveredPendingUnlock(deliveredPeer.first.name, deliveredPeer.second)
             }
             synologyHub?.let { hub ->
                 if (hub.isApprovedByDSM) {
@@ -673,6 +692,7 @@ data class SyncRunSummary(
     val conflictCount: Int,
     val missingParentHex: String?,
     val checkpointVerified: Boolean,
+    val peerLockedDelivered: Boolean = false,
     val logLines: List<String>
 )
 

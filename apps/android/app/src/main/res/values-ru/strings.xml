@@ -455,7 +455,7 @@
     <string name="kf_perm_mac_screenCapture">При сканировании экрана Keyfold считывает QR-код из выбранной области на этом Mac. Изображение не записывается и не отправляется.</string>
     <string name="kf_sync_auditLog">История синхронизации</string>
     <string name="kf_sync_autoLAN">Сохранённые изменения автоматически синхронизируются с сопряжёнными устройствами в сети.</string>
-    <string name="kf_sync_autoWaiting">Поиск сопряжённых устройств. Для автоматической синхронизации разблокируйте Keyfold на обоих устройствах в одной локальной сети.</string>
+    <string name="kf_sync_autoWaiting">Поиск сопряжённых устройств. В одной локальной сети зашифрованные записи синхронизируются автоматически даже при блокировке.</string>
     <string name="kf_sync_conflictsAdopt">Оставить эту версию</string>
     <string name="kf_sync_conflictsClean">Нет конфликтов версий</string>
     <string name="kf_sync_conflictsDemo">Смоделировать конфликт</string>
@@ -473,6 +473,10 @@
     <string name="kf_sync_lanListening">Порт устройства {port}</string>
     <string name="kf_sync_lanSyncNow">Подключить вручную</string>
     <string name="kf_sync_lanTitle">Синхронизация с устройствами рядом</string>
+    <string name="kf_sync_lockedStandby">Синхронизация при блокировке готова (только шифротекст)</string>
+    <string name="kf_sync_lockedSyncDone">Синхронизация шифротекста завершена (отправлено: {up}, получено: {down}). Проверка выполнится при разблокировке.</string>
+    <string name="kf_sync_lockedSyncHubBtn">Синхронизировать шифротекст</string>
+    <string name="kf_sync_lockedWaitingBadge">Получено шифр. обновлений: {count} (применятся после разблокировки)</string>
     <string name="kf_sync_now">Синхронизировать</string>
     <string name="kf_sync_pairConfirmSend">Коды совпадают. Разрешить синхронизацию</string>
     <string name="kf_sync_pairFetchOffer">Подключить и сверить код</string>
@@ -487,10 +491,14 @@
     <string name="kf_sync_state_hubUnverified">Синхронизировано, требуется сверка с другим устройством</string>
     <string name="kf_sync_state_localOnly">Только локально</string>
     <string name="kf_sync_state_p2pVerified">Записи на устройствах совпадают</string>
+    <string name="kf_sync_state_peerDelivered">Шифротекст доставлен, ожидается разблокировка</string>
+    <string name="kf_sync_state_peerDeliveredPeer">Шифротекст доставлен на {peer} (ожидает разблокировки)</string>
     <string name="kf_sync_state_pending">Ожидают синхр.: {count}</string>
     <string name="kf_sync_subtitle">Синхронизируйте устройства в одной сети напрямую или через свой сервер.</string>
     <string name="kf_sync_tab">Синхр.</string>
     <string name="kf_sync_title">Синхронизация</string>
+    <string name="kf_sync_whileLockedSub">Разрешает обмен неизменяемым шифротекстом с сопряжёнными устройствами и сервером без разблокировки. Ключ хранилища не загружается в память; расшифровка и проверка выполнятся при разблокировке.</string>
+    <string name="kf_sync_whileLockedTitle">Синхронизировать шифротекст при блокировке</string>
     <string name="kf_sync_xwingPair">Сопряжение устройств</string>
     <string name="kf_vault_allVaults">Все хранилища</string>
     <string name="kf_vault_belongsTo">Хранилище</string>

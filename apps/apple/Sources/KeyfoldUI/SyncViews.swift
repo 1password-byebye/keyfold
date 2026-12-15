@@ -71,6 +71,26 @@ public struct SyncHubView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.top, 10)
 
+                            GroupedCard {
+                                Toggle(isOn: Binding(
+                                    get: { profile.syncWhileLocked },
+                                    set: { vault.setSyncWhileLocked($0) }
+                                )) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(kfTr("sync.whileLockedTitle"))
+                                            .font(.system(size: 15.5, weight: .semibold))
+                                            .foregroundStyle(Indigo21.ink)
+                                        Text(kfTr("sync.whileLockedSub"))
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(Indigo21.sub)
+                                    }
+                                }
+                                .tint(Indigo21.brand)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                            }
+                            .padding(.top, 14)
+
                             if profile.missingParentHex != nil {
                                 NavigationLink {
                                     HistoryGapDetailView(vault: vault)
@@ -172,6 +192,13 @@ public struct SyncHubView: View {
             DesignCallout(icon: "cloud", title: "已同步到群晖，待与其他设备核对", message: "请与另一台已配对的设备直接同步，检查是否缺少更改。", tone: .pending)
         case .p2pVerified(let peer, _):
             DesignCallout(icon: "checkmark.shield", title: "已与 \(peer) 核对", message: "上次同步时，两台设备的记录一致。", tone: .ok)
+        case .peerDeliveredPendingUnlock(let peer, _):
+            DesignCallout(
+                icon: "lock.shield",
+                title: kfTr("sync.state.peerDeliveredPeer", ["peer": peer]),
+                message: kfTr("sync.whileLockedSub"),
+                tone: .pending
+            )
         case .localOnly:
             if vault.hasLANPeers {
                 DesignCallout(icon: "checkmark.shield", title: "已配对，等待首次同步", message: "请保持两台设备解锁，连接后会自动同步。", tone: .brand)

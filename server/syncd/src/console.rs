@@ -254,11 +254,12 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
       </div>
 
       <div class="card">
-        <h2>客户端接入说明（iOS / macOS / Android）</h2>
+        <h2>客户端接入说明（iOS / macOS / Android / Windows）</h2>
         <p style="color:var(--sub);font-size:13.5px;margin:0">
           1. 在「设备接入审批与令牌」为每台设备签发独立的 256-bit <code>kfd_...</code> 接入令牌（或由客户端提交待审请求后在此批准）。<br/>
-          2. 在客户端「同步 → 群晖 / 自建盲密文中心」填入群晖 HTTPS 反代地址（推荐局域网 / WireGuard / Tailscale）与该设备独立令牌。<br/>
-          3. 客户端经群晖同步后仍会诚实显示「未独立核验」，建议定期在两台可信设备间执行局域网直连核对检查点。
+          2. 在客户端「同步 → 群晖或自建同步中心」填入群晖 HTTPS 反代地址（推荐局域网 / WireGuard / Tailscale）与该设备独立令牌。<br/>
+          3. <strong>支持锁定时自动盲密文同步：</strong>客户端即使处于锁定状态，也可通过 <code>/v0/spaces/{{space}}/summary</code> 快速比对密文摘要并收发 <code>KFR1</code> 密文；服务端强制校验每个对象头的 <code>vault_id</code> 与空间绑定，所有解密与版本冲突核验均在客户端解锁后本地完成。<br/>
+          4. 客户端经群晖同步后仍会诚实显示「未独立核验」，建议定期在两台可信设备间执行局域网直连核对检查点。
         </p>
       </div>
     </section>
@@ -308,8 +309,8 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
           导出的 <code>.tar</code> 归档严格只包含加密后的 <code>.kfobj</code> 对象与 <code>root-key.kfwrap</code>，绝不包含设备令牌哈希或审计日志。配合群晖 Hyper Backup 异地备份也无需担心泄露明文。
         </p>
         <table>
-          <thead><tr><th>匿名空间 ID</th><th>根密钥信封 (KFW1)</th><th>不可变密文对象</th><th>占用容量</th></tr></thead>
-          <tbody id="spacesBody"><tr><td colspan="4" style="color:var(--muted)">尚无同步空间</td></tr></tbody>
+          <thead><tr><th>匿名空间 ID</th><th>根密钥信封 (KFW1)</th><th>不可变密文对象</th><th>空间密文摘要</th><th>占用容量</th></tr></thead>
+          <tbody id="spacesBody"><tr><td colspan="5" style="color:var(--muted)">尚无同步空间</td></tr></tbody>
         </table>
       </div>
 
@@ -425,9 +426,9 @@ async function refreshAll(){{
 
     const sb = document.getElementById('spacesBody');
     if(!ov.spaces.length){{
-      sb.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">尚无已同步的匿名空间</td></tr>';
+      sb.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">尚无已同步的匿名空间</td></tr>';
     }}else{{
-      sb.innerHTML = ov.spaces.map(s=>`<tr><td><code>${{esc(s.space_id)}}</code></td><td>${{s.has_root_wrap?'<span class="badge ok">已存 KFW1</span>':'<span class="badge neutral">无</span>'}}</td><td>${{s.object_count}} 个</td><td>${{fmtBytes(s.bytes)}}</td></tr>`).join('');
+      sb.innerHTML = ov.spaces.map(s=>`<tr><td><code>${{esc(s.space_id)}}</code></td><td>${{s.has_root_wrap?'<span class="badge ok">已存 KFW1</span>':'<span class="badge neutral">无</span>'}}</td><td>${{s.object_count}} 个</td><td><code>${{esc((s.object_digest||'').slice(0,12))}}…</code></td><td>${{fmtBytes(s.bytes)}}</td></tr>`).join('');
     }}
 
     const devs = await (await api('/admin/api/devices')).json();

@@ -1368,7 +1368,7 @@
     "message": "保存した変更は、オンラインのペアリング済みデバイスに自動で同期されます。"
   },
   "sync_autoWaiting": {
-    "message": "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上の両方のデバイスで Keyfold のロックを解除すると、自動的に同期されます。"
+    "message": "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上では、ロック中でも暗号化データを自動で同期します。"
   },
   "sync_conflictsAdopt": {
     "message": "このバージョンを残す"
@@ -1421,6 +1421,18 @@
   "sync_lanTitle": {
     "message": "近くの端末と同期"
   },
+  "sync_lockedStandby": {
+    "message": "ロック中同期が有効（暗号文のみ・平文なし）"
+  },
+  "sync_lockedSyncDone": {
+    "message": "暗号文の同期が完了しました（送信 {up} 件・受信 {down} 件）。ロック解除後に自動検証されます。"
+  },
+  "sync_lockedSyncHubBtn": {
+    "message": "暗号化更新を同期"
+  },
+  "sync_lockedWaitingBadge": {
+    "message": "{count} 件の暗号化更新を受信済み（解除後に反映）"
+  },
   "sync_now": {
     "message": "今すぐ同期"
   },
@@ -1463,6 +1475,12 @@
   "sync_state_p2pVerified": {
     "message": "端末間で記録が一致"
   },
+  "sync_state_peerDelivered": {
+    "message": "暗号文を送信済み（相手の解除待ち）"
+  },
+  "sync_state_peerDeliveredPeer": {
+    "message": "{peer} に暗号文を送信済み（解除後に検証）"
+  },
   "sync_state_pending": {
     "message": "{count} 件の未同期変更"
   },
@@ -1474,6 +1492,12 @@
   },
   "sync_title": {
     "message": "同期"
+  },
+  "sync_whileLockedSub": {
+    "message": "ロック中でもペアリング済み端末や同期サーバーと暗号文のみを自動送受信します。保管庫の鍵はメモリに読み込まれず、次回のロック解除時に復号・検証されます。"
+  },
+  "sync_whileLockedTitle": {
+    "message": "ロック中も暗号化データを同期"
   },
   "sync_xwingPair": {
     "message": "デバイスのペアリング"

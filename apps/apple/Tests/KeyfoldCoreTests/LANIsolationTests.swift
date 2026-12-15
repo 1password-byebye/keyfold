@@ -16,10 +16,7 @@ import Testing
                             storage: try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("c")))
     defer { a.stopLANServer(); b.stopLANServer(); c.stopLANServer() }
     let pw = "fixture-auto-sync-only"
-    let profile = try await a.createIdentity(displayName: "Main", glyph: .user, masterPassword: pw, requireBiometry: false).profile
-    let (key, _) = try RustCryptoCore.unwrapRootKey(
-        envelope: storage.loadWrappedRootKey(spaceID: profile.spaceIDString), masterPassword: pw,
-        secretKey: keys.loadSecretKey(forVaultID: profile.vaultID), expectedVaultID: profile.vaultID)
+    _ = try await a.createIdentity(displayName: "Main", glyph: .user, masterPassword: pw, requireBiometry: false)
     let item = try a.saveLoginItem(title: "One", domain: "one.test", username: "user", password: "initial")
     for peer in [b, c] {
         let (port, offer, _) = try await peer.startReceivingPairing(advertiseBonjour: false)
@@ -31,7 +28,8 @@ import Testing
     a.stopLANServer()
     _ = try await a.startLANServer(advertiseBonjour: false)
     func result(_ peer: VaultController) throws -> DiscoveredBonjourPeer {
-        let tag = LANIdentity(profile: try #require(peer.activeProfile), root: key).tag
+        let p = try #require(peer.activeProfile)
+        let tag = try #require(LANIdentity(profile: p, isLocked: false)).tag
         let port = try #require(peer.lanListeningPort)
         return DiscoveredBonjourPeer(id: tag, displayName: tag, endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: port)!))
     }
@@ -147,29 +145,144 @@ import Testing
     let (_, offer, _) = try await b.startReceivingPairing(advertiseBonjour: false)
     _ = try await a.completeXWingPairingAsSender(offer: offer, code: try #require(b.pairingCode), host: "127.0.0.1", port: port)
     let secret = try #require(b.activeProfile?.lanLinks?.values.first)
+    let discKey = try #require(b.activeProfile?.lanDiscoveryKey)
     let disk = try Data(contentsOf: sb.rootDirectory.appendingPathComponent("profiles.json"))
     #expect(disk.range(of: secret.base64EncodedData()) == nil)
-    let locked = try? await a.syncWithLANPeer(host: "127.0.0.1", port: port)
-    #expect(locked == nil)
+    #expect(disk.range(of: discKey.base64EncodedData()) == nil)
+    // Locked B with default `syncWhileLocked == true` accepts blind ciphertext push WITHOUT VaultRootKey!
+    let lockedDelivery = try await a.syncWithLANPeer(host: "127.0.0.1", port: port)
+    #expect(lockedDelivery.peerLockedDelivered)
+    #expect(!lockedDelivery.checkpointVerified)
+    #expect(b.items.isEmpty)
+    #expect(b.activeProfile?.unverifiedLockedObjectCount == 1)
+    if case .peerDeliveredPendingUnlock = a.activeProfile?.honestSyncState {
+        // Honest status: delivered to locked peer, awaiting peer unlock for DAG verification.
+    } else {
+        Issue.record("Expected .peerDeliveredPendingUnlock when pushing to locked peer")
+    }
     b.stopLANServer()
     b = VaultController(keychain: keys, storage: sb)
     #expect(await b.unlockSelectedIdentity(masterPassword: pw))
+    #expect(b.activeProfile?.unverifiedLockedObjectCount == 0)
     let port2 = try await b.startLANServer(advertiseBonjour: false)
     let hostPort = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port2)!)
     let candidates = (0..<500).map { i in
-        DiscoveredBonjourPeer(id: String(i), displayName: String(format: "kf2-%032x", i), endpoint: hostPort)
+        DiscoveredBonjourPeer(id: String(i), displayName: String(format: "kf3-%032x", i), endpoint: hostPort)
     }
     #expect(a.recognizedPeers(candidates).isEmpty)
     let good = try await a.syncWithLANPeer(host: "127.0.0.1", port: port2)
     #expect(good.checkpointVerified)
     let objectsAfterGoodSync = try sb.listSealedObjectIDs(spaceID: a.activeProfile!.spaceIDString)
     #expect(objectsAfterGoodSync.count == 1) // Only the seeded default VaultRecord synced
+    // Disabling syncWhileLocked causes locked B to reject sync cleanly.
+    b.setSyncWhileLocked(false)
+    b.lockCurrentSession()
+    _ = try a.saveLoginItem(title: "Blocked", domain: "blocked.test", username: "user", password: "fixture")
+    let rejectedWhileOptedOut = try? await a.syncWithLANPeer(host: "127.0.0.1", port: port2)
+    #expect(rejectedWhileOptedOut == nil)
+    #expect(try sb.listSealedObjectIDs(spaceID: a.activeProfile!.spaceIDString) == objectsAfterGoodSync)
+    // Unlocking a DIFFERENT identity ("Other") strictly blocks A even if paired identity has syncWhileLocked=true!
+    #expect(await b.unlockSelectedIdentity(masterPassword: pw))
+    b.setSyncWhileLocked(true)
     _ = try await b.createIdentity(displayName: "Other", glyph: .user, masterPassword: pw, requireBiometry: false)
     _ = try a.saveLoginItem(title: "QA", domain: "qa.test", username: "user", password: "fixture")
     let wrongVault = try? await a.syncWithLANPeer(host: "127.0.0.1", port: port2)
     #expect(wrongVault == nil)
     #expect(b.items.isEmpty)
     #expect(try sb.listSealedObjectIDs(spaceID: a.activeProfile!.spaceIDString) == objectsAfterGoodSync)
+}
+
+@MainActor
+@Test func lockedPeerReceivesBlindUpdatesAndDecryptsOfflineOnUnlock() async throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let a = VaultController(keychain: InMemoryKeychainStore(),
+                            storage: try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("a")))
+    let b = VaultController(keychain: InMemoryKeychainStore(),
+                            storage: try EncryptedVaultStorage(rootDirectory: base.appendingPathComponent("b")))
+    defer { a.stopLANServer(); b.stopLANServer() }
+    let pw = "locked-blind-sync-pw!"
+    _ = try await a.createIdentity(displayName: "Main", glyph: .user, masterPassword: pw, requireBiometry: false)
+    let first = try a.saveLoginItem(title: "GitHub", domain: "github.com", username: "alice", password: "v1-password")
+    let (portB, offer, _) = try await b.startReceivingPairing(advertiseBonjour: false)
+    _ = try await a.completeXWingPairingAsSender(offer: offer, code: try #require(b.pairingCode), host: "127.0.0.1", port: portB)
+    try #require(await b.unlockSelectedIdentity(masterPassword: pw))
+    let initial = try await a.syncWithLANPeer(host: "127.0.0.1", port: portB)
+    #expect(initial.checkpointVerified)
+    #expect(b.items.first?.password == "v1-password")
+
+    // Device B locks (VaultRootKey wiped from RAM!) while Device A edits password + adds new item.
+    b.lockCurrentSession()
+    #expect(!b.isUnlocked && b.items.isEmpty)
+    _ = try a.saveLoginItem(existingID: first.id, title: "GitHub", domain: "github.com", username: "alice", password: "v2-rotated-pw")
+    _ = try a.saveLoginItem(title: "Stripe", domain: "stripe.com", username: "ops", password: "stripe-secret")
+
+    // Device A pushes blind ciphertext directly to locked Device B.
+    let pushed = try await a.syncWithLANPeer(host: "127.0.0.1", port: portB)
+    #expect(pushed.uploadedCount == 2)
+    #expect(pushed.peerLockedDelivered)
+    #expect(!pushed.checkpointVerified)
+    #expect(a.activeProfile?.pendingPeerCount == 0)
+    #expect(b.activeProfile?.unverifiedLockedObjectCount == 2)
+    #expect(b.items.isEmpty) // Still strictly locked!
+
+    // Take Device A completely offline, then unlock Device B -> latest passwords immediately available!
+    a.stopLANServer()
+    try #require(await b.unlockSelectedIdentity(masterPassword: pw))
+    #expect(b.activeProfile?.unverifiedLockedObjectCount == 0)
+    #expect(b.items.count == 2)
+    #expect(b.items.first(where: { $0.domain == "github.com" })?.password == "v2-rotated-pw")
+    #expect(b.items.first(where: { $0.domain == "stripe.com" })?.password == "stripe-secret")
+}
+
+@Test func hourlyDiscoveryTagRotatesAndAcceptsClockSkewWindow() throws {
+    let vid = try RustCryptoCore.generateVaultID()
+    let localID = try RustCryptoCore.generateVaultID()
+    let remoteID = try RustCryptoCore.generateVaultID()
+    let remoteHex = remoteID.map { String(format: "%02x", $0) }.joined()
+    let discoveryKey = try RustCryptoCore.generateRootKey()
+    let linkSecret = try RustCryptoCore.generateRootKey()
+    var profile = IdentityProfile(
+        vaultID: vid,
+        displayName: "Skew",
+        localDeviceID: localID,
+        trustedPeers: [TrustedPeer(name: "Peer", deviceIDHex: remoteHex)],
+        lanDiscoveryKey: discoveryKey
+    )
+    profile.lanLinks = [remoteHex: linkSecret]
+
+    let baseDate = Date(timeIntervalSince1970: 1_760_000_000)
+    let baseHour = LANIdentity.hourBucket(for: baseDate)
+    let idNow = try #require(LANIdentity(profile: profile, isLocked: true, now: baseDate))
+    let idNext = try #require(LANIdentity(profile: profile, isLocked: true, now: baseDate.addingTimeInterval(3600)))
+    #expect(idNow.tag.hasPrefix("kf3-"))
+    #expect(idNow.tag != idNext.tag)
+
+    // Clock-skew window [h-1, h, h+1] accepted; h-2 and h+2 rejected.
+    for delta in [-1, 0, 1] {
+        let peerTag = LANIdentity.discoveryTag(discoveryKey: discoveryKey, deviceID: remoteHex, hour: baseHour + Int64(delta))
+        #expect(idNow.contacts[peerTag]?.deviceID == remoteHex)
+    }
+    let tooOld = LANIdentity.discoveryTag(discoveryKey: discoveryKey, deviceID: remoteHex, hour: baseHour - 2)
+    let tooNew = LANIdentity.discoveryTag(discoveryKey: discoveryKey, deviceID: remoteHex, hour: baseHour + 2)
+    #expect(idNow.contacts[tooOld] == nil)
+    #expect(idNow.contacts[tooNew] == nil)
+
+    // Blind KFR1 structural validator rejects plaintext, wrong vaultID, wrong generation, and digest mismatch.
+    let rootKey = try RustCryptoCore.generateRootKey()
+    let sealed = try RustCryptoCore.sealItemRecord(
+        rootKey: rootKey,
+        vaultID: vid,
+        generation: 1,
+        revisionID: try RustCryptoCore.generateRootKey(),
+        authorDeviceID: localID,
+        plaintext: Data("{\"recordType\":\"item\"}".utf8)
+    )
+    #expect(SyncEngine.validateBlindKFR1(sealed.sealedBytes, expectedVaultID: vid, expectedGeneration: 1, expectedObjectIDHex: sealed.objectIDHex))
+    let otherVid = try RustCryptoCore.generateVaultID()
+    #expect(!SyncEngine.validateBlindKFR1(sealed.sealedBytes, expectedVaultID: otherVid, expectedGeneration: 1, expectedObjectIDHex: sealed.objectIDHex))
+    #expect(!SyncEngine.validateBlindKFR1(sealed.sealedBytes, expectedVaultID: vid, expectedGeneration: 2, expectedObjectIDHex: sealed.objectIDHex))
+    #expect(!SyncEngine.validateBlindKFR1(Data("{\"password\":\"plain\"}".utf8), expectedVaultID: vid, expectedGeneration: 1, expectedObjectIDHex: sealed.objectIDHex))
 }
 
 @Test func lanChannelAuthenticatesDirectionAndFreshChallenges() throws {

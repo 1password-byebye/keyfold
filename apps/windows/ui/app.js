@@ -177,6 +177,7 @@ function honestStatusText(s) {
   switch (s.kind) {
     case 'queued': return `${t('sync.state.pending', { count: s.count })} ›`;
     case 'p2pVerified': return `✓ ${t('sync.state.p2pVerified')} (${s.peerName}) ›`;
+    case 'peerDeliveredPendingUnlock': return `🔒 ${t('sync.state.peerDeliveredPeer', { peer: s.peerName })} ›`;
     case 'hubUnverified': return `${t('sync.state.hubUnverified')} ›`;
     case 'hubOffline': return `${t('sync.state.hubOffline')} ›`;
     case 'concurrentConflict': return `⚠ ${t('sync.state.conflict')} (${s.branchCount}) ›`;
@@ -284,6 +285,29 @@ function render() {
       $('unlockPairedNotice').classList.remove('hidden');
     } else {
       $('unlockPairedNotice').classList.add('hidden');
+    }
+    const activeLocked = state.activeProfile;
+    const lockedBox = $('unlockLockedSyncBox');
+    if (activeLocked && activeLocked.syncWhileLocked &&
+        ((activeLocked.unverifiedLockedObjectCount || 0) > 0 ||
+         (activeLocked.trustedPeers && activeLocked.trustedPeers.length > 0) ||
+         activeLocked.synologyHub?.isApprovedByDSM)) {
+      lockedBox.classList.remove('hidden');
+      const cnt = activeLocked.unverifiedLockedObjectCount || 0;
+      const badge = $('unlockLockedSyncBadge');
+      badge.className = cnt > 0 ? 'pill ok' : 'pill';
+      badge.textContent = cnt > 0
+        ? t('sync.lockedWaitingBadge', { count: cnt })
+        : t('sync.lockedStandby');
+      const hubWrap = $('unlockLockedHubWrap');
+      if (activeLocked.synologyHub?.isApprovedByDSM) {
+        hubWrap.classList.remove('hidden');
+      } else {
+        hubWrap.classList.add('hidden');
+      }
+      $('unlockLockedSyncNotice').textContent = state.lockedSyncNotice || '';
+    } else {
+      lockedBox.classList.add('hidden');
     }
     return;
   }
@@ -958,6 +982,16 @@ function renderSyncCenter(det) {
         </div>
       </div>
 
+      <div class="card">
+        <label class="row-between" style="cursor:pointer;gap:14px">
+          <div>
+            <strong>${esc(t('sync.whileLockedTitle'))}</strong>
+            <div style="font-size:12.5px;color:var(--sub);margin-top:3px">${esc(t('sync.whileLockedSub'))}</div>
+          </div>
+          <input id="chkSyncWhileLocked" type="checkbox" ${p?.syncWhileLocked !== false ? 'checked' : ''} style="width:18px;height:18px;flex:none" />
+        </label>
+      </div>
+
       ${(state.syncActivityLog || []).length > 0 ? `
         <div class="card">
           <div class="row-label">${esc(t('sync.auditLog'))}</div>
@@ -965,13 +999,24 @@ function renderSyncCenter(det) {
         </div>` : ''}
     </div>`;
 
+  $('chkSyncWhileLocked')?.addEventListener('change', async (e) => {
+    try {
+      await api('/api/sync/locked-mode', { enabled: e.target.checked });
+      showToast(e.target.checked ? t('sync.lockedStandby') : '已关闭锁定同步');
+      await refreshAll();
+    } catch (err) { showToast(err.message); await refreshAll(); }
+  });
   $('btnLanSyncNow')?.addEventListener('click', async () => {
     const host = $('lanHost').value.trim();
     const port = Number($('lanPort').value.trim());
     if (!host || !port) { showToast('请填写有效 IP 和端口'); return; }
     try {
       const sum = await api('/api/sync/lan/sync', { host, port });
-      showToast(`已上传 ${sum.uploadedCount} 项，下载 ${sum.downloadedCount} 项`);
+      if (sum.peerLockedDelivered) {
+        showToast(t('sync.state.peerDelivered'));
+      } else {
+        showToast(`已上传 ${sum.uploadedCount} 项，下载 ${sum.downloadedCount} 项`);
+      }
       await refreshAll();
     } catch (e) { showToast(`同步失败：${e.message}`); }
   });
@@ -2287,6 +2332,8 @@ function openPairingModal() {
     <button id="btnFetchOffer" class="btn secondary lg" style="margin-top:10px">${esc(t('sync.pairFetchOffer'))}</button>
     <div id="pairSendVerify" class="hidden" style="margin-top:12px">
       <div class="callout ok"><strong>确认两台设备的 6 组核对码完全一致</strong><div id="psFp" class="mono" style="font-size:17px;font-weight:800;margin-top:6px"></div></div>
+      <label class="field-label" style="margin-top:10px">输入对端显示的 8 位配对数字码</label>
+      <input id="psCode" class="input mono" placeholder="00000000" maxlength="8" inputmode="numeric" />
       <button id="btnConfirmPairSend" class="btn primary lg" style="margin-top:10px">${esc(t('sync.pairConfirmSend'))}</button>
     </div>
     <p id="psErr" class="err-text"></p>
@@ -2303,10 +2350,12 @@ function openPairingModal() {
   });
   $('btnConfirmPairSend').addEventListener('click', async () => {
     if (!fetched) return;
+    const code = ($('psCode')?.value || '').trim();
+    if (!/^[0-9]{8}$/.test(code)) { $('psErr').textContent = '请输入对端显示的 8 位数字配对码'; return; }
     try {
-      const r = await api('/api/sync/pairing/send', { host: $('psHost').value.trim(), port: Number($('psPort').value.trim()), offer: fetched });
+      const r = await api('/api/sync/pairing/send', { host: $('psHost').value.trim(), port: Number($('psPort').value.trim()), offer: fetched, code });
       closeModal();
-      showToast(`✓ 已与 ${r.peerName} 配对，请在那台设备上解锁并取回记录`);
+      showToast(`✓ 已与 ${r.peerName} 配对，可随时同步加密记录`);
       await refreshAll();
     } catch (e) { $('psErr').textContent = e.message; }
   });
@@ -2314,7 +2363,7 @@ function openPairingModal() {
 
 function openReceivePairing() {
   showModal(t('auth.receivePairing'), `
-    <p style="font-size:13px;color:var(--sub)">开启接收后，在存有记录的设备上输入本机 IP 和端口，再核对两台设备的 6 组核对码。</p>
+    <p style="font-size:13px;color:var(--sub)">开启接收后，在存有记录的设备上输入本机 IP、端口和 8 位数字配对码，并核对 6 组核对码。</p>
     <div id="pairRecvStatus"></div>
     <button id="btnStartPairRecv" class="btn primary lg" style="margin-top:10px">${esc(t('sync.pairStartRecv'))}</button>
   `);
@@ -2324,7 +2373,10 @@ function openReceivePairing() {
       $('pairRecvStatus').innerHTML = `
         <div class="callout ok" style="margin-top:10px">
           <strong>本机端口 ${r.port} · 仅可使用一次，3 分钟后失效</strong>
-          <div class="mono" style="font-size:18px;font-weight:800;margin-top:6px">${esc(r.fingerprint)}</div>
+          <div style="font-size:12.5px;color:var(--sub);margin-top:6px">8 位配对数字码</div>
+          <div class="mono" style="font-size:22px;font-weight:800;letter-spacing:2px;margin-top:2px">${esc(r.code || '')}</div>
+          <div style="font-size:12.5px;color:var(--sub);margin-top:8px">6 组核对指纹</div>
+          <div class="mono" style="font-size:15px;font-weight:700;margin-top:2px">${esc(r.fingerprint)}</div>
         </div>`;
       showToast(`已开启接收 (:${r.port})`);
     } catch (e) { showToast(e.message); }
@@ -2829,6 +2881,14 @@ $('btnUnlockSubmit').addEventListener('click', async () => {
   }
 });
 $('unlockPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnUnlockSubmit').click(); });
+$('btnUnlockSyncHub')?.addEventListener('click', async () => {
+  const id = $('unlockIdentitySelect')?.value || state?.selectedProfileId;
+  try {
+    const r = await api('/api/sync/synology/sync-locked', { identityId: id });
+    showToast(t('sync.lockedSyncDone', { up: r.uploaded, down: r.downloaded }));
+    await refreshAll();
+  } catch (e) { showToast(e.message); await refreshAll(); }
+});
 
 $('tbChromeBadge').addEventListener('click', async () => { nav = 'chromeBridge'; await refreshAll(); });
 window.addEventListener('focus', updateConnection);

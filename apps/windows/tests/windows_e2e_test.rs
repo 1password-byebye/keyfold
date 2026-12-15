@@ -364,13 +364,13 @@ fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
         })
         .unwrap();
 
-    // 1. Real TCP X-Wing HPKE Face-to-Face Pairing
-    let (port_b, _offer_b, receiver_fp) = dev_b.start_receiving_pairing(0).unwrap();
+    // 1. Real TCP X-Wing HPKE Face-to-Face Pairing (protocolVersion=2 + 8-digit code)
+    let (port_b, _offer_b, receiver_fp, code_b) = dev_b.start_receiving_pairing(0).unwrap();
     let (fetched_offer, sender_fp) = dev_a.fetch_peer_pairing_offer("127.0.0.1", port_b).unwrap();
     assert_eq!(receiver_fp, sender_fp);
 
     let peer_name = dev_a
-        .complete_xwing_pairing_as_sender(&fetched_offer, "127.0.0.1", port_b)
+        .complete_xwing_pairing_as_sender(&fetched_offer, &code_b, "127.0.0.1", port_b)
         .unwrap();
     assert_eq!(peer_name, "MacBook Pro");
 
@@ -526,7 +526,13 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
         .unwrap();
     let hub = MockHub(Mutex::new(BTreeMap::new()));
     let push = vc
-        .sync_with_transport(&hub, SyncChannelKind::SynologyHub, None, None)
+        .sync_with_transport::<_, fn(&[String], &str) -> Result<keyfold_windows::sync::CheckpointOutcome, String>>(
+            &hub,
+            SyncChannelKind::SynologyHub,
+            None,
+            None,
+            None,
+        )
         .unwrap();
     assert_eq!(push.uploaded_count, 2); // 1 default VaultRecord + 1 LoginItem
     assert!(!push.checkpoint_verified);
@@ -574,7 +580,13 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
         .insert(orphan_oid.clone(), sealed_orphan.to_bytes().unwrap());
 
     let gap = vc
-        .sync_with_transport(&hub, SyncChannelKind::SynologyHub, None, None)
+        .sync_with_transport::<_, fn(&[String], &str) -> Result<keyfold_windows::sync::CheckpointOutcome, String>>(
+            &hub,
+            SyncChannelKind::SynologyHub,
+            None,
+            None,
+            None,
+        )
         .unwrap();
     assert!(gap.missing_parent_hex.is_some());
     assert_eq!(gap.downloaded_count, 0);
@@ -602,7 +614,13 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
         )
         .unwrap();
     let rec_sync = fresh_pc
-        .sync_with_transport(&hub, SyncChannelKind::SynologyHub, None, None)
+        .sync_with_transport::<_, fn(&[String], &str) -> Result<keyfold_windows::sync::CheckpointOutcome, String>>(
+            &hub,
+            SyncChannelKind::SynologyHub,
+            None,
+            None,
+            None,
+        )
         .unwrap();
     assert_eq!(rec_sync.downloaded_count, 2); // 1 default VaultRecord + 1 LoginItem
     assert_eq!(
@@ -1291,9 +1309,9 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
     );
 
     // 3. Pair & sync over LAN to Device B
-    let (port_b, _, _) = dev_b.start_receiving_pairing(0).unwrap();
+    let (port_b, _, _, code_b) = dev_b.start_receiving_pairing(0).unwrap();
     let (offer, _) = dev_a.fetch_peer_pairing_offer("127.0.0.1", port_b).unwrap();
-    dev_a.complete_xwing_pairing_as_sender(&offer, "127.0.0.1", port_b).unwrap();
+    dev_a.complete_xwing_pairing_as_sender(&offer, &code_b, "127.0.0.1", port_b).unwrap();
     dev_b.unlock_selected_identity(None, pw).unwrap();
     let port_a = dev_a.start_lan_server(0).unwrap();
     dev_b.sync_with_lan_peer("127.0.0.1", port_a, None).unwrap();
@@ -1495,4 +1513,308 @@ fn test_emergency_kit_encrypted_vault_storage_api_and_autofill_isolation() {
     vc.unlock_selected_identity(None, master_pw).unwrap();
     assert!(vc.has_emergency_kit_in_vault());
     srv.stop();
+}
+
+#[test]
+fn test_locked_state_blind_lan_v3_and_multi_identity_isolation() {
+    let dir_a = TempVaultDir::new("kf-win-locked-a");
+    let dir_b = TempVaultDir::new("kf-win-locked-b");
+    let dev_a = VaultController::open(dir_a.path().to_path_buf(), Some("WinA".into()), None).unwrap();
+    let dev_b = VaultController::open(dir_b.path().to_path_buf(), Some("WinB".into()), None).unwrap();
+    let pw = "locked-sync-master-2026!";
+
+    dev_a.create_identity("Main", IdentityGlyph::User, pw).unwrap();
+    let item = dev_a
+        .save_item(SaveItemInput {
+            vault_id: None,
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "GitHub".into(),
+            domain: "github.com".into(),
+            username: "alice".into(),
+            password: "v1-password".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+
+    // Wrong 8-digit pairing code MUST fail and burn the ephemeral pairing session!
+    let (port_b, offer_bad, _, code_bad) = dev_b.start_receiving_pairing(0).unwrap();
+    let wrong_code = if code_bad == "00000000" { "11111111" } else { "00000000" };
+    assert!(
+        dev_a
+            .complete_xwing_pairing_as_sender(&offer_bad, wrong_code, "127.0.0.1", port_b)
+            .is_err()
+    );
+    assert!(dev_b.snapshot().unwrap().profiles.is_empty());
+
+    // Valid 8-digit pairing succeeds and NEVER leaks lanDiscoveryKey or lanLinks into profiles.json!
+    let (port_b, offer_ok, _, code_ok) = dev_b.start_receiving_pairing(0).unwrap();
+    dev_a
+        .complete_xwing_pairing_as_sender(&offer_ok, &code_ok, "127.0.0.1", port_b)
+        .unwrap();
+    let profiles_json_b = fs::read_to_string(dir_b.path().join("profiles.json")).unwrap();
+    assert!(!profiles_json_b.contains("lanDiscoveryKey"));
+    assert!(!profiles_json_b.contains("lanLinks"));
+
+    // Device B is STILL LOCKED (zero VaultRootKey in RAM) with default syncWhileLocked=true!
+    assert!(!dev_b.snapshot().unwrap().is_unlocked);
+    let delivered = dev_a
+        .sync_with_lan_peer("127.0.0.1", port_b, Some("WinB".into()))
+        .unwrap();
+    assert_eq!(delivered.uploaded_count, 2); // default VaultRecord + GitHub item
+    assert!(delivered.peer_locked_delivered);
+    assert!(!delivered.checkpoint_verified);
+    assert!(matches!(
+        dev_a.snapshot().unwrap().honest_sync_state,
+        HonestSyncState::PeerDeliveredPendingUnlock { .. }
+    ));
+    let snap_b_locked = dev_b.snapshot().unwrap();
+    assert!(!snap_b_locked.is_unlocked);
+    assert!(snap_b_locked.items.is_empty());
+    assert_eq!(snap_b_locked.active_profile.unwrap().unverified_locked_object_count, 2);
+
+    // Edit password on A and push again while B is still locked!
+    dev_a
+        .save_item(SaveItemInput {
+            vault_id: None,
+            existing_id: Some(item.id),
+            item_kind: VaultItemKind::Login,
+            title: "GitHub".into(),
+            domain: "github.com".into(),
+            username: "alice".into(),
+            password: "v2-updated-while-b-locked".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    let delivered2 = dev_a
+        .sync_with_lan_peer("127.0.0.1", port_b, Some("WinB".into()))
+        .unwrap();
+    assert_eq!(delivered2.uploaded_count, 1);
+    assert!(delivered2.peer_locked_delivered);
+
+    // Take A offline, then unlock B -> B immediately decrypts v2 password offline!
+    dev_a.stop_lan_server();
+    dev_b.unlock_selected_identity(None, pw).unwrap();
+    let snap_b = dev_b.snapshot().unwrap();
+    assert_eq!(snap_b.active_profile.as_ref().unwrap().unverified_locked_object_count, 0);
+    assert_eq!(snap_b.items.len(), 1);
+    assert_eq!(snap_b.items[0].password, "v2-updated-while-b-locked");
+
+    // Disable syncWhileLocked on B -> lock -> A MUST be rejected!
+    dev_b.set_sync_while_locked(false).unwrap();
+    dev_b.lock_current_session();
+    assert!(
+        dev_a
+            .sync_with_lan_peer("127.0.0.1", port_b, Some("WinB".into()))
+            .is_err()
+    );
+
+    // Re-enable syncWhileLocked on Main, then create & unlock a DIFFERENT identity ("Other") -> A MUST still be rejected!
+    dev_b.unlock_selected_identity(None, pw).unwrap();
+    dev_b.set_sync_while_locked(true).unwrap();
+    dev_b.create_identity("Other", IdentityGlyph::Work, pw).unwrap();
+    assert!(
+        dev_a
+            .sync_with_lan_peer("127.0.0.1", port_b, Some("WinB".into()))
+            .is_err()
+    );
+
+    // Verify hourly tag rotation and blind KFR1 validator!
+    let dk = [0x5Au8; 32];
+    let dev_hex = "0123456789abcdef0123456789abcdef";
+    let t1 = keyfold_windows::lan_peer::LanIdentity::discovery_tag(&dk, dev_hex, 500_000).unwrap();
+    let t2 = keyfold_windows::lan_peer::LanIdentity::discovery_tag(&dk, dev_hex, 500_001).unwrap();
+    assert!(t1.starts_with("kf3-"));
+    assert_ne!(t1, t2);
+    assert!(!keyfold_windows::sync::validate_blind_kfr1(
+        b"{\"password\":\"plain\"}",
+        &[0x11u8; 16],
+        1,
+        &"0".repeat(64)
+    ));
+
+    dev_b.stop_lan_server();
+}
+
+#[test]
+fn test_locked_synology_hub_blind_sync_summary_fast_path_and_offline_unlock() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+
+    // Minimal real HTTP server speaking Synology `keyfold-syncd` Protocol v0 + `/summary`
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let hub_port = listener.local_addr().unwrap().port();
+    let _ = listener.set_nonblocking(true);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    let objects: Arc<Mutex<BTreeMap<String, Vec<u8>>>> = Arc::new(Mutex::new(BTreeMap::new()));
+    let root_wrap: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let objects_bg = Arc::clone(&objects);
+    let wrap_bg = Arc::clone(&root_wrap);
+    let list_bg = Arc::clone(&list_calls);
+
+    let handle = thread::spawn(move || {
+        while !stop_bg.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        match stream.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                raw.extend_from_slice(&buf[..n]);
+                                if let Some(sep) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    let head = String::from_utf8_lossy(&raw[..sep]);
+                                    let clen = head
+                                        .lines()
+                                        .find_map(|l| {
+                                            let lower = l.to_ascii_lowercase();
+                                            lower
+                                                .strip_prefix("content-length:")
+                                                .and_then(|v| v.trim().parse::<usize>().ok())
+                                        })
+                                        .unwrap_or(0);
+                                    if raw.len() >= sep + 4 + clen {
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let Some(sep) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&raw[..sep]);
+                    let first = head.lines().next().unwrap_or("");
+                    let mut parts = first.split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let path = parts.next().unwrap_or("").split('?').next().unwrap_or("");
+                    let body = &raw[sep + 4..];
+
+                    let (status, ctype, resp_body): (u16, &str, Vec<u8>) = if method == "GET" && path.ends_with("/summary") {
+                        use sha2::Digest;
+                        let map = objects_bg.lock().unwrap();
+                        let ids: Vec<String> = map.keys().cloned().collect();
+                        let mut hasher = sha2::Sha256::new();
+                        for id in &ids {
+                            hasher.update(id.as_bytes());
+                            hasher.update(b"\n");
+                        }
+                        let digest = bytes_to_hex(&hasher.finalize());
+                        let has_wrap = wrap_bg.lock().unwrap().is_some();
+                        let j = json!({
+                            "space": "sp_mock",
+                            "object_count": ids.len(),
+                            "object_digest": digest,
+                            "has_root_wrap": has_wrap
+                        })
+                        .to_string();
+                        (200, "application/json", j.into_bytes())
+                    } else if method == "GET" && path.ends_with("/objects") {
+                        list_bg.fetch_add(1, Ordering::SeqCst);
+                        let ids: Vec<String> = objects_bg.lock().unwrap().keys().cloned().collect();
+                        let j = json!({ "ids": ids, "next": Value::Null }).to_string();
+                        (200, "application/json", j.into_bytes())
+                    } else if method == "PUT" && path.contains("/objects/") {
+                        let oid = path.rsplit('/').next().unwrap_or("").to_string();
+                        objects_bg.lock().unwrap().insert(oid, body.to_vec());
+                        (201, "application/octet-stream", Vec::new())
+                    } else if method == "GET" && path.contains("/objects/") {
+                        let oid = path.rsplit('/').next().unwrap_or("");
+                        match objects_bg.lock().unwrap().get(oid) {
+                            Some(b) => (200, "application/octet-stream", b.clone()),
+                            None => (404, "application/json", b"{}".to_vec()),
+                        }
+                    } else if method == "PUT" && path.ends_with("/root-wrap") {
+                        *wrap_bg.lock().unwrap() = Some(body.to_vec());
+                        (201, "application/octet-stream", Vec::new())
+                    } else {
+                        (404, "application/json", b"{}".to_vec())
+                    };
+                    let header = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&resp_body);
+                    let _ = stream.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let dir_a = TempVaultDir::new("kf-win-hub-lock-a");
+    let dir_b = TempVaultDir::new("kf-win-hub-lock-b");
+    let dev_a = VaultController::open(dir_a.path().to_path_buf(), Some("WinA".into()), None).unwrap();
+    let dev_b = VaultController::open(dir_b.path().to_path_buf(), Some("WinB".into()), None).unwrap();
+    let pw = "hub-locked-master-2026!";
+    let hub_url = format!("http://127.0.0.1:{hub_port}");
+
+    dev_a.create_identity("Main", IdentityGlyph::User, pw).unwrap();
+    let (port_b, offer, _, code) = dev_b.start_receiving_pairing(0).unwrap();
+    dev_a.complete_xwing_pairing_as_sender(&offer, &code, "127.0.0.1", port_b).unwrap();
+    dev_b.stop_lan_server();
+
+    // Both devices bind the same Synology Hub endpoint
+    dev_a.bind_synology_hub(&hub_url, "kfd_a", true).unwrap();
+    dev_b.unlock_selected_identity(None, pw).unwrap();
+    dev_b.bind_synology_hub(&hub_url, "kfd_b", true).unwrap();
+    dev_b.lock_current_session();
+
+    // Device A saves a password and uploads to Hub
+    dev_a
+        .save_item(SaveItemInput {
+            vault_id: None,
+            existing_id: None,
+            item_kind: VaultItemKind::Login,
+            title: "Synology NAS".into(),
+            domain: "nas.home.arpa".into(),
+            username: "admin".into(),
+            password: "nas-pw-synced-while-locked!".into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta::default(),
+            sections: None,
+        })
+        .unwrap();
+    dev_a.run_synology_async_sync().unwrap();
+
+    // Device B (LOCKED!) calls `sync_synology_hub_while_locked` -> downloads blind ciphertext without VaultRootKey!
+    let r1 = dev_b.sync_synology_hub_while_locked(None).unwrap();
+    assert_eq!(r1.downloaded, 2); // default VaultRecord + Synology NAS item
+    assert_eq!(dev_b.snapshot().unwrap().active_profile.unwrap().unverified_locked_object_count, 2);
+    assert!(dev_b.snapshot().unwrap().items.is_empty());
+
+    // Second locked poll hits `/summary` fast-path -> 0 extra `/objects` list calls!
+    let lists_before = list_calls.load(Ordering::SeqCst);
+    let r2 = dev_b.sync_synology_hub_while_locked(None).unwrap();
+    assert_eq!(r2.uploaded, 0);
+    assert_eq!(r2.downloaded, 0);
+    assert_eq!(list_calls.load(Ordering::SeqCst), lists_before);
+
+    // Shut down Hub completely -> unlock Device B offline -> password is already right there!
+    stop.store(true, Ordering::SeqCst);
+    let _ = handle.join();
+    dev_b.unlock_selected_identity(None, pw).unwrap();
+    let snap_b = dev_b.snapshot().unwrap();
+    assert_eq!(snap_b.active_profile.unwrap().unverified_locked_object_count, 0);
+    assert_eq!(snap_b.items.len(), 1);
+    assert_eq!(snap_b.items[0].password, "nas-pw-synced-while-locked!");
 }

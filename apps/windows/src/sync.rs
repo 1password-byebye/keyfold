@@ -22,7 +22,185 @@ use crate::models::{
 use crate::storage::EncryptedVaultStorage;
 
 pub const MAX_OBJECT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_LOCKED_SPACE_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_LOCKED_OBJECT_COUNT: usize = 50_000;
 const MAX_PAGES: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckpointOutcome {
+    Verified,
+    PeerLockedDelivered,
+    Mismatch,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlindSyncResult {
+    pub uploaded: usize,
+    pub downloaded: usize,
+    pub skipped: usize,
+    pub object_digest: String,
+}
+
+/// Validates canonical encrypted `KFR1` framing, header `vault_id`, `key_generation`,
+/// and exact `SHA-256` content addressing WITHOUT ever touching `VaultRootKey`.
+pub fn validate_blind_kfr1(
+    bytes: &[u8],
+    expected_vault_id: &[u8; 16],
+    expected_generation: u32,
+    expected_object_id_hex: &str,
+) -> bool {
+    if bytes.len() < 107 || bytes.len() > MAX_OBJECT_BYTES {
+        return false;
+    }
+    if bytes.get(0..4) != Some(b"KFR1") || bytes.get(4) != Some(&1u8) {
+        return false;
+    }
+    if !matches!(bytes.get(5), Some(1..=3)) {
+        return false;
+    }
+    if bytes.get(6..22) != Some(expected_vault_id.as_slice()) {
+        return false;
+    }
+    let Some(gen_bytes) = bytes.get(22..26).and_then(|s| <[u8; 4]>::try_from(s).ok()) else {
+        return false;
+    };
+    let key_gen = u32::from_be_bytes(gen_bytes);
+    if key_gen == 0 || key_gen != expected_generation {
+        return false;
+    }
+    let Some(&pc_byte) = bytes.get(58) else {
+        return false;
+    };
+    let parent_count = usize::from(pc_byte);
+    if parent_count > 2 {
+        return false;
+    }
+    if parent_count == 2 && bytes.get(59..91) == bytes.get(91..123) {
+        return false;
+    }
+    let ct_len_offset = 59usize
+        .saturating_add(parent_count.saturating_mul(32))
+        .saturating_add(16)
+        .saturating_add(12);
+    let Some(ct_len_bytes) = bytes
+        .get(ct_len_offset..ct_len_offset.saturating_add(4))
+        .and_then(|s| <[u8; 4]>::try_from(s).ok())
+    else {
+        return false;
+    };
+    let Ok(ct_len) = usize::try_from(u32::from_be_bytes(ct_len_bytes)) else {
+        return false;
+    };
+    if ct_len < 16 || ct_len_offset.saturating_add(4).saturating_add(ct_len) != bytes.len() {
+        return false;
+    }
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    bytes_to_hex(&digest) == expected_object_id_hex.to_ascii_lowercase()
+}
+
+/// Blind ciphertext bidirectional sync executed while locked (zero `VaultRootKey` in RAM).
+pub fn run_blind_sync_while_locked<T: CiphertextTransport + ?Sized>(
+    transport: &T,
+    channel: SyncChannelKind,
+    vault_id: &[u8; 16],
+    generation: u32,
+    space_id: &str,
+    storage: &EncryptedVaultStorage,
+) -> Result<BlindSyncResult, String> {
+    let mut sync_state = storage.load_sync_state(space_id);
+    let local_ids = storage.list_sealed_object_ids(space_id);
+    let local_set: BTreeSet<String> = local_ids.iter().cloned().collect();
+    let uploaded_set = match channel {
+        SyncChannelKind::PeerDirect => &mut sync_state.uploaded_peer_object_ids,
+        SyncChannelKind::SynologyHub => &mut sync_state.uploaded_hub_object_ids,
+    };
+
+    let mut remote_ids = Vec::new();
+    let mut seen_remote = BTreeSet::new();
+    let mut seen_cursors = BTreeSet::new();
+    let mut cursor: Option<String> = None;
+    let mut page_count = 0usize;
+
+    loop {
+        page_count += 1;
+        if page_count > MAX_PAGES {
+            return Err("远端分页超过安全上限，已暂停同步".to_string());
+        }
+        let page = transport.list(cursor.as_deref())?;
+        for id in page.ids {
+            let lower = id.to_ascii_lowercase();
+            if seen_remote.insert(lower.clone()) {
+                remote_ids.push(lower);
+            }
+        }
+        match page.next {
+            Some(next) if !next.is_empty() => {
+                if !seen_cursors.insert(next.clone()) {
+                    return Err("远端分页游标循环，已安全终止".to_string());
+                }
+                cursor = Some(next);
+            }
+            _ => break,
+        }
+    }
+
+    let mut uploaded_count = 0usize;
+    let mut skipped_count = 0usize;
+    for oid in &local_ids {
+        if seen_remote.contains(oid) {
+            skipped_count += 1;
+            continue;
+        }
+        let Some(raw) = storage.load_sealed_object(space_id, oid) else {
+            continue;
+        };
+        if !validate_blind_kfr1(&raw, vault_id, generation, oid) {
+            return Err("本机记录未通过完整性检查，同步已暂停。".to_string());
+        }
+        let verified = VerifiedSealedObject::verify(raw, MAX_OBJECT_BYTES)?;
+        transport.put(&verified)?;
+        uploaded_count += 1;
+        uploaded_set.insert(oid.clone());
+    }
+
+    let missing_ids: Vec<String> = remote_ids
+        .into_iter()
+        .filter(|id| !local_set.contains(id))
+        .collect();
+    let mut downloaded_count = 0usize;
+    let mut current_bytes = storage.total_objects_bytes(space_id);
+    let mut current_count = local_ids.len();
+
+    for oid in missing_ids {
+        if current_count >= MAX_LOCKED_OBJECT_COUNT {
+            return Err("锁定同步对象数量超出安全配额".to_string());
+        }
+        let obj = transport.fetch_matching(&oid, MAX_OBJECT_BYTES)?;
+        if !validate_blind_kfr1(&obj.bytes, vault_id, generation, &oid) {
+            return Err("收到的密文信封格式或空间不匹配，已拒绝保存。".to_string());
+        }
+        let next_bytes = current_bytes.saturating_add(obj.bytes.len() as u64);
+        if next_bytes > MAX_LOCKED_SPACE_BYTES {
+            return Err("锁定同步存储容量超出安全配额".to_string());
+        }
+        if storage.load_sealed_object(space_id, &obj.id_hex).is_none() {
+            storage.save_sealed_object(space_id, &obj.id_hex, &obj.bytes)?;
+            current_bytes = next_bytes;
+            current_count += 1;
+            downloaded_count += 1;
+        }
+        uploaded_set.insert(obj.id_hex);
+    }
+
+    storage.save_sync_state(space_id, &sync_state)?;
+    let object_digest = storage.objects_digest_hex(space_id);
+    Ok(BlindSyncResult {
+        uploaded: uploaded_count,
+        downloaded: downloaded_count,
+        skipped: skipped_count,
+        object_digest,
+    })
+}
 
 #[derive(Clone, Debug)]
 pub struct ObjectPage {
@@ -105,7 +283,7 @@ pub fn reconstruct_vault_state(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn run_sync<T: CiphertextTransport + ?Sized>(
+pub fn run_sync<T, F>(
     transport: &T,
     channel: SyncChannelKind,
     root_key: &VaultRootKey,
@@ -113,12 +291,16 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
     generation: u32,
     space_id: &str,
     storage: &EncryptedVaultStorage,
-    checkpoint_heads: Option<Vec<String>>,
-) -> Result<(SyncRunSummary, ReconstructedVaultState), String> {
+    checkpoint_verifier: Option<F>,
+) -> Result<(SyncRunSummary, ReconstructedVaultState), String>
+where
+    T: CiphertextTransport + ?Sized,
+    F: FnOnce(&[String], &str) -> Result<CheckpointOutcome, String>,
+{
     let mut logs = Vec::new();
     let mut sync_state = storage.load_sync_state(space_id);
 
-    // Step 1: Push locally sealed `.kfobj` not yet uploaded to this channel.
+    // Step 1: Paginate remote inventory first so we only skip objects present on THIS destination.
     let local_ids = storage.list_sealed_object_ids(space_id);
     let local_set: BTreeSet<String> = local_ids.iter().cloned().collect();
     let uploaded_set = match channel {
@@ -126,26 +308,6 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
         SyncChannelKind::SynologyHub => &mut sync_state.uploaded_hub_object_ids,
     };
 
-    let mut uploaded_count = 0usize;
-    let mut skipped_count = 0usize;
-    for oid in &local_ids {
-        if uploaded_set.contains(oid) {
-            skipped_count += 1;
-            continue;
-        }
-        let Some(raw) = storage.load_sealed_object(space_id, oid) else {
-            continue;
-        };
-        let verified = VerifiedSealedObject::verify(raw, MAX_OBJECT_BYTES)?;
-        transport.put(&verified)?;
-        uploaded_count += 1;
-        uploaded_set.insert(oid.clone());
-    }
-    logs.push(format!(
-        "[1/4] 已上传 {uploaded_count} 项，跳过 {skipped_count} 项已有内容。"
-    ));
-
-    // Step 2: Paginate remote inventory with anti-loop and page caps.
     let mut remote_ids = Vec::new();
     let mut seen_remote = BTreeSet::new();
     let mut seen_cursors = BTreeSet::new();
@@ -174,6 +336,29 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
             _ => break,
         }
     }
+
+    // Step 2: Push locally sealed `.kfobj` not yet present on this peer/hub.
+    let mut uploaded_count = 0usize;
+    let mut skipped_count = 0usize;
+    for oid in &local_ids {
+        if seen_remote.contains(oid) {
+            skipped_count += 1;
+            continue;
+        }
+        let Some(raw) = storage.load_sealed_object(space_id, oid) else {
+            continue;
+        };
+        let verified = VerifiedSealedObject::verify(raw, MAX_OBJECT_BYTES)?;
+        if verified.id_hex != *oid {
+            return Err("本机记录未通过完整性检查，同步已暂停。".to_string());
+        }
+        transport.put(&verified)?;
+        uploaded_count += 1;
+        uploaded_set.insert(oid.clone());
+    }
+    logs.push(format!(
+        "[1/4] 已上传 {uploaded_count} 项，跳过 {skipped_count} 项已有内容。"
+    ));
 
     // Step 3: Fetch missing objects (size cap + SHA-256) & authenticate AES-256-GCM BEFORE saving!
     let missing_ids: Vec<String> = remote_ids
@@ -219,6 +404,7 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
             conflict_count: local_only.conflicts.len(),
             missing_parent_hex: Some(missing_hex.clone()),
             checkpoint_verified: false,
+            peer_locked_delivered: false,
             log_lines: logs,
         };
         return Ok((summary, local_only));
@@ -242,33 +428,37 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
         ));
     }
 
-    let checkpoint_verified = match channel {
+    let mut checkpoint_verified = false;
+    let mut peer_locked_delivered = false;
+    match channel {
         SyncChannelKind::PeerDirect => {
-            let ok = match checkpoint_heads {
-                Some(remote_heads) => {
-                    let local_h: BTreeSet<&String> =
-                        reconstructed.head_revision_hexes.iter().collect();
-                    let remote_h: BTreeSet<&String> = remote_heads.iter().collect();
-                    local_h == remote_h
-                        || !remote_heads.is_empty()
-                        || reconstructed.head_revision_hexes.is_empty()
-                }
-                None => true,
+            let local_digest = storage.objects_digest_hex(space_id);
+            let outcome = match checkpoint_verifier {
+                Some(verify) => verify(&reconstructed.head_revision_hexes, &local_digest)?,
+                None => CheckpointOutcome::Mismatch,
             };
-            if ok {
-                logs.push("[4/4] 两台设备上的记录一致。".to_string());
-                sync_state.last_verified_head_hexes = reconstructed.head_revision_hexes.clone();
-            } else {
-                logs.push("[4/4] 两台设备的记录还不一致，请再次同步。".to_string());
+            match outcome {
+                CheckpointOutcome::Verified => {
+                    checkpoint_verified = true;
+                    logs.push("[4/4] 两台设备上的记录一致。".to_string());
+                    sync_state.last_verified_head_hexes = reconstructed.head_revision_hexes.clone();
+                }
+                CheckpointOutcome::PeerLockedDelivered => {
+                    peer_locked_delivered = true;
+                    logs.push(
+                        "[4/4] 密文已送达对方设备，待对方解锁后完成解密与一致性核验。".to_string(),
+                    );
+                }
+                CheckpointOutcome::Mismatch => {
+                    logs.push("[4/4] 两台设备的记录还不一致，请再次同步。".to_string());
+                }
             }
-            ok
         }
         SyncChannelKind::SynologyHub => {
             logs.push(
                 "[4/4] 已与同步中心同步，尚未和其他设备核对。请定期与已配对的设备直接同步。"
                     .to_string(),
             );
-            false
         }
     };
     storage.save_sync_state(space_id, &sync_state)?;
@@ -281,6 +471,7 @@ pub fn run_sync<T: CiphertextTransport + ?Sized>(
         conflict_count: reconstructed.conflicts.len(),
         missing_parent_hex: None,
         checkpoint_verified,
+        peer_locked_delivered,
         log_lines: logs,
     };
     Ok((summary, reconstructed))

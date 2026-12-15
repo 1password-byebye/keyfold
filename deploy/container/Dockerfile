@@ -16,4 +16,6 @@ ENV KEYFOLD_BIND=0.0.0.0:8443
 ENV KEYFOLD_ADMIN_BIND=0.0.0.0:18443
 ENV KEYFOLD_DATA_DIR=/data
 EXPOSE 8443 18443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["/usr/local/bin/keyfold-syncd", "--healthcheck"]
 ENTRYPOINT ["/usr/local/bin/keyfold-syncd"]
