@@ -695,5 +695,10 @@
   "item.emptyTrashMsg": "确定要永久删除最近删除中的全部 {count} 个项目吗？此操作无法撤销。",
   "item.emptiedTrashToast": "已清空最近删除（共 {count} 项）",
   "item.actionsSection": "项目操作",
-  "item.organizeSection": "整理与回收"
+  "item.organizeSection": "整理与回收",
+  "account.samePlatformCount": "同平台账号（{count}）",
+  "account.add": "添加账号",
+  "account.defaultBadge": "默认账号",
+  "account.setDefault": "设为默认账号",
+  "account.setDefaultToast": "已将 {name} 设为默认账号"
 }

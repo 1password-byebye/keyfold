@@ -993,20 +993,23 @@ public struct KeyfoldMacRootView: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
-                                if !group.isMultiAccount {
-                                    let target = group.primaryAccount
-                                    Button {
-                                        if (try? vault.archiveItem(target.id)) != nil {
-                                            if selectedAccountID == target.id { selectedAccountID = nil }
-                                            showToast(kfTr("item.archivedToast", ["title": target.title]))
+                                if group.isMultiAccount {
+                                    // One submenu per account, so a single account can be
+                                    // edited, archived or deleted without opening the platform.
+                                    ForEach(group.accounts) { acc in
+                                        Menu(acc.username.isEmpty ? acc.title : acc.username) {
+                                            listRowActions(for: acc, in: group)
                                         }
-                                    } label: {
-                                        Label(kfTr("item.archive"), systemImage: "archivebox")
                                     }
-                                    Button(role: .destructive) {
-                                        pendingMoveToTrashItem = target
+                                } else {
+                                    listRowActions(for: group.primaryAccount, in: group)
+                                }
+                                if group.itemKind == .login {
+                                    Divider()
+                                    Button {
+                                        addToPlatformTarget = (group.primaryAccount.title, group.primaryAccount.domains)
                                     } label: {
-                                        Label(kfTr("app.delete"), systemImage: "trash")
+                                        Label(kfTr("account.add"), systemImage: "plus")
                                     }
                                 }
                             }
@@ -1017,6 +1020,38 @@ public struct KeyfoldMacRootView: View {
             }
         }
         .background(Indigo21.bg)
+    }
+
+    /// Edit / archive / delete for one account, shared by the platform list's context menus.
+    @ViewBuilder
+    private func listRowActions(for target: LoginItem, in group: PlatformGroup) -> some View {
+        Button {
+            selectedDomain = group.domain
+            selectedAccountID = target.id
+            editingAccount = target
+        } label: {
+            Label(kfTr("app.edit"), systemImage: "pencil")
+        }
+        Button {
+            archiveAccount(target)
+        } label: {
+            Label(kfTr("item.archive"), systemImage: "archivebox")
+        }
+        Button(role: .destructive) {
+            pendingMoveToTrashItem = target
+        } label: {
+            Label(kfTr("app.delete"), systemImage: "trash")
+        }
+    }
+
+    private func archiveAccount(_ item: LoginItem) {
+        do {
+            _ = try vault.archiveItem(item.id)
+            if selectedAccountID == item.id { selectedAccountID = nil }
+            showToast(kfTr("item.archivedToast", ["title": item.title]))
+        } catch {
+            showToast(error.localizedDescription)
+        }
     }
 
     private var filteredArchivedItems: [LoginItem] {
@@ -1435,13 +1470,7 @@ public struct KeyfoldMacRootView: View {
                         editingAccount = item
                     },
                     onArchiveAccount: { item in
-                        do {
-                            _ = try vault.archiveItem(item.id)
-                            if selectedAccountID == item.id { selectedAccountID = nil }
-                            showToast(kfTr("item.archivedToast", ["title": item.title]))
-                        } catch {
-                            showToast(error.localizedDescription)
-                        }
+                        archiveAccount(item)
                     },
                     onDeleteAccount: { item in
                         pendingMoveToTrashItem = item
@@ -1645,11 +1674,203 @@ private struct MacPlatformInspectorView: View {
         }
     }
 
+    // MARK: Account management card
+
+    /// One card answers "which account am I looking at, and what can I do with it":
+    /// the same-platform switcher, "add account", and edit / archive / delete for the selected account.
+    @ViewBuilder
+    private func accountManagementCard(for account: LoginItem) -> some View {
+        GroupedCard {
+            if account.itemKind == .login {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(kfTr("account.samePlatformCount", ["count": "\(accounts.count)"]))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Indigo21.sub)
+                    MacChipFlowLayout(spacing: 8) {
+                        ForEach(Array(accounts.enumerated()), id: \.element.id) { idx, acc in
+                            accountChip(acc, isDefault: idx == 0, isCurrent: acc.id == account.id)
+                        }
+                        addAccountChip(for: account)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+
+                InsetDivider(leading: 0)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    accountStatus(for: account)
+                    Spacer(minLength: 12)
+                    accountActionButtons(for: account)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    accountStatus(for: account)
+                    accountActionButtons(for: account)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func accountChip(_ acc: LoginItem, isDefault: Bool, isCurrent: Bool) -> some View {
+        Button {
+            selectedAccountID = acc.id
+            revealPassword = false
+            revealedExtraIDs.removeAll()
+        } label: {
+            HStack(spacing: 6) {
+                Text(acc.username.isEmpty ? acc.title : acc.username)
+                    .font(.system(size: 13.5, weight: isCurrent ? .semibold : .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if isDefault && accounts.count > 1 {
+                    Text(kfTr("chrome.defaultAccount"))
+                        .font(.system(size: 10.5, weight: .bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(isCurrent ? Color.white.opacity(0.22) : Indigo21.tint, in: Capsule())
+                }
+            }
+            .foregroundStyle(isCurrent ? .white : Indigo21.ink)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .frame(maxWidth: 280)
+            .background(isCurrent ? Indigo21.action : Indigo21.bg, in: Capsule())
+            .overlay(Capsule().strokeBorder(Indigo21.line, lineWidth: isCurrent ? 0 : 0.8))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .contextMenu {
+            Button {
+                onEditAccount(acc)
+            } label: {
+                Label(kfTr("app.edit"), systemImage: "pencil")
+            }
+            if !isDefault {
+                Button {
+                    setDefaultAccount(acc)
+                } label: {
+                    Label(kfTr("account.setDefault"), systemImage: "checkmark.circle")
+                }
+            }
+            Divider()
+            Button {
+                onArchiveAccount(acc)
+            } label: {
+                Label(kfTr("item.archive"), systemImage: "archivebox")
+            }
+            Button(role: .destructive) {
+                onDeleteAccount(acc)
+            } label: {
+                Label(kfTr("app.delete"), systemImage: "trash")
+            }
+        }
+    }
+
+    private func addAccountChip(for account: LoginItem) -> some View {
+        Button {
+            onAddAccountToPlatform(account.title, account.domains)
+        } label: {
+            Label(kfTr("account.add"), systemImage: "plus")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(Indigo21.brand)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 7)
+                .overlay(
+                    Capsule().strokeBorder(
+                        Indigo21.brand.opacity(0.55),
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                    )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Left side of the action row: names the account the buttons act on (only needed when
+    /// the platform has several), its default state, and the vault it lives in.
+    @ViewBuilder
+    private func accountStatus(for account: LoginItem) -> some View {
+        HStack(spacing: 8) {
+            if account.itemKind == .login && accounts.count > 1 {
+                Text(account.username.isEmpty ? account.title : account.username)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(Indigo21.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if account.id == accounts.first?.id {
+                    Text(kfTr("account.defaultBadge"))
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Indigo21.brand)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Indigo21.tint, in: Capsule())
+                        .fixedSize()
+                } else {
+                    Button(kfTr("account.setDefault")) {
+                        setDefaultAccount(account)
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Indigo21.brand)
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                }
+            }
+            inspectorVaultControl(for: account)
+        }
+    }
+
+    /// Right side of the action row. Secondary actions first, the primary "Edit" last.
+    private func accountActionButtons(for account: LoginItem) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                onArchiveAccount(account)
+            } label: {
+                Label(kfTr("item.archive"), systemImage: "archivebox")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.bordered)
+            .help(kfTr("item.archiveEmptySub"))
+
+            Button(role: .destructive) {
+                onDeleteAccount(account)
+            } label: {
+                Label(kfTr("app.delete"), systemImage: "trash")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Indigo21.danger)
+            }
+            .buttonStyle(.bordered)
+            .help(kfTr("item.recentlyDeletedNotice"))
+
+            Button {
+                onEditAccount(account)
+            } label: {
+                Label(kfTr("app.edit"), systemImage: "pencil")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Indigo21.action)
+        }
+        .fixedSize()
+    }
+
+    private func setDefaultAccount(_ acc: LoginItem) {
+        vault.setDefaultAccount(acc.id, forDomain: acc.groupKey)
+        onToast(kfTr("account.setDefaultToast", ["name": acc.username]))
+    }
+
     var body: some View {
         ScrollView {
             if let account = activeAccount {
                 VStack(alignment: .leading, spacing: 18) {
-                    // Platform + Multi-Account Header
+                    // Platform header: platform-level info only (logo, name, favorite, domains).
                     HStack(spacing: 16) {
                         PlatformLogoView(domains: account.domains, title: account.title, size: 60, itemKind: account.itemKind)
                         VStack(alignment: .leading, spacing: 4) {
@@ -1657,132 +1878,43 @@ private struct MacPlatformInspectorView: View {
                                 Text(account.title)
                                     .font(.system(size: 26, weight: .bold))
                                     .foregroundStyle(Indigo21.ink)
+                                    .lineLimit(2)
+                                let isFavorite = accounts.contains(where: \.isFavorite)
                                 Button {
                                     try? vault.togglePlatformFavorite(domain: domain)
                                 } label: {
-                                    Image(systemName: accounts.contains(where: \.isFavorite) ? "star.fill" : "star")
+                                    Image(systemName: isFavorite ? "star.fill" : "star")
                                         .font(.system(size: 16))
-                                        .foregroundStyle(accounts.contains(where: \.isFavorite) ? Color(hex: "#F5B82E") : Indigo21.sub)
+                                        .foregroundStyle(isFavorite ? Color(hex: "#F5B82E") : Indigo21.sub)
                                 }
                                 .buttonStyle(.plain)
+                                .help(kfTr(isFavorite ? "ui.unfavorite" : "ui.favorite"))
+                                .accessibilityLabel(kfTr(isFavorite ? "ui.unfavorite" : "ui.favorite"))
                             }
                             if account.itemKind == .login {
-                                HStack(spacing: 8) {
-                                    if !account.domains.isEmpty {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: "globe")
-                                            Text(account.domains.joined(separator: " · "))
-                                                .lineLimit(1)
-                                        }
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(Indigo21.sub)
+                                if !account.domains.isEmpty {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "globe")
+                                        Text(account.domains.joined(separator: " · "))
+                                            .lineLimit(1)
                                     }
-                                    inspectorVaultControl(for: account)
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Indigo21.sub)
                                 }
                             } else {
-                                HStack(spacing: 8) {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: account.itemKind.sfSymbol)
-                                        Text(account.itemKind.title)
-                                    }
-                                    .font(.system(size: 13.5, weight: .medium))
-                                    .foregroundStyle(Indigo21.brand)
-                                    inspectorVaultControl(for: account)
+                                HStack(spacing: 5) {
+                                    Image(systemName: account.itemKind.sfSymbol)
+                                    Text(account.itemKind.title)
                                 }
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Indigo21.brand)
                             }
                         }
-                        Spacer()
-
-                        if account.itemKind == .login {
-                            Button {
-                                onAddAccountToPlatform(account.title, account.domains)
-                            } label: {
-                                Label("添加账号", systemImage: "plus")
-                                    .font(.system(size: 13.5, weight: .semibold))
-                            }
-                            .buttonStyle(.bordered)
-                        }
-
-                        Button {
-                            onEditAccount(account)
-                        } label: {
-                            Label("编辑", systemImage: "pencil")
-                                .font(.system(size: 13.5, weight: .semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Indigo21.action)
-
-                        Button {
-                            onArchiveAccount(account)
-                        } label: {
-                            Label(kfTr("item.archive"), systemImage: "archivebox")
-                                .font(.system(size: 13.5, weight: .semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .help(kfTr("item.archive"))
-
-                        Button(role: .destructive) {
-                            onDeleteAccount(account)
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(Indigo21.danger)
-                        }
-                        .buttonStyle(.bordered)
-                        .help(kfTr("app.delete"))
-                        .accessibilityLabel(kfTr("app.delete"))
+                        Spacer(minLength: 0)
                     }
 
-                    // Multi-account switcher bar when web login platform has > 1 accounts
-                    if account.itemKind == .login && accounts.count > 1 {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("同平台账号（\(accounts.count)）")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Indigo21.sub)
-                                Spacer()
-                                if account.id != accounts.first?.id {
-                                    Button("设为默认账号") {
-                                        vault.setDefaultAccount(account.id, forDomain: account.groupKey)
-                                        onToast("已将 \(account.username) 设为默认账号")
-                                    }
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(Array(accounts.enumerated()), id: \.element.id) { idx, acc in
-                                        let isCurrent = acc.id == account.id
-                                        Button {
-                                            selectedAccountID = acc.id
-                                            revealPassword = false
-                                            revealedExtraIDs.removeAll()
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                Text(acc.username)
-                                                    .font(.system(size: 13.5, weight: isCurrent ? .semibold : .medium))
-                                                if idx == 0 {
-                                                    Text("默认")
-                                                        .font(.system(size: 10.5, weight: .bold))
-                                                        .padding(.horizontal, 6)
-                                                        .padding(.vertical, 2)
-                                                        .background(isCurrent ? Color.white.opacity(0.22) : Indigo21.tint, in: Capsule())
-                                                }
-                                            }
-                                            .foregroundStyle(isCurrent ? .white : Indigo21.ink)
-                                            .padding(.horizontal, 13)
-                                            .padding(.vertical, 7)
-                                            .background(isCurrent ? Indigo21.action : Indigo21.card, in: Capsule())
-                                            .overlay(Capsule().stroke(Indigo21.line, lineWidth: isCurrent ? 0 : 0.8))
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // Account card: switcher + "add account" + the actions for the selected account.
+                    accountManagementCard(for: account)
 
                     // Core Credentials Card (tailored per itemKind)
                     let showUser = account.itemKind == .login || !account.username.isEmpty
@@ -1994,6 +2126,51 @@ private struct MacPlatformInspectorView: View {
             }
         }
         onToast("已复制\(label)（45 秒后自动清空剪贴板）")
+    }
+}
+
+/// Wrapping row for account chips: fills a line, then continues on the next one,
+/// so "add account" never scrolls out of view when a platform has many accounts.
+private struct MacChipFlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let arranged = arrange(subviews, maxWidth: proposal.width ?? .infinity)
+        return CGSize(width: arranged.width, height: arranged.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let arranged = arrange(subviews, maxWidth: bounds.width)
+        for (index, frame) in arranged.frames.enumerated() {
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(frame.size)
+            )
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, maxWidth: CGFloat) -> (frames: [CGRect], width: CGFloat, height: CGFloat) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for subview in subviews {
+            var size = subview.sizeThatFits(.unspecified)
+            if size.width > maxWidth {
+                size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            }
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            rowHeight = max(rowHeight, size.height)
+            usedWidth = max(usedWidth, x + size.width)
+            x += size.width + spacing
+        }
+        return (frames, usedWidth, y + rowHeight)
     }
 }
 

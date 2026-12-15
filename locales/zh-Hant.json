@@ -695,5 +695,10 @@
   "item.emptyTrashMsg": "確定要永久刪除最近刪除中的全部 {count} 個項目嗎？此操作無法復原。",
   "item.emptiedTrashToast": "已清空最近刪除（共 {count} 項）",
   "item.actionsSection": "項目操作",
-  "item.organizeSection": "整理與回收"
+  "item.organizeSection": "整理與回收",
+  "account.samePlatformCount": "同平台帳號（{count}）",
+  "account.add": "新增帳號",
+  "account.defaultBadge": "預設帳號",
+  "account.setDefault": "設為預設帳號",
+  "account.setDefaultToast": "已將 {name} 設為預設帳號"
 }

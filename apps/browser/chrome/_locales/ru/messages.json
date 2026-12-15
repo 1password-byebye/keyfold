@@ -8,6 +8,21 @@
   "extDescription": {
     "message": "Сохраняйте пароли и получайте коды подтверждения. Поддерживает несколько доменов и поддомены одного сайта, блокируя фишинг."
   },
+  "account_add": {
+    "message": "Добавить аккаунт"
+  },
+  "account_defaultBadge": {
+    "message": "Основной аккаунт"
+  },
+  "account_samePlatformCount": {
+    "message": "Аккаунты на этой платформе ({count})"
+  },
+  "account_setDefault": {
+    "message": "Сделать основным"
+  },
+  "account_setDefaultToast": {
+    "message": "{name} теперь основной аккаунт"
+  },
   "app_add": {
     "message": "Добавить"
   },

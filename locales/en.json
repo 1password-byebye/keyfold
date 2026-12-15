@@ -695,5 +695,10 @@
   "item.emptyTrashMsg": "Permanently delete all {count} items in Recently Deleted? This cannot be undone.",
   "item.emptiedTrashToast": "Emptied Recently Deleted ({count} items)",
   "item.actionsSection": "Item Actions",
-  "item.organizeSection": "Archive & Trash"
+  "item.organizeSection": "Archive & Trash",
+  "account.samePlatformCount": "Accounts on this platform ({count})",
+  "account.add": "Add Account",
+  "account.defaultBadge": "Default account",
+  "account.setDefault": "Set as Default",
+  "account.setDefaultToast": "{name} is now the default account"
 }

@@ -668,5 +668,10 @@
   "item.emptyTrashMsg": "最近削除した {count} 件の項目をすべて完全に削除しますか？この操作は取り消せません。",
   "item.emptiedTrashToast": "最近削除した項目を空にしました（{count} 件）",
   "item.actionsSection": "項目操作",
-  "item.organizeSection": "アーカイブとゴミ箱"
+  "item.organizeSection": "アーカイブとゴミ箱",
+  "account.samePlatformCount": "同じプラットフォームのアカウント（{count}）",
+  "account.add": "アカウントを追加",
+  "account.defaultBadge": "既定のアカウント",
+  "account.setDefault": "既定に設定",
+  "account.setDefaultToast": "{name} を既定のアカウントに設定しました"
 }

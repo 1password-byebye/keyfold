@@ -8,6 +8,21 @@
   "extDescription": {
     "message": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。複数ドメインとサブドメインに自動一致し、なりすましサイトをブロックします。"
   },
+  "account_add": {
+    "message": "アカウントを追加"
+  },
+  "account_defaultBadge": {
+    "message": "既定のアカウント"
+  },
+  "account_samePlatformCount": {
+    "message": "同じプラットフォームのアカウント（{count}）"
+  },
+  "account_setDefault": {
+    "message": "既定に設定"
+  },
+  "account_setDefaultToast": {
+    "message": "{name} を既定のアカウントに設定しました"
+  },
   "app_add": {
     "message": "追加"
   },

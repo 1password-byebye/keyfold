@@ -8,6 +8,21 @@
   "extDescription": {
     "message": "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。支援多網域與同網站子網域自動比對，同時攔截仿冒網域。"
   },
+  "account_add": {
+    "message": "新增帳號"
+  },
+  "account_defaultBadge": {
+    "message": "預設帳號"
+  },
+  "account_samePlatformCount": {
+    "message": "同平台帳號（{count}）"
+  },
+  "account_setDefault": {
+    "message": "設為預設帳號"
+  },
+  "account_setDefaultToast": {
+    "message": "已將 {name} 設為預設帳號"
+  },
   "app_add": {
     "message": "新增"
   },

@@ -8,6 +8,21 @@
   "extDescription": {
     "message": "保存和填写密码，生成两步验证所需的验证码。支持多域名与同站点子域名自动匹配，同时拦截仿冒域名。"
   },
+  "account_add": {
+    "message": "添加账号"
+  },
+  "account_defaultBadge": {
+    "message": "默认账号"
+  },
+  "account_samePlatformCount": {
+    "message": "同平台账号（{count}）"
+  },
+  "account_setDefault": {
+    "message": "设为默认账号"
+  },
+  "account_setDefaultToast": {
+    "message": "已将 {name} 设为默认账号"
+  },
   "app_add": {
     "message": "新增"
   },

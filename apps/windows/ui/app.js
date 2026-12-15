@@ -583,6 +583,7 @@ function renderDetailColumn() {
   }
   const hasSshPem = kind === 'server' && Boolean(m.sshPrivateKey && m.sshPrivateKey.trim());
   const accDomains = itemDomains(acc);
+  const isMultiAccount = kind === 'login' && group.accounts.length > 1;
 
   // Primary OTP extraction
   let primaryOtp = null;
@@ -603,37 +604,45 @@ function renderDetailColumn() {
               <h1 class="detail-title">${esc(acc.title)}</h1>
               <button id="btnDetFav" class="ghost-icon" title="收藏" aria-pressed="${group.isFavorite}">${group.isFavorite ? ico('starFill', { cls: 'fav-on' }) : ico('star')}</button>
             </div>
-            <div class="detail-sub" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="detail-sub">
               <span class="ico-label">${kind === 'login' ? (accDomains.length ? `${ico('globe')}${esc(accDomains.join(' · '))}` : esc(km.title)) : `${ico('shieldCheck')}${esc(km.title)} · 不会自动填入网页`}</span>
-              ${accVault ? renderVaultPill(accVault) : ''}
             </div>
           </div>
         </div>
-        <div class="detail-actions">
-          ${kind === 'login' ? '<button id="btnDetAddSame" class="btn secondary">+ 同平台账号</button>' : ''}
-          ${allVaults.length > 1 ? `
-            <select id="detMoveVault" class="input" style="width:auto;max-width:168px;padding:7px 10px" title="${esc(t('vault.moveTo'))}">
-              ${allVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === acc.vaultId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
-            </select>` : ''}
-          <button id="btnDetEdit" class="btn primary">${esc(t('app.edit'))}</button>
-          <button id="btnDetArchive" class="btn secondary" title="${esc(t('item.archive'))}" aria-label="${esc(t('item.archive'))}">${ico('archive')}</button>
-          <button id="btnDetDelete" class="btn danger" title="${esc(t('app.delete'))}" aria-label="${esc(t('app.delete'))}">${ico('trash')}</button>
-        </div>
       </div>
 
-      ${kind === 'login' && group.accounts.length > 1 ? `
-        <div>
-          <div class="row-between" style="margin-bottom:8px">
-            <span class="row-label" style="margin:0">同平台账号（${group.accounts.length}）</span>
-            ${acc.id !== group.accounts[0].id ? '<button id="btnSetDefaultAcc" class="btn link sm">设为默认账号</button>' : '<span class="pill ok">当前默认填充账号</span>'}
+      <!-- Account card: switcher + "add account" + the actions for the selected account. -->
+      <div class="card tight account-card">
+        ${kind === 'login' ? `
+          <div class="account-switch">
+            <div class="row-label">${esc(t('account.samePlatformCount', { count: group.accounts.length }))}</div>
+            <div class="account-pills">
+              ${group.accounts.map((a, idx) => `
+                <button class="acc-pill ${a.id === acc.id ? 'active' : ''}" data-acc-id="${esc(a.id)}" aria-pressed="${a.id === acc.id}">
+                  <span class="acc-pill-name">${esc(a.username || a.title)}</span>${idx === 0 && isMultiAccount ? `<span class="acc-default">${esc(t('chrome.defaultAccount'))}</span>` : ''}
+                </button>`).join('')}
+              <button id="btnDetAddSame" class="acc-pill add">${ico('plus')}<span>${esc(t('account.add'))}</span></button>
+            </div>
+          </div>` : ''}
+        <div class="account-bar">
+          <div class="account-bar-info">
+            ${isMultiAccount ? `
+              <span class="account-bar-name">${esc(acc.username || acc.title)}</span>
+              ${acc.id === group.accounts[0].id
+                ? `<span class="pill">${esc(t('account.defaultBadge'))}</span>`
+                : `<button id="btnSetDefaultAcc" class="btn link sm">${esc(t('account.setDefault'))}</button>`}` : ''}
+            ${allVaults.length > 1 ? `
+              <select id="detMoveVault" class="input" style="width:auto;max-width:168px;padding:7px 10px" title="${esc(t('vault.moveTo'))}">
+                ${allVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === acc.vaultId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
+              </select>` : (accVault ? renderVaultPill(accVault) : '')}
           </div>
-          <div class="account-pills">
-            ${group.accounts.map((a, idx) => `
-              <button class="acc-pill ${a.id === acc.id ? 'active' : ''}" data-acc-id="${esc(a.id)}">
-                ${esc(a.username)} ${idx === 0 ? '· 默认' : ''}
-              </button>`).join('')}
+          <div class="detail-actions">
+            <button id="btnDetArchive" class="btn secondary" title="${esc(t('item.archiveEmptySub'))}">${ico('archive')}<span>${esc(t('item.archive'))}</span></button>
+            <button id="btnDetDelete" class="btn danger" title="${esc(t('item.recentlyDeletedNotice'))}">${ico('trash')}<span>${esc(t('app.delete'))}</span></button>
+            <button id="btnDetEdit" class="btn primary">${ico('pencil')}<span>${esc(t('app.edit'))}</span></button>
           </div>
-        </div>` : ''}
+        </div>
+      </div>
 
       ${showUser || showPw ? `
         <div class="card tight">
@@ -801,7 +810,7 @@ function renderDetailColumn() {
   });
   $('btnSetDefaultAcc')?.addEventListener('click', async () => {
     await api('/api/items/default-account', { accountId: acc.id, domain: group.domain });
-    showToast(`已将 ${acc.username} 设为默认账号`);
+    showToast(t('account.setDefaultToast', { name: acc.username }));
     await refreshAll();
   });
   det.querySelectorAll('[data-acc-id]').forEach((b) => {

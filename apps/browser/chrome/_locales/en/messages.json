@@ -8,6 +8,21 @@
   "extDescription": {
     "message": "Save passwords, fill logins and generate verification codes. Supports multiple domains and same-site subdomains while blocking lookalike sites."
   },
+  "account_add": {
+    "message": "Add Account"
+  },
+  "account_defaultBadge": {
+    "message": "Default account"
+  },
+  "account_samePlatformCount": {
+    "message": "Accounts on this platform ({count})"
+  },
+  "account_setDefault": {
+    "message": "Set as Default"
+  },
+  "account_setDefaultToast": {
+    "message": "{name} is now the default account"
+  },
   "app_add": {
     "message": "Add"
   },
