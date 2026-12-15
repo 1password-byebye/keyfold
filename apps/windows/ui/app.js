@@ -1346,6 +1346,8 @@ function renderSyncCenter(det) {
       const sum = await api('/api/sync/lan/sync', { host, port });
       if (sum.peerLockedDelivered) {
         showToast(t('sync.state.peerDelivered'));
+      } else if (!sum.checkpointVerified) {
+        showToast('两台设备的记录还不一致，请再次同步。');
       } else {
         showToast(`已上传 ${sum.uploadedCount} 项，下载 ${sum.downloadedCount} 项`);
       }
