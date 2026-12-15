@@ -619,7 +619,7 @@ import Testing
     }
 
     let mismatch = try await deviceA.syncWithTransport(
-        hub, channel: .peerDirect, checkpointVerifier: { _ in false }
+        hub, channel: .peerDirect, checkpointVerifier: { _, _ in .mismatch }
     )
     #expect(!mismatch.checkpointVerified)
     #expect(deviceA.activeProfile?.lastPeerVerifiedAt == nil)
@@ -656,18 +656,34 @@ import Testing
     #expect(deviceC.items[0].password == "CF_V2!")
 
     // Even a matching reply is stale if the user saved while awaiting that checkpoint.
-    let stale = try await deviceA.syncWithTransport(hub, channel: .peerDirect) { _ in
+    let stale = try await deviceA.syncWithTransport(hub, channel: .peerDirect) { _, _ in
         try await MainActor.run {
             _ = try deviceA.saveLoginItem(existingID: v2.id, title: v2.title, domain: v2.domain,
                                           username: v2.username, password: "edited-in-flight")
         }
-        return true
+        return .verified
     }
     #expect(!stale.checkpointVerified)
     #expect(deviceA.items.first?.password == "edited-in-flight")
     #expect(deviceA.activeProfile?.pendingHubCount == 1)
     let followUp = try await deviceA.syncWithTransport(hub, channel: .synologyHub)
     #expect(followUp.uploadedCount == 1)
+
+    // Locked Device C pulls the latest blind ciphertext from hub WITHOUT holding VaultRootKey,
+    // then decrypts "edited-in-flight" offline upon unlock!
+    deviceC.lockCurrentSession()
+    #expect(!deviceC.isUnlocked && deviceC.items.isEmpty)
+    let blindPull = try await SyncEngine.syncBlindWhileLocked(
+        transport: hub,
+        channel: .synologyHub,
+        vaultID: receipt.profile.vaultID,
+        generation: receipt.profile.keyGeneration,
+        spaceID: receipt.profile.spaceIDString,
+        storage: try EncryptedVaultStorage(rootDirectory: dirC)
+    )
+    #expect(blindPull.downloaded == 1)
+    try #require(await deviceC.unlockSelectedIdentity(masterPassword: "hub-master-password-2026!"))
+    #expect(deviceC.items.first?.password == "edited-in-flight")
 }
 
 @MainActor

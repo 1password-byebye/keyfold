@@ -292,6 +292,43 @@ fun UnlockScreen(
                 }
             }
 
+            if (profile != null && profile.syncWhileLocked &&
+                (profile.unverifiedLockedObjectCount > 0 || profile.trustedPeers.isNotEmpty() || profile.synologyHub?.isApprovedByDSM == true)
+            ) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (profile.unverifiedLockedObjectCount > 0) palette.okBg else palette.tint
+                ) {
+                    Text(
+                        text = if (profile.unverifiedLockedObjectCount > 0) {
+                            kfTr("sync.lockedWaitingBadge", "count" to profile.unverifiedLockedObjectCount)
+                        } else {
+                            kfTr("sync.lockedStandby")
+                        },
+                        color = if (profile.unverifiedLockedObjectCount > 0) palette.ok else palette.brand,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+                if (profile.synologyHub?.isApprovedByDSM == true) {
+                    TextButton(
+                        enabled = !uiState.isSyncing,
+                        onClick = { scope.launch { controller.syncSynologyHubWhileLocked(profile.id) } }
+                    ) {
+                        Text(kfTr("sync.lockedSyncHubBtn"), color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (!uiState.lockedSyncNotice.isNullOrBlank()) {
+                    Text(
+                        text = uiState.lockedSyncNotice,
+                        color = palette.sub,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
             if (uiState.isBusy) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(

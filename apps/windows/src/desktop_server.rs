@@ -757,6 +757,10 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             )),
             Err(r) => r,
         },
+        ("POST", "/api/sync/locked-mode") => match parse_json::<LockedModeReq>(req) {
+            Ok(body) => api_result(state.vault.set_sync_while_locked(body.enabled)),
+            Err(r) => r,
+        },
         ("POST", "/api/sync/lan/sync") => match parse_json::<LanSyncReq>(req) {
             Ok(body) => api_result(
                 state
@@ -769,7 +773,9 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             state
                 .vault
                 .start_receiving_pairing(0)
-                .map(|(port, offer, fp)| json!({ "port": port, "offer": offer, "fingerprint": fp })),
+                .map(|(port, offer, fp, code)| {
+                    json!({ "port": port, "offer": offer, "fingerprint": fp, "code": code })
+                }),
         ),
         ("POST", "/api/sync/pairing/cancel") => {
             state.vault.cancel_receiving_pairing();
@@ -788,7 +794,7 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Ok(body) => api_result(
                 state
                     .vault
-                    .complete_xwing_pairing_as_sender(&body.offer, &body.host, body.port)
+                    .complete_xwing_pairing_as_sender(&body.offer, &body.code, &body.host, body.port)
                     .map(|peer| json!({ "peerName": peer })),
             ),
             Err(r) => r,
@@ -808,6 +814,22 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/sync/synology/sync") => api_result(state.vault.run_synology_async_sync()),
+        ("POST", "/api/sync/synology/sync-locked") => match parse_json::<LockedSyncHubReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .sync_synology_hub_while_locked(body.identity_id.as_deref())
+                    .map(|res| {
+                        json!({
+                            "uploaded": res.uploaded,
+                            "downloaded": res.downloaded,
+                            "skipped": res.skipped,
+                            "objectDigest": res.object_digest,
+                        })
+                    }),
+            ),
+            Err(r) => r,
+        },
         ("POST", "/api/sync/synology/unbind") => api_result(
             state
                 .vault
@@ -840,6 +862,39 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/chrome/unregister") => api_result(state.vault.unregister_chrome_host()),
+        ("GET", "/api/cli/status") => api_result(state.vault.cli_status()),
+        ("POST", "/api/cli/install") => api_result(state.vault.install_cli()),
+        ("POST", "/api/cli/settings") => match parse_json::<crate::cli_access::CliSettings>(req) {
+            Ok(body) => api_result(state.vault.update_cli_settings(body)),
+            Err(r) => r,
+        },
+        ("POST", "/api/cli/decide") => match parse_json::<CliDecisionReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .decide_cli_approval(
+                        &body.request_id,
+                        body.allow,
+                        body.master_password.as_deref(),
+                        body.grant_window,
+                        body.window_secs,
+                        body.allow_plain_read,
+                    )
+                    .map(|()| json!({ "ok": true })),
+            ),
+            Err(r) => r,
+        },
+        ("POST", "/api/cli/revoke") => match parse_json::<CliRevokeReq>(req) {
+            Ok(body) => {
+                if body.all {
+                    state.vault.revoke_all_cli_sessions();
+                } else if let Some(id) = body.session_id.as_deref() {
+                    state.vault.revoke_cli_session(id);
+                }
+                api_result(state.vault.cli_status())
+            }
+            Err(r) => r,
+        },
         ("GET", "/api/migration/providers") => api_result::<Value>(Ok(migration_bridge::providers_payload())),
         ("POST", "/api/migration/preview-file") => match parse_json::<MigrationPreviewFileReq>(req) {
             Ok(body) => handle_migration_preview_file(body, state),
@@ -1148,10 +1203,24 @@ struct PairHostReq {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct LockedModeReq {
+    enabled: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct LockedSyncHubReq {
+    #[serde(default)]
+    identity_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PairSendReq {
     host: String,
     port: u16,
     offer: PairingOfferDTO,
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -1264,4 +1333,25 @@ struct ChromeRegisterReq {
 struct BrowserDecision {
     request: String,
     allow: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CliDecisionReq {
+    request_id: String,
+    allow: bool,
+    master_password: Option<String>,
+    #[serde(default)]
+    grant_window: bool,
+    window_secs: Option<u64>,
+    #[serde(default)]
+    allow_plain_read: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CliRevokeReq {
+    session_id: Option<String>,
+    #[serde(default)]
+    all: bool,
 }

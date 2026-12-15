@@ -551,6 +551,162 @@
   "chrome_unlockHint": {
     "message": "マスターパスワードを入力してアカウントにアクセス"
   },
+  "cli_activeSessionsTitle": {
+    "message": "アクティブなセッションと Agent リース"
+  },
+  "cli_alwaysConfirmRead": {
+    "message": "平文読み取り（kf read / --reveal）は毎回確認する"
+  },
+  "cli_approveBiometry": {
+    "message": "生体認証で承認"
+  },
+  "cli_approvePassword": {
+    "message": "確認して承認"
+  },
+  "cli_auditEmpty": {
+    "message": "CLI のアクセス履歴はまだありません。"
+  },
+  "cli_auditLogTitle": {
+    "message": "最近のアクセス監査（平文なし）"
+  },
+  "cli_authWindowTitle": {
+    "message": "認証後の再確認省略ウィンドウ"
+  },
+  "cli_copyLinkCmd": {
+    "message": "リンク作成コマンドをコピー"
+  },
+  "cli_enableTitle": {
+    "message": "CLI（kf）連携を有効にする"
+  },
+  "cli_errAuthFailed": {
+    "message": "生体認証またはシステム認証に失敗しました"
+  },
+  "cli_fieldCaps": {
+    "message": "許可された操作"
+  },
+  "cli_fieldCommand": {
+    "message": "実行コマンド"
+  },
+  "cli_fieldSession": {
+    "message": "リース名"
+  },
+  "cli_fieldSource": {
+    "message": "呼び出し元"
+  },
+  "cli_fieldTTL": {
+    "message": "有効期限"
+  },
+  "cli_fieldTarget": {
+    "message": "対象項目"
+  },
+  "cli_fieldVault": {
+    "message": "対象保管庫"
+  },
+  "cli_grantWindowToggle": {
+    "message": "承認後 {minutes} 分間は同範囲の再確認を省略する"
+  },
+  "cli_installBundledDesc": {
+    "message": "kf CLI はデスクトップアプリ本体に同梱されており、npm や Homebrew での別途インストールは不要です。"
+  },
+  "cli_installButton": {
+    "message": "コマンドラインにインストール"
+  },
+  "cli_installFailed": {
+    "message": "kf のインストールに失敗しました。権限を確認するか上のコマンドを実行してください"
+  },
+  "cli_installFolderHint": {
+    "message": "PATH 上のディレクトリ（推奨：~/.local/bin）を選択して kf のシンボリックリンクを作成します。"
+  },
+  "cli_installMissingDesc": {
+    "message": "このプレビュービルドには kf が同梱されていません。リリースパッケージまたは core/cli ビルドをご利用ください。"
+  },
+  "cli_installSelectFolder": {
+    "message": "ここにインストール"
+  },
+  "cli_installTitle": {
+    "message": "内蔵 kf CLI のインストール"
+  },
+  "cli_installedAt": {
+    "message": "{path} にインストールしました"
+  },
+  "cli_interactiveSessionName": {
+    "message": "対話型ターミナルウィンドウ"
+  },
+  "cli_lockedWillUnlock": {
+    "message": "自動でロック解除"
+  },
+  "cli_masterPasswordHint": {
+    "message": "Keyfold マスターパスワードで確認（アプリ外には送信されません）："
+  },
+  "cli_navTitle": {
+    "message": "CLI と Agent"
+  },
+  "cli_noActiveSessions": {
+    "message": "アクティブな CLI / Agent セッションはありません。"
+  },
+  "cli_promptInjectTitle": {
+    "message": "CLI がテンプレート展開を要求しています"
+  },
+  "cli_promptListTitle": {
+    "message": "CLI が保管庫メタデータへのアクセスを要求しています"
+  },
+  "cli_promptReadTitle": {
+    "message": "CLI が平文シークレットの読み取りを要求しています"
+  },
+  "cli_promptRunTitle": {
+    "message": "CLI がシークレット注入実行を要求しています"
+  },
+  "cli_promptSaveTitle": {
+    "message": "CLI が新しい項目の作成を要求しています"
+  },
+  "cli_promptSessionTitle": {
+    "message": "CLI が最小権限 Agent リースの発行を要求しています"
+  },
+  "cli_promptTotpTitle": {
+    "message": "CLI がワンタイムコードの取得を要求しています"
+  },
+  "cli_quickStartTitle": {
+    "message": "クイックスタートコマンド"
+  },
+  "cli_restrictVaultsTitle": {
+    "message": "CLI のアクセスを選択した保管庫のみに制限する"
+  },
+  "cli_revokeAll": {
+    "message": "すべて取り消し"
+  },
+  "cli_revokeOne": {
+    "message": "取り消し"
+  },
+  "cli_revokedAllToast": {
+    "message": "すべての CLI / Agent セッションを取り消しました"
+  },
+  "cli_statusDisabled": {
+    "message": "無効（外部 CLI 接続はデフォルトで拒否されます）"
+  },
+  "cli_statusReady": {
+    "message": "ローカル暗号化ブリッジは kf の接続を待機中です"
+  },
+  "cli_statusUnavailable": {
+    "message": "ローカルブリッジを利用できません。スイッチを入れ直すかアプリを再起動してください"
+  },
+  "cli_subtitle": {
+    "message": "暗号化ローカルチャネル（KFCLI1）経由で kf CLI と AI Agent を安全に連携します。マスターパスワードはターミナルを通過しません。"
+  },
+  "cli_useMasterPassword": {
+    "message": "マスターパスワードを使用"
+  },
+  "cli_window10m": {
+    "message": "10 分"
+  },
+  "cli_window30m": {
+    "message": "30 分"
+  },
+  "cli_window5m": {
+    "message": "5 分"
+  },
+  "cli_windowEveryTime": {
+    "message": "毎回確認"
+  },
   "dev_apiKeyOptionalHint": {
     "message": "例：AKIA...（単一トークンは空欄可）"
   },
@@ -1368,7 +1524,7 @@
     "message": "保存した変更は、オンラインのペアリング済みデバイスに自動で同期されます。"
   },
   "sync_autoWaiting": {
-    "message": "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上の両方のデバイスで Keyfold のロックを解除すると、自動的に同期されます。"
+    "message": "ペアリング済みのデバイスを検索中です。同じローカルネットワーク上では、ロック中でも暗号化データを自動で同期します。"
   },
   "sync_conflictsAdopt": {
     "message": "このバージョンを残す"
@@ -1421,6 +1577,18 @@
   "sync_lanTitle": {
     "message": "近くの端末と同期"
   },
+  "sync_lockedStandby": {
+    "message": "ロック中同期が有効（暗号文のみ・平文なし）"
+  },
+  "sync_lockedSyncDone": {
+    "message": "暗号文の同期が完了しました（送信 {up} 件・受信 {down} 件）。ロック解除後に自動検証されます。"
+  },
+  "sync_lockedSyncHubBtn": {
+    "message": "暗号化更新を同期"
+  },
+  "sync_lockedWaitingBadge": {
+    "message": "{count} 件の暗号化更新を受信済み（解除後に反映）"
+  },
   "sync_now": {
     "message": "今すぐ同期"
   },
@@ -1463,6 +1631,12 @@
   "sync_state_p2pVerified": {
     "message": "端末間で記録が一致"
   },
+  "sync_state_peerDelivered": {
+    "message": "暗号文を送信済み（相手の解除待ち）"
+  },
+  "sync_state_peerDeliveredPeer": {
+    "message": "{peer} に暗号文を送信済み（解除後に検証）"
+  },
   "sync_state_pending": {
     "message": "{count} 件の未同期変更"
   },
@@ -1474,6 +1648,12 @@
   },
   "sync_title": {
     "message": "同期"
+  },
+  "sync_whileLockedSub": {
+    "message": "ロック中でもペアリング済み端末や同期サーバーと暗号文のみを自動送受信します。保管庫の鍵はメモリに読み込まれず、次回のロック解除時に復号・検証されます。"
+  },
+  "sync_whileLockedTitle": {
+    "message": "ロック中も暗号化データを同期"
   },
   "sync_xwingPair": {
     "message": "デバイスのペアリング"

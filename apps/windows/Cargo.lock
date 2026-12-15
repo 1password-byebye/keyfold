@@ -631,6 +631,7 @@ version = "0.1.0"
 name = "keyfold-windows"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "base64ct",
  "embed-resource",
  "getrandom 0.4.4",

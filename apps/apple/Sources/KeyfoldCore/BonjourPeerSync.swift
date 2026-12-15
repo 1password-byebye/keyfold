@@ -139,7 +139,8 @@ public struct PairingSecretPayload: Codable, Sendable, Equatable {
     public let keyGeneration: UInt32
     public let secretKey: Data       // 32 bytes
     public let wrappedRootKey: Data  // 115 bytes KFW1
-    public let linkSecret: Data
+    public let linkSecret: Data      // 32 bytes pairwise channel secret
+    public let lanDiscoveryKey: Data // 32 bytes shared hourly-rotating discovery key (zero decryption power)
     public let senderDeviceName: String
     public let senderDeviceIDHex: String
 }
@@ -247,6 +248,9 @@ private struct FrameEnvelope: Codable, Sendable {
     var next: String?
     var deviceName: String?
     var heads: [String]?
+    var locked: Bool?
+    var objectDigest: String?
+    var objectCount: Int?
     var pairingOffer: PairingOfferDTO?
     var encapsulatedKeyBase64: String?
     var aadBase64: String?
@@ -329,32 +333,56 @@ private enum FrameCodec {
 
 // MARK: - Real LAN Peer Sync Server (`NWListener` advertising `_keyfold._tcp`)
 
-/// Local-network direct peer server implementing authenticated LAN v2 ciphertext exchange
-/// AND ephemeral X-Wing HPKE face-to-face pairing receiver.
+/// Reply returned by the server's `CHECKPOINT` handler.
+public struct PeerCheckpointReply: Sendable, Equatable {
+    public let heads: [String]
+    public let locked: Bool
+    public let objectDigest: String
+    public let objectCount: Int
+
+    public init(heads: [String], locked: Bool, objectDigest: String, objectCount: Int) {
+        self.heads = heads
+        self.locked = locked
+        self.objectDigest = objectDigest
+        self.objectCount = objectCount
+    }
+}
+
+/// Client-side decoded checkpoint reply from a paired peer.
+public struct PeerCheckpointResult: Sendable, Equatable {
+    public let deviceName: String
+    public let remoteHeads: [String]
+    public let remoteLocked: Bool
+    public let remoteObjectDigest: String?
+    public let remoteObjectCount: Int?
+}
+
+/// Local-network direct peer server implementing authenticated LAN v3 ciphertext exchange
+/// (both unlocked verified mode and locked blind-ciphertext mode) AND ephemeral X-Wing HPKE pairing.
 public final class LANPeerSyncServer: @unchecked Sendable {
     public struct Delegate: Sendable {
-        let identity: @MainActor @Sendable () -> LANIdentity?
+        let identities: @MainActor @Sendable () -> [LANIdentity]
         public let deviceName: @Sendable () -> String
         public let listObjects: @Sendable (_ spaceID: String, _ after: String?) -> (ids: [String], next: String?)
         public let fetchObject: @Sendable (_ spaceID: String, _ objectID: String) -> Data?
         let receiveObject: @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ objectID: String, _ bytes: Data) -> Bool
-        let exchangeCheckpoint: @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ heads: [String]) -> [String]
+        let exchangeCheckpoint: @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ heads: [String], _ remoteLocked: Bool, _ remoteDigest: String?) -> PeerCheckpointReply
         public let activePairingSession: @MainActor @Sendable () -> EphemeralPairingSession?
         let onPairingRejected: @MainActor @Sendable (EphemeralPairingSession) -> Void
         public let onPairingReceived: @MainActor @Sendable (_ payload: PairingSecretPayload, _ session: EphemeralPairingSession) -> String?
 
         init(
-            identity: @escaping @MainActor @Sendable () -> LANIdentity?,
+            identities: @escaping @MainActor @Sendable () -> [LANIdentity],
             deviceName: @escaping @Sendable () -> String,
             listObjects: @escaping @Sendable (_ spaceID: String, _ after: String?) -> (ids: [String], next: String?),
             fetchObject: @escaping @Sendable (_ spaceID: String, _ objectID: String) -> Data?,
             receiveObject: @escaping @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ objectID: String, _ bytes: Data) -> Bool,
-            exchangeCheckpoint: @escaping @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ heads: [String]) -> [String],
+            exchangeCheckpoint: @escaping @MainActor @Sendable (_ spaceID: String, _ peerID: String, _ heads: [String], _ remoteLocked: Bool, _ remoteDigest: String?) -> PeerCheckpointReply,
             activePairingSession: @escaping @MainActor @Sendable () -> EphemeralPairingSession?,
             onPairingRejected: @escaping @MainActor @Sendable (EphemeralPairingSession) -> Void,
             onPairingReceived: @escaping @MainActor @Sendable (_ payload: PairingSecretPayload, _ session: EphemeralPairingSession) -> String?
         ) {
-            self.identity = identity
+            self.identities = identities
             self.deviceName = deviceName
             self.listObjects = listObjects
             self.fetchObject = fetchObject
@@ -440,14 +468,16 @@ public final class LANPeerSyncServer: @unchecked Sendable {
                     try await FrameCodec.send(FrameCodec.encode(header: env, payload: body), over: conn)
                     return
                 }
-                guard hello.op == "HELLO2", let tag = hello.tag, let c = hello.nonce,
-                      let identity = await delegate.identity(), let link = identity.contacts[tag] else { return }
+                guard hello.op == "HELLO3", let tag = hello.tag, let c = hello.nonce else { return }
+                let allIdentities = await delegate.identities()
+                guard let identity = allIdentities.first(where: { $0.contacts[tag] != nil }),
+                      let link = identity.contacts[tag] else { return }
                 let s = try RustCryptoCore.generateRootKey().base64EncodedString()
                 let channel = try LANChannel(link: link, client: tag, server: identity.tag, challenge: c, response: s)
-                let ack = FrameEnvelope(op: "HELLO2_OK", tag: identity.tag, nonce: s, proof: channel.proof)
+                let ack = FrameEnvelope(op: "HELLO3_OK", tag: identity.tag, nonce: s, proof: channel.proof)
                 try await FrameCodec.send(FrameCodec.encode(header: ack), over: conn)
                 let (req, body) = try await FrameCodec.receiveSecure(over: conn, channel: channel, reply: false)
-                let (env, result) = try await Self.authorized(req, body, tag, link, delegate)
+                let (env, result) = try await Self.authorized(req, body, tag, link, identity.space, delegate)
                 let frame = try FrameCodec.encode(header: env, payload: result)
                 try await FrameCodec.send(channel.seal(frame, reply: true), over: conn)
             } catch { /* Unauthenticated requests never reach storage. */ }
@@ -455,17 +485,32 @@ public final class LANPeerSyncServer: @unchecked Sendable {
     }
 
     @MainActor private static func authorized(
-        _ req: FrameEnvelope, _ payload: Data, _ tag: String, _ link: LANIdentity.Link, _ delegate: Delegate
+        _ req: FrameEnvelope, _ payload: Data, _ tag: String, _ link: LANIdentity.Link, _ boundSpace: String, _ delegate: Delegate
     ) throws -> (FrameEnvelope, Data) {
-        guard let live = delegate.identity(), live.contacts[tag] == link, req.spaceID == live.space,
+        let liveIdentities = delegate.identities()
+        guard let live = liveIdentities.first(where: { $0.space == boundSpace && $0.contacts[tag] == link }),
+              req.spaceID == live.space,
               ["LIST", "FETCH", "PUT", "CHECKPOINT"].contains(req.op),
               req.objectID.map({ Data(hex64: $0) != nil }) ?? true else {
             throw LANPeerError.fingerprintMismatch
         }
         if req.op == "CHECKPOINT" {
-            guard let heads = req.heads else { throw LANPeerError.malformedFrame }
-            let local = delegate.exchangeCheckpoint(live.space, link.deviceID, heads)
-            return (FrameEnvelope(op: "CHECKPOINT_OK", ok: true, deviceName: delegate.deviceName(), heads: local), Data())
+            let heads = req.heads ?? []
+            let reply = delegate.exchangeCheckpoint(
+                live.space, link.deviceID, heads, req.locked ?? false, req.objectDigest
+            )
+            return (
+                FrameEnvelope(
+                    op: "CHECKPOINT_OK",
+                    ok: true,
+                    deviceName: delegate.deviceName(),
+                    heads: reply.heads,
+                    locked: reply.locked,
+                    objectDigest: reply.objectDigest,
+                    objectCount: reply.objectCount
+                ),
+                Data()
+            )
         }
         return process(req: req, payload: payload, peerID: link.deviceID, delegate: delegate)
     }
@@ -612,10 +657,10 @@ public final class LANPeerTransport: CiphertextTransport, Sendable {
         if let current {
             guard let identity = await current(), identity.space == spaceID else { throw SyncEngineError.locked }
             let nonce = try RustCryptoCore.generateRootKey().base64EncodedString()
-            let hello = FrameEnvelope(op: "HELLO2", tag: identity.tag, nonce: nonce)
+            let hello = FrameEnvelope(op: "HELLO3", tag: identity.tag, nonce: nonce)
             try await FrameCodec.send(FrameCodec.encode(header: hello), over: conn)
             let (ack, _) = try await FrameCodec.receiveFrame(over: conn)
-            guard ack.op == "HELLO2_OK", let tag = ack.tag, let s = ack.nonce,
+            guard ack.op == "HELLO3_OK", let tag = ack.tag, let s = ack.nonce,
                   let link = identity.contacts[tag] else { throw LANPeerError.fingerprintMismatch }
             let channel = try LANChannel(link: link, client: identity.tag, server: tag, challenge: nonce, response: s)
             guard channel.verify(ack.proof), pin.accept(link.deviceID),
@@ -662,9 +707,27 @@ public final class LANPeerTransport: CiphertextTransport, Sendable {
 
     // MARK: Checkpoint & X-Wing Pairing Extensions
 
-    public func exchangeCheckpoint(localHeads: [String]) async throws -> (deviceName: String, remoteHeads: [String]) {
-        let (resp, _) = try await request(FrameEnvelope(op: "CHECKPOINT", spaceID: spaceID, heads: localHeads))
-        return (resp.deviceName ?? "可信设备", resp.heads ?? [])
+    public func exchangeCheckpoint(
+        localHeads: [String],
+        localLocked: Bool = false,
+        localObjectDigest: String? = nil
+    ) async throws -> PeerCheckpointResult {
+        let (resp, _) = try await request(
+            FrameEnvelope(
+                op: "CHECKPOINT",
+                spaceID: spaceID,
+                heads: localHeads,
+                locked: localLocked,
+                objectDigest: localObjectDigest
+            )
+        )
+        return PeerCheckpointResult(
+            deviceName: resp.deviceName ?? "可信设备",
+            remoteHeads: resp.heads ?? [],
+            remoteLocked: resp.locked ?? false,
+            remoteObjectDigest: resp.objectDigest,
+            remoteObjectCount: resp.objectCount
+        )
     }
 
     public func fetchPairingOffer() async throws -> PairingOfferDTO {

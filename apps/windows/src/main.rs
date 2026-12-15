@@ -3,6 +3,7 @@ use std::thread;
 use std::time::Duration;
 
 use keyfold_windows::chrome_bridge::start_chrome_bridge_server;
+use keyfold_windows::cli_bridge::start_cli_bridge_server;
 use keyfold_windows::desktop_server::start_desktop_ui_server;
 use keyfold_windows::platform_win;
 use keyfold_windows::vault::VaultController;
@@ -37,6 +38,18 @@ fn main() {
         }
         Err(e) => {
             eprintln!("警告：Chrome 桌面加密桥接管道启动失败 ({e})");
+            None
+        }
+    };
+
+    // 2b. Start isolated KFCLI1 encrypted IPC bridge for `kf` CLI & AI Agents (opt-in disabled by default).
+    let _cli_bridge = match start_cli_bridge_server(vault.clone()) {
+        Ok(handle) => {
+            eprintln!("✓ kf CLI 加密桥接管道已就绪: {}", handle.endpoint);
+            Some(handle)
+        }
+        Err(e) => {
+            eprintln!("警告：kf CLI 加密桥接管道启动失败 ({e})");
             None
         }
     };

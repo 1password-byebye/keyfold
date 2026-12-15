@@ -90,6 +90,7 @@ public struct KeyfoldRootView: View {
         }
         .environment(\.locale, i18n.effectiveFoundationLocale)
         .task(id: vault.hasLANPeers ? vault.activeProfile?.id : nil) { await vault.prepareForLANSync() }
+        .task(id: vault.lockedPassiveSyncKey) { await vault.prepareLockedPassiveSync() }
         .onChange(of: vault.lastPairedNotice) { _, notice in
             if notice != nil {
                 showWelcomeOverride = false

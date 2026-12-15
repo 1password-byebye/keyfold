@@ -65,11 +65,8 @@ func localBonjourCrowdAndEndpointReplacement() async throws {
 
     try #require(await b.unlockSelectedIdentity(masterPassword: pw))
     let profile = try #require(b.activeProfile)
-    let (key, _) = try RustCryptoCore.unwrapRootKey(
-        envelope: storage.loadWrappedRootKey(spaceID: profile.spaceIDString), masterPassword: pw,
-        secretKey: keys.loadSecretKey(forVaultID: profile.vaultID), expectedVaultID: profile.vaultID)
-    let tag = LANIdentity(profile: profile, root: key).tag
-    let prefix = "kf2-" + UUID().uuidString.lowercased().prefix(8)
+    let tag = try #require(LANIdentity(profile: profile, isLocked: false)).tag
+    let prefix = "kf3-" + UUID().uuidString.lowercased().prefix(8)
     for i in 0..<500 {
         try publish(prefix + String(format: "%024x", i), port)
     }

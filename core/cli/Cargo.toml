@@ -1,0 +1,18 @@
+[package]
+name = "keyfold-cli"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+description = "Keyfold CLI (kf) — op-style agent-safe command-line client over KFCLI1 encrypted host IPC"
+
+[[bin]]
+name = "kf"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64ct = { version = "1.8", features = ["alloc"] }
+keyfold-native-host = { path = "../native-host" }
+zeroize = { version = "1.9", features = ["derive"] }

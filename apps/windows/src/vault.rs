@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::lan_peer::{
-    LanPeerDelegate, LanPeerServerHandle, LanPeerTransport, start_lan_peer_server,
+    LanIdentity, LanPeerDelegate, LanPeerServerHandle, LanPeerTransport, PeerCheckpointReply,
+    start_lan_peer_server,
 };
 use crate::models::{
     ChromeBridgeStatus, ChromeBrowserRegistration, ConflictBranch, CreatedIdentityReceipt,
@@ -35,7 +36,9 @@ use crate::pairing::{
 use crate::platform_win;
 use crate::storage::EncryptedVaultStorage;
 use crate::sync::{
-    CiphertextTransport, ObjectPage, ReconstructedVaultState, reconstruct_vault_state, run_sync,
+    BlindSyncResult, CheckpointOutcome, CiphertextTransport, MAX_LOCKED_OBJECT_COUNT,
+    MAX_LOCKED_SPACE_BYTES, ObjectPage, ReconstructedVaultState, reconstruct_vault_state,
+    run_blind_sync_while_locked, run_sync, validate_blind_kfr1,
 };
 use crate::synology::SynologyHubClient;
 
@@ -95,7 +98,9 @@ pub struct VaultSnapshot {
     pub lan_listening_port: Option<u16>,
     pub active_pairing_offer: Option<PairingOfferDTO>,
     pub active_pairing_fingerprint: Option<String>,
+    pub active_pairing_code: Option<String>,
     pub last_paired_notice: Option<String>,
+    pub locked_sync_notice: Option<String>,
     pub device_name: String,
     pub vault_dir: String,
     pub chrome_bridge: ChromeBridgeStatus,
@@ -115,8 +120,10 @@ struct VaultState {
     lan_server: Option<LanPeerServerHandle>,
     active_pairing: Option<Arc<EphemeralPairingSession>>,
     last_paired_notice: Option<String>,
+    locked_sync_notice: Option<String>,
     last_objects_digest: [u8; 32],
     browser_access: crate::browser_access::BrowserAccess,
+    cli_access: crate::cli_access::CliAccess,
     share_session_with_browser: bool,
     active_chrome_connections: usize,
     last_chrome_sas: Option<String>,
@@ -127,6 +134,7 @@ pub struct VaultController {
     storage: EncryptedVaultStorage,
     device_name: String,
     ipc_endpoint: String,
+    cli_ipc_endpoint: String,
     state: Mutex<VaultState>,
 }
 
@@ -142,12 +150,16 @@ impl VaultController {
         let ipc_endpoint = ipc_endpoint_override.unwrap_or_else(|| {
             keyfold_native_host::desktop_ipc::default_desktop_ipc_endpoint(&vault_dir)
         });
+        let cli_ipc_endpoint =
+            keyfold_native_host::desktop_ipc::default_cli_ipc_endpoint(&vault_dir);
         let device_name = device_name_override.unwrap_or_else(platform_win::default_device_name);
+        let cli_access = crate::cli_access::CliAccess::load(&vault_dir);
 
         Ok(Arc::new(Self {
             storage,
             device_name,
             ipc_endpoint,
+            cli_ipc_endpoint,
             state: Mutex::new(VaultState {
                 profiles,
                 selected_profile_id: selected,
@@ -161,8 +173,10 @@ impl VaultController {
                 lan_server: None,
                 active_pairing: None,
                 last_paired_notice: None,
+                locked_sync_notice: None,
                 last_objects_digest: [0u8; 32],
                 browser_access: Default::default(),
+                cli_access,
                 share_session_with_browser: !vault_dir.join("disable-browser-sharing").exists(),
                 active_chrome_connections: 0,
                 last_chrome_sas: None,
@@ -176,6 +190,17 @@ impl VaultController {
 
     pub fn ipc_endpoint(&self) -> &str {
         &self.ipc_endpoint
+    }
+
+    pub fn cli_ipc_endpoint(&self) -> &str {
+        &self.cli_ipc_endpoint
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        self.state
+            .lock()
+            .map(|s| s.active_root_key.is_some())
+            .unwrap_or(false)
     }
 
     pub fn device_name(&self) -> &str {
@@ -242,7 +267,9 @@ impl VaultController {
             lan_listening_port: st.lan_server.as_ref().map(|s| s.port),
             active_pairing_offer: st.active_pairing.as_ref().map(|p| p.offer.clone()),
             active_pairing_fingerprint: st.active_pairing.as_ref().map(|p| p.fingerprint.clone()),
+            active_pairing_code: st.active_pairing.as_ref().map(|p| p.code.clone()),
             last_paired_notice: st.last_paired_notice.clone(),
+            locked_sync_notice: st.locked_sync_notice.clone(),
             device_name: self.device_name.clone(),
             vault_dir: self.storage.root_dir().to_string_lossy().to_string(),
             chrome_bridge,
@@ -374,6 +401,225 @@ impl VaultController {
         }
     }
 
+    // MARK: - CLI & Agent Bridge (`KFCLI1`)
+
+    pub fn is_cli_enabled(&self) -> bool {
+        self.state
+            .lock()
+            .map(|s| s.cli_access.settings.enabled)
+            .unwrap_or(false)
+    }
+
+    pub fn cli_auth_window_secs(&self) -> u64 {
+        self.state
+            .lock()
+            .map(|s| s.cli_access.settings.auth_window_secs)
+            .unwrap_or(600)
+    }
+
+    pub fn cli_status(&self) -> Result<serde_json::Value, String> {
+        let mut st = self.lock_state()?;
+        let unlocked = st.active_root_key.is_some();
+        let mut val = st.cli_access.status_json(&self.cli_ipc_endpoint, unlocked);
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert(
+                "install".into(),
+                platform_win::inspect_cli_install(self.storage.root_dir()),
+            );
+        }
+        Ok(val)
+    }
+
+    pub fn install_cli(&self) -> Result<serde_json::Value, String> {
+        platform_win::install_cli_binary(self.storage.root_dir())
+    }
+
+    pub fn update_cli_settings(
+        &self,
+        settings: crate::cli_access::CliSettings,
+    ) -> Result<serde_json::Value, String> {
+        let mut st = self.lock_state()?;
+        if !settings.enabled || settings.restrict_vaults != st.cli_access.settings.restrict_vaults
+            || settings.allowed_vault_ids != st.cli_access.settings.allowed_vault_ids
+        {
+            st.cli_access.invalidate_all();
+        }
+        settings.save(self.storage.root_dir())?;
+        st.cli_access.settings = settings;
+        let unlocked = st.active_root_key.is_some();
+        Ok(st.cli_access.status_json(&self.cli_ipc_endpoint, unlocked))
+    }
+
+    pub fn verify_active_master_password(&self, master_password: &str) -> Result<(), String> {
+        if master_password.is_empty() {
+            return Err("主密码不能为空".to_string());
+        }
+        let profile = {
+            let st = self.lock_state()?;
+            active_profile_from(&st)
+                .cloned()
+                .ok_or_else(|| "未选择身份".to_string())?
+        };
+        let vid = profile
+            .vault_id_bytes()
+            .ok_or_else(|| "VaultId 无效".to_string())?;
+        let space_id = profile.space_id();
+        let sk = self.storage.load_secret_key(&vid)?;
+        let existing_bytes = self.storage.load_wrapped_root_key(&space_id)?;
+        let existing = WrappedRootKey::from_bytes(&existing_bytes)
+            .map_err(|_| "解锁信息已损坏".to_string())?;
+        let _rk = existing
+            .open_with_password(master_password, &sk, VaultId(vid))
+            .map_err(|_| "主密码验证失败".to_string())?;
+        Ok(())
+    }
+
+    pub fn decide_cli_approval(
+        &self,
+        request_id: &str,
+        allow: bool,
+        master_password: Option<&str>,
+        grant_window: bool,
+        window_secs: Option<u64>,
+        allow_plain_read: bool,
+    ) -> Result<(), String> {
+        if allow {
+            let pw = master_password.unwrap_or("");
+            if !self.is_unlocked() {
+                self.unlock_selected_identity(None, pw)?;
+            } else {
+                self.verify_active_master_password(pw)?;
+            }
+        }
+        let mut st = self.lock_state()?;
+        st.cli_access.decide_pending(
+            request_id,
+            allow,
+            grant_window,
+            window_secs,
+            allow_plain_read,
+        )
+    }
+
+    pub fn revoke_cli_session(&self, session_id: &str) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.revoke_session(session_id);
+        }
+    }
+
+    pub fn revoke_all_cli_sessions(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.invalidate_all();
+        }
+    }
+
+    pub(crate) fn lookup_cli_lease(&self, token: &str) -> Option<crate::cli_access::ScopedAgentLease> {
+        self.state.lock().ok()?.cli_access.lookup_lease(token)
+    }
+
+    pub(crate) fn increment_cli_lease_usage(&self, lease_id: &str) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.increment_lease_usage(lease_id);
+        }
+    }
+
+    pub(crate) fn effective_cli_scope(
+        &self,
+        lease: Option<&crate::cli_access::ScopedAgentLease>,
+    ) -> crate::cli_access::CliScope {
+        self.state
+            .lock()
+            .map(|st| st.cli_access.effective_scope(lease))
+            .unwrap_or(crate::cli_access::CliScope {
+                allowed_vault_ids: None,
+                allowed_item_ids: None,
+            })
+    }
+
+    pub(crate) fn should_prompt_cli_interactive(
+        &self,
+        tier: crate::cli_access::CliTier,
+        op: &str,
+    ) -> bool {
+        self.state
+            .lock()
+            .map(|mut st| {
+                let unlocked = st.active_root_key.is_some();
+                st.cli_access.should_prompt_interactive(tier, op, unlocked)
+            })
+            .unwrap_or(true)
+    }
+
+    pub(crate) fn begin_cli_approval(
+        &self,
+        view: crate::cli_access::PendingPromptView,
+    ) -> Result<std::sync::mpsc::Receiver<crate::cli_access::ApprovalOutcome>, &'static str> {
+        let mut st = self.state.lock().map_err(|_| "lock_failed")?;
+        st.cli_access.begin_approval(view)
+    }
+
+    pub(crate) fn cancel_cli_pending(&self, request_id: &str) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.cancel_pending_by_id(request_id);
+        }
+    }
+
+    pub(crate) fn grant_cli_interactive_window(&self, window_secs: u64, allow_plain_read: bool) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access
+                .grant_interactive_window(window_secs, allow_plain_read);
+        }
+    }
+
+    pub(crate) fn touch_cli_interactive(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.touch_interactive();
+        }
+    }
+
+    pub(crate) fn enforce_cli_rate_limit(
+        &self,
+        tier: crate::cli_access::CliTier,
+        actor: &str,
+        op: &str,
+    ) -> Result<(), &'static str> {
+        let mut st = self.state.lock().map_err(|_| "lock_failed")?;
+        st.cli_access.enforce_rate_limit(tier, actor, op)
+    }
+
+    pub(crate) fn record_cli_audit(&self, actor: &str, op: &str, target: &str, outcome: &str) {
+        if let Ok(mut st) = self.state.lock() {
+            st.cli_access.append_audit(actor, op, target, outcome);
+        }
+    }
+
+    pub(crate) fn cli_sessions_json(&self) -> Vec<serde_json::Value> {
+        self.state
+            .lock()
+            .map(|mut st| st.cli_access.sessions_json())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn create_cli_lease(
+        &self,
+        name: String,
+        vault_ids: Option<std::collections::BTreeSet<String>>,
+        item_ids: Option<std::collections::BTreeSet<String>>,
+        capabilities: std::collections::BTreeSet<String>,
+        allowed_commands: std::collections::BTreeSet<String>,
+        ttl_secs: u64,
+    ) -> Result<(String, crate::cli_access::ScopedAgentLease), String> {
+        let mut st = self.lock_state()?;
+        st.cli_access.create_lease(
+            name,
+            vault_ids,
+            item_ids,
+            capabilities,
+            allowed_commands,
+            ttl_secs,
+        )
+    }
+
     pub(crate) fn install_extension(
         &self,
         browser: crate::extension::Browser,
@@ -484,6 +730,8 @@ impl VaultController {
             .to_bytes()
             .map_err(|e| format!("无法保存解锁信息（{e:?}）。"))?;
 
+        let mut discovery_key = [0u8; 32];
+        fill_random(&mut discovery_key).map_err(|_| "随机数生成失败".to_string())?;
         let profile = IdentityProfile {
             id: Uuid::new_v4().to_string(),
             vault_id_base64: Base64::encode_string(&vault_id),
@@ -495,12 +743,17 @@ impl VaultController {
             trusted_peers: Vec::new(),
             synology_hub: None,
             last_peer_verified_at_ms: None,
+            last_peer_delivered_at_ms: None,
             pending_peer_count: 0,
             pending_hub_count: 0,
             has_conflict: false,
             conflict_item_title: None,
             missing_parent_hex: None,
+            sync_while_locked: true,
+            unverified_locked_object_count: 0,
             default_account_ids: BTreeMap::new(),
+            lan_discovery_key: Some(Base64::encode_string(&discovery_key)),
+            lan_links: BTreeMap::new(),
         };
 
         self.storage.save_secret_key(&vault_id, &secret_key)?;
@@ -577,6 +830,10 @@ impl VaultController {
         st.selected_profile_id = Some(profile.id.clone());
         st.last_objects_digest = digest;
         st.last_paired_notice = None;
+        st.locked_sync_notice = None;
+        if let Some(p) = active_profile_mut(&mut st) {
+            p.unverified_locked_object_count = 0;
+        }
         apply_reconstructed_state(&mut st, &space_id, reconstructed, &self.storage);
         Ok(active_profile_from(&st).cloned().unwrap_or(profile))
     }
@@ -590,6 +847,7 @@ impl VaultController {
             return Ok(());
         }
         st.browser_access.cancel();
+        st.cli_access.invalidate_all();
         // Strictly lock & zeroize root key and wipe all decrypted items in RAM!
         st.active_root_key = None;
         st.vaults.clear();
@@ -602,12 +860,25 @@ impl VaultController {
     pub fn lock_current_session(&self) {
         if let Ok(mut st) = self.state.lock() {
             st.browser_access.cancel();
+            st.cli_access.invalidate_all();
             st.active_root_key = None; // Zeroized on drop by VaultRootKey!
             st.vaults.clear();
             st.items.clear();
             st.conflicts.clear();
             st.last_objects_digest = [0u8; 32];
         }
+    }
+
+    pub fn set_sync_while_locked(&self, enabled: bool) -> Result<IdentityProfile, String> {
+        let mut st = self.lock_state()?;
+        let Some(p) = active_profile_mut(&mut st) else {
+            return Err("未选择身份".to_string());
+        };
+        p.sync_while_locked = enabled;
+        let updated = p.clone();
+        let all = st.profiles.clone();
+        self.storage.save_profiles(&all)?;
+        Ok(updated)
     }
 
     pub fn change_master_password(
@@ -1751,13 +2022,18 @@ impl VaultController {
         }
     }
 
-    pub fn sync_with_transport<T: CiphertextTransport + ?Sized>(
+    pub fn sync_with_transport<T, F>(
         &self,
         transport: &T,
         channel: SyncChannelKind,
+        peer_id_hint: Option<String>,
         peer_name: Option<String>,
-        remote_heads: Option<Vec<String>>,
-    ) -> Result<SyncRunSummary, String> {
+        checkpoint_verifier: Option<F>,
+    ) -> Result<SyncRunSummary, String>
+    where
+        T: CiphertextTransport + ?Sized,
+        F: FnOnce(&[String], &str) -> Result<CheckpointOutcome, String>,
+    {
         let (profile, root_key_copy, vid) = {
             let mut st = self.lock_state()?;
             let profile = active_profile_from(&st)
@@ -1783,7 +2059,7 @@ impl VaultController {
             profile.key_generation,
             &space_id,
             &self.storage,
-            remote_heads,
+            checkpoint_verifier,
         );
 
         let mut st = self.lock_state()?;
@@ -1800,23 +2076,37 @@ impl VaultController {
             match channel {
                 SyncChannelKind::PeerDirect => {
                     let resolved_name = peer_name
+                        .or_else(|| {
+                            peer_id_hint
+                                .as_deref()
+                                .and_then(|pid| p.trusted_peers.iter().find(|tp| tp.device_id_hex == pid))
+                                .map(|tp| tp.name.clone())
+                        })
                         .or_else(|| p.trusted_peers.first().map(|tp| tp.name.clone()))
                         .unwrap_or_else(|| "局域网设备".to_string());
-                    if let Some(existing) = p.trusted_peers.iter_mut().find(|tp| tp.name == resolved_name) {
-                        existing.last_verified_at_ms = Some(now);
+                    let target_idx = peer_id_hint
+                        .as_deref()
+                        .and_then(|pid| p.trusted_peers.iter().position(|tp| tp.device_id_hex == pid))
+                        .or_else(|| p.trusted_peers.iter().position(|tp| tp.name == resolved_name));
+                    if summary.checkpoint_verified {
+                        if let Some(existing) = target_idx.and_then(|i| p.trusted_peers.get_mut(i)) {
+                            existing.last_verified_at_ms = Some(now);
+                            existing.pending_versions = 0;
+                        }
+                        p.last_peer_verified_at_ms = Some(now);
+                        p.pending_peer_count =
+                            p.trusted_peers.iter().map(|tp| tp.pending_versions).max().unwrap_or(0);
+                    } else if summary.peer_locked_delivered {
+                        if let Some(existing) = target_idx.and_then(|i| p.trusted_peers.get_mut(i)) {
+                            existing.last_ciphertext_delivered_at_ms = Some(now);
+                            existing.pending_versions = 0;
+                        }
+                        p.last_peer_delivered_at_ms = Some(now);
+                        p.pending_peer_count =
+                            p.trusted_peers.iter().map(|tp| tp.pending_versions).max().unwrap_or(0);
                     } else {
-                        let short_id: String = Uuid::new_v4().to_string().chars().take(8).collect();
-                        p.trusted_peers.push(TrustedPeer {
-                            id: Uuid::new_v4().to_string(),
-                            name: resolved_name,
-                            device_id_hex: format!("dev_{short_id}"),
-                            p256_fingerprint: "P256:verified".to_string(),
-                            mldsa65_fingerprint: "MLDSA65:verified".to_string(),
-                            last_verified_at_ms: Some(now),
-                        });
+                        p.last_peer_verified_at_ms = None;
                     }
-                    p.pending_peer_count = 0;
-                    p.last_peer_verified_at_ms = Some(now);
                 }
                 SyncChannelKind::SynologyHub => {
                     p.pending_hub_count = 0;
@@ -1839,27 +2129,80 @@ impl VaultController {
         port: u16,
         peer_display_name: Option<String>,
     ) -> Result<SyncRunSummary, String> {
-        let space_id = {
+        let identity = {
             let st = self.lock_state()?;
-            active_profile_from(&st)
-                .ok_or_else(|| "请先解锁身份".to_string())?
-                .space_id()
+            if st.active_root_key.is_none() {
+                return Err("请先解锁身份".to_string());
+            }
+            let profile = active_profile_from(&st)
+                .ok_or_else(|| "请先解锁身份".to_string())?;
+            let id = LanIdentity::from_profile(profile, false)
+                .ok_or_else(|| "当前身份缺少局域网同步配置，请先完成面对面配对。".to_string())?;
+            if id.contacts.is_empty() {
+                return Err("请先完成面对面配对".to_string());
+            }
+            id
         };
-        let transport = LanPeerTransport {
-            host: host.trim().to_string(),
-            port,
-            space_id,
-        };
-        let (remote_name, remote_heads) = transport
-            .exchange_checkpoint()
-            .unwrap_or_else(|_| ("局域网设备".to_string(), Vec::new()));
-        let chosen_name = peer_display_name.or(Some(remote_name));
-        self.sync_with_transport(
+        let transport = LanPeerTransport::new_authenticated(host.trim().to_string(), port, identity, None);
+        let remote_name_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let name_capture = Arc::clone(&remote_name_slot);
+        let summary = self.sync_with_transport(
             &transport,
             SyncChannelKind::PeerDirect,
-            chosen_name,
-            Some(remote_heads),
-        )
+            None,
+            peer_display_name.clone(),
+            Some(|local_heads: &[String], local_digest: &str| {
+                let res = transport.exchange_checkpoint(local_heads, false, Some(local_digest))?;
+                if let Ok(mut guard) = name_capture.lock() {
+                    *guard = Some(res.device_name);
+                }
+                if res.remote_locked {
+                    if res.remote_object_digest.as_deref() == Some(local_digest) {
+                        Ok(CheckpointOutcome::PeerLockedDelivered)
+                    } else {
+                        Ok(CheckpointOutcome::Mismatch)
+                    }
+                } else {
+                    let lh: BTreeSet<&String> = local_heads.iter().collect();
+                    let rh: BTreeSet<&String> = res.remote_heads.iter().collect();
+                    if lh == rh {
+                        Ok(CheckpointOutcome::Verified)
+                    } else {
+                        Ok(CheckpointOutcome::Mismatch)
+                    }
+                }
+            }),
+        )?;
+        // Update peer timestamp under exact authenticated device ID if resolved during handshake.
+        if let Some(pid) = transport.peer_id()
+            && (summary.checkpoint_verified || summary.peer_locked_delivered)
+            && let Ok(mut st) = self.state.lock()
+            && let Some(p) = active_profile_mut(&mut st)
+        {
+            let now = now_unix_ms();
+            let resolved_name = peer_display_name
+                .or_else(|| remote_name_slot.lock().ok().and_then(|g| g.clone()));
+            if let Some(tp) = p.trusted_peers.iter_mut().find(|tp| tp.device_id_hex == pid) {
+                if let Some(n) = resolved_name
+                    && !n.trim().is_empty()
+                {
+                    tp.name = n;
+                }
+                tp.pending_versions = 0;
+                if summary.checkpoint_verified {
+                    tp.last_verified_at_ms = Some(now);
+                    p.last_peer_verified_at_ms = Some(now);
+                } else {
+                    tp.last_ciphertext_delivered_at_ms = Some(now);
+                    p.last_peer_delivered_at_ms = Some(now);
+                }
+            }
+            p.pending_peer_count =
+                p.trusted_peers.iter().map(|tp| tp.pending_versions).max().unwrap_or(0);
+            let all = st.profiles.clone();
+            let _ = self.storage.save_profiles(&all);
+        }
+        Ok(summary)
     }
 
     // MARK: - X-Wing HPKE Face-to-Face Pairing
@@ -1867,7 +2210,7 @@ impl VaultController {
     pub fn start_receiving_pairing(
         self: &Arc<Self>,
         port: u16,
-    ) -> Result<(u16, PairingOfferDTO, String), String> {
+    ) -> Result<(u16, PairingOfferDTO, String, String), String> {
         let bound_port = self.start_lan_server(port)?;
         let dev_id_hex = {
             let st = self.lock_state()?;
@@ -1887,6 +2230,7 @@ impl VaultController {
         )?);
         let offer = session.offer.clone();
         let fp = session.fingerprint.clone();
+        let code = session.code.clone();
         {
             let mut st = self.lock_state()?;
             if let Some(old) = st.active_pairing.take() {
@@ -1894,7 +2238,7 @@ impl VaultController {
             }
             st.active_pairing = Some(session);
         }
-        Ok((bound_port, offer, fp))
+        Ok((bound_port, offer, fp, code))
     }
 
     pub fn cancel_receiving_pairing(&self) {
@@ -1910,12 +2254,11 @@ impl VaultController {
         host: &str,
         port: u16,
     ) -> Result<(PairingOfferDTO, String), String> {
-        let transport = LanPeerTransport {
-            host: host.trim().to_string(),
-            port,
-            space_id: String::new(),
-        };
+        let transport = LanPeerTransport::new_pairing(host.trim().to_string(), port, String::new());
         let offer = transport.fetch_pairing_offer()?;
+        if offer.protocol_version != 2 {
+            return Err("对端配对协议版本不兼容，请更新 Keyfold。".to_string());
+        }
         let fp = compute_pairing_offer_fingerprint(&offer)?;
         Ok((offer, fp))
     }
@@ -1923,17 +2266,38 @@ impl VaultController {
     pub fn complete_xwing_pairing_as_sender(
         &self,
         offer: &PairingOfferDTO,
+        code: &str,
         host: &str,
         port: u16,
     ) -> Result<String, String> {
-        let profile = {
-            let st = self.lock_state()?;
+        let (profile, discovery_key_b64) = {
+            let mut st = self.lock_state()?;
             if st.active_root_key.is_none() {
                 return Err("请先解锁要配对的身份".to_string());
             }
-            active_profile_from(&st)
-                .cloned()
-                .ok_or_else(|| "未选择身份".to_string())?
+            let (dk, created_new, profile_snapshot) = {
+                let p = active_profile_mut(&mut st)
+                    .ok_or_else(|| "未选择身份".to_string())?;
+                match p.lan_discovery_key.clone() {
+                    Some(existing)
+                        if Base64::decode_vec(&existing).map(|v| v.len()).unwrap_or(0) == 32 =>
+                    {
+                        (existing, false, p.clone())
+                    }
+                    _ => {
+                        let mut raw = [0u8; 32];
+                        fill_random(&mut raw).map_err(|_| "随机数生成失败".to_string())?;
+                        let b64 = Base64::encode_string(&raw);
+                        p.lan_discovery_key = Some(b64.clone());
+                        (b64, true, p.clone())
+                    }
+                }
+            };
+            if created_new {
+                let all = st.profiles.clone();
+                self.storage.save_profiles(&all)?;
+            }
+            (profile_snapshot, dk)
         };
         let vid = profile
             .vault_id_bytes()
@@ -1941,8 +2305,13 @@ impl VaultController {
         let dev_id = profile
             .local_device_id_bytes()
             .ok_or_else(|| "DeviceId 无效".to_string())?;
+        let sender_dev_hex = bytes_to_hex(&dev_id);
         let sk = self.storage.load_secret_key(&vid)?;
         let wrapped = self.storage.load_wrapped_root_key(&profile.space_id())?;
+
+        let mut link_secret = [0u8; 32];
+        fill_random(&mut link_secret).map_err(|_| "随机数生成失败".to_string())?;
+        let link_secret_b64 = Base64::encode_string(&link_secret);
 
         let payload = PairingSecretPayload {
             vault_id: Base64::encode_string(&vid),
@@ -1951,42 +2320,49 @@ impl VaultController {
             key_generation: profile.key_generation,
             secret_key: Base64::encode_string(sk.as_bytes()),
             wrapped_root_key: Base64::encode_string(&wrapped),
+            link_secret: link_secret_b64.clone(),
+            lan_discovery_key: discovery_key_b64,
             sender_device_name: self.device_name.clone(),
-            sender_device_id_hex: bytes_to_hex(&dev_id),
+            sender_device_id_hex: sender_dev_hex.clone(),
         };
-        let sealed = seal_pairing_payload(offer, &payload)?;
-        let transport = LanPeerTransport {
-            host: host.trim().to_string(),
-            port,
-            space_id: profile.space_id(),
-        };
-        let peer_name = transport.submit_pairing_envelope(
+        let sealed = seal_pairing_payload(offer, &payload, code)?;
+        let transport =
+            LanPeerTransport::new_pairing(host.trim().to_string(), port, profile.space_id());
+        let (remote_id, peer_name) = transport.submit_pairing_envelope(
             &sealed.encapsulated_key,
             &sealed.aad,
             &sealed.ciphertext,
+            &link_secret,
+            offer,
         )?;
+        if remote_id == sender_dev_hex {
+            return Err("无法与自身设备配对".to_string());
+        }
 
         let mut st = self.lock_state()?;
         let item_count = st.items.len();
         if let Some(p) = active_profile_mut(&mut st) {
-            if !p.trusted_peers.iter().any(|tp| tp.name == peer_name) {
-                p.trusted_peers.push(TrustedPeer {
-                    id: Uuid::new_v4().to_string(),
-                    name: peer_name.clone(),
-                    device_id_hex: offer.receiver_device_id_hex.clone(),
-                    p256_fingerprint: "P256:xwing-paired".to_string(),
-                    mldsa65_fingerprint: "MLDSA65:xwing-paired".to_string(),
-                    last_verified_at_ms: Some(now_unix_ms()),
-                });
-            }
-            p.pending_peer_count = item_count;
+            p.lan_links.insert(remote_id.clone(), link_secret_b64);
+            p.trusted_peers.retain(|tp| tp.device_id_hex != remote_id);
+            p.trusted_peers.push(TrustedPeer {
+                id: Uuid::new_v4().to_string(),
+                name: peer_name.clone(),
+                device_id_hex: remote_id,
+                p256_fingerprint: "P256:xwing-paired".to_string(),
+                mldsa65_fingerprint: "MLDSA65:xwing-paired".to_string(),
+                last_verified_at_ms: None,
+                last_ciphertext_delivered_at_ms: None,
+                pending_versions: item_count,
+            });
+            p.pending_peer_count = p.pending_peer_count.max(item_count);
+            p.last_peer_verified_at_ms = None;
             let all = st.profiles.clone();
             self.storage.save_profiles(&all)?;
         }
         Ok(peer_name)
     }
 
-    fn import_paired_payload(&self, payload: PairingSecretPayload) -> Result<(), String> {
+    fn import_paired_payload(&self, payload: PairingSecretPayload) -> Result<String, String> {
         let vid: [u8; 16] = Base64::decode_vec(&payload.vault_id)
             .map_err(|_| "无效 VaultId".to_string())?
             .try_into()
@@ -1995,10 +2371,23 @@ impl VaultController {
             .map_err(|_| "配对信息有误，请重新配对。".to_string())?
             .try_into()
             .map_err(|_| "收到的配对信息不完整，请重新配对。".to_string())?;
+        let link_secret_bytes = Base64::decode_vec(&payload.link_secret)
+            .map_err(|_| "配对信道密钥无效".to_string())?;
+        let discovery_bytes = Base64::decode_vec(&payload.lan_discovery_key)
+            .map_err(|_| "配对发现密钥无效".to_string())?;
+        if link_secret_bytes.len() != 32 || discovery_bytes.len() != 32 {
+            return Err("配对密钥长度非法".to_string());
+        }
         let wrapped = Base64::decode_vec(&payload.wrapped_root_key)
             .map_err(|_| "无法读取收到的解锁信息，请重新配对。".to_string())?;
+        if wrapped.len() != 115 || wrapped.get(0..4) != Some(b"KFW1") {
+            return Err("收到的 root-wrap 信封非法".to_string());
+        }
+        if !LanIdentity::valid_device_id(&payload.sender_device_id_hex) || payload.key_generation == 0 {
+            return Err("配对发送方设备信息非法".to_string());
+        }
+
         let sk = SecretKey::from_bytes(sk_arr);
-        self.storage.save_secret_key(&vid, &sk)?;
 
         let mut local_dev = [0u8; 16];
         fill_random(&mut local_dev).map_err(|_| "随机数生成失败".to_string())?;
@@ -2010,7 +2399,9 @@ impl VaultController {
             device_id_hex: payload.sender_device_id_hex.clone(),
             p256_fingerprint: "P256:xwing-paired".to_string(),
             mldsa65_fingerprint: "MLDSA65:xwing-paired".to_string(),
-            last_verified_at_ms: Some(now_unix_ms()),
+            last_verified_at_ms: None,
+            last_ciphertext_delivered_at_ms: None,
+            pending_versions: 0,
         };
 
         let existing_idx = st
@@ -2018,19 +2409,34 @@ impl VaultController {
             .iter()
             .position(|p| p.vault_id_bytes() == Some(vid));
         let profile = if let Some(idx) = existing_idx {
+            let existing_sk = self.storage.load_secret_key(&vid)?;
+            if existing_sk.as_bytes() != sk.as_bytes() {
+                return Err("现有身份密钥不匹配，已拒绝覆写".to_string());
+            }
             if let Some(p) = st.profiles.get_mut(idx) {
-                if !p.trusted_peers.iter().any(|tp| tp.name == peer.name) {
-                    p.trusted_peers.push(peer);
+                if p.key_generation != payload.key_generation {
+                    return Err("现有身份密钥代次不匹配".to_string());
                 }
+                if p.lan_discovery_key.is_none() {
+                    p.lan_discovery_key = Some(payload.lan_discovery_key.clone());
+                }
+                p.lan_links
+                    .insert(payload.sender_device_id_hex.clone(), payload.link_secret.clone());
+                p.trusted_peers
+                    .retain(|tp| tp.device_id_hex != payload.sender_device_id_hex);
+                p.trusted_peers.push(peer);
                 p.clone()
             } else {
                 return Err("身份索引越界".to_string());
             }
         } else {
+            self.storage.save_secret_key(&vid, &sk)?;
             let mut unique_name = payload.display_name.clone();
             if st.profiles.iter().any(|p| p.display_name == unique_name) {
                 unique_name = format!("{} · 配对", payload.display_name);
             }
+            let mut links = BTreeMap::new();
+            links.insert(payload.sender_device_id_hex.clone(), payload.link_secret.clone());
             let created = IdentityProfile {
                 id: Uuid::new_v4().to_string(),
                 vault_id_base64: Base64::encode_string(&vid),
@@ -2042,22 +2448,36 @@ impl VaultController {
                 trusted_peers: vec![peer],
                 synology_hub: None,
                 last_peer_verified_at_ms: None,
+                last_peer_delivered_at_ms: None,
                 pending_peer_count: 0,
                 pending_hub_count: 0,
                 has_conflict: false,
                 conflict_item_title: None,
                 missing_parent_hex: None,
+                sync_while_locked: true,
+                unverified_locked_object_count: 0,
                 default_account_ids: BTreeMap::new(),
+                lan_discovery_key: Some(payload.lan_discovery_key.clone()),
+                lan_links: links,
             };
             st.profiles.push(created.clone());
             created
         };
+
+        let local_dev_hex = profile
+            .local_device_id_bytes()
+            .map(|b| bytes_to_hex(&b))
+            .ok_or_else(|| "本机设备 ID 无效".to_string())?;
+        if local_dev_hex == payload.sender_device_id_hex {
+            return Err("无法与自身设备配对".to_string());
+        }
 
         self.storage
             .save_wrapped_root_key(&profile.space_id(), &wrapped)?;
         self.storage.save_profiles(&st.profiles)?;
         st.selected_profile_id = Some(profile.id);
         st.active_root_key = None;
+        st.vaults.clear();
         st.items.clear();
         st.conflicts.clear();
         st.last_paired_notice = Some(format!(
@@ -2067,7 +2487,7 @@ impl VaultController {
         if let Some(old) = st.active_pairing.take() {
             old.cancel();
         }
-        Ok(())
+        Ok(local_dev_hex)
     }
 
     // MARK: - Explicit 2-Parent Conflict Merge & Demo Conflict Generator
@@ -2349,6 +2769,8 @@ impl VaultController {
                 .cloned()
                 .ok_or_else(|| "身份索引无效".to_string())?
         } else {
+            let mut discovery_key = [0u8; 32];
+            fill_random(&mut discovery_key).map_err(|_| "随机数生成失败".to_string())?;
             let created = IdentityProfile {
                 id: Uuid::new_v4().to_string(),
                 vault_id_base64: Base64::encode_string(&vid),
@@ -2360,12 +2782,17 @@ impl VaultController {
                 trusted_peers: Vec::new(),
                 synology_hub: hub_cfg,
                 last_peer_verified_at_ms: None,
+                last_peer_delivered_at_ms: None,
                 pending_peer_count: 0,
                 pending_hub_count: 0,
                 has_conflict: false,
                 conflict_item_title: None,
                 missing_parent_hex: None,
+                sync_while_locked: true,
+                unverified_locked_object_count: 0,
                 default_account_ids: BTreeMap::new(),
+                lan_discovery_key: Some(Base64::encode_string(&discovery_key)),
+                lan_links: BTreeMap::new(),
             };
             st.profiles.push(created.clone());
             created
@@ -2416,7 +2843,13 @@ impl VaultController {
             Some(endpoint_url.trim().to_string()),
             Some(auth_token.to_string()),
         )?;
-        let _ = self.sync_with_transport(&client, SyncChannelKind::SynologyHub, None, None);
+        let _ = self.sync_with_transport::<_, fn(&[String], &str) -> Result<CheckpointOutcome, String>>(
+            &client,
+            SyncChannelKind::SynologyHub,
+            None,
+            None,
+            None,
+        );
         Ok(profile)
     }
 
@@ -2476,7 +2909,13 @@ impl VaultController {
         if let Ok(wrap) = self.storage.load_wrapped_root_key(&profile.space_id()) {
             let _ = client.put_root_wrap(&wrap);
         }
-        match self.sync_with_transport(&client, SyncChannelKind::SynologyHub, None, None) {
+        match self.sync_with_transport::<_, fn(&[String], &str) -> Result<CheckpointOutcome, String>>(
+            &client,
+            SyncChannelKind::SynologyHub,
+            None,
+            None,
+            None,
+        ) {
             Ok(sum) => Ok(sum),
             Err(err) => {
                 if let Ok(mut st) = self.state.lock() {
@@ -2489,6 +2928,102 @@ impl VaultController {
                         format!("[离线保护] 无法连接自建中心 {}：{err}", hub.host_display()),
                         "更改已保存在本机，网络恢复后可继续同步。".to_string(),
                     ];
+                    let all = st.profiles.clone();
+                    let _ = self.storage.save_profiles(&all);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// Blind-ciphertext bidirectional Synology Hub sync while LOCKED (zero VaultRootKey, zero SecretKey).
+    pub fn sync_synology_hub_while_locked(
+        &self,
+        identity_id: Option<&str>,
+    ) -> Result<BlindSyncResult, String> {
+        let (profile, hub, vid) = {
+            let mut st = self.lock_state()?;
+            if st.active_root_key.is_some() {
+                return Err("保险库已解锁，请直接执行常规同步".to_string());
+            }
+            let p = match identity_id {
+                Some(id) => st.profiles.iter().find(|p| p.id == id).cloned(),
+                None => active_profile_from(&st).cloned(),
+            }
+            .ok_or_else(|| "未找到目标身份".to_string())?;
+            if !p.sync_while_locked {
+                return Err("该身份已关闭锁定同步".to_string());
+            }
+            let h = p
+                .synology_hub
+                .clone()
+                .filter(|h| h.is_approved_by_dsm)
+                .ok_or_else(|| "尚未绑定或批准自建同步中心".to_string())?;
+            let vid = p
+                .vault_id_bytes()
+                .ok_or_else(|| "VaultId 无效".to_string())?;
+            st.is_syncing = true;
+            (p, h, vid)
+        };
+
+        let space_id = profile.space_id();
+        let client = SynologyHubClient::new(&hub.endpoint_url, &space_id, &hub.auth_token);
+        let run_res: Result<BlindSyncResult, String> = (|| {
+            let client = client?;
+            let local_digest = self.storage.objects_digest_hex(&space_id);
+            if let Ok(summary) = client.fetch_summary()
+                && summary.object_digest == local_digest
+                && summary.has_root_wrap
+            {
+                return Ok(BlindSyncResult {
+                    uploaded: 0,
+                    downloaded: 0,
+                    skipped: summary.object_count,
+                    object_digest: local_digest,
+                });
+            }
+            if let Ok(wrap) = self.storage.load_wrapped_root_key(&space_id) {
+                let _ = client.put_root_wrap(&wrap);
+            }
+            run_blind_sync_while_locked(
+                &client,
+                SyncChannelKind::SynologyHub,
+                &vid,
+                profile.key_generation,
+                &space_id,
+                &self.storage,
+            )
+        })();
+
+        let mut st = self.lock_state()?;
+        st.is_syncing = false;
+        match run_res {
+            Ok(res) => {
+                if st.active_root_key.is_none()
+                    && let Some(p) = st.profiles.iter_mut().find(|p| p.id == profile.id)
+                {
+                    p.pending_hub_count = 0;
+                    p.unverified_locked_object_count =
+                        p.unverified_locked_object_count.saturating_add(res.downloaded);
+                    if let Some(ref mut h) = p.synology_hub {
+                        h.last_synced_at_ms = Some(now_unix_ms());
+                        h.is_simulated_offline = false;
+                    }
+                    st.locked_sync_notice = Some(format!(
+                        "已完成密文同步（上传 {} 项，接收 {} 项），解锁后自动校验生效。",
+                        res.uploaded, res.downloaded
+                    ));
+                    let all = st.profiles.clone();
+                    let _ = self.storage.save_profiles(&all);
+                }
+                Ok(res)
+            }
+            Err(err) => {
+                if st.active_root_key.is_none()
+                    && let Some(p) = st.profiles.iter_mut().find(|p| p.id == profile.id)
+                    && let Some(ref mut h) = p.synology_hub
+                {
+                    h.is_simulated_offline = true;
                     let all = st.profiles.clone();
                     let _ = self.storage.save_profiles(&all);
                 }
@@ -2593,6 +3128,27 @@ impl VaultController {
 }
 
 impl LanPeerDelegate for VaultController {
+    fn identities(&self) -> Vec<LanIdentity> {
+        let Ok(st) = self.state.lock() else {
+            return Vec::new();
+        };
+        if st.active_root_key.is_some() {
+            // Unlocked: strict single-identity isolation!
+            return active_profile_from(&st)
+                .and_then(|p| LanIdentity::from_profile(p, false))
+                .filter(|id| !id.contacts.is_empty())
+                .into_iter()
+                .collect();
+        }
+        // Locked: blind-ciphertext mode for paired identities with `sync_while_locked == true`.
+        st.profiles
+            .iter()
+            .filter(|p| p.sync_while_locked)
+            .filter_map(|p| LanIdentity::from_profile(p, true))
+            .filter(|id| !id.contacts.is_empty())
+            .collect()
+    }
+
     fn device_name(&self) -> String {
         self.device_name.clone()
     }
@@ -2616,24 +3172,145 @@ impl LanPeerDelegate for VaultController {
         self.storage.load_sealed_object(space_id, object_id)
     }
 
-    fn receive_object(&self, space_id: &str, object_id: &str, bytes: &[u8]) -> bool {
-        if self
-            .storage
-            .save_sealed_object(space_id, object_id, bytes)
-            .is_err()
+    fn receive_object(&self, space_id: &str, peer_id: &str, object_id: &str, bytes: &[u8]) -> bool {
+        let Ok(mut st) = self.state.lock() else {
+            return false;
+        };
+        if let Some(ref rk) = st.active_root_key {
+            let Some(p) = active_profile_from(&st) else {
+                return false;
+            };
+            if p.space_id() != space_id || !p.lan_links.contains_key(peer_id) {
+                return false;
+            }
+            let Some(vid) = p.vault_id_bytes() else {
+                return false;
+            };
+            let Ok(kgen) = KeyGeneration::new(p.key_generation) else {
+                return false;
+            };
+            let Ok(record) = SealedRecord::from_bytes(bytes) else {
+                return false;
+            };
+            if record.open(rk, VaultId(vid), kgen).is_err() {
+                return false;
+            }
+            if self.storage.load_sealed_object(space_id, object_id).is_some() {
+                return true;
+            }
+            if self.storage.save_sealed_object(space_id, object_id, bytes).is_err() {
+                return false;
+            }
+            drop(st);
+            self.refresh_from_disk_if_changed();
+            return true;
+        }
+        // Locked blind-ciphertext mode: ZERO VaultRootKey touched!
+        let Some(p_idx) = st.profiles.iter().position(|p| {
+            p.space_id() == space_id && p.sync_while_locked && p.lan_links.contains_key(peer_id)
+        }) else {
+            return false;
+        };
+        let Some(p) = st.profiles.get(p_idx) else {
+            return false;
+        };
+        let Some(vid) = p.vault_id_bytes() else {
+            return false;
+        };
+        if !validate_blind_kfr1(bytes, &vid, p.key_generation, object_id) {
+            return false;
+        }
+        if self.storage.load_sealed_object(space_id, object_id).is_some() {
+            return true;
+        }
+        let current_count = self.storage.list_sealed_object_ids(space_id).len();
+        let current_bytes = self.storage.total_objects_bytes(space_id);
+        if current_count >= MAX_LOCKED_OBJECT_COUNT
+            || current_bytes.saturating_add(bytes.len() as u64) > MAX_LOCKED_SPACE_BYTES
         {
             return false;
         }
-        self.refresh_from_disk_if_changed();
+        if self.storage.save_sealed_object(space_id, object_id, bytes).is_err() {
+            return false;
+        }
+        if let Some(p_mut) = st.profiles.get_mut(p_idx) {
+            p_mut.unverified_locked_object_count =
+                p_mut.unverified_locked_object_count.saturating_add(1);
+        }
+        let all = st.profiles.clone();
+        let _ = self.storage.save_profiles(&all);
         true
     }
 
-    fn current_heads(&self, space_id: &str) -> Vec<String> {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|st| st.cached_heads_by_space.get(space_id).cloned())
-            .unwrap_or_default()
+    fn exchange_checkpoint(
+        &self,
+        space_id: &str,
+        peer_id: &str,
+        remote_heads: &[String],
+        remote_locked: bool,
+        _remote_digest: Option<&str>,
+    ) -> PeerCheckpointReply {
+        let ids = self.storage.list_sealed_object_ids(space_id);
+        let object_digest = self.storage.objects_digest_hex(space_id);
+        let Ok(mut st) = self.state.lock() else {
+            return PeerCheckpointReply {
+                heads: Vec::new(),
+                locked: true,
+                object_digest: String::new(),
+                object_count: 0,
+            };
+        };
+        if st.active_root_key.is_some() {
+            let local = st
+                .cached_heads_by_space
+                .get(space_id)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(p) = active_profile_mut(&mut st)
+                && p.space_id() == space_id
+                && !remote_locked
+                && p.missing_parent_hex.is_none()
+            {
+                let lh: BTreeSet<&String> = local.iter().collect();
+                let rh: BTreeSet<&String> = remote_heads.iter().collect();
+                if lh == rh {
+                    let now = now_unix_ms();
+                    if let Some(tp) = p.trusted_peers.iter_mut().find(|tp| tp.device_id_hex == peer_id) {
+                        tp.last_verified_at_ms = Some(now);
+                        tp.pending_versions = 0;
+                    }
+                    p.last_peer_verified_at_ms = Some(now);
+                    p.pending_peer_count =
+                        p.trusted_peers.iter().map(|tp| tp.pending_versions).max().unwrap_or(0);
+                    let all = st.profiles.clone();
+                    let _ = self.storage.save_profiles(&all);
+                }
+            }
+            return PeerCheckpointReply {
+                heads: local,
+                locked: false,
+                object_digest,
+                object_count: ids.len(),
+            };
+        }
+        let eligible = st.profiles.iter().any(|p| {
+            p.space_id() == space_id && p.sync_while_locked && p.lan_links.contains_key(peer_id)
+        });
+        if eligible {
+            PeerCheckpointReply {
+                heads: Vec::new(),
+                locked: true,
+                object_digest,
+                object_count: ids.len(),
+            }
+        } else {
+            PeerCheckpointReply {
+                heads: Vec::new(),
+                locked: true,
+                object_digest: String::new(),
+                object_count: 0,
+            }
+        }
     }
 
     fn active_pairing_session(&self) -> Option<Arc<EphemeralPairingSession>> {
@@ -2643,7 +3320,36 @@ impl LanPeerDelegate for VaultController {
             .and_then(|st| st.active_pairing.clone())
     }
 
-    fn on_pairing_received(&self, payload: PairingSecretPayload) -> Result<(), String> {
+    fn on_pairing_rejected(&self, session: &Arc<EphemeralPairingSession>) {
+        if let Ok(mut st) = self.state.lock()
+            && st
+                .active_pairing
+                .as_ref()
+                .is_some_and(|cur| Arc::ptr_eq(cur, session))
+            && let Some(old) = st.active_pairing.take()
+        {
+            old.cancel();
+        }
+    }
+
+    fn on_pairing_received(
+        &self,
+        payload: PairingSecretPayload,
+        session: &Arc<EphemeralPairingSession>,
+    ) -> Result<String, String> {
+        let matches = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|st| {
+                st.active_pairing
+                    .as_ref()
+                    .map(|cur| Arc::ptr_eq(cur, session))
+            })
+            .unwrap_or(false);
+        if !matches {
+            return Err("配对会话已失效".to_string());
+        }
         self.import_paired_payload(payload)
     }
 }

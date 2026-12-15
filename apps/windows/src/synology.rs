@@ -78,6 +78,18 @@ pub struct SynologyHubClient {
     auth_token: String,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+pub struct SpaceSummary {
+    #[serde(default)]
+    pub space: String,
+    #[serde(default)]
+    pub object_count: usize,
+    #[serde(default)]
+    pub object_digest: String,
+    #[serde(default)]
+    pub has_root_wrap: bool,
+}
+
 #[derive(Deserialize)]
 struct PageResponse {
     #[serde(default)]
@@ -188,6 +200,17 @@ impl SynologyHubClient {
         self.http_request("GET", "/v0/health", &[], 4096)
             .map(|(code, _)| (200..300).contains(&code))
             .unwrap_or(false)
+    }
+
+    pub fn fetch_summary(&self) -> Result<SpaceSummary, String> {
+        let (code, body) = self.http_request(
+            "GET",
+            &format!("/v0/spaces/{}/summary", self.space_id),
+            &[],
+            4096,
+        )?;
+        validate_status(code)?;
+        serde_json::from_slice(&body).map_err(|e| format!("解析同步中心摘要失败：{e}"))
     }
 
     pub fn put_root_wrap(&self, envelope: &[u8]) -> Result<(), String> {

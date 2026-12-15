@@ -49,14 +49,165 @@ data class ReconstructedVaultState(
     val missingParentHex: String?
 )
 
+enum class CheckpointOutcome {
+    VERIFIED,
+    PEER_LOCKED_DELIVERED,
+    MISMATCH
+}
+
+data class BlindSyncResult(
+    val uploaded: Int,
+    val downloaded: Int,
+    val skipped: Int,
+    val objectDigest: String
+)
+
 /**
  * 5-step authenticated sync engine implementing `protocol/README.md` on top of Rust `keyfold-crypto`
  * and `keyfold-sync::History`.
  */
 object SyncEngine {
     const val MAX_OBJECT_BYTES = 4 * 1024 * 1024
+    const val MAX_LOCKED_SPACE_BYTES = 256L * 1024L * 1024L
+    const val MAX_LOCKED_OBJECT_COUNT = 50_000
     private const val MAX_PAGES = 256
     private val gson = Gson()
+
+    /**
+     * Validates canonical encrypted `KFR1` framing, header `vault_id`, `key_generation`,
+     * and exact `SHA-256` content addressing WITHOUT ever touching `VaultRootKey`.
+     */
+    fun validateBlindKFR1(
+        bytes: ByteArray,
+        expectedVaultId: ByteArray,
+        expectedGeneration: Int,
+        expectedObjectIdHex: String
+    ): Boolean {
+        if (expectedVaultId.size != 16 || bytes.size < 107 || bytes.size > MAX_OBJECT_BYTES) return false
+        if (bytes[0] != 0x4B.toByte() || bytes[1] != 0x46.toByte() ||
+            bytes[2] != 0x52.toByte() || bytes[3] != 0x31.toByte()
+        ) return false
+        if (bytes[4] != 1.toByte()) return false
+        val kind = bytes[5].toInt() and 0xFF
+        if (kind !in 1..3) return false
+        for (i in 0 until 16) {
+            if (bytes[6 + i] != expectedVaultId[i]) return false
+        }
+        val keyGen = ((bytes[22].toInt() and 0xFF) shl 24) or
+            ((bytes[23].toInt() and 0xFF) shl 16) or
+            ((bytes[24].toInt() and 0xFF) shl 8) or
+            (bytes[25].toInt() and 0xFF)
+        if (keyGen < 1 || keyGen != expectedGeneration) return false
+        val parentCount = bytes[58].toInt() and 0xFF
+        if (parentCount > 2) return false
+        if (parentCount == 2) {
+            var same = true
+            for (i in 0 until 32) {
+                if (bytes[59 + i] != bytes[91 + i]) {
+                    same = false
+                    break
+                }
+            }
+            if (same) return false
+        }
+        val ctLenOffset = 59 + parentCount * 32 + 16 + 12
+        if (bytes.size < ctLenOffset + 4) return false
+        val ctLen = ((bytes[ctLenOffset].toInt() and 0xFF) shl 24) or
+            ((bytes[ctLenOffset + 1].toInt() and 0xFF) shl 16) or
+            ((bytes[ctLenOffset + 2].toInt() and 0xFF) shl 8) or
+            (bytes[ctLenOffset + 3].toInt() and 0xFF)
+        if (ctLen < 16 || ctLenOffset + 4 + ctLen != bytes.size) return false
+        val actualHex = RustCryptoCore.sha256(bytes).toHexLower()
+        return actualHex == expectedObjectIdHex.lowercase()
+    }
+
+    /**
+     * Blind ciphertext bidirectional sync executed while locked (zero `VaultRootKey` in RAM).
+     */
+    suspend fun syncBlindWhileLocked(
+        transport: CiphertextTransport,
+        channel: SyncChannelKind,
+        vaultId: ByteArray,
+        generation: Int,
+        spaceId: String,
+        storage: EncryptedVaultStorage
+    ): BlindSyncResult {
+        val syncState = storage.loadSyncState(spaceId)
+        val localIds = storage.listSealedObjectIds(spaceId)
+        val localSet = localIds.toSet()
+        val uploadedSet = if (channel == SyncChannelKind.PEER_DIRECT) {
+            syncState.uploadedPeerObjectIDs
+        } else {
+            syncState.uploadedHubObjectIDs
+        }
+
+        val remoteIds = mutableListOf<String>()
+        val seenRemote = mutableSetOf<String>()
+        val seenCursors = mutableSetOf<String>()
+        var cursor: String? = null
+        var pageCount = 0
+        while (true) {
+            pageCount++
+            if (pageCount > MAX_PAGES) throw TransportException("远端分页超过安全上限，已暂停同步")
+            val page = transport.list(cursor)
+            for (id in page.ids) {
+                val lower = id.lowercase()
+                if (seenRemote.add(lower)) remoteIds.add(lower)
+            }
+            val next = page.next
+            if (next.isNullOrEmpty()) break
+            if (!seenCursors.add(next)) throw TransportException("远端分页游标循环，已安全终止")
+            cursor = next
+        }
+
+        var uploadedCount = 0
+        var skippedCount = 0
+        for (hex in localIds) {
+            if (seenRemote.contains(hex)) {
+                skippedCount++
+                continue
+            }
+            val raw = storage.loadSealedObject(hex, spaceId) ?: continue
+            if (!validateBlindKFR1(raw, vaultId, generation, hex)) {
+                throw TransportException("本机记录未通过完整性检查，同步已暂停。")
+            }
+            val sealedObj = SealedObject.verified(raw, MAX_OBJECT_BYTES)
+            transport.put(sealedObj)
+            uploadedCount++
+            uploadedSet.add(hex)
+        }
+
+        val missingIds = remoteIds.filter { !localSet.contains(it) }
+        var downloadedCount = 0
+        var currentBytes = storage.totalObjectsBytes(spaceId)
+        var currentCount = localIds.size
+
+        for (id in missingIds) {
+            currentCoroutineContext().ensureActive()
+            if (currentCount >= MAX_LOCKED_OBJECT_COUNT) {
+                throw TransportException("锁定同步对象数量超出安全配额")
+            }
+            val obj = transport.fetchMatching(id, MAX_OBJECT_BYTES)
+            if (!validateBlindKFR1(obj.bytes, vaultId, generation, id)) {
+                throw TransportException("收到的密文信封格式或空间不匹配，已拒绝保存。")
+            }
+            val nextBytes = currentBytes + obj.bytes.size.toLong()
+            if (nextBytes > MAX_LOCKED_SPACE_BYTES) {
+                throw TransportException("锁定同步存储容量超出安全配额")
+            }
+            if (storage.loadSealedObject(obj.idHex, spaceId) == null) {
+                storage.saveSealedObject(obj.bytes, obj.idHex, spaceId)
+                currentBytes = nextBytes
+                currentCount++
+                downloadedCount++
+            }
+            uploadedSet.add(obj.idHex)
+        }
+
+        storage.saveSyncState(syncState, spaceId)
+        val digest = storage.objectsDigest(spaceId)
+        return BlindSyncResult(uploadedCount, downloadedCount, skippedCount, digest)
+    }
 
     private sealed class DecodedPayload {
         data class Vault(val vault: VaultRecord) : DecodedPayload()
@@ -91,7 +242,7 @@ object SyncEngine {
         generation: Int,
         spaceId: String,
         storage: EncryptedVaultStorage,
-        checkpointVerifier: (suspend (List<String>) -> Boolean)? = null
+        checkpointVerifier: (suspend (List<String>, String) -> CheckpointOutcome)? = null
     ): Pair<SyncRunSummary, ReconstructedVaultState> {
         val logs = mutableListOf<String>()
         val syncState = storage.loadSyncState(spaceId)
@@ -188,14 +339,26 @@ object SyncEngine {
         }
 
         var checkpointVerified = false
+        var peerLockedDelivered = false
         val updatedState = if (channel == SyncChannelKind.PEER_DIRECT) {
-            checkpointVerified = checkpointVerifier?.invoke(reconstructed.headRevisionHexes) ?: false
-            if (checkpointVerified) {
-                logs.add("[4/4] 两台设备上的记录一致。")
-                syncState.copy(lastVerifiedHeadHexes = reconstructed.headRevisionHexes)
-            } else {
-                logs.add("[4/4] 两台设备的记录还不一致，请再次同步。")
-                syncState
+            val localDigest = storage.objectsDigest(spaceId)
+            val outcome = checkpointVerifier?.invoke(reconstructed.headRevisionHexes, localDigest)
+                ?: CheckpointOutcome.MISMATCH
+            when (outcome) {
+                CheckpointOutcome.VERIFIED -> {
+                    checkpointVerified = true
+                    logs.add("[4/4] 两台设备上的记录一致。")
+                    syncState.copy(lastVerifiedHeadHexes = reconstructed.headRevisionHexes)
+                }
+                CheckpointOutcome.PEER_LOCKED_DELIVERED -> {
+                    peerLockedDelivered = true
+                    logs.add("[4/4] 密文已送达对方设备，待对方解锁后完成解密与一致性核验。")
+                    syncState
+                }
+                CheckpointOutcome.MISMATCH -> {
+                    logs.add("[4/4] 两台设备的记录还不一致，请再次同步。")
+                    syncState
+                }
             }
         } else {
             logs.add("[4/4] 已与同步中心同步，尚未和其他设备核对。请定期与已配对的设备直接同步。")
@@ -211,6 +374,7 @@ object SyncEngine {
             conflictCount = reconstructed.conflicts.size,
             missingParentHex = null,
             checkpointVerified = checkpointVerified,
+            peerLockedDelivered = peerLockedDelivered,
             logLines = logs
         )
         return summary to reconstructed

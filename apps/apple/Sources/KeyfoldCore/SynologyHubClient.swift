@@ -75,6 +75,33 @@ public final class SynologyHubClient: CiphertextTransport, Sendable {
         return .publicExposureWarning
     }
 
+    public struct SpaceSummary: Decodable, Sendable, Equatable {
+        public let space: String
+        public let objectCount: Int
+        public let objectDigest: String
+        public let hasRootWrap: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case space
+            case objectCount = "object_count"
+            case objectDigest = "object_digest"
+            case hasRootWrap = "has_root_wrap"
+        }
+    }
+
+    /// Lightweight space digest poll for locked-state blind sync without full object pagination.
+    public func fetchSummary() async throws -> SpaceSummary {
+        let url = baseURL.appendingPathComponent("v0/spaces/\(spaceID)/summary")
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 8
+        req.setValue("Bearer \(try await deviceAuthTokenProvider())", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await session.data(for: req)
+        try validateHTTP(resp)
+        guard data.count <= 4096 else { throw SynologyHubError.payloadExceedsLimit }
+        return try JSONDecoder().decode(SpaceSummary.self, from: data)
+    }
+
     /// Verifies connectivity to `/v0/health` without transmitting any vault secrets.
     public func checkHealth() async throws -> Bool {
         let url = baseURL.appendingPathComponent("v0/health")

@@ -2,6 +2,7 @@
 use std::env;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -53,6 +54,48 @@ pub fn default_desktop_ipc_endpoint(vault_dir: &Path) -> String {
         let tag = vault_dir_short_hash(vault_dir);
         runtime_base
             .join(format!("kf-{tag}.sock"))
+            .to_string_lossy()
+            .to_string()
+    }
+}
+
+/// Resolves the OS-isolated per-user local IPC endpoint dedicated to the `kf` CLI (`KFCLI1`).
+/// Strictly separate from the browser extension endpoint (`default_desktop_ipc_endpoint`).
+pub fn default_cli_ipc_endpoint(vault_dir: &Path) -> String {
+    if let Ok(explicit) = env::var("KEYFOLD_CLI_IPC")
+        && !explicit.trim().is_empty()
+    {
+        return explicit.trim().to_string();
+    }
+
+    #[cfg(windows)]
+    {
+        let user = env::var("USERNAME").unwrap_or_else(|_| "default".to_string());
+        let clean: String = user
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(24)
+            .collect();
+        let suffix = if clean.is_empty() { "default" } else { &clean };
+        let tag = vault_dir_short_hash(vault_dir);
+        format!(r"\\.\pipe\keyfold-cli-v1-{suffix}-{tag}")
+    }
+
+    #[cfg(not(windows))]
+    {
+        let direct = vault_dir.join("keyfold-cli.sock");
+        let direct_str = direct.to_string_lossy().to_string();
+        if direct_str.len() <= 96 {
+            return direct_str;
+        }
+        let runtime_base = env::var("XDG_RUNTIME_DIR")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(env::temp_dir);
+        let tag = vault_dir_short_hash(vault_dir);
+        runtime_base
+            .join(format!("kf-cli-{tag}.sock"))
             .to_string_lossy()
             .to_string()
     }
@@ -118,18 +161,46 @@ pub struct DesktopRelay(IpcStream);
 
 impl DesktopRelay {
     pub fn connect(endpoint: &str) -> Result<Self, &'static str> {
-        Ok(Self(open_stream(endpoint)?))
+        Self::connect_with_timeout(endpoint, Some(Duration::from_secs(10)))
+    }
+
+    pub fn connect_with_timeout(
+        endpoint: &str,
+        timeout: Option<Duration>,
+    ) -> Result<Self, &'static str> {
+        Ok(Self(open_stream(endpoint, timeout)?))
+    }
+
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) {
+        #[cfg(unix)]
+        {
+            let IpcStream::Unix(sock) = &self.0;
+            let _ = sock.set_read_timeout(timeout);
+        }
+        #[cfg(windows)]
+        {
+            let _ = timeout;
+        }
+    }
+
+    pub fn send_frame(&mut self, frame: &str) -> Result<(), &'static str> {
+        write_frame(&mut self.0, frame.as_bytes())
+    }
+
+    pub fn recv_frame(&mut self) -> Result<String, &'static str> {
+        String::from_utf8(read_frame(&mut self.0)?).map_err(|_| "invalid_utf8")
     }
 
     pub fn forward(&mut self, frame: &str) -> Result<String, &'static str> {
-        write_frame(&mut self.0, frame.as_bytes())?;
-        String::from_utf8(read_frame(&mut self.0)?).map_err(|_| "invalid_utf8")
+        self.send_frame(frame)?;
+        self.recv_frame()
     }
 }
 
-fn open_stream(endpoint: &str) -> Result<IpcStream, &'static str> {
+fn open_stream(endpoint: &str, timeout: Option<Duration>) -> Result<IpcStream, &'static str> {
     #[cfg(windows)]
     {
+        let _ = timeout;
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -140,16 +211,15 @@ fn open_stream(endpoint: &str) -> Result<IpcStream, &'static str> {
 
     #[cfg(unix)]
     {
-        use std::time::Duration;
         let sock =
             std::os::unix::net::UnixStream::connect(endpoint).map_err(|_| "desktop_pipe_unavailable")?;
-        let _ = sock.set_read_timeout(Some(Duration::from_secs(10)));
-        let _ = sock.set_write_timeout(Some(Duration::from_secs(10)));
+        let _ = sock.set_read_timeout(timeout);
+        let _ = sock.set_write_timeout(timeout);
         Ok(IpcStream::Unix(sock))
     }
 }
 
-fn write_frame<W: Write>(writer: &mut W, body: &[u8]) -> Result<(), &'static str> {
+pub fn write_frame<W: Write>(writer: &mut W, body: &[u8]) -> Result<(), &'static str> {
     if body.is_empty() || body.len() > MAX_NATIVE_MESSAGE_BYTES {
         return Err("frame_too_large");
     }
@@ -162,7 +232,7 @@ fn write_frame<W: Write>(writer: &mut W, body: &[u8]) -> Result<(), &'static str
     Ok(())
 }
 
-fn read_frame<R: Read>(reader: &mut R) -> Result<Vec<u8>, &'static str> {
+pub fn read_frame<R: Read>(reader: &mut R) -> Result<Vec<u8>, &'static str> {
     let mut len_buf = [0u8; 4];
     reader
         .read_exact(&mut len_buf)

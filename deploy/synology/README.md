@@ -2,13 +2,14 @@
 
 Keyfold 群晖原生套件（`.spk`）将零 unsafe Rust 编写的 [keyfold-syncd](../../server/syncd/) 封装为标准 Synology DSM 7.0+ 套件，作为**绝对零明文、只追加（Append-Only）的多设备盲密文同步中心**。
 
-> 与 iOS、macOS、Android 客户端共用同一套 Protocol v0 协议。仅需局域网设备直连的用户无需安装本套件。
+> 与 iOS、macOS、Android、Windows 客户端共用同一套 Protocol v0 协议（支持客户端锁定态自动盲密文同步）。仅需局域网设备直连的用户无需安装本套件。
 
 ## 绝对数据安全边界
 
-1. **零明文强制拦截（服务端主动拒收）**：
-   - `PUT /v0/spaces/{space}/objects/{id}` 强制校验对象头必须为 `KFR1` 认证加密信封，且 `SHA-256(body) == id`，主动拒收任何误传的明文 JSON 或未加密数据。
-   - `PUT /v0/spaces/{space}/root-wrap` 强制校验信封头为 `KFW1`（`<= 256 B`）。
+1. **零明文强制拦截与空间绑定校验（服务端主动拒收）**：
+   - `PUT /v0/spaces/{space}/objects/{id}` 强制校验对象为规范 `KFR1` 认证加密信封、头部 `vault_id` 严格匹配目标匿名空间 `sp_<32-hex>`，且 `SHA-256(body) == id`，主动拒收任何误传明文、畸形截断包或跨空间注入密文。
+   - `PUT /v0/spaces/{space}/root-wrap` 强制校验 115 字节规范 `KFW1` 信封且 `vault_id` 与目标空间一致。
+   - 提供轻量级 `GET /v0/spaces/{space}/summary`（返回对象数与规范 SHA-256 清单摘要 `object_digest`），供客户端在锁定状态下零明文、低开销快速轮询变更。
    - 服务端永远不知道、也绝不接收保险库主密码、离线应急卡（`KF1-...`）或任何条目明文。
 2. **只追加防篡改与全盘完整性巡检**：
    - 协议与管理台**不提供任何删除、清空、覆盖写或远程重置接口**。即使单个设备接入令牌泄露，攻击者也无法覆写或抹除历史密文对象（同内容重传返回 `204`，异内容覆盖直接 `409 Conflict`）。

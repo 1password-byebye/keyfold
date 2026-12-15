@@ -35,7 +35,12 @@ class EncryptedVaultStorage(private val rootDir: File) {
         }
     }
 
-    private data class LocalSettings(val hub: SynologyHubConfig?, val defaults: Map<String, String>, val links: Map<String, String>?)
+    private data class LocalSettings(
+        val hub: SynologyHubConfig?,
+        val defaults: Map<String, String>,
+        val links: Map<String, String>?,
+        val discoveryKey: String? = null
+    )
 
     // Distinct from every 16-byte vault ID. The key stays on this device in
     // Android Keystore, independent of the paired Secret Key and vault root.
@@ -54,7 +59,13 @@ class EncryptedVaultStorage(private val rootDir: File) {
                     key, profile.vaultID, profile.keyGeneration, Base64.getDecoder().decode(sealed)
                 )
                 val settings = gson.fromJson(opened.plaintext.toString(Charsets.UTF_8), LocalSettings::class.java)
-                profile.copy(synologyHub = settings.hub, defaultAccountIDs = settings.defaults, lanLinks = settings.links, sealedLocalSettings = null)
+                profile.copy(
+                    synologyHub = settings.hub,
+                    defaultAccountIDs = settings.defaults,
+                    lanLinks = settings.links,
+                    lanDiscoveryKey = settings.discoveryKey,
+                    sealedLocalSettings = null
+                )
             } finally {
                 key.fill(0)
             }
@@ -69,7 +80,7 @@ class EncryptedVaultStorage(private val rootDir: File) {
     fun saveProfiles(profiles: List<IdentityProfile>, keys: SecretKeyStore) {
         val disk = profiles.map { profile ->
             val entry = profile.copy(conflictItemTitle = null)
-            if (profile.synologyHub == null && profile.defaultAccountIDs.isEmpty() && profile.lanLinks == null) return@map entry
+            if (profile.synologyHub == null && profile.defaultAccountIDs.isEmpty() && profile.lanLinks == null && profile.lanDiscoveryKey == null) return@map entry
             val account = settingsKeyId(profile)
             val key = if (keys.hasSecretKey(account)) {
                 keys.loadSecretKey(account)
@@ -77,7 +88,12 @@ class EncryptedVaultStorage(private val rootDir: File) {
                 RustCryptoCore.generateRootKey().also { keys.saveSecretKey(it, account) }
             }
             try {
-                val settings = LocalSettings(profile.synologyHub, profile.defaultAccountIDs, profile.lanLinks)
+                val settings = LocalSettings(
+                    hub = profile.synologyHub,
+                    defaults = profile.defaultAccountIDs,
+                    links = profile.lanLinks,
+                    discoveryKey = profile.lanDiscoveryKey
+                )
                 val sealed = RustCryptoCore.sealItemRecord(
                     rootKey = key, vaultId = profile.vaultID, generation = profile.keyGeneration,
                     revisionId = RustCryptoCore.generateRootKey(), authorDeviceId = profile.localDeviceID,
@@ -115,7 +131,23 @@ class EncryptedVaultStorage(private val rootDir: File) {
     fun listSealedObjectIds(spaceId: String): List<String> {
         val dir = objectsDir(spaceId)
         val files = dir.listFiles { f -> f.isFile && f.extension == "kfobj" } ?: return emptyList()
-        return files.map { it.nameWithoutExtension }.sorted()
+        return files.map { it.nameWithoutExtension.lowercase() }.sorted()
+    }
+
+    /** Canonical space object inventory digest (`SHA-256` of sorted lowercase IDs separated by `\n`). */
+    fun objectsDigest(spaceId: String): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        for (id in listSealedObjectIds(spaceId)) {
+            md.update(id.toByteArray(Charsets.UTF_8))
+            md.update(byteArrayOf('\n'.code.toByte()))
+        }
+        return md.digest().toHexLower()
+    }
+
+    fun totalObjectsBytes(spaceId: String): Long {
+        val dir = objectsDir(spaceId)
+        val files = dir.listFiles { f -> f.isFile && f.extension == "kfobj" } ?: return 0L
+        return files.sumOf { it.length().coerceAtLeast(0L) }
     }
 
     fun loadSealedObject(objectIdHex: String, spaceId: String): ByteArray? {

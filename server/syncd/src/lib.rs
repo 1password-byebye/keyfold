@@ -33,9 +33,10 @@ use audit::AuditLog;
 use console::{AdminSessionStore, render_dsm_console_html};
 use devices::{AuthIdentity, DeviceRegistry};
 use security::{
-    RateLimiter, ct_eq_32, enforce_private_dir_mode, enforce_private_file_mode,
-    is_private_or_loopback_ip, is_valid_object_id, is_valid_space_id, json_escape,
-    parse_flat_json_object, sha256_bytes, sha256_hex, short_id,
+    RateLimiter, compute_objects_digest, ct_eq_32, enforce_private_dir_mode,
+    enforce_private_file_mode, is_private_or_loopback_ip, is_valid_object_id, is_valid_space_id,
+    json_escape, parse_flat_json_object, sha256_bytes, sha256_hex, short_id,
+    validate_kfr1_for_space, validate_kfw1_for_space,
 };
 
 /// Hard cap on a single immutable ciphertext object (4 MiB per `protocol/README.md`).
@@ -473,7 +474,7 @@ fn route_request(req: &HttpRequest, state: &StoreState, role: ListenerRole) -> H
         return HttpResponse::json(
             200,
             "OK",
-            r#"{"status":"ok","protocol":"v0","service":"keyfold-syncd","zero_plaintext":true,"append_only":true}"#
+            r#"{"status":"ok","protocol":"v0","service":"keyfold-syncd","zero_plaintext":true,"append_only":true,"locked_sync_ready":true,"space_summary":true,"kfr1_space_binding":true}"#
                 .to_string(),
         );
     }
@@ -549,6 +550,7 @@ fn route_request(req: &HttpRequest, state: &StoreState, role: ListenerRole) -> H
     state.rate_limiter.clear_auth_failures(req.client_ip);
 
     match (req.method.as_str(), segments.as_slice()) {
+        ("GET", ["v0", "spaces", sp, "summary"]) => handle_space_summary(sp, state, req, &auth_id),
         ("GET", ["v0", "spaces", sp, "objects"]) => handle_list_objects(sp, query, state, req, &auth_id),
         ("GET", ["v0", "spaces", sp, "objects", obj_id]) => {
             handle_fetch_object(sp, obj_id, state, req, &auth_id)
@@ -849,26 +851,36 @@ fn handle_admin_overview(state: &StoreState) -> HttpResponse {
 
         for sp in names {
             let obj_dir = space_objects_dir(&state.config.data_dir, &sp);
-            let mut count = 0usize;
+            let mut ids: Vec<String> = Vec::new();
             let mut bytes = 0u64;
             if let Ok(objs) = fs::read_dir(&obj_dir) {
                 for o in objs.flatten() {
+                    let path = o.path();
                     if let Ok(meta) = o.metadata()
                         && meta.is_file()
                     {
-                        count += 1;
                         bytes = bytes.saturating_add(meta.len());
+                        if path.extension().and_then(|s| s.to_str()) == Some("kfobj")
+                            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                            && is_valid_object_id(stem)
+                        {
+                            ids.push(stem.to_string());
+                        }
                     }
                 }
             }
+            ids.sort();
+            let count = ids.len();
+            let digest = compute_objects_digest(&ids);
             let has_wrap = space_root_wrap_path(&state.config.data_dir, &sp).exists();
             if space_count > 0 {
                 spaces_json.push(',');
             }
             spaces_json.push_str(&format!(
-                r#"{{"space_id":"{}","object_count":{},"bytes":{},"has_root_wrap":{}}}"#,
+                r#"{{"space_id":"{}","object_count":{},"object_digest":"{}","bytes":{},"has_root_wrap":{}}}"#,
                 json_escape(&sp),
                 count,
+                digest,
                 bytes,
                 has_wrap
             ));
@@ -984,6 +996,58 @@ fn parse_after_cursor(query: Option<&str>) -> Result<Option<String>, HttpRespons
     Ok(None)
 }
 
+fn list_valid_space_object_ids(base: &Path, space: &str) -> Vec<String> {
+    let dir = space_objects_dir(base, space);
+    let mut ids: Vec<String> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("kfobj")
+                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                && is_valid_object_id(stem)
+            {
+                ids.push(stem.to_string());
+            }
+        }
+    }
+    ids.sort();
+    ids
+}
+
+fn handle_space_summary(
+    space: &str,
+    state: &StoreState,
+    req: &HttpRequest,
+    auth: &AuthIdentity,
+) -> HttpResponse {
+    if !is_valid_space_id(space) {
+        return HttpResponse::json(
+            400,
+            "Bad Request",
+            r#"{"error":"invalid_space_id"}"#.to_string(),
+        );
+    }
+    let ids = list_valid_space_object_ids(&state.config.data_dir, space);
+    let digest = compute_objects_digest(&ids);
+    let has_root_wrap = space_root_wrap_path(&state.config.data_dir, space).exists();
+    let json = format!(
+        r#"{{"space":"{}","object_count":{},"object_digest":"{}","has_root_wrap":{}}}"#,
+        json_escape(space),
+        ids.len(),
+        digest,
+        has_root_wrap
+    );
+    state.audit.record(
+        &req.client_ip.to_string(),
+        "GET",
+        &format!("/v0/spaces/{}/summary", short_id(space)),
+        200,
+        &auth.label,
+        &format!("count={}", ids.len()),
+    );
+    HttpResponse::json(200, "OK", json)
+}
+
 fn handle_list_objects(
     space: &str,
     query: Option<&str>,
@@ -1003,20 +1067,7 @@ fn handle_list_objects(
         Err(resp) => return resp,
     };
 
-    let dir = space_objects_dir(&state.config.data_dir, space);
-    let mut ids: Vec<String> = Vec::new();
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("kfobj")
-                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                && is_valid_object_id(stem)
-            {
-                ids.push(stem.to_string());
-            }
-        }
-    }
-    ids.sort();
+    let ids = list_valid_space_object_ids(&state.config.data_dir, space);
 
     let filtered: Vec<String> = match after {
         Some(cursor) => ids
@@ -1115,20 +1166,21 @@ fn handle_put_object(
         );
     }
 
-    // Active plaintext-rejection guard: MUST carry canonical encrypted `KFR1` envelope magic!
-    if body.get(0..4) != Some(b"KFR1") {
+    // Active plaintext-rejection & space-binding guard:
+    // MUST be a canonical `KFR1` envelope whose header `vault_id` matches `space`!
+    if let Err(err_code) = validate_kfr1_for_space(body, space, MAX_OBJECT_BYTES) {
         state.audit.record(
             &req.client_ip.to_string(),
             "PUT",
             &format!("/v0/spaces/{}/objects/{}", short_id(space), short_id(obj_id)),
             400,
             &auth.label,
-            "rejected_non_kfr1_payload",
+            err_code,
         );
         return HttpResponse::json(
             400,
             "Bad Request",
-            r#"{"error":"plaintext_or_invalid_envelope_rejected"}"#.to_string(),
+            format!(r#"{{"error":"{}"}}"#, json_escape(err_code)),
         );
     }
 
@@ -1262,11 +1314,11 @@ fn handle_put_root_wrap(
             r#"{"error":"invalid_space_id"}"#.to_string(),
         );
     }
-    if body.len() < 25 || body.len() > MAX_ROOT_WRAP_BYTES || body.get(0..4) != Some(b"KFW1") {
+    if let Err(err_code) = validate_kfw1_for_space(body, space) {
         return HttpResponse::json(
             400,
             "Bad Request",
-            r#"{"error":"invalid_root_wrap"}"#.to_string(),
+            format!(r#"{{"error":"{}"}}"#, json_escape(err_code)),
         );
     }
     let Ok(_guard) = state.write_lock.lock() else {
@@ -1399,6 +1451,41 @@ mod tests {
         None
     }
 
+    fn make_test_kfr1(space: &str, seed: u8) -> Vec<u8> {
+        let vid = security::space_id_to_vault_id(space).unwrap_or([0u8; 16]);
+        let mut out = Vec::with_capacity(123);
+        out.extend_from_slice(b"KFR1");
+        out.push(1); // version
+        out.push(1); // RecordKind::ItemRevision
+        out.extend_from_slice(&vid);
+        out.extend_from_slice(&1u32.to_be_bytes()); // key_generation
+        out.extend_from_slice(&[seed; 32]); // revision_id
+        out.push(0); // parent_count = Genesis
+        out.extend_from_slice(&[0x42u8; 16]); // author
+        out.extend_from_slice(&[0x11u8; 12]); // nonce
+        let ct = [seed.wrapping_add(7); 32];
+        out.extend_from_slice(&(ct.len() as u32).to_be_bytes());
+        out.extend_from_slice(&ct);
+        out
+    }
+
+    fn make_test_kfw1(space: &str) -> Vec<u8> {
+        let vid = security::space_id_to_vault_id(space).unwrap_or([0u8; 16]);
+        let mut out = Vec::with_capacity(115);
+        out.extend_from_slice(b"KFW1");
+        out.push(1); // version
+        out.extend_from_slice(&vid);
+        out.extend_from_slice(&1u32.to_be_bytes()); // key_generation
+        out.extend_from_slice(&65536u32.to_be_bytes()); // memory_kib
+        out.extend_from_slice(&3u32.to_be_bytes()); // iterations
+        out.extend_from_slice(&1u32.to_be_bytes()); // lanes
+        out.extend_from_slice(&[0x22u8; 16]); // salt
+        out.extend_from_slice(&[0x33u8; 12]); // nonce
+        out.extend_from_slice(&48u16.to_be_bytes()); // ct_len (32 + 16 GCM tag)
+        out.extend_from_slice(&[0x44u8; 48]); // ct
+        out
+    }
+
     #[test]
     fn syncd_enforces_kfr1_magic_sha256_idempotency_and_pagination() {
         let dir = temp_dir("protocol");
@@ -1409,17 +1496,34 @@ mod tests {
         };
         let addr = server.local_addr();
         let space = "sp_0123456789abcdef0123456789abcdef";
+        let other_space = "sp_fedcba9876543210fedcba9876543210";
         let auth = format!("Bearer {token}");
 
-        // Health works without auth and advertises zero_plaintext + append_only.
+        // Health works without auth and advertises zero_plaintext + append_only + locked_sync_ready.
         let (st, hdrs, body) = http_call(addr, "GET", "/v0/health", &[], &[]);
         assert_eq!(st, 200);
         assert!(hdrs.contains("X-Content-Type-Options: nosniff"));
-        assert!(String::from_utf8_lossy(&body).contains(r#""zero_plaintext":true"#));
+        let health_text = String::from_utf8_lossy(&body);
+        assert!(health_text.contains(r#""zero_plaintext":true"#));
+        assert!(health_text.contains(r#""locked_sync_ready":true"#));
+        assert!(health_text.contains(r#""kfr1_space_binding":true"#));
 
         // Unauthorized rejected.
         let (st, _, _) = http_call(addr, "GET", &format!("/v0/spaces/{space}/objects"), &[], &[]);
         assert_eq!(st, 401);
+
+        // Empty summary reports 0 objects and empty-set digest.
+        let (st, _, summary_empty) = http_call(
+            addr,
+            "GET",
+            &format!("/v0/spaces/{space}/summary"),
+            &[("Authorization", &auth)],
+            &[],
+        );
+        assert_eq!(st, 200);
+        let empty_digest = compute_objects_digest(&[]);
+        assert!(String::from_utf8_lossy(&summary_empty).contains(&format!(r#""object_digest":"{empty_digest}""#)));
+        assert!(String::from_utf8_lossy(&summary_empty).contains(r#""object_count":0"#));
 
         // Plaintext JSON upload MUST be actively rejected even with valid SHA-256!
         let plaintext = br#"{"password":"leak"}"#;
@@ -1433,16 +1537,41 @@ mod tests {
         );
         assert_eq!(st, 400);
 
+        // Cross-space KFR1 upload (valid KFR1 for another vault) MUST be rejected with 400!
+        let foreign_kfr1 = make_test_kfr1(other_space, 9);
+        let foreign_id = sha256_hex(&foreign_kfr1);
+        let (st, _, foreign_body) = http_call(
+            addr,
+            "PUT",
+            &format!("/v0/spaces/{space}/objects/{foreign_id}"),
+            &[("Authorization", &auth)],
+            &foreign_kfr1,
+        );
+        assert_eq!(st, 400);
+        assert!(String::from_utf8_lossy(&foreign_body).contains("vault_space_mismatch"));
+
+        // Truncated KFR1 with matching SHA-256 MUST be rejected with 400!
+        let truncated = b"KFR1_truncated_fixture";
+        let trunc_id = sha256_hex(truncated);
+        let (st, _, _) = http_call(
+            addr,
+            "PUT",
+            &format!("/v0/spaces/{space}/objects/{trunc_id}"),
+            &[("Authorization", &auth)],
+            truncated,
+        );
+        assert_eq!(st, 400);
+
         // Digest mismatch rejected with 409.
-        let payload = b"KFR1_opaque_ciphertext_fixture_bytes";
-        let good_id = sha256_hex(payload);
+        let payload = make_test_kfr1(space, 1);
+        let good_id = sha256_hex(&payload);
         let bad_id = "0".repeat(64);
         let (st, _, _) = http_call(
             addr,
             "PUT",
             &format!("/v0/spaces/{space}/objects/{bad_id}"),
             &[("Authorization", &auth)],
-            payload,
+            &payload,
         );
         assert_eq!(st, 409);
 
@@ -1452,9 +1581,22 @@ mod tests {
             "PUT",
             &format!("/v0/spaces/{space}/objects/{good_id}"),
             &[("Authorization", &auth)],
-            payload,
+            &payload,
         );
         assert_eq!(st, 201);
+
+        // Summary reflects object_count=1 and canonical object_digest.
+        let (st, _, summary_one) = http_call(
+            addr,
+            "GET",
+            &format!("/v0/spaces/{space}/summary"),
+            &[("Authorization", &auth)],
+            &[],
+        );
+        assert_eq!(st, 200);
+        let expected_digest = compute_objects_digest(std::slice::from_ref(&good_id));
+        assert!(String::from_utf8_lossy(&summary_one).contains(&format!(r#""object_digest":"{expected_digest}""#)));
+        assert!(String::from_utf8_lossy(&summary_one).contains(r#""object_count":1"#));
 
         // Identical retry -> 204 No Content.
         let (st, _, _) = http_call(
@@ -1462,7 +1604,7 @@ mod tests {
             "PUT",
             &format!("/v0/spaces/{space}/objects/{good_id}"),
             &[("Authorization", &auth)],
-            payload,
+            &payload,
         );
         assert_eq!(st, 204);
 
@@ -1486,7 +1628,7 @@ mod tests {
             &[],
         );
         assert_eq!(st, 200);
-        assert_eq!(fetched.as_slice(), payload);
+        assert_eq!(fetched.as_slice(), payload.as_slice());
 
         // Path traversal rejected with 400.
         let (st, _, _) = http_call(
@@ -1579,7 +1721,7 @@ mod tests {
         assert!(mac_token.starts_with("kfd_"));
         let mac_auth = format!("Bearer {mac_token}");
 
-        // Invalid root-wrap rejected; valid KFW1 root-wrap stored & fetched
+        // Invalid root-wrap or cross-space root-wrap rejected; valid KFW1 root-wrap stored & fetched
         let (st, _, _) = http_call(
             sync_addr,
             "PUT",
@@ -1588,13 +1730,22 @@ mod tests {
             b"not-a-kfw1-envelope-plaintext-master-pw",
         );
         assert_eq!(st, 400);
-        let valid_wrap = b"KFW1_0123456789abcdef0123456789abcdef_wrapped_root";
+        let foreign_wrap = make_test_kfw1(space_b);
         let (st, _, _) = http_call(
             sync_addr,
             "PUT",
             &format!("/v0/spaces/{space_a}/root-wrap"),
             &[("Authorization", &mac_auth)],
-            valid_wrap,
+            &foreign_wrap,
+        );
+        assert_eq!(st, 400);
+        let valid_wrap = make_test_kfw1(space_a);
+        let (st, _, _) = http_call(
+            sync_addr,
+            "PUT",
+            &format!("/v0/spaces/{space_a}/root-wrap"),
+            &[("Authorization", &mac_auth)],
+            &valid_wrap,
         );
         assert_eq!(st, 201);
         let (st, _, got_wrap) = http_call(
@@ -1605,7 +1756,7 @@ mod tests {
             &[],
         );
         assert_eq!(st, 200);
-        assert_eq!(got_wrap.as_slice(), valid_wrap);
+        assert_eq!(got_wrap.as_slice(), valid_wrap.as_slice());
 
         // 1. Client self-enrollment on Sync port -> enters Pending queue, token NOT active yet!
         let (st, _, enroll_body) = http_call(
@@ -1654,14 +1805,14 @@ mod tests {
         assert_eq!(st, 200);
 
         // Device can now upload KFR1 object into space_a, but is BLOCKED from space_b (space isolation)!
-        let kfr = b"KFR1_encrypted_payload_from_iphone_16_pro";
-        let obj_id = sha256_hex(kfr);
+        let kfr = make_test_kfr1(space_a, 7);
+        let obj_id = sha256_hex(&kfr);
         let (st, _, _) = http_call(
             sync_addr,
             "PUT",
             &format!("/v0/spaces/{space_a}/objects/{obj_id}"),
             &[("Authorization", &dev_auth)],
-            kfr,
+            &kfr,
         );
         assert_eq!(st, 201);
 
@@ -1670,7 +1821,7 @@ mod tests {
             "PUT",
             &format!("/v0/spaces/{space_b}/objects/{obj_id}"),
             &[("Authorization", &dev_auth)],
-            kfr,
+            &kfr,
         );
         assert_eq!(st, 401);
 

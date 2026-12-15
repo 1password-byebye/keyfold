@@ -7,10 +7,16 @@ import SwiftUI
 @main
 enum KeyfoldLauncher {
     @MainActor static func main() {
-        if let origin = CommandLine.arguments.dropFirst().first, origin.hasPrefix("chrome-extension://") {
-            guard MacExtensionRegistration.accepts(origin) else { return }
-            MacBrowserBridge.runNativeHost()
-            return
+        if let firstArg = CommandLine.arguments.dropFirst().first {
+            if firstArg == "--cli-relay" {
+                MacCLIBridge.runCLIRelay()
+                return
+            }
+            if firstArg.hasPrefix("chrome-extension://") {
+                guard MacExtensionRegistration.accepts(firstArg) else { return }
+                MacBrowserBridge.runNativeHost()
+                return
+            }
         }
         KeyfoldMacApp.main()
     }

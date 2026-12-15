@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -123,21 +124,44 @@ fun SyncHubScreen(
                 val tone = when (profile.honestSyncState) {
                     is HonestSyncState.P2pVerified -> CalloutTone.OK
                     is HonestSyncState.ConcurrentConflict, is HonestSyncState.HistoryGapPaused -> CalloutTone.DANGER
-                    is HonestSyncState.HubUnverified, is HonestSyncState.HubOffline, is HonestSyncState.Queued -> CalloutTone.PENDING
+                    is HonestSyncState.PeerDeliveredPendingUnlock,
+                    is HonestSyncState.HubUnverified,
+                    is HonestSyncState.HubOffline,
+                    is HonestSyncState.Queued -> CalloutTone.PENDING
                     is HonestSyncState.LocalOnly -> CalloutTone.NEUTRAL
                 }
                 val (title, body) = when (val st = profile.honestSyncState) {
                     is HonestSyncState.LocalOnly -> if (allowed.isEmpty()) "仅保存在本机" to "尚未配对其他设备或绑定自建同步中心。"
-                        else "已配对，等待首次同步" to "请保持两台设备解锁，连接后会自动同步。"
+                        else "已配对，等待首次同步" to "请保持两台设备在同一局域网内，连接后会自动同步。"
                     is HonestSyncState.Queued -> "有 ${st.count} 个版本待同步" to
-                        if (profile.pendingPeerCount > 0) "已配对的设备上线并解锁后，会自动同步。" else "请与自建中心同步。"
+                        if (profile.pendingPeerCount > 0) "已配对设备上线后（含锁定同步状态）会自动同步。" else "请与自建中心同步。"
                     is HonestSyncState.P2pVerified -> "已与 ${st.peerName} 核对" to "上次同步时，两台设备的记录一致。"
+                    is HonestSyncState.PeerDeliveredPendingUnlock ->
+                        kfTr("sync.state.peerDeliveredPeer", "peer" to st.peerName) to kfTr("sync.whileLockedSub")
                     is HonestSyncState.HubUnverified -> "已同步，待与其他设备核对" to "已与 ${st.endpointHost} 同步。请定期和其他已配对的设备直接同步，检查是否有遗漏。"
                     is HonestSyncState.HubOffline -> "自建中心暂时离线" to "暂时无法连接 ${st.endpointHost}。更改已保存在本机，恢复连接后可继续同步。"
                     is HonestSyncState.ConcurrentConflict -> "有 ${st.branchCount} 处版本冲突" to "不同设备修改了同一条记录。各个版本都已保留，请在下方选择。"
                     is HonestSyncState.HistoryGapPaused -> "记录不完整，同步已暂停" to "本机记录已保留。请与另一台已配对的设备直接同步，补齐缺少的记录。"
                 }
                 DesignCallout(title = title, body = body, tone = tone)
+            }
+            item {
+                GroupedCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(kfTr("sync.whileLockedTitle"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(kfTr("sync.whileLockedSub"), color = palette.sub, fontSize = 12.sp)
+                        }
+                        Switch(
+                            checked = profile.syncWhileLocked,
+                            onCheckedChange = { controller.setSyncWhileLocked(it) }
+                        )
+                    }
+                }
             }
         }
 
@@ -249,6 +273,7 @@ fun SyncHubScreen(
                         Text(if (uiState.isSyncing) "正在同步…" else kfTr("sync.autoLAN"), color = palette.muted, fontSize = 12.sp)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
+                    val peerDeliveredToast = kfTr("sync.state.peerDelivered")
                     discoveredPeers.forEach { peer ->
                         Surface(
                             enabled = !uiState.isSyncing,
@@ -256,7 +281,13 @@ fun SyncHubScreen(
                                 scope.launch {
                                     runCatching {
                                         val s = controller.syncWithLANPeer(peer.host, peer.port, serviceName = peer.id)
-                                        onToast(if (s.checkpointVerified) "已核对，上传 ${s.uploadedCount} 项，下载 ${s.downloadedCount} 项" else "两台设备的记录还不一致，请再次同步。")
+                                        onToast(
+                                            when {
+                                                s.checkpointVerified -> "已核对，上传 ${s.uploadedCount} 项，下载 ${s.downloadedCount} 项"
+                                                s.peerLockedDelivered -> peerDeliveredToast
+                                                else -> "两台设备的记录还不一致，请再次同步。"
+                                            }
+                                        )
                                     }.onFailure { onToast("直连失败：${it.message}") }
                                 }
                             },

@@ -88,6 +88,28 @@ class SynologyHubClient(
         }
     }
 
+    data class SpaceSummary(
+        val space: String = "",
+        val object_count: Int = 0,
+        val object_digest: String = "",
+        val has_root_wrap: Boolean = false
+    )
+
+    suspend fun fetchSummary(): SpaceSummary = withContext(Dispatchers.IO) {
+        val token = authTokenProvider()
+        val req = Request.Builder()
+            .url("$normalizedBase/v0/spaces/$spaceId/summary")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            validateHttp(resp.code)
+            val raw = readCapped(resp, 4096)
+            gson.fromJson(String(raw, Charsets.UTF_8), SpaceSummary::class.java)
+                ?: throw SynologyHubException(resp.code, "自建中心返回的摘要响应无效")
+        }
+    }
+
     suspend fun checkHealth(): Boolean = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("$normalizedBase/v0/health")

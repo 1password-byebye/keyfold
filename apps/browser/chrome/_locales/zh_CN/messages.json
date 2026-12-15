@@ -551,6 +551,162 @@
   "chrome_unlockHint": {
     "message": "输入主密码，访问已保存的账号"
   },
+  "cli_activeSessionsTitle": {
+    "message": "活跃会话与 Agent 租约"
+  },
+  "cli_alwaysConfirmRead": {
+    "message": "明文读取（kf read / --reveal）每次重新确认"
+  },
+  "cli_approveBiometry": {
+    "message": "生物识别批准"
+  },
+  "cli_approvePassword": {
+    "message": "验证并批准"
+  },
+  "cli_auditEmpty": {
+    "message": "暂无命令行访问记录。"
+  },
+  "cli_auditLogTitle": {
+    "message": "最近访问审计（零明文）"
+  },
+  "cli_authWindowTitle": {
+    "message": "验证后的免重复确认窗口"
+  },
+  "cli_copyLinkCmd": {
+    "message": "复制软链命令"
+  },
+  "cli_enableTitle": {
+    "message": "启用命令行（kf）集成"
+  },
+  "cli_errAuthFailed": {
+    "message": "生物识别或系统密码验证未通过"
+  },
+  "cli_fieldCaps": {
+    "message": "授权能力"
+  },
+  "cli_fieldCommand": {
+    "message": "待执行命令"
+  },
+  "cli_fieldSession": {
+    "message": "租约名称"
+  },
+  "cli_fieldSource": {
+    "message": "调用来源"
+  },
+  "cli_fieldTTL": {
+    "message": "有效期"
+  },
+  "cli_fieldTarget": {
+    "message": "目标条目"
+  },
+  "cli_fieldVault": {
+    "message": "目标库"
+  },
+  "cli_grantWindowToggle": {
+    "message": "批准后 {minutes} 分钟内同范围免重复验证"
+  },
+  "cli_installBundledDesc": {
+    "message": "运行包已内置 kf 二进制，无需通过 npm 或 Homebrew 另行安装。"
+  },
+  "cli_installButton": {
+    "message": "一键安装到命令行"
+  },
+  "cli_installFailed": {
+    "message": "安装 kf 命令行失败，请检查目录权限或改用上方软链命令"
+  },
+  "cli_installFolderHint": {
+    "message": "请选择 PATH 中的目录（推荐 ~/.local/bin）以创建 kf 符号链接。"
+  },
+  "cli_installMissingDesc": {
+    "message": "当前预览构建未内置 kf，请使用桌面发布包或从源码编译 core/cli。"
+  },
+  "cli_installSelectFolder": {
+    "message": "安装到此处"
+  },
+  "cli_installTitle": {
+    "message": "安装内置 kf 命令行"
+  },
+  "cli_installedAt": {
+    "message": "已安装到 {path}"
+  },
+  "cli_interactiveSessionName": {
+    "message": "交互式终端窗口"
+  },
+  "cli_lockedWillUnlock": {
+    "message": "将自动解锁"
+  },
+  "cli_masterPasswordHint": {
+    "message": "输入 Keyfold 主密码确认（密码仅留在桌面应用内）："
+  },
+  "cli_navTitle": {
+    "message": "命令行与 Agent"
+  },
+  "cli_noActiveSessions": {
+    "message": "当前没有活跃的命令行或 Agent 会话。"
+  },
+  "cli_promptInjectTitle": {
+    "message": "命令行请求渲染凭据模板"
+  },
+  "cli_promptListTitle": {
+    "message": "命令行请求访问保险库元数据"
+  },
+  "cli_promptReadTitle": {
+    "message": "命令行请求读取明文凭据"
+  },
+  "cli_promptRunTitle": {
+    "message": "命令行请求注入运行命令"
+  },
+  "cli_promptSaveTitle": {
+    "message": "命令行请求写入新凭据"
+  },
+  "cli_promptSessionTitle": {
+    "message": "命令行请求创建 Agent 最小权限租约"
+  },
+  "cli_promptTotpTitle": {
+    "message": "命令行请求获取动态验证码"
+  },
+  "cli_quickStartTitle": {
+    "message": "快速使用示例"
+  },
+  "cli_restrictVaultsTitle": {
+    "message": "仅允许 CLI 访问勾选的保险库"
+  },
+  "cli_revokeAll": {
+    "message": "全部吊销"
+  },
+  "cli_revokeOne": {
+    "message": "吊销"
+  },
+  "cli_revokedAllToast": {
+    "message": "已吊销全部命令行与 Agent 会话"
+  },
+  "cli_statusDisabled": {
+    "message": "已关闭（默认禁止外部命令行连接）"
+  },
+  "cli_statusReady": {
+    "message": "本地加密通道已就绪，等待 kf 连接"
+  },
+  "cli_statusUnavailable": {
+    "message": "本地通道未就绪，请重新打开开关或重启应用"
+  },
+  "cli_subtitle": {
+    "message": "通过加密本地信道（KFCLI1）安全接入 kf 命令行与 AI Agent，主密码永不经过终端。"
+  },
+  "cli_useMasterPassword": {
+    "message": "改用主密码"
+  },
+  "cli_window10m": {
+    "message": "10 分钟"
+  },
+  "cli_window30m": {
+    "message": "30 分钟"
+  },
+  "cli_window5m": {
+    "message": "5 分钟"
+  },
+  "cli_windowEveryTime": {
+    "message": "每次都验证"
+  },
   "dev_apiKeyOptionalHint": {
     "message": "如：LTAI5t... / AKIA...（单 Token 可留空）"
   },
@@ -1368,7 +1524,7 @@
     "message": "保存更改后，会自动同步到在线的已配对设备。"
   },
   "sync_autoWaiting": {
-    "message": "正在查找已配对设备。在同一局域网内解锁两端的 Keyfold，记录会自动同步。"
+    "message": "正在查找已配对设备。连在同一局域网内时，已配对设备（含开启锁定同步的设备）会自动同步密文。"
   },
   "sync_conflictsAdopt": {
     "message": "保留这个版本"
@@ -1421,6 +1577,18 @@
   "sync_lanTitle": {
     "message": "与附近的设备同步"
   },
+  "sync_lockedStandby": {
+    "message": "锁定同步已就绪（仅收发密文，零明文）"
+  },
+  "sync_lockedSyncDone": {
+    "message": "已完成密文同步（上传 {up} 项，接收 {down} 项），解锁后自动校验生效。"
+  },
+  "sync_lockedSyncHubBtn": {
+    "message": "同步加密更新"
+  },
+  "sync_lockedWaitingBadge": {
+    "message": "已收到 {count} 项加密更新，解锁后生效"
+  },
   "sync_now": {
     "message": "立即同步"
   },
@@ -1463,6 +1631,12 @@
   "sync_state_p2pVerified": {
     "message": "两台设备的记录一致"
   },
+  "sync_state_peerDelivered": {
+    "message": "密文已送达，待对方解锁核验"
+  },
+  "sync_state_peerDeliveredPeer": {
+    "message": "密文已送达 {peer}（待对方解锁核验）"
+  },
   "sync_state_pending": {
     "message": "有 {count} 项待同步"
   },
@@ -1474,6 +1648,12 @@
   },
   "sync_title": {
     "message": "同步"
+  },
+  "sync_whileLockedSub": {
+    "message": "允许已配对设备与同步中心在锁定时双向收发不可变密文。主密钥不会加载到内存，所有更新在下次解锁时完成解密与冲突核验。"
+  },
+  "sync_whileLockedTitle": {
+    "message": "锁定时仍同步加密数据"
   },
   "sync_xwingPair": {
     "message": "设备配对"
