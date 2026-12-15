@@ -923,6 +923,60 @@
   "kind_userLabel_server": {
     "message": "SSH 使用者名稱"
   },
+  "kit_copySecret": {
+    "message": "安全複製（45 秒清空）"
+  },
+  "kit_fieldIdentity": {
+    "message": "身分名稱"
+  },
+  "kit_fieldSecretKey": {
+    "message": "應急卡金鑰（14 組）"
+  },
+  "kit_fieldSpaceId": {
+    "message": "同步空間 ID"
+  },
+  "kit_itemNotes": {
+    "message": "此記錄僅包含離線應急卡（256-bit Secret Key）與同步空間 ID，不包含主密碼，也不會自動填入任何網頁。\n\n重要提醒：庫內副本僅供已解鎖時查看或重新匯出 PDF，無法替代紙本或離線隨身碟等外部備份（若所有裝置同時遺失，需外部應急卡 + 主密碼才能恢復加密備份）。"
+  },
+  "kit_itemTitle": {
+    "message": "Keyfold 應急卡 · {name}"
+  },
+  "kit_pdfCreatedAt": {
+    "message": "建立時間：{date}"
+  },
+  "kit_pdfMasterPwBlank": {
+    "message": "主密碼（基於安全考量不寫入此 PDF，列印後可手寫於下方並分開封存）："
+  },
+  "kit_pdfRecoveryHint": {
+    "message": "離線恢復需同時具備：1) 上方 14 組應急卡字元；2) 你設定的主密碼；3) 加密備份（同步中心或 root-key.kfwrap）。"
+  },
+  "kit_pdfSavedToast": {
+    "message": "已儲存應急卡 PDF"
+  },
+  "kit_pdfSavedWarn": {
+    "message": "已匯出明文 PDF（不含主密碼）。請確認未儲存在 iCloud / OneDrive 等雲端同步目錄，列印或轉存離線隨身碟後建議刪除本機副本。"
+  },
+  "kit_pdfSubtitle": {
+    "message": "離線恢復應急卡 · 請列印或離線保存，切勿上傳雲端硬碟"
+  },
+  "kit_savePdf": {
+    "message": "儲存應急卡 PDF"
+  },
+  "kit_storeInVaultBtn": {
+    "message": "存入預設保險庫"
+  },
+  "kit_storeInVaultSub": {
+    "message": "以加密筆記儲存 14 組應急卡與空間 ID（不含主密碼、不自動填入），方便已解鎖時查看或重印；不能替代外部離線備份。"
+  },
+  "kit_storeInVaultToggle": {
+    "message": "完成後加密存入預設保險庫"
+  },
+  "kit_storedInVaultBadge": {
+    "message": "已加密存入保險庫"
+  },
+  "kit_storedInVaultToast": {
+    "message": "已將應急卡加密存入預設保險庫"
+  },
   "lang_en": {
     "message": "English"
   },

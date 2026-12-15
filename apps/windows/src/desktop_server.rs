@@ -557,9 +557,35 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("GET", "/api/identities/emergency-kit") => {
+            let snap = state.vault.snapshot();
             api_result(state.vault.load_emergency_kit().map(|(full, groups)| {
-                json!({ "emergencyKitString": full, "groups": groups })
+                let (profile_name, space_id, created_at_ms) = snap
+                    .ok()
+                    .and_then(|s| s.active_profile)
+                    .map(|p| (p.display_name.clone(), p.space_id(), p.created_at_ms))
+                    .unwrap_or_default();
+                json!({
+                    "emergencyKitString": full,
+                    "groups": groups,
+                    "profileName": profile_name,
+                    "spaceId": space_id,
+                    "createdAtMs": created_at_ms,
+                    "storedInVault": state.vault.has_emergency_kit_in_vault(),
+                })
             }))
+        }
+        ("POST", "/api/identities/emergency-kit/save-to-vault") => {
+            match parse_json::<SaveEmergencyKitReq>(req) {
+                Ok(body) => api_result(state.vault.save_emergency_kit_to_default_vault(
+                    body.title.as_deref(),
+                    body.section_name.as_deref(),
+                    body.key_label.as_deref(),
+                    body.space_label.as_deref(),
+                    body.identity_label.as_deref(),
+                    body.notes.as_deref(),
+                )),
+                Err(r) => r,
+            }
         }
         ("POST", "/api/identities/recover") => match parse_json::<RecoverReq>(req) {
             Ok(body) => handle_recover_identity(body, state),
@@ -936,6 +962,17 @@ struct SwitchReq {
 struct ChangePwReq {
     current_password: String,
     new_password: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SaveEmergencyKitReq {
+    title: Option<String>,
+    section_name: Option<String>,
+    key_label: Option<String>,
+    space_label: Option<String>,
+    identity_label: Option<String>,
+    notes: Option<String>,
 }
 
 #[derive(Deserialize)]

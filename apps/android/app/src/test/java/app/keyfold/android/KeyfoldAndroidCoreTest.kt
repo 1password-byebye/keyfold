@@ -880,4 +880,51 @@ class KeyfoldAndroidCoreTest {
             devB.stopLANServer()
         }
     }
+
+    @Test
+    fun testEmergencyKitEncryptedVaultStorageIdempotencyAndAutofillIsolation() = runBlocking {
+        val dir = newTempDir("kf_android_kit_vault")
+        val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")
+        val masterPw = "AndroidMasterPass_NeverInKit_2026!"
+        val receipt = controller.createIdentity("个人/测试", IdentityGlyph.USER, masterPw)
+
+        assertTrue(app.keyfold.android.core.EmergencyKitExporter.suggestedFilename("个人/测试").endsWith(".pdf"))
+        val payload = controller.loadEmergencyKitPayloadForActiveProfile()
+        assertEquals(receipt.emergencyKitString, payload.emergencyKitString)
+        assertEquals(14, payload.groups.size)
+
+        assertFalse(controller.hasEmergencyKitItemInVault())
+        val stored = controller.saveEmergencyKitToDefaultVault()
+        assertTrue(controller.hasEmergencyKitItemInVault())
+        assertEquals(VaultItemKind.SECURE_NOTE, stored.resolvedItemKind)
+        assertEquals(controller.uiState.value.defaultVault?.id, stored.vaultId)
+        assertTrue(stored.isFavorite)
+        assertEquals(VaultController.EMERGENCY_KIT_NOTE_FORMAT, stored.resolvedDevMeta.noteFormat)
+        assertEquals("", stored.password)
+        assertFalse(stored.notes.contains(masterPw))
+        val secretField = stored.sections.flatMap { it.fields }.first { it.type == ExtraFieldType.PASSWORD }
+        assertEquals(receipt.emergencyKitString, secretField.value)
+
+        // Idempotent re-save updates in-place
+        val storedAgain = controller.saveEmergencyKitToDefaultVault()
+        assertEquals(stored.id, storedAgain.id)
+        assertEquals(1, controller.uiState.value.items.size)
+
+        // Strictly isolated from Autofill
+        assertTrue(controller.accounts(receipt.profile.spaceIDString).isEmpty())
+
+        // Zero plaintext leak on disk
+        dir.walkTopDown().filter { it.isFile }.forEach { f ->
+            val raw = String(f.readBytes(), Charsets.ISO_8859_1)
+            assertFalse("Emergency Kit leaked in ${f.name}!", raw.contains(receipt.emergencyKitString))
+            assertFalse("Master Password leaked in ${f.name}!", raw.contains(masterPw))
+        }
+
+        // Survives lock & fresh unlock
+        controller.lockCurrentSession()
+        assertTrue(controller.unlockSelectedIdentity(masterPw))
+        assertTrue(controller.hasEmergencyKitItemInVault())
+        val reloadedSecret = controller.uiState.value.items.first().sections.flatMap { it.fields }.first { it.type == ExtraFieldType.PASSWORD }
+        assertEquals(receipt.emergencyKitString, reloadedSecret.value)
+    }
 }

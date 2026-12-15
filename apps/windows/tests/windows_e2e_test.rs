@@ -1406,3 +1406,93 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
     dev_a.stop_lan_server();
     dev_b.stop_lan_server();
 }
+
+#[test]
+fn test_emergency_kit_encrypted_vault_storage_api_and_autofill_isolation() {
+    let dir = TempVaultDir::new("kf-win-kit-vault");
+    let vc = std::sync::Arc::new(
+        VaultController::open(dir.path().to_path_buf(), Some("WinKit".into()), None).unwrap(),
+    );
+    let master_pw = "WinMasterPass_NeverInKit_2026!";
+    let receipt = vc
+        .create_identity("个人", IdentityGlyph::User, master_pw)
+        .unwrap();
+
+    let srv = start_desktop_ui_server(std::sync::Arc::clone(&vc)).unwrap();
+    let cookie = format!("kf_sid={}", srv.session_cookie);
+    let auth = [
+        ("Cookie", cookie.as_str()),
+        ("X-Keyfold-CSRF", srv.csrf_token.as_str()),
+    ];
+
+    // 1. GET /api/identities/emergency-kit returns metadata & storedInVault == false
+    let kit_before = http_request(srv.port, "GET", "/api/identities/emergency-kit", None, &auth, None);
+    assert_eq!(kit_before.status, 200);
+    let before_val: Value = serde_json::from_str(&kit_before.body).unwrap();
+    assert_eq!(before_val["data"]["storedInVault"], false);
+    assert_eq!(before_val["data"]["emergencyKitString"], receipt.emergency_kit_string);
+    assert_eq!(before_val["data"]["spaceId"], receipt.profile.space_id());
+
+    // 2. POST /api/identities/emergency-kit/save-to-vault stores encrypted SecureNote in default vault
+    let save_resp = http_request(
+        srv.port,
+        "POST",
+        "/api/identities/emergency-kit/save-to-vault",
+        None,
+        &auth,
+        Some(r#"{"title":"Keyfold 应急卡 · 个人"}"#),
+    );
+    assert_eq!(save_resp.status, 200);
+    let saved_val: Value = serde_json::from_str(&save_resp.body).unwrap();
+    assert_eq!(saved_val["ok"], true);
+    let saved_id = saved_val["data"]["id"].as_str().unwrap().to_string();
+    assert_eq!(saved_val["data"]["itemKind"], "secureNote");
+    assert_eq!(saved_val["data"]["isFavorite"], true);
+    assert_eq!(saved_val["data"]["password"], "");
+
+    // Verify storedInVault is now true & idempotent on second POST
+    let kit_after = http_request(srv.port, "GET", "/api/identities/emergency-kit", None, &auth, None);
+    let after_val: Value = serde_json::from_str(&kit_after.body).unwrap();
+    assert_eq!(after_val["data"]["storedInVault"], true);
+
+    let save_again = http_request(
+        srv.port,
+        "POST",
+        "/api/identities/emergency-kit/save-to-vault",
+        None,
+        &auth,
+        Some("{}"),
+    );
+    let again_val: Value = serde_json::from_str(&save_again.body).unwrap();
+    assert_eq!(again_val["data"]["id"].as_str().unwrap(), saved_id);
+    assert_eq!(vc.snapshot().unwrap().items.len(), 1);
+
+    // 3. Strictly isolated from domain autofill & never contains master password
+    assert!(vc.accounts_for_domain(&receipt.profile.space_id()).is_empty());
+    let snap = vc.snapshot().unwrap();
+    let item = &snap.items[0];
+    assert!(!item.notes.contains(master_pw));
+    let secret_field = item
+        .sections
+        .iter()
+        .flat_map(|s| s.fields.iter())
+        .find(|f| f.field_type == ExtraFieldType::Password)
+        .unwrap();
+    assert_eq!(secret_field.value, receipt.emergency_kit_string);
+
+    // 4. Zero plaintext leak on disk
+    let mut files = Vec::new();
+    walk_files(dir.path(), &mut files);
+    for f in &files {
+        let raw = fs::read(f).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(!text.contains(&receipt.emergency_kit_string), "Emergency kit leaked in {}", f.display());
+        assert!(!text.contains(master_pw), "Master password leaked in {}", f.display());
+    }
+
+    // 5. Survives lock & fresh unlock
+    vc.lock_current_session();
+    vc.unlock_selected_identity(None, master_pw).unwrap();
+    assert!(vc.has_emergency_kit_in_vault());
+    srv.stop();
+}

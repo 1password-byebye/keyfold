@@ -1387,6 +1387,218 @@ async function readOtpFromSystemOrBrowserClipboard() {
   throw nativeErr || new Error('剪贴板里没有可用的验证码密钥或二维码图片。');
 }
 
+function sanitizePdfFilename(name) {
+  const stem = String(name || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 32);
+  return `Keyfold-Emergency-Kit-${stem || 'Identity'}.pdf`;
+}
+
+function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight) {
+  let curY = y;
+  for (const para of String(text || '').split('\n')) {
+    let line = '';
+    for (const ch of Array.from(para)) {
+      const test = line + ch;
+      if (ctx.measureText(test).width > maxWidth && line) {
+        ctx.fillText(line, x, curY);
+        line = ch;
+        curY += lineHeight;
+      } else {
+        line = test;
+      }
+    }
+    if (line) {
+      ctx.fillText(line, x, curY);
+      curY += lineHeight;
+    } else {
+      curY += lineHeight * 0.6;
+    }
+  }
+  return curY;
+}
+
+function buildSinglePageJpegPdf(jpegBytes, imgW, imgH) {
+  const pageW = 595.28;
+  const pageH = 841.89;
+  const enc = new TextEncoder();
+  const chunks = [];
+  let offset = 0;
+  const pushStr = (s) => {
+    const b = enc.encode(s);
+    chunks.push(b);
+    offset += b.length;
+  };
+  const pushBytes = (b) => {
+    chunks.push(b);
+    offset += b.length;
+  };
+  const offsets = [0];
+
+  pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
+
+  offsets.push(offset);
+  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+  offsets.push(offset);
+  pushStr('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+
+  offsets.push(offset);
+  pushStr(`3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW.toFixed(2)} ${pageH.toFixed(2)}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`);
+
+  offsets.push(offset);
+  pushStr(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${imgW} /Height ${imgH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`);
+  pushBytes(jpegBytes);
+  pushStr('\nendstream\nendobj\n');
+
+  const contentStream = `q ${pageW.toFixed(2)} 0 0 ${pageH.toFixed(2)} 0 0 cm /Im0 Do Q\n`;
+  offsets.push(offset);
+  pushStr(`5 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+
+  const xrefOffset = offset;
+  pushStr(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
+  for (let i = 1; i < offsets.length; i++) {
+    pushStr(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`);
+  }
+  pushStr(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+  return new Blob(chunks, { type: 'application/pdf' });
+}
+
+function downloadEmergencyKitPdf({ profileName, spaceId, emergencyKitString, groups, createdAtMs }) {
+  const scale = 2;
+  const W = Math.round(595 * scale);
+  const H = Math.round(842 * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+
+  const margin = 42;
+  const contentW = 595 - margin * 2;
+  const sans = '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif';
+  const mono = '"Cascadia Mono", "Consolas", ui-monospace, monospace';
+
+  const roundRect = (x, y, w, h, r, fill, stroke, lw = 1, dashed = false) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      if (dashed) ctx.setLineDash([6, 4]);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, 595, 842);
+
+  // 1. Indigo Banner
+  roundRect(margin, 36, contentW, 96, 14, '#3E5176');
+  const d = new Date(createdAtMs || Date.now());
+  const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 24px ${sans}`;
+  ctx.fillText('Keyfold', margin + 22, 74);
+  ctx.fillStyle = '#DBE1EC';
+  ctx.font = `400 10px ${sans}`;
+  ctx.fillText(t('kit.pdfCreatedAt', { date: dateStr }), margin + contentW - 188, 72);
+  ctx.fillStyle = '#EBF0FA';
+  ctx.font = `400 11.5px ${sans}`;
+  wrapCanvasText(ctx, t('kit.pdfSubtitle'), margin + 22, 102, contentW - 44, 15);
+
+  // 2. Metadata Card
+  roundRect(margin, 148, contentW, 72, 12, '#F4F5F8', '#DBE1EC', 1);
+  ctx.fillStyle = '#5B5F5F';
+  ctx.font = `600 10px ${sans}`;
+  ctx.fillText(t('kit.fieldIdentity'), margin + 18, 172);
+  ctx.fillText(t('kit.fieldSpaceId'), margin + 240, 172);
+  ctx.fillStyle = '#222C3D';
+  ctx.font = `700 15px ${sans}`;
+  ctx.fillText(profileName || 'Keyfold', margin + 18, 198);
+  ctx.font = `700 11px ${mono}`;
+  ctx.fillText(spaceId || '', margin + 240, 198);
+
+  // 3. 14-Group Grid
+  ctx.fillStyle = '#222C3D';
+  ctx.font = `700 13.5px ${sans}`;
+  ctx.fillText(t('kit.fieldSecretKey'), margin, 254);
+
+  const gridTop = 266;
+  const colGap = 14;
+  const rowGap = 9;
+  const cellW = (contentW - colGap) / 2;
+  const cellH = 34;
+  (groups || []).slice(0, 14).forEach((g, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const x = margin + col * (cellW + colGap);
+    const y = gridTop + row * (cellH + rowGap);
+    roundRect(x, y, cellW, cellH, 8, '#F4F5F8', '#DBE1EC', 1);
+    ctx.fillStyle = '#5B5F5F';
+    ctx.font = `400 11px ${mono}`;
+    ctx.fillText(`#${String(idx + 1).padStart(2, '0')}`, x + 14, y + 21);
+    ctx.fillStyle = '#222C3D';
+    ctx.font = `700 15px ${mono}`;
+    ctx.fillText(g, x + 64, y + 22);
+  });
+
+  // 4. Full One-Line Key Box
+  const fullY = gridTop + 7 * (cellH + rowGap) + 10;
+  roundRect(margin, fullY, contentW, 48, 10, '#FFFFFF', '#3E5176', 1.2);
+  ctx.fillStyle = '#222C3D';
+  ctx.font = `700 10.2px ${mono}`;
+  wrapCanvasText(ctx, emergencyKitString || '', margin + 14, fullY + 21, contentW - 28, 15);
+
+  // 5. Blank Handwritten Master Password Box (NEVER contains password!)
+  const pwY = fullY + 66;
+  ctx.fillStyle = '#222C3D';
+  ctx.font = `700 11px ${sans}`;
+  wrapCanvasText(ctx, t('kit.pdfMasterPwBlank'), margin, pwY + 12, contentW, 15);
+  roundRect(margin, pwY + 34, contentW, 52, 10, '#F4F5F8', '#3E5176', 1.2, true);
+
+  // 6. Warning Footer
+  const warnY = pwY + 104;
+  roundRect(margin, warnY, contentW, 106, 12, '#FFF0D9', '#A45908', 1);
+  ctx.fillStyle = '#A45908';
+  ctx.font = `400 10.5px ${sans}`;
+  wrapCanvasText(ctx, `${t('kit.pdfRecoveryHint')}\n\n${t('kit.pdfSavedWarn')}`, margin + 16, warnY + 24, contentW - 32, 15);
+
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+  const b64 = dataUrl.split(',')[1];
+  const bin = atob(b64);
+  const jpegBytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) jpegBytes[i] = bin.charCodeAt(i);
+
+  const blob = buildSinglePageJpegPdf(jpegBytes, W, H);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = sanitizePdfFilename(profileName);
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+async function saveEmergencyKitToVaultApi(profileName) {
+  return api('/api/identities/emergency-kit/save-to-vault', {
+    title: t('kit.itemTitle', { name: profileName || '' }),
+    sectionName: t('auth.emergencyKit'),
+    keyLabel: t('kit.fieldSecretKey'),
+    spaceLabel: t('kit.fieldSpaceId'),
+    identityLabel: t('kit.fieldIdentity'),
+    notes: t('kit.itemNotes')
+  });
+}
+
 function openCreateIdentityModal() {
   showModal(t('auth.createNew'), `
     <label class="field-label">身份名称</label>
@@ -1400,7 +1612,7 @@ function openCreateIdentityModal() {
     <label class="field-label">确认主密码</label>
     <input id="ciPw2" type="password" class="input" placeholder="再次输入主密码" />
     <p id="ciErr" class="err-text"></p>
-    <button id="btnCiSubmit" class="btn primary lg" style="margin-top:8px"${esc(t('auth.createNew'))}</button>
+    <button id="btnCiSubmit" class="btn primary lg" style="margin-top:8px">${esc(t('auth.createNew'))}</button>
   `);
   let glyph = 'user';
   document.querySelectorAll('#ciGlyphs .chip').forEach((b) => b.addEventListener('click', () => {
@@ -1417,13 +1629,45 @@ function openCreateIdentityModal() {
     $('btnCiSubmit').textContent = t('auth.creating');
     try {
       const receipt = await api('/api/identities/create', { displayName, glyph, masterPassword: pw });
+      const kitInfo = await api('/api/identities/emergency-kit').catch(() => ({
+        profileName: displayName,
+        spaceId: receipt.profile?.spaceId || '',
+        emergencyKitString: receipt.emergencyKitString,
+        groups: receipt.emergencyKitGroups,
+        createdAtMs: Date.now()
+      }));
       showModal(t('auth.emergencyKitTitle'), `
         <p style="font-size:13px;color:var(--sub);margin:0 0 12px">${esc(t('auth.emergencyKitSub'))}</p>
         <div class="kit-grid">${receipt.emergencyKitGroups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
         <div class="code-box" style="margin-top:10px">${esc(receipt.emergencyKitString)}</div>
+        <div class="row-gap" style="margin-top:12px">
+          <button id="btnKitSavePdf" type="button" class="btn secondary" style="flex:1">📄 ${esc(t('kit.savePdf'))}</button>
+          <button id="btnKitCopySec" type="button" class="btn secondary" style="flex:1">📋 ${esc(t('kit.copySecret'))}</button>
+        </div>
+        <div id="kitPdfWarnBox" class="callout warn hidden" style="margin-top:10px">${esc(t('kit.pdfSavedWarn'))}</div>
+        <label style="display:flex;align-items:flex-start;gap:9px;margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--wash);cursor:pointer">
+          <input id="chkStoreKitInVault" type="checkbox" checked style="margin-top:3px" />
+          <div>
+            <strong style="font-size:13px">${esc(t('kit.storeInVaultToggle'))}</strong>
+            <div style="font-size:12px;color:var(--sub);margin-top:2px;line-height:1.45">${esc(t('kit.storeInVaultSub'))}</div>
+          </div>
+        </label>
         <button id="btnKitSaved" class="btn primary lg" style="margin-top:12px">${esc(t('auth.emergencyKitSaved'))}</button>
       `);
+      $('btnKitSavePdf')?.addEventListener('click', () => {
+        downloadEmergencyKitPdf(kitInfo);
+        $('kitPdfWarnBox')?.classList.remove('hidden');
+        showToast(t('kit.pdfSavedToast'));
+      });
+      $('btnKitCopySec')?.addEventListener('click', () => {
+        copySensitive(receipt.emergencyKitString, t('kit.fieldSecretKey'));
+      });
       $('btnKitSaved').addEventListener('click', async () => {
+        if ($('chkStoreKitInVault')?.checked) {
+          try {
+            await saveEmergencyKitToVaultApi(kitInfo.profileName || displayName);
+          } catch {}
+        }
         closeModal();
         showToast(t('auth.created'));
         await refreshAll();
@@ -2153,8 +2397,34 @@ async function openEmergencyKitModal() {
     showModal(t('auth.emergencyKit'), `
       <div class="kit-grid">${r.groups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
       <div class="code-box" style="margin-top:10px">${esc(r.emergencyKitString)}</div>
+      <div class="row-gap" style="margin-top:12px">
+        <button id="btnViewKitPdf" type="button" class="btn secondary" style="flex:1">📄 ${esc(t('kit.savePdf'))}</button>
+        <button id="btnViewKitCopy" type="button" class="btn secondary" style="flex:1">📋 ${esc(t('kit.copySecret'))}</button>
+      </div>
+      <div id="viewKitPdfWarn" class="callout warn hidden" style="margin-top:10px">${esc(t('kit.pdfSavedWarn'))}</div>
+      <div style="margin-top:12px">
+        ${r.storedInVault
+          ? `<span class="pill ok">✓ ${esc(t('kit.storedInVaultBadge'))}</span>`
+          : `<button id="btnViewKitStore" type="button" class="btn primary sm">🛡️ ${esc(t('kit.storeInVaultBtn'))}</button>`}
+      </div>
       <div class="callout warn" style="margin-top:10px">${esc(t('auth.emergencyKitSub'))}</div>
     `);
+    $('btnViewKitPdf')?.addEventListener('click', () => {
+      downloadEmergencyKitPdf(r);
+      $('viewKitPdfWarn')?.classList.remove('hidden');
+      showToast(t('kit.pdfSavedToast'));
+    });
+    $('btnViewKitCopy')?.addEventListener('click', () => {
+      copySensitive(r.emergencyKitString, t('kit.fieldSecretKey'));
+    });
+    $('btnViewKitStore')?.addEventListener('click', async () => {
+      try {
+        await saveEmergencyKitToVaultApi(r.profileName);
+        showToast(t('kit.storedInVaultToast'));
+        await refreshAll();
+        await openEmergencyKitModal();
+      } catch (e) { showToast(e.message); }
+    });
   } catch (e) { showToast(e.message); }
 }
 

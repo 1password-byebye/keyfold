@@ -654,6 +654,8 @@ impl VaultController {
         self.storage.save_wrapped_root_key(&space_id, &out_bytes)
     }
 
+    pub const EMERGENCY_KIT_NOTE_FORMAT: &'static str = "emergency-kit";
+
     pub fn load_emergency_kit(&self) -> Result<(String, Vec<String>), String> {
         let profile = {
             let st = self.lock_state()?;
@@ -668,6 +670,149 @@ impl VaultController {
         let formatted = sk.to_emergency_kit_string();
         let groups: Vec<String> = formatted.split('-').skip(1).map(String::from).collect();
         Ok((formatted, groups))
+    }
+
+    pub fn has_emergency_kit_in_vault(&self) -> bool {
+        let Ok(st) = self.lock_state() else { return false };
+        if st.active_root_key.is_none() {
+            return false;
+        }
+        let Some(profile) = active_profile_from(&st) else {
+            return false;
+        };
+        let space_id = profile.space_id();
+        st.items.iter().any(|it| {
+            it.item_kind == VaultItemKind::SecureNote
+                && it.dev_meta.note_format == Self::EMERGENCY_KIT_NOTE_FORMAT
+                && it.domain == space_id
+        })
+    }
+
+    /// Saves (or updates in-place) the active identity's offline Emergency Kit as an encrypted
+    /// `SecureNote` in the default vault. Never stores the Master Password and is strictly
+    /// isolated from browser autofill.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_emergency_kit_to_default_vault(
+        &self,
+        title: Option<&str>,
+        section_name: Option<&str>,
+        key_label: Option<&str>,
+        space_label: Option<&str>,
+        identity_label: Option<&str>,
+        notes: Option<&str>,
+    ) -> Result<LoginItem, String> {
+        let (profile, existing_id, existing_vault_id) = {
+            let st = self.lock_state()?;
+            if st.active_root_key.is_none() {
+                return Err("请先解锁身份".to_string());
+            }
+            let profile = active_profile_from(&st)
+                .cloned()
+                .ok_or_else(|| "未选择身份".to_string())?;
+            let space_id = profile.space_id();
+            let existing = st.items.iter().find(|it| {
+                it.item_kind == VaultItemKind::SecureNote
+                    && it.dev_meta.note_format == Self::EMERGENCY_KIT_NOTE_FORMAT
+                    && it.domain == space_id
+            });
+            (
+                profile,
+                existing.map(|e| e.id.clone()),
+                existing.map(|e| e.vault_id.clone()),
+            )
+        };
+
+        let (kit_string, _) = self.load_emergency_kit()?;
+        let space_id = profile.space_id();
+        let resolved_title = title
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| format!("Keyfold 应急卡 · {}", profile.display_name));
+        let resolved_section = section_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("离线应急卡")
+            .to_string();
+        let resolved_key_label = key_label
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("应急卡密钥（14 组）")
+            .to_string();
+        let resolved_space_label = space_label
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("同步空间 ID")
+            .to_string();
+        let resolved_id_label = identity_label
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("身份名称")
+            .to_string();
+        let resolved_notes = notes
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("此记录仅包含离线应急卡（256-bit Secret Key）与同步空间 ID，不包含主密码，也不会自动填入任何网页。库内副本仅用于已解锁时查看或重新导出 PDF，不能替代纸质或离线 U 盘等外部备份。")
+            .to_string();
+
+        let section = FieldSection {
+            id: Uuid::new_v4().to_string(),
+            name: resolved_section,
+            fields: vec![
+                ExtraField {
+                    id: Uuid::new_v4().to_string(),
+                    field_type: ExtraFieldType::Password,
+                    label: resolved_key_label,
+                    value: kit_string,
+                    region: String::new(),
+                    postal: String::new(),
+                },
+                ExtraField {
+                    id: Uuid::new_v4().to_string(),
+                    field_type: ExtraFieldType::Text,
+                    label: resolved_space_label,
+                    value: space_id.clone(),
+                    region: String::new(),
+                    postal: String::new(),
+                },
+                ExtraField {
+                    id: Uuid::new_v4().to_string(),
+                    field_type: ExtraFieldType::Text,
+                    label: resolved_id_label,
+                    value: profile.display_name.clone(),
+                    region: String::new(),
+                    postal: String::new(),
+                },
+            ],
+        };
+
+        let saved = self.save_item(SaveItemInput {
+            vault_id: existing_vault_id,
+            existing_id,
+            item_kind: VaultItemKind::SecureNote,
+            title: resolved_title,
+            domain: space_id,
+            username: String::new(),
+            password: String::new(),
+            totp_secret: String::new(),
+            notes: resolved_notes,
+            dev_meta: DevCredentialMeta {
+                note_format: Self::EMERGENCY_KIT_NOTE_FORMAT.to_string(),
+                ..DevCredentialMeta::default()
+            },
+            sections: Some(vec![section]),
+        })?;
+
+        if !saved.is_favorite {
+            let _ = self.toggle_platform_favorite(&saved.group_key());
+        }
+        let updated = self
+            .snapshot()?
+            .items
+            .into_iter()
+            .find(|i| i.id == saved.id)
+            .unwrap_or(saved);
+        Ok(updated)
     }
 
     // MARK: - Multi-Vault Management (1..N Vaults per Account)

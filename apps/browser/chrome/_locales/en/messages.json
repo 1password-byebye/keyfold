@@ -923,6 +923,60 @@
   "kind_userLabel_server": {
     "message": "SSH Username"
   },
+  "kit_copySecret": {
+    "message": "Copy securely (45s)"
+  },
+  "kit_fieldIdentity": {
+    "message": "Identity Name"
+  },
+  "kit_fieldSecretKey": {
+    "message": "Emergency Key (14 groups)"
+  },
+  "kit_fieldSpaceId": {
+    "message": "Sync Space ID"
+  },
+  "kit_itemNotes": {
+    "message": "This Secure Note stores your offline Emergency Kit (256-bit Secret Key) and Sync Space ID. It does NOT contain your Master Password and will never autofill on any website.\n\nImportant: This in-vault copy is for lookup or re-printing while unlocked only. It cannot replace an external offline backup (paper or offline USB drive) if all devices are lost."
+  },
+  "kit_itemTitle": {
+    "message": "Keyfold Emergency Kit · {name}"
+  },
+  "kit_pdfCreatedAt": {
+    "message": "Created: {date}"
+  },
+  "kit_pdfMasterPwBlank": {
+    "message": "Master Password (omitted from this PDF for security — write by hand after printing and store separately):"
+  },
+  "kit_pdfRecoveryHint": {
+    "message": "Offline recovery requires all three: 1) The 14-group Emergency Key above; 2) Your Master Password; 3) Your encrypted backup (Sync Hub or root-key.kfwrap)."
+  },
+  "kit_pdfSavedToast": {
+    "message": "Emergency Kit PDF saved"
+  },
+  "kit_pdfSavedWarn": {
+    "message": "Plaintext PDF exported (no master password included). Avoid iCloud / OneDrive synced folders, and delete this local file after printing or moving it to offline storage."
+  },
+  "kit_pdfSubtitle": {
+    "message": "Offline Recovery Emergency Kit · Print or store offline. Never upload to cloud drives."
+  },
+  "kit_savePdf": {
+    "message": "Save Emergency Kit PDF"
+  },
+  "kit_storeInVaultBtn": {
+    "message": "Save to default vault"
+  },
+  "kit_storeInVaultSub": {
+    "message": "Stores the 14-group Emergency Key and Space ID as a Secure Note (no master password, never autofilled) for lookup while unlocked. Does not replace an external offline backup."
+  },
+  "kit_storeInVaultToggle": {
+    "message": "Save encrypted copy to default vault"
+  },
+  "kit_storedInVaultBadge": {
+    "message": "Saved in vault"
+  },
+  "kit_storedInVaultToast": {
+    "message": "Emergency Kit saved encrypted to default vault"
+  },
   "lang_en": {
     "message": "English"
   },

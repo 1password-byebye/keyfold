@@ -1764,33 +1764,67 @@ private struct MacIdentitySecurityDetailView: View {
 private struct MacEmergencyKitSheet: View {
     @ObservedObject var vault: VaultController
     @Environment(\.dismiss) private var dismiss
+    @State private var feedbackMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("离线应急卡")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button("关闭") { dismiss() }
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("离线应急卡")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(Indigo21.ink)
+                    Spacer()
+                    Button("关闭") { dismiss() }
+                }
 
-            if let profile = vault.activeProfile,
-               let groups = try? vault.loadEmergencyKitGroupsForActiveProfile() {
-                EmergencyKeyCardView(profileName: profile.displayName, groups: groups, highlightThirdGroup: false)
-                DesignCallout(
-                    icon: "exclamationmark.triangle",
-                    title: "请纸质抄录并与主密码分开保管",
-                    message: "离线恢复需要这 14 组字符和主密码。请勿将截图存入云相册。",
-                    tone: .pending
-                )
-            } else {
-                Text("无法读取应急卡，请确认已解锁当前身份。")
-                    .foregroundStyle(Indigo21.danger)
+                if let payload = try? vault.loadEmergencyKitPayloadForActiveProfile() {
+                    EmergencyKeyCardView(profileName: payload.profileName, groups: payload.groups, highlightThirdGroup: false)
+
+                    EmergencyKitExportActionsBar(payload: payload) { msg in
+                        feedbackMessage = msg
+                    }
+
+                    HStack {
+                        if vault.hasEmergencyKitItemInVault() {
+                            Label(kfTr("kit.storedInVaultBadge"), systemImage: "checkmark.shield.fill")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(Indigo21.ok)
+                        } else {
+                            Button {
+                                do {
+                                    _ = try vault.saveEmergencyKitToDefaultVault()
+                                    feedbackMessage = kfTr("kit.storedInVaultToast")
+                                } catch {
+                                    feedbackMessage = error.localizedDescription
+                                }
+                            } label: {
+                                Label(kfTr("kit.storeInVaultBtn"), systemImage: "lock.doc")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Spacer()
+                    }
+
+                    if let feedbackMessage {
+                        Text(feedbackMessage)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Indigo21.ok)
+                    }
+
+                    DesignCallout(
+                        icon: "exclamationmark.triangle",
+                        title: "请纸质抄录并与主密码分开保管",
+                        message: "离线恢复需要这 14 组字符和主密码。请勿将截图存入云相册。",
+                        tone: .pending
+                    )
+                } else {
+                    Text("无法读取应急卡，请确认已解锁当前身份。")
+                        .foregroundStyle(Indigo21.danger)
+                }
             }
-            Spacer()
+            .padding(24)
         }
-        .padding(24)
         .background(Indigo21.bg)
     }
 }

@@ -719,14 +719,91 @@ class VaultController(
         }
     }
 
-    fun loadEmergencyKitGroupsForActiveProfile(): List<String> {
+    fun loadEmergencyKitGroupsForActiveProfile(): List<String> =
+        loadEmergencyKitPayloadForActiveProfile().groups
+
+    fun loadEmergencyKitPayloadForActiveProfile(): EmergencyKitDocumentPayload {
         val profile = activeProfile ?: throw VaultActionException(VaultActionException.Kind.LOCKED, "未选择身份")
         val sk = secretStore.loadSecretKey(profile.vaultID)
         return try {
-            RustCryptoCore.formatSecretKey(sk).split("-").drop(1)
+            val formatted = RustCryptoCore.formatSecretKey(sk)
+            EmergencyKitDocumentPayload(
+                profileName = profile.displayName,
+                spaceId = profile.spaceIDString,
+                emergencyKitString = formatted,
+                groups = formatted.split("-").drop(1),
+                createdAtMs = profile.createdAtMs
+            )
         } finally {
             Arrays.fill(sk, 0)
         }
+    }
+
+    fun hasEmergencyKitItemInVault(): Boolean {
+        val state = _uiState.value
+        val profile = activeProfile
+        if (!state.isUnlocked || profile == null) return false
+        return state.items.any {
+            it.resolvedItemKind == VaultItemKind.SECURE_NOTE &&
+                it.resolvedDevMeta.noteFormat == EMERGENCY_KIT_NOTE_FORMAT &&
+                it.domain == profile.spaceIDString
+        }
+    }
+
+    /**
+     * Saves (or updates in-place) the active identity's offline Emergency Kit as an encrypted
+     * `SECURE_NOTE` in the default vault. Never stores the Master Password and is strictly
+     * isolated from Android Autofill.
+     */
+    @Synchronized
+    fun saveEmergencyKitToDefaultVault(): LoginItem {
+        val profile = activeProfile
+        if (!_uiState.value.isUnlocked || profile == null) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        val payload = loadEmergencyKitPayloadForActiveProfile()
+        val existing = _uiState.value.items.firstOrNull {
+            it.resolvedItemKind == VaultItemKind.SECURE_NOTE &&
+                it.resolvedDevMeta.noteFormat == EMERGENCY_KIT_NOTE_FORMAT &&
+                it.domain == profile.spaceIDString
+        }
+        val targetVaultId = existing?.vaultId ?: ensureDefaultVaultId()
+        val section = FieldSection(
+            name = KeyfoldI18n.tr(appContext, "auth.emergencyKit"),
+            fields = listOf(
+                ExtraField(
+                    type = ExtraFieldType.PASSWORD,
+                    label = KeyfoldI18n.tr(appContext, "kit.fieldSecretKey"),
+                    value = payload.emergencyKitString
+                ),
+                ExtraField(
+                    type = ExtraFieldType.TEXT,
+                    label = KeyfoldI18n.tr(appContext, "kit.fieldSpaceId"),
+                    value = payload.spaceId
+                ),
+                ExtraField(
+                    type = ExtraFieldType.TEXT,
+                    label = KeyfoldI18n.tr(appContext, "kit.fieldIdentity"),
+                    value = payload.profileName
+                )
+            )
+        )
+        val saved = saveLoginItem(
+            existingId = existing?.id,
+            vaultId = targetVaultId,
+            itemKind = VaultItemKind.SECURE_NOTE,
+            title = KeyfoldI18n.tr(appContext, "kit.itemTitle", "name" to payload.profileName),
+            domain = payload.spaceId,
+            username = "",
+            password = "",
+            notes = KeyfoldI18n.tr(appContext, "kit.itemNotes"),
+            devMeta = DevCredentialMeta(noteFormat = EMERGENCY_KIT_NOTE_FORMAT),
+            sections = listOf(section)
+        )
+        if (!saved.isFavorite) {
+            runCatching { togglePlatformFavorite(saved.groupKey) }
+        }
+        return _uiState.value.items.firstOrNull { it.id == saved.id } ?: saved
     }
 
     // MARK: - Stage 2: Multi-Identity Unlock & Strict Wipe on Switch
@@ -836,6 +913,7 @@ class VaultController(
     // MARK: - Save / Edit Encrypted Login Item (Multi-Account & 8-Type Custom Sections)
 
     companion object {
+        const val EMERGENCY_KIT_NOTE_FORMAT = "emergency-kit"
         private val EXACT_DOMAIN_REGEX = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$")
 
         fun isValidExactDomain(domain: String): Boolean = EXACT_DOMAIN_REGEX.matches(domain)

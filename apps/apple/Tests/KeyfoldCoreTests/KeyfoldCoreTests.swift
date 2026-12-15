@@ -1304,3 +1304,71 @@ import Testing
     let financeVault = try #require(devA.vaults.first(where: { $0.name == "Finance" }))
     #expect(devA.itemCount(inVault: financeVault.id) == 1)
 }
+
+@MainActor
+@Test func emergencyKitPDFExportAndEncryptedSecureNoteVaultStorage() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("KeyfoldKitExport-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let storage = try EncryptedVaultStorage(rootDirectory: dir)
+    let controller = VaultController(keychain: InMemoryKeychainStore(), storage: storage)
+    let masterPw = "UniqueMasterPass_NeverInKit_2026!"
+    let receipt = try await controller.createIdentity(
+        displayName: "个人/测试",
+        glyph: .user,
+        masterPassword: masterPw,
+        requireBiometry: false
+    )
+
+    // 1. In-memory printable PDF generation (valid %PDF-, sanitized filename, NEVER embeds master password)
+    let payload = try controller.loadEmergencyKitPayloadForActiveProfile()
+    #expect(payload.emergencyKitString == receipt.emergencyKitString)
+    #expect(payload.groups.count == 14)
+    #expect(EmergencyKitExporter.suggestedFilename(for: "个人/测试").hasSuffix(".pdf"))
+    let pdfBytes = try EmergencyKitExporter.renderPDF(payload: payload)
+    #expect(pdfBytes.starts(with: Data("%PDF-".utf8)))
+    #expect(pdfBytes.count > 1024)
+    #expect(pdfBytes.range(of: Data(masterPw.utf8)) == nil)
+
+    // 2. Save Emergency Kit into default vault as a favorited Secure Note with masked password field
+    #expect(!controller.hasEmergencyKitItemInVault())
+    let stored = try controller.saveEmergencyKitToDefaultVault()
+    #expect(controller.hasEmergencyKitItemInVault())
+    #expect(stored.itemKind == .secureNote)
+    #expect(stored.vaultID == controller.defaultVault?.id)
+    #expect(stored.isFavorite)
+    #expect(stored.devMeta.noteFormat == VaultController.emergencyKitNoteFormat)
+    #expect(stored.password.isEmpty)
+    #expect(!stored.notes.contains(masterPw))
+    let secretField = try #require(stored.sections.flatMap(\.fields).first(where: { $0.type == .password }))
+    #expect(secretField.value == receipt.emergencyKitString)
+
+    // 3. Idempotent re-save updates in-place without duplicating
+    let storedAgain = try controller.saveEmergencyKitToDefaultVault()
+    #expect(storedAgain.id == stored.id)
+    #expect(controller.items.count == 1)
+
+    // 4. Strictly isolated from web & system AutoFill
+    #expect(controller.accounts(forDomain: receipt.profile.spaceIDString).isEmpty)
+    let autofillEntries = AutoFillIdentitySync.buildIndexEntries(
+        items: controller.items,
+        spaceID: receipt.profile.spaceIDString,
+        defaultAccountIDs: [:]
+    )
+    #expect(autofillEntries.isEmpty)
+
+    // 5. Zero plaintext leak on disk (neither Emergency Key nor Master Password appears in .kfobj files)
+    let objIDs = try storage.listSealedObjectIDs(spaceID: receipt.profile.spaceIDString)
+    for oid in objIDs {
+        let raw = try storage.loadSealedObject(objectIDHex: oid, spaceID: receipt.profile.spaceIDString)
+        #expect(raw.range(of: Data(receipt.emergencyKitString.utf8)) == nil)
+        #expect(raw.range(of: Data(masterPw.utf8)) == nil)
+    }
+
+    // 6. Survives lock & fresh unlock from disk
+    controller.lockCurrentSession()
+    #expect(await controller.unlockSelectedIdentity(masterPassword: masterPw))
+    #expect(controller.hasEmergencyKitItemInVault())
+    let reloadedField = try #require(controller.items.first?.sections.flatMap(\.fields).first(where: { $0.type == .password }))
+    #expect(reloadedField.value == receipt.emergencyKitString)
+}

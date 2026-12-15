@@ -114,6 +114,7 @@ public struct CreateIdentityWizardView: View {
 
     @State private var receipt: CreatedIdentityReceipt?
     @State private var verifyG3Input: String = ""
+    @State private var saveEmergencyKitInVault: Bool = true
     @State private var isWorking: Bool = false
     @State private var toastMessage: String?
 
@@ -356,11 +357,40 @@ public struct CreateIdentityWizardView: View {
             }
 
             if let receipt {
+                let kitPayload = EmergencyKitDocumentPayload(
+                    profileName: receipt.profile.displayName,
+                    spaceID: receipt.profile.spaceIDString,
+                    emergencyKitString: receipt.emergencyKitString,
+                    groups: receipt.emergencyKitGroups,
+                    createdAt: receipt.profile.createdAt
+                )
+
                 EmergencyKeyCardView(
                     profileName: receipt.profile.displayName,
                     groups: receipt.emergencyKitGroups,
                     highlightThirdGroup: true
                 )
+
+                EmergencyKitExportActionsBar(payload: kitPayload) { msg in
+                    showToast(msg)
+                }
+
+                GroupedCard {
+                    Toggle(isOn: $saveEmergencyKitInVault) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(kfTr("kit.storeInVaultToggle"))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Indigo21.ink)
+                            Text(kfTr("kit.storeInVaultSub"))
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Indigo21.sub)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .tint(Indigo21.brand)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                }
 
                 Text("确认抄录无误")
                     .font(.system(size: 19, weight: .semibold))
@@ -390,6 +420,9 @@ public struct CreateIdentityWizardView: View {
 
                 IndigoPrimaryButton("完成创建") {
                     if verifyG3Input.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == g3Expected {
+                        if saveEmergencyKitInVault {
+                            _ = try? vault.saveEmergencyKitToDefaultVault()
+                        }
                         onCompleted()
                     } else {
                         showToast("请检查第 3 组字符")

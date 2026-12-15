@@ -923,6 +923,60 @@
   "kind_userLabel_server": {
     "message": "SSH ユーザー名"
   },
+  "kit_copySecret": {
+    "message": "安全にコピー（45秒消去）"
+  },
+  "kit_fieldIdentity": {
+    "message": "ID 名"
+  },
+  "kit_fieldSecretKey": {
+    "message": "緊急キー（14組）"
+  },
+  "kit_fieldSpaceId": {
+    "message": "同期空間 ID"
+  },
+  "kit_itemNotes": {
+    "message": "このノートにはオフライン緊急キット（256-bit Secret Key）と同期空間IDのみが含まれます。マスターパスワードは含まれず、Webサイトに自動入力されることもありません。\n\n重要：保管庫内のコピーはロック解除中の確認・再印刷用です。すべての端末を紛失した場合の復旧には、紙やオフラインUSB等の外部バックアップが必要です。"
+  },
+  "kit_itemTitle": {
+    "message": "Keyfold 緊急キット · {name}"
+  },
+  "kit_pdfCreatedAt": {
+    "message": "作成日時：{date}"
+  },
+  "kit_pdfMasterPwBlank": {
+    "message": "マスターパスワード（安全のためPDFには記載しません。印刷後に手書きして別保管してください）："
+  },
+  "kit_pdfRecoveryHint": {
+    "message": "オフライン復旧には次の3つが必要です：1) 上記14組の緊急キー、2) マスターパスワード、3) 暗号化バックアップ（同期ハブまたは root-key.kfwrap）。"
+  },
+  "kit_pdfSavedToast": {
+    "message": "緊急キットPDFを保存しました"
+  },
+  "kit_pdfSavedWarn": {
+    "message": "平文PDFを書き出しました（マスターパスワードは含まれません）。iCloudやOneDrive同期フォルダを避け、印刷またはオフライン保管後は端末から削除してください。"
+  },
+  "kit_pdfSubtitle": {
+    "message": "オフライン復旧用緊急キット · 印刷またはオフライン保管し、クラウドに保存しないでください"
+  },
+  "kit_savePdf": {
+    "message": "緊急キットをPDFで保存"
+  },
+  "kit_storeInVaultBtn": {
+    "message": "デフォルト保管庫に保存"
+  },
+  "kit_storeInVaultSub": {
+    "message": "14組の緊急キーと空間IDをセキュアノートで保存します（マスターパスワード不含・自動入力なし）。ロック解除中の参照用であり、外部オフラインバックアップの代わりにはなりません。"
+  },
+  "kit_storeInVaultToggle": {
+    "message": "完了時にデフォルト保管庫へ暗号化保存"
+  },
+  "kit_storedInVaultBadge": {
+    "message": "保管庫に保存済み"
+  },
+  "kit_storedInVaultToast": {
+    "message": "緊急キットをデフォルト保管庫に暗号化保存しました"
+  },
   "lang_en": {
     "message": "English"
   },

@@ -184,6 +184,7 @@ public struct IdentitySettingsView: View {
             }
             .sheet(isPresented: $showEmergencyCard) {
                 EmergencyCardSheet(
+                    vault: vault,
                     profileName: vault.activeProfile?.displayName ?? "",
                     groups: emergencyGroups
                 )
@@ -250,36 +251,82 @@ private struct EmergencyAuthGateSheet: View {
 }
 
 private struct EmergencyCardSheet: View {
+    @ObservedObject var vault: VaultController
     let profileName: String
     let groups: [String]
     @Environment(\.dismiss) private var dismiss
+    @State private var feedbackMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("离线应急卡").font(.system(size: 19, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("离线应急卡").font(.system(size: 19, weight: .semibold)).foregroundStyle(Indigo21.ink)
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Indigo21.sub)
+                            .frame(width: 32, height: 32)
+                            .background(Indigo21.tray, in: Circle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+
+                EmergencyKeyCardView(profileName: profileName, groups: groups, highlightThirdGroup: false)
+
+                if let payload = try? vault.loadEmergencyKitPayloadForActiveProfile() {
+                    EmergencyKitExportActionsBar(payload: payload) { msg in
+                        feedbackMessage = msg
+                    }
+
+                    if vault.hasEmergencyKitItemInVault() {
+                        Label(kfTr("kit.storedInVaultBadge"), systemImage: "checkmark.shield.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Indigo21.ok)
+                    } else {
+                        Button {
+                            do {
+                                _ = try vault.saveEmergencyKitToDefaultVault()
+                                feedbackMessage = kfTr("kit.storedInVaultToast")
+                            } catch {
+                                feedbackMessage = error.localizedDescription
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.doc")
+                                Text(kfTr("kit.storeInVaultBtn"))
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Indigo21.brand)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(Indigo21.line, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if let feedbackMessage {
+                    Text(feedbackMessage)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Indigo21.ok)
+                }
+
+                Text("请将应急卡与主密码和完整加密备份分开保存。")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Indigo21.sub)
+
+                IndigoPrimaryButton("完成") { dismiss() }
             }
-
-            EmergencyKeyCardView(profileName: profileName, groups: groups, highlightThirdGroup: false)
-
-            Text("请将应急卡与主密码和完整加密备份分开保存。")
-                .font(.system(size: 14))
-                .foregroundStyle(Indigo21.sub)
-
-            IndigoPrimaryButton("完成") { dismiss() }
-            Spacer(minLength: 0)
+            .padding(.horizontal, Indigo21.gutter)
+            .padding(.top, 20)
+            .padding(.bottom, 28)
         }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
         .background(Indigo21.bg.ignoresSafeArea())
     }
 }

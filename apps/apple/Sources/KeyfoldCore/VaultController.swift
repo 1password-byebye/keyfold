@@ -825,10 +825,90 @@ public final class VaultController: ObservableObject {
     }
 
     public func loadEmergencyKitGroupsForActiveProfile() throws -> [String] {
+        try loadEmergencyKitPayloadForActiveProfile().groups
+    }
+
+    public func loadEmergencyKitPayloadForActiveProfile() throws -> EmergencyKitDocumentPayload {
         guard let profile = activeProfile else { throw VaultActionError.locked }
         let secretKey = try keychain.loadSecretKey(forVaultID: profile.vaultID)
         let formatted = try RustCryptoCore.formatSecretKey(secretKey)
-        return formatted.split(separator: "-").dropFirst().map(String.init)
+        let groups = formatted.split(separator: "-").dropFirst().map(String.init)
+        return EmergencyKitDocumentPayload(
+            profileName: profile.displayName,
+            spaceID: profile.spaceIDString,
+            emergencyKitString: formatted,
+            groups: groups,
+            createdAt: profile.createdAt
+        )
+    }
+
+    public static let emergencyKitNoteFormat = "emergency-kit"
+
+    public func hasEmergencyKitItemInVault() -> Bool {
+        guard isUnlocked, let profile = activeProfile else { return false }
+        return items.contains {
+            $0.itemKind == .secureNote
+                && $0.devMeta.noteFormat == Self.emergencyKitNoteFormat
+                && $0.domain == profile.spaceIDString
+        }
+    }
+
+    /// Saves (or updates in-place) the active identity's offline Emergency Kit as an encrypted
+    /// `.secureNote` inside the default vault. Never stores the Master Password and is strictly
+    /// isolated from web/system AutoFill.
+    @discardableResult
+    public func saveEmergencyKitToDefaultVault() throws -> LoginItem {
+        guard isUnlocked, let profile = activeProfile else {
+            throw VaultActionError.locked
+        }
+        let payload = try loadEmergencyKitPayloadForActiveProfile()
+        let existing = items.first {
+            $0.itemKind == .secureNote
+                && $0.devMeta.noteFormat == Self.emergencyKitNoteFormat
+                && $0.domain == profile.spaceIDString
+        }
+        let targetVaultID: UUID
+        if let existingVaultID = existing?.vaultID {
+            targetVaultID = existingVaultID
+        } else {
+            targetVaultID = try ensureDefaultVaultID()
+        }
+        let section = FieldSection(
+            name: kfTr("auth.emergencyKit"),
+            fields: [
+                ExtraField(
+                    type: .password,
+                    label: kfTr("kit.fieldSecretKey"),
+                    value: payload.emergencyKitString
+                ),
+                ExtraField(
+                    type: .text,
+                    label: kfTr("kit.fieldSpaceId"),
+                    value: payload.spaceID
+                ),
+                ExtraField(
+                    type: .text,
+                    label: kfTr("kit.fieldIdentity"),
+                    value: payload.profileName
+                )
+            ]
+        )
+        let saved = try saveLoginItem(
+            existingID: existing?.id,
+            vaultID: targetVaultID,
+            itemKind: .secureNote,
+            title: kfTr("kit.itemTitle", ["name": payload.profileName]),
+            domain: payload.spaceID,
+            username: "",
+            password: "",
+            notes: kfTr("kit.itemNotes"),
+            devMeta: DevCredentialMeta(noteFormat: Self.emergencyKitNoteFormat),
+            sections: [section]
+        )
+        if !saved.isFavorite {
+            try? togglePlatformFavorite(domain: saved.groupKey, vaultID: saved.vaultID)
+        }
+        return items.first(where: { $0.id == saved.id }) ?? saved
     }
 
     // MARK: - Stage 2: Multi-Identity Unlock & Strict Wipe on Switch

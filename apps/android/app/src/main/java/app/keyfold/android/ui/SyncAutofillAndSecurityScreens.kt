@@ -1,5 +1,6 @@
 package app.keyfold.android.ui
 
+import app.keyfold.android.core.KeyfoldI18n
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1186,11 +1187,38 @@ fun IdentitySecurityScreen(
     }
 
     if (showEmergencyKit) {
+        val kitPayload = remember(profile.id, showEmergencyKit) {
+            runCatching { controller.loadEmergencyKitPayloadForActiveProfile() }.getOrNull()
+        }
+        val alreadyStored = controller.hasEmergencyKitItemInVault()
         AlertDialog(
             onDismissRequest = { showEmergencyKit = false },
             title = { Text("离线应急卡（请勿截图）") },
             text = {
-                EmergencyKeyCard(identityName = profile.displayName, groups = emergencyGroups)
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    EmergencyKeyCard(identityName = profile.displayName, groups = emergencyGroups)
+                    if (kitPayload != null) {
+                        EmergencyKitExportActionsBar(payload = kitPayload, onFeedback = onToast)
+                        if (alreadyStored) {
+                            Text(
+                                "✓ " + kfTr("kit.storedInVaultBadge"),
+                                color = palette.ok,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else {
+                            IndigoSecondaryButton(text = kfTr("kit.storeInVaultBtn")) {
+                                runCatching {
+                                    controller.saveEmergencyKitToDefaultVault()
+                                    onToast(KeyfoldI18n.tr(context, "kit.storedInVaultToast"))
+                                }.onFailure { onToast(it.message ?: "Error") }
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showEmergencyKit = false }) { Text("关闭", fontWeight = FontWeight.Bold) }

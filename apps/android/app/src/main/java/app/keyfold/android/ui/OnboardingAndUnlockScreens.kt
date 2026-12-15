@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -540,11 +541,52 @@ fun CreateIdentityWizardScreen(
             3 -> {
                 val rec = receipt
                 if (rec != null) {
+                    var saveInVault by remember { mutableStateOf(true) }
+                    var exportFeedback by remember { mutableStateOf<String?>(null) }
+                    val kitPayload = remember(rec) {
+                        app.keyfold.android.core.EmergencyKitDocumentPayload(
+                            profileName = rec.profile.displayName,
+                            spaceId = rec.profile.spaceIDString,
+                            emergencyKitString = rec.emergencyKitString,
+                            groups = rec.emergencyKitGroups,
+                            createdAtMs = rec.profile.createdAtMs
+                        )
+                    }
                     EmergencyKeyCard(
                         identityName = rec.profile.displayName,
                         groups = rec.emergencyKitGroups,
                         highlightIndex = 2 // Group 3 verification
                     )
+                    EmergencyKitExportActionsBar(payload = kitPayload) { msg ->
+                        exportFeedback = msg
+                    }
+                    if (exportFeedback != null) {
+                        Text(exportFeedback!!, color = palette.ok, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    GroupedCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    kfTr("kit.storeInVaultToggle"),
+                                    color = palette.ink,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    kfTr("kit.storeInVaultSub"),
+                                    color = palette.sub,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
+                            Switch(checked = saveInVault, onCheckedChange = { saveInVault = it })
+                        }
+                    }
                     DesignCallout(
                         title = kfTr("auth.emergencyKitTitle"),
                         body = "如果原来的设备都无法使用，恢复记录时需要这张应急卡、主密码和加密备份。",
@@ -568,14 +610,19 @@ fun CreateIdentityWizardScreen(
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         val matched = verifyGroup3.trim().equals(expectedG3, ignoreCase = true)
-                        IndigoPrimaryButton(
-                            text = "我已离线保管，进入保险库",
-                            enabled = matched
-                        ) {
+                        val finishOnboarding = {
+                            if (saveInVault) {
+                                runCatching { controller.saveEmergencyKitToDefaultVault() }
+                            }
                             onFinished()
                         }
+                        IndigoPrimaryButton(
+                            text = "我已离线保管，进入保险库",
+                            enabled = matched,
+                            onClick = finishOnboarding
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = onFinished, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(onClick = finishOnboarding, modifier = Modifier.fillMaxWidth()) {
                             Text("稍后再抄写（仍可在「身份安全」查看）", color = palette.muted, fontSize = 13.sp)
                         }
                     }
