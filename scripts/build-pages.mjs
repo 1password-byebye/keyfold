@@ -4,13 +4,26 @@
  *
  * Zero npm dependencies (Node.js 20+ built-in fetch).
  * Keeps binary installers on GitHub Releases (unlimited public storage & bandwidth) while
- * publishing a lightweight static download + App Store support/privacy portal on GitHub Pages.
+ * publishing a lightweight static product, download, support and privacy site on GitHub Pages.
+ *
+ * The site is generated once per language from `site/locales/<code>.json`. The default
+ * language (Simplified Chinese) is published at the root, the others under `/<code>/`:
+ *
+ *   index.html, privacy.html              zh-Hans (default)
+ *   zh-Hant/, en/, ja/, ru/               index.html + privacy.html each
+ *   style.css, site.js, keyfold.svg, icon.png, releases.json
  *
  * Usage:
  *   node scripts/build-pages.mjs --out dist/pages --repo 1password-byebye/keyfold --limit 3
  *   node scripts/build-pages.mjs --out dist/pages --fixtures /path/to/releases.json
+ *
+ * Options:
+ *   --site-url <url>        Public URL of the site, used for canonical/hreflang links.
+ *                           Defaults to https://<owner>.github.io/<repo>/ (env KEYFOLD_SITE_URL).
+ *   --app-store-url <url>   App Store listing for the iPhone / iPad card (env KEYFOLD_APP_STORE_URL).
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +38,8 @@ function parseArgs(argv) {
     repo: process.env.GITHUB_REPOSITORY || "1password-byebye/keyfold",
     limit: 3,
     fixtures: null,
+    siteUrl: process.env.KEYFOLD_SITE_URL || "",
+    appStoreUrl: process.env.KEYFOLD_APP_STORE_URL || "",
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -36,7 +51,22 @@ function parseArgs(argv) {
       opts.limit = Math.max(1, Number.parseInt(argv[++i], 10) || 3);
     } else if (arg === "--fixtures" && argv[i + 1]) {
       opts.fixtures = path.resolve(argv[++i]);
+    } else if (arg === "--site-url" && argv[i + 1]) {
+      opts.siteUrl = argv[++i];
+    } else if (arg === "--app-store-url" && argv[i + 1]) {
+      opts.appStoreUrl = argv[++i];
     }
+  }
+
+  if (!/^https?:\/\/[^\s"'<>]+$/.test(opts.siteUrl)) {
+    const [owner, name] = opts.repo.split("/");
+    opts.siteUrl = `https://${owner.toLowerCase()}.github.io/${name}/`;
+  }
+  if (!opts.siteUrl.endsWith("/")) opts.siteUrl += "/";
+
+  // Only ever link to a real App Store listing; anything else leaves the card without a link.
+  if (!/^https:\/\/apps\.apple\.com\/[A-Za-z0-9._~\/?=&%-]+$/.test(opts.appStoreUrl)) {
+    opts.appStoreUrl = "";
   }
   return opts;
 }
@@ -216,145 +246,611 @@ async function loadReleases(opts) {
   return { latest, recent };
 }
 
-function renderAssetMeta(asset) {
-  if (!asset) return "";
-  const parts = [];
-  parts.push(`<span><code>${escapeHtml(asset.name)}</code>${asset.sizeLabel ? ` · ${escapeHtml(asset.sizeLabel)}` : ""}</span>`);
-  if (asset.sha256) {
-    parts.push(`<span class="sha">SHA-256: ${escapeHtml(asset.sha256)}</span>`);
+// ---------------------------------------------------------------------------
+// Localization
+// ---------------------------------------------------------------------------
+
+/**
+ * Site languages. The first entry is the default and is published at the site root;
+ * every other language is published in its own sub-directory (`/en/`, `/ja/`, ...).
+ * Copy lives in `site/locales/<code>.json`.
+ */
+const LANGS = [
+  { code: "zh-Hans", dir: "", og: "zh_CN" },
+  { code: "zh-Hant", dir: "zh-Hant", og: "zh_TW" },
+  { code: "en", dir: "en", og: "en_US" },
+  { code: "ja", dir: "ja", og: "ja_JP" },
+  { code: "ru", dir: "ru", og: "ru_RU" },
+];
+const DEFAULT_LANG = LANGS[0];
+const LANG_STORAGE_KEY = "kf-lang";
+
+/** Flatten a locale tree to `path -> sorted placeholder list` so two locales can be compared. */
+function flattenLocale(value, prefix = "", out = new Map()) {
+  if (typeof value === "string") {
+    const names = new Set([...value.matchAll(/\{([A-Za-z]+)\}/g)].map((m) => m[1]));
+    out.set(prefix, [...names].sort().join(","));
+  } else if (Array.isArray(value)) {
+    value.forEach((item, index) => flattenLocale(item, `${prefix}[${index}]`, out));
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      flattenLocale(item, prefix ? `${prefix}.${key}` : key, out);
+    }
+  } else {
+    throw new Error(`Unsupported locale value at "${prefix}"`);
   }
-  return `<div class="asset-meta">${parts.join("")}</div>`;
+  return out;
 }
 
-function renderDownloadCards(latest, repoUrl) {
-  const releasesUrl = `${repoUrl}/releases`;
-  const mac = latest?.assets.macos || null;
-  const win = latest?.assets.windows || null;
-  const android = latest?.assets.android || null;
-  const spkX64 = latest?.assets.synology_x86_64 || null;
-  const spkArm = latest?.assets.synology_armv8 || null;
-
-  const macCard = `
-    <section class="card">
-      <div class="card-top">
-        <div>
-          <h3>macOS</h3>
-          <span class="badge">Apple Silicon (arm64) · DMG 直发</span>
-        </div>
-      </div>
-      <p class="card-desc">直接分发版本（不上架 Mac App Store），单个 DMG 已完整内置原生桌面端、浏览器扩展与 <code>kf</code> 命令行工具。</p>
-      <ul class="card-list">
-        <li>系统要求：macOS 15+（Apple Silicon）</li>
-        <li>随包内嵌 Chrome / Edge / Brave 扩展与 <code>Keyfold.app/Contents/Resources/bin/kf</code></li>
-        <li>打开后在应用内一键安装浏览器扩展与 <code>kf</code> 到 <code>PATH</code></li>
-      </ul>
-      <div class="btn-row">
-        ${
-          mac
-            ? `<a class="btn" href="${escapeHtml(mac.url)}">下载 macOS DMG${mac.sizeLabel ? ` (${escapeHtml(mac.sizeLabel)})` : ""}</a>`
-            : `<span class="btn btn-disabled">等待首个正式版本发布</span>`
-        }
-      </div>
-      ${renderAssetMeta(mac)}
-    </section>`;
-
-  const winCard = `
-    <section class="card">
-      <div class="card-top">
-        <div>
-          <h3>Windows</h3>
-          <span class="badge">Windows 10 / 11 (x64) · 单文件便携</span>
-        </div>
-      </div>
-      <p class="card-desc">单个独立可执行文件，已内嵌浏览器扩展、Native Messaging 宿主与 <code>kf.exe</code> 命令行，无需管理员权限即可配置。</p>
-      <ul class="card-list">
-        <li>系统要求：Windows 10 / 11（64 位）</li>
-        <li>随包内嵌 Chrome / Edge / Brave / Chromium 扩展与 <code>keyfold-native-host.exe</code></li>
-        <li>应用内一键释放 <code>kf.exe</code> 并写入当前用户 <code>PATH</code></li>
-      </ul>
-      <div class="btn-row">
-        ${
-          win
-            ? `<a class="btn" href="${escapeHtml(win.url)}">下载 Windows EXE${win.sizeLabel ? ` (${escapeHtml(win.sizeLabel)})` : ""}</a>`
-            : `<span class="btn btn-disabled">等待首个正式版本发布</span>`
-        }
-      </div>
-      ${renderAssetMeta(win)}
-    </section>`;
-
-  const androidCard = `
-    <section class="card">
-      <div class="card-top">
-        <div>
-          <h3>Android</h3>
-          <span class="badge">arm64-v8a + x86_64 · 通用 APK</span>
-        </div>
-      </div>
-      <p class="card-desc">Jetpack Compose 原生客户端，内含 Rust 原生 JNI 加密核心、Android Keystore 硬件封装与防截屏保护。</p>
-      <ul class="card-list">
-        <li>系统要求：Android 8.0+（API 26+）</li>
-        <li>支持局域网 X-Wing 后量子当面配对、TOTP 扫码与群晖盲密文同步</li>
-        <li>安装前建议核对下方 SHA-256 校验值</li>
-      </ul>
-      <div class="btn-row">
-        ${
-          android
-            ? `<a class="btn" href="${escapeHtml(android.url)}">下载 Android APK${android.sizeLabel ? ` (${escapeHtml(android.sizeLabel)})` : ""}</a>`
-            : `<span class="btn btn-disabled">等待首个正式版本发布</span>`
-        }
-      </div>
-      ${renderAssetMeta(android)}
-    </section>`;
-
-  const synologyButtons = [];
-  if (spkX64) {
-    synologyButtons.push(
-      `<a class="btn btn-secondary" href="${escapeHtml(spkX64.url)}">DSM x86_64 SPK${spkX64.sizeLabel ? ` (${escapeHtml(spkX64.sizeLabel)})` : ""}</a>`
-    );
+/** Load every locale and fail the build when one drifts from the default language. */
+function loadLocales() {
+  const locales = new Map();
+  for (const lang of LANGS) {
+    const file = path.join(SITE_SRC, "locales", `${lang.code}.json`);
+    locales.set(lang.code, JSON.parse(fs.readFileSync(file, "utf8")));
   }
-  if (spkArm) {
-    synologyButtons.push(
-      `<a class="btn btn-secondary" href="${escapeHtml(spkArm.url)}">DSM ARMv8 SPK${spkArm.sizeLabel ? ` (${escapeHtml(spkArm.sizeLabel)})` : ""}</a>`
-    );
+
+  const reference = flattenLocale(locales.get(DEFAULT_LANG.code));
+  const problems = [];
+  for (const lang of LANGS.slice(1)) {
+    const candidate = flattenLocale(locales.get(lang.code));
+    for (const [key, placeholders] of reference) {
+      if (!candidate.has(key)) {
+        problems.push(`${lang.code}: missing "${key}"`);
+      } else if (candidate.get(key) !== placeholders) {
+        problems.push(`${lang.code}: placeholders differ at "${key}" (expected {${placeholders}})`);
+      }
+    }
+    for (const key of candidate.keys()) {
+      if (!reference.has(key)) problems.push(`${lang.code}: unexpected "${key}"`);
+    }
   }
-  const spkMeta = [renderAssetMeta(spkX64), renderAssetMeta(spkArm)].filter(Boolean).join("");
-
-  const nasAndIosCard = `
-    <section class="card">
-      <div class="card-top">
-        <div>
-          <h3>群晖 NAS 同步中心 &amp; iOS</h3>
-          <span class="badge">Synology DSM 7.x · iPhone / iPad</span>
-        </div>
-      </div>
-      <p class="card-desc">自建 <code>keyfold-syncd</code> 零明文盲密文中继套件（DSM 7.x 套件中心手动安装）；iPhone / iPad 版本通过 Apple App Store 分发。</p>
-      <ul class="card-list">
-        <li>群晖 SPK 仅存储匿名不可变 <code>.kfobj</code> 密文，不接触主密码与根密钥</li>
-        <li>支持 Intel/AMD（x86_64）与 ARM64（armv8）机型</li>
-        <li>iOS / iPadOS 请前往 App Store 安装（系统要求 iOS 18+）</li>
-      </ul>
-      <div class="btn-row">
-        ${
-          synologyButtons.length > 0
-            ? synologyButtons.join("")
-            : `<a class="btn btn-secondary" href="${escapeHtml(releasesUrl)}">查看 Releases</a>`
-        }
-      </div>
-      ${spkMeta}
-    </section>`;
-
-  return `<div class="grid">${macCard}${winCard}${androidCard}${nasAndIosCard}</div>`;
+  if (problems.length > 0) {
+    throw new Error(`site/locales are out of sync with ${DEFAULT_LANG.code}:\n  ${problems.join("\n  ")}`);
+  }
+  return locales;
 }
 
-function renderRecentReleases(releases, latest, repoUrl) {
-  const releasesUrl = `${repoUrl}/releases`;
-  if (!releases.length) {
-    return `
-      <div class="history-item">
-        <p style="margin:0">暂无已发布版本。推送 <code>v*</code> 标签后，GitHub Actions 将自动打包并更新此页面。
-          <a href="${escapeHtml(releasesUrl)}">查看 GitHub Releases ↗</a>
-        </p>
+/** Fill `{name}` placeholders in trusted locale copy with HTML-escaped values. */
+function fmt(template, vars = {}) {
+  return String(template).replace(/\{([A-Za-z]+)\}/g, (whole, key) =>
+    Object.hasOwn(vars, key) ? escapeHtml(vars[key]) : whole
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Shared page chrome
+// ---------------------------------------------------------------------------
+
+const ICONS = {
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
+  cloudOff: '<path d="M7.5 18.5h9.8a3.7 3.7 0 0 0 1.9-6.9"/><path d="M16.6 9.2A5.6 5.6 0 0 0 9 6.4"/><path d="M6.4 8.9a4.8 4.8 0 0 0 1.1 9.6"/><path d="M4 4l16 16"/>',
+  autofill: '<rect x="3" y="6.5" width="18" height="11" rx="2.5"/><path d="M7 10v4"/><path d="M11.5 12h.01M14.5 12h.01M17.5 12h.01"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5"/><path d="M13 14.5h3.5"/>',
+  sync: '<path d="M4 11a8 8 0 0 1 14-4.5L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 13a8 8 0 0 1-14 4.5L4 15.5"/><path d="M4 20v-4.5h4.5"/>',
+  download: '<path d="M12 3.5v11"/><path d="M7.5 10.5l4.5 4.5 4.5-4.5"/><path d="M4.5 17v1.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V17"/>',
+  key: '<circle cx="8" cy="15.5" r="4"/><path d="M10.9 12.6L20 3.5"/><path d="M16.5 7l3 3"/><path d="M13.8 9.7l2 2"/>',
+  fileLock: '<path d="M14 3H7.5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7.5z"/><path d="M14 3v4.5h4.5"/><rect x="9.25" y="13.5" width="5.5" height="4" rx="1"/><path d="M10.5 13.5v-1a1.5 1.5 0 0 1 3 0v1"/>',
+  atom: '<circle cx="12" cy="12" r="1.3"/><ellipse cx="12" cy="12" rx="9.2" ry="3.7"/><ellipse cx="12" cy="12" rx="9.2" ry="3.7" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9.2" ry="3.7" transform="rotate(120 12 12)"/>',
+  server: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/><path d="M11 7.5h5.5M11 16.5h5.5"/>',
+  ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="0.8"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
+  send: '<path d="M12 15V3.5"/><path d="M7.5 8l4.5-4.5L16.5 8"/><path d="M4.5 17v1.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V17"/>',
+  laptop: '<path d="M5.5 5h13a1.5 1.5 0 0 1 1.5 1.5V16H4V6.5A1.5 1.5 0 0 1 5.5 5z"/><path d="M2 19.5h20"/>',
+  monitor: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7"/><path d="M12 16.5v4"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5z"/>',
+  chevron: '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+  alert: '<path d="M12 4.5l8.5 15h-17z"/><path d="M12 10.5v4"/><path d="M12 17.2h.01"/>',
+  lifebuoy: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><path d="M6 6l3.5 3.5M14.5 14.5L18 18M18 6l-3.5 3.5M9.5 14.5L6 18"/>',
+  book: '<path d="M5 4.5h10.5a2.5 2.5 0 0 1 2.5 2.5v12.5H7.5A2.5 2.5 0 0 1 5 17z"/><path d="M5 17a2.5 2.5 0 0 1 2.5-2.5H18"/>',
+};
+
+function icon(name) {
+  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ""}</svg>`;
+}
+
+/** Relative URL from a page in `fromLang` to `page` ("index" | "privacy") in `toLang`. */
+function pageHref(fromLang, toLang, page) {
+  const up = fromLang.dir ? "../" : "";
+  const down = toLang.dir ? `${toLang.dir}/` : "";
+  const file = page === "privacy" ? "privacy.html" : "";
+  return `${up}${down}${file}` || "./";
+}
+
+function pageUrl(siteUrl, lang, page) {
+  return `${siteUrl}${lang.dir ? `${lang.dir}/` : ""}${page === "privacy" ? "privacy.html" : ""}`;
+}
+
+/**
+ * Runs before first paint on default-language pages only:
+ *  - keeps the pre-i18n `#en` / `#zh` anchors working (they were used in store listings),
+ *  - sends returning visitors to the language they explicitly picked last time.
+ */
+function renderLanguageBootstrap(page) {
+  const file = page === "privacy" ? "privacy.html" : "";
+  const dirs = LANGS.filter((l) => l.dir).map((l) => l.dir);
+  return `<script>(function(){try{var f=${JSON.stringify(file)},h=location.hash;if(!f&&location.protocol==="file:")f="index.html";if(h==="#en"){location.replace("en/"+f+(${JSON.stringify(page)}==="index"?"#support":""));return}if(h==="#zh"){h=${JSON.stringify(page)}==="index"?"#support":"";if(history.replaceState)history.replaceState(null,"",location.pathname+location.search+h)}var s=localStorage.getItem(${JSON.stringify(LANG_STORAGE_KEY)});if(s&&${JSON.stringify(dirs)}.indexOf(s)>=0)location.replace(s+"/"+f+location.search+h)}catch(e){}})();</script>`;
+}
+
+function renderHead(ctx, page, title, description) {
+  const { lang, opts, base, assetVersion } = ctx;
+  const alternates = LANGS.map(
+    (l) => `<link rel="alternate" hreflang="${l.code}" href="${escapeHtml(pageUrl(opts.siteUrl, l, page))}">`
+  ).join("\n  ");
+
+  return `<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${escapeHtml(title)}</title>
+  <meta name="description" content="${escapeHtml(description)}">
+  <link rel="canonical" href="${escapeHtml(pageUrl(opts.siteUrl, lang, page))}">
+  ${alternates}
+  <link rel="alternate" hreflang="x-default" href="${escapeHtml(pageUrl(opts.siteUrl, DEFAULT_LANG, page))}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Keyfold">
+  <meta property="og:title" content="${escapeHtml(title)}">
+  <meta property="og:description" content="${escapeHtml(description)}">
+  <meta property="og:url" content="${escapeHtml(pageUrl(opts.siteUrl, lang, page))}">
+  <meta property="og:image" content="${escapeHtml(`${opts.siteUrl}icon.png`)}">
+  <meta property="og:locale" content="${lang.og}">
+  <meta name="theme-color" content="#f4f7fc" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b111c" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/svg+xml" href="${base}keyfold.svg">
+  <link rel="alternate icon" type="image/png" href="${base}icon.png">
+  <link rel="apple-touch-icon" href="${base}icon.png">
+  ${lang === DEFAULT_LANG ? renderLanguageBootstrap(page) : ""}
+  <script>document.documentElement.className="js";</script>
+  <link rel="stylesheet" href="${base}style.css?v=${assetVersion}">
+</head>`;
+}
+
+function renderHeader(ctx, page) {
+  const { lang, t, base, repoUrl } = ctx;
+  // On the home page the section links are plain anchors; elsewhere they point back to it.
+  const home = page === "index" ? "" : "./";
+  const sections = ["about", "how", "security", "download", "support"];
+
+  const languageItems = LANGS.map((l) => {
+    const name = ctx.locales.get(l.code).meta.name;
+    const current = l === lang ? ' aria-current="true"' : "";
+    return `<li><a href="${escapeHtml(pageHref(lang, l, page))}" lang="${l.code}" hreflang="${l.code}" data-lang="${l.dir || l.code}"${current}>${escapeHtml(name)}</a></li>`;
+  }).join("");
+
+  return `<header class="site-header">
+    <div class="shell header-inner">
+      <a class="logo" href="./">
+        <img src="${base}keyfold.svg" alt="" width="34" height="34">
+        <span>Keyfold</span>
+      </a>
+      <nav class="site-nav" aria-label="${escapeHtml(t.nav.menu)}">
+        ${sections.map((id) => `<a href="${home}#${id}">${escapeHtml(t.nav[id])}</a>`).join("\n        ")}
+      </nav>
+      <div class="header-tools">
+        <details class="lang-menu">
+          <summary aria-label="${escapeHtml(t.nav.language)}">${icon("globe")}<span>${escapeHtml(t.meta.name)}</span>${icon("chevron")}</summary>
+          <ul>${languageItems}</ul>
+        </details>
+        <a class="header-link" href="${escapeHtml(repoUrl)}">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+  </header>`;
+}
+
+function renderFooter(ctx, page) {
+  const { lang, t, base, repoUrl, releasesUrl, assetVersion } = ctx;
+  const root = lang.dir ? "../" : "";
+  const today = new Date().toISOString().slice(0, 10);
+  return `<footer class="site-footer">
+    <div class="shell footer-inner">
+      <div class="footer-brand">
+        <a class="logo" href="./">
+          <img src="${base}keyfold.svg" alt="" width="28" height="28">
+          <span>Keyfold</span>
+        </a>
+        <p>${escapeHtml(t.footer.tagline)}</p>
+        <p class="footer-note">${escapeHtml(t.footer.audit)}</p>
+      </div>
+      <nav class="footer-links" aria-label="Keyfold">
+        <a href="${page === "index" ? "#download" : "./#download"}">${escapeHtml(t.nav.download)}</a>
+        <a href="${page === "index" ? "#support" : "./#support"}">${escapeHtml(t.nav.support)}</a>
+        <a href="privacy.html">${escapeHtml(t.nav.privacy)}</a>
+        <a href="${escapeHtml(releasesUrl)}">Releases <span aria-hidden="true">↗</span></a>
+        <a href="${escapeHtml(repoUrl)}">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="${root}releases.json">releases.json</a>
+      </nav>
+    </div>
+    <div class="shell footer-meta">
+      <span>${fmt(t.footer.updated, { date: today })}</span>
+    </div>
+  </footer>
+  <script src="${base}site.js?v=${assetVersion}" defer></script>`;
+}
+
+function renderSectionHead(title, lead, action = "") {
+  return `<div class="section-head">
+        <div>
+          <h2>${title}</h2>
+          ${lead ? `<p class="section-lead">${lead}</p>` : ""}
+        </div>
+        ${action}
       </div>`;
+}
+
+/** Table that collapses into labelled cards on narrow screens (`data-label` drives the labels). */
+function renderTable(cols, rows, className = "") {
+  const head = cols.map((c) => `<th scope="col">${c}</th>`).join("");
+  const body = rows
+    .map((row) => {
+      const cells = row
+        .map((cell, i) =>
+          i === 0
+            ? `<th scope="row">${cell}</th>`
+            : `<td data-label="${escapeHtml(cols[i])}">${cell}</td>`
+        )
+        .join("");
+      return `<tr>${cells}</tr>`;
+    })
+    .join("\n            ");
+  return `<div class="table-wrap">
+        <table class="data-table ${className}">
+          <thead><tr>${head}</tr></thead>
+          <tbody>
+            ${body}
+          </tbody>
+        </table>
+      </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Home page sections
+// ---------------------------------------------------------------------------
+
+function renderHero(ctx, latest) {
+  const { t, base, releasesUrl } = ctx;
+  const meta = latest
+    ? `<span class="badge">${fmt(t.hero.latest, { tag: latest.tag })}</span>
+          ${latest.prerelease ? `<span class="badge badge-warn">${escapeHtml(t.download.prereleaseBadge)}</span>` : ""}
+          ${latest.date ? `<span>${fmt(t.hero.released, { date: latest.date })}</span>` : ""}
+          <a href="${escapeHtml(latest.url)}">${escapeHtml(t.hero.changelog)} <span aria-hidden="true">↗</span></a>`
+    : `<span class="badge">${escapeHtml(t.hero.pending)}</span>
+          <a href="${escapeHtml(releasesUrl)}">GitHub Releases <span aria-hidden="true">↗</span></a>`;
+
+  return `<section class="hero">
+      <div class="shell hero-inner">
+        <div class="hero-copy">
+          <p class="eyebrow">${escapeHtml(t.hero.eyebrow)}</p>
+          <h1>${escapeHtml(t.hero.title)}</h1>
+          <p class="lead">${t.hero.lead}</p>
+          <ul class="chips">
+            ${t.hero.chips.map((chip) => `<li>${escapeHtml(chip)}</li>`).join("")}
+          </ul>
+          <div class="cta-row">
+            <a class="btn btn-lg" href="#download">${icon("download")}${escapeHtml(t.hero.ctaDownload)}</a>
+            <a class="btn btn-lg btn-ghost" href="#how">${escapeHtml(t.hero.ctaHow)}</a>
+          </div>
+          <div class="hero-meta">
+          ${meta}
+          </div>
+          <p class="hero-platforms">${escapeHtml(t.hero.platforms)}</p>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="halo">
+            <img src="${base}keyfold.svg" alt="" width="208" height="208">
+          </div>
+        </div>
+      </div>
+    </section>`;
+}
+
+function renderAbout(ctx) {
+  const { t } = ctx;
+  const icons = ["layers", "cloudOff", "autofill", "terminal", "sync", "download"];
+  const features = t.about.items
+    .map(
+      (item, i) => `<article class="feature">
+          <span class="feature-icon">${icon(icons[i] || "layers")}</span>
+          <h3>${item.title}</h3>
+          <p>${item.body}</p>
+        </article>`
+    )
+    .join("\n        ");
+
+  return `<section id="about" class="section">
+      <div class="shell">
+      ${renderSectionHead(escapeHtml(t.about.title), t.about.lead)}
+      <div class="feature-grid">
+        ${features}
+      </div>
+      <h3 class="sub-title">${escapeHtml(t.about.platformsTitle)}</h3>
+      <p class="sub-lead">${escapeHtml(t.about.platformsLead)}</p>
+      ${renderTable(t.about.platformCols, t.about.platforms, "platform-table")}
+      </div>
+    </section>`;
+}
+
+function renderHow(ctx) {
+  const { t } = ctx;
+  const steps = t.how.steps
+    .map(
+      (step, i) => `<li class="step">
+          <span class="step-num">${i + 1}</span>
+          <h3>${step.title}</h3>
+          <p>${step.body}</p>
+          <code class="step-tag">${step.tag}</code>
+        </li>`
+    )
+    .join("\n        ");
+
+  const boundaryIcons = ["user", "phone", "send"];
+  const boundaries = t.how.boundaries
+    .map(
+      (item, i) => `<div class="boundary boundary-${i + 1}">
+          <span class="boundary-icon">${icon(boundaryIcons[i] || "phone")}</span>
+          <div>
+            <h4>${item.title}</h4>
+            <p>${item.body}</p>
+          </div>
+        </div>`
+    )
+    .join("\n        ");
+
+  return `<section id="how" class="section section-tint">
+      <div class="shell">
+      ${renderSectionHead(escapeHtml(t.how.title), t.how.lead)}
+      <ol class="steps">
+        ${steps}
+      </ol>
+
+      <h3 class="sub-title">${escapeHtml(t.how.boundaryTitle)}</h3>
+      <div class="boundaries">
+        ${boundaries}
+      </div>
+
+      <div class="panel-grid">
+        <article class="panel">
+          <h3>${escapeHtml(t.how.pairingTitle)}</h3>
+          <p class="panel-lead">${t.how.pairingLead}</p>
+          <ol class="numbered">
+            ${t.how.pairingSteps.map((item) => `<li>${item}</li>`).join("\n            ")}
+          </ol>
+        </article>
+        <article class="panel">
+          <h3>${escapeHtml(t.how.syncTitle)}</h3>
+          <p class="panel-lead">${t.how.syncLead}</p>
+          <ul class="checked">
+            ${t.how.syncItems.map((item) => `<li>${item}</li>`).join("\n            ")}
+          </ul>
+        </article>
+      </div>
+      </div>
+    </section>`;
+}
+
+function renderSecurity(ctx) {
+  const { t, repoUrl } = ctx;
+  const icons = ["key", "fileLock", "atom", "server", "ban", "chip"];
+  const principles = t.security.principles
+    .map(
+      (item, i) => `<article class="feature">
+          <span class="feature-icon">${icon(icons[i] || "key")}</span>
+          <h3>${item.title}</h3>
+          <p>${item.body}</p>
+        </article>`
+    )
+    .join("\n        ");
+
+  const blob = `${repoUrl}/blob/main`;
+  const docs = [
+    [`${blob}/docs/cryptography.md`, t.security.docs.crypto],
+    [`${blob}/docs/architecture.md`, t.security.docs.architecture],
+    [`${blob}/protocol/README.md`, t.security.docs.protocol],
+    [`${blob}/docs/cli-architecture.md`, t.security.docs.cli],
+    [repoUrl, t.security.docs.source],
+  ]
+    .map(([href, label]) => `<a class="pill" href="${escapeHtml(href)}">${escapeHtml(label)} <span aria-hidden="true">↗</span></a>`)
+    .join("\n          ");
+
+  return `<section id="security" class="section">
+      <div class="shell">
+      ${renderSectionHead(escapeHtml(t.security.title), t.security.lead)}
+      <div class="feature-grid">
+        ${principles}
+      </div>
+
+      <h3 class="sub-title">${escapeHtml(t.security.threatTitle)}</h3>
+      ${renderTable(t.security.threatCols, t.security.threats, "threat-table")}
+
+      <h3 class="sub-title">${escapeHtml(t.security.algoTitle)}</h3>
+      ${renderTable(t.security.algoCols, t.security.algos, "algo-table")}
+
+      <div class="callout-grid">
+        <div class="callout callout-warn">
+          ${icon("alert")}
+          <div>
+            <h3>${escapeHtml(t.security.auditTitle)}</h3>
+            <p>${t.security.auditBody}</p>
+          </div>
+        </div>
+        <div class="callout">
+          ${icon("key")}
+          <div>
+            <h3>${escapeHtml(t.security.recoveryTitle)}</h3>
+            <p>${t.security.recoveryBody}</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="doc-links">
+        <span class="doc-links-title">${icon("book")}${escapeHtml(t.security.docsTitle)}</span>
+        <div class="pill-row">
+          ${docs}
+        </div>
+      </div>
+      </div>
+    </section>`;
+}
+
+function renderAssetMeta(asset, t) {
+  if (!asset) return "";
+  const sha = asset.sha256
+    ? `<div class="sha">
+            <span class="sha-label">SHA-256</span>
+            <code class="sha-value">${escapeHtml(asset.sha256)}</code>
+            <button type="button" class="copy-btn" data-copy="${escapeHtml(asset.sha256)}" data-copied="${escapeHtml(t.download.copied)}">${icon("copy")}<span>${escapeHtml(t.download.copy)}</span></button>
+          </div>`
+    : "";
+  return `<div class="asset-meta">
+          <span class="asset-name"><code>${escapeHtml(asset.name)}</code>${asset.sizeLabel ? ` · ${escapeHtml(asset.sizeLabel)}` : ""}</span>
+          ${sha}
+        </div>`;
+}
+
+function renderDownloadCard(ctx, { platform, iconName, name, copy, buttons, assets }) {
+  const { t } = ctx;
+  return `<article class="card download-card"${platform ? ` data-platform="${platform}"` : ""}>
+        <header class="card-top">
+          <span class="feature-icon">${icon(iconName)}</span>
+          <div>
+            <h3>${escapeHtml(name)}</h3>
+            <span class="badge">${escapeHtml(copy.badge)}</span>
+            <span class="badge badge-accent device-badge" hidden>${escapeHtml(t.download.yourDevice)}</span>
+          </div>
+        </header>
+        <p class="card-desc">${copy.desc}</p>
+        <ul class="card-list">
+          ${copy.list.map((item) => `<li>${item}</li>`).join("\n          ")}
+        </ul>
+        <div class="btn-row">
+          ${buttons}
+        </div>
+        ${assets.map((asset) => renderAssetMeta(asset, t)).join("\n        ")}
+      </article>`;
+}
+
+function renderDownloads(ctx, latest, recent) {
+  const { t, opts, releasesUrl } = ctx;
+  const d = t.download;
+  const assets = latest?.assets || {};
+  const sized = (label, asset) => `${escapeHtml(label)}${asset.sizeLabel ? ` <span class="btn-size">${escapeHtml(asset.sizeLabel)}</span>` : ""}`;
+  const primary = (asset, label) =>
+    asset
+      ? `<a class="btn" href="${escapeHtml(asset.url)}">${icon("download")}${sized(label, asset)}</a>`
+      : `<span class="btn btn-disabled">${escapeHtml(d.pendingBtn)}</span>`;
+
+  const synologyButtons = [
+    assets.synology_x86_64 &&
+      `<a class="btn btn-secondary" href="${escapeHtml(assets.synology_x86_64.url)}">${icon("download")}${sized(d.synology.btnX64, assets.synology_x86_64)}</a>`,
+    assets.synology_armv8 &&
+      `<a class="btn btn-secondary" href="${escapeHtml(assets.synology_armv8.url)}">${icon("download")}${sized(d.synology.btnArm, assets.synology_armv8)}</a>`,
+  ].filter(Boolean);
+
+  const cards = [
+    renderDownloadCard(ctx, {
+      platform: "macos",
+      iconName: "laptop",
+      name: "macOS",
+      copy: d.mac,
+      buttons: primary(assets.macos, d.mac.btn),
+      assets: [assets.macos],
+    }),
+    renderDownloadCard(ctx, {
+      platform: "windows",
+      iconName: "monitor",
+      name: "Windows",
+      copy: d.win,
+      buttons: primary(assets.windows, d.win.btn),
+      assets: [assets.windows],
+    }),
+    renderDownloadCard(ctx, {
+      platform: "ios",
+      iconName: "phone",
+      name: "iPhone / iPad",
+      copy: d.ios,
+      buttons: opts.appStoreUrl
+        ? `<a class="btn" href="${escapeHtml(opts.appStoreUrl)}">${escapeHtml(d.ios.btn)} <span aria-hidden="true">↗</span></a>`
+        : `<span class="btn btn-disabled">${escapeHtml(d.ios.note)}</span>`,
+      assets: [],
+    }),
+    renderDownloadCard(ctx, {
+      platform: "android",
+      iconName: "phone",
+      name: "Android",
+      copy: d.android,
+      buttons: primary(assets.android, d.android.btn),
+      assets: [assets.android],
+    }),
+    renderDownloadCard(ctx, {
+      platform: null,
+      iconName: "server",
+      name: d.synology.name,
+      copy: d.synology,
+      buttons:
+        synologyButtons.length > 0
+          ? synologyButtons.join("\n          ")
+          : `<a class="btn btn-secondary" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.synology.btnReleases)} <span aria-hidden="true">↗</span></a>`,
+      assets: [assets.synology_x86_64, assets.synology_armv8],
+    }),
+  ].join("\n      ");
+
+  const macFile = assets.macos?.name || "Keyfold-*-macOS-arm64.dmg";
+  const winFile = assets.windows?.name || "Keyfold-*-Windows-x64.exe";
+  const checksumsUrl = assets.checksums?.url || releasesUrl;
+
+  return `<section id="download" class="section section-tint">
+      <div class="shell">
+      ${renderSectionHead(
+        escapeHtml(d.title),
+        d.lead,
+        `<a class="section-action" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.allReleases)} <span aria-hidden="true">↗</span></a>`
+      )}
+      <div class="download-grid">
+      ${cards}
+      </div>
+
+      <div class="callout-grid">
+        <div class="callout">
+          ${icon("fileLock")}
+          <div>
+            <h3>${escapeHtml(d.verifyTitle)}</h3>
+            <p>${fmt(d.verifyBody, { checksumsUrl })}</p>
+            <pre class="code-block"><code><span class="code-comment"># macOS / Linux</span>
+shasum -a 256 ${escapeHtml(macFile)}
+
+<span class="code-comment"># Windows PowerShell</span>
+Get-FileHash .\\${escapeHtml(winFile)}</code></pre>
+          </div>
+        </div>
+        <div class="callout">
+          ${icon("laptop")}
+          <div>
+            <h3>${escapeHtml(d.macNoteTitle)}</h3>
+            <p>${d.macNoteBody}</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="history" class="history">
+        <div class="history-top">
+          <div>
+            <h3 class="sub-title">${fmt(d.historyTitle, { limit: opts.limit })}</h3>
+            <p class="sub-lead">${escapeHtml(d.historyLead)}</p>
+          </div>
+          <a class="section-action" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.historyAll)} <span aria-hidden="true">↗</span></a>
+        </div>
+        ${renderRecentReleases(ctx, recent, latest)}
+      </div>
+      </div>
+    </section>`;
+}
+
+function renderRecentReleases(ctx, releases, latest) {
+  const { t } = ctx;
+  const d = t.download;
+  if (!releases.length) {
+    return `<div class="history-item"><p class="history-empty">${escapeHtml(d.historyEmpty)}</p></div>`;
   }
 
   const items = releases
@@ -364,197 +860,154 @@ function renderRecentReleases(releases, latest, repoUrl) {
         .map(
           (a) =>
             `<a class="pill" href="${escapeHtml(a.url)}">${escapeHtml(a.name)}${
-              a.sizeLabel ? ` <span>(${escapeHtml(a.sizeLabel)})</span>` : ""
+              a.sizeLabel ? ` <span class="pill-size">${escapeHtml(a.sizeLabel)}</span>` : ""
             }</a>`
         )
         .join("");
-
       const checksumPill = rel.assets.checksums
         ? `<a class="pill" href="${escapeHtml(rel.assets.checksums.url)}">SHA256SUMS.txt</a>`
         : "";
 
-      return `
-        <div class="history-item">
+      return `<div class="history-item">
           <div class="history-head">
             <div class="history-title">
               <strong>${escapeHtml(rel.tag)}</strong>
-              ${isLatest ? `<span class="badge">Latest · 最新</span>` : ""}
-              ${rel.prerelease ? `<span class="badge badge-warn">Pre-release</span>` : ""}
-              ${rel.date ? `<span class="section-sub">${escapeHtml(rel.date)}</span>` : ""}
+              ${isLatest ? `<span class="badge badge-accent">${escapeHtml(d.latestBadge)}</span>` : ""}
+              ${rel.prerelease ? `<span class="badge badge-warn">${escapeHtml(d.prereleaseBadge)}</span>` : ""}
+              ${rel.date ? `<span class="history-date">${escapeHtml(rel.date)}</span>` : ""}
             </div>
-            <a href="${escapeHtml(rel.url)}">Release Notes ↗</a>
+            <a href="${escapeHtml(rel.url)}">${escapeHtml(d.releaseNotes)} <span aria-hidden="true">↗</span></a>
           </div>
-          <div class="history-assets">
-            ${pills || `<span class="section-sub">暂无附件</span>`}
+          <div class="pill-row">
+            ${pills || `<span class="history-date">${escapeHtml(d.noAssets)}</span>`}
             ${checksumPill}
           </div>
         </div>`;
     })
-    .join("");
+    .join("\n        ");
 
-  return `<div class="history-list">${items}</div>`;
+  return `<div class="history-list">
+        ${items}
+      </div>`;
 }
 
-function renderIndexHtml(latest, recent, opts) {
-  const repoUrl = `https://github.com/${opts.repo}`;
-  const releasesUrl = `${repoUrl}/releases`;
-  const issuesUrl = `${repoUrl}/issues/new`;
-  const checksumsUrl = latest?.assets.checksums?.url || releasesUrl;
+function renderSupport(ctx) {
+  const { t, issuesUrl } = ctx;
+  const vars = { issuesUrl, privacyUrl: "privacy.html" };
+  const faq = t.support.faq
+    .map(
+      (item, i) => `<details class="faq"${i === 0 ? " open" : ""}>
+          <summary>${item.q}${icon("chevron")}</summary>
+          <p>${fmt(item.a, vars)}</p>
+        </details>`
+    )
+    .join("\n        ");
 
-  const latestBadges = latest
-    ? `
-      <span class="badge">最新版本 ${escapeHtml(latest.tag)}</span>
-      ${latest.prerelease ? `<span class="badge badge-warn">Pre-release</span>` : ""}
-      ${latest.date ? `<span>发布日期：${escapeHtml(latest.date)}</span>` : ""}
-      <a href="${escapeHtml(latest.url)}">更新日志 ↗</a>
-      <a href="${escapeHtml(checksumsUrl)}">SHA256SUMS.txt ↗</a>`
-    : `<span class="badge">准备发布中</span><a href="${escapeHtml(releasesUrl)}">GitHub Releases ↗</a>`;
-
-  return `<!doctype html>
-<html lang="zh-Hans">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Keyfold · Downloads, Support &amp; Privacy · 下载与技术支持</title>
-  <meta name="description" content="Keyfold local-first, zero-cloud-account, end-to-end encrypted password manager downloads, SHA-256 checksums, support and privacy policy.">
-  <link rel="icon" href="icon.png">
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <header class="site-header">
-    <div class="shell header-inner">
-      <a class="logo" href="./">
-        <img src="icon.png" alt="">
-        <span>Keyfold</span>
-      </a>
-      <nav aria-label="Navigation">
-        <a href="#downloads">下载 · Downloads</a>
-        <a href="#history">历史版本</a>
-        <a href="#zh" lang="zh-Hans">技术支持</a>
-        <a href="#en" lang="en">Support (EN)</a>
-        <a href="privacy.html">隐私政策 · Privacy</a>
-        <a href="${escapeHtml(repoUrl)}">GitHub ↗</a>
-      </nav>
-    </div>
-  </header>
-
-  <main class="shell">
-    <section class="hero">
-      <p class="eyebrow">All your keys. One fold. · 本地优先 · 零云账号 · 端到端加密</p>
-      <h1>Keyfold 下载与技术支持</h1>
-      <p class="intro">由共享 Rust 密码学核心驱动的跨平台密码、动态验证码与开发者密钥管理器。PC 安装包已完整随附浏览器扩展与 <code>kf</code> 命令行工具；所有安装产物托管于 GitHub Releases 并附完整 SHA-256 校验。</p>
-      <div class="hero-meta">
-        ${latestBadges}
-      </div>
-    </section>
-
-    <section id="downloads" class="section">
-      <div class="section-head">
-        <div>
-          <h2>最新版本下载 · Latest Downloads</h2>
-          <p class="section-sub">下载前可核对 SHA-256 摘要；桌面端内置浏览器扩展与 <code>kf</code> CLI，无需单独下载。</p>
-        </div>
-        <a href="${escapeHtml(releasesUrl)}">全部 GitHub Releases ↗</a>
-      </div>
-
-      ${renderDownloadCards(latest, repoUrl)}
-
-      <div class="notice">
-        <p><strong>macOS 首次打开提示：</strong>macOS 版本以 DMG 直接分发（不上架 Mac App Store），以便内置 <code>kf</code> CLI 在终端正常运行。若某个构建未附带 Apple 公证票据、系统提示“无法验证开发者”，请在访达中右键 <code>Keyfold.app</code> 选择“打开”，或在「系统设置 → 隐私与安全性」中点击“仍要打开”。</p>
-      </div>
-    </section>
-
-    <section id="history" class="section">
-      <div class="section-head">
-        <div>
-          <h2>最近 ${escapeHtml(opts.limit)} 个版本 · Recent Releases</h2>
-          <p class="section-sub">本页展示最新及最近 ${escapeHtml(opts.limit)} 个发布版本，更多历史归档请前往 GitHub Releases 查看。</p>
-        </div>
-        <a href="${escapeHtml(releasesUrl)}">查看全部历史版本 ↗</a>
-      </div>
-      ${renderRecentReleases(recent, latest, repoUrl)}
-    </section>
-
-    <section id="support" class="section">
-      <div class="section-head">
-        <div>
-          <h2>技术支持 · Support</h2>
-          <p class="section-sub">覆盖 iPhone、iPad、Mac、Windows 与 Android 使用指引及隐私政策入口。</p>
-        </div>
-        <a href="privacy.html">阅读隐私政策 · Privacy Policy →</a>
-      </div>
-
+  return `<section id="support" class="section">
+      <div class="shell">
+      ${renderSectionHead(
+        escapeHtml(t.support.title),
+        t.support.lead,
+        `<a class="section-action" href="privacy.html">${escapeHtml(t.nav.privacy)} <span aria-hidden="true">→</span></a>`
+      )}
       <div class="support-grid">
-        <article id="zh" class="support-col" lang="zh-Hans">
-          <p class="eyebrow">KEYFOLD / iPhone · iPad · Mac · Windows · Android</p>
-          <h2>Keyfold 技术支持</h2>
-          <p>了解如何创建本地保险库、启用自动填充，以及排查设备连接问题。</p>
-          <h3>怎样创建第一个保险库？</h3>
-          <p>选择「创建第一个本地身份」，设置名称和主密码。离线抄下完整应急卡，输入高亮的第 3 组字符完成确认。请将应急卡、主密码和最新的加密备份分开保管。</p>
-          <h3>系统或浏览器没有显示自动填充建议怎么办？</h3>
-          <p>在 iOS/macOS 系统「设置 → 通用 → 自动填充与密码」中启用 Keyfold；在桌面端 Chrome / Edge / Brave 中，打开应用内「浏览器扩展」页面按指引加载随包附带的扩展并输入 6 位连接码。只有登录条目参与建议，API 密钥、服务器和数据库凭据、安全笔记不会进入建议列表。</p>
-          <h3>怎样连接另一台设备？</h3>
-          <p>让两台设备接入同一局域网并允许本地网络访问。从已解锁的设备发起配对，逐组核对两台设备显示的校验信息。若有不一致，请停止配对。使用自建同步中心时，请检查 HTTPS 地址、证书和设备授权。传输成功后，仍需与另一台可信设备核对版本。</p>
-          <h3>忘记密码或丢失设备怎么办？</h3>
-          <p>请保留仍能使用的设备和加密文件。仅凭应急卡无法恢复保险库，开发者也无法重置主密码。确认恢复材料齐全之前，请勿卸载应用或清空数据。Keyfold 尚未经过独立安全审计，请为重要凭据另留备份。</p>
-          <aside>
-            <strong>联系项目维护者</strong>
-            <p>请在 <a href="${escapeHtml(issuesUrl)}">GitHub 公开反馈区</a>提供设备型号、系统和应用版本，以及使用虚构数据复现问题的步骤。切勿上传密码、密钥、应急卡、二维码、保险库文件、含个人信息的截图或私有服务器地址。</p>
-            <p><a href="privacy.html#zh">阅读隐私政策</a></p>
-          </aside>
-        </article>
-
-        <article id="en" class="support-col" lang="en">
-          <p class="eyebrow">KEYFOLD / iPhone · iPad · Mac · Windows · Android</p>
-          <h2>Keyfold support</h2>
-          <p>Start a local vault, set up AutoFill or browser bridge, or troubleshoot a connection between your devices.</p>
-          <h3>Create your first vault</h3>
-          <p>Choose <strong>Create First Local Identity</strong>, name it and set a master password. Copy the entire emergency card offline, then type its highlighted third group to finish. Keep the card, your password and a current encrypted backup in separate safe places.</p>
-          <h3>Use AutoFill &amp; browser extension</h3>
-          <p>On Apple devices, open system Settings → General → AutoFill &amp; Passwords and enable Keyfold. On macOS or Windows desktop, open <strong>Browser Extension</strong> inside Keyfold to install the bundled extension and pair with the 6-digit code. Only login items appear in suggestions. API keys, server and database credentials, and notes stay out of the suggestion list.</p>
-          <h3>Connect a second device</h3>
-          <p>Allow local network access on both devices and check they are on the same network. Pair from an unlocked device and compare the verification values on both screens. Stop if they differ. For a self-hosted hub, check its HTTPS address, certificate and device authorization. A successful transfer alone does not confirm that another device has the latest revision.</p>
-          <h3>Lost access?</h3>
-          <p>Keep any working device and encrypted files intact. A card alone cannot restore a vault. Keyfold has no password reset service. Avoid uninstalling or clearing storage until you have verified your recovery materials. Keyfold has not undergone an independent security audit. Keep another copy of irreplaceable credentials.</p>
-          <aside>
-            <strong>Get help from the project</strong>
-            <p><a href="${escapeHtml(issuesUrl)}">Open a public GitHub issue</a> with your device model, OS version, Keyfold version and steps using dummy data. Never post passwords, keys, emergency cards, QR codes, vault files, identifying screenshots or private server addresses.</p>
-            <p><a href="privacy.html#en">Read the privacy policy</a></p>
-          </aside>
-        </article>
+        <div class="faq-list">
+        ${faq}
+        </div>
+        <aside class="callout contact">
+          ${icon("lifebuoy")}
+          <div>
+            <h3>${escapeHtml(t.support.contactTitle)}</h3>
+            <p>${fmt(t.support.contactBody, vars)}</p>
+          </div>
+        </aside>
       </div>
-    </section>
+      </div>
+    </section>`;
+}
+
+function renderIndexHtml(ctx, latest, recent) {
+  const { lang, t } = ctx;
+  return `<!doctype html>
+<html lang="${lang.code}">
+${renderHead(ctx, "index", t.meta.title, t.meta.description)}
+<body>
+  ${renderHeader(ctx, "index")}
+
+  <main>
+    ${renderHero(ctx, latest)}
+
+    ${renderAbout(ctx)}
+
+    ${renderHow(ctx)}
+
+    ${renderSecurity(ctx)}
+
+    ${renderDownloads(ctx, latest, recent)}
+
+    ${renderSupport(ctx)}
   </main>
 
-  <footer class="site-footer">
-    <div class="shell footer-inner">
-      <div class="footer-links">
-        <a href="./">Downloads &amp; Support · 下载与支持</a>
-        <a href="privacy.html">Privacy · 隐私政策</a>
-        <a href="releases.json">releases.json</a>
-        <a href="${escapeHtml(releasesUrl)}">Releases ↗</a>
-        <a href="${escapeHtml(repoUrl)}">GitHub ↗</a>
-      </div>
-      <span>Updated ${escapeHtml(new Date().toISOString().slice(0, 10))}</span>
-    </div>
-  </footer>
+  ${renderFooter(ctx, "index")}
 </body>
 </html>
 `;
 }
 
+function renderPrivacyHtml(ctx) {
+  const { lang, t, issuesUrl } = ctx;
+  const sections = t.privacy.sections
+    .map(
+      (section) => `<h2>${escapeHtml(section.h)}</h2>
+      ${section.p.map((paragraph) => `<p>${fmt(paragraph, { issuesUrl })}</p>`).join("\n      ")}`
+    )
+    .join("\n      ");
+
+  return `<!doctype html>
+<html lang="${lang.code}">
+${renderHead(ctx, "privacy", t.meta.privacyTitle, t.privacy.intro)}
+<body>
+  ${renderHeader(ctx, "privacy")}
+
+  <main class="shell prose-page">
+    <article>
+      <p class="eyebrow">${escapeHtml(t.privacy.eyebrow)}</p>
+      <h1>${escapeHtml(t.privacy.title)}</h1>
+      <p class="lead">${escapeHtml(t.privacy.intro)}</p>
+      ${sections}
+    </article>
+  </main>
+
+  ${renderFooter(ctx, "privacy")}
+</body>
+</html>
+`;
+}
+
+// ---------------------------------------------------------------------------
+// Build
+// ---------------------------------------------------------------------------
+
+const STATIC_ASSETS = ["style.css", "site.js", "icon.png", "keyfold.svg"];
+
+/** Short content hash so browsers pick up new CSS/JS right after a deploy. */
+function hashAssets() {
+  const hash = crypto.createHash("sha256");
+  for (const filename of ["style.css", "site.js"]) {
+    hash.update(fs.readFileSync(path.join(SITE_SRC, filename)));
+  }
+  return hash.digest("hex").slice(0, 10);
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const locales = loadLocales();
   const { latest, recent } = await loadReleases(opts);
 
   fs.mkdirSync(opts.out, { recursive: true });
 
-  // Copy static site assets
-  for (const filename of ["privacy.html", "style.css", "icon.png", "keyfold.svg"]) {
-    const src = path.join(SITE_SRC, filename);
-    if (fs.existsSync(src)) {
-      fs.copyFileSync(src, path.join(opts.out, filename));
-    }
+  for (const filename of STATIC_ASSETS) {
+    fs.copyFileSync(path.join(SITE_SRC, filename), path.join(opts.out, filename));
   }
 
   fs.writeFileSync(path.join(opts.out, ".nojekyll"), "");
@@ -571,9 +1024,30 @@ async function main() {
       2
     ) + "\n"
   );
-  fs.writeFileSync(path.join(opts.out, "index.html"), renderIndexHtml(latest, recent, opts));
 
-  console.log(`✓ Built Keyfold Pages site in ${opts.out} (${recent.length} release(s) indexed)`);
+  const repoUrl = `https://github.com/${opts.repo}`;
+  const assetVersion = hashAssets();
+  for (const lang of LANGS) {
+    const ctx = {
+      lang,
+      t: locales.get(lang.code),
+      locales,
+      opts,
+      base: lang.dir ? "../" : "",
+      repoUrl,
+      releasesUrl: `${repoUrl}/releases`,
+      issuesUrl: `${repoUrl}/issues/new`,
+      assetVersion,
+    };
+    const dir = path.join(opts.out, lang.dir);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "index.html"), renderIndexHtml(ctx, latest, recent));
+    fs.writeFileSync(path.join(dir, "privacy.html"), renderPrivacyHtml(ctx));
+  }
+
+  console.log(
+    `✓ Built Keyfold Pages site in ${opts.out} (${LANGS.length} language(s), ${recent.length} release(s) indexed)`
+  );
 }
 
 main().catch((err) => {

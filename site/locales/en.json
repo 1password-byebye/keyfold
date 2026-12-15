@@ -1,0 +1,345 @@
+{
+  "meta": {
+    "name": "English",
+    "title": "Keyfold · Local-first, end-to-end encrypted password manager with no cloud account",
+    "description": "Keyfold is a local-first, end-to-end encrypted manager for passwords, verification codes and developer secrets that needs no cloud account. Learn how it works and how it is secured, and download it for macOS, Windows, Android and Synology.",
+    "privacyTitle": "Keyfold · Privacy policy"
+  },
+  "nav": {
+    "about": "About",
+    "how": "How it works",
+    "security": "Security",
+    "download": "Download",
+    "support": "Support",
+    "privacy": "Privacy policy",
+    "language": "Language",
+    "menu": "Navigation",
+    "home": "Home"
+  },
+  "hero": {
+    "eyebrow": "Local-first password manager",
+    "title": "All your keys. One fold.",
+    "lead": "Keyfold is a local-first, end-to-end encrypted manager for passwords, verification codes and developer secrets. It needs no cloud account. Your data is encrypted on your device before it is written to disk or leaves the device.",
+    "ctaDownload": "Download Keyfold",
+    "ctaHow": "See how it works",
+    "latest": "Latest version {tag}",
+    "released": "Released {date}",
+    "changelog": "Changelog",
+    "pending": "First release coming soon",
+    "platforms": "iPhone · iPad · Mac · Windows · Android · Chrome / Edge / Brave",
+    "chips": ["Local-first", "No cloud account", "End-to-end encrypted", "Post-quantum pairing"]
+  },
+  "about": {
+    "title": "What is Keyfold",
+    "lead": "A personal vault that does not depend on any vendor's cloud. Website logins, verification codes and the secrets you use for development stay on your own devices, protected by one shared Rust cryptography core.",
+    "items": [
+      {
+        "title": "Five kinds of credentials in one place",
+        "body": "Website logins, API keys (AK/SK), servers and SSH keys, database connections and secure notes, plus verification codes (TOTP) computed offline and custom fields."
+      },
+      {
+        "title": "No account, no cloud",
+        "body": "Create several isolated local profiles while offline. There is no sign-up and no hosted server, and your master password and keys are never uploaded to a third party."
+      },
+      {
+        "title": "AutoFill and browser extension",
+        "body": "iPhone, iPad and Mac plug into system AutoFill. The desktop apps ship with an extension for Chrome, Edge and Brave that fills only on exactly matching HTTPS domains."
+      },
+      {
+        "title": "The kf command line for developers and AI agents",
+        "body": "<code>kf run</code> injects credentials only into the child process's environment variables and masks them in its output. Master password and biometric prompts always happen in the desktop app, never in the terminal."
+      },
+      {
+        "title": "Multi-device sync under your control",
+        "body": "Devices on the same local network exchange ciphertext directly. When they are not online at the same time, you can add your own Synology NAS or self-hosted sync server."
+      },
+      {
+        "title": "Move over from 1Password",
+        "body": "On Mac and Windows, import a <code>.1pux</code> or <code>.csv</code> export, or read directly through the 1Password CLI without leaving plaintext on disk."
+      }
+    ],
+    "platformsTitle": "Platforms at a glance",
+    "platformsLead": "Every platform is available in 简体中文, 繁體中文, English, 日本語 and Русский.",
+    "platformCols": ["Platform", "What it does", "On-device protection"],
+    "platforms": [
+      ["iPhone / iPad", "System AutoFill, adding verification codes by camera or screen scan, sync over the local network and sync server", "Apple Keychain (this device only, not synced with iCloud) and complete file protection"],
+      ["Mac", "Native desktop app, browser extension, <code>kf</code> command line, 1Password migration", "Apple Keychain (this device only)"],
+      ["Windows", "Native Rust desktop app, browser extension, <code>kf.exe</code> command line, 1Password migration", "Windows DPAPI; talks to the browser over a named pipe with no localhost port open"],
+      ["Android", "Native Jetpack Compose client, adding verification codes by scan, sync over the local network and sync server", "Hardware-backed Android Keystore wrapping, with screenshots and system backup disabled"],
+      ["Chrome / Edge / Brave", "Exact-domain AutoFill, saving and updating logins", "Encrypted tunnel to the desktop app, confirmed with a 6-digit code when pairing"],
+      ["Synology DSM 7 / self-hosted server", "Append-only ciphertext sync server", "Stores only anonymous spaces and ciphertext and never touches any key"]
+    ]
+  },
+  "how": {
+    "title": "How it works",
+    "lead": "Keyfold keeps the keys that open the lock apart from the ciphertext in the safe. Taking any single piece on its own reveals nothing about your data.",
+    "steps": [
+      {
+        "title": "Two keys unlock together",
+        "body": "Unlocking takes both the master password you remember and a 256-bit Secret Key generated on your device. Argon2id combines them into an unlock key that exists only briefly in memory.",
+        "tag": "Argon2id · 64 MiB · 3 iterations · 4 lanes"
+      },
+      {
+        "title": "Unwrap the vault root key",
+        "body": "The unlock key does one thing: it unwraps a randomly generated 256-bit vault root key. Changing your master password only rewraps this root key, with no need to rewrite past data.",
+        "tag": "AES-256-GCM · 115-byte key wrap"
+      },
+      {
+        "title": "A new key for every save",
+        "body": "The root key never encrypts items directly. Each new item or edit derives its own subkey, which seals the title, domain, username, password, verification code seed and notes together.",
+        "tag": "HKDF-SHA-256 → AES-256-GCM"
+      },
+      {
+        "title": "Only ciphertext is stored and synced",
+        "body": "Each sealed object is named by its own SHA-256 and never changes. Whether it is written locally, sent directly over the local network or relayed by a self-hosted server, the same ciphertext travels.",
+        "tag": "&lt;sha256&gt;.kfobj"
+      }
+    ],
+    "boundaryTitle": "What stays where",
+    "boundaries": [
+      {
+        "title": "Only in your head",
+        "body": "Your master password. It is never written to disk, never uploaded, and never sent when pairing a new device."
+      },
+      {
+        "title": "Only on this device",
+        "body": "The Secret Key lives in the system's secure storage (Apple Keychain, Android Keystore, Windows DPAPI). The root key and plaintext stay in memory only while unlocked, and are wiped the moment you lock, move to the background or switch profile."
+      },
+      {
+        "title": "Allowed to leave the device",
+        "body": "Only integrity-authenticated ciphertext objects and the encrypted root key wrap."
+      }
+    ],
+    "pairingTitle": "Add a new device",
+    "pairingLead": "Done in person. The master password is never transmitted.",
+    "pairingSteps": [
+      "The new device starts receiving and shows its code name, a six-group security fingerprint and an 8-digit pairing code. The code is valid for 3 minutes and works once.",
+      "On the unlocked existing device, select the new device, compare the fingerprints group by group, and enter the pairing code once they match.",
+      "The existing device hands the Secret Key and the encrypted root key wrap to the new device using post-quantum hybrid encryption (X-Wing: ML-KEM-768 + X25519).",
+      "The new device still needs the master password to unlock."
+    ],
+    "syncTitle": "Multi-device sync",
+    "syncLead": "Two channels, one set of checks.",
+    "syncItems": [
+      "<strong>Direct over the local network.</strong> Paired devices sync automatically once unlocked on the same network, and verify each other again on every connection.",
+      "<strong>Synology or your own sync server.</strong> A relay that can only list, read and append ciphertext. It holds no keys and suits devices that are not online at the same time.",
+      "<strong>Verify before accepting.</strong> Each object is checked for size and SHA-256 first, then decrypted with end-to-end authentication, then checked for a continuous revision history.",
+      "<strong>No silent overwrites.</strong> When two devices edit the same item offline, both branches are kept until you merge them. A gap in history pauses sync and keeps the verified copy on this device.",
+      "<strong>Honest status.</strong> Data that only passed through the sync server shows as “Synced, not yet checked against another device”. It counts as verified only after a direct check against another device matches."
+    ]
+  },
+  "security": {
+    "title": "Security",
+    "lead": "Security is Keyfold's first principle. When convenience conflicts with security, protecting the confidentiality, integrity and recoverability of your data comes first.",
+    "principles": [
+      {
+        "title": "Two-factor unlock",
+        "body": "The master password and the 256-bit Secret Key are both required. With only the master password, or only the ciphertext on disk, an offline brute-force attack cannot succeed."
+      },
+      {
+        "title": "No plaintext on disk",
+        "body": "Domains, titles and usernames are encrypted too. File names are hashes of the ciphertext and reveal no website, account or item type."
+      },
+      {
+        "title": "Post-quantum pairing and dual signatures",
+        "body": "Device pairing uses X-Wing HPKE, and device authorization is signed with both ECDSA P-256 and ML-DSA-65, guarding against capture now and decryption by a quantum computer later."
+      },
+      {
+        "title": "The sync server is untrusted",
+        "body": "A compromised NAS or server still cannot read plaintext. Tampering is rejected by hashing and authenticated encryption, and hidden history is caught by revision checks."
+      },
+      {
+        "title": "Developer credentials stay out of AutoFill",
+        "body": "API keys, SSH private keys, database connections and secure notes never appear in web AutoFill suggestions, so they cannot be filled by mistake."
+      },
+      {
+        "title": "A memory-safe shared core",
+        "body": "Every platform shares one Rust cryptography core that forbids unsafe code. Sensitive data is zeroed on release, and every kind of authentication failure returns the same error."
+      }
+    ],
+    "algoTitle": "Algorithms in use",
+    "algoCols": ["Algorithm and standard", "Used for", "Key parameters"],
+    "algos": [
+      ["Argon2id v1.3<br><small>RFC 9106</small>", "Deriving the unlock key from the master password and Secret Key", "64 MiB, 3 iterations, 4 lanes by default; parameters below the floor are rejected"],
+      ["AES-256-GCM<br><small>NIST SP 800-38D</small>", "Wrapping the root key and sealing every item revision", "256-bit key, a fresh random nonce each time, verify before decrypt"],
+      ["HKDF-SHA-256<br><small>RFC 5869</small>", "Deriving an independent subkey for every write", "Separated by vault, key generation, purpose and revision"],
+      ["X-Wing HPKE<br><small>ML-KEM-768 + X25519</small>", "Delivering key material when pairing a new device", "One-time key pair, valid for 3 minutes, destroyed after use"],
+      ["ECDSA P-256 + ML-DSA-65<br><small>FIPS 186 / FIPS 204</small>", "Dual signatures on device authorization and checkpoints", "Both signatures must verify"],
+      ["ECDH P-256 + HKDF + AES-256-GCM", "Local encrypted tunnel between the browser extension, the <code>kf</code> command line and the desktop app", "No localhost port open, with anti-replay sequence numbers and a 6-digit verification code"],
+      ["SHA-256<br><small>FIPS 180-4</small>", "Content addressing of ciphertext, emergency kit checksum, pairing fingerprints", "Received ciphertext is checked against its digest before processing"],
+      ["TOTP<br><small>RFC 6238</small>", "Computing verification codes offline", "The seed is encrypted with the item, and codes are computed without any network access"]
+    ],
+    "threatTitle": "If one piece is compromised",
+    "threatCols": ["What is compromised", "What the attacker gets", "Why plaintext still stays out of reach"],
+    "threats": [
+      ["The whole vault folder is copied", "The encrypted root key wrap, ciphertext objects, local display names", "Everything is AES-256-GCM ciphertext under hashed file names, and both the master password and the system-protected Secret Key are missing"],
+      ["The Synology NAS or self-hosted server is breached", "Anonymous space identifiers, ciphertext objects, device access tokens", "The server has no master password, Secret Key or root key. Tampering is stopped by authenticated encryption, and dropped or hidden objects are exposed by history checks and direct device-to-device verification"],
+      ["Local network traffic is intercepted or replayed", "Encrypted sync frames, one-time pairing ciphertext", "Data is end-to-end encrypted. Pairing uses a six-group fingerprint check against man-in-the-middle attacks, and the pairing code is short-lived and works once"],
+      ["The master password leaks or is guessed", "The master password", "Without the 256-bit Secret Key the unlock key cannot be computed"],
+      ["The paper emergency kit is lost", "The Secret Key", "The emergency kit holds neither the master password nor the ciphertext vault, so it cannot decrypt anything alone"],
+      ["The system keychain, Keystore or DPAPI is read", "This device's Secret Key", "The system does not store the master password, which still has to be verified through Argon2id"]
+    ],
+    "auditTitle": "Not yet independently audited",
+    "auditBody": "Keyfold has complete end-to-end implementations and automated tests on every platform, but it has not yet passed a third-party cryptographic security audit. Until then, do not make it the only place you keep irreplaceable credentials, and keep another backup.",
+    "recoveryTitle": "No backdoor and no reset service",
+    "recoveryBody": "If you forget your master password or lose every copy of your Secret Key, no one can recover them for you, including the developer. Keep your emergency kit, master password and encrypted backup in separate places.",
+    "docsTitle": "Further reading",
+    "docs": {
+      "crypto": "Encryption and device unlock design",
+      "architecture": "Security architecture and trust boundaries",
+      "protocol": "Ciphertext sync protocol v0",
+      "cli": "kf command line security architecture",
+      "source": "View the source code on GitHub"
+    }
+  },
+  "download": {
+    "title": "Download",
+    "lead": "Installers are hosted on GitHub Releases with SHA-256 checksums. The desktop apps include the browser extension and the <code>kf</code> command line, so there is nothing else to download.",
+    "allReleases": "All GitHub Releases",
+    "pendingBtn": "Waiting for the first release",
+    "yourDevice": "This device",
+    "copy": "Copy",
+    "copied": "Copied",
+    "mac": {
+      "badge": "Apple Silicon · DMG",
+      "desc": "A directly distributed DMG containing the native desktop app, the browser extension and the <code>kf</code> command line.",
+      "list": [
+        "Requires macOS 15 or later (Apple Silicon)",
+        "Install the Chrome / Edge / Brave extension from inside the app",
+        "Add <code>kf</code> to your <code>PATH</code> from inside the app"
+      ],
+      "btn": "Download for macOS"
+    },
+    "win": {
+      "badge": "Windows 10 / 11 · x64",
+      "desc": "A single executable with no installer, containing the browser extension, the native messaging host and the <code>kf.exe</code> command line.",
+      "list": [
+        "Requires 64-bit Windows 10 or 11",
+        "Setting up the browser extension needs no administrator rights",
+        "Extract <code>kf.exe</code> and add it to your user <code>PATH</code> from inside the app"
+      ],
+      "btn": "Download for Windows"
+    },
+    "android": {
+      "badge": "arm64-v8a · x86_64 · APK",
+      "desc": "A native Jetpack Compose client built on the Rust cryptography core and hardware-backed Android Keystore.",
+      "list": [
+        "Requires Android 8.0 or later",
+        "Supports local network pairing, adding verification codes by scan, and a sync server",
+        "Check the SHA-256 below before installing"
+      ],
+      "btn": "Download Android APK"
+    },
+    "ios": {
+      "badge": "App Store",
+      "desc": "The iPhone and iPad apps are distributed through the Apple App Store and support system AutoFill.",
+      "list": [
+        "Requires iOS 18 or iPadOS 18 or later",
+        "The Secret Key is kept in this device's Keychain and is not synced with iCloud",
+        "Unlock quickly with Face ID or Touch ID"
+      ],
+      "btn": "Open the App Store",
+      "note": "Distributed only through the App Store"
+    },
+    "synology": {
+      "name": "Synology sync server",
+      "badge": "DSM 7.x · SPK",
+      "desc": "The optional self-hosted ciphertext sync server <code>keyfold-syncd</code>, installed manually in Package Center.",
+      "list": [
+        "Stores only anonymous, immutable ciphertext and never touches the master password or any key",
+        "Supports Intel / AMD (x86_64) and ARM64 (armv8) models",
+        "Can also be deployed on other servers with Docker Compose"
+      ],
+      "btnX64": "DSM x86_64",
+      "btnArm": "DSM ARMv8",
+      "btnReleases": "View Releases"
+    },
+    "verifyTitle": "Verify your download",
+    "verifyBody": "After downloading, compute the file's SHA-256 and compare it character by character with the value on the card or in <a href=\"{checksumsUrl}\">SHA256SUMS.txt</a>.",
+    "macNoteTitle": "Opening on macOS for the first time",
+    "macNoteBody": "The macOS app is distributed directly as a DMG rather than through the Mac App Store, so that the bundled <code>kf</code> can run normally in a terminal. If a build is not notarized by Apple and macOS says the developer cannot be verified, Control-click <code>Keyfold.app</code> in Finder and choose Open, or click Open Anyway in System Settings → Privacy &amp; Security.",
+    "historyTitle": "Last {limit} releases",
+    "historyLead": "Find earlier versions on GitHub Releases.",
+    "historyAll": "View all past releases",
+    "historyEmpty": "No releases have been published yet.",
+    "latestBadge": "Latest",
+    "prereleaseBadge": "Pre-release",
+    "releaseNotes": "Release notes",
+    "noAssets": "No files attached"
+  },
+  "support": {
+    "title": "Support",
+    "lead": "Common questions about creating a vault, turning on AutoFill and connecting devices.",
+    "faq": [
+      {
+        "q": "How do I create my first vault?",
+        "a": "Choose “Create your first profile”, then name it and set a master password. Copy the entire emergency kit offline, then type its highlighted third group to finish. Keep the emergency kit, your master password and a current encrypted backup in separate safe places."
+      },
+      {
+        "q": "What if the system or browser shows no AutoFill suggestions?",
+        "a": "On iPhone, iPad or Mac, open Settings → General → AutoFill &amp; Passwords and enable Keyfold. For desktop Chrome / Edge / Brave, open Browser Extensions inside Keyfold, follow the steps to load the bundled extension and enter the 6-digit code. Only login items appear in suggestions. API keys, server and database credentials, and secure notes do not."
+      },
+      {
+        "q": "How do I connect a second device?",
+        "a": "Put both devices on the same local network and allow local network access. Pair from an unlocked device and compare the fingerprints shown on both devices group by group. Stop pairing if they differ. For a self-hosted sync server, check its HTTPS address, certificate and device authorization. After a successful transfer, you still need to check the version against another trusted device."
+      },
+      {
+        "q": "What if I forget my master password or lose a device?",
+        "a": "Keep any working device and encrypted files intact. An emergency kit alone cannot restore a vault, and the developer cannot reset your master password. Do not uninstall the app or clear its data until you have confirmed your recovery materials are complete."
+      },
+      {
+        "q": "Does Keyfold need an account or an internet connection?",
+        "a": "No. Creating, unlocking and managing a vault all work offline. Network connections happen only when you choose to turn on local network sync or a self-hosted sync server."
+      },
+      {
+        "q": "Does Keyfold collect my data?",
+        "a": "No. The apps contain no advertising or analytics SDKs, and the developer runs no hosted vault service. See the <a href=\"{privacyUrl}\">privacy policy</a> for details."
+      }
+    ],
+    "contactTitle": "Get help from the project",
+    "contactBody": "<a href=\"{issuesUrl}\">Open a public GitHub issue</a> with your device model, OS and app versions, and steps that reproduce the problem using dummy data. Never post passwords, keys, emergency kits, QR codes, vault files, identifying screenshots or private server addresses."
+  },
+  "privacy": {
+    "eyebrow": "iOS · iPadOS · macOS · Android · Windows / 14 December 2026",
+    "title": "Keyfold privacy policy",
+    "intro": "Keyfold works offline without a cloud account. The developer does not collect data through these apps, run a hosted vault service, track users or include advertising or analytics SDKs.",
+    "sections": [
+      {
+        "h": "On your device",
+        "p": [
+          "The app encrypts vault entries, including passwords, verification code seeds and notes, on your device. It stores keys in the system Keychain and keeps local profile and sync information, such as display names, device references and preferences, separately. The app and its AutoFill extension use a shared container and Keychain group. The operating system handles biometric checks. Keyfold does not receive biometric templates."
+        ]
+      },
+      {
+        "h": "AutoFill, import and permissions",
+        "p": [
+          "When enabled, AutoFill can register login domains, usernames and item references with the system to suggest matches. Selected credentials are provided to the requesting app or website through system AutoFill. Check the destination before filling. Copying an item places it on the system clipboard, where other software may have access.",
+          "Depending on the platform and feature you choose, the app may process camera frames, a selected image, screen content, clipboard contents or imported files locally to read codes or import entries. You can decline permissions or revoke them in system settings. Manage original exports and any copies separately."
+        ]
+      },
+      {
+        "h": "Pairing and optional sync",
+        "p": [
+          "Local discovery may advertise a service and device information to nearby devices. Pairing transfers protected key material between devices you authorize. Sync sends encrypted vault data to your peers or the server you configure. Its operator may see connection and sync metadata, including IP addresses, object identifiers, sizes and request times. You control the destination and its retention settings. The developer does not operate that server or receive your master password."
+        ]
+      },
+      {
+        "h": "Retention and removal",
+        "p": [
+          "Local files, Keychain entries, sync history, exports and backups can have different lifetimes. Removing an app may leave Keychain items and remote copies. Disable AutoFill and sync, revoke server tokens and manage copies on each device, server and backup location. Verify recovery before deleting anything. The developer cannot recover or remotely erase your vault."
+        ]
+      },
+      {
+        "h": "Support and changes",
+        "p": [
+          "These pages and the public issue tracker are hosted by GitHub. Visiting them is subject to <a href=\"https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement\">GitHub’s privacy statement</a>. Anyone can see what you post in a public issue. For privacy questions, <a href=\"{issuesUrl}\">contact the project</a> without sharing secrets or private identifiers. We will update the date on this page when this policy changes."
+        ]
+      }
+    ]
+  },
+  "footer": {
+    "tagline": "All your keys. One fold.",
+    "audit": "Keyfold has not yet been independently audited.",
+    "updated": "Page updated {date}"
+  }
+}

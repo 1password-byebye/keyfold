@@ -14,6 +14,23 @@
 
 ---
 
+## 官网结构与多语言
+
+官网由 `scripts/build-pages.mjs` 按语言生成静态页面，包含产品介绍、工作原理、安全方案、下载、技术支持和隐私政策。
+
+- **默认语言是简体中文**，发布在站点根目录（`index.html`、`privacy.html`）。繁體中文、English、日本語、Русский 分别发布在 `zh-Hant/`、`en/`、`ja/`、`ru/`。
+- **文案在 `site/locales/<语言>.json`**。以 `zh-Hans.json` 为准，其他语言缺少键、多出键或占位符（如 `{tag}`）不一致时，构建直接失败。
+- **样式和脚本**在 `site/style.css` 与 `site/site.js`。页面不依赖脚本也能完整浏览，脚本只负责记住访客选过的语言、复制校验值和标出当前设备对应的安装包。
+- **旧链接仍然有效**：`privacy.html#en` 和 `./#en` 会跳转到英文页面。App Store Connect 里的英文链接可以直接改填 `en/privacy.html` 和 `en/#support`。
+- **iPhone / iPad 的 App Store 链接**通过 `--app-store-url` 或环境变量 `KEYFOLD_APP_STORE_URL` 传入，未设置时卡片只显示文字提示。使用自定义域名时用 `--site-url` 或 `KEYFOLD_SITE_URL` 指定站点地址。
+
+本地预览（不访问 GitHub API，用一份 Release 样例数据）：
+
+```bash
+node scripts/build-pages.mjs --out dist/pages --fixtures path/to/releases.json
+python3 -m http.server --directory dist/pages 8080
+```
+
 ## 产物清单（CLI 与浏览器扩展随 PC 安装包分发）
 
 每次打 Tag（如 `v0.1.0`）会在 GitHub Release 上传以下文件：
