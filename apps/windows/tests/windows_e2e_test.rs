@@ -1908,11 +1908,13 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
     use std::path::PathBuf;
     use std::process::Command;
 
-    let kf_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../core/target/debug/kf");
+    let kf_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../core/target/debug/kf{}",
+        std::env::consts::EXE_SUFFIX
+    ));
     assert!(
         kf_bin.is_file(),
-        "Build core/target/debug/kf first (`cd core && cargo build --offline -p keyfold-cli --bin kf`)"
+        "Build core/target/debug/kf first (`cd core && cargo build -p keyfold-cli --bin kf`)"
     );
 
     let tmp = TempVaultDir::new("cli-e2e");

@@ -10,14 +10,17 @@
 
 use std::env;
 use std::io::{IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
 use keyfold_native_host::default_vault_dir;
-use keyfold_native_host::desktop_ipc::{
-    DesktopRelay, default_cli_ipc_endpoint, read_frame, write_frame,
-};
+use keyfold_native_host::desktop_ipc::{DesktopRelay, default_cli_ipc_endpoint};
+#[cfg(target_os = "macos")]
+use keyfold_native_host::desktop_ipc::{read_frame, write_frame};
 use keyfold_native_host::json::{JsonValue, jstr, obj, parse_json};
 use keyfold_native_host::tunnel::{PendingClientHandshake, TunnelClient, TunnelDomain};
 
@@ -83,6 +86,7 @@ impl std::fmt::Display for CliRpcError {
 
 enum TransportStream {
     Direct(DesktopRelay),
+    #[cfg(target_os = "macos")]
     RelayChild {
         child: Child,
         stdin: ChildStdin,
@@ -90,6 +94,7 @@ enum TransportStream {
     },
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for TransportStream {
     fn drop(&mut self) {
         if let Self::RelayChild { child, .. } = self {
@@ -103,6 +108,7 @@ impl TransportStream {
     fn send_frame(&mut self, frame: &str) -> Result<(), &'static str> {
         match self {
             Self::Direct(relay) => relay.send_frame(frame),
+            #[cfg(target_os = "macos")]
             Self::RelayChild { stdin, .. } => write_frame(stdin, frame.as_bytes()),
         }
     }
@@ -110,6 +116,7 @@ impl TransportStream {
     fn recv_frame(&mut self) -> Result<String, &'static str> {
         match self {
             Self::Direct(relay) => relay.recv_frame(),
+            #[cfg(target_os = "macos")]
             Self::RelayChild { stdout, .. } => {
                 String::from_utf8(read_frame(stdout)?).map_err(|_| "invalid_utf8")
             }
@@ -117,8 +124,10 @@ impl TransportStream {
     }
 
     fn set_read_timeout(&self, timeout: Option<Duration>) {
-        if let Self::Direct(relay) = self {
-            relay.set_read_timeout(timeout);
+        match self {
+            Self::Direct(relay) => relay.set_read_timeout(timeout),
+            #[cfg(target_os = "macos")]
+            Self::RelayChild { .. } => {}
         }
     }
 }
