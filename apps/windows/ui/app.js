@@ -196,6 +196,10 @@ function computeQuickCopy(acc) {
     return { label: t('dev.quickCopySsh'), hint: cmd, value: cmd };
   }
   if (kind === 'database' && m.host) {
+    // Credentials are optional: leave them out of the URL instead of printing `:@`.
+    const dbAuth = (masked) => (acc.username
+      ? `${acc.username}${acc.password ? `:${masked ? '••••' : acc.password}` : ''}@`
+      : '');
     const eng = (m.dbEngine || 'PostgreSQL').toLowerCase();
     const db = m.databaseName || '';
     if (eng.includes('redis')) {
@@ -204,15 +208,15 @@ function computeQuickCopy(acc) {
     }
     if (eng.includes('mongo')) {
       const p = m.port || '27017';
-      return { label: t('dev.quickCopyDb'), hint: `mongodb://${acc.username}:••••@${m.host}:${p}/${db}`, value: `mongodb://${acc.username}:${acc.password}@${m.host}:${p}/${db}` };
+      return { label: t('dev.quickCopyDb'), hint: `mongodb://${dbAuth(true)}${m.host}:${p}/${db}`, value: `mongodb://${dbAuth(false)}${m.host}:${p}/${db}` };
     }
     if (eng.includes('mysql')) {
       const p = m.port || '3306';
-      return { label: t('dev.quickCopyDb'), hint: `mysql://${acc.username}:••••@${m.host}:${p}/${db}`, value: `mysql://${acc.username}:${acc.password}@${m.host}:${p}/${db}` };
+      return { label: t('dev.quickCopyDb'), hint: `mysql://${dbAuth(true)}${m.host}:${p}/${db}`, value: `mysql://${dbAuth(false)}${m.host}:${p}/${db}` };
     }
     const p = m.port || '5432';
     const ssl = m.sslMode ? `?sslmode=${m.sslMode}` : '';
-    return { label: t('dev.quickCopyDb'), hint: `postgresql://${acc.username}:••••@${m.host}:${p}/${db}${ssl}`, value: `postgresql://${acc.username}:${acc.password}@${m.host}:${p}/${db}${ssl}` };
+    return { label: t('dev.quickCopyDb'), hint: `postgresql://${dbAuth(true)}${m.host}:${p}/${db}${ssl}`, value: `postgresql://${dbAuth(false)}${m.host}:${p}/${db}${ssl}` };
   }
   if (kind === 'secureNote' && acc.notes) {
     return { label: t('dev.quickCopyNote'), hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${acc.notes.length}`, value: acc.notes };
@@ -551,8 +555,9 @@ function renderDetailColumn() {
   const accVault = vaultById(acc.vaultId);
   const allVaults = state.vaults || [];
 
-  const showUser = kind === 'login' || Boolean(acc.username);
-  const showPw = kind === 'login' || Boolean(acc.password);
+  // Usernames and passwords are optional for every kind: only show the rows that have a value.
+  const showUser = Boolean(acc.username);
+  const showPw = Boolean(acc.password);
 
   const metaRows = [];
   const addMeta = (label, val, mono = false) => {
@@ -619,7 +624,7 @@ function renderDetailColumn() {
             <div class="account-pills">
               ${group.accounts.map((a, idx) => `
                 <button class="acc-pill ${a.id === acc.id ? 'active' : ''}" data-acc-id="${esc(a.id)}" aria-pressed="${a.id === acc.id}">
-                  <span class="acc-pill-name">${esc(a.username || a.title)}</span>${idx === 0 && isMultiAccount ? `<span class="acc-default">${esc(t('chrome.defaultAccount'))}</span>` : ''}
+                  <span class="acc-pill-name">${esc(a.username || t('account.noUsername'))}</span>${idx === 0 && isMultiAccount ? `<span class="acc-default">${esc(t('chrome.defaultAccount'))}</span>` : ''}
                 </button>`).join('')}
               <button id="btnDetAddSame" class="acc-pill add">${ico('plus')}<span>${esc(t('account.add'))}</span></button>
             </div>
@@ -627,7 +632,7 @@ function renderDetailColumn() {
         <div class="account-bar">
           <div class="account-bar-info">
             ${isMultiAccount ? `
-              <span class="account-bar-name">${esc(acc.username || acc.title)}</span>
+              <span class="account-bar-name">${esc(acc.username || t('account.noUsername'))}</span>
               ${acc.id === group.accounts[0].id
                 ? `<span class="pill">${esc(t('account.defaultBadge'))}</span>`
                 : `<button id="btnSetDefaultAcc" class="btn link sm">${esc(t('account.setDefault'))}</button>`}` : ''}
@@ -810,7 +815,7 @@ function renderDetailColumn() {
   });
   $('btnSetDefaultAcc')?.addEventListener('click', async () => {
     await api('/api/items/default-account', { accountId: acc.id, domain: group.domain });
-    showToast(t('account.setDefaultToast', { name: acc.username }));
+    showToast(t('account.setDefaultToast', { name: acc.username || t('account.noUsername') }));
     await refreshAll();
   });
   det.querySelectorAll('[data-acc-id]').forEach((b) => {
@@ -1038,8 +1043,9 @@ function renderLifecycleDetailColumn(det, mode) {
   const accDomains = itemDomains(acc);
   const accVault = vaultById(acc.vaultId);
   const days = mode === 'trash' ? daysRemainingInTrash(acc) : 0;
-  const showUser = kind === 'login' || Boolean(acc.username);
-  const showPw = kind === 'login' || Boolean(acc.password);
+  // Usernames and passwords are optional for every kind: only show the rows that have a value.
+  const showUser = Boolean(acc.username);
+  const showPw = Boolean(acc.password);
 
   const bannerHtml = mode === 'trash'
     ? `<div class="lifecycle-banner danger">${ico('recentlyDeleted')}<span>${esc(t('item.deletedBanner', { days }))}</span></div>`
@@ -2941,7 +2947,14 @@ function openItemEditorModal(existing, prefill = {}) {
           password: resolvedPass,
           notes: $('edNotes').value.trim(),
           devMeta,
-          sections: customSections
+          // A field left unnamed takes the name of its type.
+          sections: customSections.map((sec) => ({
+            ...sec,
+            fields: (sec.fields || []).map((f) => ({
+              ...f,
+              label: String(f.label || '').trim() || getFieldTypes().find((x) => x.id === f.type)?.title || f.type
+            }))
+          }))
         });
         closeModal();
         selectedAccountId = saved.id;

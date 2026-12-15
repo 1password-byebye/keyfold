@@ -451,16 +451,14 @@ export class LocalEncryptedVault {
       const parsed = normalizeDomains(rawDomains);
       if (parsed === null) throw new Error('invalid_domain');
       cleanDomains = parsed;
-      if (!cleanUser || !password) throw new Error('empty_required_fields');
+      // Username and password are optional; a login only needs a name or a domain.
+      if (!cleanTitle && !cleanDomains.length && !existingById?.title) throw new Error('empty_title');
     } else {
       if (!cleanTitle) throw new Error('empty_title');
       if (rawDomains.some((d) => String(d || '').trim())) {
         const parsed = normalizeDomains(rawDomains);
         if (parsed === null) throw new Error('invalid_domain');
         cleanDomains = parsed;
-      }
-      if (kind === 'apiCredential' && !cleanUser && !password) {
-        throw new Error('empty_required_fields');
       }
       if (kind === 'server' && !(cleanMeta.host || cleanDomains[0])) {
         throw new Error('empty_host');
@@ -481,7 +479,9 @@ export class LocalEncryptedVault {
     const targetReg = cleanDomain ? registrableDomain(cleanDomain) : '';
     const existing =
       existingById ||
-      (kind === 'login' && targetReg
+      // Without an id, a save updates the account with the same username on that site.
+      // Username-less accounts never match each other, so they are always added.
+      (kind === 'login' && targetReg && cleanUser
         ? this._items.find((i) => {
             const doms = Array.isArray(i.domains) ? i.domains : (i.domain ? [i.domain] : []);
             return normalizeItemKind(i.itemKind) === 'login' && doms[0] && registrableDomain(doms[0]) === targetReg && i.username === cleanUser;

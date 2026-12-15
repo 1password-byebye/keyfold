@@ -660,10 +660,11 @@ private fun PlatformGroupRowCard(
                 }
                 Text(
                     when {
-                        group.isMultiAccount -> "默认：${group.primaryAccount.username} · ${group.displayDomain}"
+                        group.isMultiAccount -> "默认：${group.primaryAccount.accountLabel()} · ${group.displayDomain}"
                         group.itemKind == VaultItemKind.LOGIN -> {
-                            val d = group.displayDomain
-                            if (d.isNotEmpty()) "${group.primaryAccount.username} · $d" else group.primaryAccount.username
+                            listOf(group.primaryAccount.username, group.displayDomain)
+                                .filter { it.isNotEmpty() }
+                                .joinToString(" · ")
                         }
                         else -> group.primaryAccount.subtitleText
                     },
@@ -793,7 +794,7 @@ fun PlatformAccountsScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(primary.username, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(primary.accountLabel(), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text("点此查看账号详情和验证码", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
                 }
 
@@ -865,7 +866,7 @@ fun PlatformAccountsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(acc.username, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(acc.accountLabel(), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
                                 if (acc.primaryOTPField != null) "已设置动态验证码" else "查看账号详情",
                                 color = palette.muted,
@@ -892,11 +893,12 @@ fun PlatformAccountsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     accounts.forEach { acc ->
                         val isDef = acc.id == primary.id
+                        val accLabel = acc.accountLabel()
                         Surface(
                             onClick = {
                                 controller.setDefaultAccount(acc.id, domain)
                                 showDefaultPicker = false
-                                onToast("已将 ${acc.username} 设为默认账号")
+                                onToast("已将 $accLabel 设为默认账号")
                             },
                             shape = RoundedCornerShape(14.dp),
                             color = if (isDef) palette.wash else palette.card
@@ -908,7 +910,7 @@ fun PlatformAccountsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(acc.username, color = palette.ink, fontWeight = FontWeight.Medium)
+                                Text(accLabel, color = palette.ink, fontWeight = FontWeight.Medium)
                                 if (isDef) Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand)
                             }
                         }
@@ -1071,7 +1073,7 @@ fun AccountDetailScreen(
                         border = BorderStroke(0.75.dp, if (current) palette.action else palette.line)
                     ) {
                         Text(
-                            acc.username,
+                            acc.accountLabel(),
                             color = if (current) Color.White else palette.ink,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1083,8 +1085,8 @@ fun AccountDetailScreen(
         }
 
         // Core Credentials Card (tailored labels per itemKind)
-        val showUserRow = kind == VaultItemKind.LOGIN || item.username.isNotBlank()
-        val showSecretRow = kind == VaultItemKind.LOGIN || item.password.isNotBlank()
+        val showUserRow = item.username.isNotBlank()
+        val showSecretRow = item.password.isNotBlank()
         if (showUserRow || showSecretRow) {
             GroupedCard(contentPadding = 0.dp) {
                 if (showUserRow) {
@@ -1468,7 +1470,12 @@ private fun DevMetadataDetailCard(
         }
         VaultItemKind.DATABASE -> {
             val eng = m.dbEngine.ifBlank { "postgresql" }.lowercase()
-            "$eng://${item.username}:••••••@${m.host}/${m.databaseName}"
+            val auth = when {
+                item.username.isBlank() -> ""
+                item.password.isBlank() -> "${item.username}@"
+                else -> "${item.username}:••••••@"
+            }
+            "$eng://$auth${m.host}/${m.databaseName}"
         }
         VaultItemKind.SECURE_NOTE -> "加密正文（点击安全复制到 45 秒临时剪贴板）"
         VaultItemKind.LOGIN -> ""

@@ -14,6 +14,9 @@
   "account_defaultBadge": {
     "message": "Основной аккаунт"
   },
+  "account_noUsername": {
+    "message": "Без имени пользователя"
+  },
   "account_samePlatformCount": {
     "message": "Аккаунты на этой платформе ({count})"
   },

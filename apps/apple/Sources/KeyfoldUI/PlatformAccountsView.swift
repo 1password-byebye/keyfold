@@ -103,7 +103,7 @@ public struct PlatformAccountsView: View {
                                                 VaultPillBadge(vault: v)
                                             }
                                         }
-                                        Text(primary.username)
+                                        Text(primary.accountLabel)
                                             .font(.system(size: 16, weight: .semibold))
                                             .foregroundStyle(Indigo21.ink)
                                             .lineLimit(2)
@@ -164,7 +164,7 @@ public struct PlatformAccountsView: View {
                                             .frame(width: 39, height: 39)
 
                                             VStack(alignment: .leading, spacing: 3) {
-                                                Text(acc.username)
+                                                Text(acc.accountLabel)
                                                     .font(.system(size: 16, weight: .semibold))
                                                     .foregroundStyle(Indigo21.ink)
                                                     .lineLimit(2)
@@ -237,7 +237,7 @@ public struct PlatformAccountsView: View {
                 vault: vault,
                 domain: domain,
                 onSelected: { user in
-                    showToast("已将 \(user) 设为默认账号")
+                    showToast(kfTr("account.setDefaultToast", ["name": user]))
                 }
             )
             .presentationDetents([.medium])
@@ -312,7 +312,7 @@ public struct SelectDefaultAccountSheet: View {
                     if idx > 0 { InsetDivider(leading: 68) }
                     Button {
                         vault.setDefaultAccount(acc.id, forDomain: domain)
-                        onSelected(acc.username)
+                        onSelected(acc.accountLabel)
                         dismiss()
                     } label: {
                         HStack(spacing: 12) {
@@ -324,7 +324,7 @@ public struct SelectDefaultAccountSheet: View {
                             }
                             .frame(width: 39, height: 39)
 
-                            Text(acc.username)
+                            Text(acc.accountLabel)
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(Indigo21.ink)
                             Spacer()

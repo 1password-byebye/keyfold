@@ -34,13 +34,24 @@ public struct AutoFillIndexEntry: Sendable, Equatable {
     public let domain: String
     public let username: String
     public let recordRef: AutoFillRecordRef
+    /// `false` for records saved without a username or password: they are never offered as a
+    /// password suggestion, but can still supply a one-time code.
+    public let hasPassword: Bool
     public let hasOTP: Bool
     public let rank: Int
 
-    public init(domain: String, username: String, recordRef: AutoFillRecordRef, hasOTP: Bool, rank: Int) {
+    public init(
+        domain: String,
+        username: String,
+        recordRef: AutoFillRecordRef,
+        hasPassword: Bool = true,
+        hasOTP: Bool,
+        rank: Int
+    ) {
         self.domain = domain
         self.username = username
         self.recordRef = recordRef
+        self.hasPassword = hasPassword
         self.hasOTP = hasOTP
         self.rank = rank
     }
@@ -95,7 +106,11 @@ public enum AutoFillIdentitySync {
         for item in items {
             guard item.itemKind == .login else { continue }
             let cleanUser = item.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cleanUser.isEmpty else { continue }
+            let hasPassword = !cleanUser.isEmpty && !item.password.isEmpty
+            let hasOTP = item.primaryOTPField != nil
+            // Nothing the system could fill in: skip. Code-only records are labelled by title.
+            guard hasPassword || hasOTP else { continue }
+            let label = cleanUser.isEmpty ? item.title : cleanUser
 
             var indexedDomains: [String] = []
             var seen: Set<String> = []
@@ -126,9 +141,10 @@ public enum AutoFillIdentitySync {
                 entries.append(
                     AutoFillIndexEntry(
                         domain: dom,
-                        username: cleanUser,
+                        username: label,
                         recordRef: AutoFillRecordRef(spaceID: spaceID, itemID: item.id),
-                        hasOTP: item.primaryOTPField != nil,
+                        hasPassword: hasPassword,
+                        hasOTP: hasOTP,
                         rank: rank
                     )
                 )
@@ -154,13 +170,15 @@ public enum AutoFillIdentitySync {
 
         for entry in entries {
             let service = ASCredentialServiceIdentifier(identifier: entry.domain, type: .domain)
-            let pwdIdentity = ASPasswordCredentialIdentity(
-                serviceIdentifier: service,
-                user: entry.username,
-                recordIdentifier: entry.recordRef.encoded
-            )
-            pwdIdentity.rank = entry.rank
-            identities.append(pwdIdentity)
+            if entry.hasPassword {
+                let pwdIdentity = ASPasswordCredentialIdentity(
+                    serviceIdentifier: service,
+                    user: entry.username,
+                    recordIdentifier: entry.recordRef.encoded
+                )
+                pwdIdentity.rank = entry.rank
+                identities.append(pwdIdentity)
+            }
 
             if entry.hasOTP {
                 let otpIdentity = ASOneTimeCodeCredentialIdentity(

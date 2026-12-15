@@ -592,7 +592,7 @@ async function loadVaultItems() {
         const doms = Array.isArray(it.domains) && it.domains.length ? it.domains : (it.domain ? [it.domain] : []);
         const domLabel = doms.length > 1 ? `${doms[0]} +${doms.length - 1}` : (doms[0] || '');
         const sub = kind === 'login'
-          ? `${it.username || ''}${domLabel ? ` · ${domLabel}` : ''}`
+          ? [it.username, domLabel].filter(Boolean).join(' · ')
           : (it.subtitle || it.username || km.title);
         const badge = kind !== 'login'
           ? `<span class="pill dev">${esc(km.short)}</span>`
@@ -677,8 +677,9 @@ async function openDetail(itemId) {
     };
 
     const renderDetailBody = () => {
-      const showUser = kind === 'login' || Boolean(creds.username);
-      const showPw = kind === 'login' || Boolean(creds.password);
+      // Usernames and passwords are optional for every kind: only show the rows that have a value.
+      const showUser = Boolean(creds.username);
+      const showPw = Boolean(creds.password);
       const metaRows = buildMetaRows();
       const hasSshPem = kind === 'server' && Boolean(m.sshPrivateKey && m.sshPrivateKey.trim());
 

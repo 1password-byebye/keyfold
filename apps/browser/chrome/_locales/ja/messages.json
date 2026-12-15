@@ -14,6 +14,9 @@
   "account_defaultBadge": {
     "message": "既定のアカウント"
   },
+  "account_noUsername": {
+    "message": "ユーザー名なし"
+  },
   "account_samePlatformCount": {
     "message": "同じプラットフォームのアカウント（{count}）"
   },

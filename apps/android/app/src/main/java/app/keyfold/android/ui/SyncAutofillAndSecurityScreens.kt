@@ -1005,12 +1005,13 @@ fun AutofillPreviewScreen(
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     matchedAccounts.forEachIndexed { idx, acc ->
+                        val accLabel = acc.accountLabel()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
                                     SecureClipboardHelper.copySensitive(context, "Keyfold 密码", acc.password)
-                                    onToast("已安全复制 ${acc.username} 的密码（45 秒后清空）")
+                                    onToast("已安全复制 $accLabel 的密码（45 秒后清空）")
                                 }
                                 .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1018,7 +1019,7 @@ fun AutofillPreviewScreen(
                         ) {
                             Column {
                                 Text(
-                                    acc.username + if (idx == 0) "（默认）" else "",
+                                    accLabel + if (idx == 0) "（默认）" else "",
                                     color = palette.ink,
                                     fontWeight = FontWeight.SemiBold
                                 )

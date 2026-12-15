@@ -700,5 +700,6 @@
   "account.add": "Add Account",
   "account.defaultBadge": "Default account",
   "account.setDefault": "Set as Default",
-  "account.setDefaultToast": "{name} is now the default account"
+  "account.setDefaultToast": "{name} is now the default account",
+  "account.noUsername": "No username"
 }

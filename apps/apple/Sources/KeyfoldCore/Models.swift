@@ -1282,11 +1282,17 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         return first
     }
 
+    /// Name shown wherever one account has to be told apart from its siblings
+    /// (switcher chips, default-account pickers, toasts). Usernames are optional.
+    public var accountLabel: String {
+        username.isEmpty ? kfTr("account.noUsername") : username
+    }
+
     /// Human-readable subtitle tailored to the item kind.
     public var subtitleText: String {
         switch itemKind {
         case .login:
-            return username
+            return username.isEmpty ? displayDomainsSummary : username
         case .apiCredential:
             let parts = [devMeta.provider, username, devMeta.endpoint]
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

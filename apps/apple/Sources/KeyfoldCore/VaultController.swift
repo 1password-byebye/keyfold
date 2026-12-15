@@ -25,6 +25,9 @@ public enum VaultSortOrder: String, CaseIterable, Sendable, Equatable {
 public enum VaultActionError: LocalizedError, Equatable, Sendable {
     case locked
     case emptyRequiredFields
+    case missingTitle
+    case missingHost
+    case missingNoteBody
     case invalidDomain
     case duplicateUsername
     case duplicateIdentityName
@@ -38,7 +41,10 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .locked: return "保险库已锁定，请先解锁"
-        case .emptyRequiredFields: return "请填写必填项（平台名称、用户名和密码）"
+        case .emptyRequiredFields: return "请填写必填项"
+        case .missingTitle: return "请填写名称"
+        case .missingHost: return "请填写主机地址"
+        case .missingNoteBody: return "请填写加密笔记或密钥正文"
         case .invalidDomain: return kfTr("editor.invalidDomain")
         case .duplicateUsername: return "这个用户名已存在，请打开原账号编辑"
         case .duplicateIdentityName: return "请选择其他名称，以便区分身份"
@@ -1437,33 +1443,28 @@ public final class VaultController: ObservableObject {
             cleanTitle = ""
         }
 
+        // Only what identifies a record is required: its name, plus the host of a server /
+        // database and the body of a secure note. Usernames, passwords and keys are optional
+        // everywhere, so a record can start as just a name, a one-time code or a few fields.
+        guard !cleanTitle.isEmpty else {
+            throw VaultActionError.missingTitle
+        }
         switch itemKind {
         case .login:
-            guard !cleanTitle.isEmpty, !cleanUser.isEmpty, !password.isEmpty else {
-                throw VaultActionError.emptyRequiredFields
-            }
-            if !cleanDomains.isEmpty,
+            // Accounts without a username cannot collide; they stay distinguishable by content.
+            if !cleanUser.isEmpty, !cleanDomains.isEmpty,
                existingSiteInVault.contains(where: { $0.username == cleanUser && $0.id != existingID }) {
                 throw VaultActionError.duplicateUsername
             }
         case .apiCredential:
-            guard !cleanTitle.isEmpty, (!cleanUser.isEmpty || !password.isEmpty) else {
-                throw VaultActionError.emptyRequiredFields
-            }
-        case .server:
-            guard !cleanTitle.isEmpty,
-                  !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  (!cleanUser.isEmpty || !password.isEmpty || !devMeta.sshPrivateKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else {
-                throw VaultActionError.emptyRequiredFields
-            }
-        case .database:
-            guard !cleanTitle.isEmpty,
-                  !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw VaultActionError.emptyRequiredFields
+            break
+        case .server, .database:
+            guard !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw VaultActionError.missingHost
             }
         case .secureNote:
-            guard !cleanTitle.isEmpty, !cleanNotes.isEmpty else {
-                throw VaultActionError.emptyRequiredFields
+            guard !cleanNotes.isEmpty else {
+                throw VaultActionError.missingNoteBody
             }
         }
 

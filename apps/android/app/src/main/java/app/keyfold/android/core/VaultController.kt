@@ -1285,28 +1285,23 @@ class VaultController(
             throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写条目名称")
         }
 
+        // Usernames, passwords and keys are optional for every kind; only the name, the host of
+        // a server / database and the body of a secure note identify a record.
         when (itemKind) {
             VaultItemKind.LOGIN -> {
-                if (cleanUser.isEmpty() || password.isEmpty()) {
-                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写平台名称、用户名和密码")
-                }
-                if (cleanDomains.isNotEmpty() && existingSiteInVault.any { it.username == cleanUser && it.id != existingId }) {
+                // Accounts without a username cannot collide with each other.
+                if (cleanUser.isNotEmpty() && cleanDomains.isNotEmpty() &&
+                    existingSiteInVault.any { it.username == cleanUser && it.id != existingId }
+                ) {
                     throw VaultActionException(VaultActionException.Kind.DUPLICATE_USERNAME, "这个用户名已存在，请打开原账号编辑")
                 }
             }
 
-            VaultItemKind.API_CREDENTIAL -> {
-                if (cleanUser.isEmpty() && password.isEmpty()) {
-                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写 Access Key (AK) 或 Secret Key / Token")
-                }
-            }
+            VaultItemKind.API_CREDENTIAL -> Unit
 
             VaultItemKind.SERVER -> {
                 if (cleanMeta.host.trim().isEmpty() && cleanDomain.isEmpty()) {
                     throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写服务器主机地址或 IP")
-                }
-                if (cleanUser.isEmpty() && password.isEmpty() && cleanMeta.sshPrivateKey.trim().isEmpty()) {
-                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写 SSH 用户名、密码或私钥 PEM")
                 }
             }
 

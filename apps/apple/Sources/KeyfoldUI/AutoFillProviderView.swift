@@ -291,6 +291,9 @@ public struct AutoFillProviderView: View {
             guard item.itemKind == .login else { return false }
             if case .provideOneTimeCode = mode {
                 guard item.primaryOTPField != nil else { return false }
+            } else {
+                // Records saved without a password have nothing to fill into a sign-in form.
+                guard !item.password.isEmpty else { return false }
             }
             guard !q.isEmpty else { return true }
             return item.title.lowercased().contains(q)
@@ -371,7 +374,7 @@ public struct AutoFillProviderView: View {
                             VaultPillBadge(vault: v)
                         }
                     }
-                    Text("\(item.username) · \(item.domain)")
+                    Text([item.username, item.domain].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.system(size: 13))
                         .foregroundStyle(Indigo21.sub)
                         .lineLimit(1)

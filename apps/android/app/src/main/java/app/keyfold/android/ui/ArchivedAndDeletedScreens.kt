@@ -577,8 +577,8 @@ private fun LifecycleItemDetailScaffold(
         }
 
         // Credentials
-        val showUser = kind == VaultItemKind.LOGIN || item.username.isNotBlank()
-        val showPass = kind == VaultItemKind.LOGIN || item.password.isNotBlank()
+        val showUser = item.username.isNotBlank()
+        val showPass = item.password.isNotBlank()
         if (showUser || showPass) {
             GroupedCard(contentPadding = 0.dp) {
                 if (showUser) {

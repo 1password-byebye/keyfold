@@ -198,8 +198,8 @@ public struct ItemDetailView: View {
                         }
 
                         // Primary Credentials Card (tailored labels per itemKind)
-                        let showUsernameRow = item.itemKind == .login || !item.username.isEmpty
-                        let showPasswordRow = item.itemKind == .login || !item.password.isEmpty
+                        let showUsernameRow = !item.username.isEmpty
+                        let showPasswordRow = !item.password.isEmpty
                         if showUsernameRow || showPasswordRow {
                             GroupedCard {
                                 if showUsernameRow {
@@ -481,7 +481,7 @@ public struct ItemDetailView: View {
                 }
                 .sheet(isPresented: $showSetDefaultSheet) {
                     SelectDefaultAccountSheet(vault: vault, domain: item.groupKey) { user in
-                        showToast("已将 \(user) 设为默认账号")
+                        showToast(kfTr("account.setDefaultToast", ["name": user]))
                     }
                     .presentationDetents([.medium])
                     .presentationDragIndicator(.visible)
@@ -796,7 +796,7 @@ private struct SwitchAccountSheet: View {
                                         .font(.system(size: 12.5, weight: .medium))
                                         .foregroundStyle(Indigo21.brand)
                                 }
-                                Text(acc.username)
+                                Text(acc.accountLabel)
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(Indigo21.ink)
                             }
@@ -1019,7 +1019,8 @@ public struct DevItemMetadataDetailSection: View {
             return "ssh \(user)@\(host)\(pArg)"
         case .database:
             let eng = item.devMeta.dbEngine.isEmpty ? "postgresql" : item.devMeta.dbEngine.lowercased()
-            return "\(eng)://\(item.username):••••••@\(item.devMeta.host)/\(item.devMeta.databaseName)"
+            let auth = item.username.isEmpty ? "" : (item.password.isEmpty ? "\(item.username)@" : "\(item.username):••••••@")
+            return "\(eng)://\(auth)\(item.devMeta.host)/\(item.devMeta.databaseName)"
         case .secureNote:
             return "已加密正文（点击安全复制到临时剪贴板）"
         case .login:

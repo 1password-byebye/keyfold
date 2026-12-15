@@ -1207,7 +1207,8 @@ private fun CustomFieldEditorDialog(
                 onSave(
                     targetSectionId,
                     field.copy(
-                        label = label.trim(),
+                        // A field left unnamed takes the name of its type.
+                        label = label.trim().ifEmpty { field.type.title },
                         value = normalizedVal,
                         region = region.trim(),
                         postal = postal.trim()

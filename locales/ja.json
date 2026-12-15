@@ -700,5 +700,6 @@
   "account.add": "アカウントを追加",
   "account.defaultBadge": "既定のアカウント",
   "account.setDefault": "既定に設定",
-  "account.setDefaultToast": "{name} を既定のアカウントに設定しました"
+  "account.setDefaultToast": "{name} を既定のアカウントに設定しました",
+  "account.noUsername": "ユーザー名なし"
 }

@@ -4,6 +4,7 @@
     <string name="app_name" translatable="false">Keyfold</string>
     <string name="kf_account_add">アカウントを追加</string>
     <string name="kf_account_defaultBadge">既定のアカウント</string>
+    <string name="kf_account_noUsername">ユーザー名なし</string>
     <string name="kf_account_samePlatformCount">同じプラットフォームのアカウント（{count}）</string>
     <string name="kf_account_setDefault">既定に設定</string>
     <string name="kf_account_setDefaultToast">{name} を既定のアカウントに設定しました</string>

@@ -700,5 +700,6 @@
   "account.add": "新增帳號",
   "account.defaultBadge": "預設帳號",
   "account.setDefault": "設為預設帳號",
-  "account.setDefaultToast": "已將 {name} 設為預設帳號"
+  "account.setDefaultToast": "已將 {name} 設為預設帳號",
+  "account.noUsername": "未填寫使用者名稱"
 }

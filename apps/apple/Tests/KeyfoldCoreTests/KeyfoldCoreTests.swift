@@ -1550,3 +1550,68 @@ import Testing
     #expect(emptied == 1)
     #expect(devA.deletedItems.isEmpty)
 }
+
+@MainActor
+@Test func onlyIdentifyingFieldsAreRequiredWhenSavingItems() async throws {
+    let tempDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("KeyfoldTest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let controller = VaultController(
+        keychain: InMemoryKeychainStore(),
+        storage: try EncryptedVaultStorage(rootDirectory: tempDir)
+    )
+    let receipt = try await controller.createIdentity(
+        displayName: "Optional Fields",
+        glyph: .user,
+        masterPassword: "optional-fields-pass-2026!",
+        requireBiometry: false
+    )
+
+    // A login needs neither a username nor a password: a name, or just a domain, is enough.
+    let codeOnly = try controller.saveLoginItem(
+        title: "",
+        domain: "github.com",
+        username: "",
+        password: "",
+        sections: [FieldSection(name: "", fields: [
+            ExtraField(type: .otp, label: "一次性密码", value: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+        ])]
+    )
+    #expect(!codeOnly.title.isEmpty)
+    #expect(codeOnly.username.isEmpty && codeOnly.password.isEmpty)
+    #expect(codeOnly.subtitleText == "github.com")
+
+    // Username-less accounts on one platform never count as duplicates of each other…
+    _ = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "", password: "")
+    let named = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "dev", password: "")
+    #expect(controller.accounts(forGroupKey: "github.com").count == 3)
+    // …while a repeated, non-empty username still does.
+    #expect(throws: VaultActionError.duplicateUsername) {
+        _ = try controller.saveLoginItem(title: "GitHub", domain: "github.com", username: "dev", password: "x")
+    }
+
+    // What identifies a record stays required.
+    #expect(throws: VaultActionError.missingTitle) {
+        _ = try controller.saveLoginItem(title: " ", domain: "", username: "dev", password: "pw")
+    }
+    #expect(throws: VaultActionError.missingHost) {
+        _ = try controller.saveLoginItem(itemKind: .server, title: "Bastion", domain: "", username: "root", password: "pw")
+    }
+    #expect(throws: VaultActionError.missingNoteBody) {
+        _ = try controller.saveLoginItem(itemKind: .secureNote, title: "Empty note", domain: "", username: "", password: "")
+    }
+    _ = try controller.saveLoginItem(itemKind: .apiCredential, title: "Token later", domain: "", username: "", password: "")
+    _ = try controller.saveLoginItem(
+        itemKind: .server, title: "Bastion", domain: "", username: "", password: "",
+        devMeta: DevCredentialMeta(host: "10.0.0.8")
+    )
+
+    // System AutoFill: no password suggestion without a username and password, but a
+    // code-only record still offers its one-time code, labelled by the record's name.
+    let entries = AutoFillIdentitySync.buildIndexEntries(items: controller.items, spaceID: receipt.profile.spaceIDString)
+    #expect(entries.allSatisfy { !$0.hasPassword })
+    #expect(entries.map(\.recordRef.itemID) == [codeOnly.id])
+    #expect(entries.first?.hasOTP == true)
+    #expect(entries.first?.username == codeOnly.title)
+    #expect(!entries.contains(where: { $0.recordRef.itemID == named.id }))
+}

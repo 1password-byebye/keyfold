@@ -997,7 +997,7 @@ public struct KeyfoldMacRootView: View {
                                     // One submenu per account, so a single account can be
                                     // edited, archived or deleted without opening the platform.
                                     ForEach(group.accounts) { acc in
-                                        Menu(acc.username.isEmpty ? acc.title : acc.username) {
+                                        Menu(acc.accountLabel) {
                                             listRowActions(for: acc, in: group)
                                         }
                                     }
@@ -1725,7 +1725,7 @@ private struct MacPlatformInspectorView: View {
             revealedExtraIDs.removeAll()
         } label: {
             HStack(spacing: 6) {
-                Text(acc.username.isEmpty ? acc.title : acc.username)
+                Text(acc.accountLabel)
                     .font(.system(size: 13.5, weight: isCurrent ? .semibold : .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -1800,7 +1800,7 @@ private struct MacPlatformInspectorView: View {
     private func accountStatus(for account: LoginItem) -> some View {
         HStack(spacing: 8) {
             if account.itemKind == .login && accounts.count > 1 {
-                Text(account.username.isEmpty ? account.title : account.username)
+                Text(account.accountLabel)
                     .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(Indigo21.ink)
                     .lineLimit(1)
@@ -1863,7 +1863,7 @@ private struct MacPlatformInspectorView: View {
 
     private func setDefaultAccount(_ acc: LoginItem) {
         vault.setDefaultAccount(acc.id, forDomain: acc.groupKey)
-        onToast(kfTr("account.setDefaultToast", ["name": acc.username]))
+        onToast(kfTr("account.setDefaultToast", ["name": acc.accountLabel]))
     }
 
     var body: some View {
@@ -1917,8 +1917,8 @@ private struct MacPlatformInspectorView: View {
                     accountManagementCard(for: account)
 
                     // Core Credentials Card (tailored per itemKind)
-                    let showUser = account.itemKind == .login || !account.username.isEmpty
-                    let showSecret = account.itemKind == .login || !account.password.isEmpty
+                    let showUser = !account.username.isEmpty
+                    let showSecret = !account.password.isEmpty
                     if showUser || showSecret {
                         GroupedCard {
                             if showUser {

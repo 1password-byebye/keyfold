@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.KeyfoldLocale
+import app.keyfold.android.core.LoginItem
 import app.keyfold.android.core.VaultItemKind
 
 /**
@@ -48,6 +49,10 @@ fun kfTr(key: String, vararg params: Pair<String, Any>): String {
     val context = LocalContext.current
     return KeyfoldI18n.tr(context, key, *params, localeOverride = activeLocale)
 }
+
+/** Name that tells one account from its siblings on a platform. Usernames are optional. */
+@Composable
+fun LoginItem.accountLabel(): String = username.ifBlank { kfTr("account.noUsername") }
 
 @Composable
 fun VaultItemKind.localizedTitle(): String = when (this) {

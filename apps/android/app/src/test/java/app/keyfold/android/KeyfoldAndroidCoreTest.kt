@@ -240,6 +240,53 @@ class KeyfoldAndroidCoreTest {
     }
 
     @Test
+    fun testOnlyIdentifyingFieldsAreRequiredWhenSavingItems() = runBlocking {
+        val dir = newTempDir("kf_android_optional_fields")
+        val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")
+        controller.createIdentity("可选字段", IdentityGlyph.USER, "optional-pw-123")
+
+        // A login needs neither a username nor a password: a name, or just a domain, is enough.
+        val unnamed = controller.saveLoginItem(title = "", domain = "github.com", username = "", password = "")
+        assertTrue(unnamed.title.isNotEmpty())
+        assertEquals("github.com", unnamed.subtitleText)
+
+        // Username-less accounts on one platform never count as duplicates of each other…
+        val second = controller.saveLoginItem(title = "GitHub", domain = "github.com", username = "", password = "")
+        assertTrue(unnamed.id != second.id)
+        controller.saveLoginItem(title = "GitHub", domain = "github.com", username = "dev", password = "")
+        assertEquals(3, controller.accountsForGroupKey("github.com").size)
+        // …while a repeated, non-empty username still does.
+        try {
+            controller.saveLoginItem(title = "GitHub", domain = "github.com", username = "dev", password = "x")
+            fail("Expected duplicate username to throw")
+        } catch (e: VaultActionException) {
+            assertEquals(VaultActionException.Kind.DUPLICATE_USERNAME, e.kind)
+        }
+
+        // What identifies a record stays required.
+        val stillRequired = listOf<() -> Unit>(
+            { controller.saveLoginItem(title = " ", username = "dev", password = "pw") },
+            { controller.saveLoginItem(itemKind = VaultItemKind.SERVER, title = "Bastion", username = "root", password = "pw") },
+            { controller.saveLoginItem(itemKind = VaultItemKind.DATABASE, title = "Orders", username = "rw", password = "pw") },
+            { controller.saveLoginItem(itemKind = VaultItemKind.SECURE_NOTE, title = "Empty note", username = "", password = "") }
+        )
+        stillRequired.forEach { save ->
+            try {
+                save()
+                fail("Expected a missing identifying field to throw")
+            } catch (e: VaultActionException) {
+                assertEquals(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, e.kind)
+            }
+        }
+        controller.saveLoginItem(itemKind = VaultItemKind.API_CREDENTIAL, title = "Token later", username = "", password = "")
+        controller.saveLoginItem(
+            itemKind = VaultItemKind.SERVER, title = "Bastion", username = "", password = "",
+            devMeta = DevCredentialMeta(host = "10.0.0.8")
+        )
+        Unit
+    }
+
+    @Test
     fun testMultiAccountExactDomainAndAll8CustomFieldTypes() = runBlocking {
         val dir = newTempDir("kf_android_multi_account")
         val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")

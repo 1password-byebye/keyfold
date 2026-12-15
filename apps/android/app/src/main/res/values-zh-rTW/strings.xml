@@ -4,6 +4,7 @@
     <string name="app_name" translatable="false">Keyfold</string>
     <string name="kf_account_add">新增帳號</string>
     <string name="kf_account_defaultBadge">預設帳號</string>
+    <string name="kf_account_noUsername">未填寫使用者名稱</string>
     <string name="kf_account_samePlatformCount">同平台帳號（{count}）</string>
     <string name="kf_account_setDefault">設為預設帳號</string>
     <string name="kf_account_setDefaultToast">已將 {name} 設為預設帳號</string>

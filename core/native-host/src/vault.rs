@@ -785,31 +785,19 @@ impl VaultBridge {
             title.trim().to_string()
         };
 
+        // Only what identifies a record is required: its name, plus the host of a server /
+        // database and the body of a secure note. Usernames, passwords and keys are optional.
+        if clean_title.is_empty() {
+            return Err("empty_required_fields");
+        }
         match kind {
-            "login" => {
-                if clean_title.is_empty() || clean_user.is_empty() || password.is_empty() {
-                    return Err("empty_required_fields");
-                }
-            }
-            "apiCredential" => {
-                if clean_title.is_empty() || password.is_empty() {
-                    return Err("empty_required_fields");
-                }
-            }
-            "server" => {
+            "server" | "database" => {
                 let has_host = dev_meta_in.get("host").is_some_and(|h| !h.trim().is_empty());
-                let has_key = dev_meta_in.get("sshPrivateKey").is_some_and(|k| !k.trim().is_empty());
-                if clean_title.is_empty() || !has_host || (password.is_empty() && !has_key) {
+                if !has_host {
                     return Err("empty_required_fields");
                 }
             }
-            "database" => {
-                let has_host = dev_meta_in.get("host").is_some_and(|h| !h.trim().is_empty());
-                if clean_title.is_empty() || !has_host || password.is_empty() {
-                    return Err("empty_required_fields");
-                }
-            }
-            "secureNote" if clean_title.is_empty() || notes.trim().is_empty() => {
+            "secureNote" if notes.trim().is_empty() => {
                 return Err("empty_required_fields");
             }
             _ => {}
@@ -824,7 +812,9 @@ impl VaultBridge {
         let existing = existing_id
             .and_then(|id| self.items.iter().find(|i| i.id == id))
             .or_else(|| {
-                if kind == "login" {
+                // A save without an id updates the account with the same username on that site.
+                // Username-less accounts never match each other, so they are always added.
+                if kind == "login" && !clean_user.is_empty() {
                     let gkey = target_group_key.as_ref()?;
                     self.items.iter().find(|i| {
                         i.item_kind == "login" && i.group_key() == *gkey && i.username == clean_user

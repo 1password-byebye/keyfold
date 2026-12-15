@@ -248,8 +248,8 @@ public struct ReadOnlyLifecycleItemBody: View {
             }
 
             // Credentials Card
-            let showUser = item.itemKind == .login || !item.username.isEmpty
-            let showPass = item.itemKind == .login || !item.password.isEmpty
+            let showUser = !item.username.isEmpty
+            let showPass = !item.password.isEmpty
             if showUser || showPass {
                 GroupedCard {
                     if showUser {

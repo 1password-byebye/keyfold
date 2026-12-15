@@ -142,6 +142,28 @@ async function testLocalEncryptedVaultZeroPlaintext() {
   });
   assert.equal(saved.saved, true);
 
+  // Usernames and passwords are optional. Username-less accounts on one site are separate
+  // records: a second one must be added, never written over the first.
+  {
+    const optMem = new Map();
+    const optVault = new LocalEncryptedVault({
+      async get(k) { return optMem.get(k); },
+      async set(k, v) { optMem.set(k, structuredClone(v)); }
+    });
+    await optVault.createIdentity({ displayName: '可选字段', masterPassword: 'optional-master-pw-2026' });
+    const codeOnly = await optVault.saveItem({ domain: 'github.com', totpSecret: 'JBSWY3DPEHPK3PXP' });
+    const second = await optVault.saveItem({ title: 'GitHub', domain: 'github.com' });
+    assert.ok(codeOnly.item.title, 'A login without a name takes one from its domain');
+    assert.notEqual(codeOnly.item.id, second.item.id, 'Username-less account overwrote its sibling!');
+    const named = await optVault.saveItem({ title: 'GitHub', domain: 'github.com', username: 'dev' });
+    const renamed = await optVault.saveItem({ title: 'GitHub', domain: 'github.com', username: 'dev', password: 'pw' });
+    assert.equal(named.item.id, renamed.item.id, 'Same username on a site still updates in place');
+    assert.equal(optVault.listItems('').items.length, 3);
+    await assert.rejects(() => optVault.saveItem({ username: 'dev', password: 'pw' }), /empty_title/);
+    await optVault.saveItem({ itemKind: 'apiCredential', title: 'Token later' });
+    await assert.rejects(() => optVault.saveItem({ itemKind: 'server', title: 'Bastion', username: 'root' }), /empty_host/);
+  }
+
   // Save developer AK/SK + SSH Private Key in LocalEncryptedVault
   const akSaved = await vault.saveItem({
     itemKind: 'apiCredential',

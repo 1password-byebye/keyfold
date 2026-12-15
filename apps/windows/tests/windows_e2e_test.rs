@@ -341,6 +341,56 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
 }
 
 #[test]
+fn test_only_identifying_fields_are_required_when_saving_items() {
+    let dir = TempVaultDir::new("kf-win-optional");
+    let vc = VaultController::open(dir.path().to_path_buf(), Some("Surface Pro 11".into()), None)
+        .unwrap();
+    vc.create_identity("可选字段", IdentityGlyph::User, "win-master-pw-1!")
+        .unwrap();
+    let save = |kind: VaultItemKind, title: &str, domain: &str, user: &str, pw: &str, host: &str| {
+        vc.save_item(SaveItemInput {
+            vault_id: None,
+            existing_id: None,
+            item_kind: kind,
+            title: title.into(),
+            domain: domain.into(),
+            domains: None,
+            username: user.into(),
+            password: pw.into(),
+            totp_secret: String::new(),
+            notes: String::new(),
+            dev_meta: DevCredentialMeta {
+                host: host.into(),
+                ..Default::default()
+            },
+            sections: None,
+        })
+    };
+
+    // A login needs neither a username nor a password: a name, or just a domain, is enough.
+    let unnamed = save(VaultItemKind::Login, "", "github.com", "", "", "").unwrap();
+    assert!(!unnamed.title.is_empty());
+    assert!(unnamed.username.is_empty() && unnamed.password.is_empty());
+    assert_eq!(unnamed.subtitle_text(), "github.com");
+
+    // Username-less accounts on one platform never count as duplicates of each other…
+    let second = save(VaultItemKind::Login, "GitHub", "github.com", "", "", "").unwrap();
+    assert_ne!(unnamed.id, second.id);
+    save(VaultItemKind::Login, "GitHub", "github.com", "dev", "", "").unwrap();
+    assert_eq!(vc.accounts_for_domain("github.com").len(), 3);
+    // …while a repeated, non-empty username still does.
+    assert!(save(VaultItemKind::Login, "GitHub", "github.com", "dev", "x", "").is_err());
+
+    // What identifies a record stays required.
+    assert!(save(VaultItemKind::Login, " ", "", "dev", "pw", "").is_err());
+    assert!(save(VaultItemKind::Server, "Bastion", "", "root", "pw", "").is_err());
+    assert!(save(VaultItemKind::Database, "Orders", "", "rw", "pw", "").is_err());
+    assert!(save(VaultItemKind::SecureNote, "Empty note", "", "", "", "").is_err());
+    save(VaultItemKind::ApiCredential, "Token later", "", "", "", "").unwrap();
+    save(VaultItemKind::Server, "Bastion", "", "", "", "10.0.0.8").unwrap();
+}
+
+#[test]
 fn test_real_tcp_kfs1_lan_sync_xwing_pairing_conflict_and_two_parent_merge() {
     let dir_a = TempVaultDir::new("kf-win-peer-a");
     let dir_b = TempVaultDir::new("kf-win-peer-b");

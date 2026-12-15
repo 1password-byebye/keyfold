@@ -619,7 +619,8 @@ data class LoginItem(
         get() {
             val m = resolvedDevMeta
             return when (resolvedItemKind) {
-                VaultItemKind.LOGIN -> username
+                // Usernames are optional; fall back to the domains so the row is never blank.
+                VaultItemKind.LOGIN -> username.ifBlank { displayDomainsSummary }
                 VaultItemKind.API_CREDENTIAL -> {
                     val parts = listOf(m.provider, username, m.endpoint).map { it.trim() }.filter { it.isNotEmpty() }
                     if (parts.isEmpty()) "API / AK-SK" else parts.take(2).joinToString(" · ")

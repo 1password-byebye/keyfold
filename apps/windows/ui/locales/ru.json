@@ -673,5 +673,6 @@
   "account.add": "Добавить аккаунт",
   "account.defaultBadge": "Основной аккаунт",
   "account.setDefault": "Сделать основным",
-  "account.setDefaultToast": "{name} теперь основной аккаунт"
+  "account.setDefaultToast": "{name} теперь основной аккаунт",
+  "account.noUsername": "Без имени пользователя"
 }

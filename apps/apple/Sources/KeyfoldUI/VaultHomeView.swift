@@ -656,9 +656,9 @@ private struct PlatformListRow: View {
             return group.primaryAccount.subtitleText
         }
         if isSearching && group.accounts.count == 1 {
-            return group.primaryAccount.username
+            return group.primaryAccount.subtitleText
         }
-        return group.isMultiAccount ? group.displayDomain : group.primaryAccount.username
+        return group.isMultiAccount ? group.displayDomain : group.primaryAccount.subtitleText
     }
 }
 

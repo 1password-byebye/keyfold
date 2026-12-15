@@ -188,7 +188,7 @@ public struct AutofillPreviewView: View {
                                             .font(.system(size: 12.5, weight: .medium))
                                             .foregroundStyle(Indigo21.brand)
                                     }
-                                    Text(acc.username)
+                                    Text(acc.accountLabel)
                                         .font(.system(size: 15.5, weight: .semibold))
                                         .foregroundStyle(Indigo21.ink)
                                 }

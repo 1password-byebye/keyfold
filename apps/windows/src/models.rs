@@ -842,6 +842,8 @@ impl LoginItem {
     pub fn subtitle_text(&self) -> String {
         let m = &self.dev_meta;
         match self.item_kind {
+            // Usernames are optional; fall back to the domains so the row is never blank.
+            VaultItemKind::Login if self.username.trim().is_empty() => self.display_domains_summary(),
             VaultItemKind::Login => self.username.clone(),
             VaultItemKind::ApiCredential => {
                 let parts: Vec<&str> = [m.provider.trim(), self.username.trim(), m.endpoint.trim()]

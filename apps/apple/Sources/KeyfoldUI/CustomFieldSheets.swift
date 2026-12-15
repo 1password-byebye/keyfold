@@ -186,7 +186,7 @@ struct CustomFieldEditorSheet: View {
                             Text(fieldType == .question ? kfTr("field.questionLabel") : kfTr("field.fieldName"))
                                 .font(.system(size: 14))
                                 .foregroundStyle(Indigo21.sub)
-                            TextField(fieldType == .question ? "你小时候最喜欢哪本书？" : "给这个字段取个名字", text: $label)
+                            TextField(fieldType == .question ? "你小时候最喜欢哪本书？" : fieldType.title, text: $label)
                                 .font(.system(size: 17))
                                 .foregroundStyle(Indigo21.ink)
                         }
@@ -558,10 +558,8 @@ struct CustomFieldEditorSheet: View {
     private func commitField() {
         let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         var cleanVal = fieldType.isSecret ? value : value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanLabel.isEmpty else {
-            showError(fieldType == .question ? "请输入安全问题" : "请填写字段名称")
-            return
-        }
+        // The name is optional: a field left unnamed takes the name of its type.
+        let resolvedLabel = cleanLabel.isEmpty ? fieldType.title : cleanLabel
         guard !cleanVal.isEmpty else {
             showError("请填写字段内容")
             return
@@ -580,7 +578,7 @@ struct CustomFieldEditorSheet: View {
 
         let built = ExtraField(
             type: fieldType,
-            label: cleanLabel,
+            label: resolvedLabel,
             value: cleanVal,
             region: region.trimmingCharacters(in: .whitespacesAndNewlines),
             postal: postal.trimmingCharacters(in: .whitespacesAndNewlines)

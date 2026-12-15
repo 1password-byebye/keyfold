@@ -2203,11 +2203,11 @@ impl VaultController {
         }
 
         match input.item_kind {
+            // Usernames, passwords and keys are optional for every kind; only the name, the host
+            // of a server / database and the body of a secure note identify a record.
             VaultItemKind::Login => {
-                if clean_user.is_empty() || input.password.is_empty() {
-                    return Err("请填写平台名称、用户名和密码".to_string());
-                }
-                if !clean_domains.is_empty()
+                if !clean_user.is_empty()
+                    && !clean_domains.is_empty()
                     && existing_site
                         .iter()
                         .any(|a| a.username == clean_user && Some(a.id.as_str()) != input.existing_id.as_deref())
@@ -2215,20 +2215,10 @@ impl VaultController {
                     return Err("这个用户名在当前站点下已存在，请打开原账号编辑".to_string());
                 }
             }
-            VaultItemKind::ApiCredential => {
-                if clean_user.is_empty() && input.password.is_empty() {
-                    return Err("请填写 Access Key (AK) 或 Secret Key / Token".to_string());
-                }
-            }
+            VaultItemKind::ApiCredential => {}
             VaultItemKind::Server => {
                 if input.dev_meta.host.trim().is_empty() && primary_domain.is_empty() {
                     return Err("请填写服务器主机地址或 IP".to_string());
-                }
-                if clean_user.is_empty()
-                    && input.password.is_empty()
-                    && input.dev_meta.ssh_private_key.trim().is_empty()
-                {
-                    return Err("请填写 SSH 用户名、密码或私钥 PEM".to_string());
                 }
             }
             VaultItemKind::Database => {
