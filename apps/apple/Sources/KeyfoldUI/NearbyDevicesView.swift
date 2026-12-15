@@ -169,7 +169,7 @@ struct PairingReceiversList: View {
             ForEach(receivers) { peer in
                 Button { select(peer) } label: {
                     HStack {
-                        Image(systemName: "antenna.radiowaves.left.and.right")
+                        Image(systemName: "dot.radiowaves.left.and.right")
                         Text(String(peer.displayName.suffix(8))).font(.body.monospaced().bold())
                         Spacer()
                         Text("核对两台设备上的字符").font(.subheadline.weight(.medium))

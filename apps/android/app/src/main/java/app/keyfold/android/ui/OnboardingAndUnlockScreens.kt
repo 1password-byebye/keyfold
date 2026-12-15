@@ -501,7 +501,7 @@ fun CreateIdentityWizardScreen(
                             errorMsg = null
                         }
                     ) {
-                        Text("生成易记的主密码", color = palette.brand, fontSize = 13.sp)
+                        GenerateLabel("生成易记的主密码", fontSize = 13f, weight = FontWeight.Normal)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(

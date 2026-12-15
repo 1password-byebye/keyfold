@@ -84,13 +84,13 @@ async function updateTabBadge(tabId, tabUrl) {
     const check = validateOriginAndDomain(tabUrl);
     if (!check.ok) {
       await chrome.action.setBadgeText({ tabId, text: '!' });
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#C32B41' });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#C41E3A' });
       return;
     }
     const res = await callBackend('query_domain', { domain: check.domain });
     const count = res.accounts?.length || 0;
     await chrome.action.setBadgeText({ tabId, text: count > 0 ? String(count) : '' });
-    await chrome.action.setBadgeBackgroundColor({ tabId, color: '#3E5176' });
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: '#1865FA' });
   } catch {
     try {
       await chrome.action.setBadgeText({ tabId, text: '' });

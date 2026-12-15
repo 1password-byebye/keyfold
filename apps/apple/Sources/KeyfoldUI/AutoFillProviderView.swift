@@ -519,38 +519,41 @@ public struct AutoFillSettingsCard: View {
         GroupedCard {
             VStack(alignment: .leading, spacing: 0) {
                 // Row 1: System AutoFill Status & One-Tap Enable (`ASSettingsHelper`)
-                HStack(spacing: 12) {
-                    Image(systemName: "key.viewfinder")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Indigo21.brand)
-                        .frame(width: 34, height: 34)
-                        .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                HStack(alignment: .top, spacing: 12) {
+                    KeyfoldIconTile("key.viewfinder")
                     VStack(alignment: .leading, spacing: 3) {
                         Text(kfTr("autofill.systemStatus"))
                             .font(.system(size: 15.5, weight: .medium))
                             .foregroundStyle(Indigo21.ink)
-                        Text(systemAutoFillEnabled ? kfTr("autofill.enabled") : kfTr("autofill.disabled"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(systemAutoFillEnabled ? Indigo21.ok : Indigo21.sub)
-                    }
-                    Spacer()
-                    Button {
-                        Task {
-                            let enabled = await AutoFillIdentitySync.requestEnableAutoFill()
-                            systemAutoFillEnabled = enabled
-                            if enabled {
-                                vault.scheduleAutoFillIndexSync()
-                            }
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(systemAutoFillEnabled ? Indigo21.ok : Indigo21.hint)
+                                .frame(width: 7, height: 7)
+                            Text(systemAutoFillEnabled ? kfTr("autofill.enabled") : kfTr("autofill.disabled"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(systemAutoFillEnabled ? Indigo21.ok : Indigo21.sub)
                         }
-                    } label: {
-                        Text(systemAutoFillEnabled ? kfTr("autofill.openSettings") : kfTr("autofill.enableOneTap"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Indigo21.action, in: Capsule())
+                        // Button sits under the status so long localized labels never squeeze the title.
+                        Button {
+                            Task {
+                                let enabled = await AutoFillIdentitySync.requestEnableAutoFill()
+                                systemAutoFillEnabled = enabled
+                                if enabled {
+                                    vault.scheduleAutoFillIndexSync()
+                                }
+                            }
+                        } label: {
+                            Text(systemAutoFillEnabled ? kfTr("autofill.openSettings") : kfTr("autofill.enableOneTap"))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(systemAutoFillEnabled ? Indigo21.brand : .white)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 34)
+                                .background(systemAutoFillEnabled ? Indigo21.tint : Indigo21.action, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 8)
                     }
-                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 13)
@@ -559,11 +562,7 @@ public struct AutoFillSettingsCard: View {
 
                 // Row 2: Face ID / Touch ID Quick Unlock (zero KDF RAM inside AutoFill Extension)
                 HStack(spacing: 12) {
-                    Image(systemName: "faceid")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Indigo21.brand)
-                        .frame(width: 34, height: 34)
-                        .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    KeyfoldIconTile("faceid")
                     VStack(alignment: .leading, spacing: 3) {
                         Text(kfTr("autofill.biometryTitle"))
                             .font(.system(size: 15.5, weight: .medium))
@@ -604,11 +603,7 @@ public struct AutoFillSettingsCard: View {
                         statusBanner = "✓ \(kfTr("autofill.syncIndexNow"))"
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(Indigo21.brand)
-                                .frame(width: 34, height: 34)
-                                .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            KeyfoldIconTile("arrow.clockwise")
                             Text(kfTr("autofill.syncIndexNow"))
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(Indigo21.ink)

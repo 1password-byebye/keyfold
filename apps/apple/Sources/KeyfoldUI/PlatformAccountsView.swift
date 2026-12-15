@@ -36,27 +36,6 @@ public struct PlatformAccountsView: View {
             if let primary = accounts.first {
                 ScrollView {
                     VStack(spacing: 0) {
-                        // Custom floating nav bar
-                        HStack {
-                            IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
-                            Spacer()
-                            HStack(spacing: 10) {
-                                IndigoRoundButton(
-                                    systemImage: primary.isFavorite ? "star.fill" : "star",
-                                    tint: primary.isFavorite ? Indigo21.gold : Indigo21.ink
-                                ) {
-                                    try? vault.togglePlatformFavorite(domain: domain)
-                                    showToast(primary.isFavorite ? "已取消收藏" : "已收藏整个平台")
-                                }
-                                if accounts.count > 3 {
-                                    IndigoRoundButton(systemImage: "plus", filledBrand: true) {
-                                        showAddSamePlatform = true
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.top, 6)
-
                         // Centered large platform emblem + title + domain
                         VStack(spacing: 8) {
                             PlatformLogoView(domain: primary.domain, title: primary.title, size: 78)
@@ -219,17 +198,36 @@ public struct PlatformAccountsView: View {
                             .padding(.top, 13)
                     }
                     .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 110)
+                    .padding(.top, 4)
+                    .padding(.bottom, 28)
+                }
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button {
+                            try? vault.togglePlatformFavorite(domain: domain)
+                            showToast(primary.isFavorite ? "已取消收藏" : "已收藏整个平台")
+                        } label: {
+                            Image(systemName: primary.isFavorite ? "star.fill" : "star")
+                                .foregroundStyle(primary.isFavorite ? Indigo21.gold : Indigo21.ink)
+                        }
+                        .accessibilityLabel(primary.isFavorite ? kfTr("ui.unfavorite") : kfTr("ui.favorite"))
+                        Button {
+                            showAddSamePlatform = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("添加 \(primary.title) 账号")
+                    }
                 }
             }
 
             if let toastMessage {
-                DesignToastBanner(toastMessage).padding(.bottom, 92)
+                DesignToastBanner(toastMessage).padding(.bottom, 16)
             }
         }
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
         .onReceive(timer) { now = $0 }
         .sheet(isPresented: $showSetDefaultSheet) {
             SelectDefaultAccountSheet(

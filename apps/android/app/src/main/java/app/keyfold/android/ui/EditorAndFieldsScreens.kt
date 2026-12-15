@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,7 +20,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +49,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.AndroidClipboardOtpImporter
@@ -239,7 +243,12 @@ fun AddOrEditAccountScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(v.icon.badgeGlyph(), fontSize = 12.sp)
+                                Icon(
+                                    v.icon.glyph(),
+                                    contentDescription = null,
+                                    tint = if (active) Color.White else accent,
+                                    modifier = Modifier.size(13.dp)
+                                )
                                 Text(
                                     v.name,
                                     color = if (active) Color.White else palette.ink,
@@ -322,7 +331,7 @@ fun AddOrEditAccountScreen(
                         singleLine = true,
                         trailingIcon = {
                             TextButton(onClick = { showGenerator = true }) {
-                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                                GenerateLabel(kfTr("app.generate"))
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -349,7 +358,7 @@ fun AddOrEditAccountScreen(
                         singleLine = true,
                         trailingIcon = {
                             TextButton(onClick = { showGenerator = true }) {
-                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                                GenerateLabel(kfTr("app.generate"))
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -385,7 +394,7 @@ fun AddOrEditAccountScreen(
                         singleLine = true,
                         trailingIcon = {
                             TextButton(onClick = { showGenerator = true }) {
-                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                                GenerateLabel(kfTr("app.generate"))
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -420,7 +429,7 @@ fun AddOrEditAccountScreen(
                         singleLine = true,
                         trailingIcon = {
                             TextButton(onClick = { showGenerator = true }) {
-                                Text(kfTr("app.generate"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                                GenerateLabel(kfTr("app.generate"))
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -461,14 +470,7 @@ fun AddOrEditAccountScreen(
                         shape = RoundedCornerShape(12.dp),
                         color = palette.tint
                     ) {
-                        Text(
-                            "📷 ${kfTr("otp.scanCamera")}",
-                            color = palette.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 9.dp)
-                        )
+                        OtpImportButtonLabel(KeyfoldIcons.CameraViewfinder, kfTr("otp.scanCamera"), 12.5f, 9.dp)
                     }
                     Surface(
                         onClick = {
@@ -483,14 +485,7 @@ fun AddOrEditAccountScreen(
                         shape = RoundedCornerShape(12.dp),
                         color = palette.tint
                     ) {
-                        Text(
-                            "📋 ${kfTr("otp.readClipboardShort")}",
-                            color = palette.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 9.dp)
-                        )
+                        OtpImportButtonLabel(KeyfoldIcons.Clipboard, kfTr("otp.readClipboardShort"), 12.5f, 9.dp)
                     }
                     Surface(
                         onClick = { showScreenWindowQr = true },
@@ -498,14 +493,7 @@ fun AddOrEditAccountScreen(
                         shape = RoundedCornerShape(12.dp),
                         color = palette.tint
                     ) {
-                        Text(
-                            "🖥️ ${kfTr("otp.screenWindowQr")}",
-                            color = palette.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 9.dp)
-                        )
+                        OtpImportButtonLabel(KeyfoldIcons.QrViewfinder, kfTr("otp.screenWindowQr"), 12.5f, 9.dp)
                     }
                 }
                 if (otpBannerMsg != null) {
@@ -865,7 +853,7 @@ fun PasswordGeneratorDialog(
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { regenerate() }) { Text(kfTr("app.regenerate")) }
+                TextButton(onClick = { regenerate() }) { GenerateLabel(kfTr("app.regenerate"), weight = FontWeight.Medium) }
                 TextButton(onClick = onDismiss) { Text(kfTr("app.cancel")) }
             }
         }
@@ -967,7 +955,7 @@ private fun CustomFieldEditorDialog(
             ) {
                 Text("编辑${field.type.title}")
                 IconButton(onClick = { onDelete(field.id) }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "删除字段", tint = palette.danger)
+                    Icon(Icons.Outlined.Delete, contentDescription = "删除字段", tint = palette.danger)
                 }
             }
         },
@@ -1026,7 +1014,7 @@ private fun CustomFieldEditorDialog(
 
                 if (field.type == ExtraFieldType.PASSWORD || field.type == ExtraFieldType.QUESTION) {
                     TextButton(onClick = { value = RustCryptoCore.generatePassword(18, false) }) {
-                        Text("随机生成", color = palette.brand, fontSize = 12.5.sp)
+                        GenerateLabel("随机生成", fontSize = 12.5f, weight = FontWeight.Normal)
                     }
                 }
 
@@ -1041,14 +1029,7 @@ private fun CustomFieldEditorDialog(
                             shape = RoundedCornerShape(10.dp),
                             color = palette.tint
                         ) {
-                            Text(
-                                "📷 ${kfTr("otp.scanCamera")}",
-                                color = palette.brand,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
+                            OtpImportButtonLabel(KeyfoldIcons.CameraViewfinder, kfTr("otp.scanCamera"), 12f, 8.dp)
                         }
                         Surface(
                             onClick = {
@@ -1065,14 +1046,7 @@ private fun CustomFieldEditorDialog(
                             shape = RoundedCornerShape(10.dp),
                             color = palette.tint
                         ) {
-                            Text(
-                                "📋 ${kfTr("otp.readClipboardShort")}",
-                                color = palette.brand,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
+                            OtpImportButtonLabel(KeyfoldIcons.Clipboard, kfTr("otp.readClipboardShort"), 12f, 8.dp)
                         }
                         Surface(
                             onClick = { showFieldScreenQr = true },
@@ -1080,14 +1054,7 @@ private fun CustomFieldEditorDialog(
                             shape = RoundedCornerShape(10.dp),
                             color = palette.tint
                         ) {
-                            Text(
-                                "🖥️ ${kfTr("otp.screenWindowQr")}",
-                                color = palette.brand,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
+                            OtpImportButtonLabel(KeyfoldIcons.QrViewfinder, kfTr("otp.screenWindowQr"), 12f, 8.dp)
                         }
                     }
                     if (otpImportNote != null) {
@@ -1096,13 +1063,26 @@ private fun CustomFieldEditorDialog(
                 }
 
                 if (field.type == ExtraFieldType.OTP && value.isNotBlank()) {
-                    Text(
-                        if (otpPreview != null) kfTr("otp.liveValid", "code" to otpPreview.formatted, "seconds" to otpPreview.remainingSeconds)
-                        else kfTr("otp.invalidFormat"),
-                        color = if (otpPreview != null) palette.ok else palette.danger,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    if (otpPreview != null) {
+                        // The localized string carries a text "✓"; draw the verified glyph instead.
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = palette.ok, modifier = Modifier.size(14.dp))
+                            Text(
+                                kfTr("otp.liveValid", "code" to otpPreview.formatted, "seconds" to otpPreview.remainingSeconds)
+                                    .removePrefix("✓").trimStart(),
+                                color = palette.ok,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    } else {
+                        Text(
+                            kfTr("otp.invalidFormat"),
+                            color = palette.danger,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
 
                 if (sections.size > 1) {
@@ -1214,4 +1194,37 @@ private fun GroupEditorDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+/** Text label with the dice glyph used for "generate password / suggest passphrase" (iOS `dice`). */
+@Composable
+internal fun GenerateLabel(text: String, fontSize: Float = 14f, weight: FontWeight = FontWeight.SemiBold) {
+    val palette = LocalIndigo.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Icon(KeyfoldIcons.Dice, contentDescription = null, tint = palette.brand, modifier = Modifier.size(16.dp))
+        Text(text, color = palette.brand, fontSize = fontSize.sp, fontWeight = weight)
+    }
+}
+
+/** Icon + label for the one-time-code import buttons (camera / clipboard / screen window). */
+@Composable
+private fun OtpImportButtonLabel(icon: ImageVector, text: String, fontSize: Float, verticalPadding: Dp) {
+    val palette = LocalIndigo.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = verticalPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+    ) {
+        Icon(icon, contentDescription = null, tint = palette.brand, modifier = Modifier.size(16.dp))
+        Text(
+            text,
+            color = palette.brand,
+            fontSize = fontSize.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+    }
 }

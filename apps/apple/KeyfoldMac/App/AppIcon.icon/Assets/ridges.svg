@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="#53678d"/>
+      <stop offset=".45" stop-color="#1b3459"/>
+      <stop offset="1" stop-color="#0d1b38"/>
+    </linearGradient>
+  </defs>
+  <path d="M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22 M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182 M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71 M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206 M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5 M86 212C94 199 108 192 124 192" fill="none" stroke="url(#porcelain)" stroke-width="12.5" stroke-linecap="round"/>
+</svg>

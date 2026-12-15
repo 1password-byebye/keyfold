@@ -5,26 +5,20 @@ const CSRF = document.querySelector('meta[name="kf-csrf"]')?.getAttribute('conte
 const $ = (id) => document.getElementById(id);
 const t = (key, params) => (window.KeyfoldI18n ? window.KeyfoldI18n.t(key, params) : key);
 
-const GLYPH_EMOJI = { user: '👤', work: '💼', house: '🏠', shield: '🛡️', star: '⭐' };
-const VAULT_ICON_EMOJI = {
-  lock: '🔒',
-  user: '👤',
-  work: '💼',
-  house: '🏠',
-  server: '🖥️',
-  creditCard: '💳',
-  shield: '🛡️',
-  star: '⭐',
-  folder: '📁'
-};
+// Icon system lives in icons.js (single module for glyphs, brand marks and emblems).
+const Icons = window.KeyfoldIcons;
+const ico = (name, opts) => Icons.icon(name, opts);
+const IDENTITY_GLYPHS = Object.keys(Icons.IDENTITY_GLYPH);
+const VAULT_ICONS = Object.keys(Icons.VAULT_GLYPH);
 const VAULT_COLOR_HEX = {
-  indigo: '#3E5176',
-  emerald: '#087567',
-  amber: '#C4710E',
-  rose: '#C32B41',
-  violet: '#6D44B8',
-  teal: '#0E7C86',
-  slate: '#5A6577'
+  // Same values as VaultColor.hex on iOS / Android, so a vault keeps its color on every device.
+  indigo: '#3157EB',
+  emerald: '#10B981',
+  amber: '#F59E0B',
+  rose: '#F43F5E',
+  violet: '#8B5CF6',
+  teal: '#14B8A6',
+  slate: '#64748B'
 };
 const KIND_KEYS = ['login', 'apiCredential', 'server', 'database', 'secureNote'];
 function kindMeta(kind) {
@@ -98,8 +92,12 @@ function vaultColorHex(color) {
   return VAULT_COLOR_HEX[color] || VAULT_COLOR_HEX.indigo;
 }
 
-function vaultIconEmoji(icon) {
-  return VAULT_ICON_EMOJI[icon] || '🔒';
+function vaultIconSvg(icon, opts) {
+  return ico(Icons.VAULT_GLYPH[icon] || 'lockFill', opts);
+}
+
+function identityGlyphSvg(glyph, opts) {
+  return ico(Icons.IDENTITY_GLYPH[glyph] || 'personFill', opts);
 }
 
 function renderVaultPill(vault) {
@@ -147,29 +145,7 @@ async function copySensitive(secret, label, accountId = null) {
 }
 
 function renderLogo(domain, title, size, kind = 'login') {
-  if (kind !== 'login') {
-    const label = { apiCredential: 'AK', server: '>_', database: 'DB', secureNote: 'ENV' }[kind] || 'KF';
-    const fs = Math.round(size * (label.length >= 3 ? 0.28 : 0.34));
-    return `<div class="logo-badge mono ${esc(kind)}" style="width:${size}px;height:${size}px;font-size:${fs}px">${label}</div>`;
-  }
-  const d = (domain || '').toLowerCase();
-  const known = [
-    ['github.com', 'GH', '#191B22'],
-    ['google.com', 'G', '#4285F4'],
-    ['apple.com', '', '#101114'],
-    ['microsoft', 'MS', '#00A4EF'],
-    ['figma.com', 'F', '#F24E1E'],
-    ['notion.so', 'N', '#17191E'],
-    ['cloudflare.com', 'CF', '#F38020'],
-    ['dropbox.com', 'DB', '#0660FF']
-  ];
-  for (const [k, txt, col] of known) {
-    if (d.includes(k)) {
-      return `<div class="logo-badge brand-white" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px;color:${col}">${txt}</div>`;
-    }
-  }
-  const ch = (title || 'K').trim().charAt(0).toUpperCase() || 'K';
-  return `<div class="logo-badge" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px">${esc(ch)}</div>`;
+  return Icons.emblem({ domain, title, size, kind });
 }
 
 function honestStatusText(s) {
@@ -277,7 +253,7 @@ function render() {
     $('workspace').classList.add('hidden');
     $('unlockScreen').classList.remove('hidden');
     $('unlockIdentitySelect').innerHTML = state.profiles
-      .map((p) => `<option value="${esc(p.id)}" ${p.id === state.selectedProfileId ? 'selected' : ''}>${GLYPH_EMOJI[p.glyph] || '👤'} ${esc(p.displayName)}</option>`)
+      .map((p) => `<option value="${esc(p.id)}" ${p.id === state.selectedProfileId ? 'selected' : ''}>${esc(p.displayName)}</option>`)
       .join('');
     if (state.lastPairedNotice) {
       $('unlockPairedNotice').textContent = `✓ ${state.lastPairedNotice}`;
@@ -295,7 +271,7 @@ function render() {
 
   const p = state.activeProfile;
   const cb = state.chromeBridge || {};
-  $('sideAvatar').textContent = GLYPH_EMOJI[p?.glyph] || '👤';
+  $('sideAvatar').innerHTML = identityGlyphSvg(p?.glyph);
   $('sideIdName').textContent = p?.displayName || '个人';
   $('sideSpaceId').textContent = p ? t('auth.activeIdentity') : '';
   $('sideIdentitySwitch').innerHTML = state.profiles
@@ -335,7 +311,7 @@ function render() {
         <button class="side-item ${isAct ? 'active' : ''}" data-nav="vault:${esc(v.id)}" title="${esc(v.notes || v.name)}">
           <span class="side-vault-label">
             <span class="vault-dot" style="background:${vaultColorHex(v.color)}"></span>
-            <span>${vaultIconEmoji(v.icon)}</span>
+            ${vaultIconSvg(v.icon, { color: vaultColorHex(v.color) })}
             <span class="side-vault-name">${esc(v.name)}</span>
           </span>
           <span class="side-count">${cnt}</span>
@@ -366,9 +342,9 @@ function renderMiddleColumn() {
       </div>
       <div class="mid-list">
         ${conflicts.length === 0
-          ? '<div class="empty-state"><div>🛡️</div><strong>没有需要处理的版本冲突</strong><span style="font-size:12px">如果不同设备修改了同一条记录，你可以在这里比较两个版本。</span></div>'
+          ? `<div class="empty-state">${ico('shieldCheck', { cls: 'empty-ico' })}<strong>没有需要处理的版本冲突</strong><span style="font-size:12px">如果不同设备修改了同一条记录，你可以在这里比较两个版本。</span></div>`
           : conflicts.map((c) => `
-            <div class="card" style="padding:12px;border-color:rgba(195,43,65,0.35);background:var(--danger-bg)">
+            <div class="card" style="padding:12px;border-color:rgba(196,30,58,0.35);background:var(--danger-bg)">
               <div style="font-weight:700">${esc(c.itemTitle)}</div>
               <div style="font-size:12px;color:var(--danger);margin-top:3px">${c.branches.length} 个版本待确认</div>
             </div>`).join('')}
@@ -400,7 +376,7 @@ function renderMiddleColumn() {
           <div class="row-value">${(state.items || []).length} 条记录</div>
         </div>
         <div class="callout ok">
-          <strong>🛡️ 记录已加密保存在这台电脑上</strong><br/>
+          <strong class="ico-label">${ico('lockShield')}记录已加密保存在这台电脑上</strong><br/>
           Windows 会保护本机的解锁信息。切换身份时，之前的保险库会自动锁定。
         </div>
       </div>`;
@@ -422,7 +398,7 @@ function renderMiddleColumn() {
     ${activeVault ? `
       <div class="vault-header-bar">
         <div class="vault-header-left">
-          <div class="vault-icon-badge" style="background:${vaultColorHex(activeVault.color)}">${vaultIconEmoji(activeVault.icon)}</div>
+          <div class="vault-icon-badge" style="background:${vaultColorHex(activeVault.color)}">${vaultIconSvg(activeVault.icon)}</div>
           <div style="min-width:0">
             <div class="row-gap" style="gap:6px">
               <strong style="font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(activeVault.name)}</strong>
@@ -432,8 +408,8 @@ function renderMiddleColumn() {
           </div>
         </div>
         <div class="row-gap" style="gap:4px;flex:none">
-          <button id="btnVaultHeaderEdit" class="ghost-icon" type="button" title="${esc(t('vault.edit'))}">✏️</button>
-          ${vaults.length > 1 ? `<button id="btnVaultHeaderDelete" class="ghost-icon" type="button" title="${esc(t('vault.deleteTitle'))}">🗑️</button>` : ''}
+          <button id="btnVaultHeaderEdit" class="ghost-icon" type="button" title="${esc(t('vault.edit'))}">${ico('pencil')}</button>
+          ${vaults.length > 1 ? `<button id="btnVaultHeaderDelete" class="ghost-icon" type="button" title="${esc(t('vault.deleteTitle'))}">${ico('trash')}</button>` : ''}
         </div>
       </div>` : ''}
     <div class="mid-search-bar">
@@ -446,7 +422,7 @@ function renderMiddleColumn() {
     <div class="mid-list">
       ${groups.length === 0
         ? `<div class="empty-state">
-             <div style="font-size:28px">🔑</div>
+             ${ico('key', { cls: 'empty-ico' })}
              <strong>${searchText ? '没有找到匹配的记录' : '这个分类还没有记录'}</strong>
              <button id="btnMidAdd" class="btn primary sm" style="margin-top:6px">+ 添加记录</button>
            </div>`
@@ -458,7 +434,7 @@ function renderMiddleColumn() {
             <div class="plat-info">
               <div class="plat-title-row">
                 <span class="plat-title">${esc(g.title)}</span>
-                ${g.isFavorite ? '<span style="color:var(--gold);font-size:12px">★</span>' : ''}
+                ${g.isFavorite ? ico('starFill', { cls: 'fav-star' }) : ''}
               </div>
               <div class="plat-sub">${esc(g.subtitle)}</div>
             </div>
@@ -576,10 +552,10 @@ function renderDetailColumn() {
           <div>
             <div class="row-gap">
               <h1 class="detail-title">${esc(acc.title)}</h1>
-              <button id="btnDetFav" class="ghost-icon" title="收藏">${group.isFavorite ? '⭐' : '☆'}</button>
+              <button id="btnDetFav" class="ghost-icon" title="收藏" aria-pressed="${group.isFavorite}">${group.isFavorite ? ico('starFill', { cls: 'fav-on' }) : ico('star')}</button>
             </div>
             <div class="detail-sub" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <span>${kind === 'login' ? `🌐 ${esc(acc.domain)}` : `🛡️ ${esc(km.title)} · 不会自动填入网页`}</span>
+              <span class="ico-label">${kind === 'login' ? `${ico('globe')}${esc(acc.domain)}` : `${ico('shieldCheck')}${esc(km.title)} · 不会自动填入网页`}</span>
               ${accVault ? renderVaultPill(accVault) : ''}
             </div>
           </div>
@@ -588,10 +564,10 @@ function renderDetailColumn() {
           ${kind === 'login' ? '<button id="btnDetAddSame" class="btn secondary">+ 同平台账号</button>' : ''}
           ${allVaults.length > 1 ? `
             <select id="detMoveVault" class="input" style="width:auto;max-width:168px;padding:7px 10px" title="${esc(t('vault.moveTo'))}">
-              ${allVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === acc.vaultId ? 'selected' : ''}>${vaultIconEmoji(v.icon)} ${esc(v.name)}</option>`).join('')}
+              ${allVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === acc.vaultId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
             </select>` : ''}
           <button id="btnDetEdit" class="btn primary">编辑</button>
-          <button id="btnDetDelete" class="btn danger" title="${esc(t('app.delete'))}">🗑️</button>
+          <button id="btnDetDelete" class="btn danger" title="${esc(t('app.delete'))}" aria-label="${esc(t('app.delete'))}">${ico('trash')}</button>
         </div>
       </div>
 
@@ -670,14 +646,17 @@ function renderDetailColumn() {
         </div>` : ''}
 
       ${primaryOtp ? `
-        <div id="otpHeroCard" class="otp-card">
+        <div id="otpHeroCard" class="otp-card" role="button" tabindex="0">
           <div>
             <div class="row-label">${esc(primaryOtp.label || t('otp.labelDefault'))}</div>
-            <div id="otpDigits" class="otp-digits mono">------</div>
+            <div id="otpDigits" class="otp-digits">--- ---</div>
           </div>
-          <div class="row-gap">
-            <span id="otpRem" class="pill">30s</span>
-            <span class="btn secondary sm">点击复制</span>
+          <div class="row-gap" style="gap:12px">
+            <span id="otpRing" class="otp-ring">
+              <svg viewBox="0 0 42 42" aria-hidden="true"><circle class="track" cx="21" cy="21" r="18.4"/><circle id="otpRingArc" class="arc" cx="21" cy="21" r="18.4" pathLength="30" stroke-dasharray="30 31"/></svg>
+              <span id="otpRem">30</span>
+            </span>
+            <span class="otp-copy">${ico('copy')}点击复制</span>
           </div>
         </div>` : ''}
 
@@ -689,7 +668,7 @@ function renderDetailColumn() {
           <div>
             ${sec.name ? `
               <button class="btn link" data-toggle-sec="${esc(sec.id)}" style="width:100%;display:flex;justify-content:space-between;padding:4px 2px">
-                <strong>${esc(sec.name)}</strong><span>${collapsed ? '▸' : '▾'}</span>
+                <strong>${esc(sec.name)}</strong>${ico(collapsed ? 'chevronRight' : 'chevronDown')}
               </button>` : ''}
             ${collapsed ? '' : `
               <div class="card tight">
@@ -724,7 +703,7 @@ function renderDetailColumn() {
 
       <div class="card" style="padding:12px 16px">
         <div class="row-between">
-          <span style="color:var(--ok);font-weight:700;font-size:13px">🛡️ ${esc(t('app.savedEncrypted'))}</span>
+          <span class="ico-label" style="color:var(--ok);font-weight:700;font-size:13px">${ico('lockShield')}${esc(t('app.savedEncrypted'))}</span>
           <span class="mono" style="font-size:12px;color:var(--sub)">版本 ${esc((acc.objectIDHex || '').slice(0, 10))}</span>
         </div>
       </div>
@@ -823,17 +802,21 @@ function renderDetailColumn() {
         liveTotp = await api('/api/items/totp', { secret: primaryOtp.value });
         const dEl = $('otpDigits');
         const rEl = $('otpRem');
-        if (dEl) {
-          dEl.textContent = liveTotp.formatted;
-          dEl.classList.toggle('urgent', liveTotp.remainingSeconds <= 5);
-        }
-        if (rEl) rEl.textContent = `${liveTotp.remainingSeconds}s`;
+        const urgent = liveTotp.remainingSeconds <= 5;
+        if (dEl) dEl.textContent = liveTotp.formatted;
+        if (rEl) rEl.textContent = `${liveTotp.remainingSeconds}`;
+        $('otpRing')?.classList.toggle('urgent', urgent);
+        $('otpRingArc')?.setAttribute('stroke-dasharray', `${Math.min(30, liveTotp.remainingSeconds)} 31`);
       } catch {}
     };
     tickOtp();
     totpTimer = setInterval(tickOtp, 1000);
-    $('otpHeroCard')?.addEventListener('click', () => {
+    const copyOtp = () => {
       if (liveTotp?.digits) copySensitive(liveTotp.digits, '动态验证码', acc.id);
+    };
+    $('otpHeroCard')?.addEventListener('click', copyOtp);
+    $('otpHeroCard')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copyOtp(); }
     });
   }
 }
@@ -921,7 +904,7 @@ function renderSyncCenter(det) {
       <div class="grid-2">
         <div class="card">
           <div class="row-between" style="margin-bottom:10px">
-            <strong>💻 ${esc(t('sync.lanTitle'))}</strong>
+            <strong class="ico-label">${ico('laptop')}${esc(t('sync.lanTitle'))}</strong>
             <span class="pill ok">${esc(t('sync.lanListening', { port: state.lanListeningPort || '—' }))}</span>
           </div>
           ${hasLocalRecords() || !p?.trustedPeers?.length ? `
@@ -939,7 +922,7 @@ function renderSyncCenter(det) {
 
         <div class="card">
           <div class="row-between" style="margin-bottom:10px">
-            <strong>🖧 ${esc(t('sync.hubTitle'))}</strong>
+            <strong class="ico-label">${ico('serverRack')}${esc(t('sync.hubTitle'))}</strong>
             ${hub?.isApprovedByDSM ? `<span class="pill warn">${esc(t('sync.hubBound'))}</span>` : `<span class="pill">${esc(t('sync.hubUnbound'))}</span>`}
           </div>
           ${hub?.isApprovedByDSM ? `
@@ -1085,7 +1068,7 @@ function renderBrowserList(mid) {
             <span class="plat-title">${esc(opt.name)}</span>
             <span class="plat-sub">${esc(t(opt.detected ? 'extension.detected' : 'extension.notDetected'))}</span>
           </span>
-          ${opt.browser === selectedBrowser ? '<span aria-hidden="true">✓</span>' : ''}
+          ${opt.browser === selectedBrowser ? ico('check') : ''}
         </button>`).join('')}
     </div>`;
   mid.querySelectorAll('[data-browser]').forEach((btn) => {
@@ -1241,41 +1224,41 @@ function renderIdentitySecurity(det) {
       <h1 class="detail-title">${esc(t('win.securityTitle'))}</h1>
       <div class="card tight">
         <div class="card-row" style="cursor:pointer" id="secManageVaults">
-          <div><strong>🗂️ ${esc(t('vault.manage'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('vault.countSub', { count: (state.vaults || []).length }))}</div></div>
-          <span>›</span>
+          <div class="row-gap" style="gap:12px">${Icons.tile('squareStack', 34)}<div><strong>${esc(t('vault.manage'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('vault.countSub', { count: (state.vaults || []).length }))}</div></div></div>
+          ${ico('chevronRight', { cls: 'row-chevron' })}
         </div>
         <div class="card-row" style="cursor:pointer" id="secChangePw">
-          <div><strong>🔑 ${esc(t('auth.changePassword'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.changePasswordSub'))}</div></div>
-          <span>›</span>
+          <div class="row-gap" style="gap:12px">${Icons.tile('lockRotation', 34)}<div><strong>${esc(t('auth.changePassword'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.changePasswordSub'))}</div></div></div>
+          ${ico('chevronRight', { cls: 'row-chevron' })}
         </div>
         <div class="card-row" style="cursor:pointer" id="secViewKit">
-          <div><strong>🪪 ${esc(t('auth.emergencyKit'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.emergencyKitSub'))}</div></div>
-          <span>›</span>
+          <div class="row-gap" style="gap:12px">${Icons.tile('creditcard', 34)}<div><strong>${esc(t('auth.emergencyKit'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.emergencyKitSub'))}</div></div></div>
+          ${ico('chevronRight', { cls: 'row-chevron' })}
         </div>
         <div class="card-row" style="cursor:pointer" id="secOpenPair">
-          <div><strong>📡 ${esc(pairingTitle())}</strong></div>
-          <span>›</span>
+          <div class="row-gap" style="gap:12px">${Icons.tile('dotRadiowaves', 34)}<strong>${esc(pairingTitle())}</strong></div>
+          ${ico('chevronRight', { cls: 'row-chevron' })}
         </div>
         <div class="card-row" style="cursor:pointer" id="secNewId">
-          <div><strong>👤 ${esc(t('auth.createNew'))}</strong></div>
-          <span>›</span>
+          <div class="row-gap" style="gap:12px">${Icons.tile('personBadgePlus', 34)}<strong>${esc(t('auth.createNew'))}</strong></div>
+          ${ico('chevronRight', { cls: 'row-chevron' })}
         </div>
       </div>
 
       <div class="card">
         <div class="row-label">${esc(t('win.trustedDevices', { count: (p?.trustedPeers?.length || 0) + 1 }))}</div>
         <div class="row-between" style="padding:8px 0">
-          <strong>💻 ${esc(state.deviceName)} ${esc(t('win.thisDevice'))}</strong>
+          <strong class="ico-label">${ico('laptop', { color: 'var(--brand)' })}${esc(state.deviceName)} ${esc(t('win.thisDevice'))}</strong>
           <span class="pill ok">${esc(t('win.currentSession'))}</span>
         </div>
         ${(p?.trustedPeers || []).map((peer) => `
           <div class="row-between" style="padding:8px 0;border-top:1px solid var(--line)">
-            <span>📱 ${esc(peer.name)}</span>
+            <span class="ico-label">${ico('phone', { color: 'var(--brand)' })}${esc(peer.name)}</span>
             <span class="mono" style="font-size:12px;color:var(--sub)">${esc(peer.mldsa65Fingerprint)}</span>
           </div>`).join('')}
       </div>
 
-      <button id="secLockNow" class="btn danger" style="max-width:300px">🔒 ${esc(t('app.lockNow'))}</button>
+      <button id="secLockNow" class="btn danger" style="max-width:300px">${ico('lock')}${esc(t('app.lockNow'))}</button>
     </div>`;
 
   $('secManageVaults')?.addEventListener('click', openVaultManagerModal);
@@ -1500,34 +1483,38 @@ function downloadEmergencyKitPdf({ profileName, spaceId, emergencyKitString, gro
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, 595, 842);
 
-  // 1. Indigo Banner
-  roundRect(margin, 36, contentW, 96, 14, '#3E5176');
+  // 1. Navy hero banner (heroStart → heroMid → heroEnd)
+  const heroFill = ctx.createLinearGradient(margin, 36, margin + contentW, 132);
+  heroFill.addColorStop(0, '#0D1B38');
+  heroFill.addColorStop(0.5, '#1B3459');
+  heroFill.addColorStop(1, '#2D4A7C');
+  roundRect(margin, 36, contentW, 96, 14, heroFill);
   const d = new Date(createdAtMs || Date.now());
   const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `700 24px ${sans}`;
   ctx.fillText('Keyfold', margin + 22, 74);
-  ctx.fillStyle = '#DBE1EC';
+  ctx.fillStyle = '#DCE8FC';
   ctx.font = `400 10px ${sans}`;
   ctx.fillText(t('kit.pdfCreatedAt', { date: dateStr }), margin + contentW - 188, 72);
-  ctx.fillStyle = '#EBF0FA';
+  ctx.fillStyle = '#DCE8FC';
   ctx.font = `400 11.5px ${sans}`;
   wrapCanvasText(ctx, t('kit.pdfSubtitle'), margin + 22, 102, contentW - 44, 15);
 
   // 2. Metadata Card
-  roundRect(margin, 148, contentW, 72, 12, '#F4F5F8', '#DBE1EC', 1);
-  ctx.fillStyle = '#5B5F5F';
+  roundRect(margin, 148, contentW, 72, 12, '#F2F4F8', '#E1E5ED', 1);
+  ctx.fillStyle = '#586480';
   ctx.font = `600 10px ${sans}`;
   ctx.fillText(t('kit.fieldIdentity'), margin + 18, 172);
   ctx.fillText(t('kit.fieldSpaceId'), margin + 240, 172);
-  ctx.fillStyle = '#222C3D';
+  ctx.fillStyle = '#0B1733';
   ctx.font = `700 15px ${sans}`;
   ctx.fillText(profileName || 'Keyfold', margin + 18, 198);
   ctx.font = `700 11px ${mono}`;
   ctx.fillText(spaceId || '', margin + 240, 198);
 
   // 3. 14-Group Grid
-  ctx.fillStyle = '#222C3D';
+  ctx.fillStyle = '#0B1733';
   ctx.font = `700 13.5px ${sans}`;
   ctx.fillText(t('kit.fieldSecretKey'), margin, 254);
 
@@ -1541,33 +1528,33 @@ function downloadEmergencyKitPdf({ profileName, spaceId, emergencyKitString, gro
     const row = Math.floor(idx / 2);
     const x = margin + col * (cellW + colGap);
     const y = gridTop + row * (cellH + rowGap);
-    roundRect(x, y, cellW, cellH, 8, '#F4F5F8', '#DBE1EC', 1);
-    ctx.fillStyle = '#5B5F5F';
+    roundRect(x, y, cellW, cellH, 8, '#F2F4F8', '#E1E5ED', 1);
+    ctx.fillStyle = '#586480';
     ctx.font = `400 11px ${mono}`;
     ctx.fillText(`#${String(idx + 1).padStart(2, '0')}`, x + 14, y + 21);
-    ctx.fillStyle = '#222C3D';
+    ctx.fillStyle = '#0B1733';
     ctx.font = `700 15px ${mono}`;
     ctx.fillText(g, x + 64, y + 22);
   });
 
   // 4. Full One-Line Key Box
   const fullY = gridTop + 7 * (cellH + rowGap) + 10;
-  roundRect(margin, fullY, contentW, 48, 10, '#FFFFFF', '#3E5176', 1.2);
-  ctx.fillStyle = '#222C3D';
+  roundRect(margin, fullY, contentW, 48, 10, '#FFFFFF', '#1556E0', 1.2);
+  ctx.fillStyle = '#0B1733';
   ctx.font = `700 10.2px ${mono}`;
   wrapCanvasText(ctx, emergencyKitString || '', margin + 14, fullY + 21, contentW - 28, 15);
 
   // 5. Blank Handwritten Master Password Box (NEVER contains password!)
   const pwY = fullY + 66;
-  ctx.fillStyle = '#222C3D';
+  ctx.fillStyle = '#0B1733';
   ctx.font = `700 11px ${sans}`;
   wrapCanvasText(ctx, t('kit.pdfMasterPwBlank'), margin, pwY + 12, contentW, 15);
-  roundRect(margin, pwY + 34, contentW, 52, 10, '#F4F5F8', '#3E5176', 1.2, true);
+  roundRect(margin, pwY + 34, contentW, 52, 10, '#F2F4F8', '#1556E0', 1.2, true);
 
   // 6. Warning Footer
   const warnY = pwY + 104;
-  roundRect(margin, warnY, contentW, 106, 12, '#FFF0D9', '#A45908', 1);
-  ctx.fillStyle = '#A45908';
+  roundRect(margin, warnY, contentW, 106, 12, '#FFF1D9', '#975800', 1);
+  ctx.fillStyle = '#975800';
   ctx.font = `400 10.5px ${sans}`;
   wrapCanvasText(ctx, `${t('kit.pdfRecoveryHint')}\n\n${t('kit.pdfSavedWarn')}`, margin + 16, warnY + 24, contentW - 32, 15);
 
@@ -1605,7 +1592,7 @@ function openCreateIdentityModal() {
     <input id="ciName" class="input" placeholder="例如：个人、工作、运维" value="${state?.profiles?.length ? '' : '个人'}" />
     <label class="field-label">图标</label>
     <div class="chip-bar" id="ciGlyphs">
-      ${Object.entries(GLYPH_EMOJI).map(([k, em], i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-g="${k}">${em} ${k}</button>`).join('')}
+      ${IDENTITY_GLYPHS.map((k, i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-g="${k}">${identityGlyphSvg(k)}${k}</button>`).join('')}
     </div>
     <label class="field-label">设定主密码</label>
     <input id="ciPw" type="password" class="input" placeholder="建议 14 位以上或易记词组" />
@@ -1641,8 +1628,8 @@ function openCreateIdentityModal() {
         <div class="kit-grid">${receipt.emergencyKitGroups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
         <div class="code-box" style="margin-top:10px">${esc(receipt.emergencyKitString)}</div>
         <div class="row-gap" style="margin-top:12px">
-          <button id="btnKitSavePdf" type="button" class="btn secondary" style="flex:1">📄 ${esc(t('kit.savePdf'))}</button>
-          <button id="btnKitCopySec" type="button" class="btn secondary" style="flex:1">📋 ${esc(t('kit.copySecret'))}</button>
+          <button id="btnKitSavePdf" type="button" class="btn secondary" style="flex:1">${ico('docArrowDown')}${esc(t('kit.savePdf'))}</button>
+          <button id="btnKitCopySec" type="button" class="btn secondary" style="flex:1">${ico('copy')}${esc(t('kit.copySecret'))}</button>
         </div>
         <div id="kitPdfWarnBox" class="callout warn hidden" style="margin-top:10px">${esc(t('kit.pdfSavedWarn'))}</div>
         <label style="display:flex;align-items:flex-start;gap:9px;margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--wash);cursor:pointer">
@@ -1838,7 +1825,7 @@ function openVaultEditorModal(existingVault = null) {
 
     <label class="field-label">${esc(t('vault.iconLabel'))}</label>
     <div class="chip-bar" id="veIcons">
-      ${Object.entries(VAULT_ICON_EMOJI).map(([k, em]) => `<button type="button" class="chip ${k === icon ? 'active' : ''}" data-vi="${k}">${em}</button>`).join('')}
+      ${VAULT_ICONS.map((k) => `<button type="button" class="chip ${k === icon ? 'active' : ''}" data-vi="${k}" aria-label="${k}" title="${k}">${vaultIconSvg(k)}</button>`).join('')}
     </div>
 
     <label class="field-label">${esc(t('vault.colorLabel'))}</label>
@@ -1923,7 +1910,7 @@ function openDeleteVaultModal(targetVault) {
             ${mode === 'move' ? `
               <label class="field-label">${esc(t('vault.deleteTargetLabel'))}</label>
               <select id="vdTargetSelect" class="input">
-                ${otherVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === destId ? 'selected' : ''}>${vaultIconEmoji(v.icon)} ${esc(v.name)}</option>`).join('')}
+                ${otherVaults.map((v) => `<option value="${esc(v.id)}" ${v.id === destId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
               </select>` : ''}
           </div>
         </label>
@@ -1986,7 +1973,7 @@ function openVaultManagerModal() {
       ${vaults.map((v) => `
         <div class="card" style="padding:11px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px">
           <div class="row-gap" style="min-width:0">
-            <div class="vault-icon-badge" style="background:${vaultColorHex(v.color)}">${vaultIconEmoji(v.icon)}</div>
+            <div class="vault-icon-badge" style="background:${vaultColorHex(v.color)}">${vaultIconSvg(v.icon)}</div>
             <div style="min-width:0">
               <div class="row-gap" style="gap:6px">
                 <strong>${esc(v.name)}</strong>
@@ -2001,7 +1988,7 @@ function openVaultManagerModal() {
           </div>
         </div>`).join('')}
     </div>
-    <button id="btnVmCreate" class="btn primary lg">＋ ${esc(t('vault.create'))}</button>
+    <button id="btnVmCreate" class="btn primary lg">${ico('plus')}${esc(t('vault.create'))}</button>
   `);
   $('btnVmCreate')?.addEventListener('click', () => openVaultEditorModal(null));
   document.querySelectorAll('[data-vm-edit]').forEach((b) => b.addEventListener('click', () => {
@@ -2036,7 +2023,7 @@ function openItemEditorModal(existing, prefill = {}) {
       ${vaults.length > 0 ? `
         <label class="field-label">${esc(t('vault.belongsTo'))}</label>
         <select id="edVault" class="input">
-          ${vaults.map((v) => `<option value="${esc(v.id)}" ${v.id === selectedVaultId ? 'selected' : ''}>${vaultIconEmoji(v.icon)} ${esc(v.name)}${v.isDefault ? ` (${t('vault.defaultBadge')})` : ''}</option>`).join('')}
+          ${vaults.map((v) => `<option value="${esc(v.id)}" ${v.id === selectedVaultId ? 'selected' : ''}>${esc(v.name)}${v.isDefault ? ` (${t('vault.defaultBadge')})` : ''}</option>`).join('')}
         </select>` : ''}
 
       <label class="field-label">名称</label>
@@ -2061,17 +2048,17 @@ function openItemEditorModal(existing, prefill = {}) {
         <label class="field-label">${esc(km.pwLabel)}</label>
         <div class="row-gap">
           <input id="edPw" class="input mono" value="${esc(existing?.password || '')}" />
-          <button id="btnEdGen" type="button" class="btn secondary" style="flex:none">${esc(t('app.generate'))}</button>
-          <button id="btnEdPhrase" type="button" class="btn secondary" style="flex:none">${esc(t('gen.passphrase'))}</button>
+          <button id="btnEdGen" type="button" class="btn secondary" style="flex:none">${ico('dice')}${esc(t('app.generate'))}</button>
+          <button id="btnEdPhrase" type="button" class="btn secondary" style="flex:none">${ico('dice')}${esc(t('gen.passphrase'))}</button>
         </div>` : ''}
 
       ${kind === 'login' ? `
         <div class="card" style="margin-top:12px;background:var(--wash)">
           <div class="row-between" style="gap:8px;flex-wrap:wrap">
-            <strong style="font-size:12.5px;color:var(--brand)">⏱️ ${esc(t('otp.sectionTitle'))}</strong>
+            <strong class="ico-label" style="font-size:12.5px;color:var(--brand)">${ico('timer')}${esc(t('otp.sectionTitle'))}</strong>
             <div class="row-gap">
-              <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">📋 ${esc(t('otp.readClipboard'))}</button>
-              <button id="btnOtpFromFile" type="button" class="btn secondary sm">🖼️ ${esc(t('otp.importImageFile'))}</button>
+              <button id="btnOtpFromClipboard" type="button" class="btn secondary sm">${ico('clipboard')}${esc(t('otp.readClipboard'))}</button>
+              <button id="btnOtpFromFile" type="button" class="btn secondary sm">${ico('photo')}${esc(t('otp.importImageFile'))}</button>
               <input id="otpFileInput" type="file" accept="image/*" class="hidden" />
             </div>
           </div>
@@ -2140,8 +2127,8 @@ function openItemEditorModal(existing, prefill = {}) {
         <div class="row-gap" style="background:var(--card);padding:8px;border-radius:10px;border:1px solid var(--line)">
           <input class="input" style="width:115px;flex:none" data-cf-lbl="${idx}" placeholder="字段名" value="${esc(f.label)}" />
           <input class="input mono" data-cf-val="${idx}" placeholder="${f.type === 'otp' ? 'Base32 密钥或 otpauth:// 链接' : '字段内容'}" value="${esc(f.value)}" />
-          ${f.type === 'otp' ? `<button type="button" class="btn secondary sm" style="flex:none" data-cf-otp-clip="${idx}" title="读取剪贴板文字或二维码截图">📋</button>` : ''}
-          <button type="button" class="ghost-icon" data-cf-del="${idx}">✕</button>
+          ${f.type === 'otp' ? `<button type="button" class="btn secondary sm" style="flex:none" data-cf-otp-clip="${idx}" title="读取剪贴板文字或二维码截图">${ico('clipboard')}</button>` : ''}
+          <button type="button" class="ghost-icon" data-cf-del="${idx}" aria-label="${esc(t('app.delete'))}">${ico('xmark')}</button>
         </div>`).join('');
       wrap.querySelectorAll('[data-cf-lbl]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfLbl)].label = e.target.value; }));
       wrap.querySelectorAll('[data-cf-val]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfVal)].value = e.target.value; }));
@@ -2398,14 +2385,14 @@ async function openEmergencyKitModal() {
       <div class="kit-grid">${r.groups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
       <div class="code-box" style="margin-top:10px">${esc(r.emergencyKitString)}</div>
       <div class="row-gap" style="margin-top:12px">
-        <button id="btnViewKitPdf" type="button" class="btn secondary" style="flex:1">📄 ${esc(t('kit.savePdf'))}</button>
-        <button id="btnViewKitCopy" type="button" class="btn secondary" style="flex:1">📋 ${esc(t('kit.copySecret'))}</button>
+        <button id="btnViewKitPdf" type="button" class="btn secondary" style="flex:1">${ico('docArrowDown')}${esc(t('kit.savePdf'))}</button>
+        <button id="btnViewKitCopy" type="button" class="btn secondary" style="flex:1">${ico('copy')}${esc(t('kit.copySecret'))}</button>
       </div>
       <div id="viewKitPdfWarn" class="callout warn hidden" style="margin-top:10px">${esc(t('kit.pdfSavedWarn'))}</div>
       <div style="margin-top:12px">
         ${r.storedInVault
-          ? `<span class="pill ok">✓ ${esc(t('kit.storedInVaultBadge'))}</span>`
-          : `<button id="btnViewKitStore" type="button" class="btn primary sm">🛡️ ${esc(t('kit.storeInVaultBtn'))}</button>`}
+          ? `<span class="pill ok ico-label" style="gap:5px">${ico('shieldCheckFill')}${esc(t('kit.storedInVaultBadge'))}</span>`
+          : `<button id="btnViewKitStore" type="button" class="btn primary sm">${ico('lockDoc')}${esc(t('kit.storeInVaultBtn'))}</button>`}
       </div>
       <div class="callout warn" style="margin-top:10px">${esc(t('auth.emergencyKitSub'))}</div>
     `);
@@ -2519,7 +2506,7 @@ async function renderMigrationCenter(det) {
             </div>
 
             <div id="migDropZone" style="border:2px dashed var(--brand);border-radius:16px;padding:24px;text-align:center;background:var(--wash);cursor:pointer">
-              <div style="font-size:26px;margin-bottom:6px">📦</div>
+              <div style="margin-bottom:6px">${ico('importTray', { cls: 'empty-ico' })}</div>
               <div style="font-weight:700;font-size:14.5px">${esc(t('migrate.dropTitle'))}</div>
               <div style="font-size:12.5px;color:var(--sub);margin-top:4px">${esc(t('migrate.dropSub'))}</div>
               <input id="migFileInput" type="file" accept=".1pux,.csv,.json" class="hidden" />
@@ -2562,12 +2549,12 @@ async function renderMigrationCenter(det) {
           </div>
 
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <span class="pill">🌐 ${esc(t('kind.loginShort'))}: ${prev.summary.loginCount}</span>
-            <span class="pill">🔑 ${esc(t('kind.apiCredentialShort'))}: ${prev.summary.apiCredentialCount}</span>
-            <span class="pill">🖥️ ${esc(t('kind.serverShort'))}: ${prev.summary.serverCount}</span>
-            <span class="pill">🗄️ ${esc(t('kind.databaseShort'))}: ${prev.summary.databaseCount}</span>
-            <span class="pill">📄 ${esc(t('kind.secureNoteShort'))}: ${prev.summary.secureNoteCount}</span>
-            <span class="pill ok">⏱️ ${esc(t('migrate.previewTotp', { count: prev.summary.totpCount }))}</span>
+            <span class="pill ico-label" style="gap:5px">${ico('globe')}${esc(t('kind.loginShort'))}: ${prev.summary.loginCount}</span>
+            <span class="pill ico-label" style="gap:5px">${ico('keyH')}${esc(t('kind.apiCredentialShort'))}: ${prev.summary.apiCredentialCount}</span>
+            <span class="pill ico-label" style="gap:5px">${ico('terminal')}${esc(t('kind.serverShort'))}: ${prev.summary.serverCount}</span>
+            <span class="pill ico-label" style="gap:5px">${ico('cylinder')}${esc(t('kind.databaseShort'))}: ${prev.summary.databaseCount}</span>
+            <span class="pill ico-label" style="gap:5px">${ico('docText')}${esc(t('kind.secureNoteShort'))}: ${prev.summary.secureNoteCount}</span>
+            <span class="pill ok ico-label" style="gap:5px">${ico('timer')}${esc(t('migrate.previewTotp', { count: prev.summary.totpCount }))}</span>
             ${prev.summary.skippedCount > 0 ? `<span class="pill">${esc(t('migrate.previewSkipped', { count: prev.summary.skippedCount }))}</span>` : ''}
           </div>
 
@@ -2598,7 +2585,7 @@ async function renderMigrationCenter(det) {
 
           ${(prev.summary.vaultNames || []).length > 0 ? `
             <div class="callout neutral" style="font-size:12.5px">
-              🗂️ ${esc(t('migrate.sourceVaultsDetected', { vaults: prev.summary.vaultNames.join(' · ') }))}
+              <span class="ico-label">${ico('squareStack')}${esc(t('migrate.sourceVaultsDetected', { vaults: prev.summary.vaultNames.join(' · ') }))}</span>
             </div>` : ''}
 
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
@@ -2611,7 +2598,7 @@ async function renderMigrationCenter(det) {
               <select id="migTargetVaultSelect" class="input" style="max-width:220px">
                 ${(state.vaults || []).map((v) => {
                   const chosen = migrationState.targetVaultId || defaultVaultId();
-                  return `<option value="${esc(v.id)}" ${v.id === chosen ? 'selected' : ''}>${vaultIconEmoji(v.icon)} ${esc(v.name)}</option>`;
+                  return `<option value="${esc(v.id)}" ${v.id === chosen ? 'selected' : ''}>${esc(v.name)}</option>`;
                 }).join('')}
               </select>` : ''}
           </div>
@@ -2791,11 +2778,12 @@ async function doLock() {
   closeModal();
   revealPassword = false;
   revealSshKey = false;
-  showToast(`🔒 ${t('auth.lockedToast')}`);
+  showToast(t('auth.lockedToast'));
   await refreshAll();
 }
 
 // MARK: - Global Event Wiring & Keyboard Shortcuts (Ctrl+N, Ctrl+L, Ctrl+Shift+S, Ctrl+F)
+Icons.hydrate(document);
 $('btnWelcomeCreate').addEventListener('click', openCreateIdentityModal);
 $('btnWelcomePair').addEventListener('click', openReceivePairing);
 $('btnWelcomeRecover').addEventListener('click', openRecoveryModal);

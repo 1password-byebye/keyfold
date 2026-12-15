@@ -7,54 +7,240 @@ import UIKit
 import AppKit
 #endif
 
-/// Keyfold iOS · 21 号靛蓝 Design Tokens (`docs/design/ios/tokens.css`).
+/// Keyfold design tokens · 钥孔蓝 (Keyhole Cobalt).
+///
+/// Every color comes from the app icon: ice-porcelain ground, fingerprint navy ink and the
+/// cobalt keyhole. Cobalt marks what can be tapped; the navy hero gradient is reserved for the
+/// one-time-code and emergency-kit cards. See `docs/keyfold-redesign/index.html`.
+///
+/// The type keeps its historical `Indigo21` name so existing call sites pick up the new palette.
 public enum Indigo21 {
-    public static let brandBase = Color(hex: "#3E5176")
-    public static let brandRim = Color(hex: "#7586A7")
-    public static let brandShadow = Color(hex: "#324260")
-    public static let brandMid = Color(hex: "#B2C2DF")
-    public static let brandPale = Color(hex: "#DBE1EC")
+    // Fixed brand colors (identical in light and dark).
+    public static let brandBase = Color(hex: "#1B3459")   // fingerprint navy (mid)
+    public static let brandRim = Color(hex: "#53678D")    // fingerprint navy (light end)
+    public static let brandShadow = Color(hex: "#0D1B38") // fingerprint navy (deep end)
+    public static let brandMid = Color(hex: "#B6CCEF")    // porcelain (deep end)
+    public static let brandPale = Color(hex: "#DCE8FC")   // porcelain (mid)
+    public static let keyhole = Color(hex: "#1865FA")     // keyhole cobalt
 
-    public static let brand = adaptive(light: "#3A4B6D", dark: "#BBCAE7")
-    public static let action = adaptive(light: "#3E5176", dark: "#60769D")
-    public static let press = adaptive(light: "#324260", dark: "#4F6181")
-    public static let card = adaptive(light: "#FFFFFD", dark: "#20252D")
-    public static let tint = adaptive(light: "#D9E0EC", dark: "#333944")
-    public static let wash = adaptive(light: "#E9ECF1", dark: "#1C222E")
-    public static let bloom = adaptive(light: "#C8D3E6", dark: "#252F41")
-    public static let wave = adaptive(light: "#65779A", dark: "#93A3C3")
-    public static let bg = adaptive(light: "#F4F5F8", dark: "#14171D")
-    public static let tray = adaptive(light: "#E9EAEE", dark: "#272D36")
-    public static let line = adaptive(light: "#E1E3E7", dark: "#363D48")
-    public static let ink = adaptive(light: "#222C3D", dark: "#E9ECF0")
-    public static let sub = adaptive(light: "#5B5F5F", dark: "#B1B8BE")
-    public static let muted = adaptive(light: "#636767", dark: "#A0A6AD")
-    public static let hint = adaptive(light: "#969C9D", dark: "#7E898E")
+    /// Accent used for tinted text, icons and links.
+    public static let brand = adaptive(light: "#1556E0", dark: "#7AA9FF")
+    /// Accent fill for primary buttons and selected controls (white text ≥ 4.5:1).
+    public static let action = adaptive(light: "#1865FA", dark: "#2A68FA")
+    public static let press = adaptive(light: "#1250D6", dark: "#2158E0")
+    public static let card = adaptive(light: "#FFFFFF", dark: "#10151F")
+    /// Soft accent background for chips, icon tiles and secondary buttons.
+    public static let tint = adaptive(light: "#E6EDFF", dark: "#132449")
+    public static let wash = adaptive(light: "#EDF1F8", dark: "#0B111C")
+    public static let bloom = adaptive(light: "#D9E5FD", dark: "#0F1C3A")
+    /// Fingerprint-ridge line color for decorative artwork.
+    public static let wave = adaptive(light: "#1B3459", dark: "#7AA9FF")
+    public static let bg = adaptive(light: "#F2F4F8", dark: "#05080F")
+    /// Neutral fill for text fields and inactive tracks.
+    public static let tray = adaptive(light: "#E8ECF3", dark: "#1A2130")
+    /// Neutral tile behind single-color platform marks; one step above `card` in dark mode.
+    public static let logoTile = adaptive(light: "#FFFFFF", dark: "#1A2130")
+    public static let line = adaptive(light: "#E1E5ED", dark: "#232B3B", highContrastLight: "#B9C1D0", highContrastDark: "#46516A")
+    public static let ink = adaptive(light: "#0B1733", dark: "#EEF2FA")
+    public static let sub = adaptive(light: "#586480", dark: "#98A3BB", highContrastLight: "#3E4964", highContrastDark: "#C3CBDC")
+    public static let muted = adaptive(light: "#5F6B86", dark: "#8E99B2", highContrastLight: "#3E4964", highContrastDark: "#C3CBDC")
+    public static let hint = adaptive(light: "#848EA3", dark: "#646F87", highContrastLight: "#5F6B86", highContrastDark: "#98A3BB")
 
-    public static let ok = adaptive(light: "#087567", dark: "#60D6BE")
-    public static let okBg = adaptive(light: "#E0F5EF", dark: "#113B39")
-    public static let pending = adaptive(light: "#A45908", dark: "#FFC06A")
-    public static let pendingBg = adaptive(light: "#FFF0D9", dark: "#402F1E")
-    public static let danger = adaptive(light: "#C32B41", dark: "#FF8994")
-    public static let dangerBg = adaptive(light: "#FFEAED", dark: "#48232E")
-    public static let gold = adaptive(light: "#FFB21B", dark: "#FFBF44")
+    public static let ok = adaptive(light: "#0B7A4F", dark: "#3DD68C")
+    public static let okBg = adaptive(light: "#DFF5EA", dark: "#0E2E21")
+    public static let pending = adaptive(light: "#975800", dark: "#FFB547")
+    public static let pendingBg = adaptive(light: "#FFF1D9", dark: "#33240C")
+    public static let danger = adaptive(light: "#C41E3A", dark: "#FF6B7E")
+    public static let dangerBg = adaptive(light: "#FFE7EA", dark: "#3A1620")
+    public static let gold = adaptive(light: "#F2A20C", dark: "#FFC24A")
+
+    // Hero surfaces (one-time code, emergency kit): fingerprint navy → cobalt.
+    public static let heroStart = adaptive(light: "#0D1B38", dark: "#0F1E42")
+    public static let heroMid = adaptive(light: "#1B3459", dark: "#173470")
+    public static let heroEnd = adaptive(light: "#2D4A7C", dark: "#2556CC")
+    /// Countdown ring on hero surfaces.
+    public static let ring = adaptive(light: "#6FA6FF", dark: "#A9C8FF")
+    /// Soft cobalt halo behind the brand icon.
+    public static let glow = adaptive(light: "#1865FA", dark: "#2A68FA")
+
+    public static var heroGradient: LinearGradient {
+        LinearGradient(colors: [heroStart, heroMid, heroEnd], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 
     public static let gutter: CGFloat = 20
     public static let cardRadius: CGFloat = 22
 
-    private static func adaptive(light: String, dark: String) -> Color {
+    static func adaptive(
+        light: String,
+        dark: String,
+        highContrastLight: String? = nil,
+        highContrastDark: String? = nil
+    ) -> Color {
         #if canImport(UIKit)
         Color(UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light)
+            let isDark = traits.userInterfaceStyle == .dark
+            let isHighContrast = traits.accessibilityContrast == .high
+            let hex = isDark
+                ? (isHighContrast ? (highContrastDark ?? dark) : dark)
+                : (isHighContrast ? (highContrastLight ?? light) : light)
+            return UIColor(hex: hex)
         })
         #elseif canImport(AppKit)
         Color(NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return NSColor(hex: isDark ? dark : light)
+            let match = appearance.bestMatch(from: [
+                .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+            ])
+            let hex: String
+            switch match {
+            case .darkAqua: hex = dark
+            case .accessibilityHighContrastDarkAqua: hex = highContrastDark ?? dark
+            case .accessibilityHighContrastAqua: hex = highContrastLight ?? light
+            default: hex = light
+            }
+            return NSColor(hex: hex)
         })
         #else
         Color(hex: light)
         #endif
+    }
+}
+
+// MARK: - Icons
+//
+// Keyfold icon rules:
+// - SF Symbols only, one color per icon, outline by default. Filled variants mark state
+//   (favorite, selected, verified) or sit on solid color (avatars, primary buttons).
+// - Icons that head a row live in a `KeyfoldIconTile`: tinted squircle, radius = 0.295 × size,
+//   the same ratio as `PlatformLogoView`, so every row in a list lines up.
+
+/// Rounded-square icon tile used at the start of settings, sync and info rows.
+public struct KeyfoldIconTile: View {
+    public let systemName: String
+    public let size: CGFloat
+    public let tone: CalloutTone
+
+    public init(_ systemName: String, size: CGFloat = 34, tone: CalloutTone = .brand) {
+        self.systemName = systemName
+        self.size = size
+        self.tone = tone
+    }
+
+    public var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: size * 0.45, weight: .medium))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(tone.foreground)
+            .frame(width: size, height: size)
+            .background(tone.background, in: RoundedRectangle(cornerRadius: size * 0.295, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Glass
+
+public extension View {
+    /// Liquid Glass on iOS 26 / macOS 26 and later; a translucent material with a hairline
+    /// edge on earlier systems.
+    @ViewBuilder
+    func keyfoldGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .background(Indigo21.card.opacity(0.55), in: shape)
+                .overlay(shape.stroke(Indigo21.line.opacity(0.7), lineWidth: 0.75))
+                .shadow(color: Indigo21.brandShadow.opacity(0.08), radius: 14, y: 5)
+        }
+    }
+}
+
+// MARK: - Fingerprint ridges
+
+/// Broken concentric arcs echoing the fingerprint in the app icon. Used behind the brand icon
+/// and inside the navy hero cards.
+public struct FingerprintRidgesView: View {
+    public let color: Color
+    public let rings: Int
+    public let lineWidth: CGFloat
+    /// Ring radius as a fraction of the shorter side.
+    public let innerRadius: CGFloat
+    public let spacing: CGFloat
+
+    public init(
+        color: Color = Indigo21.wave.opacity(0.17),
+        rings: Int = 10,
+        lineWidth: CGFloat = 1.4,
+        innerRadius: CGFloat = 0.17,
+        spacing: CGFloat = 0.04
+    ) {
+        self.color = color
+        self.rings = rings
+        self.lineWidth = lineWidth
+        self.innerRadius = innerRadius
+        self.spacing = spacing
+    }
+
+    public var body: some View {
+        Canvas { context, size in
+            let side = min(size.width, size.height)
+            let half = side / 2
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            for i in 0..<rings {
+                let radius = side * (innerRadius + CGFloat(i) * spacing)
+                // Stop before the frame edge so rings never get clipped into straight lines.
+                guard radius < half - lineWidth else { break }
+                let start = Double((i * 41) % 360)
+                let fade = 1.0 - Double(radius / half) * 0.85
+                // Two long ridges per ring with gaps, like a fingerprint line breaking.
+                for (from, sweep) in [(0.0, 201.0), (226.0, 97.0)] {
+                    var path = Path()
+                    path.addArc(
+                        center: center,
+                        radius: radius,
+                        startAngle: .degrees(start + from),
+                        endAngle: .degrees(start + from + sweep),
+                        clockwise: false
+                    )
+                    context.stroke(
+                        path,
+                        with: .color(color.opacity(fade)),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                    )
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The app icon floating over fingerprint ridges and a soft cobalt halo.
+public struct KeyfoldHeroArt: View {
+    public let iconSize: CGFloat
+    public let height: CGFloat
+
+    public init(iconSize: CGFloat = 112, height: CGFloat = 300) {
+        self.iconSize = iconSize
+        self.height = height
+    }
+
+    public var body: some View {
+        ZStack {
+            FingerprintRidgesView(rings: 12, innerRadius: iconSize * 0.62 / height, spacing: 13.5 / height)
+            Circle()
+                .fill(RadialGradient(
+                    colors: [Indigo21.glow.opacity(0.22), Indigo21.glow.opacity(0)],
+                    center: .center,
+                    startRadius: 4,
+                    endRadius: iconSize * 0.95
+                ))
+                .frame(width: iconSize * 2, height: iconSize * 2)
+            KeyfoldBrandIcon(width: iconSize)
+        }
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
     }
 }
 
@@ -177,7 +363,7 @@ public struct KeyfoldBrandIcon: View {
 
     public var body: some View {
         KeyfoldCompactMark(size: width)
-            .shadow(color: Indigo21.brandBase.opacity(0.16), radius: width * 0.065, y: width * 0.045)
+            .shadow(color: Indigo21.brandShadow.opacity(0.22), radius: width * 0.1, y: width * 0.07)
     }
 }
 
@@ -188,22 +374,12 @@ public struct AmbientLockBackground: View {
 
     public var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [Indigo21.wash, Indigo21.bg, Indigo21.card],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            Indigo21.bg
             RadialGradient(
-                colors: [Indigo21.bloom.opacity(0.85), .clear],
-                center: UnitPoint(x: 0.84, y: 0.11),
+                colors: [Indigo21.bloom.opacity(0.9), Indigo21.bloom.opacity(0)],
+                center: UnitPoint(x: 0.5, y: 0.22),
                 startRadius: 10,
-                endRadius: 320
-            )
-            RadialGradient(
-                colors: [Indigo21.wash.opacity(0.9), .clear],
-                center: UnitPoint(x: 0.05, y: 0.2),
-                startRadius: 10,
-                endRadius: 280
+                endRadius: 360
             )
         }
         .ignoresSafeArea()
@@ -226,7 +402,7 @@ public struct IdentityAvatarView: View {
             Circle()
                 .fill(
                     LinearGradient(
-                        colors: [Indigo21.brandRim, Indigo21.action],
+                        colors: [Indigo21.heroEnd, Indigo21.heroStart],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -263,11 +439,12 @@ public struct IdentityCapsuleButton: View {
             .padding(.leading, 6)
             .padding(.trailing, 14)
             .frame(height: 44)
-            .background(Indigo21.card.opacity(0.92), in: Capsule())
-            .overlay(Capsule().stroke(Indigo21.line.opacity(0.65), lineWidth: 0.75))
-            .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
+            .contentShape(Capsule())
+            .keyfoldGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(profile.displayName)
+        .accessibilityHint(kfTr("auth.switchIdentity"))
     }
 }
 
@@ -291,18 +468,21 @@ public struct IndigoRoundButton: View {
 
     public var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(filledBrand ? .white : (tint ?? Indigo21.ink))
-                .frame(width: 44, height: 44)
-                .background(
-                    filledBrand ? Indigo21.action : Indigo21.card.opacity(0.92),
-                    in: Circle()
-                )
-                .overlay(
-                    Circle().stroke(filledBrand ? Color.white.opacity(0.22) : Indigo21.line.opacity(0.65), lineWidth: 0.75)
-                )
-                .shadow(color: (filledBrand ? Indigo21.brandBase : Color.black).opacity(0.08), radius: 8, y: 3)
+            if filledBrand {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Indigo21.action, in: Circle())
+                    .shadow(color: Indigo21.action.opacity(0.35), radius: 8, y: 3)
+            } else {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tint ?? Indigo21.ink)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+                    .keyfoldGlass(in: Circle(), interactive: true)
+            }
         }
         .buttonStyle(.plain)
     }
@@ -343,10 +523,11 @@ public struct IndigoPrimaryButton: View {
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 54)
+            .frame(minHeight: 56)
             .background(Indigo21.action, in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
-            .shadow(color: Indigo21.brandBase.opacity(0.18), radius: 10, y: 5)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
+            .shadow(color: Indigo21.action.opacity(0.32), radius: 14, y: 7)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(disabled || isLoading)
@@ -513,54 +694,78 @@ public struct OTPHeroCard: View {
         self.onCopy = onCopy
     }
 
+    /// The last five seconds turn the ring amber so a code about to expire isn't copied by mistake.
+    private var isExpiring: Bool { remainingSeconds <= 5 }
+
     public var body: some View {
         Button(action: onCopy) {
-            ZStack {
-                LinearGradient(
-                    colors: [Indigo21.tint.opacity(0.9), Indigo21.wash],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                EtchedWavesView(opacity: 0.065)
-
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(caption)
                             .font(.system(size: 14))
-                            .foregroundStyle(Indigo21.sub)
+                            .foregroundStyle(embedded ? Indigo21.sub : .white.opacity(0.72))
                         Text(codeFormatted)
-                            .font(.system(size: embedded ? 28 : 31, weight: .bold, design: .rounded))
+                            .font(.system(size: embedded ? 28 : 34, weight: .bold, design: .rounded))
                             .monospacedDigit()
-                            .tracking(1.2)
-                            .foregroundStyle(Indigo21.brand)
+                            .tracking(1.6)
+                            .foregroundStyle(embedded ? Indigo21.brand : .white)
+                            .contentTransition(.numericText())
                     }
                     Spacer()
 
+                    let ringColor = isExpiring ? Indigo21.pending : (embedded ? Indigo21.brand : Indigo21.ring)
                     ZStack {
                         Circle()
-                            .stroke(Indigo21.brand.opacity(0.18), lineWidth: 3.2)
+                            .stroke(embedded ? Indigo21.brand.opacity(0.18) : .white.opacity(0.18), lineWidth: 3.2)
                         Circle()
                             .trim(from: 0, to: CGFloat(remainingSeconds) / 30.0)
-                            .stroke(Indigo21.brand, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+                            .stroke(ringColor, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
                             .rotationEffect(.degrees(-90))
+                            .animation(.linear(duration: 1), value: remainingSeconds)
                         Text("\(remainingSeconds)")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(size: 13.5, weight: .bold))
                             .monospacedDigit()
-                            .foregroundStyle(Indigo21.brand)
+                            .foregroundStyle(isExpiring ? Indigo21.pending : (embedded ? Indigo21.brand : .white))
                     }
-                    .frame(width: 39, height: 39)
+                    .frame(width: 42, height: 42)
 
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(Indigo21.brand)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(embedded ? Indigo21.brand : .white)
+                        .frame(width: 40, height: 40)
+                        .background(embedded ? Color.clear : .white.opacity(0.14), in: Circle())
                 }
-                .padding(.horizontal, 19)
+                .padding(.horizontal, 18)
                 .padding(.vertical, embedded ? 13 : 16)
+            .frame(minHeight: embedded ? 88 : 100)
+            .background(alignment: .topTrailing) {
+                if !embedded {
+                    FingerprintRidgesView(color: .white.opacity(0.13), rings: 9, lineWidth: 1.3, innerRadius: 0.1, spacing: 0.045)
+                        .frame(width: 320, height: 320)
+                        .offset(x: 110, y: -120)
+                }
             }
-            .frame(minHeight: embedded ? 88 : 96)
+            .background {
+                if embedded {
+                    LinearGradient(
+                        colors: [Indigo21.tint.opacity(0.9), Indigo21.wash],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                } else {
+                    Indigo21.heroGradient
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: embedded ? 0 : Indigo21.cardRadius, style: .continuous))
+            .shadow(color: embedded ? .clear : Indigo21.heroStart.opacity(0.28), radius: 16, y: 8)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(caption) \(codeFormatted.map { String($0) }.joined(separator: " "))")
+        .accessibilityValue("\(remainingSeconds)s")
+        .accessibilityHint(kfTr("chrome.copyTotp"))
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -612,12 +817,12 @@ public struct EmergencyKeyCardView: View {
 
     public var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [Indigo21.brandBase, Indigo21.brandShadow, Color(hex: "#26334C")],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            EtchedWavesView(opacity: 0.14)
+            Indigo21.heroGradient
+            Color.clear.overlay(alignment: .topTrailing) {
+                FingerprintRidgesView(color: .white.opacity(0.12), rings: 10, lineWidth: 1.3, innerRadius: 0.1, spacing: 0.045)
+                    .frame(width: 300, height: 300)
+                    .offset(x: 120, y: -120)
+            }
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 7) {
@@ -802,18 +1007,25 @@ public struct InlineSyncStatusLink: View {
     public var body: some View {
         let meta = info
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: meta.icon)
-                    .font(.system(size: 13, weight: .medium))
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(meta.color)
+                    .frame(width: 8, height: 8)
+                    .background(Circle().fill(meta.color.opacity(0.18)).frame(width: 14, height: 14))
+                    .frame(width: 14, height: 14)
                 Text(meta.text)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Indigo21.sub)
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Indigo21.hint)
             }
-            .foregroundStyle(meta.color)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -831,7 +1043,7 @@ public struct DesignToastBanner: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
-            .background(Color(hex: "#141D33").opacity(0.94), in: Capsule())
+            .background(Indigo21.brandShadow.opacity(0.94), in: Capsule())
             .shadow(color: Color.black.opacity(0.18), radius: 14, y: 6)
             .transition(.move(edge: .bottom).combined(with: .opacity))
     }

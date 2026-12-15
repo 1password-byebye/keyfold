@@ -12,6 +12,10 @@
 
 指纹由 `#53678D` 经过 `#1B3459` 渐变至 `#0D1B38`，锁孔用 `#1865FA`。冰瓷白底从 `#FFFFFF` 经过 `#F2F6FF` 和 `#DCE8FC` 过渡至 `#B6CCEF`。
 
+iOS 主屏幕的深色与着色图标由标准版去掉底板后重新着色，底色交给系统绘制。深色版指纹从 `#F2F6FF` 渐变至 `#A9C0E6`，锁孔用 `#3D7FFF`。着色版是灰度图，锁孔为纯白，因此系统着色时锁孔最亮。
+
+macOS 使用 Icon Composer 文档 `apps/apple/KeyfoldMac/App/AppIcon.icon`，指纹和锁孔分为两层。macOS 26 及以上由系统渲染液态玻璃效果，以及浅色、深色、着色和透明四种外观。深色外观为 `#1A2130` 至 `#05080F` 的底，指纹以 `#DCE8FC` 为基色并由系统自动加渐变，锁孔用 `#3D7FFF`。macOS 15 的兜底图标由 actool 从同一文件生成，原 `AppIcon.appiconset` 不再参与 Mac 构建。新增或改名图层后，在 `apps/apple` 下运行 `xcodegen generate` 更新工程。
+
 ## 更新资源
 
 编辑 `keyfold.svg`、`keyfold-small.svg` 和 `keyfold-wordmark.svg` 三份母版。保留指纹、锁孔和底板的路径 ID。在仓库根目录运行以下命令，Sharp 只用于生成资源。

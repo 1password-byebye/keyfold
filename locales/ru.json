@@ -573,5 +573,26 @@
   "kit.pdfSubtitle": "Офлайн аварийная карта · Распечатайте или храните офлайн, не загружайте в облако",
   "kit.pdfMasterPwBlank": "Мастер-пароль (не включается в PDF ради безопасности — впишите от руки после печати и храните отдельно):",
   "kit.pdfRecoveryHint": "Для офлайн-восстановления нужны: 1) 14 групп аварийного ключа выше; 2) мастер-пароль; 3) зашифрованная резервная копия (Sync Hub или root-key.kfwrap).",
-  "kit.pdfCreatedAt": "Создано: {date}"
+  "kit.pdfCreatedAt": "Создано: {date}",
+
+  "ui.tabVault": "Хранилище",
+  "ui.tabSecurity": "Безопасность",
+  "ui.switchVault": "Сменить хранилище",
+  "ui.copyUsername": "Копировать логин",
+  "ui.openWebsite": "Открыть сайт",
+  "ui.useMasterPassword": "Ввести мастер-пароль",
+  "ui.welcomeNoAccount": "Без регистрации",
+  "ui.welcomeNoAccountSub": "Пароли хранятся в зашифрованном виде только на ваших устройствах",
+  "ui.welcomeE2E": "Сквозное шифрование",
+  "ui.welcomeE2ESub": "Даже сервер синхронизации видит только шифротекст",
+  "ui.welcomeDirect": "Прямая синхронизация устройств",
+  "ui.welcomeDirectSub": "В одной сети iPhone и Mac сверяются напрямую",
+  "ui.searchEmpty": "Ничего не найдено",
+  "ui.searchEmptySub": "Попробуйте сайт, домен, логин или e-mail.",
+  "ui.autofillPreview": "Предпросмотр автозаполнения",
+  "ui.sectionIdentityDevices": "Профиль и устройства",
+  "ui.accountOptions": "Параметры аккаунта",
+  "ui.favorite": "В избранное",
+  "ui.unfavorite": "Убрать из избранного",
+  "ui.syncSpaceID": "ID пространства синхронизации"
 }

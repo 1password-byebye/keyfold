@@ -1,7 +1,8 @@
 import KeyfoldCore
 import SwiftUI
 
-/// Identity & Security Tab matching `docs/design/ios/flows.js` (`screens['identity-settings']`).
+/// Security tab: identity card on top, then identity & devices, AutoFill (including the
+/// preview that used to be its own tab) and protection & recovery.
 public struct IdentitySettingsView: View {
     @ObservedObject var vault: VaultController
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
@@ -20,138 +21,118 @@ public struct IdentitySettingsView: View {
 
     public var body: some View {
         NavigationStack {
-            ZStack {
-                Indigo21.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let profile = vault.activeProfile {
+                        identityCard(profile)
+                            .padding(.top, 8)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack {
-                            if let profile = vault.activeProfile {
-                                IdentityCapsuleButton(profile: profile) { showSwitcher = true }
+                        sectionHeader(kfTr("ui.sectionIdentityDevices"))
+                        GroupedCard {
+                            Button {
+                                showSwitcher = true
+                            } label: {
+                                settingsRow(icon: "person.2", title: "本机身份", value: "\(vault.profiles.count)")
                             }
-                            Spacer()
-                            IndigoRoundButton(systemImage: "lock") { vault.lockCurrentSession() }
+                            .buttonStyle(.plain)
+
+                            InsetDivider(leading: 62)
+
+                            Button {
+                                showVaultManager = true
+                            } label: {
+                                settingsRow(
+                                    icon: "square.stack",
+                                    title: kfTr("vault.manage"),
+                                    value: kfTr("vault.countSub", ["count": "\(vault.vaults.count)"])
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            InsetDivider(leading: 62)
+
+                            NavigationLink {
+                                TrustedDevicesView(vault: vault)
+                            } label: {
+                                settingsRow(
+                                    icon: "laptopcomputer.and.iphone",
+                                    title: "已授权设备",
+                                    value: "\(profile.trustedPeers.count + 1)"
+                                )
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .padding(.top, 4)
 
-                        Text(kfTr("win.securityTitle"))
-                            .font(.system(size: 34, weight: .bold))
-                            .tracking(-0.9)
-                            .foregroundStyle(Indigo21.ink)
-                            .padding(.top, 12)
-
-                        if let profile = vault.activeProfile {
-                            VStack(spacing: 8) {
-                                IdentityAvatarView(glyph: profile.glyph, size: 58)
-                                Text(profile.displayName)
-                                    .font(.system(size: 19, weight: .semibold))
-                                    .foregroundStyle(Indigo21.ink)
-                                Text("同步空间 ID · \(profile.shortSpaceID)")
-                                    .font(.system(size: 13.5, design: .monospaced))
-                                    .foregroundStyle(Indigo21.sub)
+                        sectionHeader(kfTr("autofill.sectionTitle"))
+                        AutoFillSettingsCard(vault: vault)
+                        GroupedCard {
+                            NavigationLink {
+                                AutofillPreviewScreen(vault: vault, onSwitchIdentity: { showSwitcher = true })
+                            } label: {
+                                settingsRow(icon: "key.viewfinder", title: kfTr("ui.autofillPreview"), value: nil)
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 18)
-
-                            GroupedCard {
-                                Button {
-                                    showSwitcher = true
-                                } label: {
-                                    settingsRow(
-                                        icon: "person.crop.circle",
-                                        title: "管理本机身份",
-                                        subtitle: "\(vault.profiles.count) 个独立身份"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-
-                                InsetDivider(leading: 62)
-
-                                Button {
-                                    showVaultManager = true
-                                } label: {
-                                    settingsRow(
-                                        icon: "lock.rectangle.stack",
-                                        title: kfTr("vault.manage"),
-                                        subtitle: kfTr("vault.countSub", ["count": "\(vault.vaults.count)"])
-                                    )
-                                }
-                                .buttonStyle(.plain)
-
-                                InsetDivider(leading: 62)
-
-                                NavigationLink {
-                                    TrustedDevicesView(vault: vault)
-                                } label: {
-                                    settingsRow(
-                                        icon: "laptopcomputer",
-                                        title: "已授权设备",
-                                        subtitle: profile.trustedPeers.isEmpty ? "此 iPhone" : "iPhone、\(profile.trustedPeers[0].name)"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            Text(kfTr("autofill.sectionTitle"))
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                                .padding(.top, 22)
-                                .padding(.bottom, 12)
-
-                            AutoFillSettingsCard(vault: vault)
-
-                            Text("保护与恢复")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                                .padding(.top, 22)
-                                .padding(.bottom, 12)
-
-                            GroupedCard {
-                                NavigationLink {
-                                    ChangeMasterPasswordView(vault: vault)
-                                } label: {
-                                    settingsRow(icon: "key", title: kfTr("auth.changePassword"), subtitle: nil)
-                                }
-                                .buttonStyle(.plain)
-
-                                InsetDivider(leading: 62)
-
-                                Button {
-                                    showEmergencyGate = true
-                                } label: {
-                                    settingsRow(icon: "creditcard", title: kfTr("auth.emergencyKit"), subtitle: nil)
-                                }
-                                .buttonStyle(.plain)
-
-                                InsetDivider(leading: 62)
-
-                                KeyfoldLanguageSettingsRow()
-
-                                InsetDivider(leading: 62)
-
-                                Button {
-                                    vault.isPrivacyShieldActive = true
-                                } label: {
-                                    settingsRow(icon: "eye.slash", title: "预览后台遮挡", subtitle: nil)
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            SupportLinks().padding(.top, 12)
-
-                            IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock") {
-                                vault.lockCurrentSession()
-                            }
-                            .padding(.top, 16)
+                            .buttonStyle(.plain)
                         }
+                        .padding(.top, 10)
+
+                        sectionHeader("保护与恢复")
+                        GroupedCard {
+                            NavigationLink {
+                                ChangeMasterPasswordView(vault: vault)
+                            } label: {
+                                settingsRow(icon: "lock.rotation", title: kfTr("auth.changePassword"), value: nil)
+                            }
+                            .buttonStyle(.plain)
+
+                            InsetDivider(leading: 62)
+
+                            Button {
+                                showEmergencyGate = true
+                            } label: {
+                                settingsRow(icon: "doc.text", title: kfTr("auth.emergencyKit"), value: nil)
+                            }
+                            .buttonStyle(.plain)
+
+                            InsetDivider(leading: 62)
+
+                            Button {
+                                vault.isPrivacyShieldActive = true
+                            } label: {
+                                settingsRow(icon: "eye.slash", title: "预览后台遮挡", value: nil)
+                            }
+                            .buttonStyle(.plain)
+
+                            InsetDivider(leading: 62)
+
+                            KeyfoldLanguageSettingsRow()
+                        }
+
+                        IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock") {
+                            vault.lockCurrentSession()
+                        }
+                        .padding(.top, 24)
+
+                        SupportLinks().padding(.top, 8)
                     }
-                    .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 114)
+                }
+                .padding(.horizontal, Indigo21.gutter)
+                .padding(.bottom, 28)
+            }
+            .background(Indigo21.bg.ignoresSafeArea())
+            .navigationTitle(kfTr("ui.tabSecurity"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.large)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        vault.lockCurrentSession()
+                    } label: {
+                        Image(systemName: "lock")
+                    }
+                    .accessibilityLabel(kfTr("app.lockNow"))
                 }
             }
-            #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
             .sheet(isPresented: $showSwitcher) {
                 IdentitySwitcherSheet(
                     vault: vault,
@@ -194,29 +175,87 @@ public struct IdentitySettingsView: View {
         }
     }
 
-    private func settingsRow(icon: String, title: String, subtitle: String?) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Indigo21.brand)
-                .frame(width: 34, height: 34)
-                .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+    private func identityCard(_ profile: IdentityProfile) -> some View {
+        HStack(spacing: 14) {
+            IdentityAvatarView(glyph: profile.glyph, size: 58)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 16, weight: .medium)).foregroundStyle(Indigo21.ink)
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
-                }
+                Text(profile.displayName)
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Indigo21.ink)
+                    .lineLimit(1)
+                Text(profile.shortSpaceID)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(Indigo21.sub)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .accessibilityLabel("\(kfTr("ui.syncSpaceID")) \(profile.shortSpaceID)")
             }
-            Spacer()
+            Spacer(minLength: 8)
+            Button {
+                showSwitcher = true
+            } label: {
+                Text(kfTr("auth.switchIdentity"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Indigo21.brand)
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Indigo21.tint, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .shadow(color: Indigo21.brandShadow.opacity(0.04), radius: 8, y: 2)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Indigo21.sub)
+            .padding(.horizontal, 6)
+            .padding(.top, 26)
+            .padding(.bottom, 8)
+    }
+
+    private func settingsRow(icon: String, title: String, value: String?) -> some View {
+        HStack(spacing: 12) {
+            KeyfoldIconTile(icon)
+            Text(title)
+                .font(.system(size: 16.5, weight: .medium))
+                .foregroundStyle(Indigo21.ink)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let value, !value.isEmpty {
+                Text(value)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Indigo21.sub)
+                    .lineLimit(1)
+            }
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(Indigo21.hint)
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: 58)
+        .frame(minHeight: 56)
         .contentShape(Rectangle())
     }
 }
+
+/// AutoFill preview pushed from the Security tab; "back to home" simply pops.
+private struct AutofillPreviewScreen: View {
+    @ObservedObject var vault: VaultController
+    let onSwitchIdentity: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        AutofillPreviewView(vault: vault, onReturnHome: { dismiss() }, onSwitchIdentity: onSwitchIdentity)
+            .navigationTitle(kfTr("ui.autofillPreview"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+    }
+}
+
 
 private struct EmergencyAuthGateSheet: View {
     let onVerified: () -> Void

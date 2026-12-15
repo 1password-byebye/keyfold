@@ -49,7 +49,7 @@
 
       <div class="input-with-btn">
         <input id="unlockPassword" type="password" class="input lg" data-i18n-placeholder="auth.masterPasswordPlaceholder" placeholder="输入主密码…" autocomplete="current-password" />
-        <button id="btnToggleUnlockPw" class="ghost-icon" type="button" data-i18n-title="app.show" title="显示/隐藏">👁</button>
+        <button id="btnToggleUnlockPw" class="ghost-icon" type="button" data-i18n-title="app.show" title="显示/隐藏"><i data-icon="eye"></i></button>
       </div>
       <p id="unlockErr" class="err-text"></p>
       <button id="btnUnlockSubmit" class="btn primary lg" data-i18n="auth.unlockBtn">解锁保险库</button>
@@ -59,7 +59,7 @@
         <button id="btnUnlockPair" class="btn link" data-i18n="auth.receivePairing">从其他设备接收</button>
         <button id="btnUnlockRecover" class="btn link muted" data-i18n="auth.recoverOffline">用应急卡恢复</button>
       </div>
-      <div class="offline-guarantee">🔒 <span data-i18n="auth.unlockWinSub">主密码只在这台设备上验证，不会上传。</span></div>
+      <div class="offline-guarantee"><i data-icon="lock"></i><span data-i18n="auth.unlockWinSub">主密码只在这台设备上验证，不会上传。</span></div>
     </div>
   </section>
 
@@ -73,10 +73,10 @@
       </div>
       <div class="tb-right">
         <select class="tb-btn kf-lang-select" aria-label="Language" style="padding:4px 8px"></select>
-        <button id="btnTbNew" class="tb-btn primary" title="Ctrl+N">＋ <span data-i18n="app.add">新增</span></button>
-        <button id="btnTbSync" class="tb-btn" title="Ctrl+Shift+S">↻ <span data-i18n="win.navSyncCenter">同步设备</span></button>
-        <button id="btnTbTheme" class="tb-btn" title="Theme">◐</button>
-        <button id="btnTbLock" class="tb-btn danger" title="Ctrl+L">🔒 <span data-i18n="app.lock">锁定</span></button>
+        <button id="btnTbNew" class="tb-btn primary" title="Ctrl+N"><i data-icon="plus"></i><span data-i18n="app.add">新增</span></button>
+        <button id="btnTbSync" class="tb-btn" title="Ctrl+Shift+S"><i data-icon="sync"></i><span data-i18n="win.navSyncCenter">同步设备</span></button>
+        <button id="btnTbTheme" class="tb-btn" title="Theme"><i data-icon="halfCircle"></i></button>
+        <button id="btnTbLock" class="tb-btn danger" title="Ctrl+L"><i data-icon="lock"></i><span data-i18n="app.lock">锁定</span></button>
       </div>
     </header>
 
@@ -85,7 +85,7 @@
       <aside class="col-sidebar">
         <div class="identity-box">
           <div class="identity-top">
-            <div id="sideAvatar" class="id-avatar">👤</div>
+            <div id="sideAvatar" class="id-avatar"><i data-icon="personFill"></i></div>
             <div class="id-meta">
               <div id="sideIdName" class="id-name">个人</div>
               <div id="sideSpaceId" class="id-space">sp_…</div>
@@ -101,53 +101,53 @@
         <nav class="side-nav">
           <div class="side-section" data-i18n="win.navVault">保险库分类</div>
           <button class="side-item active" data-nav="all">
-            <span>🔐 <span data-i18n="app.allItems">全部记录</span></span><span class="side-count" id="cntAll">0</span>
+            <span class="side-label"><i data-icon="key"></i><span data-i18n="app.allItems">全部记录</span></span><span class="side-count" id="cntAll">0</span>
           </button>
           <button class="side-item" data-nav="favorites">
-            <span>⭐ <span data-i18n="app.favorites">收藏</span></span><span class="side-count" id="cntFav">0</span>
+            <span class="side-label"><i data-icon="star"></i><span data-i18n="app.favorites">收藏</span></span><span class="side-count" id="cntFav">0</span>
           </button>
           <button class="side-item" data-nav="multi">
-            <span>👥 Multi</span><span class="side-count" id="cntMulti">0</span>
+            <span class="side-label"><i data-icon="person2"></i><span>Multi</span></span><span class="side-count" id="cntMulti">0</span>
           </button>
           <button class="side-item" data-nav="conflicts">
-            <span>⚡ <span data-i18n="win.navConflicts">版本冲突</span></span><span class="side-count danger-badge hidden" id="cntConflicts">0</span>
+            <span class="side-label"><i data-icon="branch"></i><span data-i18n="win.navConflicts">版本冲突</span></span><span class="side-count danger-badge hidden" id="cntConflicts">0</span>
           </button>
 
           <div class="side-section-row">
             <div class="side-section" data-i18n="vault.sectionTitle">保险库</div>
-            <button id="btnSideCreateVault" class="side-add-btn" type="button" data-i18n-title="vault.create" title="新建保险库">＋</button>
+            <button id="btnSideCreateVault" class="side-add-btn" type="button" data-i18n-title="vault.create" title="新建保险库"><i data-icon="plus"></i></button>
           </div>
           <div id="sideVaultList" class="side-vault-list"></div>
 
           <div class="side-section" data-i18n="app.all">全部</div>
           <button class="side-item" data-nav="kind:login">
-            <span>🌐 <span data-i18n="kind.login">网站登录</span></span><span class="side-count" id="cntLogin">0</span>
+            <span class="side-label"><i data-icon="globe"></i><span data-i18n="kind.login">网站登录</span></span><span class="side-count" id="cntLogin">0</span>
           </button>
           <button class="side-item" data-nav="kind:apiCredential">
-            <span>🔑 <span data-i18n="kind.apiCredential">API 密钥 / AK·SK</span></span><span class="side-count" id="cntApi">0</span>
+            <span class="side-label"><i data-icon="keyH"></i><span data-i18n="kind.apiCredential">API 密钥 / AK·SK</span></span><span class="side-count" id="cntApi">0</span>
           </button>
           <button class="side-item" data-nav="kind:server">
-            <span>🖥️ <span data-i18n="kind.server">服务器 / SSH</span></span><span class="side-count" id="cntServer">0</span>
+            <span class="side-label"><i data-icon="terminal"></i><span data-i18n="kind.server">服务器 / SSH</span></span><span class="side-count" id="cntServer">0</span>
           </button>
           <button class="side-item" data-nav="kind:database">
-            <span>🗄️ <span data-i18n="kind.database">数据库连接</span></span><span class="side-count" id="cntDb">0</span>
+            <span class="side-label"><i data-icon="cylinder"></i><span data-i18n="kind.database">数据库连接</span></span><span class="side-count" id="cntDb">0</span>
           </button>
           <button class="side-item" data-nav="kind:secureNote">
-            <span>📄 <span data-i18n="kind.secureNote">安全笔记 / .env</span></span><span class="side-count" id="cntNote">0</span>
+            <span class="side-label"><i data-icon="docText"></i><span data-i18n="kind.secureNote">安全笔记 / .env</span></span><span class="side-count" id="cntNote">0</span>
           </button>
 
           <div class="side-section" data-i18n="win.navSync">同步与安全</div>
           <button class="side-item" data-nav="syncCenter">
-            <span>🔄 <span data-i18n="win.navSyncCenter">同步设备</span></span>
+            <span class="side-label"><i data-icon="sync"></i><span data-i18n="win.navSyncCenter">同步设备</span></span>
           </button>
           <button class="side-item" data-nav="chromeBridge">
-            <span>🧩 <span data-i18n="win.navChromeBridge">浏览器扩展</span></span><span class="side-dot" id="dotChrome"></span>
+            <span class="side-label"><i data-icon="puzzle"></i><span data-i18n="win.navChromeBridge">浏览器扩展</span></span><span class="side-dot" id="dotChrome"></span>
           </button>
           <button class="side-item" data-nav="migration">
-            <span>📥 <span data-i18n="migrate.navTitle">从 1Password 迁移</span></span>
+            <span class="side-label"><i data-icon="importTray"></i><span data-i18n="migrate.navTitle">从 1Password 迁移</span></span>
           </button>
           <button class="side-item" data-nav="identitySecurity">
-            <span>🛡️ <span data-i18n="win.navSecurity">身份与安全</span></span>
+            <span class="side-label"><i data-icon="shieldCheck"></i><span data-i18n="win.navSecurity">身份与安全</span></span>
           </button>
         </nav>
 
@@ -170,13 +170,14 @@
     <div id="modalDialog" class="modal-dialog">
       <div class="modal-head">
         <h2 id="modalTitle">标题</h2>
-        <button id="btnModalClose" class="ghost-icon" type="button">✕</button>
+        <button id="btnModalClose" class="ghost-icon" type="button"><i data-icon="xmark"></i></button>
       </div>
       <div id="modalBody" class="modal-body"></div>
     </div>
   </div>
 
   <script src="/i18n.js"></script>
+  <script src="/icons.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

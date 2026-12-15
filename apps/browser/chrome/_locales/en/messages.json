@@ -1478,6 +1478,66 @@
   "sync_xwingPair": {
     "message": "Pair Devices"
   },
+  "ui_accountOptions": {
+    "message": "Account Options"
+  },
+  "ui_autofillPreview": {
+    "message": "Preview AutoFill"
+  },
+  "ui_copyUsername": {
+    "message": "Copy Username"
+  },
+  "ui_favorite": {
+    "message": "Favorite"
+  },
+  "ui_openWebsite": {
+    "message": "Open Website"
+  },
+  "ui_searchEmpty": {
+    "message": "No Matching Items"
+  },
+  "ui_searchEmptySub": {
+    "message": "Try a site, domain, username or email."
+  },
+  "ui_sectionIdentityDevices": {
+    "message": "Identity & Devices"
+  },
+  "ui_switchVault": {
+    "message": "Switch Vault"
+  },
+  "ui_syncSpaceID": {
+    "message": "Sync Space ID"
+  },
+  "ui_tabSecurity": {
+    "message": "Security"
+  },
+  "ui_tabVault": {
+    "message": "Vault"
+  },
+  "ui_unfavorite": {
+    "message": "Remove from Favorites"
+  },
+  "ui_useMasterPassword": {
+    "message": "Use Master Password"
+  },
+  "ui_welcomeDirect": {
+    "message": "Direct device-to-device sync"
+  },
+  "ui_welcomeDirectSub": {
+    "message": "On the same network, iPhone and Mac check in directly"
+  },
+  "ui_welcomeE2E": {
+    "message": "End-to-end encrypted"
+  },
+  "ui_welcomeE2ESub": {
+    "message": "Even your sync hub only sees ciphertext"
+  },
+  "ui_welcomeNoAccount": {
+    "message": "No sign-up required"
+  },
+  "ui_welcomeNoAccountSub": {
+    "message": "Passwords stay encrypted on your own devices"
+  },
   "vault_allVaults": {
     "message": "All Vaults"
   },

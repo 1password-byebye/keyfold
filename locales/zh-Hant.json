@@ -573,5 +573,26 @@
   "kit.pdfSubtitle": "離線恢復應急卡 · 請列印或離線保存，切勿上傳雲端硬碟",
   "kit.pdfMasterPwBlank": "主密碼（基於安全考量不寫入此 PDF，列印後可手寫於下方並分開封存）：",
   "kit.pdfRecoveryHint": "離線恢復需同時具備：1) 上方 14 組應急卡字元；2) 你設定的主密碼；3) 加密備份（同步中心或 root-key.kfwrap）。",
-  "kit.pdfCreatedAt": "建立時間：{date}"
+  "kit.pdfCreatedAt": "建立時間：{date}",
+
+  "ui.tabVault": "保險庫",
+  "ui.tabSecurity": "安全",
+  "ui.switchVault": "切換保險庫",
+  "ui.copyUsername": "複製使用者名稱",
+  "ui.openWebsite": "打開網站",
+  "ui.useMasterPassword": "使用主密碼",
+  "ui.welcomeNoAccount": "無需註冊帳號",
+  "ui.welcomeNoAccountSub": "密碼只加密儲存在你自己的裝置上",
+  "ui.welcomeE2E": "端對端加密",
+  "ui.welcomeE2ESub": "同步中心也只能看到密文",
+  "ui.welcomeDirect": "裝置之間直接同步",
+  "ui.welcomeDirectSub": "同一區域網路內，iPhone 與 Mac 直接核對",
+  "ui.searchEmpty": "找不到符合的記錄",
+  "ui.searchEmptySub": "試試搜尋平台、網域、使用者名稱或電子郵件。",
+  "ui.autofillPreview": "預覽自動填入",
+  "ui.sectionIdentityDevices": "身分與裝置",
+  "ui.accountOptions": "帳號選項",
+  "ui.favorite": "收藏",
+  "ui.unfavorite": "取消收藏",
+  "ui.syncSpaceID": "同步空間 ID"
 }

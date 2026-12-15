@@ -21,10 +21,10 @@
         <select id="topLangSelect" class="kf-lang-select" aria-label="Language"></select>
       </label>
       <button id="btnAddTop" class="icon-btn hidden" title="Add">
-        <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+        <svg data-kf-icon="plus"></svg>
       </button>
       <button id="btnLockTop" class="icon-btn hidden" title="Lock">
-        <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>
+        <svg data-kf-icon="lock"></svg>
       </button>
     </div>
   </header>
@@ -71,7 +71,7 @@
       <input id="siteSearch" type="search" class="input hidden" data-i18n-placeholder="app.search" autocomplete="off" />
       <div id="siteAccountsList"></div>
       <button id="btnNewForSite" class="btn link hidden">
-        <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+        <svg data-kf-icon="plus"></svg>
         <span data-i18n="chrome.newForSite">添加站点账号</span>
       </button>
     </section>
@@ -84,7 +84,7 @@
         <div class="row-gap">
           <input id="quickVaultName" class="input" data-i18n-placeholder="vault.namePlaceholder" placeholder="例如：工作、开发运维、家庭" />
           <button id="btnQuickVaultCreate" type="button" class="btn primary" style="width:auto;flex:none;padding:8px 12px" data-i18n="app.save">保存</button>
-          <button id="btnQuickVaultCancel" type="button" class="btn secondary" style="width:auto;flex:none;padding:8px 10px">✕</button>
+          <button id="btnQuickVaultCancel" type="button" class="btn secondary" style="width:auto;flex:none;padding:8px 10px"><svg data-kf-icon="x"></svg></button>
         </div>
         <p id="quickVaultErr" class="err-text"></p>
       </div>
@@ -162,7 +162,7 @@
     <!-- Detail / Editor Overlay -->
     <section id="editorSheet" class="sheet hidden">
       <div class="sheet-head">
-        <button id="btnCloseSheet" class="btn link" style="width:auto">‹ <span data-i18n="app.back">返回</span></button>
+        <button id="btnCloseSheet" class="btn link" style="width:auto"><svg data-kf-icon="chevronLeft"></svg><span data-i18n="app.back">返回</span></button>
         <strong id="sheetTitle">账号详情</strong>
         <button id="btnEditMode" class="btn link hidden" style="width:auto" data-i18n="app.edit">编辑</button>
       </div>
@@ -219,9 +219,9 @@
           <label class="field-label" style="margin-top:8px" data-i18n="otp.sectionTitle">添加动态验证码</label>
           <input id="edTotp" class="input" data-i18n-placeholder="otp.fieldPlaceholder" placeholder="输入设置密钥或链接，也可以扫码" />
           <div class="row-gap" style="margin-top:6px;flex-wrap:wrap">
-            <button id="btnEdTotpClipboard" type="button" class="btn secondary" style="flex:1;font-size:11.5px;padding:6px 8px">📋 <span data-i18n="otp.readClipboard">读剪贴板(文/图)</span></button>
-            <button id="btnEdTotpTabQr" type="button" class="btn secondary" style="flex:1;font-size:11.5px;padding:6px 8px">📷 <span data-i18n="otp.scanActiveTab">扫当前网页码</span></button>
-            <button id="btnEdTotpFile" type="button" class="btn secondary" style="flex:0 0 auto;font-size:11.5px;padding:6px 8px">🖼️ <span data-i18n="otp.importImageFile">选二维码图</span></button>
+            <button id="btnEdTotpClipboard" type="button" class="btn secondary otp-src" style="flex:1;font-size:11.5px;padding:6px 8px"><svg data-kf-icon="clipboard"></svg><span data-i18n="otp.readClipboard">读剪贴板(文/图)</span></button>
+            <button id="btnEdTotpTabQr" type="button" class="btn secondary otp-src" style="flex:1;font-size:11.5px;padding:6px 8px"><svg data-kf-icon="qr"></svg><span data-i18n="otp.scanActiveTab">扫当前网页码</span></button>
+            <button id="btnEdTotpFile" type="button" class="btn secondary otp-src" style="flex:0 0 auto;font-size:11.5px;padding:6px 8px"><svg data-kf-icon="photo"></svg><span data-i18n="otp.importImageFile">选二维码图</span></button>
             <input id="edTotpFileInput" type="file" accept="image/*" class="hidden" />
           </div>
           <div id="edTotpPreview" class="muted-sm" style="margin-top:4px"></div>
@@ -237,19 +237,19 @@
 
   <nav id="bottomNav" class="bottom-nav hidden">
     <button class="nav-btn active" data-tab="Site" aria-current="page">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+      <svg data-kf-icon="globe"></svg>
       <span data-i18n="chrome.tabSite">当前站点</span>
     </button>
     <button class="nav-btn" data-tab="Vault">
-      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="12" cy="12" r="4"/><path d="M12 8v-2m4 6h2m-6 4v2m-4-6H6"/></svg>
+      <svg data-kf-icon="key"></svg>
       <span data-i18n="chrome.tabVault">保险库</span>
     </button>
     <button class="nav-btn" data-tab="Gen">
-      <svg viewBox="0 0 24 24"><path d="M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/></svg>
+      <svg data-kf-icon="dice"></svg>
       <span data-i18n="chrome.tabGen">生成密码</span>
     </button>
     <button class="nav-btn" data-tab="Security">
-      <svg viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 6-8 11-8-5-8-11V5zM9 12l2 2 4-4"/></svg>
+      <svg data-kf-icon="shieldCheck"></svg>
       <span data-i18n="chrome.tabSecurity">安全</span>
     </button>
   </nav>

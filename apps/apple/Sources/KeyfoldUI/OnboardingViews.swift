@@ -28,73 +28,92 @@ public struct WelcomeView: View {
         ZStack {
             AmbientLockBackground()
 
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    KeyfoldLanguageMenuButton()
-                }
-                .padding(.top, 8)
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Spacer()
+                            KeyfoldLanguageMenuButton()
+                        }
+                        .padding(.top, 8)
 
-                Spacer(minLength: 16)
+                        KeyfoldHeroArt(iconSize: 104, height: 230)
 
-                ZStack {
-                    EtchedWavesView(opacity: 0.075)
-                        .frame(height: 220)
-                    KeyfoldBrandIcon(width: 148)
-                }
-                .frame(height: 158)
+                        Text("Keyfold")
+                            .font(.system(size: 36, weight: .heavy))
+                            .tracking(-1.1)
+                            .foregroundStyle(Indigo21.ink)
 
-                Text("Keyfold")
-                    .font(.system(size: 41, weight: .bold))
-                    .tracking(-1.5)
-                    .foregroundStyle(Indigo21.ink)
-                    .padding(.top, 10)
+                        Text(kfTr("app.tagline"))
+                            .font(.system(size: 17))
+                            .foregroundStyle(Indigo21.sub)
+                            .padding(.top, 4)
 
-                Text(kfTr("app.tagline"))
-                    .font(.system(size: 16))
-                    .foregroundStyle(Indigo21.sub)
-                    .padding(.top, 6)
+                        VStack(alignment: .leading, spacing: 16) {
+                            valueProp(icon: "person.crop.circle.badge.xmark", title: kfTr("ui.welcomeNoAccount"), detail: kfTr("ui.welcomeNoAccountSub"))
+                            valueProp(icon: "lock.shield", title: kfTr("ui.welcomeE2E"), detail: kfTr("ui.welcomeE2ESub"))
+                            valueProp(icon: "laptopcomputer.and.iphone", title: kfTr("ui.welcomeDirect"), detail: kfTr("ui.welcomeDirectSub"))
+                        }
+                        .frame(maxWidth: 400, alignment: .leading)
+                        .padding(.top, 30)
 
-                Text(kfTr("auth.welcomeMeta"))
-                    .font(.system(size: 15))
-                    .lineSpacing(5)
-                    .foregroundStyle(Indigo21.sub)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 42)
+                        Spacer(minLength: 28)
 
-                Spacer(minLength: 30)
+                        VStack(spacing: 12) {
+                            IndigoPrimaryButton(kfTr(vault.profiles.isEmpty ? "auth.createFirst" : "auth.createNew"), action: onCreateNew)
 
-                VStack(spacing: 12) {
-                    IndigoPrimaryButton(kfTr(vault.profiles.isEmpty ? "auth.createFirst" : "auth.createNew"), action: onCreateNew)
-
-                    IndigoSecondaryButton(kfTr("auth.receivePairing"), action: onStartPairing)
-
-                    Button(kfTr("auth.recoverOffline"), action: onStartRecovery)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Indigo21.brand)
-                        .buttonStyle(.plain)
-                        .frame(minHeight: 40)
-
-                    if !vault.profiles.isEmpty {
-                        Button(action: onGoUnlock) {
-                            HStack(spacing: 4) {
-                                Text(kfTr("auth.unlockBtn"))
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .bold))
+                            Button(action: onStartPairing) {
+                                Text(kfTr("auth.receivePairing"))
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(Indigo21.brand)
+                                    .frame(maxWidth: .infinity, minHeight: 54)
+                                    .contentShape(Capsule())
                             }
-                            .font(.system(size: 16, weight: .semibold))
+                            .buttonStyle(.plain)
+                            .keyfoldGlass(in: Capsule(), interactive: true)
+
+                            HStack(spacing: 18) {
+                                Button(kfTr("auth.recoverOffline"), action: onStartRecovery)
+                                if !vault.profiles.isEmpty {
+                                    Text("·").foregroundStyle(Indigo21.hint).accessibilityHidden(true)
+                                    Button(kfTr("auth.unlockBtn"), action: onGoUnlock)
+                                }
+                            }
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Indigo21.brand)
+                            .buttonStyle(.plain)
                             .frame(minHeight: 44)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.top, 4)
+
+                        SupportLinks()
+                            .padding(.bottom, 4)
                     }
+                    .padding(.horizontal, 28)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: proxy.size.height)
                 }
-                SupportLinks()
-                    .padding(.bottom, 4)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, 30)
         }
+    }
+
+    private func valueProp(icon: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            KeyfoldIconTile(icon, size: 40)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Indigo21.ink)
+                Text(detail)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Indigo21.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -322,7 +341,7 @@ public struct CreateIdentityWizardView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
+                    Image(systemName: "dice")
                     Text("使用建议词组")
                 }
                 .font(.system(size: 16, weight: .semibold))
@@ -580,7 +599,7 @@ public struct ChangeMasterPasswordView: View {
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "sparkles")
+                            Image(systemName: "dice")
                             Text("使用建议词组")
                         }
                         .font(.system(size: 16, weight: .semibold))

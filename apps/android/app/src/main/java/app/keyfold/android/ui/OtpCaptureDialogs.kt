@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -516,13 +517,24 @@ fun ScreenWindowQrCaptureDialog(
                             color = if (isCapturing) palette.muted else palette.action,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                if (isCapturing) kfTr("otp.androidCapturing") else kfTr("otp.androidStartCapture"),
-                                color = Color.White,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    KeyfoldIcons.ScreenRecord,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    if (isCapturing) kfTr("otp.androidCapturing") else kfTr("otp.androidStartCapture"),
+                                    color = Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
@@ -540,21 +552,25 @@ fun ScreenWindowQrCaptureDialog(
                     border = BorderStroke(0.85.dp, palette.line),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            kfTr("otp.androidPickPhotoTitle"),
-                            color = palette.ink,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            kfTr("otp.androidPickPhotoSub"),
-                            color = palette.sub,
-                            fontSize = 12.sp
-                        )
+                        KeyfoldIconTile(KeyfoldIcons.Photo, size = 32.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                kfTr("otp.androidPickPhotoTitle"),
+                                color = palette.ink,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                kfTr("otp.androidPickPhotoSub"),
+                                color = palette.sub,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
 

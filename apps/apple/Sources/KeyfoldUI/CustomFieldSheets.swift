@@ -385,7 +385,7 @@ struct CustomFieldEditorSheet: View {
                 revealSecret = true
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "sparkles")
+                    Image(systemName: "dice")
                     Text("生成随机\(noun)")
                     Spacer()
                 }
@@ -433,7 +433,7 @@ struct CustomFieldEditorSheet: View {
                 otpActionChip(icon: "doc.on.clipboard", title: kfTr("otp.readClipboardShort")) {
                     importOTPFromClipboard()
                 }
-                otpActionChip(icon: "rectangle.inset.filled.and.person.filled", title: kfTr("otp.screenWindowQr")) {
+                otpActionChip(icon: "qrcode.viewfinder", title: kfTr("otp.screenWindowQr")) {
                     showScreenWindowQR = true
                 }
             }
@@ -447,7 +447,7 @@ struct CustomFieldEditorSheet: View {
                 otpActionChip(icon: "photo", title: kfTr("otp.importImageFile")) {
                     showImageFileImporter = true
                 }
-                otpActionChip(icon: "viewfinder.rectangular", title: kfTr("otp.captureScreenMac")) {
+                otpActionChip(icon: "rectangle.dashed.badge.record", title: kfTr("otp.captureScreenMac")) {
                     Task {
                         let res = await OTPClipboardImporter.captureScreenWindowQR()
                         switch res {

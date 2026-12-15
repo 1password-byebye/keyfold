@@ -1,17 +1,17 @@
 import KeyfoldCore
 import SwiftUI
 
-/// Vault Home screen matching `02 保险库首页` in `docs/design/ios/previews/vault-light.png` & `vault-dark.png`.
+/// Vault home. Above the list there are only four layers: the vault title (tap to switch
+/// vaults), the honest sync status, one row of kind filters and the favorites grid. Search
+/// lives in the system search tab.
 public struct VaultHomeView: View {
     @ObservedObject var vault: VaultController
     let onOpenSyncTab: () -> Void
     let onAddNewIdentity: () -> Void
 
-    @State private var searchText: String = ""
     @State private var selectedKindFilter: VaultItemKind? = nil
     @State private var sortOrder: VaultSortOrder = .recent
     @State private var showIdentitySwitcher: Bool = false
-    @State private var showSortSheet: Bool = false
     @State private var showAddNewItem: Bool = false
     @State private var showCreateVault: Bool = false
     @State private var showManageVaults: Bool = false
@@ -28,7 +28,6 @@ public struct VaultHomeView: View {
 
     private var platforms: [PlatformGroup] {
         vault.platformGroups(
-            matching: searchText,
             sortOrder: sortOrder,
             kindFilter: selectedKindFilter,
             vaultID: vault.selectedVaultID
@@ -36,257 +35,92 @@ public struct VaultHomeView: View {
     }
 
     private var favorites: [PlatformGroup] {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? vault.favoritePlatforms(inVault: vault.selectedVaultID)
-            : []
+        Array(vault.favoritePlatforms(inVault: vault.selectedVaultID).prefix(8))
+    }
+
+    private var titleText: String {
+        if let active = vault.activeVault { return active.name }
+        if vault.vaults.count == 1, let only = vault.vaults.first { return only.name }
+        return kfTr("vault.allVaults")
     }
 
     public var body: some View {
         NavigationStack {
-            ZStack {
-                Indigo21.bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    titleMenu
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        // Top bar: Identity capsule + Lock + Blue Plus
-                        HStack {
-                            if let profile = vault.activeProfile {
-                                IdentityCapsuleButton(profile: profile) {
-                                    showIdentitySwitcher = true
-                                }
-                            }
-                            Spacer()
-                            HStack(spacing: 10) {
-                                IndigoRoundButton(systemImage: "lock") {
-                                    vault.lockCurrentSession()
-                                }
-                                .accessibilityLabel("锁定")
+                    if let profile = vault.activeProfile {
+                        InlineSyncStatusLink(state: profile.honestSyncState, action: onOpenSyncTab)
+                            .padding(.top, 4)
+                    }
 
-                                IndigoRoundButton(systemImage: "plus", filledBrand: true) {
-                                    showAddNewItem = true
-                                }
-                                .accessibilityLabel("添加登录信息")
-                            }
-                        }
-                        .padding(.top, 4)
-
-                        // Large title + inline honest sync status link
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(vault.activeVault?.name ?? kfTr("vault.sectionTitle"))
-                                .font(.system(size: 34, weight: .bold))
-                                .tracking(-0.9)
-                                .foregroundStyle(Indigo21.ink)
-                                .lineLimit(1)
-                            Spacer()
-                            if let profile = vault.activeProfile {
-                                InlineSyncStatusLink(state: profile.honestSyncState, action: onOpenSyncTab)
-                            }
-                        }
+                    kindFilterStrip
                         .padding(.top, 16)
-                        .padding(.bottom, 10)
 
-                        // Horizontal Vault Selector Strip (All Vaults + each vault + New + Manage)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                Button {
-                                    vault.selectedVaultID = nil
+                    if !favorites.isEmpty {
+                        sectionHeader(kfTr("app.favorites"))
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4),
+                            spacing: 10
+                        ) {
+                            ForEach(favorites) { group in
+                                NavigationLink {
+                                    PlatformDestinationView(vault: vault, group: group)
                                 } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "square.stack.3d.up.fill")
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                        Text(kfTr("vault.allVaults"))
-                                            .font(.system(size: 13, weight: .semibold))
-                                        Text("\(vault.items.count)")
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .monospacedDigit()
-                                            .opacity(0.75)
-                                    }
-                                    .foregroundStyle(vault.selectedVaultID == nil ? .white : Indigo21.ink)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(vault.selectedVaultID == nil ? Indigo21.action : Indigo21.card, in: Capsule())
-                                    .overlay(Capsule().stroke(Indigo21.line, lineWidth: vault.selectedVaultID == nil ? 0 : 0.75))
+                                    FavoritePlatformTile(group: group)
                                 }
                                 .buttonStyle(.plain)
-
-                                ForEach(vault.vaults) { v in
-                                    let active = vault.selectedVaultID == v.id
-                                    Button {
-                                        vault.selectedVaultID = active ? nil : v.id
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: v.icon.sfSymbol)
-                                                .font(.system(size: 11.5, weight: .semibold))
-                                                .foregroundStyle(active ? .white : v.color.swiftUIColor)
-                                            Text(v.name)
-                                                .font(.system(size: 13, weight: .semibold))
-                                            Text("\(vault.itemCount(inVault: v.id))")
-                                                .font(.system(size: 11.5, weight: .semibold))
-                                                .monospacedDigit()
-                                                .opacity(0.75)
-                                        }
-                                        .foregroundStyle(active ? .white : Indigo21.ink)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .background(active ? v.color.swiftUIColor : Indigo21.card, in: Capsule())
-                                        .overlay(Capsule().stroke(Indigo21.line, lineWidth: active ? 0 : 0.75))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-
-                                Button {
-                                    showCreateVault = true
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 11.5, weight: .bold))
-                                        Text(kfTr("vault.create"))
-                                            .font(.system(size: 13, weight: .semibold))
-                                    }
-                                    .foregroundStyle(Indigo21.brand)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(Indigo21.tint, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    showManageVaults = true
-                                } label: {
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Indigo21.sub)
-                                        .frame(width: 32, height: 32)
-                                        .background(Indigo21.card, in: Circle())
-                                        .overlay(Circle().stroke(Indigo21.line, lineWidth: 0.75))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(kfTr("vault.manage"))
-                            }
-                        }
-                        .padding(.bottom, 12)
-
-                        // Search bar (`search`)
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(Indigo21.sub)
-                            TextField("搜索平台、用户名或邮箱", text: $searchText)
-                                .font(.system(size: 16))
-                                .foregroundStyle(Indigo21.ink)
-                                #if os(iOS)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                #endif
-                            if !searchText.isEmpty {
-                                Button {
-                                    searchText = ""
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(Indigo21.sub)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 13)
-                        .frame(height: 45)
-                        .background(Indigo21.tray, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-
-                        // Kind filter pills (全部 / 登录 / API·AK / 服务器 / 数据库 / 笔记)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                kindFilterPill(title: "全部", icon: "square.grid.2x2", active: selectedKindFilter == nil) {
-                                    selectedKindFilter = nil
-                                }
-                                ForEach(VaultItemKind.allCases, id: \.self) { kind in
-                                    kindFilterPill(title: kind.shortTitle, icon: kind.sfSymbol, active: selectedKindFilter == kind) {
-                                        selectedKindFilter = (selectedKindFilter == kind) ? nil : kind
-                                    }
-                                }
-                            }
-                            .padding(.top, 12)
-                        }
-
-                        // Favorites horizontal 4-column track (`个人收藏`)
-                        if !favorites.isEmpty {
-                            Text("个人收藏")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                                .padding(.top, 21)
-                                .padding(.bottom, 12)
-
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 10) {
-                                    ForEach(favorites) { group in
-                                        NavigationLink {
-                                            destinationView(for: group)
-                                        } label: {
-                                            FavoritePlatformTile(group: group)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-
-                        // All Platforms header + sort switcher
-                        HStack(alignment: .firstTextBaseline) {
-                            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (selectedKindFilter?.title ?? kfTr("app.allItems")) : "搜索结果")
-                                    .font(.system(size: 19, weight: .semibold))
-                                    .foregroundStyle(Indigo21.ink)
-                                Text("\(platforms.count)")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Indigo21.sub)
-                            }
-                            Spacer()
-                            Button {
-                                showSortSheet = true
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "arrow.up.arrow.down")
-                                        .font(.system(size: 13, weight: .medium))
-                                    Text(sortOrder.shortLabel)
-                                        .font(.system(size: 14, weight: .medium))
-                                }
-                                .foregroundStyle(Indigo21.brand)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.top, 22)
-                        .padding(.bottom, 12)
-
-                        if platforms.isEmpty {
-                            emptyStateView
-                        } else {
-                            GroupedCard {
-                                ForEach(Array(platforms.enumerated()), id: \.element.id) { idx, group in
-                                    if idx > 0 {
-                                        InsetDivider(leading: 73)
-                                    }
-                                    NavigationLink {
-                                        destinationView(for: group)
-                                    } label: {
-                                        let badgeVault: VaultRecord? = (vault.selectedVaultID == nil && vault.vaults.count > 1 && !group.isMultiAccount)
-                                            ? vault.vault(for: group.primaryAccount.vaultID)
-                                            : nil
-                                        PlatformListRow(group: group, isSearching: !searchText.isEmpty, badgeVault: badgeVault)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
                             }
                         }
                     }
-                    .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 112) // room for floating glass pill tabbar
+
+                    HStack(alignment: .firstTextBaseline) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(selectedKindFilter?.title ?? kfTr("app.allItems"))
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(Indigo21.ink)
+                            Text("\(platforms.count)")
+                                .font(.system(size: 15, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(Indigo21.sub)
+                        }
+                        Spacer()
+                        sortMenu
+                    }
+                    .padding(.top, 24)
+                    .padding(.bottom, 10)
+                    .padding(.horizontal, 4)
+
+                    if platforms.isEmpty {
+                        emptyStateView
+                    } else {
+                        GroupedCard {
+                            ForEach(Array(platforms.enumerated()), id: \.element.id) { idx, group in
+                                if idx > 0 {
+                                    InsetDivider(leading: 72)
+                                }
+                                NavigationLink {
+                                    PlatformDestinationView(vault: vault, group: group)
+                                } label: {
+                                    let badgeVault: VaultRecord? = (vault.selectedVaultID == nil && vault.vaults.count > 1 && !group.isMultiAccount)
+                                        ? vault.vault(for: group.primaryAccount.vaultID)
+                                        : nil
+                                    PlatformListRow(group: group, isSearching: false, badgeVault: badgeVault)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
+                .padding(.horizontal, Indigo21.gutter)
+                .padding(.bottom, 28)
             }
+            .background(Indigo21.bg.ignoresSafeArea())
             #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             #endif
+            .toolbar { toolbarContent }
             .sheet(isPresented: $showIdentitySwitcher) {
                 IdentitySwitcherSheet(
                     vault: vault,
@@ -298,11 +132,6 @@ public struct VaultHomeView: View {
                 )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-            }
-            .sheet(isPresented: $showSortSheet) {
-                SortOrderSheet(sortOrder: $sortOrder)
-                    .presentationDetents([.height(230)])
-                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showAddNewItem) {
                 AddLoginItemView(vault: vault, mode: .newLogin, initialVaultID: vault.selectedVaultID)
@@ -322,61 +151,309 @@ public struct VaultHomeView: View {
         }
     }
 
-    private func kindFilterPill(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        #if os(iOS)
+        ToolbarItem(placement: .topBarLeading) { identityButton }
+        ToolbarItemGroup(placement: .topBarTrailing) { trailingButtons }
+        #else
+        ToolbarItem(placement: .navigation) { identityButton }
+        ToolbarItemGroup(placement: .primaryAction) { trailingButtons }
+        #endif
+    }
+
+    @ViewBuilder
+    private var identityButton: some View {
+        if let profile = vault.activeProfile {
+            Button {
+                showIdentitySwitcher = true
+            } label: {
+                IdentityAvatarView(glyph: profile.glyph, size: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(profile.displayName)
+            .accessibilityHint(kfTr("auth.switchIdentity"))
+        }
+    }
+
+    @ViewBuilder
+    private var trailingButtons: some View {
+        Button {
+            vault.lockCurrentSession()
+        } label: {
+            Image(systemName: "lock")
+        }
+        .accessibilityLabel(kfTr("app.lockNow"))
+
+        Button {
+            showAddNewItem = true
+        } label: {
+            Image(systemName: "plus")
+                .fontWeight(.semibold)
+                .foregroundStyle(Indigo21.brand)
+        }
+        .accessibilityLabel(kfTr("app.add"))
+    }
+
+    // MARK: - Title & filters
+
+    private var titleMenu: some View {
+        Menu {
+            Button {
+                vault.selectedVaultID = nil
+            } label: {
+                Label(
+                    "\(kfTr("vault.allVaults")) · \(vault.items.count)",
+                    systemImage: vault.selectedVaultID == nil ? "checkmark" : "square.stack.3d.up"
+                )
+            }
+            ForEach(vault.vaults) { v in
+                Button {
+                    vault.selectedVaultID = v.id
+                } label: {
+                    Label(
+                        "\(v.name) · \(vault.itemCount(inVault: v.id))",
+                        systemImage: vault.selectedVaultID == v.id ? "checkmark" : v.icon.sfSymbol
+                    )
+                }
+            }
+            Divider()
+            Button {
+                showCreateVault = true
+            } label: {
+                Label(kfTr("vault.create"), systemImage: "plus")
+            }
+            Button {
+                showManageVaults = true
+            } label: {
+                Label(kfTr("vault.manage"), systemImage: "slider.horizontal.3")
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                Text(titleText)
+                    .font(.system(size: 34, weight: .bold))
+                    .tracking(-0.8)
+                    .foregroundStyle(Indigo21.ink)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Indigo21.brand)
+                    .frame(width: 26, height: 26)
+                    .background(Indigo21.tint, in: Circle())
+                    .padding(.top, 4)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(titleText)
+        .accessibilityHint(kfTr("ui.switchVault"))
+        .padding(.top, 2)
+    }
+
+    private var kindFilterStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                kindFilterPill(
+                    title: kfTr("app.all"),
+                    icon: "square.grid.2x2",
+                    count: nil,
+                    active: selectedKindFilter == nil
+                ) {
+                    selectedKindFilter = nil
+                }
+                ForEach(VaultItemKind.allCases, id: \.self) { kind in
+                    kindFilterPill(title: kind.shortTitle, icon: nil, count: nil, active: selectedKindFilter == kind) {
+                        selectedKindFilter = (selectedKindFilter == kind) ? nil : kind
+                    }
+                }
+            }
+            .padding(.horizontal, Indigo21.gutter)
+            .padding(.vertical, 2)
+        }
+        .padding(.horizontal, -Indigo21.gutter)
+    }
+
+    private func kindFilterPill(
+        title: String,
+        icon: String?,
+        count: Int?,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
-                Text(title).font(.system(size: 13, weight: .semibold))
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                }
+                Text(title).font(.system(size: 14, weight: .semibold))
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
+                        .opacity(0.65)
+                }
             }
-            .foregroundStyle(active ? .white : Indigo21.brand)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .foregroundStyle(active ? .white : Indigo21.ink)
+            .padding(.horizontal, 13)
+            .frame(height: 34)
             .background(active ? Indigo21.action : Indigo21.card, in: Capsule())
-            .overlay(Capsule().stroke(Indigo21.line, lineWidth: active ? 0 : 0.75))
+            .overlay(Capsule().strokeBorder(Indigo21.line, lineWidth: active ? 0 : 0.75))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker(selection: $sortOrder) {
+                ForEach(VaultSortOrder.allCases, id: \.self) { option in
+                    Text(option.label).tag(option)
+                }
+            } label: {
+                EmptyView()
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(sortOrder.shortLabel)
+                    .font(.system(size: 15, weight: .semibold))
+            }
+            .foregroundStyle(Indigo21.brand)
         }
         .buttonStyle(.plain)
     }
 
-    @ViewBuilder
-    private func destinationView(for group: PlatformGroup) -> some View {
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 20, weight: .bold))
+            .foregroundStyle(Indigo21.ink)
+            .padding(.top, 24)
+            .padding(.bottom, 10)
+            .padding(.horizontal, 4)
+    }
+
+    private var emptyStateView: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "key")
+                .font(.system(size: 38, weight: .light))
+                .foregroundStyle(Indigo21.brand)
+                .padding(.bottom, 4)
+            Text("还没有登录信息")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(Indigo21.ink)
+            Button {
+                showAddNewItem = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus")
+                    Text("添加第一条登录信息")
+                }
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Indigo21.brand)
+                .padding(.top, 4)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 60)
+    }
+}
+
+/// Opens the multi-account overview for shared domains, otherwise the item itself.
+struct PlatformDestinationView: View {
+    @ObservedObject var vault: VaultController
+    let group: PlatformGroup
+
+    var body: some View {
         if group.isMultiAccount {
             PlatformAccountsView(vault: vault, domain: group.domain)
         } else {
             ItemDetailView(vault: vault, itemID: group.primaryAccount.id)
         }
     }
+}
 
-    private var emptyStateView: some View {
-        let searching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(spacing: 10) {
-            Image(systemName: searching ? "magnifyingglass" : "lock.rectangle.stack")
-                .font(.system(size: 38, weight: .light))
-                .foregroundStyle(Indigo21.brand)
-                .padding(.bottom, 4)
-            Text(searching ? "没有找到匹配的账号" : "还没有登录信息")
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(Indigo21.ink)
-            if searching {
-                Text("试试搜索平台、域名、用户名或邮箱。")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Indigo21.sub)
-            } else {
-                Button {
-                    showAddNewItem = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus")
-                        Text("添加第一条登录信息")
+/// System search tab: recent items while the field is empty, matches across every vault while typing.
+public struct VaultSearchView: View {
+    @ObservedObject var vault: VaultController
+    @State private var query: String = ""
+
+    public init(vault: VaultController) {
+        self.vault = vault
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var results: [PlatformGroup] {
+        let groups = vault.platformGroups(matching: trimmedQuery, sortOrder: .recent)
+        return trimmedQuery.isEmpty ? Array(groups.prefix(12)) : groups
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if results.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 38, weight: .light))
+                                .foregroundStyle(Indigo21.brand)
+                                .padding(.bottom, 4)
+                            Text(kfTr("ui.searchEmpty"))
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(Indigo21.ink)
+                            Text(kfTr("ui.searchEmptySub"))
+                                .font(.system(size: 14))
+                                .foregroundStyle(Indigo21.sub)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 80)
+                    } else {
+                        Text(trimmedQuery.isEmpty ? kfTr("win.sortRecent") : "\(results.count)")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Indigo21.sub)
+                            .padding(.horizontal, 4)
+                            .padding(.top, 8)
+                            .padding(.bottom, 8)
+
+                        GroupedCard {
+                            ForEach(Array(results.enumerated()), id: \.element.id) { idx, group in
+                                if idx > 0 { InsetDivider(leading: 72) }
+                                NavigationLink {
+                                    PlatformDestinationView(vault: vault, group: group)
+                                } label: {
+                                    PlatformListRow(
+                                        group: group,
+                                        isSearching: !trimmedQuery.isEmpty,
+                                        badgeVault: vault.vaults.count > 1 && !group.isMultiAccount
+                                            ? vault.vault(for: group.primaryAccount.vaultID)
+                                            : nil
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Indigo21.brand)
-                    .padding(.top, 4)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, Indigo21.gutter)
+                .padding(.bottom, 28)
             }
+            .background(Indigo21.bg.ignoresSafeArea())
+            .navigationTitle(kfTr("app.search"))
+            .searchable(text: $query, prompt: kfTr("win.searchPlaceholder"))
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            #endif
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 60)
     }
 }
 
@@ -384,30 +461,33 @@ private struct FavoritePlatformTile: View {
     let group: PlatformGroup
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            VStack(spacing: 8) {
-                PlatformLogoView(domain: group.domain, title: group.title, size: 38, itemKind: group.itemKind)
-                Text(group.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Indigo21.ink)
-                    .lineLimit(1)
-            }
-            .frame(width: 82, height: 91)
-            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .shadow(color: Color.black.opacity(0.03), radius: 5, y: 2)
-
-            if group.isMultiAccount {
-                Text("\(group.accounts.count)")
-                    .font(.system(size: 11, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 18, minHeight: 18)
-                    .padding(.horizontal, 4)
-                    .background(Indigo21.action, in: Capsule())
-                    .overlay(Capsule().stroke(Indigo21.card, lineWidth: 2))
-                    .offset(x: -5, y: 6)
-            }
+        VStack(spacing: 8) {
+            PlatformLogoView(domain: group.domain, title: group.title, size: 46, itemKind: group.itemKind)
+                .overlay(alignment: .topTrailing) {
+                    if group.isMultiAccount {
+                        Text("\(group.accounts.count)")
+                            .font(.system(size: 11, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .padding(.horizontal, 3)
+                            .background(Indigo21.action, in: Capsule())
+                            .overlay(Capsule().stroke(Indigo21.card, lineWidth: 2))
+                            .offset(x: 7, y: -6)
+                    }
+                }
+            Text(group.title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Indigo21.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
         }
+        .frame(maxWidth: .infinity)
+        .frame(height: 96)
+        .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: Indigo21.brandShadow.opacity(0.04), radius: 6, y: 2)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -471,60 +551,6 @@ private struct PlatformListRow: View {
             return group.primaryAccount.username
         }
         return group.isMultiAccount ? group.domain : group.primaryAccount.username
-    }
-}
-
-private struct SortOrderSheet: View {
-    @Binding var sortOrder: VaultSortOrder
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("排列方式")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            GroupedCard {
-                ForEach(Array(VaultSortOrder.allCases.enumerated()), id: \.element) { idx, option in
-                    if idx > 0 { InsetDivider(leading: 16) }
-                    Button {
-                        sortOrder = option
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(option.label)
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Indigo21.ink)
-                            Spacer()
-                            if sortOrder == option {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 54)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, Indigo21.gutter)
-        .padding(.top, 20)
-        .background(Indigo21.bg.ignoresSafeArea())
     }
 }
 

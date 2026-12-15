@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyfold 视觉重设计 · 配色与布局提案</title>
+<style>
+:root{
+  --page:#F4F5F7; --page-card:#FFFFFF; --page-ink:#0B1220; --page-sub:#5A6276; --page-hint:#8C93A3; --page-line:#E2E5EB;
+  --page-accent:#1865FA;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Helvetica Neue",sans-serif;background:var(--page);color:var(--page-ink);-webkit-font-smoothing:antialiased;line-height:1.5}
+.wrap{max-width:1380px;margin:0 auto;padding:0 40px}
+a{color:inherit}
+
+/* ---------- Doc chrome ---------- */
+.top{position:sticky;top:0;z-index:50;background:rgba(244,245,247,.82);-webkit-backdrop-filter:blur(20px) saturate(180%);backdrop-filter:blur(20px) saturate(180%);border-bottom:1px solid var(--page-line)}
+.top .wrap{display:flex;align-items:center;gap:18px;height:64px}
+.top .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;letter-spacing:-.2px;white-space:nowrap}
+.top .brand img{width:28px;height:28px}
+.top nav{display:flex;gap:4px;margin-left:8px;flex-wrap:nowrap;overflow:auto}
+.top nav a{font-size:13.5px;color:var(--page-sub);text-decoration:none;padding:6px 10px;border-radius:8px;white-space:nowrap}
+.top nav a:hover{background:rgba(11,18,32,.05);color:var(--page-ink)}
+.controls{margin-left:auto;display:flex;gap:12px;align-items:center}
+.seg{display:inline-flex;background:#E7E9EE;border-radius:10px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;font:inherit;font-size:13px;font-weight:600;color:var(--page-sub);padding:6px 11px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.seg button.on{background:#fff;color:var(--page-ink);box-shadow:0 1px 3px rgba(0,0,0,.08),0 0 0 .5px rgba(0,0,0,.04)}
+.seg button .rec{font-size:10.5px;color:var(--page-accent);margin-left:4px}
+
+.intro{padding-top:64px;padding-bottom:28px}
+.eyebrow{font-size:13px;font-weight:700;color:var(--page-accent);letter-spacing:.4px}
+.intro h1{font-size:44px;line-height:1.15;letter-spacing:-1.2px;margin-top:10px;font-weight:800}
+.intro p.lead{font-size:18px;color:var(--page-sub);margin-top:14px;max-width:820px}
+.principles{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:34px}
+.pr{background:var(--page-card);border-radius:20px;padding:22px 22px 20px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.pr .n{font-size:12px;font-weight:700;color:var(--page-accent)}
+.pr h4{font-size:17px;margin-top:6px;letter-spacing:-.2px}
+.pr p{font-size:14px;color:var(--page-sub);margin-top:6px}
+
+section.doc{padding:56px 0 8px}
+section.doc > .wrap > h2{font-size:30px;letter-spacing:-.6px;font-weight:800}
+section.doc > .wrap > p.sub{font-size:16px;color:var(--page-sub);margin-top:8px;max-width:860px}
+
+/* Diagnosis */
+.diag{display:grid;grid-template-columns:auto 1fr;gap:36px;margin-top:28px;align-items:start}
+.before-shots{display:flex;gap:14px}
+.before-shots figure{width:230px}
+.before-shots img{width:100%;border-radius:30px;display:block;box-shadow:0 10px 30px rgba(11,18,32,.12),0 0 0 1px rgba(11,18,32,.06)}
+.before-shots figcaption{font-size:12.5px;color:var(--page-hint);text-align:center;margin-top:8px}
+.issues{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.issue{background:var(--page-card);border-radius:16px;padding:16px 18px}
+.issue .k{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:6px;background:#FFE9EC;color:#C21F3A}
+.issue .k.lay{background:#EAF0FF;color:#1556E0}
+.issue h5{font-size:15.5px;margin-top:8px;letter-spacing:-.1px}
+.issue p{font-size:13.5px;color:var(--page-sub);margin-top:4px}
+.issue code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:#F0F2F5;padding:1px 5px;border-radius:5px;color:var(--page-ink)}
+.sw-inline{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:3px;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.15)}
+
+/* Palette section */
+.pal-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-top:26px}
+.pal-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:22px}
+.pal-card{background:var(--page-card);border-radius:18px;padding:16px;cursor:pointer;border:2px solid transparent;transition:border-color .15s,transform .15s}
+.pal-card:hover{transform:translateY(-1px)}
+.pal-card.on{border-color:var(--page-accent)}
+.pal-card .strip{display:flex;height:46px;border-radius:11px;overflow:hidden}
+.pal-card .strip span{flex:1}
+.pal-card h4{font-size:15.5px;margin-top:12px;display:flex;align-items:center;gap:6px}
+.pal-card h4 em{font-style:normal;font-size:11px;font-weight:700;color:#fff;background:var(--page-accent);padding:2px 7px;border-radius:6px}
+.pal-card h4 em.old{background:#9AA0AE}
+.pal-card p{font-size:13px;color:var(--page-sub);margin-top:4px}
+
+.tokens{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:22px}
+.tok-panel{border-radius:20px;padding:18px;background:var(--page-card)}
+.tok-panel h5{font-size:13px;color:var(--page-sub);font-weight:700;margin-bottom:12px;display:flex;gap:8px;align-items:center}
+.tok-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.tok{border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px rgba(11,18,32,.07)}
+.tok .chip{height:44px}
+.tok .meta{padding:6px 8px 7px;background:#fff}
+.tok .meta b{display:block;font-size:12px}
+.tok .meta span{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--page-sub)}
+.contrast{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px}
+.contrast td{padding:7px 4px;border-top:1px solid var(--page-line)}
+.contrast td:last-child{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.contrast .pill{display:inline-block;padding:3px 9px;border-radius:7px;font-weight:600}
+.pass{color:#12855A}.warn{color:#A86200}.fail{color:#D3243F}
+
+.board{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+.board .surface{border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:14px;background:var(--bg);color:var(--ink);box-shadow:0 0 0 1px rgba(11,18,32,.06)}
+
+/* Screens section */
+.sblock{display:grid;grid-template-columns:330px 1fr;gap:32px;padding:34px 0;border-top:1px solid var(--page-line)}
+.sblock:first-of-type{border-top:0}
+.s-meta .s-no{font:700 13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--page-accent)}
+.s-meta h3{font-size:26px;letter-spacing:-.5px;margin-top:4px}
+.s-meta p.goal{font-size:14.5px;color:var(--page-sub);margin-top:6px}
+.s-meta ol{margin-top:16px;padding-left:0;list-style:none;counter-reset:c}
+.s-meta li{counter-increment:c;position:relative;padding-left:30px;font-size:14px;margin-top:12px;line-height:1.55}
+.s-meta li::before{content:counter(c);position:absolute;left:0;top:1px;width:20px;height:20px;border-radius:50%;background:var(--page-ink);color:#fff;font-size:11.5px;font-weight:700;display:grid;place-items:center}
+.s-meta li b{font-weight:650}
+.s-meta li span{color:var(--page-sub)}
+.s-phones{display:flex;gap:26px;flex-wrap:wrap;align-items:flex-start}
+.s-phones .cap{font-size:12.5px;color:var(--page-hint);text-align:center;margin-top:10px}
+.mode-light .ph-dark, .mode-dark .ph-light{display:none}
+
+/* Checklist */
+.check{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:26px}
+.ck{background:var(--page-card);border-radius:20px;padding:20px}
+.ck .tag{display:inline-block;font-size:11.5px;font-weight:800;padding:2px 8px;border-radius:6px}
+.ck .p0{background:#0B1733;color:#fff}.ck .p1{background:#E6EDFF;color:#1556E0}.ck .p2{background:#EEF0F3;color:#5A6276}
+.ck h4{font-size:17px;margin-top:10px}
+.ck ul{list-style:none;margin-top:10px}
+.ck li{font-size:13.5px;padding:9px 0;border-top:1px solid var(--page-line);color:var(--page-ink)}
+.ck li:first-child{border-top:0}
+.ck li span{display:block;color:var(--page-sub);font-size:12.5px;margin-top:2px}
+.steps{counter-reset:s;margin-top:22px;display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.step{background:var(--page-card);border-radius:16px;padding:16px;counter-increment:s}
+.step::before{content:"第 " counter(s) " 步";font-size:11.5px;font-weight:700;color:var(--page-accent)}
+.step h5{font-size:14.5px;margin-top:6px}
+.step p{font-size:12.5px;color:var(--page-sub);margin-top:4px}
+footer{padding:60px 0 80px;color:var(--page-hint);font-size:12.5px}
+
+/* ======================================================================
+   In-phone UI (driven by palette CSS variables set inline per phone)
+   ====================================================================== */
+.phone{width:424px;height:896px;border-radius:66px;padding:11px;background:linear-gradient(145deg,#2A2C31,#0B0C0E 40%,#1B1C20);box-shadow:0 30px 60px -18px rgba(11,18,32,.35),0 0 0 1.5px #3A3D44 inset;flex:none;zoom:.7}
+.screen{position:relative;width:402px;height:874px;border-radius:56px;overflow:hidden;background:var(--bg);color:var(--ink);font-size:17px;letter-spacing:-.2px}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:124px;height:36px;border-radius:20px;background:#000;z-index:40}
+.sb{position:absolute;top:0;left:0;right:0;height:54px;display:flex;align-items:center;justify-content:space-between;padding:4px 32px 0 50px;font-weight:600;font-size:17px;z-index:35;color:var(--ink)}
+.sb .r{display:flex;gap:6px;align-items:center}
+.sb svg{display:block}
+.homebar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:138px;height:5px;border-radius:3px;background:var(--ink);opacity:.9;z-index:45}
+.content{position:absolute;inset:54px 0 0 0;padding:0 20px;overflow:hidden}
+.ic{width:22px;height:22px;display:block;flex:none}
+.ic.s{width:18px;height:18px}.ic.xs{width:15px;height:15px}.ic.l{width:26px;height:26px}
+
+.glass{background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(180%);backdrop-filter:blur(22px) saturate(180%);box-shadow:0 8px 24px var(--shadow),inset 0 0 0 .6px var(--glass-line),inset 0 1px 0 var(--glass-hi)}
+.gbtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--ink)}
+.ggrp{height:44px;border-radius:22px;display:flex;align-items:center;padding:0 4px;color:var(--ink)}
+.ggrp > span{width:40px;height:44px;display:grid;place-items:center}
+.ggrp > span.txt{width:auto;padding:0 12px 0 8px;font-size:16px;font-weight:600}
+.ggrp > i{width:1px;height:20px;background:var(--line)}
+.acc{color:var(--accent-ink)}
+.navrow{display:flex;justify-content:space-between;align-items:center;height:52px;margin-top:2px}
+.avatar{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#fff;background:linear-gradient(140deg,var(--hero-c),var(--hero-a))}
+.lt{display:flex;align-items:center;gap:8px;margin-top:6px}
+.lt h1{font-size:34px;font-weight:700;letter-spacing:-.8px;line-height:1.15}
+.lt .chev{width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;margin-top:4px}
+.statusline{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--sub);margin-top:4px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none;box-shadow:0 0 0 3px var(--ok-soft)}
+.dot.off{background:var(--hint);box-shadow:none}
+.chips{display:flex;gap:8px;margin:16px -20px 0;padding:0 20px;overflow:hidden;white-space:nowrap}
+.chip-p{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 13px;border-radius:17px;font-size:14px;font-weight:600;background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 .75px var(--line);flex:none}
+.chip-p.on{background:var(--accent);color:var(--on-accent);box-shadow:none}
+.chip-p em{font-style:normal;font-weight:600;opacity:.6;font-size:13px}
+.sech{display:flex;justify-content:space-between;align-items:baseline;margin:22px 4px 10px}
+.sech b{font-size:20px;font-weight:700;letter-spacing:-.4px}
+.sech b em{font-style:normal;font-size:15px;color:var(--sub);font-weight:500;margin-left:5px}
+.sech span{font-size:15px;font-weight:600;color:var(--accent-ink);display:flex;align-items:center;gap:4px}
+.sech.small b{font-size:13px;font-weight:600;color:var(--sub);text-transform:none;letter-spacing:0}
+.favs{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.fav{background:var(--card);border-radius:20px;height:94px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:12.5px;font-weight:500;box-shadow:0 1px 2px var(--shadow-s)}
+.logo{border-radius:28%;display:grid;place-items:center;color:#fff;font-weight:700;flex:none;box-shadow:inset 0 0 0 1px var(--line)}
+.card{background:var(--card);border-radius:22px;box-shadow:0 1px 2px var(--shadow-s)}
+.row{display:flex;align-items:center;gap:13px;padding:0 16px;min-height:64px;position:relative}
+.row + .row::before{content:"";position:absolute;top:0;right:0;left:var(--inset,69px);height:.7px;background:var(--line)}
+.row .t{flex:1;min-width:0}
+.row .t b{display:block;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .t span{display:block;font-size:14px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.row .chev-r{color:var(--hint)}
+.tagp{font-size:12px;font-weight:600;padding:3px 8px;border-radius:8px;background:var(--accent-soft);color:var(--accent-ink);white-space:nowrap}
+.tile-ic{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent-ink);flex:none}
+.edgefade{position:absolute;left:0;right:0;bottom:0;height:150px;background:linear-gradient(to bottom,transparent,var(--bg) 78%);z-index:18;pointer-events:none}
+.tabbar{position:absolute;left:18px;right:18px;bottom:24px;display:flex;gap:10px;z-index:20}
+.tb{flex:1;height:64px;border-radius:32px;display:flex;padding:4px}
+.tb > div{flex:1;border-radius:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10.5px;font-weight:600;color:var(--ink)}
+.tb > div.on{color:var(--accent-ink);background:var(--tabsel)}
+.tb-s{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;color:var(--ink)}
+
+/* Buttons */
+.btn{height:56px;border-radius:28px;display:flex;align-items:center;justify-content:center;gap:9px;font-size:17px;font-weight:600;width:100%}
+.btn.pri{background:var(--accent);color:var(--on-accent);box-shadow:0 10px 24px -8px var(--accent-shadow),inset 0 1px 0 rgba(255,255,255,.18)}
+.btn.sec{color:var(--ink)}
+.btn.soft{background:var(--accent-soft);color:var(--accent-ink)}
+.link{font-size:16px;font-weight:600;color:var(--accent-ink);text-align:center}
+
+/* Hero art */
+.heroart{position:relative;display:grid;place-items:center}
+.heroart .ridges{position:absolute;inset:0;width:100%;height:100%}
+.heroart .glow{position:absolute;width:62%;height:62%;border-radius:50%;background:radial-gradient(circle,var(--glow) 0%,transparent 68%)}
+.heroart img{position:relative;filter:drop-shadow(0 14px 24px var(--icon-shadow))}
+.wordmark{font-size:40px;font-weight:800;letter-spacing:-1.4px;text-align:center}
+.tagline{font-size:16px;color:var(--sub);text-align:center;margin-top:4px}
+
+/* Welcome props */
+.props{margin-top:22px;display:flex;flex-direction:column;gap:12px;padding:0 10px}
+.prop{display:flex;gap:13px;align-items:flex-start}
+.prop b{display:block;font-size:15.5px;font-weight:600}
+.prop span{display:block;font-size:13.5px;color:var(--sub);margin-top:1px}
+.lang{position:absolute;right:20px;top:6px;height:36px;border-radius:18px;padding:0 12px;display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;z-index:5}
+
+/* Detail */
+.dhero{display:flex;flex-direction:column;align-items:center;margin-top:6px}
+.dhero h2{font-size:28px;font-weight:700;letter-spacing:-.6px;margin-top:12px}
+.dhero .dom{font-size:15px;color:var(--accent-ink);display:flex;align-items:center;gap:4px;margin-top:2px;font-weight:500}
+.dhero .meta{display:flex;gap:8px;margin-top:12px}
+.mchip{height:28px;padding:0 10px;border-radius:14px;display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;background:var(--fill);color:var(--ink)}
+.qa{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:20px}
+.qa > div{background:var(--card);border-radius:18px;height:70px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:12.5px;font-weight:600;color:var(--accent-ink);box-shadow:0 1px 2px var(--shadow-s)}
+.qa > div span{color:var(--ink);font-weight:500}
+.field{padding:12px 16px 12px 18px;display:flex;align-items:center;gap:6px;position:relative}
+.field + .field::before{content:"";position:absolute;top:0;left:18px;right:0;height:.7px;background:var(--line)}
+.field .t{flex:1}
+.field .t small{display:block;font-size:13px;color:var(--sub)}
+.field .t b{display:block;font-size:17px;font-weight:600;margin-top:1px}
+.field .t b.dots{letter-spacing:2px;font-size:19px}
+.field .ib{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;color:var(--accent-ink)}
+.field .ib.mut{color:var(--sub)}
+.otp{position:relative;margin-top:14px;border-radius:22px;overflow:hidden;color:#fff;background:linear-gradient(135deg,var(--hero-a) 0%,var(--hero-b) 58%,var(--hero-c) 100%);padding:16px 18px;display:flex;align-items:center;gap:14px;box-shadow:0 14px 30px -14px var(--hero-shadow)}
+.otp .ridges{position:absolute;right:-90px;top:-120px;width:330px;height:330px;opacity:.9}
+.otp .l{flex:1;position:relative}
+.otp .l small{font-size:13.5px;opacity:.72}
+.otp .l b{display:block;font:700 34px "SF Pro Rounded",ui-rounded,-apple-system,sans-serif;letter-spacing:2px;font-variant-numeric:tabular-nums;margin-top:1px}
+.ring{position:relative;width:42px;height:42px}
+.ring svg{position:absolute;inset:0;transform:rotate(-90deg)}
+.ring span{position:absolute;inset:0;display:grid;place-items:center;font-size:13.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.otp .cp{position:relative;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.14)}
+
+/* Sync */
+.synchero{margin-top:14px;padding:18px 18px 16px;border-radius:24px;background:var(--card);box-shadow:0 1px 2px var(--shadow-s);position:relative;overflow:hidden}
+.devart{height:118px;position:relative;display:flex;align-items:center;justify-content:center;gap:18px}
+.devart .dv{color:var(--ink);display:grid;place-items:center}
+.devart .link-line{flex:0 0 96px;height:2px;background:repeating-linear-gradient(90deg,var(--accent) 0 6px,transparent 6px 11px);position:relative;opacity:.8}
+.devart .badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:38px;height:38px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;box-shadow:0 0 0 5px var(--card),0 0 0 9px var(--ok-soft)}
+.synchero h3{font-size:20px;font-weight:700;letter-spacing:-.3px;margin-top:6px}
+.synchero p{font-size:14px;color:var(--sub);margin-top:2px}
+.synchero .acts{display:flex;gap:10px;margin-top:14px}
+.synchero .acts .btn{height:44px;font-size:15.5px}
+.minibtn{height:30px;padding:0 12px;border-radius:15px;background:var(--accent-soft);color:var(--accent-ink);font-size:13.5px;font-weight:600;display:inline-flex;align-items:center}
+.foot{font-size:13px;color:var(--sub);margin:8px 16px 0}
+
+/* Settings */
+.idcard{margin-top:14px;padding:16px;border-radius:24px;display:flex;align-items:center;gap:14px;background:var(--card);box-shadow:0 1px 2px var(--shadow-s)}
+.idcard .avatar{width:58px;height:58px}
+.idcard b{display:block;font-size:20px;font-weight:700;letter-spacing:-.3px}
+.idcard span{display:block;font-size:13.5px;color:var(--sub);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:2px}
+.toggle{width:51px;height:31px;border-radius:16px;background:var(--ok);position:relative;flex:none}
+.toggle::after{content:"";position:absolute;right:2px;top:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.2)}
+.toggle.off{background:var(--fill)}
+.toggle.off::after{right:auto;left:2px}
+.val{font-size:15px;color:var(--sub);white-space:nowrap}
+.srow{min-height:54px}
+.srow .t b{font-size:16.5px;font-weight:500}
+
+/* Unlock */
+.idchip{height:40px;border-radius:20px;display:inline-flex;align-items:center;gap:8px;padding:0 14px 0 5px;font-size:15px;font-weight:600}
+.idchip .avatar{width:30px;height:30px}
+
+/* Component board bits */
+.callout{display:flex;gap:12px;padding:14px 16px;border-radius:18px;align-items:flex-start}
+.callout b{display:block;font-size:15px}
+.callout span{display:block;font-size:13px;opacity:.85;margin-top:1px}
+.callout.ok{background:var(--ok-soft);color:var(--ok)}
+.callout.warn{background:var(--warn-soft);color:var(--warn)}
+.callout.danger{background:var(--danger-soft);color:var(--danger)}
+.callout span{color:var(--ink);opacity:.75}
+.toast{align-self:center;height:44px;border-radius:22px;padding:0 18px;display:inline-flex;align-items:center;gap:8px;font-size:14.5px;font-weight:600;color:var(--ink)}
+.kit{border-radius:22px;padding:18px;color:#fff;background:linear-gradient(135deg,var(--hero-a),var(--hero-b) 60%,var(--hero-c));position:relative;overflow:hidden}
+.kit .ridges{position:absolute;right:-80px;top:-110px;width:300px;height:300px}
+.kit .h{display:flex;justify-content:space-between;align-items:center;position:relative;font-weight:700}
+.kit .h small{font-weight:500;opacity:.8;font-size:12.5px}
+.kit .g{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px;position:relative}
+.kit .g span{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.8px;text-align:center;padding:3px 0;border-radius:6px}
+.kit .g span.hl{background:#fff;color:var(--hero-a)}
+.brow{display:flex;gap:10px}
+.brow .btn{flex:1}
+
+@media (max-width:1100px){
+  .principles,.check{grid-template-columns:1fr}
+  .diag{grid-template-columns:1fr}
+  .issues{grid-template-columns:1fr}
+  .pal-cards{grid-template-columns:1fr 1fr}
+  .tokens,.board{grid-template-columns:1fr}
+  .sblock{grid-template-columns:1fr}
+  .steps{grid-template-columns:1fr 1fr}
+  .top nav{display:none}
+}
+</style>
+</head>
+<body class="mode-both">
+
+<div class="top">
+  <div class="wrap">
+    <div class="brand"><img src="../../apps/apple/Sources/KeyfoldUI/Resources/keyfold_icon.png" alt="">Keyfold 重设计提案</div>
+    <nav>
+      <a href="#diagnosis">现状诊断</a><a href="#palette">配色</a><a href="#screens">逐屏布局</a><a href="#icons">图标</a><a href="#platforms">其他平台</a><a href="#award">冲推荐清单</a>
+    </nav>
+    <div class="controls">
+      <div class="seg" id="palSeg"></div>
+      <div class="seg" id="modeSeg">
+        <button data-mode="both" class="on">浅 + 深</button><button data-mode="light">浅色</button><button data-mode="dark">深色</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="wrap intro">
+  <div class="eyebrow">KEYFOLD · iOS / macOS · 视觉重设计 v2</div>
+  <h1>让界面从图标里长出来</h1>
+  <p class="lead">图标已经给出了答案：冰瓷白的底、墨蓝的指纹、一颗钴蓝的锁孔。这版提案把这三种颜色直接变成界面的色板，同时把布局交还给系统——原生导航、Liquid Glass、动态字体——让 Keyfold 看起来“本来就该长在 iOS 上”。顶部可以切换配色方案和浅/深色，所有手机稿实时跟随。</p>
+  <div class="principles">
+    <div class="pr"><div class="n">原则 1</div><h4>一个主色，一个重色块</h4><p>钴蓝只用于“可以点”的东西；墨蓝渐变只留给验证码卡和应急卡。每屏一眼就知道焦点在哪。</p></div>
+    <div class="pr"><div class="n">原则 2</div><h4>交给系统</h4><p>导航栏、底栏、搜索、菜单全部用系统组件。iOS 26 起自动获得 Liquid Glass，iOS 18 回退到毛玻璃材质。</p></div>
+    <div class="pr"><div class="n">原则 3</div><h4>每屏只有一个主操作</h4><p>首页列表上方从 7 层减到 4 层；解锁页从两个等重大按钮变成一个；详情页把最常用的三件事放到顶部。</p></div>
+  </div>
+</div>
+
+<!-- ================= Diagnosis ================= -->
+<section class="doc" id="diagnosis">
+  <div class="wrap">
+    <h2>现状诊断</h2>
+    <p class="sub">左边是模拟器里当前版本的欢迎页。问题不只是“颜色不好看”，而是颜色和图标脱节、层级太平，加上布局没有用上系统能力。</p>
+    <div class="diag">
+      <div class="before-shots">
+        <figure><img src="assets/before-welcome-light.jpg" alt="当前浅色欢迎页"><figcaption>当前 · 浅色</figcaption></figure>
+        <figure><img src="assets/before-welcome-dark.jpg" alt="当前深色欢迎页"><figcaption>当前 · 深色</figcaption></figure>
+      </div>
+      <div class="issues">
+        <div class="issue"><span class="k">配色</span><h5>主按钮像“禁用状态”</h5><p>主色 <span class="sw-inline" style="background:#3E5176"></span><code>#3E5176</code> 是饱和度约 31% 的灰靛蓝；深色模式下的 <span class="sw-inline" style="background:#60769D"></span><code>#60769D</code> 更灰，白字对比度只有 <b id="oldDarkBtn">–</b>。</p></div>
+        <div class="issue"><span class="k">配色</span><h5>图标和界面是两套颜色</h5><p>图标里最亮眼的钴蓝锁孔 <span class="sw-inline" style="background:#1865FA"></span><code>#1865FA</code> 在界面里一次都没出现，用户从主屏点进来，第一屏就“换了个品牌”。</p></div>
+        <div class="issue"><span class="k">配色</span><h5>冷暖混用，画面发灰</h5><p>背景是偏蓝的冷灰，次要文字却是中性偏暖的 <code>#5B5F5F</code> / <code>#636767</code>；再加上 tint / wash / bloom / tray 四种相近的淡蓝灰，整体像蒙了一层雾。卡片和背景的对比只有 <b id="oldCardBg">–</b>。</p></div>
+        <div class="issue"><span class="k lay">布局</span><h5>首页列表上方叠了 7 层</h5><p>身份栏 → 标题和同步 → 保险库胶囊条 → 搜索 → 类型胶囊条 → 收藏 → 排序。两条长得一模一样的胶囊条含义却不同，第一条记录要滑到屏幕中部才出现。</p></div>
+        <div class="issue"><span class="k lay">布局</span><h5>没有用上系统的导航和玻璃</h5><p>13 个页面隐藏了系统导航栏，底栏也是自绘的；代码里 0 处 Liquid Glass。在 iOS 26/27 上质感和系统 App 不一致，大标题折叠、返回手势的一致性也丢了。</p></div>
+        <div class="issue"><span class="k lay">无障碍</span><h5>字体不能放大</h5><p>代码里有 683 处写死的 <code>.system(size:)</code>，动态字体基本不生效；图标按钮只有 6 处无障碍标签。编辑推荐和 Apple 设计奖都很看重这一块（设计奖专门有 Inclusivity 类别）。</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= Palette ================= -->
+<section class="doc" id="palette">
+  <div class="wrap">
+    <h2>配色方案</h2>
+    <p class="sub">三个新方向都从图标取色，第四个是现行配色，方便对照。点卡片或顶部按钮切换，下面的色板、组件和所有手机稿都会跟着变。对比度按 WCAG 计算，正文需 ≥ 4.5:1。</p>
+    <div class="pal-cards" id="palCards"></div>
+    <div class="tokens" id="tokens"></div>
+    <div class="board" id="board"></div>
+  </div>
+</section>
+
+<!-- ================= Screens ================= -->
+<section class="doc" id="screens">
+  <div class="wrap">
+    <h2>逐屏布局</h2>
+    <p class="sub">六个关键页面，每页左侧是改了什么、为什么改。手机稿按 iPhone 17 Pro（402 × 874 pt）绘制，按 70% 显示。</p>
+    <div id="blocks"></div>
+  </div>
+</section>
+
+<!-- ================= Icons ================= -->
+<section class="doc" id="icons">
+  <style>
+    #icons .rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:22px 0 28px}
+    #icons .rule{background:var(--page-card);border-radius:18px;padding:16px 18px}
+    #icons .rule b{display:block;font-size:15px;margin-bottom:6px}
+    #icons .rule p{margin:0;font-size:13.5px;line-height:1.6;color:var(--page-sub)}
+    #icons .shots{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
+    #icons .shots figure{margin:0}
+    #icons .shots img{width:300px;border-radius:28px;box-shadow:0 10px 30px rgba(13,27,56,.14)}
+    #icons .shots .wide img{width:min(620px,100%);border-radius:18px}
+    #icons figcaption{font-size:12.5px;color:var(--page-sub);margin-top:8px;text-align:center}
+    #icons table{border-collapse:collapse;width:100%;margin:26px 0 8px;font-size:13.5px}
+    #icons th,#icons td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--page-line);vertical-align:top}
+    #icons th{color:var(--page-sub);font-weight:600}
+    #icons code{font-size:12.5px}
+  </style>
+  <div class="wrap">
+    <h2>图标规范</h2>
+    <p class="sub">原来的平台 Logo 是手画的近似图形（GitHub 用椭圆和三角拼章鱼猫，Dropbox 用快递箱代替），开发类条目一个绿一个橙，同一列表里线框和实心混用，图标底块有 10 / 11 / 12 / 18 四种圆角。现在统一成一套规则。</p>
+    <div class="rules">
+      <div class="rule"><b>一个图标，一种颜色</b><p>平台标志用官方图形的单色版：有辨识度的品牌色保留（Google 蓝、Figma 橙），近黑色的 GitHub、Apple、Notion 跟随正文色，深色模式自动变白。</p></div>
+      <div class="rule"><b>线框为主，实心表示状态</b><p>SF Symbols 默认用线框。只有收藏、已选中、已验证这类状态，以及放在实色上的头像和按钮，才用实心。</p></div>
+      <div class="rule"><b>统一底块</b><p>行首图标都放在同一个底块组件里：淡钴蓝底、圆角 = 边长 × 0.295，和平台标志相同，列表里每一行的图标都能对齐。</p></div>
+      <div class="rule"><b>没有标志就用首字母</b><p>未收录的网站不再一律显示地球，改成首字母（中文取第一个字）加六种柔和底色之一。底色由名称算出，每次打开都一样，深浅模式下对比度都 ≥ 5:1。</p></div>
+    </div>
+    <div class="shots">
+      <figure><img src="assets/icons-light.png" alt="图标总览 · 浅色"><figcaption>图标总览 · 浅色</figcaption></figure>
+      <figure><img src="assets/icons-dark.png" alt="图标总览 · 深色"><figcaption>图标总览 · 深色</figcaption></figure>
+    </div>
+    <table>
+      <tr><th>位置</th><th>原来</th><th>现在</th><th>原因</th></tr>
+      <tr><td>底栏「保险库」</td><td><code>lock.rectangle.stack</code></td><td><code>key</code></td><td>实心版在底栏里像一块黑色方块，钥匙更轻、更直接</td></tr>
+      <tr><td>「管理保险库」</td><td><code>lock.rectangle.stack</code></td><td><code>square.stack</code></td><td>表示「多个保险库」，与底栏钥匙区分开</td></tr>
+      <tr><td>「修改主密码」</td><td><code>key</code></td><td><code>lock.rotation</code></td><td>表达「更换」，不再和保险库钥匙撞图标</td></tr>
+      <tr><td>生成密码 / 建议词组</td><td><code>sparkles</code></td><td><code>dice</code></td><td>闪光常被理解成 AI；骰子准确表达「随机生成」</td></tr>
+      <tr><td>API / 服务器 / 数据库 / 笔记</td><td>实心，蓝 / 绿 / 橙</td><td>线框，统一钴蓝</td><td>类型已由行尾文字标注，颜色不用再区分</td></tr>
+      <tr><td>屏幕窗口扫码</td><td><code>rectangle.inset.filled.and.person.filled</code></td><td><code>qrcode.viewfinder</code></td><td>原图标是「人像窗口」，和扫码无关</td></tr>
+      <tr><td>截屏扫码</td><td><code>viewfinder.rectangular</code></td><td><code>rectangle.dashed.badge.record</code></td><td>表达「录制屏幕」，和相机扫码区分</td></tr>
+      <tr><td>局域网发现</td><td><code>antenna.radiowaves.left.and.right</code></td><td><code>dot.radiowaves.left.and.right</code></td><td>更轻，和系统「隔空投送」类图标一致</td></tr>
+      <tr><td>身份头像</td><td>实心与线框混用</td><td>全部实心</td><td>头像是白色图形压在深蓝渐变上，实心在小尺寸更清楚</td></tr>
+    </table>
+    <p class="sub" style="margin-top:6px">所有 SF Symbols 已核对系统符号库，均可在 iOS 18.0 / macOS 15.0 上使用。平台标志的路径来自 Simple Icons（CC0），离线打包，不联网加载；商标归各自所有者。</p>
+    <h2 style="font-size:22px;margin-top:40px;letter-spacing:-.4px">App 图标的深色与着色版本</h2>
+    <p class="sub">图标图形不变，补齐 iOS 18 起主屏幕的深色与着色模式：去掉冰瓷白底，指纹改为浅色，钴蓝锁孔保留。底色交给系统绘制，不会在深色主屏上出现一块白色方块。</p>
+    <div class="shots"><figure class="wide"><img src="assets/app-icon-appearances.png" alt="App 图标浅色、深色、着色三种外观"><figcaption>浅色 · 深色 · 着色（着色版由系统上色，这里仅示意）</figcaption></figure></div>
+  </div>
+</section>
+
+<!-- ================= Other platforms ================= -->
+<section class="doc" id="platforms">
+  <style>
+    #platforms .shots{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;margin:18px 0 34px}
+    #platforms figure{margin:0}
+    #platforms .pf-phone img{width:220px;border-radius:26px;box-shadow:0 10px 30px rgba(13,27,56,.14)}
+    #platforms .pf-desk figure{flex:1 1 520px;max-width:640px}
+    #platforms .pf-desk img{width:100%;display:block;border-radius:14px;box-shadow:0 10px 30px rgba(13,27,56,.14)}
+    #platforms .pf-pop img{width:280px;border-radius:14px;box-shadow:0 10px 30px rgba(13,27,56,.14)}
+    #platforms .pf-wide img{width:100%;max-width:980px;display:block;border-radius:18px}
+    #platforms figcaption{font-size:12.5px;color:var(--page-sub);margin-top:8px;text-align:center}
+    #platforms h3{font-size:19px;margin:30px 0 4px;letter-spacing:-.3px}
+    #platforms ul{margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.75;color:var(--page-sub)}
+  </style>
+  <div class="wrap">
+    <h2>其他平台</h2>
+    <p class="sub">安卓、Windows、浏览器扩展和 Mac 用的是同一套钥孔蓝色值与图标规则，布局保留各平台原生习惯。同一个网站在四端显示同样的标志或首字母底色（底色按名称算出，四端算法一致并各有测试），同一个保险库在四端也是同一个颜色。</p>
+    <ul>
+      <li>平台标志：GitHub、Google、Apple、Figma、Dropbox、Notion、Cloudflare 用 Simple Icons 官方图形，Microsoft 用四色方块；其余网站用首字母。</li>
+      <li>图标：原来的 emoji 和文字徽标（🔐 🖥️ 🗄️、AK、&gt;_、DB、ENV）都换成线框图标，只有收藏、保险库、身份这类状态用实心。</li>
+      <li>动态验证码：四端都是深蓝渐变卡片、白色数字，最后 5 秒倒计时变成琥珀色。安卓和 Windows 跟 iOS 一样带指纹纹理和倒计时圆环；扩展弹窗空间小，只显示秒数。</li>
+      <li>深色模式：安卓跟随系统，浏览器扩展跟随系统并支持「增强对比度」，Windows 沿用原来的手动切换。</li>
+    </ul>
+
+    <h3>安卓</h3>
+    <div class="shots pf-phone">
+      <figure><img src="assets/android-list-light.png" alt="安卓列表 · 浅色"><figcaption>列表 · 浅色</figcaption></figure>
+      <figure><img src="assets/android-list-dark.png" alt="安卓列表 · 深色"><figcaption>列表 · 深色</figcaption></figure>
+      <figure><img src="assets/android-detail-light.png" alt="安卓详情 · 浅色"><figcaption>详情 · 浅色</figcaption></figure>
+      <figure><img src="assets/android-detail-dark.png" alt="安卓详情 · 深色"><figcaption>详情 · 深色</figcaption></figure>
+    </div>
+
+    <h3>Windows</h3>
+    <div class="shots pf-desk">
+      <figure><img src="assets/windows-light.png" alt="Windows · 浅色"><figcaption>浅色</figcaption></figure>
+      <figure><img src="assets/windows-dark.png" alt="Windows · 深色"><figcaption>深色</figcaption></figure>
+    </div>
+
+    <h3>浏览器扩展</h3>
+    <div class="shots pf-pop">
+      <figure><img src="assets/ext-popup-light.png" alt="扩展弹窗 · 当前站点"><figcaption>弹窗 · 当前站点</figcaption></figure>
+      <figure><img src="assets/ext-vault-dark.png" alt="扩展弹窗 · 保险库 · 深色"><figcaption>弹窗 · 保险库 · 深色</figcaption></figure>
+    </div>
+    <div class="shots pf-desk">
+      <figure><img src="assets/ext-dropdown-light.png" alt="网页内自动填充 · 浅色"><figcaption>网页内自动填充 · 浅色</figcaption></figure>
+      <figure><img src="assets/ext-dropdown-dark.png" alt="网页内自动填充 · 深色"><figcaption>网页内自动填充 · 深色</figcaption></figure>
+    </div>
+
+    <h3>Mac App 图标</h3>
+    <p class="sub">Mac 改用 Xcode 的 Icon Composer 格式，指纹和锁孔分成两层。macOS 26 起系统绘制液态玻璃效果，并自动提供深色、着色、透明外观；macOS 15 的图标由同一文件生成。</p>
+    <div class="shots pf-wide"><figure><img src="assets/mac-app-icon.png" alt="Mac App 图标的各种外观"><figcaption>浅色 · 深色 · 着色 · 透明 · macOS 15</figcaption></figure></div>
+  </div>
+</section>
+
+<!-- ================= Award checklist ================= -->
+<section class="doc" id="award">
+  <div class="wrap">
+    <h2>冲编辑推荐 / 设计奖：要补的不只是颜色</h2>
+    <p class="sub">编辑挑 App 时会看“是否像一个好的 Apple 平台公民”。下面按优先级排，P0 不做会直接拉低第一印象。</p>
+    <div class="check">
+      <div class="ck"><span class="tag p0">P0</span><h4>原生与无障碍</h4><ul>
+        <li>换新色板<span>Theme.swift 里保留现有 token 名称、只换色值，约 1,000 处引用一次生效。</span></li>
+        <li>系统 TabView + NavigationStack 工具栏<span>iOS 26+ 自动获得 Liquid Glass；iOS 18 回退毛玻璃。去掉 13 处自绘顶栏。</span></li>
+        <li>动态字体<span>683 处固定字号迁移到 .largeTitle / .body / .footnote 等语义样式，最大辅助字号下不截断。</span></li>
+        <li>VoiceOver 标签<span>所有图标按钮补标签与提示；验证码按位朗读。</span></li>
+      </ul></div>
+      <div class="ck"><span class="tag p1">P1</span><h4>让人记住的细节</h4><ul>
+        <li>解锁动效<span>钥孔旋开，指纹纹路由内向外点亮，再过渡到保险库；开启“减弱动态效果”时改为淡入。</span></li>
+        <li>验证码倒计时环<span>最后 5 秒变琥珀，刷新时数字滚动。</span></li>
+        <li>复制反馈<span>轻触感 + 底部玻璃提示，显示“将在 60 秒后清除”。</span></li>
+        <li>高对比度变体<span>“增强对比度”开启时，次要文字和分隔线自动加深一级。</span></li>
+      </ul></div>
+      <div class="ck"><span class="tag p2">P2</span><h4>平台融合</h4><ul>
+        <li>小组件<span>锁屏小组件显示保险库锁定状态，点击直接打开解锁。</span></li>
+        <li>控制中心控件<span>“立即锁定 Keyfold”。</span></li>
+        <li>快捷指令 / App Intents<span>“锁定保险库”“打开某平台”，不暴露任何密码内容。</span></li>
+        <li>App Store 截图<span>用新视觉重做 6.9 英寸截图套组，第一张就放验证码卡 + 钴蓝主色。</span></li>
+      </ul></div>
+    </div>
+
+    <h2 style="font-size:22px;margin-top:48px;letter-spacing:-.4px">落地顺序</h2>
+    <div class="steps">
+      <div class="step"><h5>换色板</h5><p>只改 Theme.swift 的色值，先看到八成效果，风险最小。</p></div>
+      <div class="step"><h5>玻璃与按钮组件</h5><p>封装一层玻璃样式：iOS 26+ 用系统玻璃，低版本用材质。</p></div>
+      <div class="step"><h5>系统底栏与导航</h5><p>RootAppView 换成 TabView，搜索做成独立按钮；各页恢复系统导航栏。</p></div>
+      <div class="step"><h5>四个主页面改布局</h5><p>首页 → 详情 → 同步 → 安全，逐页替换，每页单独验证。</p></div>
+      <div class="step"><h5>动态字体与无障碍</h5><p>字号迁移 + VoiceOver 标签，用最大字号逐页检查。</p></div>
+    </div>
+  </div>
+</section>
+
+<div class="wrap"><footer>Keyfold 视觉重设计提案 · 本地文件，未上传 · 手机稿为示意，样例数据均为虚构。</footer></div>
+
+<script>
+/* ---------------- Palettes ---------------- */
+const P = {
+  a:{ name:'钥孔蓝', key:'A', tag:'推荐', desc:'冰瓷白底 + 墨蓝文字 + 钴蓝主色，直接取自图标三色。明亮、可信，和图标无缝衔接。',
+    light:{bg:'#F2F4F8',card:'#FFFFFF',fill:'#E8ECF3',line:'#E1E5ED',ink:'#0B1733',sub:'#586480',hint:'#848EA3',accent:'#1865FA',onAccent:'#FFFFFF',accentInk:'#1556E0',accentSoft:'#E6EDFF',heroA:'#0D1B38',heroB:'#1B3459',heroC:'#2D4A7C',ring:'#6FA6FF',ok:'#0B7A4F',okSoft:'#DFF5EA',warn:'#975800',warnSoft:'#FFF1D9',danger:'#C41E3A',dangerSoft:'#FFE7EA',gold:'#F2A20C',
+      glass:'rgba(255,255,255,.66)',glassLine:'rgba(11,23,51,.07)',glassHi:'rgba(255,255,255,.9)',shadow:'rgba(13,27,56,.10)',shadowS:'rgba(13,27,56,.05)',tabsel:'rgba(24,101,250,.11)',ridge:'rgba(27,52,89,.17)',glow:'rgba(24,101,250,.20)',iconShadow:'rgba(13,27,56,.20)',accentShadow:'rgba(24,101,250,.55)',heroShadow:'rgba(13,27,56,.55)'},
+    dark:{bg:'#05080F',card:'#10151F',fill:'#1A2130',line:'#232B3B',ink:'#EEF2FA',sub:'#98A3BB',hint:'#646F87',accent:'#2A68FA',onAccent:'#FFFFFF',accentInk:'#7AA9FF',accentSoft:'#132449',heroA:'#0F1E42',heroB:'#173470',heroC:'#2556CC',ring:'#A9C8FF',ok:'#3DD68C',okSoft:'#0E2E21',warn:'#FFB547',warnSoft:'#33240C',danger:'#FF6B7E',dangerSoft:'#3A1620',gold:'#FFC24A',
+      glass:'rgba(30,38,54,.58)',glassLine:'rgba(255,255,255,.09)',glassHi:'rgba(255,255,255,.07)',shadow:'rgba(0,0,0,.45)',shadowS:'rgba(0,0,0,0)',tabsel:'rgba(122,169,255,.16)',ridge:'rgba(122,169,255,.15)',glow:'rgba(42,104,250,.36)',iconShadow:'rgba(0,0,0,.55)',accentShadow:'rgba(42,104,250,.6)',heroShadow:'rgba(37,86,204,.45)'}},
+  b:{ name:'深海墨', key:'B', desc:'墨蓝做主色，钴蓝只点缀链接和锁孔。深色模式用冰瓷白按钮，像高端银行卡，更沉稳。',
+    light:{bg:'#F4F5F7',card:'#FFFFFF',fill:'#EBEDF1',line:'#E2E5EA',ink:'#0D1B38',sub:'#596179',hint:'#868FA6',accent:'#0D1B38',onAccent:'#FFFFFF',accentInk:'#1559E6',accentSoft:'#E9EDF6',heroA:'#0D1B38',heroB:'#1B3459',heroC:'#53678D',ring:'#6FA6FF',ok:'#0B7A4F',okSoft:'#DFF5EA',warn:'#975800',warnSoft:'#FFF1D9',danger:'#C41E3A',dangerSoft:'#FFE7EA',gold:'#F2A20C',
+      glass:'rgba(255,255,255,.68)',glassLine:'rgba(13,27,56,.07)',glassHi:'rgba(255,255,255,.9)',shadow:'rgba(13,27,56,.10)',shadowS:'rgba(13,27,56,.05)',tabsel:'rgba(13,27,56,.07)',ridge:'rgba(13,27,56,.15)',glow:'rgba(24,101,250,.16)',iconShadow:'rgba(13,27,56,.22)',accentShadow:'rgba(13,27,56,.5)',heroShadow:'rgba(13,27,56,.5)'},
+    dark:{bg:'#070D1C',card:'#0F1830',fill:'#17223D',line:'#22304D',ink:'#EDF1FA',sub:'#9AA6C2',hint:'#67739A',accent:'#E8EEF9',onAccent:'#0D1B38',accentInk:'#86AEFF',accentSoft:'#16264A',heroA:'#132650',heroB:'#1B3A7A',heroC:'#2C5BD0',ring:'#B5CEFF',ok:'#3DD68C',okSoft:'#0E2E21',warn:'#FFB547',warnSoft:'#33240C',danger:'#FF6B7E',dangerSoft:'#3A1620',gold:'#FFC24A',
+      glass:'rgba(24,36,66,.58)',glassLine:'rgba(255,255,255,.09)',glassHi:'rgba(255,255,255,.07)',shadow:'rgba(0,0,0,.45)',shadowS:'rgba(0,0,0,0)',tabsel:'rgba(232,238,249,.12)',ridge:'rgba(134,174,255,.14)',glow:'rgba(80,140,255,.30)',iconShadow:'rgba(0,0,0,.55)',accentShadow:'rgba(232,238,249,.25)',heroShadow:'rgba(44,91,208,.4)'}},
+  c:{ name:'石墨钴', key:'C', desc:'纯中性灰阶，接近系统原生；钴蓝是唯一的颜色。最克制、最“Apple”，但品牌辨识度最弱。',
+    light:{bg:'#F2F2F7',card:'#FFFFFF',fill:'#E9E9EF',line:'#E3E3E8',ink:'#111114',sub:'#636369',hint:'#8E8E95',accent:'#1865FA',onAccent:'#FFFFFF',accentInk:'#1556E0',accentSoft:'#E8EEFE',heroA:'#1C1C1E',heroB:'#2A2A2E',heroC:'#3A3A3E',ring:'#5B9BFF',ok:'#0E7A4E',okSoft:'#E1F4E8',warn:'#975800',warnSoft:'#FFF1D9',danger:'#C41E3A',dangerSoft:'#FFE7EA',gold:'#F2A20C',
+      glass:'rgba(255,255,255,.64)',glassLine:'rgba(0,0,0,.07)',glassHi:'rgba(255,255,255,.9)',shadow:'rgba(0,0,0,.09)',shadowS:'rgba(0,0,0,.04)',tabsel:'rgba(24,101,250,.11)',ridge:'rgba(17,17,20,.11)',glow:'rgba(24,101,250,.16)',iconShadow:'rgba(0,0,0,.2)',accentShadow:'rgba(24,101,250,.5)',heroShadow:'rgba(0,0,0,.45)'},
+    dark:{bg:'#000000',card:'#1C1C1E',fill:'#2C2C2E',line:'#38383A',ink:'#F5F5F7',sub:'#A1A1A8',hint:'#6E6E75',accent:'#2A68FA',onAccent:'#FFFFFF',accentInk:'#6EA3FF',accentSoft:'#0E2149',heroA:'#2C2C30',heroB:'#232326',heroC:'#1A1A1C',ring:'#6EA3FF',ok:'#32D27A',okSoft:'#0D2B1A',warn:'#FFB547',warnSoft:'#33240C',danger:'#FF6B7E',dangerSoft:'#3A1620',gold:'#FFC24A',
+      glass:'rgba(44,44,48,.58)',glassLine:'rgba(255,255,255,.09)',glassHi:'rgba(255,255,255,.07)',shadow:'rgba(0,0,0,.5)',shadowS:'rgba(0,0,0,0)',tabsel:'rgba(110,163,255,.16)',ridge:'rgba(255,255,255,.08)',glow:'rgba(42,104,250,.30)',iconShadow:'rgba(0,0,0,.6)',accentShadow:'rgba(42,104,250,.55)',heroShadow:'rgba(0,0,0,.5)'}},
+  old:{ name:'现行 · 21 号靛蓝', key:'旧', tag:'对照', desc:'当前 Theme.swift 的色值，套在新布局上，方便单独比较“只换布局”与“布局 + 配色”的差别。',
+    light:{bg:'#F4F5F8',card:'#FFFFFD',fill:'#E9EAEE',line:'#E1E3E7',ink:'#222C3D',sub:'#5B5F5F',hint:'#969C9D',accent:'#3E5176',onAccent:'#FFFFFF',accentInk:'#3A4B6D',accentSoft:'#D9E0EC',heroA:'#3E5176',heroB:'#324260',heroC:'#26334C',ring:'#B2C2DF',ok:'#087567',okSoft:'#E0F5EF',warn:'#A45908',warnSoft:'#FFF0D9',danger:'#C32B41',dangerSoft:'#FFEAED',gold:'#FFB21B',
+      glass:'rgba(255,255,253,.62)',glassLine:'rgba(34,44,61,.07)',glassHi:'rgba(255,255,255,.9)',shadow:'rgba(11,35,91,.11)',shadowS:'rgba(0,0,0,.03)',tabsel:'#D9E0EC',ridge:'rgba(101,119,154,.16)',glow:'rgba(200,211,230,.8)',iconShadow:'rgba(62,81,118,.18)',accentShadow:'rgba(62,81,118,.4)',heroShadow:'rgba(62,81,118,.4)'},
+    dark:{bg:'#14171D',card:'#20252D',fill:'#272D36',line:'#363D48',ink:'#E9ECF0',sub:'#B1B8BE',hint:'#7E898E',accent:'#60769D',onAccent:'#FFFFFF',accentInk:'#BBCAE7',accentSoft:'#333944',heroA:'#3E5176',heroB:'#324260',heroC:'#26334C',ring:'#B2C2DF',ok:'#60D6BE',okSoft:'#113B39',warn:'#FFC06A',warnSoft:'#402F1E',danger:'#FF8994',dangerSoft:'#48232E',gold:'#FFBF44',
+      glass:'rgba(32,37,45,.62)',glassLine:'rgba(255,255,255,.08)',glassHi:'rgba(255,255,255,.06)',shadow:'rgba(0,0,0,.4)',shadowS:'rgba(0,0,0,0)',tabsel:'#333944',ridge:'rgba(147,163,195,.14)',glow:'rgba(37,47,65,.9)',iconShadow:'rgba(0,0,0,.5)',accentShadow:'rgba(0,0,0,.3)',heroShadow:'rgba(0,0,0,.4)'}}
+};
+const ORDER = ['a','b','c','old'];
+let pal = 'a';
+let mode = 'both';
+
+/* ---------------- Contrast helpers ---------------- */
+function lum(hex){const h=hex.replace('#','');return [0,2,4].map(i=>parseInt(h.substr(i,2),16)/255).map(c=>c<=0.04045?c/12.92:Math.pow((c+0.055)/1.055,2.4)).reduce((s,v,i)=>s+v*[0.2126,0.7152,0.0722][i],0);}
+function cr(a,b){const x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);}
+function grade(v,min){return v>=min?'pass':(v>=3?'warn':'fail');}
+
+/* ---------------- Icons (hand-drawn, 24 grid) ---------------- */
+const I = {
+  lock:'<rect x="5" y="10.5" width="14" height="10" rx="2.6"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.6 0v2.5"/>',
+  lockOpen:'<rect x="5" y="10.5" width="14" height="10" rx="2.6"/><path d="M8.2 10.5V8a3.8 3.8 0 0 1 7.3-1.5"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  search:'<circle cx="10.8" cy="10.8" r="6.3"/><path d="M20 20l-4.6-4.6"/>',
+  chevD:'<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
+  chevR:'<path d="M9.5 6l6 6-6 6"/>',
+  chevL:'<path d="M15 5.5L8.5 12l6.5 6.5"/>',
+  star:'<path d="M12 3.6l2.55 5.3 5.8.75-4.25 4 1.08 5.75L12 16.6l-5.18 2.8 1.08-5.75-4.25-4 5.8-.75z"/>',
+  copy:'<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.6"/><path d="M15.5 8.5V6.6a2.6 2.6 0 0 0-2.6-2.6H6.6A2.6 2.6 0 0 0 4 6.6v6.3a2.6 2.6 0 0 0 2.6 2.6h1.9"/>',
+  eye:'<path d="M2.6 12S6.2 5.6 12 5.6 21.4 12 21.4 12 17.8 18.4 12 18.4 2.6 12 2.6 12z"/><circle cx="12" cy="12" r="2.9"/>',
+  globe:'<circle cx="12" cy="12" r="8.6"/><path d="M3.4 12h17.2M12 3.4c2.4 2.5 3.6 5.4 3.6 8.6s-1.2 6.1-3.6 8.6c-2.4-2.5-3.6-5.4-3.6-8.6s1.2-6.1 3.6-8.6z"/>',
+  ext:'<path d="M8 16l8.5-8.5M9.5 7.5h7v7"/>',
+  faceid:'<path d="M4 8.2V6.6A2.6 2.6 0 0 1 6.6 4h1.6M15.8 4h1.6A2.6 2.6 0 0 1 20 6.6v1.6M20 15.8v1.6a2.6 2.6 0 0 1-2.6 2.6h-1.6M8.2 20H6.6A2.6 2.6 0 0 1 4 17.4v-1.6M9 9.2v1.4M15 9.2v1.4M12.3 9.2v4.1h-1.1M9.2 15.6c1.7 1.3 3.9 1.3 5.6 0"/>',
+  key:'<circle cx="8" cy="15.5" r="3.8"/><path d="M10.8 12.8L19 4.6M16.2 7.4l2.2 2.2M13.9 9.7l1.9 1.9"/>',
+  keyH:'<circle cx="7.2" cy="12" r="3.6"/><path d="M10.8 12H20.5M17.2 12v3M20.2 12v2.2"/>',
+  shield:'<path d="M12 3.2l7.2 2.9v5.7c0 4.4-3 7.7-7.2 9-4.2-1.3-7.2-4.6-7.2-9V6.1z"/>',
+  shieldCheck:'<path d="M12 3.2l7.2 2.9v5.7c0 4.4-3 7.7-7.2 9-4.2-1.3-7.2-4.6-7.2-9V6.1z"/><path d="M8.7 12.1l2.3 2.3 4.3-4.6"/>',
+  sync:'<path d="M4.6 10a7.6 7.6 0 0 1 13.6-3.4M19.4 14a7.6 7.6 0 0 1-13.6 3.4"/><path d="M18.6 3.4v3.6H15M5.4 20.6V17H9"/>',
+  server:'<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M7.6 7.5h.01M7.6 16.5h.01M11 7.5h5M11 16.5h5"/>',
+  phone:'<rect x="7" y="2.6" width="10" height="18.8" rx="2.6"/><path d="M10.8 18.6h2.4"/>',
+  laptop:'<rect x="4.6" y="5" width="14.8" height="10" rx="1.6"/><path d="M2.6 18.6h18.8"/>',
+  ipad:'<rect x="5" y="3" width="14" height="18" rx="2.6"/><path d="M11 18.2h2"/>',
+  person:'<circle cx="12" cy="8.2" r="3.7"/><path d="M4.8 20c1.2-3.7 4-5.5 7.2-5.5s6 1.8 7.2 5.5"/>',
+  people:'<circle cx="9" cy="8.6" r="3.3"/><path d="M3 19.4c1-3.3 3.3-4.9 6-4.9s5 1.6 6 4.9M15.6 5.6a3.2 3.2 0 0 1 0 6.1M17.6 14.8c1.7.6 2.9 2.1 3.5 4.6"/>',
+  vault:'<rect x="3.6" y="7.4" width="16.8" height="12.8" rx="3"/><path d="M6.4 4.6h11.2"/><circle cx="12" cy="13.2" r="2"/><path d="M12 15.2v2"/>',
+  terminal:'<rect x="3" y="4.6" width="18" height="14.8" rx="2.8"/><path d="M7.2 9.6l3 2.4-3 2.4M12.6 14.6h4.2"/>',
+  db:'<ellipse cx="12" cy="6.2" rx="7" ry="2.7"/><path d="M5 6.2v11.6c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7V6.2M5 12c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7"/>',
+  note:'<rect x="5" y="3.4" width="14" height="17.2" rx="2.6"/><path d="M8.6 8.4h6.8M8.6 12h6.8M8.6 15.6h4.2"/>',
+  grid:'<rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/>',
+  sort:'<path d="M7.5 4.5v15M4.2 16.2l3.3 3.3 3.3-3.3M16.5 19.5v-15M13.2 7.8l3.3-3.3 3.3 3.3"/>',
+  check:'<path d="M5.2 12.6l4.4 4.4 9.2-9.6"/>',
+  wifi:'<path d="M2.8 9.2a13.2 13.2 0 0 1 18.4 0M5.9 12.6a8.7 8.7 0 0 1 12.2 0M9 16a4.3 4.3 0 0 1 6 0"/><path d="M12 19.4h.01"/>',
+  arrowR:'<path d="M5 12h14M13.2 6.2L19 12l-5.8 5.8"/>',
+  scan:'<path d="M4 8.2V6.6A2.6 2.6 0 0 1 6.6 4h1.6M15.8 4h1.6A2.6 2.6 0 0 1 20 6.6v1.6M20 15.8v1.6a2.6 2.6 0 0 1-2.6 2.6h-1.6M8.2 20H6.6A2.6 2.6 0 0 1 4 17.4v-1.6"/><circle cx="10" cy="13.6" r="2.2"/><path d="M11.6 12l4-4M14.2 9.4l1.2 1.2"/>',
+  doc:'<path d="M7 3.4h6.8L18.6 8v12a.6.6 0 0 1-.6.6H7a.6.6 0 0 1-.6-.6V4a.6.6 0 0 1 .6-.6z"/><path d="M13.6 3.6V8.2h4.8M9.4 12.4h5.2M9.4 16h5.2"/>',
+  lockShield:'<path d="M12 3.2l7.2 2.9v5.7c0 4.4-3 7.7-7.2 9-4.2-1.3-7.2-4.6-7.2-9V6.1z"/><rect x="9" y="11" width="6" height="4.6" rx="1"/><path d="M10.3 11V9.8a1.7 1.7 0 0 1 3.4 0V11"/>',
+  receive:'<path d="M12 4v10.5M7.6 10.4L12 14.8l4.4-4.4M5 19.6h14"/>',
+  noUser:'<circle cx="12" cy="8.2" r="3.7"/><path d="M4.8 20c1.2-3.7 4-5.5 7.2-5.5 1.5 0 2.9.4 4.1 1.2M3.5 3.5l17 17"/>',
+  bolt:'<path d="M13 3L5.5 13.4h6L11 21l7.5-10.4h-6z"/>'
+};
+function ic(n,cls='',sw=1.8){return `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${I[n]}</svg>`;}
+function icf(n,cls=''){return `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round">${I[n]}</svg>`;}
+
+/* Fingerprint-ridge rings: broken concentric arcs, fading outward */
+function ridges(n=10,base=70,step=15,sw=1.5){
+  let s='';
+  for(let i=0;i<n;i++){
+    const r=base+i*step, c=2*Math.PI*r;
+    const d=`${(c*0.56).toFixed(1)} ${(c*0.07).toFixed(1)} ${(c*0.27).toFixed(1)} ${(c*0.10).toFixed(1)}`;
+    s+=`<circle cx="200" cy="200" r="${r}" fill="none" stroke="var(--ridge)" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${d}" transform="rotate(${(i*41)%360} 200 200)" opacity="${(1-i/n*0.9).toFixed(2)}"/>`;
+  }
+  return `<svg class="ridges" viewBox="0 0 400 400" aria-hidden="true">${s}</svg>`;
+}
+
+/* ---------------- Shared phone pieces ---------------- */
+const ICON = '../../apps/apple/Sources/KeyfoldUI/Resources/keyfold_icon.png';
+function vars(p){return Object.entries({
+  '--bg':p.bg,'--card':p.card,'--fill':p.fill,'--line':p.line,'--ink':p.ink,'--sub':p.sub,'--hint':p.hint,'--accent':p.accent,'--on-accent':p.onAccent,'--accent-ink':p.accentInk,'--accent-soft':p.accentSoft,
+  '--hero-a':p.heroA,'--hero-b':p.heroB,'--hero-c':p.heroC,'--ring':p.ring,'--ok':p.ok,'--ok-soft':p.okSoft,'--warn':p.warn,'--warn-soft':p.warnSoft,'--danger':p.danger,'--danger-soft':p.dangerSoft,'--gold':p.gold,
+  '--glass':p.glass,'--glass-line':p.glassLine,'--glass-hi':p.glassHi,'--shadow':p.shadow,'--shadow-s':p.shadowS,'--tabsel':p.tabsel,'--ridge':p.ridge,'--glow':p.glow,'--icon-shadow':p.iconShadow,'--accent-shadow':p.accentShadow,'--hero-shadow':p.heroShadow
+}).map(([k,v])=>`${k}:${v}`).join(';');}
+function statusBar(){
+  return `<div class="sb"><span>9:41</span><span class="r">
+    <svg width="19" height="12" viewBox="0 0 19 12" fill="currentColor"><rect x="0" y="8" width="3.2" height="4" rx=".8"/><rect x="5" y="5.5" width="3.2" height="6.5" rx=".8"/><rect x="10" y="3" width="3.2" height="9" rx=".8"/><rect x="15" y="0" width="3.2" height="12" rx=".8"/></svg>
+    <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><path d="M8.5 2.4c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8.5.7 10.4 10.4 0 0 0 1.1 3.7l1.2 1.2a8.7 8.7 0 0 1 6.2-2.5zm0 3.4c1.5 0 2.8.6 3.8 1.5l1.2-1.2a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zm0 3.4c.6 0 1.1.2 1.5.6L8.5 11.3 7 9.8c.4-.4.9-.6 1.5-.6z"/></svg>
+    <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2.4" fill="currentColor"/><path d="M25 4.5v4c.8-.3 1.3-1.1 1.3-2s-.5-1.7-1.3-2z" fill="currentColor" opacity=".45"/></svg>
+  </span></div>`;
+}
+function tabBar(active){
+  const tabs=[['vault','vault','保险库'],['sync','sync','同步'],['sec','shield','安全']];
+  return `<div class="edgefade"></div><div class="tabbar">
+    <div class="tb glass">${tabs.map(([id,icn,l])=>`<div class="${id===active?'on':''}">${ic(icn,'',id===active?2:1.7)}<span>${l}</span></div>`).join('')}</div>
+    <div class="tb-s glass">${ic('search','',1.9)}</div></div>`;
+}
+function logo(name,bg,fg,size,txt,iconName){
+  const inner=iconName?ic(iconName,'',1.8).replace('class="ic ','style="width:'+Math.round(size*0.52)+'px;height:'+Math.round(size*0.52)+'px" class="ic '):`<span style="font-size:${Math.round(size*0.44)}px;line-height:1">${txt}</span>`;
+  return `<div class="logo" style="width:${size}px;height:${size}px;background:${bg};color:${fg}">${inner}</div>`;
+}
+const L = {
+  github:s=>logo('GitHub','#1F2328','#fff',s,'G'),
+  figma:s=>logo('Figma','linear-gradient(135deg,#F24E1E,#A259FF 55%,#1ABCFE)','#fff',s,'F'),
+  aliyun:s=>logo('阿里云','#FF6A00','#fff',s,'阿'),
+  notion:s=>logo('Notion','#FFFFFF','#111',s,'N'),
+  cmb:s=>logo('招商银行','#C8152D','#fff',s,'招'),
+  apple:s=>logo('Apple','#0B0B0C','#fff',s,'A'),
+  server:s=>`<div class="logo" style="width:${s}px;height:${s}px;background:var(--accent-soft);color:var(--accent-ink)">${ic('terminal','',1.8).replace('class="ic ','style="width:'+Math.round(s*.52)+'px;height:'+Math.round(s*.52)+'px" class="ic ')}</div>`,
+  db:s=>`<div class="logo" style="width:${s}px;height:${s}px;background:var(--accent-soft);color:var(--accent-ink)">${ic('db','',1.8).replace('class="ic ','style="width:'+Math.round(s*.52)+'px;height:'+Math.round(s*.52)+'px" class="ic ')}</div>`,
+  api:s=>`<div class="logo" style="width:${s}px;height:${s}px;background:var(--accent-soft);color:var(--accent-ink)">${ic('keyH','',1.8).replace('class="ic ','style="width:'+Math.round(s*.52)+'px;height:'+Math.round(s*.52)+'px" class="ic ')}</div>`
+};
+function ringSvg(frac,stroke,track){
+  const r=18,c=2*Math.PI*r;
+  return `<svg viewBox="0 0 42 42"><circle cx="21" cy="21" r="${r}" fill="none" stroke="${track}" stroke-width="3.2"/><circle cx="21" cy="21" r="${r}" fill="none" stroke="${stroke}" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="${(c*frac).toFixed(1)} ${c.toFixed(1)}"/></svg>`;
+}
+
+/* ---------------- Screens ---------------- */
+const S = {};
+S.welcome = () => `
+  <div class="content" style="padding:0 24px">
+    <div class="lang glass">${ic('globe','xs')}跟随系统${ic('chevD','xs',2.2)}</div>
+    <div class="heroart" style="height:232px;margin-top:30px">${ridges(10,54,13)}<div class="glow"></div><img src="${ICON}" width="112" height="112" alt=""></div>
+    <div class="wordmark" style="margin-top:2px">Keyfold</div>
+    <div class="tagline">所有钥匙，一处收纳。</div>
+    <div class="props">
+      <div class="prop"><div class="tile-ic">${ic('noUser','s')}</div><div><b>无需注册账号</b><span>密码只加密保存在你自己的设备上</span></div></div>
+      <div class="prop"><div class="tile-ic">${ic('lockShield','s')}</div><div><b>端到端加密</b><span>同步中心也只能看到密文</span></div></div>
+      <div class="prop"><div class="tile-ic">${ic('wifi','s')}</div><div><b>设备之间直连同步</b><span>同一局域网内，iPhone 与 Mac 直接核对</span></div></div>
+    </div>
+    <div style="position:absolute;left:24px;right:24px;bottom:34px;display:flex;flex-direction:column;gap:12px">
+      <div class="btn pri">创建第一个身份</div>
+      <div class="btn sec glass">${ic('receive','s')}从其他设备接收</div>
+      <div class="link" style="margin-top:6px">用应急卡恢复</div>
+      <div style="display:flex;justify-content:center;gap:22px;font-size:13px;color:var(--sub);margin-top:2px"><span>隐私政策</span><span>技术支持</span></div>
+    </div>
+  </div>`;
+
+S.unlock = () => `
+  <div class="content" style="padding:0 28px">
+    <div class="lang glass">${ic('globe','xs')}简体中文${ic('chevD','xs',2.2)}</div>
+    <div class="heroart" style="height:330px;margin-top:62px">${ridges(12,60,14)}<div class="glow"></div><img src="${ICON}" width="120" height="120" alt=""></div>
+    <div class="wordmark" style="font-size:36px;margin-top:0">Keyfold</div>
+    <div class="tagline">所有钥匙，一处收纳。</div>
+    <div style="position:absolute;left:28px;right:28px;bottom:40px;display:flex;flex-direction:column;align-items:center;gap:14px">
+      <div class="idchip glass"><div class="avatar">${ic('person','xs',2)}</div>个人${ic('chevD','xs',2.2)}</div>
+      <div class="btn pri" style="margin-top:4px">${ic('faceid','',1.8)}使用面容 ID 解锁</div>
+      <div class="link">使用主密码</div>
+      <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--hint);margin-top:18px">${ic('lock','xs',2)}主密码只在这台设备上验证，不会上传</div>
+    </div>
+  </div>`;
+
+S.vault = () => `
+  <div class="content">
+    <div class="navrow">
+      <div class="avatar" style="width:40px;height:40px">${ic('person','s',2)}</div>
+      <div class="ggrp glass"><span>${ic('lock','',1.9)}</span><i></i><span class="acc">${ic('plus','',2.1)}</span></div>
+    </div>
+    <div class="lt"><h1>个人</h1><div class="chev">${ic('chevD','xs',2.6)}</div></div>
+    <div class="statusline"><span class="dot"></span>已与 MacBook Pro 核对 · 2 分钟前</div>
+    <div class="chips">
+      <span class="chip-p on">${ic('grid','xs',2)}全部 <em>24</em></span>
+      <span class="chip-p">登录</span><span class="chip-p">API 密钥</span><span class="chip-p">服务器</span><span class="chip-p">数据库</span><span class="chip-p">笔记</span>
+    </div>
+    <div class="sech"><b>收藏</b></div>
+    <div class="favs">
+      <div class="fav">${L.github(46)}GitHub</div>
+      <div class="fav">${L.figma(46)}Figma</div>
+      <div class="fav">${L.aliyun(46)}阿里云</div>
+      <div class="fav">${L.notion(46)}Notion</div>
+    </div>
+    <div class="sech"><b>全部记录<em>24</em></b><span>${ic('sort','xs',2)}最近使用</span></div>
+    <div class="card">
+      <div class="row">${L.github(42)}<div class="t"><b>GitHub</b><span>github.com</span></div><span class="tagp">2 个账号</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row">${L.aliyun(42)}<div class="t"><b>阿里云 · 生产</b><span>LTAI5t•••••••8Kp</span></div><span class="tagp">API 密钥</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row">${L.figma(42)}<div class="t"><b>Figma</b><span>lin.design@icloud.com</span></div><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row">${L.server(42)}<div class="t"><b>prod-web-01</b><span>root@10.0.1.12</span></div><span class="tagp">服务器</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row">${L.cmb(42)}<div class="t"><b>招商银行</b><span>138••••6620</span></div><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row">${L.db(42)}<div class="t"><b>orders-pg</b><span>PostgreSQL · 5432</span></div><span class="tagp">数据库</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+    </div>
+  </div>${tabBar('vault')}`;
+
+S.detail = () => `
+  <div class="content">
+    <div class="navrow">
+      <div class="gbtn glass">${ic('chevL','',2.2)}</div>
+      <div class="ggrp glass"><span style="color:var(--gold)">${icf('star','s')}</span><i></i><span class="txt">编辑</span></div>
+    </div>
+    <div class="dhero">
+      ${L.github(76)}
+      <h2>GitHub</h2>
+      <div class="dom">github.com ${ic('ext','xs',2.2)}</div>
+      <div class="meta"><span class="mchip">${ic('vault','xs',2)}个人</span><span class="mchip" style="color:var(--accent-ink);background:var(--accent-soft)">${ic('people','xs',2)}2 个账号${ic('chevD','xs',2.4)}</span></div>
+    </div>
+    <div class="qa">
+      <div>${ic('person','',1.9)}<span>复制用户名</span></div>
+      <div>${ic('key','',1.9)}<span>复制密码</span></div>
+      <div>${ic('globe','',1.9)}<span>打开网站</span></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="field"><div class="t"><small>用户名</small><b>octo-lin@icloud.com</b></div><div class="ib">${ic('copy','s')}</div></div>
+      <div class="field"><div class="t"><small>密码</small><b class="dots">••••••••••••••</b></div><div class="ib mut">${ic('eye','s')}</div><div class="ib">${ic('copy','s')}</div></div>
+    </div>
+    <div class="otp">
+      ${ridges(9,40,16,1.4).replace('var(--ridge)','rgba(255,255,255,.13)')}
+      <div class="l"><small>动态验证码</small><b>482 913</b></div>
+      <div class="ring">${ringSvg(18/30,'var(--ring)','rgba(255,255,255,.18)')}<span>18</span></div>
+      <div class="cp">${ic('copy','s')}</div>
+    </div>
+    <div class="card" style="margin-top:14px;padding:14px 18px">
+      <small style="font-size:13px;color:var(--sub)">备注</small>
+      <div style="font-size:16px;margin-top:2px">工作账号，二步验证备用码在应急卡第 3 页。</div>
+    </div>
+    <div class="card" style="margin-top:14px"><div class="row" style="min-height:54px">
+      <span style="color:var(--ok)">${ic('shieldCheck','',1.9)}</span><div class="t"><b style="font-size:16px;font-weight:500">版本与安全</b></div>
+      <span class="val" style="color:var(--ok);font-weight:600;font-size:14px">记录已验证</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div></div>
+  </div>`;
+
+S.sync = () => `
+  <div class="content">
+    <div class="navrow">
+      <div class="avatar" style="width:40px;height:40px">${ic('person','s',2)}</div>
+      <div class="gbtn glass">${ic('lock','',1.9)}</div>
+    </div>
+    <div class="lt"><h1>同步</h1></div>
+    <div class="synchero">
+      <div class="devart">
+        <div class="dv">${ic('phone','',1.4).replace('class="ic ','style="width:58px;height:58px" class="ic ')}</div>
+        <div class="link-line"><div class="badge">${ic('check','s',2.6)}</div></div>
+        <div class="dv">${ic('laptop','',1.4).replace('class="ic ','style="width:74px;height:74px" class="ic ')}</div>
+      </div>
+      <h3>已与 MacBook Pro 核对</h3>
+      <p>2 分钟前 · 两台设备的 24 条记录一致</p>
+      <div class="acts"><div class="btn pri">${ic('sync','s',2)}立即同步</div><div class="btn soft">同步记录</div></div>
+    </div>
+    <div class="sech small"><b>附近的设备</b></div>
+    <div class="card" style="--inset:62px">
+      <div class="row"><div class="tile-ic">${ic('laptop','s')}</div><div class="t"><b>MacBook Pro</b><span style="display:flex;align-items:center;gap:6px"><span class="dot" style="width:7px;height:7px;box-shadow:none"></span>在线 · 已配对</span></div><span class="minibtn">同步</span></div>
+      <div class="row"><div class="tile-ic">${ic('ipad','s')}</div><div class="t"><b>iPad mini</b><span style="display:flex;align-items:center;gap:6px"><span class="dot off" style="width:7px;height:7px"></span>离线 · 3 小时前</span></div><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row" style="min-height:54px"><div class="tile-ic" style="background:transparent">${ic('plus','s',2.2)}</div><div class="t"><b style="font-size:16.5px;color:var(--accent-ink)">配对新设备</b></div></div>
+    </div>
+    <div class="sech small"><b>自建中心</b></div>
+    <div class="card" style="--inset:62px">
+      <div class="row"><div class="tile-ic">${ic('server','s')}</div><div class="t"><b>群晖 DS923+</b><span>nas.local · 已绑定</span></div><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+    </div>
+    <div class="foot">两种方式可交替使用，只同步当前身份的加密数据。</div>
+  </div>${tabBar('sync')}`;
+
+S.security = () => `
+  <div class="content">
+    <div class="navrow"><span></span><div class="gbtn glass">${ic('lock','',1.9)}</div></div>
+    <div class="lt"><h1>安全</h1></div>
+    <div class="idcard"><div class="avatar">${ic('person','',2)}</div><div style="flex:1"><b>个人</b><span>同步空间 ID · 7F3A‑92C1</span></div><span class="minibtn">切换</span></div>
+    <div class="sech small"><b>身份与设备</b></div>
+    <div class="card" style="--inset:62px">
+      <div class="row srow"><div class="tile-ic">${ic('people','s')}</div><div class="t"><b>本机身份</b></div><span class="val">2 个</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row srow"><div class="tile-ic">${ic('vault','s')}</div><div class="t"><b>保险库</b></div><span class="val">个人、工作</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row srow"><div class="tile-ic">${ic('laptop','s')}</div><div class="t"><b>已授权设备</b></div><span class="val">3 台</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row srow"><div class="tile-ic">${ic('scan','s')}</div><div class="t"><b>自动填充</b></div><span class="val">已开启</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+    </div>
+    <div class="sech small"><b>保护与恢复</b></div>
+    <div class="card" style="--inset:62px">
+      <div class="row srow"><div class="tile-ic">${ic('faceid','s')}</div><div class="t"><b>面容 ID 快速解锁</b></div><span class="toggle"></span></div>
+      <div class="row srow"><div class="tile-ic">${ic('eye','s')}</div><div class="t"><b>切到后台时遮挡预览</b></div><span class="toggle"></span></div>
+      <div class="row srow"><div class="tile-ic">${ic('key','s')}</div><div class="t"><b>修改主密码</b></div><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+      <div class="row srow"><div class="tile-ic">${ic('doc','s')}</div><div class="t"><b>离线应急卡</b></div><span class="val" style="color:var(--ok)">已保存</span><span class="chev-r">${ic('chevR','xs',2.2)}</span></div>
+    </div>
+  </div>${tabBar('sec')}`;
+
+function phone(id,m){
+  const p=P[pal][m];
+  return `<div class="ph-${m}"><div class="phone"><div class="screen" style="${vars(p)}">
+    <div class="island"></div>${statusBar()}${S[id]()}<div class="homebar"></div></div></div>
+    <div class="cap">${m==='light'?'浅色':'深色'}</div></div>`;
+}
+
+/* ---------------- Screen blocks (notes) ---------------- */
+const BLOCKS = [
+  {id:'welcome',no:'01',t:'欢迎页',goal:'第一次打开时，3 秒内回答“这是什么、为什么可信、下一步点哪”。',
+   items:[['主按钮换成钴蓝','，和图标锁孔同色——从主屏点进来，颜色是连贯的。'],['图标背后用“指纹纹路”光晕','，替代原来通用的波浪线。纹样来自品牌本身，后面的解锁页、验证码卡、应急卡都复用它。'],['补三条价值说明','：无需注册、端到端加密、设备直连。原来只有一句话，空白太多又没说清卖点。'],['次按钮改为玻璃材质','，和主按钮拉开层级；“用应急卡恢复”降为文字链接。']]},
+  {id:'unlock',no:'02',t:'解锁',goal:'每天打开几十次，最快的路径必须是最显眼的路径。',
+   items:[['只保留一个主按钮：面容 ID','。主密码降为文字入口，点开后在原位展开输入框，右侧内嵌 → 提交。原来两个同样大的按钮上下叠着，每次都要想一下点哪个。'],['身份胶囊放在主按钮正上方','，顺序就是“先确认是谁，再解锁”。'],['没开启面容 ID 时','，主密码输入框直接取代主按钮的位置，不出现空的大按钮。'],['解锁动效（建议）','：钥孔旋开，纹路由内向外依次点亮，再过渡到保险库。']]},
+  {id:'vault',no:'03',t:'保险库首页',goal:'第一条记录要在首屏中部以上出现；找东西不超过两步。',
+   items:[['列表上方从 7 层减到 4 层','：标题、同步状态、类型筛选、收藏。'],['保险库切换并入大标题','：点“个人 ⌄”弹出系统菜单（全部 / 个人 / 工作 / 新建 / 管理），去掉一整条胶囊栏。类型筛选成为唯一的胶囊栏，不会再和保险库混淆。'],['搜索移到底栏右侧的独立按钮','，这是 iOS 26 起系统 App 的通用做法，单手就能够到。'],['锁定和新增合并成右上角一个玻璃按钮组','，加号用钴蓝强调。'],['收藏改为 4 列网格','，像主屏图标，凭颜色和形状一眼定位；排序改成系统菜单，不再弹半屏面板。']]},
+  {id:'detail',no:'04',t:'账号详情',goal:'打开详情 = 要用它。最常用的三件事放在最上面。',
+   items:[['三个快捷动作','：复制用户名、复制密码、打开网站。不用先找到对应行再点小图标。'],['验证码卡是全 App 唯一的“重色块”','：墨蓝渐变 + 指纹纹路 + 钴蓝倒计时环，视觉焦点非常明确；最后 5 秒环变琥珀。'],['返回、收藏、编辑用系统导航栏','，保留原生返回手势和玻璃质感。'],['多账号用一个胶囊“2 个账号 ⌄”切换','，和所属保险库并排，信息集中在标题下方。']]},
+  {id:'sync',no:'05',t:'同步',goal:'一眼看清：和谁同步过、什么时候、结果是否一致。',
+   items:[['顶部状态大卡','：两台设备的图示 + 结论一句话 + 时间与条数，主操作“立即同步”就在卡片里。原来状态提示、设备列表和说明分散在三处。'],['附近的设备','：在线绿点 / 离线灰点，在线设备行内直接“同步”。'],['群晖自建中心单独成组','，说明文字放到组下方的脚注位置，不再和操作抢视觉。'],['冲突和历史缺失','时，状态卡换成琥珀 / 红色版本，同一位置、同一结构，用户不用重新学习。']]},
+  {id:'security',no:'06',t:'安全（原“身份与安全”）',goal:'设置类功能集中在一处，底栏只放每天都用的入口。',
+   items:[['底栏从 4 个减到 3 个 + 搜索','：“当前站点 / 自动填充预览”移进本页的“自动填充”一行，它是设置性质的功能，不需要常驻底栏。'],['身份卡置顶','：头像、名称、同步空间 ID、切换按钮。'],['图标统一为钴蓝单色方块','，不用系统设置那种彩虹色，品牌感更集中，也更安静。'],['开关用系统绿色','，和“已验证”“在线”等成功状态保持同一语义色。']]}
+];
+
+/* ---------------- Render ---------------- */
+function renderPalCards(){
+  document.getElementById('palCards').innerHTML = ORDER.map(k=>{
+    const p=P[k], l=p.light, d=p.dark;
+    return `<div class="pal-card ${k===pal?'on':''}" data-pal="${k}">
+      <div class="strip"><span style="background:${l.bg}"></span><span style="background:${l.ink}"></span><span style="background:${l.accent}"></span><span style="background:${l.accentSoft}"></span><span style="background:${d.bg}"></span><span style="background:${d.card}"></span><span style="background:${d.accent}"></span><span style="background:${d.accentInk}"></span></div>
+      <h4>${p.key} · ${p.name}${p.tag?`<em class="${k==='old'?'old':''}">${p.tag}</em>`:''}</h4><p>${p.desc}</p></div>`;
+  }).join('');
+  document.querySelectorAll('.pal-card').forEach(el=>el.onclick=()=>setPal(el.dataset.pal));
+}
+function renderSeg(){
+  document.getElementById('palSeg').innerHTML = ORDER.map(k=>`<button data-pal="${k}" class="${k===pal?'on':''}">${P[k].key} ${P[k].name.replace('现行 · ','')}${k==='a'?'<span class="rec">推荐</span>':''}</button>`).join('');
+  document.querySelectorAll('#palSeg button').forEach(b=>b.onclick=()=>setPal(b.dataset.pal));
+}
+function tokenPanel(m){
+  const p=P[pal][m];
+  const roles=[['背景','bg'],['卡片','card'],['填充','fill'],['分隔线','line'],['主文字','ink'],['次要文字','sub'],['提示文字','hint'],['主色','accent'],['强调文字','accentInk'],['强调浅底','accentSoft'],['重色块','heroA'],['成功','ok'],['提醒','warn'],['危险','danger'],['收藏','gold'],['倒计时环','ring']];
+  const pairs=[
+    ['主文字 / 背景',p.ink,p.bg,4.5],['主文字 / 卡片',p.ink,p.card,4.5],['次要文字 / 卡片',p.sub,p.card,4.5],['次要文字 / 背景',p.sub,p.bg,4.5],
+    ['强调文字 / 卡片',p.accentInk,p.card,4.5],['强调文字 / 强调浅底',p.accentInk,p.accentSoft,4.5],['按钮文字 / 主色',p.onAccent,p.accent,4.5],
+    ['成功 / 成功浅底',p.ok,p.okSoft,4.5],['危险 / 危险浅底',p.danger,p.dangerSoft,4.5],['白字 / 重色块',"#FFFFFF",p.heroB,4.5],['提示文字 / 卡片（仅占位符）',p.hint,p.card,3]
+  ];
+  return `<div class="tok-panel"><h5>${m==='light'?'浅色':'深色'} · ${P[pal].key} ${P[pal].name}</h5>
+    <div class="tok-grid">${roles.map(([n,k])=>`<div class="tok"><div class="chip" style="background:${p[k]}"></div><div class="meta"><b>${n}</b><span>${p[k]}</span></div></div>`).join('')}</div>
+    <table class="contrast">${pairs.map(([n,f,b,min])=>{const v=cr(f,b);return `<tr><td><span class="pill" style="background:${b};color:${f};box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)">Aa</span>&nbsp; ${n}</td><td class="${grade(v,min)}">${v.toFixed(2)} : 1 ${v>=min?'✓':'✕'}</td></tr>`;}).join('')}</table></div>`;
+}
+function boardSurface(m){
+  const p=P[pal][m];
+  return `<div class="surface" style="${vars(p)}">
+    <div class="brow"><div class="btn pri">${ic('faceid','',1.8)}使用面容 ID 解锁</div></div>
+    <div class="brow"><div class="btn sec glass">从其他设备接收</div><div class="btn soft">立即同步</div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="chip-p on">${ic('grid','xs',2)}全部 <em>24</em></span><span class="chip-p">登录</span><span class="chip-p">API 密钥</span><span class="chip-p">服务器</span></div>
+    <div class="otp" style="margin-top:0">${ridges(9,40,16,1.4).replace('var(--ridge)','rgba(255,255,255,.13)')}<div class="l"><small>动态验证码</small><b>482 913</b></div><div class="ring">${ringSvg(4/30,'var(--warn)','rgba(255,255,255,.18)')}<span style="color:var(--warn)">4</span></div><div class="cp">${ic('copy','s')}</div></div>
+    <div class="callout ok">${ic('shieldCheck','',1.9)}<div><b>已与 MacBook Pro 核对</b><span>上次同步时，两台设备的记录一致。</span></div></div>
+    <div class="callout warn">${ic('sync','',1.9)}<div><b>本机有更改待同步</b><span>已配对的设备上线并解锁后，会自动同步。</span></div></div>
+    <div class="callout danger">${ic('shield','',1.9)}<div><b>存在冲突 · 两个版本均已保留</b><span>请选择要保留的版本。</span></div></div>
+    <div class="kit">${ridges(9,40,16,1.4).replace('var(--ridge)','rgba(255,255,255,.12)')}<div class="h"><span>离线应急卡</span><small>个人</small></div><div class="g">${['K7QF','M2XA','9TRB','PL4W','H8ZN','C3VD','Y6JE','R5UG'].map((g,i)=>`<span class="${i===2?'hl':''}">${g}</span>`).join('')}</div></div>
+    <div class="toast glass">${ic('check','s',2.4)}已复制密码 · 60 秒后清除</div>
+  </div>`;
+}
+function renderPalette(){
+  document.getElementById('tokens').innerHTML = tokenPanel('light')+tokenPanel('dark');
+  document.getElementById('board').innerHTML = boardSurface('light')+boardSurface('dark');
+}
+function renderBlocks(){
+  document.getElementById('blocks').innerHTML = BLOCKS.map(b=>`
+    <article class="sblock" id="s-${b.id}">
+      <div class="s-meta"><div class="s-no">${b.no}</div><h3>${b.t}</h3><p class="goal">${b.goal}</p>
+        <ol>${b.items.map(([h,t])=>`<li><b>${h}</b><span>${t}</span></li>`).join('')}</ol></div>
+      <div class="s-phones">${phone(b.id,'light')}${phone(b.id,'dark')}</div>
+    </article>`).join('');
+}
+function setPal(k){pal=k;renderSeg();renderPalCards();renderPalette();renderBlocks();}
+document.querySelectorAll('#modeSeg button').forEach(b=>b.onclick=()=>{
+  mode=b.dataset.mode;document.body.className='mode-'+mode;
+  document.querySelectorAll('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));
+});
+document.getElementById('oldDarkBtn').textContent = cr('#FFFFFF','#60769D').toFixed(2)+':1';
+document.getElementById('oldCardBg').textContent = cr('#FFFFFD','#F4F5F8').toFixed(2)+':1';
+const qp = new URLSearchParams(location.search);
+setPal(P[qp.get('pal')] ? qp.get('pal') : 'a');
+if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+if (qp.get("solo")) { const el = document.getElementById(qp.get("solo")); if (el) { document.body.innerHTML = ""; document.body.appendChild(el); el.style.padding = "24px 40px"; } }
+</script>
+</body>
+</html>

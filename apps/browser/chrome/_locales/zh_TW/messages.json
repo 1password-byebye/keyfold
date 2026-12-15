@@ -1478,6 +1478,66 @@
   "sync_xwingPair": {
     "message": "裝置配對"
   },
+  "ui_accountOptions": {
+    "message": "帳號選項"
+  },
+  "ui_autofillPreview": {
+    "message": "預覽自動填入"
+  },
+  "ui_copyUsername": {
+    "message": "複製使用者名稱"
+  },
+  "ui_favorite": {
+    "message": "收藏"
+  },
+  "ui_openWebsite": {
+    "message": "打開網站"
+  },
+  "ui_searchEmpty": {
+    "message": "找不到符合的記錄"
+  },
+  "ui_searchEmptySub": {
+    "message": "試試搜尋平台、網域、使用者名稱或電子郵件。"
+  },
+  "ui_sectionIdentityDevices": {
+    "message": "身分與裝置"
+  },
+  "ui_switchVault": {
+    "message": "切換保險庫"
+  },
+  "ui_syncSpaceID": {
+    "message": "同步空間 ID"
+  },
+  "ui_tabSecurity": {
+    "message": "安全"
+  },
+  "ui_tabVault": {
+    "message": "保險庫"
+  },
+  "ui_unfavorite": {
+    "message": "取消收藏"
+  },
+  "ui_useMasterPassword": {
+    "message": "使用主密碼"
+  },
+  "ui_welcomeDirect": {
+    "message": "裝置之間直接同步"
+  },
+  "ui_welcomeDirectSub": {
+    "message": "同一區域網路內，iPhone 與 Mac 直接核對"
+  },
+  "ui_welcomeE2E": {
+    "message": "端對端加密"
+  },
+  "ui_welcomeE2ESub": {
+    "message": "同步中心也只能看到密文"
+  },
+  "ui_welcomeNoAccount": {
+    "message": "無需註冊帳號"
+  },
+  "ui_welcomeNoAccountSub": {
+    "message": "密碼只加密儲存在你自己的裝置上"
+  },
   "vault_allVaults": {
     "message": "全部保險庫"
   },

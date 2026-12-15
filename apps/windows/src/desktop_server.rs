@@ -37,6 +37,7 @@ use crate::vault::{SaveItemInput, VaultController};
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 const STYLES_CSS: &str = include_str!("../ui/styles.css");
 const I18N_JS: &str = include_str!("../ui/i18n.js");
+const ICONS_JS: &str = include_str!("../ui/icons.js");
 const APP_JS: &str = include_str!("../ui/app.js");
 const BRAND_ICON: &str = include_str!("../../../brand/keyfold.svg");
 const SMALL_ICON: &str = include_str!("../../../brand/keyfold-small.svg");
@@ -486,6 +487,12 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                 return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
             }
             return HttpResponse::text(200, "OK", "application/javascript; charset=utf-8", I18N_JS);
+        }
+        ("GET", "/icons.js") => {
+            if !verify_host(&req.headers, state) {
+                return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
+            }
+            return HttpResponse::text(200, "OK", "application/javascript; charset=utf-8", ICONS_JS);
         }
         ("GET", "/app.js") => {
             if !verify_host(&req.headers, state) {

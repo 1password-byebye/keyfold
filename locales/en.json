@@ -573,5 +573,26 @@
   "kit.pdfSubtitle": "Offline Recovery Emergency Kit · Print or store offline. Never upload to cloud drives.",
   "kit.pdfMasterPwBlank": "Master Password (omitted from this PDF for security — write by hand after printing and store separately):",
   "kit.pdfRecoveryHint": "Offline recovery requires all three: 1) The 14-group Emergency Key above; 2) Your Master Password; 3) Your encrypted backup (Sync Hub or root-key.kfwrap).",
-  "kit.pdfCreatedAt": "Created: {date}"
+  "kit.pdfCreatedAt": "Created: {date}",
+
+  "ui.tabVault": "Vault",
+  "ui.tabSecurity": "Security",
+  "ui.switchVault": "Switch Vault",
+  "ui.copyUsername": "Copy Username",
+  "ui.openWebsite": "Open Website",
+  "ui.useMasterPassword": "Use Master Password",
+  "ui.welcomeNoAccount": "No sign-up required",
+  "ui.welcomeNoAccountSub": "Passwords stay encrypted on your own devices",
+  "ui.welcomeE2E": "End-to-end encrypted",
+  "ui.welcomeE2ESub": "Even your sync hub only sees ciphertext",
+  "ui.welcomeDirect": "Direct device-to-device sync",
+  "ui.welcomeDirectSub": "On the same network, iPhone and Mac check in directly",
+  "ui.searchEmpty": "No Matching Items",
+  "ui.searchEmptySub": "Try a site, domain, username or email.",
+  "ui.autofillPreview": "Preview AutoFill",
+  "ui.sectionIdentityDevices": "Identity & Devices",
+  "ui.accountOptions": "Account Options",
+  "ui.favorite": "Favorite",
+  "ui.unfavorite": "Remove from Favorites",
+  "ui.syncSpaceID": "Sync Space ID"
 }

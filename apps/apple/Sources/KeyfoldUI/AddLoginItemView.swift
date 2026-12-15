@@ -398,7 +398,7 @@ public struct AddLoginItemView: View {
                                     showGenerator = true
                                 } label: {
                                     HStack(spacing: 7) {
-                                        Image(systemName: "sparkles")
+                                        Image(systemName: "dice")
                                         Text(kfTr("gen.title"))
                                         Spacer()
                                         Image(systemName: "chevron.right")
@@ -673,7 +673,7 @@ public struct AddLoginItemView: View {
                     quickOtpBtn(icon: "doc.on.clipboard", title: kfTr("otp.readClipboardShort")) {
                         handleQuickClipboardOTP()
                     }
-                    quickOtpBtn(icon: "rectangle.inset.filled.and.person.filled", title: kfTr("otp.screenWindowQr")) {
+                    quickOtpBtn(icon: "qrcode.viewfinder", title: kfTr("otp.screenWindowQr")) {
                         showQuickScreenQR = true
                     }
                 }
@@ -685,7 +685,7 @@ public struct AddLoginItemView: View {
                     quickOtpBtn(icon: "photo", title: kfTr("otp.importImageFile")) {
                         showQuickImagePicker = true
                     }
-                    quickOtpBtn(icon: "viewfinder.rectangular", title: kfTr("otp.captureScreenMac")) {
+                    quickOtpBtn(icon: "rectangle.dashed.badge.record", title: kfTr("otp.captureScreenMac")) {
                         Task {
                             let res = await OTPClipboardImporter.captureScreenWindowQR()
                             switch res {

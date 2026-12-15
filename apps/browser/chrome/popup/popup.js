@@ -15,14 +15,142 @@ import { initI18n, onLocaleChange, t } from '../src/shared/i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
+// Keyfold icon kit. Keep identical in popup/popup.js and src/content.js; tests/icon_kit_test.mjs
+// compares them. Content scripts cannot import modules, and the Windows desktop embeds a fixed
+// list of extension files, so each context carries its own copy.
+
+// Outline glyphs: 24×24, stroke 1.8, round caps and joins, one color (currentColor).
+const KF_GLYPHS = {
+  key: '<path d="M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/>',
+  keyH: '<circle cx="7.5" cy="12" r="4"/><path d="M11.5 12H21v3.2M17.6 12v2.6"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 9.5 2.5 2.5-2.5 2.5M12.5 14.5h4"/>',
+  cylinder: '<ellipse cx="12" cy="6" rx="7" ry="2.75"/><path d="M5 6v12c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75V6M5 12c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75"/>',
+  doc: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v3.5A1.5 1.5 0 0 0 15.5 8H19M8.5 13h7M8.5 16.5h5"/>',
+  rack: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
+  briefcase: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 12.5h18M12 11.5v2"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
+  dice: '<rect x="4" y="4" width="16" height="16" rx="4"/><path stroke-width="2.6" d="M8.6 8.6h.01M15.4 8.6h.01M12 12h.01M8.6 15.4h.01M15.4 15.4h.01"/>',
+  shieldCheck: '<path d="m12 2.5 7.5 2.8v5.6c0 4.8-3 8.3-7.5 10.6-4.5-2.3-7.5-5.8-7.5-10.6V5.3z"/><path d="m9 12 2 2 4-4"/>',
+  lockShield: '<path d="m12 2.5 7.5 2.8v5.6c0 4.8-3 8.3-7.5 10.6-4.5-2.3-7.5-5.8-7.5-10.6V5.3z"/><rect x="9" y="10.5" width="6" height="5" rx="1.2"/><path d="M10.3 10.5V9.2a1.7 1.7 0 0 1 3.4 0v1.3"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
+  copy: '<rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  clipboard: '<path d="M9 5H7.5A2.5 2.5 0 0 0 5 7.5v11A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5v-11A2.5 2.5 0 0 0 16.5 5H15"/><rect x="9" y="3" width="6" height="4" rx="1.2"/>',
+  qr: '<path d="M4 8.5v-2A2.5 2.5 0 0 1 6.5 4h2m7 0h2A2.5 2.5 0 0 1 20 6.5v2m0 7v2a2.5 2.5 0 0 1-2.5 2.5h-2m-7 0h-2A2.5 2.5 0 0 1 4 17.5v-2"/><path d="M8.5 8.5h2.5V11H8.5zM13 8.5h2.5V11H13zM8.5 13h2.5v2.5H8.5zM13.5 13.5h.01M15.5 15.5h.01"/>',
+  photo: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 15-4.2-4.2a1 1 0 0 0-1.4 0L7 18.8"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>'
+};
+
+function kfIcon(name, size = 18) {
+  return `<svg class="kf-glyph" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"`
+    + ` stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KF_GLYPHS[name]}</svg>`;
+}
+
+// Single-color platform marks. Path data: Simple Icons (simpleicons.org, CC0-1.0), 24×24.
+// Trademarks belong to their owners. Never load remote favicons.
+const KF_BRANDS = [
+  ['github', ['github.com'], 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12'],
+  ['google', ['google.com', 'gmail.com'], 'M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z'],
+  ['apple', ['apple.com', 'icloud.com'], 'M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701'],
+  ['figma', ['figma.com'], 'M15.852 8.981h-4.588V0h4.588c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.491-4.49 4.491zM12.735 7.51h3.117c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-3.117V7.51zm0 1.471H8.148c-2.476 0-4.49-2.014-4.49-4.49S5.672 0 8.148 0h4.588v8.981zm-4.587-7.51c-1.665 0-3.019 1.355-3.019 3.019s1.354 3.02 3.019 3.02h3.117V1.471H8.148zm4.587 15.019H8.148c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h4.588v8.98zM8.148 8.981c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h3.117V8.981H8.148zM8.172 24c-2.489 0-4.515-2.014-4.515-4.49s2.014-4.49 4.49-4.49h4.588v4.441c0 2.503-2.047 4.539-4.563 4.539zm-.024-7.51a3.023 3.023 0 0 0-3.019 3.019c0 1.665 1.365 3.019 3.044 3.019 1.705 0 3.093-1.376 3.093-3.068v-2.97H8.148zm7.704 0h-.098c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h.098c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.49-4.49 4.49zm-.097-7.509c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h.098c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-.098z'],
+  ['dropbox', ['dropbox.com'], 'M6 1.807L0 5.629l6 3.822 6.001-3.822L6 1.807zM18 1.807l-6 3.822 6 3.822 6-3.822-6-3.822zM0 13.274l6 3.822 6.001-3.822L6 9.452l-6 3.822zM18 9.452l-6 3.822 6 3.822 6-3.822-6-3.822zM6 18.371l6.001 3.822 6-3.822-6-3.822L6 18.371z'],
+  ['notion', ['notion.so', 'notion.com'], 'M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z'],
+  ['cloudflare', ['cloudflare.com'], 'M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727']
+];
+
+// Monogram tones, in the order every platform uses.
+const KF_TONES = ['cobalt', 'teal', 'violet', 'amber', 'rose', 'slate'];
+
+// Same stable hash as KeyfoldMonogramTone.stable on iOS: h = h * 31 + code point (mod 2^32), from 7.
+function kfToneIndex(seed) {
+  let h = 7;
+  for (const ch of String(seed).toLowerCase()) h = (Math.imul(h, 31) + ch.codePointAt(0)) >>> 0;
+  return h % KF_TONES.length;
+}
+
+// First letter or digit, uppercased; CJK stays as-is.
+function kfInitial(text) {
+  for (const { segment } of new Intl.Segmenter().segment(String(text).trim())) {
+    if (/^[\p{Alphabetic}\p{N}]/u.test(segment)) return segment.toUpperCase();
+  }
+  return null;
+}
+
+// Item emblem, as PlatformLogoView on iOS. Decorative: the row text carries the name.
+function kfEmblem({ title = '', domain = '', itemKind = 'login' } = {}) {
+  const host = String(domain || '').toLowerCase();
+  const tile = (variant, attr, body) => `<span class="kf-emblem ${variant}"${attr} aria-hidden="true">${body}</span>`;
+  const symbol = (name) => tile('symbol', '', kfIcon(name));
+  const kind = { apiCredential: 'keyH', server: 'terminal', database: 'cylinder', secureNote: 'doc' }[itemKind];
+  if (kind) return symbol(kind);
+  const brand = KF_BRANDS.find(([, hosts]) => hosts.some((h) => host.includes(h)));
+  if (brand) {
+    return tile('mark', ` data-mark="${brand[0]}"`,
+      `<svg class="kf-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${brand[2]}"/></svg>`);
+  }
+  if (['microsoft', 'live.com', 'office.com'].some((h) => host.includes(h))) {
+    return tile('mark', ' data-mark="microsoft"', '<span class="kf-ms"><span></span><span></span><span></span><span></span></span>');
+  }
+  if (host.includes('nas.') || host.endsWith('.arpa') || host.includes('synology')) return symbol('rack');
+  if (host.includes('corp.') || host.includes('sso.')) return symbol('briefcase');
+  const seed = String(title || '') || host;
+  const initial = kfInitial(seed);
+  return initial ? tile('mono', ` data-tone="${KF_TONES[kfToneIndex(seed)]}"`, initial) : symbol('globe');
+}
+
+// Needs --tint, --brand, --tray, --sub, --ink, --line and --logo-tile from the host page.
+const KF_KIT_CSS = `
+  .kf-emblem {
+    --kf-s: 34px;
+    box-sizing: border-box; flex: none; display: inline-grid; place-items: center;
+    width: var(--kf-s); height: var(--kf-s); border-radius: calc(var(--kf-s) * .295);
+    background: var(--tint); color: var(--brand); user-select: none; letter-spacing: 0;
+    font: 600 calc(var(--kf-s) * .44)/1 ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont,
+      "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  }
+  /* Glyphs draw on ~18 of 24 units, so this box gives a visible glyph of about 0.42 × size. */
+  .kf-emblem .kf-glyph { width: calc(var(--kf-s) * .56); height: calc(var(--kf-s) * .56); }
+  .kf-emblem.mark { background: var(--logo-tile); border: .75px solid var(--line); color: var(--ink); }
+  .kf-emblem .kf-mark { width: calc(var(--kf-s) * .54); height: calc(var(--kf-s) * .54); fill: currentColor; stroke: none; }
+  .kf-emblem[data-mark="google"] { color: #4285f4; }
+  .kf-emblem[data-mark="figma"] { color: #f24e1e; }
+  .kf-emblem[data-mark="dropbox"] { color: #0061ff; }
+  .kf-emblem[data-mark="cloudflare"] { color: #f38020; }
+  .kf-ms {
+    display: grid; grid-template-columns: 1fr 1fr; opacity: .86;
+    width: calc(var(--kf-s) * .46); height: calc(var(--kf-s) * .46); gap: max(1.5px, calc(var(--kf-s) * .035));
+  }
+  .kf-ms > span { background: var(--ink); }
+  .kf-emblem[data-tone="teal"] { background: #dcf3ef; color: #0b6e63; }
+  .kf-emblem[data-tone="violet"] { background: #eee9fd; color: #5a3fc0; }
+  .kf-emblem[data-tone="amber"] { background: #fcefd9; color: #8a5300; }
+  .kf-emblem[data-tone="rose"] { background: #fde7eb; color: #b0213d; }
+  .kf-emblem[data-tone="slate"] { background: var(--tray); color: var(--sub); }
+  @media (prefers-color-scheme: dark) {
+    .kf-emblem[data-mark="dropbox"] { color: #3d86ff; }
+    .kf-emblem[data-tone="teal"] { background: #0d2b28; color: #5ed3c3; }
+    .kf-emblem[data-tone="violet"] { background: #221a42; color: #b7a4ff; }
+    .kf-emblem[data-tone="amber"] { background: #33240c; color: #ffc266; }
+    .kf-emblem[data-tone="rose"] { background: #3a1620; color: #ff8fa2; }
+  }
+`;
+// End icon kit
+
+document.head.append(Object.assign(document.createElement('style'), { textContent: KF_KIT_CSS }));
+for (const el of document.querySelectorAll('[data-kf-icon]')) el.outerHTML = kfIcon(el.dataset.kfIcon);
+
 const VAULT_COLOR_HEX = {
-  indigo: '#3E5176',
-  emerald: '#087567',
-  amber: '#C4710E',
-  rose: '#C32B41',
-  violet: '#6D44B8',
-  teal: '#0E7C86',
-  slate: '#5A6577'
+  // Same values as VaultColor.hex on iOS / Android, so a vault keeps its color on every device.
+  indigo: '#3157EB',
+  emerald: '#10B981',
+  amber: '#F59E0B',
+  rose: '#F43F5E',
+  violet: '#8B5CF6',
+  teal: '#14B8A6',
+  slate: '#64748B'
 };
 
 let appState = null;
@@ -224,6 +352,8 @@ function render() {
   channel.classList.toggle('found', ['code', 'pending', 'locked', 'pair'].includes(appState.state));
   $('btnAddTop').title = t('app.add');
   $('btnLockTop').title = t('app.lock');
+  $('btnQuickVaultCancel').title = t('app.cancel');
+  $('btnQuickVaultCancel').setAttribute('aria-label', t('app.cancel'));
   $('topLangSelect').parentElement.title = t('lang.label');
 
   $('autoLockSelect').value = String(appState.autoLockMinutes || 5);
@@ -318,7 +448,7 @@ function renderVaultFilterBar() {
         <span class="vault-dot" style="background:${vaultFilterId === v.id ? '#fff' : vaultColorHex(v.color)}"></span>
         <span>${esc(v.name)}</span>
       </button>`),
-    `<button type="button" class="chip vault-chip" id="btnChipCreateVault" title="${esc(t('vault.create'))}">＋</button>`
+    `<button type="button" class="chip vault-chip" id="btnChipCreateVault" title="${esc(t('vault.create'))}" aria-label="${esc(t('vault.create'))}">${kfIcon('plus')}</button>`
   ].join('');
 
   bar.querySelectorAll('[data-vid]').forEach((btn) => {
@@ -366,7 +496,7 @@ function renderSiteTab() {
     <div class="site-name">
       <h1>${esc(shared ? commonTitle : site.domain)}</h1>
       <div class="domain">
-        <svg viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 6-8 11-8-5-8-11V5zM9 12l2 2 4-4"/></svg>
+        ${kfIcon('shieldCheck')}
         <bdi>${esc(shared && commonTitle !== site.domain ? site.domain : t('chrome.tabSite'))}</bdi>
       </div>
     </div>
@@ -382,23 +512,22 @@ function renderSiteTab() {
   const multiVault = (appState.vaults || []).length > 1;
   listEl.innerHTML = visible.map((acc) => {
     const name = acc.username || acc.title || site.domain;
-    const letter = Array.from(name)[0].toUpperCase();
     const info = [
       !shared && acc.title && acc.title !== name ? esc(acc.title) : '',
       multiVault && acc.vaultName ? renderVaultTag(acc.vaultName, acc.vaultColor) : '',
       acc.isDefault && accounts.length > 1 ? esc(t('chrome.defaultAccount')) : '',
-      acc.hasTotp ? `<span class="totp-tag"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${esc(t('otp.code'))}</span>` : ''
+      acc.hasTotp ? `<span class="totp-tag">${kfIcon('clock')}${esc(t('otp.code'))}</span>` : ''
     ].filter(Boolean);
     return `<div class="site-row">
       <button class="account" data-open-id="${esc(acc.id)}" title="${esc(t('chrome.sheetDetail'))} · ${esc(name)}">
-        <span aria-hidden="true" class="avatar" data-tone="${letter.codePointAt(0) % 5}">${esc(letter)}</span>
+        ${kfEmblem({ title: acc.title, domain: acc.domain || site.domain })}
         <span class="account-info">
           <bdi>${esc(name)}</bdi>
           ${info.length ? `<span class="account-meta">${info.join('<i></i>')}</span>` : ''}
         </span>
       </button>
       <button class="icon-btn" data-copy-pw-id="${esc(acc.id)}" title="${esc(t('chrome.copyPassword'))}" aria-label="${esc(t('chrome.copyPassword'))} · ${esc(name)}">
-        <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/></svg>
+        ${kfIcon('copy')}
       </button>
       <button class="fill-btn" data-fill-id="${esc(acc.id)}" aria-label="${esc(t('chrome.fillNow'))} · ${esc(name)}">${esc(t('chrome.fillNow'))}</button>
     </div>`;
@@ -468,9 +597,12 @@ async function loadVaultItems() {
         return `
         <div class="item-card">
           <button class="item-top" data-open-id="${esc(it.id)}">
-            <div>
-              <div class="item-title">${esc(it.title)}</div>
-              <div class="item-sub">${esc(sub)}</div>
+            <div class="item-main">
+              ${kfEmblem({ title: it.title, domain: it.domain, itemKind: kind })}
+              <div>
+                <div class="item-title">${esc(it.title)}</div>
+                <div class="item-sub">${esc(sub)}</div>
+              </div>
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none">
               ${badge}
@@ -548,7 +680,7 @@ async function openDetail(itemId) {
 
       $('detailContent').innerHTML = `
         ${creds.vaultName && (appState?.vaults || []).length > 1 ? `<div style="margin-bottom:8px;display:flex;align-items:center;gap:6px"><span class="muted-sm" style="margin:0">${esc(t('vault.belongsTo'))}:</span>${renderVaultTag(creds.vaultName, creds.vaultColor)}</div>` : ''}
-        ${kind !== 'login' ? `<div class="iso-note">🛡️ <strong>${esc(km.title)}</strong> · ${esc(t('kind.isolationNotice'))}</div>` : ''}
+        ${kind !== 'login' ? `<div class="iso-note">${kfIcon('lockShield')}<strong>${esc(km.title)}</strong> · ${esc(t('kind.isolationNotice'))}</div>` : ''}
         ${
           snippet
             ? `<button id="dtQuickCopy" class="quick-copy-card" type="button">
@@ -633,14 +765,14 @@ async function openDetail(itemId) {
         }
         ${
           creds.hasTotp
-            ? `<div class="card">
+            ? `<div class="card otp-hero">
                 <div class="row-between">
                   <div>
                     <div class="field-label">${esc(t('otp.labelDefault'))}</div>
-                    <div id="dtTotpDigits" style="font-family:ui-monospace,monospace;font-size:24px;font-weight:700;color:#3E5176">${esc(creds.totpCode || '------')}</div>
+                    <div id="dtTotpDigits" class="otp-digits">${esc(creds.totpCode || '------')}</div>
                   </div>
                   <div class="row-gap">
-                    <span id="dtTotpRem" class="pill">${creds.totpRemaining || 30}s</span>
+                    <span id="dtTotpRem" class="pill otp-rem${(creds.totpRemaining || 30) <= 5 ? ' expiring' : ''}">${creds.totpRemaining || 30}s</span>
                     <button id="dtCopyTotp" class="btn secondary" style="width:64px;padding:6px">${esc(t('app.copy'))}</button>
                   </div>
                 </div>
@@ -692,7 +824,10 @@ async function openDetail(itemId) {
           const dEl = $('dtTotpDigits');
           const rEl = $('dtTotpRem');
           if (dEl) dEl.textContent = fresh.totpCode || '------';
-          if (rEl) rEl.textContent = `${fresh.totpRemaining || 30}s`;
+          if (rEl) {
+            rEl.textContent = `${fresh.totpRemaining || 30}s`;
+            rEl.classList.toggle('expiring', (fresh.totpRemaining || 30) <= 5);
+          }
         } catch {
           clearInterval(totpTimer);
         }
@@ -987,7 +1122,7 @@ async function applyParsedOtpToEditor(rawText, sourceLabel) {
   const parsed = parseOtpInput(rawText);
   if (!parsed) {
     $('edTotpPreview').textContent = t('otp.invalidFormat');
-    $('edTotpPreview').style.color = '#c43e3e';
+    $('edTotpPreview').style.color = 'var(--danger)';
     showToast(t('otp.invalidFormat'));
     return false;
   }
@@ -998,7 +1133,7 @@ async function applyParsedOtpToEditor(rawText, sourceLabel) {
   const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
   const msg = t('otp.importedSuccess', { source: sourceLabel, code: formatted, seconds: live?.remaining || 30 });
   $('edTotpPreview').textContent = msg;
-  $('edTotpPreview').style.color = '#1e7e57';
+  $('edTotpPreview').style.color = 'var(--ok)';
   showToast(msg);
   return true;
 }
@@ -1012,13 +1147,13 @@ $('edTotp')?.addEventListener('input', async () => {
   const parsed = parseOtpInput(val);
   if (!parsed) {
     $('edTotpPreview').textContent = t('otp.invalidFormat');
-    $('edTotpPreview').style.color = '#c43e3e';
+    $('edTotpPreview').style.color = 'var(--danger)';
     return;
   }
   const live = await computeWebCryptoTotp(parsed.secret);
   const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
   $('edTotpPreview').textContent = t('otp.liveValid', { code: formatted, seconds: live?.remaining || 30 });
-  $('edTotpPreview').style.color = '#1e7e57';
+  $('edTotpPreview').style.color = 'var(--ok)';
 });
 
 $('btnEdTotpClipboard')?.addEventListener('click', async () => {
@@ -1071,7 +1206,7 @@ $('btnEdTotpTabQr')?.addEventListener('click', async () => {
     const qrText = await decodeQrFromImageBlob(blob);
     if (!qrText) {
       $('edTotpPreview').textContent = t('otp.errNoQrInTab');
-      $('edTotpPreview').style.color = '#c43e3e';
+      $('edTotpPreview').style.color = 'var(--danger)';
       showToast(t('otp.errNoQrInTab'));
       return;
     }

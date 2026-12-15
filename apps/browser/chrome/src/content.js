@@ -147,120 +147,268 @@
   </svg>`;
   // End brand SVGs
 
+  // Keyfold icon kit. Keep identical in popup/popup.js and src/content.js; tests/icon_kit_test.mjs
+  // compares them. Content scripts cannot import modules, and the Windows desktop embeds a fixed
+  // list of extension files, so each context carries its own copy.
+
+  // Outline glyphs: 24×24, stroke 1.8, round caps and joins, one color (currentColor).
+  const KF_GLYPHS = {
+    key: '<path d="M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/>',
+    keyH: '<circle cx="7.5" cy="12" r="4"/><path d="M11.5 12H21v3.2M17.6 12v2.6"/>',
+    terminal: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 9.5 2.5 2.5-2.5 2.5M12.5 14.5h4"/>',
+    cylinder: '<ellipse cx="12" cy="6" rx="7" ry="2.75"/><path d="M5 6v12c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75V6M5 12c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75"/>',
+    doc: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v3.5A1.5 1.5 0 0 0 15.5 8H19M8.5 13h7M8.5 16.5h5"/>',
+    rack: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
+    briefcase: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 12.5h18M12 11.5v2"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
+    dice: '<rect x="4" y="4" width="16" height="16" rx="4"/><path stroke-width="2.6" d="M8.6 8.6h.01M15.4 8.6h.01M12 12h.01M8.6 15.4h.01M15.4 15.4h.01"/>',
+    shieldCheck: '<path d="m12 2.5 7.5 2.8v5.6c0 4.8-3 8.3-7.5 10.6-4.5-2.3-7.5-5.8-7.5-10.6V5.3z"/><path d="m9 12 2 2 4-4"/>',
+    lockShield: '<path d="m12 2.5 7.5 2.8v5.6c0 4.8-3 8.3-7.5 10.6-4.5-2.3-7.5-5.8-7.5-10.6V5.3z"/><rect x="9" y="10.5" width="6" height="5" rx="1.2"/><path d="M10.3 10.5V9.2a1.7 1.7 0 0 1 3.4 0v1.3"/>',
+    lock: '<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
+    copy: '<rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    clipboard: '<path d="M9 5H7.5A2.5 2.5 0 0 0 5 7.5v11A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5v-11A2.5 2.5 0 0 0 16.5 5H15"/><rect x="9" y="3" width="6" height="4" rx="1.2"/>',
+    qr: '<path d="M4 8.5v-2A2.5 2.5 0 0 1 6.5 4h2m7 0h2A2.5 2.5 0 0 1 20 6.5v2m0 7v2a2.5 2.5 0 0 1-2.5 2.5h-2m-7 0h-2A2.5 2.5 0 0 1 4 17.5v-2"/><path d="M8.5 8.5h2.5V11H8.5zM13 8.5h2.5V11H13zM8.5 13h2.5v2.5H8.5zM13.5 13.5h.01M15.5 15.5h.01"/>',
+    photo: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 15-4.2-4.2a1 1 0 0 0-1.4 0L7 18.8"/>',
+    plus: '<path d="M5 12h14M12 5v14"/>',
+    x: '<path d="m6 6 12 12M18 6 6 18"/>',
+    chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>'
+  };
+
+  function kfIcon(name, size = 18) {
+    return `<svg class="kf-glyph" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"`
+      + ` stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KF_GLYPHS[name]}</svg>`;
+  }
+
+  // Single-color platform marks. Path data: Simple Icons (simpleicons.org, CC0-1.0), 24×24.
+  // Trademarks belong to their owners. Never load remote favicons.
+  const KF_BRANDS = [
+    ['github', ['github.com'], 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12'],
+    ['google', ['google.com', 'gmail.com'], 'M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z'],
+    ['apple', ['apple.com', 'icloud.com'], 'M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701'],
+    ['figma', ['figma.com'], 'M15.852 8.981h-4.588V0h4.588c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.491-4.49 4.491zM12.735 7.51h3.117c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-3.117V7.51zm0 1.471H8.148c-2.476 0-4.49-2.014-4.49-4.49S5.672 0 8.148 0h4.588v8.981zm-4.587-7.51c-1.665 0-3.019 1.355-3.019 3.019s1.354 3.02 3.019 3.02h3.117V1.471H8.148zm4.587 15.019H8.148c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h4.588v8.98zM8.148 8.981c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h3.117V8.981H8.148zM8.172 24c-2.489 0-4.515-2.014-4.515-4.49s2.014-4.49 4.49-4.49h4.588v4.441c0 2.503-2.047 4.539-4.563 4.539zm-.024-7.51a3.023 3.023 0 0 0-3.019 3.019c0 1.665 1.365 3.019 3.044 3.019 1.705 0 3.093-1.376 3.093-3.068v-2.97H8.148zm7.704 0h-.098c-2.476 0-4.49-2.014-4.49-4.49s2.014-4.49 4.49-4.49h.098c2.476 0 4.49 2.014 4.49 4.49s-2.014 4.49-4.49 4.49zm-.097-7.509c-1.665 0-3.019 1.355-3.019 3.019s1.355 3.019 3.019 3.019h.098c1.665 0 3.019-1.355 3.019-3.019s-1.355-3.019-3.019-3.019h-.098z'],
+    ['dropbox', ['dropbox.com'], 'M6 1.807L0 5.629l6 3.822 6.001-3.822L6 1.807zM18 1.807l-6 3.822 6 3.822 6-3.822-6-3.822zM0 13.274l6 3.822 6.001-3.822L6 9.452l-6 3.822zM18 9.452l-6 3.822 6 3.822 6-3.822-6-3.822zM6 18.371l6.001 3.822 6-3.822-6-3.822L6 18.371z'],
+    ['notion', ['notion.so', 'notion.com'], 'M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z'],
+    ['cloudflare', ['cloudflare.com'], 'M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727']
+  ];
+
+  // Monogram tones, in the order every platform uses.
+  const KF_TONES = ['cobalt', 'teal', 'violet', 'amber', 'rose', 'slate'];
+
+  // Same stable hash as KeyfoldMonogramTone.stable on iOS: h = h * 31 + code point (mod 2^32), from 7.
+  function kfToneIndex(seed) {
+    let h = 7;
+    for (const ch of String(seed).toLowerCase()) h = (Math.imul(h, 31) + ch.codePointAt(0)) >>> 0;
+    return h % KF_TONES.length;
+  }
+
+  // First letter or digit, uppercased; CJK stays as-is.
+  function kfInitial(text) {
+    for (const { segment } of new Intl.Segmenter().segment(String(text).trim())) {
+      if (/^[\p{Alphabetic}\p{N}]/u.test(segment)) return segment.toUpperCase();
+    }
+    return null;
+  }
+
+  // Item emblem, as PlatformLogoView on iOS. Decorative: the row text carries the name.
+  function kfEmblem({ title = '', domain = '', itemKind = 'login' } = {}) {
+    const host = String(domain || '').toLowerCase();
+    const tile = (variant, attr, body) => `<span class="kf-emblem ${variant}"${attr} aria-hidden="true">${body}</span>`;
+    const symbol = (name) => tile('symbol', '', kfIcon(name));
+    const kind = { apiCredential: 'keyH', server: 'terminal', database: 'cylinder', secureNote: 'doc' }[itemKind];
+    if (kind) return symbol(kind);
+    const brand = KF_BRANDS.find(([, hosts]) => hosts.some((h) => host.includes(h)));
+    if (brand) {
+      return tile('mark', ` data-mark="${brand[0]}"`,
+        `<svg class="kf-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="${brand[2]}"/></svg>`);
+    }
+    if (['microsoft', 'live.com', 'office.com'].some((h) => host.includes(h))) {
+      return tile('mark', ' data-mark="microsoft"', '<span class="kf-ms"><span></span><span></span><span></span><span></span></span>');
+    }
+    if (host.includes('nas.') || host.endsWith('.arpa') || host.includes('synology')) return symbol('rack');
+    if (host.includes('corp.') || host.includes('sso.')) return symbol('briefcase');
+    const seed = String(title || '') || host;
+    const initial = kfInitial(seed);
+    return initial ? tile('mono', ` data-tone="${KF_TONES[kfToneIndex(seed)]}"`, initial) : symbol('globe');
+  }
+
+  // Needs --tint, --brand, --tray, --sub, --ink, --line and --logo-tile from the host page.
+  const KF_KIT_CSS = `
+    .kf-emblem {
+      --kf-s: 34px;
+      box-sizing: border-box; flex: none; display: inline-grid; place-items: center;
+      width: var(--kf-s); height: var(--kf-s); border-radius: calc(var(--kf-s) * .295);
+      background: var(--tint); color: var(--brand); user-select: none; letter-spacing: 0;
+      font: 600 calc(var(--kf-s) * .44)/1 ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont,
+        "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    /* Glyphs draw on ~18 of 24 units, so this box gives a visible glyph of about 0.42 × size. */
+    .kf-emblem .kf-glyph { width: calc(var(--kf-s) * .56); height: calc(var(--kf-s) * .56); }
+    .kf-emblem.mark { background: var(--logo-tile); border: .75px solid var(--line); color: var(--ink); }
+    .kf-emblem .kf-mark { width: calc(var(--kf-s) * .54); height: calc(var(--kf-s) * .54); fill: currentColor; stroke: none; }
+    .kf-emblem[data-mark="google"] { color: #4285f4; }
+    .kf-emblem[data-mark="figma"] { color: #f24e1e; }
+    .kf-emblem[data-mark="dropbox"] { color: #0061ff; }
+    .kf-emblem[data-mark="cloudflare"] { color: #f38020; }
+    .kf-ms {
+      display: grid; grid-template-columns: 1fr 1fr; opacity: .86;
+      width: calc(var(--kf-s) * .46); height: calc(var(--kf-s) * .46); gap: max(1.5px, calc(var(--kf-s) * .035));
+    }
+    .kf-ms > span { background: var(--ink); }
+    .kf-emblem[data-tone="teal"] { background: #dcf3ef; color: #0b6e63; }
+    .kf-emblem[data-tone="violet"] { background: #eee9fd; color: #5a3fc0; }
+    .kf-emblem[data-tone="amber"] { background: #fcefd9; color: #8a5300; }
+    .kf-emblem[data-tone="rose"] { background: #fde7eb; color: #b0213d; }
+    .kf-emblem[data-tone="slate"] { background: var(--tray); color: var(--sub); }
+    @media (prefers-color-scheme: dark) {
+      .kf-emblem[data-mark="dropbox"] { color: #3d86ff; }
+      .kf-emblem[data-tone="teal"] { background: #0d2b28; color: #5ed3c3; }
+      .kf-emblem[data-tone="violet"] { background: #221a42; color: #b7a4ff; }
+      .kf-emblem[data-tone="amber"] { background: #33240c; color: #ffc266; }
+      .kf-emblem[data-tone="rose"] { background: #3a1620; color: #ff8fa2; }
+    }
+  `;
+  // End icon kit
+
   const styleEl = document.createElement('style');
   styleEl.textContent = `
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; }
+    /* Keyfold 钥孔蓝 tokens (Indigo21 in Theme.swift). Declared on each root so page styles on the
+       host element cannot restyle them. Follows the system appearance, not the page. */
+    .kf-badge, .kf-popover, .kf-save-banner, .kf-toast {
+      color-scheme: light;
+      --brand: #1556e0; --action: #1865fa; --press: #1250d6;
+      --card: #fff; --tint: #e6edff; --tray: #e8ecf3; --logo-tile: #fff; --hover: #edf1f8;
+      --line: #e1e5ed; --ink: #0b1733; --sub: #586480; --muted: #5f6b86;
+      --ok: #0b7a4f; --ok-bg: #dff5ea; --danger: #c41e3a; --danger-bg: #ffe7ea;
+      --toast-bg: #0b1733; --toast-ink: #fff; --edge: rgba(13, 27, 56, .16);
+      --shadow: 0 12px 32px rgba(13, 27, 56, .14), 0 2px 6px rgba(13, 27, 56, .04);
+    }
+    @media (prefers-color-scheme: dark) {
+      .kf-badge, .kf-popover, .kf-save-banner, .kf-toast {
+        color-scheme: dark;
+        --brand: #7aa9ff; --action: #2a68fa; --press: #2158e0;
+        --card: #10151f; --tint: #132449; --tray: #1a2130; --logo-tile: #1a2130; --hover: #1a2130;
+        --line: #232b3b; --ink: #eef2fa; --sub: #98a3bb; --muted: #8e99b2;
+        --ok: #3dd68c; --ok-bg: #0e2e21; --danger: #ff6b7e; --danger-bg: #3a1620;
+        --toast-bg: #1a2130; --toast-ink: #eef2fa; --edge: rgba(255, 255, 255, .18);
+        --shadow: 0 12px 32px rgba(0, 0, 0, .5), 0 0 0 1px rgba(0, 0, 0, .3);
+      }
+    }
+    @media (prefers-contrast: more) {
+      .kf-badge, .kf-popover, .kf-save-banner, .kf-toast { --line: #b9c1d0; --sub: #3e4964; --muted: #3e4964; }
+    }
+    @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+      .kf-badge, .kf-popover, .kf-save-banner, .kf-toast { --line: #46516a; --sub: #c3cbdc; --muted: #c3cbdc; }
+    }
     .kf-badge {
       position: fixed;
       width: 24px; height: 24px;
       border-radius: 7px;
-      border: 1px solid rgba(62,81,118,0.22);
-      background: #FFFFFD;
+      border: 1px solid var(--edge);
+      background: #fff;
       display: flex; align-items: center; justify-content: center;
       cursor: pointer; pointer-events: auto;
-      box-shadow: 0 2px 6px rgba(34,44,61,0.14);
+      box-shadow: 0 2px 6px rgba(13, 27, 56, .14);
       padding: 0;
       transition: transform 0.12s ease, box-shadow 0.12s ease;
     }
     .kf-badge > svg { width: 100%; height: 100%; }
-    .kf-badge:hover { transform: scale(1.06); box-shadow: 0 4px 10px rgba(62,81,118,0.28); }
+    .kf-badge:hover { transform: scale(1.06); box-shadow: 0 4px 10px rgba(13, 27, 56, .24); }
     .kf-popover {
       position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
       width: min(420px, calc(100vw - 24px)); max-height: calc(100vh - 32px);
-      display: flex; flex-direction: column; background: #fff; color: #202d45;
-      border: 1px solid #d7deeb; border-radius: 17px;
-      box-shadow: 0 12px 32px #20355824, 0 2px 6px #2035580a;
+      display: flex; flex-direction: column; background: var(--card); color: var(--ink);
+      border: 1px solid var(--line); border-radius: 17px;
+      box-shadow: var(--shadow);
       pointer-events: auto; overflow: hidden; -webkit-font-smoothing: antialiased;
     }
     .kf-pop-head, .kf-pop-head-left, .kf-row, .kf-gen-btn, .kf-strip, .kf-switch { display: flex; align-items: center; }
     .kf-strip { gap: 6px; padding: 9px 10px 9px 12px; }
     .kf-strip button, .kf-close {
       border: none; background: transparent; cursor: pointer; font-size: 13px;
-      color: #243653; padding: 0; border-radius: 9px;
+      color: var(--ink); padding: 0; border-radius: 9px;
     }
-    .kf-strip button:hover, .kf-close:hover { background: #edf2fa; }
-    .kf-popover button:focus-visible { outline: 2px solid #6c83ad; outline-offset: -2px; }
+    .kf-strip button:hover, .kf-close:hover { background: var(--hover); }
+    .kf-popover button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
     .kf-strip .kf-switch { flex: 1; min-width: 0; text-align: left; padding: 4px 8px 4px 2px; gap: 11px; }
     .kf-switch > svg:first-child { width: 34px; height: 34px; flex: none; }
     .kf-strip .kf-account { font-size: 14px; font-weight: 600; }
     .kf-strip .kf-account small { margin-top: 2px; font-size: 11.5px; }
     .kf-strip .kf-fill {
-      padding: 9px 15px; background: #3e5176; color: #fff; font-size: 12.5px; font-weight: 600;
+      padding: 9px 15px; background: var(--action); color: #fff; font-size: 12.5px; font-weight: 600;
       max-width: 32%; overflow-wrap: anywhere;
     }
-    .kf-strip .kf-fill:hover { background: #2a3b5b; }
-    .kf-strip .kf-close, .kf-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; color: #67748b; }
+    .kf-strip .kf-fill:hover { background: var(--press); }
+    .kf-strip .kf-close, .kf-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; color: var(--muted); }
     .kf-pop-head {
       flex: none; gap: 12px;
-      padding: 10px 10px 10px 15px; border-bottom: 1px solid #edf0f5;
-      font-size: 13px; font-weight: 650; color: #243653;
+      padding: 10px 10px 10px 15px; border-bottom: 1px solid var(--line);
+      font-size: 13px; font-weight: 650; color: var(--ink);
     }
     .kf-pop-head-left { gap: 8px; }
     .kf-pop-head-left svg { width: 20px; height: 20px; }
-    .kf-pop-domain { flex: 1; border-left: 1px solid #dce2ee; padding-left: 12px; font-size: 11.5px; font-weight: 450; color: #647189; overflow-wrap: anywhere; }
+    .kf-pop-domain { flex: 1; border-left: 1px solid var(--line); padding-left: 12px; font-size: 11.5px; font-weight: 450; color: var(--muted); overflow-wrap: anywhere; }
     .kf-pop-list { max-height: 290px; overflow-y: auto; overscroll-behavior: contain; padding: 5px; }
     .kf-row, .kf-gen-btn {
       gap: 10px; width: 100%; background: transparent; border: none; color: inherit;
       padding: 10px; border-radius: 10px; text-align: left; cursor: pointer;
     }
     .kf-row:hover, .kf-gen-btn:hover, .kf-row:focus-visible, .kf-gen-btn:focus-visible {
-      background: #edf2fa; outline: none;
+      background: var(--hover); outline: none;
     }
-    .kf-avatar {
-      width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center;
-      font-weight: 650; font-size: 13px; background: #e7edfa; color: #435f96;
-    }
-    .kf-avatar[data-tone="1"] { background: #f0eafa; color: #715591; }
-    .kf-avatar[data-tone="2"] { background: #e1f2ed; color: #2d7466; }
-    .kf-avatar[data-tone="3"] { background: #f8ede1; color: #956336; }
-    .kf-avatar[data-tone="4"] { background: #edeff5; color: #526383; }
+    .kf-row .kf-emblem { --kf-s: 30px; }
     .kf-account { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 550; line-height: 1.45; }
-    .kf-account small { display: block; color: #647189; font-size: 11px; font-weight: 450; }
-    .kf-tag { font-size: 10.5px; font-weight: 550; color: #647189; white-space: nowrap; }
-    .kf-tag.code { color: #14705f; background: #e5f5ef; border-radius: 6px; padding: 3px 6px; }
-    .kf-row-action { color: #4a6084; font-size: 11.5px; font-weight: 550; padding-left: 5px; }
-    .kf-row:hover .kf-row-action { color: #233959; }
+    .kf-account small { display: block; color: var(--muted); font-size: 11px; font-weight: 450; }
+    .kf-tag { font-size: 10.5px; font-weight: 550; color: var(--muted); white-space: nowrap; }
+    .kf-tag.code { color: var(--ok); background: var(--ok-bg); border-radius: 6px; padding: 3px 6px; }
+    .kf-row-action { color: var(--brand); font-size: 11.5px; font-weight: 550; padding-left: 5px; }
     @media (max-width: 390px) {
       .kf-strip { gap: 3px; padding: 8px; }
       .kf-strip .kf-fill { padding: 9px; }
       .kf-row { gap: 6px; }
       .kf-row-action { display: none; }
     }
-    .kf-empty { padding: 14px; font-size: 12.5px; color: #586982; }
-    .kf-empty.danger { color: #b43a4e; background: #fdecef; }
-    .kf-pop-foot { flex: none; border-top: 1px solid #edf0f5; padding: 4px 5px; }
-    .kf-gen-btn { color: #3e5176; font-size: 12.5px; font-weight: 550; padding-left: 16px; gap: 17px; }
+    .kf-empty { padding: 14px; font-size: 12.5px; color: var(--sub); }
+    .kf-empty.danger { color: var(--danger); background: var(--danger-bg); }
+    .kf-pop-foot { flex: none; border-top: 1px solid var(--line); padding: 4px 5px; }
+    .kf-gen-btn { color: var(--brand); font-size: 12.5px; font-weight: 550; padding-left: 16px; gap: 17px; }
     .kf-save-banner {
       position: fixed; top: 18px; right: 18px; width: 348px;
-      background: #FFFFFD; border: 1px solid #D9E0EC; border-radius: 18px;
-      box-shadow: 0 18px 46px rgba(34,44,61,0.26);
-      pointer-events: auto; overflow: hidden; color: #222C3D;
+      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+      box-shadow: var(--shadow);
+      pointer-events: auto; overflow: hidden; color: var(--ink);
     }
     .kf-save-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; }
-    .kf-field label { display: block; font-size: 11px; color: #636767; margin-bottom: 3px; font-weight: 600; }
+    .kf-field label { display: block; font-size: 11px; color: var(--sub); margin-bottom: 3px; font-weight: 600; }
     .kf-field input {
-      width: 100%; padding: 8px 10px; border: 1px solid #D9E0EC; border-radius: 10px;
-      font-size: 13px; color: #222C3D; background: #F4F5F8; outline: none;
+      width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+      font-size: 13px; color: var(--ink); background: var(--tray); outline: none;
     }
-    .kf-field input:focus { border-color: #3E5176; background: #fff; }
+    .kf-field input:focus { border-color: var(--action); background: var(--card); }
+    .kf-save-note { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--sub); }
+    .kf-save-note svg { flex: none; color: var(--ok); }
+    .kf-save-note code { overflow-wrap: anywhere; }
     .kf-actions { display: flex; gap: 8px; margin-top: 4px; }
     .kf-btn-primary {
       flex: 1; border: none; border-radius: 11px; padding: 9px 12px;
-      background: #3E5176; color: #fff; font-size: 13px; font-weight: 650; cursor: pointer;
+      background: var(--action); color: #fff; font-size: 13px; font-weight: 650; cursor: pointer;
     }
-    .kf-btn-primary:hover { background: #324260; }
+    .kf-btn-primary:hover { background: var(--press); }
     .kf-btn-ghost {
-      border: 1px solid #E1E3E7; border-radius: 11px; padding: 9px 12px;
-      background: #fff; color: #5B5F5F; font-size: 13px; font-weight: 600; cursor: pointer;
+      border: 1px solid var(--line); border-radius: 11px; padding: 9px 12px;
+      background: var(--card); color: var(--sub); font-size: 13px; font-weight: 600; cursor: pointer;
     }
+    .kf-btn-ghost:hover { background: var(--hover); }
     .kf-toast {
       position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
-      background: #324260; color: #fff; padding: 9px 16px; border-radius: 999px;
-      font-size: 12.5px; font-weight: 600; box-shadow: 0 10px 26px rgba(34,44,61,0.28);
+      background: var(--toast-bg); color: var(--toast-ink); padding: 9px 16px; border-radius: 999px;
+      font-size: 12.5px; font-weight: 600; box-shadow: 0 10px 26px rgba(13, 27, 56, .28);
       pointer-events: none;
     }
     .hidden { display: none !important; }
-  `;
+  ` + KF_KIT_CSS;
   shadow.appendChild(styleEl);
 
   const badgeBtn = document.createElement('button');
@@ -402,7 +550,7 @@
   }
 
   const closeButton = `<button type="button" class="kf-close" aria-label="${escHtml(tr('app_close', '关闭'))}">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    ${kfIcon('x', 16)}
   </button>`;
 
   async function openPopoverForActiveInput(compact = false) {
@@ -450,7 +598,7 @@
           <span class="kf-account"><bdi>${name}</bdi>
             <small>${escHtml(data.domain)}${accounts.length > 1 ? ' · ' + escHtml(count) : ''}</small>
           </span>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+          ${kfIcon('chevronDown', 16)}
         </button>
         ${suggested ? `<button type="button" class="kf-fill" data-item-id="${escHtml(suggested.id)}" aria-label="${fillLabel} · ${name}">${fillLabel}</button>` : ''}
         ${closeButton}
@@ -464,9 +612,8 @@
     if (accounts.length > 0) {
       listHtml = accounts.map((acc) => {
         const name = acc.username || acc.title || data.domain;
-        const letter = Array.from(name)[0].toUpperCase();
         return `<button class="kf-row" type="button" data-item-id="${escHtml(acc.id)}">
-          <span aria-hidden="true" class="kf-avatar" data-tone="${letter.codePointAt(0) % 5}">${escHtml(letter)}</span>
+          ${kfEmblem({ title: acc.title, domain: acc.domain || data.domain })}
           <span class="kf-account">
             <bdi>${escHtml(name)}</bdi>
             ${showTitles && acc.title ? `<small>${escHtml(acc.title)}</small>` : ''}
@@ -486,7 +633,7 @@
       <div class="kf-pop-list">${listHtml}</div>
       ${canGenerate ? `<div class="kf-pop-foot">
         <button class="kf-gen-btn" type="button" data-action="generate">
-          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/></svg>
+          ${kfIcon('dice', 17)}
           ${escHtml(tr('chrome_generatePassword', '生成强密码'))}
         </button>
       </div>` : ''}
@@ -632,8 +779,8 @@
           <label>${escHtml(tr('kind_userLabel_login', '用户名 / 邮箱'))}</label>
           <input id="kf-cap-user" type="text" value="${escHtml(username)}" />
         </div>
-        <div style="font-size:11.5px;color:#5B5F5F">
-          🔐 ${escHtml(tr('win_saveEncrypted', '加密保存'))} · <code>${escHtml(domain)}</code>
+        <div class="kf-save-note">
+          ${kfIcon('lockShield', 15)}<span>${escHtml(tr('win_saveEncrypted', '加密保存'))} · <code>${escHtml(domain)}</code></span>
         </div>
         <div class="kf-actions">
           <button class="kf-btn-ghost" type="button" id="kf-cap-dismiss">${escHtml(tr('chrome_content_notNow', '暂不'))}</button>

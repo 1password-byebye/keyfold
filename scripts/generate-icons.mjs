@@ -48,6 +48,28 @@ if (square.includes('href="#tile"') || !square.includes('<rect width="256"')) {
 }
 await write(`${appIcons('iOS')}/Keyfold-1024.png`,
   await sharp(Buffer.from(square)).removeAlpha().png({ compressionLevel: 9 }).toBuffer())
+
+// iOS dark and tinted Home Screen icons: the bare glyph on a transparent ground, so the
+// system supplies its own backdrop. Dark keeps the cobalt keyhole on ice-white ridges;
+// tinted is grayscale, with the keyhole brightest so it takes the strongest tint.
+const ridges = stops => `<linearGradient id="porcelain" x1=".3" x2=".7" y2="1">
+      <stop stop-color="${stops[0]}"/>
+      <stop offset=".45" stop-color="${stops[1]}"/>
+      <stop offset="1" stop-color="${stops[2]}"/>
+    </linearGradient>`
+const bareGlyph = transparent(standard)
+for (const [appearance, stops, keyhole] of [
+  ['dark', ['#f2f6ff', '#dce8fc', '#a9c0e6'], '#3d7fff'],
+  ['tinted', ['#d6d6d6', '#bdbdbd', '#9e9e9e'], '#ffffff'],
+]) {
+  const svg = bareGlyph
+    .replace(/<linearGradient id="porcelain"[\s\S]*?<\/linearGradient>/, ridges(stops))
+    .replace('<use href="#keyhole" fill="#1865fa"/>', `<use href="#keyhole" fill="${keyhole}"/>`)
+  if (!svg.includes(stops[0]) || !svg.includes(`fill="${keyhole}"`)) {
+    throw new Error(`Cannot recolor the ${appearance} iOS icon`)
+  }
+  await write(`${appIcons('iOS')}/Keyfold-1024-${appearance}.png`, await png(svg, 1024))
+}
 const mac = appIcons('Mac')
 const catalog = JSON.parse(await read(`${mac}/Contents.json`))
 for (const item of catalog.images) {
@@ -56,6 +78,30 @@ for (const item of catalog.images) {
   const art = icon(points).replace('viewBox="0 0 256 256"', 'viewBox="-32 -32 320 320"')
   await write(`${mac}/${item.filename}`, await png(art, pixels))
 }
+
+// macOS 26+ reads the Icon Composer document instead and supplies Liquid Glass,
+// dark, tinted and clear appearances; actool also derives the macOS 15 fallback
+// from it. Ridges and keyhole are separate layers so dark mode can recolor each.
+const pathData = id => standard.match(new RegExp(`<path id="${id}" d="([^"]+)"`))[1].trim().replace(/\s+/g, ' ')
+const ridgeWidth = standard.match(/<use href="#print" stroke="url\(#porcelain\)" stroke-width="([^"]+)"/)[1]
+const porcelain = standard.match(/<linearGradient id="porcelain"[\s\S]*?<\/linearGradient>/)[0]
+const layerSvg = body => `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">\n${body}\n</svg>\n`
+const iconDoc = 'apps/apple/KeyfoldMac/App/AppIcon.icon'
+await write(`${iconDoc}/Assets/ridges.svg`, layerSvg(`  <defs>\n    ${porcelain}\n  </defs>\n  <path d="${pathData('print')}" fill="none" stroke="url(#porcelain)" stroke-width="${ridgeWidth}" stroke-linecap="round"/>`))
+await write(`${iconDoc}/Assets/keyhole.svg`, layerSvg(`  <path d="${pathData('keyhole')}" fill="#1865fa"/>`))
+const srgb = hex => 'srgb:' + [1, 3, 5].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(5)).join(',') + ',1.00000'
+const darkFill = value => [{ appearance: 'dark', value }]
+await write(`${iconDoc}/icon.json`, JSON.stringify({
+  fill: { 'linear-gradient': [srgb('#ffffff'), srgb('#b6ccef')] },
+  'fill-specializations': darkFill({ 'linear-gradient': [srgb('#1a2130'), srgb('#05080f')] }),
+  groups: [{
+    layers: [
+      { name: 'keyhole', 'image-name': 'keyhole.svg', 'fill-specializations': darkFill({ solid: srgb('#3d7fff') }) },
+      { name: 'ridges', 'image-name': 'ridges.svg', 'fill-specializations': darkFill({ 'automatic-gradient': srgb('#dce8fc') }) },
+    ],
+  }],
+  'supported-platforms': { squares: ['macOS'] },
+}, null, 2) + '\n')
 
 // Native views use the same artwork without launcher margins. The freestanding
 // mark also supplies the alpha mask for white and Android themed variants.

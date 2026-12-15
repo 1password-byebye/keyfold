@@ -21,7 +21,7 @@ struct ReceiveIdentityView: View {
                 IndigoPrimaryButton("前往解锁") { dismiss() }
             } else if let offer = vault.activePairingOffer, let code = vault.pairingCode,
                       let fingerprint = vault.activePairingFingerprint {
-                Label("等待另一台设备连接", systemImage: "antenna.radiowaves.left.and.right")
+                Label("等待另一台设备连接", systemImage: "dot.radiowaves.left.and.right")
                     .font(.title3.bold()).foregroundStyle(Indigo21.brand)
                 Text("将两台设备连到同一局域网。在存有记录的设备上解锁 Keyfold，打开「同步」，选择下方代号。")
                     .foregroundStyle(Indigo21.sub)
@@ -131,7 +131,7 @@ struct AuthorizeDeviceView: View {
                 } else if let error = browser.discoveryError {
                     DiscoveryFailure(message: error) { browser.startBrowsing() }
                 } else if browser.pairingReceivers.isEmpty {
-                    Label("正在查找等待接收的设备…", systemImage: "antenna.radiowaves.left.and.right")
+                    Label("正在查找等待接收的设备…", systemImage: "dot.radiowaves.left.and.right")
                         .foregroundStyle(Indigo21.brand)
                 } else {
                     PairingReceiversList(receivers: browser.pairingReceivers) { peer in

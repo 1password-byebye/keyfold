@@ -1,7 +1,9 @@
 import KeyfoldCore
 import SwiftUI
 
-/// Matches `01 解锁保险库` in `docs/design/ios/previews/vault-light.png` & `vault-dark.png`.
+/// Unlock: fingerprint-ridge hero, the identity being unlocked, and exactly one primary action.
+/// With biometrics on, Face ID is the action and the master password folds behind a text link;
+/// otherwise the password field itself (with an inline submit) is the action.
 public struct UnlockView: View {
     @ObservedObject var vault: VaultController
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
@@ -10,10 +12,16 @@ public struct UnlockView: View {
     @State private var masterPassword: String = ""
     @State private var revealPassword: Bool = false
     @State private var showIdentitySwitcher: Bool = false
+    @State private var usePasswordInstead: Bool = false
+    @FocusState private var passwordFocused: Bool
 
     public init(vault: VaultController, onAddIdentity: @escaping () -> Void) {
         self.vault = vault
         self.onAddIdentity = onAddIdentity
+    }
+
+    private var showsPasswordField: Bool {
+        !vault.biometricQuickUnlockEnabled || usePasswordInstead
     }
 
     public var body: some View {
@@ -27,87 +35,33 @@ public struct UnlockView: View {
                 }
                 .padding(.top, 8)
 
-                Spacer(minLength: 16)
+                Spacer(minLength: 8)
 
-                // Brand icon with subtle etched sky waves
-                ZStack {
-                    EtchedWavesView(opacity: 0.075)
-                        .frame(height: 220)
-                    KeyfoldBrandIcon(width: 146)
-                }
-                .frame(height: 158)
+                KeyfoldHeroArt(iconSize: 104, height: 250)
 
                 Text("Keyfold")
-                    .font(.system(size: 41, weight: .bold))
-                    .tracking(-1.5)
+                    .font(.system(size: 34, weight: .heavy))
+                    .tracking(-1)
                     .foregroundStyle(Indigo21.ink)
-                    .padding(.top, 10)
+                    .padding(.top, 4)
 
                 Text(kfTr("app.tagline"))
                     .font(.system(size: 16))
                     .foregroundStyle(Indigo21.sub)
-                    .padding(.top, 6)
+                    .padding(.top, 4)
+
+                Spacer(minLength: 24)
 
                 if let active = vault.activeProfile {
                     IdentityCapsuleButton(profile: active) {
                         showIdentitySwitcher = true
                     }
-                    .padding(.top, 44)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 18)
 
-                    // Glass unlock password input (`unlock-input`)
-                    HStack(spacing: 12) {
-                        Image(systemName: "key")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(Indigo21.sub)
-
-                        Group {
-                            if revealPassword {
-                                TextField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
-                                    .font(.system(size: 16, design: .monospaced))
-                                    #if os(iOS)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    #endif
-                            } else {
-                                SecureField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
-                                    .font(.system(size: 18))
-                            }
-                        }
-                        .foregroundStyle(Indigo21.ink)
-                        .onSubmit {
-                            Task { await performUnlock() }
-                        }
-
-                        Button {
-                            revealPassword.toggle()
-                        } label: {
-                            Image(systemName: revealPassword ? "eye.slash" : "eye")
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(Indigo21.sub)
-                                .frame(width: 36, height: 36)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.leading, 19)
-                    .padding(.trailing, 10)
-                    .frame(height: 57)
-                    .background(Indigo21.card.opacity(0.92), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 19, style: .continuous)
-                            .stroke(Indigo21.line.opacity(0.75), lineWidth: 0.8)
-                    )
-                    .shadow(color: Color.black.opacity(0.05), radius: 10, y: 3)
-
-                    if let err = vault.lastErrorMessage {
-                        Text(err)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(Indigo21.danger)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 10)
-                    }
-
-                    if vault.biometricQuickUnlockEnabled {
+                    if showsPasswordField {
+                        passwordField(canSubmit: vault.hasLocalSecretKey(for: active))
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
                         IndigoPrimaryButton(
                             kfTr("autofill.unlockWithBiometry"),
                             systemImage: "faceid",
@@ -118,26 +72,45 @@ public struct UnlockView: View {
                                 if ok { masterPassword = "" }
                             }
                         }
-                        .padding(.top, 16)
                     }
 
-                    IndigoPrimaryButton(
-                        kfTr("auth.unlockBtn"),
-                        systemImage: "lock.open",
-                        isLoading: vault.isBusy,
-                        disabled: !vault.hasLocalSecretKey(for: active)
-                    ) {
-                        Task { await performUnlock() }
+                    if let err = vault.lastErrorMessage {
+                        Text(err)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(Indigo21.danger)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 10)
                     }
-                    .padding(.top, vault.biometricQuickUnlockEnabled ? 10 : 16)
-                }
 
-                Button(kfTr("auth.createNew"), action: onAddIdentity)
+                    HStack(spacing: 18) {
+                        if vault.biometricQuickUnlockEnabled {
+                            Button {
+                                withAnimation(.snappy) {
+                                    usePasswordInstead.toggle()
+                                }
+                                passwordFocused = usePasswordInstead
+                            } label: {
+                                Text(usePasswordInstead ? kfTr("autofill.unlockWithBiometry") : kfTr("ui.useMasterPassword"))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                            Text("·").foregroundStyle(Indigo21.hint).accessibilityHidden(true)
+                        }
+                        Button(kfTr("auth.createNew"), action: onAddIdentity)
+                    }
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Indigo21.brand)
-                    .padding(.top, 18)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .padding(.top, 8)
+                } else {
+                    Button(kfTr("auth.createNew"), action: onAddIdentity)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Indigo21.brand)
+                        .frame(minHeight: 44)
+                }
 
-                Spacer(minLength: 24)
+                Spacer(minLength: 16)
 
                 HStack(spacing: 5) {
                     Image(systemName: "lock")
@@ -146,9 +119,11 @@ public struct UnlockView: View {
                         .font(.system(size: 13))
                 }
                 .foregroundStyle(Indigo21.muted)
+                .multilineTextAlignment(.center)
                 .padding(.bottom, 14)
             }
-            .padding(.horizontal, 30)
+            .padding(.horizontal, 28)
+            .frame(maxWidth: 520)
         }
         .sheet(isPresented: $showIdentitySwitcher) {
             IdentitySwitcherSheet(
@@ -162,6 +137,71 @@ public struct UnlockView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+    }
+
+    private func passwordField(canSubmit: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "key")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(Indigo21.sub)
+                .accessibilityHidden(true)
+
+            Group {
+                if revealPassword {
+                    TextField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
+                        .font(.system(size: 16, design: .monospaced))
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        #endif
+                } else {
+                    SecureField(kfTr("auth.masterPasswordPlaceholder"), text: $masterPassword)
+                        .font(.system(size: 17))
+                }
+            }
+            .foregroundStyle(Indigo21.ink)
+            .focused($passwordFocused)
+            .submitLabel(.go)
+            .onSubmit {
+                Task { await performUnlock() }
+            }
+
+            Button {
+                revealPassword.toggle()
+            } label: {
+                Image(systemName: revealPassword ? "eye.slash" : "eye")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Indigo21.sub)
+                    .frame(width: 36, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(revealPassword ? kfTr("app.hide") : kfTr("app.show"))
+
+            Button {
+                Task { await performUnlock() }
+            } label: {
+                ZStack {
+                    if vault.isBusy {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .background(Indigo21.action, in: Circle())
+                .shadow(color: Indigo21.action.opacity(0.3), radius: 8, y: 3)
+                .opacity(canSubmit && !masterPassword.isEmpty ? 1 : 0.45)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit || masterPassword.isEmpty || vault.isBusy)
+            .accessibilityLabel(kfTr("auth.unlockBtn"))
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 7)
+        .frame(height: 58)
+        .keyfoldGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private func performUnlock() async {

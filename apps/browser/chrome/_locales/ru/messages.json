@@ -1478,6 +1478,66 @@
   "sync_xwingPair": {
     "message": "Сопряжение устройств"
   },
+  "ui_accountOptions": {
+    "message": "Параметры аккаунта"
+  },
+  "ui_autofillPreview": {
+    "message": "Предпросмотр автозаполнения"
+  },
+  "ui_copyUsername": {
+    "message": "Копировать логин"
+  },
+  "ui_favorite": {
+    "message": "В избранное"
+  },
+  "ui_openWebsite": {
+    "message": "Открыть сайт"
+  },
+  "ui_searchEmpty": {
+    "message": "Ничего не найдено"
+  },
+  "ui_searchEmptySub": {
+    "message": "Попробуйте сайт, домен, логин или e-mail."
+  },
+  "ui_sectionIdentityDevices": {
+    "message": "Профиль и устройства"
+  },
+  "ui_switchVault": {
+    "message": "Сменить хранилище"
+  },
+  "ui_syncSpaceID": {
+    "message": "ID пространства синхронизации"
+  },
+  "ui_tabSecurity": {
+    "message": "Безопасность"
+  },
+  "ui_tabVault": {
+    "message": "Хранилище"
+  },
+  "ui_unfavorite": {
+    "message": "Убрать из избранного"
+  },
+  "ui_useMasterPassword": {
+    "message": "Ввести мастер-пароль"
+  },
+  "ui_welcomeDirect": {
+    "message": "Прямая синхронизация устройств"
+  },
+  "ui_welcomeDirectSub": {
+    "message": "В одной сети iPhone и Mac сверяются напрямую"
+  },
+  "ui_welcomeE2E": {
+    "message": "Сквозное шифрование"
+  },
+  "ui_welcomeE2ESub": {
+    "message": "Даже сервер синхронизации видит только шифротекст"
+  },
+  "ui_welcomeNoAccount": {
+    "message": "Без регистрации"
+  },
+  "ui_welcomeNoAccountSub": {
+    "message": "Пароли хранятся в зашифрованном виде только на ваших устройствах"
+  },
   "vault_allVaults": {
     "message": "Все хранилища"
   },

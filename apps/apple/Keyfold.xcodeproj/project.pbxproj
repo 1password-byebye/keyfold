@@ -11,6 +11,7 @@
 		087ABEE456349EA0DFC83D56 /* KeyfoldiOSAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4DA028228F1BA1DB4E8E524B /* KeyfoldiOSAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		0C5BBED5A6F6E6A7C0E41495 /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = 247F9E3C80A7C0455885A7FE /* KeyfoldUI */; };
 		0D69AB2457F2D5D3520CE442 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C110245424C433E321009DA1 /* Assets.xcassets */; };
+		1875A6C39AAA45C4861A0D29 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 64AE8576A987FBD83B0A04DA /* AppIcon.icon */; };
 		1E860C257C76BA41EB38DDA5 /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = 5DA67261055F7B0028AE4E05 /* KeyfoldTransport */; };
 		2865CB07C0B43C27E5423069 /* KeyfoldTransport in Frameworks */ = {isa = PBXBuildFile; productRef = DA1E001E6791EE5FC6CB85AF /* KeyfoldTransport */; };
 		2F00A86804532E91C7B9C394 /* KeyfoldUI in Frameworks */ = {isa = PBXBuildFile; productRef = C8098851C74F57611FFF3DCA /* KeyfoldUI */; };
@@ -99,6 +100,7 @@
 		58172E33546E4389E302795F /* apple */ = {isa = PBXFileReference; lastKnownFileType = folder; name = apple; path = .; sourceTree = SOURCE_ROOT; };
 		5936F081E12169E9F33FEF2C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		5D46A06B40D2F87DC3880F6E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		64AE8576A987FBD83B0A04DA /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		689954FF7DA51D6612B29BFE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6ADE57F792F601277323BCB1 /* KeyfoldMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyfoldMacApp.swift; sourceTree = "<group>"; };
 		6F254C03803F5E5205BE1862 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -254,6 +256,7 @@
 		C08530ABD40D69C87D53157A /* App */ = {
 			isa = PBXGroup;
 			children = (
+				64AE8576A987FBD83B0A04DA /* AppIcon.icon */,
 				5D46A06B40D2F87DC3880F6E /* Assets.xcassets */,
 				689954FF7DA51D6612B29BFE /* Info.plist */,
 				EC4606D0B51E752A5E6F5B89 /* KeyfoldMac.entitlements */,
@@ -467,6 +470,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1875A6C39AAA45C4861A0D29 /* AppIcon.icon in Resources */,
 				76A5A8950F420147D61B5F19 /* Assets.xcassets in Resources */,
 				EA17713981D53C16B7610CD6 /* InfoPlist.strings in Resources */,
 				69ED9E1FFDF5532B577FABFB /* PrivacyInfo.xcprivacy in Resources */,

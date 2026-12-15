@@ -533,7 +533,7 @@ public struct KeyfoldMacRootView: View {
 
             List(selection: $sidebarSelection) {
                 Section(kfTr("vault.allVaults")) {
-                    sidebarRow(.allPlatforms, title: kfTr("app.allItems"), icon: "lock.rectangle.stack", count: vault.platformGroups().count)
+                    sidebarRow(.allPlatforms, title: kfTr("app.allItems"), icon: "key", count: vault.platformGroups().count)
                     sidebarRow(.favorites, title: "个人收藏", icon: "star.fill", count: vault.favoritePlatforms.count)
                     sidebarRow(.multiAccount, title: "多账号平台", icon: "person.2.fill", count: vault.platformGroups().filter(\.isMultiAccount).count)
 
@@ -1745,10 +1745,7 @@ private struct MacIdentitySecurityDetailView: View {
     private func actionRow(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .foregroundStyle(Indigo21.brand)
-                    .frame(width: 30, height: 30)
-                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 8))
+                KeyfoldIconTile(icon, size: 30)
                 Text(title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Indigo21.ink)
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Indigo21.hint)

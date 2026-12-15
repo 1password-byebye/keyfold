@@ -372,7 +372,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                     // Header explanation
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 10) {
-                            Image(systemName: "rectangle.inset.filled.and.person.filled")
+                            Image(systemName: "qrcode.viewfinder")
                                 .font(.system(size: 20, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 40, height: 40)
@@ -395,11 +395,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                             matching: .screenshots
                         ) {
                             HStack(spacing: 12) {
-                                Image(systemName: "photo.on.rectangle.angled")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                                    .frame(width: 36, height: 36)
-                                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                KeyfoldIconTile("photo", size: 36)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(kfTr("otp.iosPickScreenshot"))
                                         .font(.system(size: 16, weight: .semibold))
@@ -428,11 +424,11 @@ struct IOSScreenWindowQRScannerSheet: View {
                             feedbackMessage = kfTr("otp.iosAutoReturnHint")
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: autoDetectOnReturn ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(autoDetectOnReturn ? Indigo21.ok : Indigo21.brand)
-                                    .frame(width: 36, height: 36)
-                                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                KeyfoldIconTile(
+                                    autoDetectOnReturn ? "checkmark.circle" : "arrow.triangle.2.circlepath",
+                                    size: 36,
+                                    tone: autoDetectOnReturn ? .ok : .brand
+                                )
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(autoDetectOnReturn ? kfTr("otp.iosAutoReturnActive") : kfTr("otp.iosAutoReturn"))
                                         .font(.system(size: 15.5, weight: .semibold))
@@ -456,11 +452,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                             captureCurrentWindowViaReplayKit()
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "viewfinder.rectangular")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(Indigo21.brand)
-                                    .frame(width: 36, height: 36)
-                                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                KeyfoldIconTile("rectangle.dashed.badge.record", size: 36)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(isCapturingReplayKit ? kfTr("otp.iosReplayKitActive") : kfTr("otp.iosReplayKit"))
                                         .font(.system(size: 15.5, weight: .semibold))

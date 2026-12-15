@@ -22,25 +22,8 @@ public struct SyncHubView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        // Top bar
-                        HStack {
-                            if let profile = vault.activeProfile {
-                                IdentityCapsuleButton(profile: profile) { showIdentitySwitcher = true }
-                            }
-                            Spacer()
-                            IndigoRoundButton(systemImage: "lock") { vault.lockCurrentSession() }
-                        }
-                        .padding(.top, 4)
-
-                        Text(kfTr("sync.tab"))
-                            .font(.system(size: 34, weight: .bold))
-                            .tracking(-0.9)
-                            .foregroundStyle(Indigo21.ink)
-                            .padding(.top, 16)
-                            .padding(.bottom, 8)
-
                         if let profile = vault.activeProfile {
-                            statusCallout(for: profile)
+                            statusHero(for: profile)
                                 .padding(.top, 8)
 
                             NearbyDevicesView(vault: vault, onReceiveIdentity: onReceiveIdentity)
@@ -123,12 +106,28 @@ public struct SyncHubView: View {
                         }
                     }
                     .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 114)
+                    .padding(.bottom, 28)
                 }
             }
+            .navigationTitle(kfTr("sync.tab"))
             #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.large)
             #endif
+            .toolbar {
+                #if os(iOS)
+                ToolbarItem(placement: .topBarLeading) { identityButton }
+                #else
+                ToolbarItem(placement: .navigation) { identityButton }
+                #endif
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        vault.lockCurrentSession()
+                    } label: {
+                        Image(systemName: "lock")
+                    }
+                    .accessibilityLabel(kfTr("app.lockNow"))
+                }
+            }
             .sheet(isPresented: $showIdentitySwitcher) {
                 IdentitySwitcherSheet(
                     vault: vault,
@@ -146,11 +145,7 @@ public struct SyncHubView: View {
 
     private func syncRow(icon: String, title: String, subtitle: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Indigo21.brand)
-                .frame(width: 34, height: 34)
-                .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            KeyfoldIconTile(icon)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 16, weight: .medium)).foregroundStyle(Indigo21.ink)
                 Text(subtitle).font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
@@ -166,28 +161,123 @@ public struct SyncHubView: View {
     }
 
     @ViewBuilder
-    private func statusCallout(for profile: IdentityProfile) -> some View {
+    private var identityButton: some View {
+        if let profile = vault.activeProfile {
+            Button {
+                showIdentitySwitcher = true
+            } label: {
+                IdentityAvatarView(glyph: profile.glyph, size: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(profile.displayName)
+            .accessibilityHint(kfTr("auth.switchIdentity"))
+        }
+    }
+
+    /// One card that answers: with which device, and is everything consistent?
+    @ViewBuilder
+    private func statusHero(for profile: IdentityProfile) -> some View {
         switch profile.honestSyncState {
         case .hubUnverified:
-            DesignCallout(icon: "cloud", title: "已同步到群晖，待与其他设备核对", message: "请与另一台已配对的设备直接同步，检查是否缺少更改。", tone: .pending)
+            SyncStatusHeroCard(badge: "exclamationmark", remote: "server.rack", title: "已同步到群晖，待与其他设备核对", message: "请与另一台已配对的设备直接同步，检查是否缺少更改。", tone: .pending)
         case .p2pVerified(let peer, _):
-            DesignCallout(icon: "checkmark.shield", title: "已与 \(peer) 核对", message: "上次同步时，两台设备的记录一致。", tone: .ok)
+            SyncStatusHeroCard(badge: "checkmark", remote: "laptopcomputer", title: "已与 \(peer) 核对", message: "上次同步时，两台设备的记录一致。", tone: .ok)
         case .localOnly:
             if vault.hasLANPeers {
-                DesignCallout(icon: "checkmark.shield", title: "已配对，等待首次同步", message: "请保持两台设备解锁，连接后会自动同步。", tone: .brand)
+                SyncStatusHeroCard(badge: "link", remote: "laptopcomputer", title: "已配对，等待首次同步", message: "请保持两台设备解锁，连接后会自动同步。", tone: .brand)
             } else if vault.hasLocalRecords {
-                DesignCallout(icon: "iphone", title: "仅保存在本机", message: "可随时配对附近的设备，或绑定自建中心。", tone: .neutral)
+                SyncStatusHeroCard(badge: "plus", remote: "laptopcomputer", title: "仅保存在本机", message: "可随时配对附近的设备，或绑定自建中心。", tone: .neutral)
             }
         case .queued:
-            DesignCallout(icon: "arrow.triangle.2.circlepath", title: "本机有更改待同步",
-                          message: profile.pendingPeerCount > 0 ? "已配对的设备上线并解锁后，会自动同步。" : "请与自建中心同步。", tone: .pending)
+            SyncStatusHeroCard(badge: "arrow.triangle.2.circlepath", remote: profile.pendingPeerCount > 0 ? "laptopcomputer" : "server.rack", title: "本机有更改待同步",
+                               message: profile.pendingPeerCount > 0 ? "已配对的设备上线并解锁后，会自动同步。" : "请与自建中心同步。", tone: .pending)
         case .hubOffline:
-            DesignCallout(icon: "cloud", title: "群晖离线 · 已保存到本机", message: "待网络恢复后，可再次发起群晖同步。", tone: .pending)
+            SyncStatusHeroCard(badge: "wifi.slash", remote: "server.rack", title: "群晖离线 · 已保存到本机", message: "待网络恢复后，可再次发起群晖同步。", tone: .pending)
         case .historyGapPaused:
-            DesignCallout(icon: "exclamationmark.triangle", title: "历史记录不完整 · 同步已暂停", message: "本机记录已保留。请与另一台已配对的设备核对。", tone: .danger)
+            SyncStatusHeroCard(badge: "exclamationmark", remote: "laptopcomputer", title: "历史记录不完整 · 同步已暂停", message: "本机记录已保留。请与另一台已配对的设备核对。", tone: .danger)
         case .concurrentConflict:
-            DesignCallout(icon: "exclamationmark.triangle", title: "存在冲突 · 两个版本均已保留", message: "两台设备都修改了同一条记录，请选择要保留的版本。", tone: .danger)
+            SyncStatusHeroCard(badge: "exclamationmark", remote: "laptopcomputer", title: "存在冲突 · 两个版本均已保留", message: "两台设备都修改了同一条记录，请选择要保留的版本。", tone: .danger)
         }
+    }
+}
+
+/// Sync tab hero: this device ── status badge ── remote device, then a plain-language verdict.
+struct SyncStatusHeroCard: View {
+    let badge: String
+    let remote: String
+    let title: String
+    let message: String
+    let tone: CalloutTone
+
+    private var localSymbol: String {
+        #if os(macOS)
+        return "laptopcomputer"
+        #else
+        return "iphone"
+        #endif
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 0) {
+                deviceTile(localSymbol)
+                connector
+                deviceTile(remote)
+            }
+            .frame(maxWidth: 260)
+            .accessibilityHidden(true)
+
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(Indigo21.ink)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(message)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(Indigo21.sub)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 22)
+        .background(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Indigo21.card)
+                .overlay(alignment: .top) {
+                    RadialGradient(colors: [tone.background, .clear], center: .top, startRadius: 0, endRadius: 220)
+                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        .allowsHitTesting(false)
+                }
+        )
+        .shadow(color: Indigo21.brandShadow.opacity(0.05), radius: 10, y: 3)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func deviceTile(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 24, weight: .regular))
+            .foregroundStyle(Indigo21.brand)
+            .frame(width: 60, height: 60)
+            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var connector: some View {
+        ZStack {
+            Capsule()
+                .fill(tone.foreground.opacity(0.35))
+                .frame(height: 2)
+            Image(systemName: badge)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Indigo21.card)
+                .frame(width: 30, height: 30)
+                .background(tone.foreground, in: Circle())
+                .overlay(Circle().stroke(Indigo21.card, lineWidth: 3))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 6)
     }
 }
 
@@ -214,15 +304,6 @@ public struct SynologyBindView: View {
             Indigo21.bg.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
-                        Spacer()
-                        Text("绑定自建中心").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        Spacer()
-                        Color.clear.frame(width: 44, height: 44)
-                    }
-                    .padding(.top, 6)
-
                     VStack(alignment: .leading, spacing: 6) {
                         Text("连接自建中心").font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
                         Text("为「\(vault.activeProfile?.displayName ?? "")」绑定群晖或自建 keyfold-syncd 同步地址。建议通过局域网或 VPN 访问。")
@@ -310,11 +391,12 @@ public struct SynologyBindView: View {
                     }
                 }
                 .padding(.horizontal, Indigo21.gutter)
-                .padding(.bottom, 108)
+                .padding(.bottom, 28)
             }
         }
+        .navigationTitle("绑定自建中心")
         #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 
@@ -348,15 +430,6 @@ public struct SynologySyncView: View {
             if let profile = vault.activeProfile, let hub = profile.synologyHub {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
-                            Spacer()
-                            Text("群晖同步").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                            Spacer()
-                            Color.clear.frame(width: 44, height: 44)
-                        }
-                        .padding(.top, 6)
-
                         SyncDeviceArtView(isServerTarget: true).frame(maxWidth: .infinity)
 
                         if profile.missingParentHex != nil {
@@ -398,16 +471,17 @@ public struct SynologySyncView: View {
                         }
                     }
                     .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 108)
+                    .padding(.bottom, 28)
                 }
             }
 
             if let toastMessage {
-                DesignToastBanner(toastMessage).padding(.bottom, 92)
+                DesignToastBanner(toastMessage).padding(.bottom, 16)
             }
         }
+        .navigationTitle("群晖同步")
         #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
         .confirmationDialog("管理连接", isPresented: $showManageOptions, titleVisibility: .visible) {
             Button("模拟离线（更改保存在本机）") { vault.toggleSynologyOfflineDemo() }
@@ -453,15 +527,6 @@ public struct HistoryGapDetailView: View {
             Indigo21.bg.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 18) {
-                    HStack {
-                        IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
-                        Spacer()
-                        Text("同步详情").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        Spacer()
-                        Color.clear.frame(width: 44, height: 44)
-                    }
-                    .padding(.top, 6)
-
                     ZStack {
                         Circle().fill(Indigo21.dangerBg)
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -498,11 +563,12 @@ public struct HistoryGapDetailView: View {
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, Indigo21.gutter)
-                .padding(.bottom, 108)
+                .padding(.bottom, 28)
             }
         }
+        .navigationTitle("同步详情")
         #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 
@@ -531,15 +597,6 @@ public struct ConflictDetailView: View {
             Indigo21.bg.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HStack {
-                        IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
-                        Spacer()
-                        Text(kfTr("sync.conflictsTitle")).font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        Spacer()
-                        Color.clear.frame(width: 44, height: 44)
-                    }
-                    .padding(.top, 6)
-
                     if vault.conflicts.isEmpty {
                         DesignCallout(
                             icon: "checkmark.shield",
@@ -628,15 +685,16 @@ public struct ConflictDetailView: View {
                         .padding(.top, 8)
                 }
                 .padding(.horizontal, Indigo21.gutter)
-                .padding(.bottom, 108)
+                .padding(.bottom, 28)
             }
 
             if let toast {
-                DesignToastBanner(toast).padding(.bottom, 92)
+                DesignToastBanner(toast).padding(.bottom, 16)
             }
         }
+        .navigationTitle(kfTr("sync.conflictsTitle"))
         #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 }
@@ -649,15 +707,6 @@ public struct TrustedDevicesView: View {
         ZStack {
             Indigo21.bg.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
-                    Spacer()
-                    Text("已授权设备").font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                    Spacer()
-                    Color.clear.frame(width: 44, height: 44)
-                }
-                .padding(.top, 6)
-
                 Text("受信任的设备").font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
                 Text("仅显示「\(vault.activeProfile?.displayName ?? "")」已授权的设备。")
                     .font(.system(size: 16)).foregroundStyle(Indigo21.sub)
@@ -702,13 +751,14 @@ public struct TrustedDevicesView: View {
                         .background(Indigo21.action, in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .padding(.bottom, 108)
+                    .padding(.bottom, 28)
                 }
             }
             .padding(.horizontal, Indigo21.gutter)
         }
+        .navigationTitle("已授权设备")
         #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
     }
 }

@@ -1478,6 +1478,66 @@
   "sync_xwingPair": {
     "message": "デバイスのペアリング"
   },
+  "ui_accountOptions": {
+    "message": "アカウントのオプション"
+  },
+  "ui_autofillPreview": {
+    "message": "自動入力をプレビュー"
+  },
+  "ui_copyUsername": {
+    "message": "ユーザー名をコピー"
+  },
+  "ui_favorite": {
+    "message": "お気に入り"
+  },
+  "ui_openWebsite": {
+    "message": "Webサイトを開く"
+  },
+  "ui_searchEmpty": {
+    "message": "一致する項目はありません"
+  },
+  "ui_searchEmptySub": {
+    "message": "サイト、ドメイン、ユーザー名、メールで検索してみてください。"
+  },
+  "ui_sectionIdentityDevices": {
+    "message": "ID とデバイス"
+  },
+  "ui_switchVault": {
+    "message": "保管庫を切り替え"
+  },
+  "ui_syncSpaceID": {
+    "message": "同期スペース ID"
+  },
+  "ui_tabSecurity": {
+    "message": "セキュリティ"
+  },
+  "ui_tabVault": {
+    "message": "保管庫"
+  },
+  "ui_unfavorite": {
+    "message": "お気に入りから削除"
+  },
+  "ui_useMasterPassword": {
+    "message": "マスターパスワードを使う"
+  },
+  "ui_welcomeDirect": {
+    "message": "デバイス間で直接同期"
+  },
+  "ui_welcomeDirectSub": {
+    "message": "同じネットワーク内で iPhone と Mac が直接照合します"
+  },
+  "ui_welcomeE2E": {
+    "message": "エンドツーエンド暗号化"
+  },
+  "ui_welcomeE2ESub": {
+    "message": "同期ハブにも暗号文しか見えません"
+  },
+  "ui_welcomeNoAccount": {
+    "message": "アカウント登録は不要"
+  },
+  "ui_welcomeNoAccountSub": {
+    "message": "パスワードは暗号化され、あなたのデバイスだけに保存されます"
+  },
   "vault_allVaults": {
     "message": "すべての保管庫"
   },

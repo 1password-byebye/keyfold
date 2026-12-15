@@ -698,6 +698,15 @@ fn test_hardened_desktop_ui_server_bootstrap_csrf_and_api_roundtrip() {
         assert_eq!(denied.status, 403);
     }
 
+    // The icon module loads before app.js and is Host-guarded like the other UI assets.
+    assert!(r_boot.body.contains(r#"<script src="/icons.js"></script>"#));
+    let icons_js = http_request(srv.port, "GET", "/icons.js", None, &[], None);
+    assert_eq!(icons_js.status, 200);
+    assert_eq!(icons_js.headers["content-type"], "application/javascript; charset=utf-8");
+    assert!(icons_js.body.contains("KeyfoldIcons"));
+    let icons_denied = http_request(srv.port, "GET", "/icons.js", Some("invalid.test"), &[], None);
+    assert_eq!(icons_denied.status, 403);
+
     // 4. Replaying single-use bootstrap token MUST fail 401!
     let r_replay = http_request(srv.port, "GET", boot_path, None, &[], None);
     assert_eq!(r_replay.status, 401);

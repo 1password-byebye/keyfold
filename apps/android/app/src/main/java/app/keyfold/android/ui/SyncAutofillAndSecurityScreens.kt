@@ -27,7 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -177,7 +177,7 @@ fun SyncHubScreen(
             item {
                 GroupedCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Warning, contentDescription = null, tint = palette.danger)
+                        Icon(Icons.Outlined.Warning, contentDescription = null, tint = palette.danger)
                         Text("缺少部分更改", color = palette.danger, fontWeight = FontWeight.Bold)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -244,7 +244,10 @@ fun SyncHubScreen(
                 // Live NSD discovered peers
                 if (discoveredPeers.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(if (uiState.isSyncing) "正在同步…" else kfTr("sync.autoLAN"), color = palette.muted, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(KeyfoldIcons.Radiowaves, contentDescription = null, tint = palette.brand, modifier = Modifier.size(16.dp))
+                        Text(if (uiState.isSyncing) "正在同步…" else kfTr("sync.autoLAN"), color = palette.muted, fontSize = 12.sp)
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     discoveredPeers.forEach { peer ->
                         Surface(
@@ -1101,31 +1104,33 @@ fun IdentitySecurityScreen(
                         .fillMaxWidth()
                         .clickable { showVaultManager = true }
                         .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    KeyfoldIconTile(KeyfoldIcons.SquareStack)
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(kfTr("vault.manage"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(kfTr("vault.countSub", "count" to uiState.vaults.size), color = palette.muted, fontSize = 12.sp)
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
                 }
-                HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onChangeMasterPassword() }
                         .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    KeyfoldIconTile(KeyfoldIcons.LockRotation)
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(kfTr("auth.changePassword"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text(kfTr("auth.changePasswordSub"), color = palette.muted, fontSize = 12.sp)
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
                 }
-                HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1136,10 +1141,11 @@ fun IdentitySecurityScreen(
                             }.onFailure { onToast("Error: ${it.message}") }
                         }
                         .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    KeyfoldIconTile(KeyfoldIcons.DocText)
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(kfTr("auth.emergencyKit"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Text("换设备或恢复记录时使用", color = palette.muted, fontSize = 12.sp)
                     }
@@ -1173,7 +1179,8 @@ fun IdentitySecurityScreen(
         }
 
         item {
-            IndigoPrimaryButton(text = kfTr("app.lockNow"), isDanger = true, onClick = onLockNow)
+            // Locking is routine, not destructive: same quiet secondary style as iOS.
+            IndigoSecondaryButton(text = kfTr("app.lockNow"), icon = KeyfoldIcons.Lock, onClick = onLockNow)
         }
     }
 
@@ -1203,12 +1210,15 @@ fun IdentitySecurityScreen(
                     if (kitPayload != null) {
                         EmergencyKitExportActionsBar(payload = kitPayload, onFeedback = onToast)
                         if (alreadyStored) {
-                            Text(
-                                "✓ " + kfTr("kit.storedInVaultBadge"),
-                                color = palette.ok,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(KeyfoldIcons.CheckShieldFill, contentDescription = null, tint = palette.ok, modifier = Modifier.size(16.dp))
+                                Text(
+                                    kfTr("kit.storedInVaultBadge"),
+                                    color = palette.ok,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         } else {
                             IndigoSecondaryButton(text = kfTr("kit.storeInVaultBtn")) {
                                 runCatching {

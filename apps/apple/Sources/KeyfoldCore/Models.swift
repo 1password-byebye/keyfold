@@ -33,10 +33,10 @@ public enum IdentityGlyph: String, CaseIterable, Codable, Sendable, Equatable {
     public var sfSymbol: String {
         switch self {
         case .user: return "person.fill"
-        case .work: return "briefcase"
-        case .house: return "house"
-        case .shield: return "checkmark.shield"
-        case .star: return "star"
+        case .work: return "briefcase.fill"
+        case .house: return "house.fill"
+        case .shield: return "checkmark.shield.fill"
+        case .star: return "star.fill"
         }
     }
 }
@@ -616,10 +616,10 @@ public enum VaultItemKind: String, CaseIterable, Codable, Sendable, Equatable {
     public var sfSymbol: String {
         switch self {
         case .login: return "globe"
-        case .apiCredential: return "key.horizontal.fill"
-        case .server: return "terminal.fill"
-        case .database: return "cylinder.split.1x2.fill"
-        case .secureNote: return "doc.text.fill"
+        case .apiCredential: return "key.horizontal"
+        case .server: return "terminal"
+        case .database: return "cylinder.split.1x2"
+        case .secureNote: return "doc.text"
         }
     }
 

@@ -14,6 +14,7 @@ public struct ItemDetailView: View {
     @State private var currentItemID: UUID
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var revealPassword: Bool = false
     @State private var revealedExtraFieldIDs: Set<UUID> = []
     @State private var collapsedSectionIDs: Set<UUID> = []
@@ -80,46 +81,6 @@ public struct ItemDetailView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        // Top bar: Back + optional center title + More/Star + Edit pill
-                        HStack {
-                            IndigoRoundButton(systemImage: "chevron.left") { dismiss() }
-                            Spacer()
-                            if compact {
-                                Text(item.itemKind == .login ? "账号详情" : item.itemKind.shortTitle)
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(Indigo21.ink)
-                                Spacer()
-                            }
-                            HStack(spacing: 10) {
-                                if isMulti {
-                                    IndigoRoundButton(systemImage: "ellipsis") {
-                                        showAccountOptionsSheet = true
-                                    }
-                                } else {
-                                    IndigoRoundButton(
-                                        systemImage: item.isFavorite ? "star.fill" : "star",
-                                        tint: item.isFavorite ? Indigo21.gold : Indigo21.ink
-                                    ) {
-                                        try? vault.togglePlatformFavorite(domain: item.groupKey)
-                                        showToast(item.isFavorite ? "已取消收藏" : "已收藏")
-                                    }
-                                }
-
-                                Button("编辑") {
-                                    showEditSheet = true
-                                }
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Indigo21.ink)
-                                .frame(width: 68, height: 44)
-                                .background(Indigo21.card.opacity(0.92), in: Capsule())
-                                .overlay(Capsule().stroke(Indigo21.line.opacity(0.65), lineWidth: 0.75))
-                                .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.top, 6)
-                        .padding(.bottom, compact ? 10 : 16)
-
                         // Adaptive Header (Large Centered vs Compact Horizontal)
                         if compact {
                             HStack(spacing: 13) {
@@ -188,7 +149,14 @@ public struct ItemDetailView: View {
                                 }
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.bottom, 22)
+                            .padding(.top, 4)
+                            .padding(.bottom, 20)
+                        }
+
+                        // One-tap actions: the three things people open a login for.
+                        if item.itemKind == .login {
+                            quickActions(for: item)
+                                .padding(.bottom, 16)
                         }
 
                         // Primary Credentials Card (tailored labels per itemKind)
@@ -352,7 +320,35 @@ public struct ItemDetailView: View {
                             .padding(.top, 16)
                     }
                     .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 110)
+                    .padding(.bottom, 28)
+                }
+                .navigationTitle(compact ? (item.itemKind == .login ? "账号详情" : item.itemKind.shortTitle) : "")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if isMulti {
+                            Button {
+                                showAccountOptionsSheet = true
+                            } label: {
+                                Image(systemName: "ellipsis")
+                            }
+                            .accessibilityLabel(kfTr("ui.accountOptions"))
+                        } else {
+                            Button {
+                                try? vault.togglePlatformFavorite(domain: item.groupKey)
+                                showToast(item.isFavorite ? "已取消收藏" : "已收藏")
+                            } label: {
+                                Image(systemName: item.isFavorite ? "star.fill" : "star")
+                                    .foregroundStyle(item.isFavorite ? Indigo21.gold : Indigo21.ink)
+                            }
+                            .accessibilityLabel(item.isFavorite ? kfTr("ui.unfavorite") : kfTr("ui.favorite"))
+                        }
+                        Button("编辑") {
+                            showEditSheet = true
+                        }
+                    }
                 }
                 .sheet(isPresented: $showSwitchAccountSheet) {
                     SwitchAccountSheet(
@@ -412,14 +408,51 @@ public struct ItemDetailView: View {
             }
 
             if let toastMessage {
-                DesignToastBanner(toastMessage).padding(.bottom, 92)
+                DesignToastBanner(toastMessage).padding(.bottom, 16)
             }
         }
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
         .onReceive(timer) { now = $0 }
         .onAppear { vault.markAccountUsed(currentItemID) }
+    }
+
+    private func quickActions(for item: LoginItem) -> some View {
+        HStack(spacing: 10) {
+            quickActionTile(icon: "person.crop.circle", title: kfTr("ui.copyUsername"), enabled: !item.username.isEmpty) {
+                copyEphemeral(item.username, label: item.itemKind.usernameLabel)
+            }
+            quickActionTile(icon: "key.fill", title: kfTr("chrome.copyPassword"), enabled: !item.password.isEmpty) {
+                copyEphemeral(item.password, label: item.itemKind.passwordLabel)
+            }
+            quickActionTile(icon: "safari", title: kfTr("ui.openWebsite"), enabled: URL(string: "https://\(item.domain)") != nil && !item.domain.isEmpty) {
+                if let url = URL(string: "https://\(item.domain)") {
+                    openURL(url)
+                }
+            }
+        }
+    }
+
+    private func quickActionTile(icon: String, title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(Indigo21.brand)
+                    .frame(height: 24)
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Indigo21.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity, minHeight: 76)
+            .padding(.horizontal, 6)
+            .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: Indigo21.brandShadow.opacity(0.04), radius: 8, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
     }
 
     private var switchAccountPill: some View {
@@ -732,11 +765,7 @@ private struct AccountOptionsSheet: View {
     private func optionRow(_ sym: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: sym)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Indigo21.brand)
-                    .frame(width: 34, height: 34)
-                    .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                KeyfoldIconTile(sym)
                 Text(title)
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(Indigo21.ink)
@@ -1020,7 +1049,7 @@ public struct DevItemMetadataDetailSection: View {
             }
 
             HStack(spacing: 6) {
-                Image(systemName: "shield.lefthalf.filled")
+                Image(systemName: "lock.shield")
                     .font(.system(size: 12))
                     .foregroundStyle(Indigo21.ok)
                 Text("这类记录会加密保存，不会自动填入网页。")

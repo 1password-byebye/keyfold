@@ -1478,6 +1478,66 @@
   "sync_xwingPair": {
     "message": "设备配对"
   },
+  "ui_accountOptions": {
+    "message": "账号选项"
+  },
+  "ui_autofillPreview": {
+    "message": "预览自动填充"
+  },
+  "ui_copyUsername": {
+    "message": "复制用户名"
+  },
+  "ui_favorite": {
+    "message": "收藏"
+  },
+  "ui_openWebsite": {
+    "message": "打开网站"
+  },
+  "ui_searchEmpty": {
+    "message": "没有找到匹配的记录"
+  },
+  "ui_searchEmptySub": {
+    "message": "试试搜索平台、域名、用户名或邮箱。"
+  },
+  "ui_sectionIdentityDevices": {
+    "message": "身份与设备"
+  },
+  "ui_switchVault": {
+    "message": "切换保险库"
+  },
+  "ui_syncSpaceID": {
+    "message": "同步空间 ID"
+  },
+  "ui_tabSecurity": {
+    "message": "安全"
+  },
+  "ui_tabVault": {
+    "message": "保险库"
+  },
+  "ui_unfavorite": {
+    "message": "取消收藏"
+  },
+  "ui_useMasterPassword": {
+    "message": "使用主密码"
+  },
+  "ui_welcomeDirect": {
+    "message": "设备之间直连同步"
+  },
+  "ui_welcomeDirectSub": {
+    "message": "同一局域网内，iPhone 与 Mac 直接核对"
+  },
+  "ui_welcomeE2E": {
+    "message": "端到端加密"
+  },
+  "ui_welcomeE2ESub": {
+    "message": "同步中心也只能看到密文"
+  },
+  "ui_welcomeNoAccount": {
+    "message": "无需注册账号"
+  },
+  "ui_welcomeNoAccountSub": {
+    "message": "密码只加密保存在你自己的设备上"
+  },
   "vault_allVaults": {
     "message": "全部保险库"
   },

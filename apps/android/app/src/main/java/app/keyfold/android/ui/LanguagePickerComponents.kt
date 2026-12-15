@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -117,24 +122,33 @@ fun KeyfoldLanguagePillButton(modifier: Modifier = Modifier) {
             color = palette.card.copy(alpha = 0.94f),
             border = BorderStroke(0.75.dp, palette.line)
         ) {
-            Text(
-                text = "🌐 $activeLabel",
-                color = palette.brand,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-            )
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(KeyfoldIcons.Globe, contentDescription = null, tint = palette.brand, modifier = Modifier.size(15.dp))
+                Text(
+                    text = activeLabel,
+                    color = palette.brand,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             KeyfoldLocale.entries.forEach { loc ->
-                val label = if (loc == KeyfoldLocale.SYSTEM) "🌐 ${kfTr("lang.system")}" else loc.nativeLabel
+                val label = if (loc == KeyfoldLocale.SYSTEM) kfTr("lang.system") else loc.nativeLabel
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = if (loc == current) "✓ $label" else label,
+                            text = label,
                             fontWeight = if (loc == current) FontWeight.Bold else FontWeight.Normal
                         )
                     },
+                    trailingIcon = if (loc == current) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp)) }
+                    } else null,
                     onClick = {
                         expanded = false
                         KeyfoldI18n.setLocale(context, loc)
@@ -153,17 +167,22 @@ fun KeyfoldLanguageSettingsCard() {
 
     GroupedCard {
         Column {
-            Text(
-                text = "🌐 ${kfTr("lang.label")}",
-                color = palette.ink,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "简体中文 · 繁體中文 · English · 日本語 · Русский",
-                color = palette.muted,
-                fontSize = 12.sp
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                KeyfoldIconTile(KeyfoldIcons.Globe)
+                Column {
+                    Text(
+                        text = kfTr("lang.label"),
+                        color = palette.ink,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "简体中文 · 繁體中文 · English · 日本語 · Русский",
+                        color = palette.muted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier

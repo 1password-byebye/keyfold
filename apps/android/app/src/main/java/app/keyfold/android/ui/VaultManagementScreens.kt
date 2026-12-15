@@ -19,15 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -66,16 +60,17 @@ import app.keyfold.android.core.VaultUiState
 
 fun VaultColor.composeColor(): Color = Color(hex)
 
-fun VaultIcon.badgeGlyph(): String = when (this) {
-    VaultIcon.LOCK -> "🔒"
-    VaultIcon.USER -> "👤"
-    VaultIcon.WORK -> "💼"
-    VaultIcon.HOUSE -> "🏠"
-    VaultIcon.SERVER -> "🖥️"
-    VaultIcon.CREDIT_CARD -> "💳"
-    VaultIcon.SHIELD -> "🛡️"
-    VaultIcon.STAR -> "⭐"
-    VaultIcon.FOLDER -> "📁"
+/** Vault glyphs match iOS `VaultIcon.sfSymbol` (filled emblems in the vault's own color). */
+fun VaultIcon.glyph(): ImageVector = when (this) {
+    VaultIcon.LOCK -> KeyfoldIcons.LockFill
+    VaultIcon.USER -> KeyfoldIcons.PersonFill
+    VaultIcon.WORK -> KeyfoldIcons.BriefcaseFill
+    VaultIcon.HOUSE -> KeyfoldIcons.HouseFill
+    VaultIcon.SERVER -> KeyfoldIcons.ServerRack
+    VaultIcon.CREDIT_CARD -> KeyfoldIcons.CreditCardFill
+    VaultIcon.SHIELD -> KeyfoldIcons.CheckShieldFill
+    VaultIcon.STAR -> KeyfoldIcons.StarFill
+    VaultIcon.FOLDER -> KeyfoldIcons.FolderFill
 }
 
 @Composable
@@ -84,13 +79,15 @@ fun VaultIconBadge(icon: VaultIcon, color: VaultColor, size: Dp = 32.dp) {
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(size * 0.30f))
+            .clip(RoundedCornerShape(size * 0.295f))
             .background(accent.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = icon.badgeGlyph(),
-            fontSize = (size.value * 0.45f).sp
+        Icon(
+            imageVector = icon.glyph(),
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(size * 0.54f)
         )
     }
 }
@@ -208,7 +205,12 @@ fun VaultEditorDialog(
                                 modifier = Modifier.size(40.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(choice.badgeGlyph(), fontSize = 18.sp)
+                                Icon(
+                                    choice.glyph(),
+                                    contentDescription = null,
+                                    tint = if (active) color.composeColor() else palette.sub,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
@@ -514,11 +516,11 @@ fun VaultManagerDialog(
                             )
                         }
                         IconButton(onClick = { editingVault = v }) {
-                            Icon(Icons.Filled.Edit, contentDescription = kfTr("vault.edit"), tint = palette.brand, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Edit, contentDescription = kfTr("vault.edit"), tint = palette.brand, modifier = Modifier.size(18.dp))
                         }
                         if (uiState.vaults.size > 1) {
                             IconButton(onClick = { deletingVault = v }) {
-                                Icon(Icons.Filled.Delete, contentDescription = kfTr("vault.deleteTitle"), tint = palette.danger, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Delete, contentDescription = kfTr("vault.deleteTitle"), tint = palette.danger, modifier = Modifier.size(18.dp))
                             }
                         }
                     }

@@ -52,11 +52,7 @@ public struct KeyfoldLanguageSettingsRow: View {
 
     public var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "globe")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Indigo21.brand)
-                .frame(width: 34, height: 34)
-                .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            KeyfoldIconTile("globe")
             VStack(alignment: .leading, spacing: 2) {
                 Text(kfTr("lang.label"))
                     .font(.system(size: 16, weight: .medium))

@@ -28,10 +28,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -123,7 +120,7 @@ fun VaultHomeScreen(
                         border = BorderStroke(0.75.dp, palette.line)
                     ) {
                         Icon(
-                            Icons.Filled.Lock,
+                            KeyfoldIcons.Lock,
                             contentDescription = "立即锁定",
                             tint = palette.brand,
                             modifier = Modifier
@@ -205,7 +202,12 @@ fun VaultHomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Text(v.icon.badgeGlyph(), fontSize = 12.sp)
+                            Icon(
+                                v.icon.glyph(),
+                                contentDescription = null,
+                                tint = if (active) Color.White else accent,
+                                modifier = Modifier.size(13.dp)
+                            )
                             Text(
                                 "${v.name} · $count",
                                 color = if (active) Color.White else palette.ink,
@@ -551,7 +553,7 @@ private fun PlatformGroupRowCard(
                     }
                     if (group.isFavorite) {
                         Icon(
-                            Icons.Filled.Star,
+                            KeyfoldIcons.StarFill,
                             contentDescription = "常用",
                             tint = palette.gold,
                             modifier = Modifier.size(14.dp)
@@ -657,7 +659,7 @@ fun PlatformAccountsScreen(
                     onToast(if (primary.isFavorite) "已取消常用收藏" else "已加入常用平台")
                 }) {
                     Icon(
-                        Icons.Filled.Star,
+                        if (primary.isFavorite) KeyfoldIcons.StarFill else KeyfoldIcons.Star,
                         contentDescription = "收藏平台",
                         tint = if (primary.isFavorite) palette.gold else palette.hint
                     )
@@ -689,11 +691,7 @@ fun PlatformAccountsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(Color(0xFF4D628B), Color(0xFF3E5176), Color(0xFF2D3B58))
-                    )
-                )
+                .background(palette.heroGradient)
                 .clickable { onOpenAccount(primary) }
                 .padding(18.dp)
         ) {
@@ -774,6 +772,7 @@ fun PlatformAccountsScreen(
             OTPHeroCard(
                 secret = otpField.value,
                 label = "${otpField.label.ifBlank { "动态验证码" }}",
+                embedded = true,
                 onCopy = { code ->
                     SecureClipboardHelper.copySensitive(context, "Keyfold OTP", code)
                     onToast("已复制 6 位动态验证码（45 秒后清空）")
@@ -902,13 +901,13 @@ fun AccountDetailScreen(
                     onToast(if (item.isFavorite) "已取消收藏" else "已加入收藏")
                 }) {
                     Icon(
-                        Icons.Filled.Star,
+                        if (item.isFavorite) KeyfoldIcons.StarFill else KeyfoldIcons.Star,
                         contentDescription = "收藏",
                         tint = if (item.isFavorite) palette.gold else palette.hint
                     )
                 }
                 IconButton(onClick = { onEditAccount(item) }) {
-                    Icon(Icons.Filled.Edit, contentDescription = "编辑", tint = palette.brand)
+                    Icon(Icons.Outlined.Edit, contentDescription = "编辑", tint = palette.brand)
                 }
             }
         }
@@ -1187,9 +1186,10 @@ fun AccountDetailScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column {
+                KeyfoldIconTile(KeyfoldIcons.LockShield)
+                Column(modifier = Modifier.weight(1f)) {
                     Text("记录安全", color = palette.brand, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         kfTr("app.savedEncrypted"),
@@ -1241,7 +1241,7 @@ private fun CustomFieldDetailRow(
     val palette = LocalIndigo.current
     if (field.type == ExtraFieldType.OTP && field.value.isNotBlank()) {
         Box(modifier = Modifier.padding(12.dp)) {
-            OTPHeroCard(secret = field.value, label = field.label.ifBlank { "一次性密码" }, onCopy = onCopy)
+            OTPHeroCard(secret = field.value, label = field.label.ifBlank { "一次性密码" }, embedded = true, onCopy = onCopy)
         }
         return
     }

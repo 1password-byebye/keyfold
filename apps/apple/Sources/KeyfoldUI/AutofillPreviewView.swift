@@ -136,7 +136,7 @@ public struct AutofillPreviewView: View {
                         }
                     }
                     .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 102) // leave room above floating glass pill tabbar
+                    .padding(.bottom, 20)
                     .background {
                         UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32)
                             .fill(Indigo21.bg)
@@ -304,12 +304,12 @@ public struct AutofillPreviewView: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Indigo21.sub)
             Spacer()
-            IndigoPrimaryButton("返回保险库") {
+            IndigoPrimaryButton(kfTr("app.done")) {
                 filledUsername = nil
                 onReturnHome()
             }
             .padding(.horizontal, Indigo21.gutter)
-            .padding(.bottom, 106)
+            .padding(.bottom, 20)
         }
     }
 }
