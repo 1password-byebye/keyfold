@@ -363,13 +363,9 @@ impl CliAccess {
         let Some(grant) = &self.interactive else {
             return true;
         };
-        if tier == CliTier::L2SecretRead
+        tier == CliTier::L2SecretRead
             && self.settings.always_confirm_secret_read
             && !grant.allows_plain_read
-        {
-            return true;
-        }
-        false
     }
 
     pub fn touch_interactive(&mut self) {
