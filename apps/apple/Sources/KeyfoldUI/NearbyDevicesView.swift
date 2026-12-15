@@ -151,6 +151,9 @@ struct NearbyDevicesView: View {
             let summary = try await vault.syncWithLANPeer(endpoint: endpoint)
             if summary.checkpointVerified {
                 result = "同步完成 · 上传 \(summary.uploadedCount) 条，下载 \(summary.downloadedCount) 条"
+            } else if summary.peerLockedDelivered {
+                // The other device is locked. It holds the same ciphertext and verifies it on unlock.
+                result = kfTr("sync.state.peerDelivered")
             } else {
                 syncError = "两端版本尚未一致，请再次同步。"
             }

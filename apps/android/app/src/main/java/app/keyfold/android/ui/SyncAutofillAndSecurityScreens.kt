@@ -265,6 +265,7 @@ fun SyncHubScreen(
                 }
 
                 controller.lanDeviceLabel()?.let { Text("本机标识 " + it, color = palette.muted, fontSize = 12.sp) }
+                val peerDeliveredToast = kfTr("sync.state.peerDelivered")
                 // Live NSD discovered peers
                 if (discoveredPeers.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -273,7 +274,6 @@ fun SyncHubScreen(
                         Text(if (uiState.isSyncing) "正在同步…" else kfTr("sync.autoLAN"), color = palette.muted, fontSize = 12.sp)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    val peerDeliveredToast = kfTr("sync.state.peerDelivered")
                     discoveredPeers.forEach { peer ->
                         Surface(
                             enabled = !uiState.isSyncing,
@@ -359,7 +359,13 @@ fun SyncHubScreen(
                             scope.launch {
                                 runCatching {
                                     val summary = controller.syncWithLANPeer(manualHost.trim(), p)
-                                    onToast(if (summary.checkpointVerified) "已核对，上传 ${summary.uploadedCount} 项，下载 ${summary.downloadedCount} 项" else "两台设备的记录还不一致，请再次同步。")
+                                    onToast(
+                                        when {
+                                            summary.checkpointVerified -> "已核对，上传 ${summary.uploadedCount} 项，下载 ${summary.downloadedCount} 项"
+                                            summary.peerLockedDelivered -> peerDeliveredToast
+                                            else -> "两台设备的记录还不一致，请再次同步。"
+                                        }
+                                    )
                                 }.onFailure { onToast("直连失败：${it.message}") }
                             }
                         }
