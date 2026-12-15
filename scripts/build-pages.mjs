@@ -343,7 +343,6 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5z"/>',
   chevron: '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
-  alert: '<path d="M12 4.5l8.5 15h-17z"/><path d="M12 10.5v4"/><path d="M12 17.2h.01"/>',
   lifebuoy: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><path d="M6 6l3.5 3.5M14.5 14.5L18 18M18 6l-3.5 3.5M9.5 14.5L6 18"/>',
   book: '<path d="M5 4.5h10.5a2.5 2.5 0 0 1 2.5 2.5v12.5H7.5A2.5 2.5 0 0 1 5 17z"/><path d="M5 17a2.5 2.5 0 0 1 2.5-2.5H18"/>',
 };
@@ -451,7 +450,6 @@ function renderFooter(ctx, page) {
           <span>Keyfold</span>
         </a>
         <p>${escapeHtml(t.footer.tagline)}</p>
-        <p class="footer-note">${escapeHtml(t.footer.audit)}</p>
       </div>
       <nav class="footer-links" aria-label="Keyfold">
         <a href="${page === "index" ? "#download" : "./#download"}">${escapeHtml(t.nav.download)}</a>
@@ -667,11 +665,11 @@ function renderSecurity(ctx) {
       ${renderTable(t.security.algoCols, t.security.algos, "algo-table")}
 
       <div class="callout-grid">
-        <div class="callout callout-warn">
-          ${icon("alert")}
+        <div class="callout">
+          ${icon("book")}
           <div>
-            <h3>${escapeHtml(t.security.auditTitle)}</h3>
-            <p>${t.security.auditBody}</p>
+            <h3>${escapeHtml(t.security.openTitle)}</h3>
+            <p>${t.security.openBody}</p>
           </div>
         </div>
         <div class="callout">

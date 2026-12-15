@@ -27,7 +27,7 @@
     "changelog": "更新日志",
     "pending": "首个正式版本准备中",
     "platforms": "iPhone · iPad · Mac · Windows · Android · Chrome / Edge / Brave",
-    "chips": ["本地优先", "零云账号", "端到端加密", "后量子配对"]
+    "chips": ["本地优先", "零云账号", "端到端加密", "后量子配对", "开源"]
   },
   "about": {
     "title": "Keyfold 是什么",
@@ -179,8 +179,8 @@
       ["纸质应急卡遗失", "Secret Key", "应急卡不含主密码，也不含密文库，单独无法解密"],
       ["系统钥匙串、Keystore 或 DPAPI 被读取", "本机的 Secret Key", "系统里不保存主密码，仍需通过 Argon2id 验证主密码"]
     ],
-    "auditTitle": "尚未经过独立安全审计",
-    "auditBody": "Keyfold 已完成各平台的端到端实现和自动化测试，但还没有通过第三方密码学安全审计。在此之前，请不要把它作为不可替代的重要凭据的唯一保管方式，并另留备份。",
+    "openTitle": "开源，安全可以自己验证",
+    "openBody": "加密方案、同步协议和全部源代码都公开在 GitHub。不必只听我们怎么说，任何人都可以审阅代码、自行构建，并核对安装包的校验值。",
     "recoveryTitle": "没有后门，也没有重置服务",
     "recoveryBody": "忘记主密码，或丢失全部 Secret Key 副本后，没有人能帮你找回，开发者也不能。请把应急卡、主密码和加密备份分开保管。",
     "docsTitle": "深入阅读",
@@ -339,7 +339,6 @@
   },
   "footer": {
     "tagline": "所有钥匙，一处收纳。",
-    "audit": "Keyfold 尚未经过独立安全审计。",
     "updated": "页面更新于 {date}"
   }
 }

@@ -937,20 +937,6 @@ h1 {
   font-size: 0.93rem;
 }
 
-.callout-warn {
-  background: var(--warn-bg);
-  border-color: var(--warn-line);
-}
-
-.callout-warn > .icon,
-.callout-warn h3 {
-  color: var(--warn-ink);
-}
-
-.callout-warn p {
-  color: var(--ink);
-}
-
 .doc-links {
   display: flex;
   flex-wrap: wrap;
@@ -1278,12 +1264,6 @@ h1 {
 .footer-brand p {
   margin-top: 0.5rem;
   color: var(--muted);
-}
-
-.footer-brand .footer-note {
-  margin-top: 0.2rem;
-  color: var(--faint);
-  font-size: 0.84rem;
 }
 
 .footer-links {

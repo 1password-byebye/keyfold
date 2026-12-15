@@ -27,7 +27,7 @@
     "changelog": "更新日誌",
     "pending": "首個正式版本準備中",
     "platforms": "iPhone · iPad · Mac · Windows · Android · Chrome / Edge / Brave",
-    "chips": ["本機優先", "零雲端帳號", "端對端加密", "後量子配對"]
+    "chips": ["本機優先", "零雲端帳號", "端對端加密", "後量子配對", "開源"]
   },
   "about": {
     "title": "Keyfold 是什麼",
@@ -179,8 +179,8 @@
       ["紙本應急卡遺失", "Secret Key", "應急卡不含主密碼，也不含密文庫，單獨無法解密"],
       ["系統鑰匙圈、Keystore 或 DPAPI 被讀取", "本機的 Secret Key", "系統裡不儲存主密碼，仍需透過 Argon2id 驗證主密碼"]
     ],
-    "auditTitle": "尚未經過獨立安全稽核",
-    "auditBody": "Keyfold 已完成各平台的端對端實作和自動化測試，但還沒有通過第三方密碼學安全稽核。在此之前，請不要把它作為不可替代的重要憑據的唯一保管方式，並另留備份。",
+    "openTitle": "開源，安全可以自己驗證",
+    "openBody": "加密方案、同步協定和全部原始碼都公開在 GitHub。不必只聽我們怎麼說，任何人都可以審閱程式碼、自行建置，並核對安裝檔的校驗值。",
     "recoveryTitle": "沒有後門，也沒有重設服務",
     "recoveryBody": "忘記主密碼，或遺失全部 Secret Key 副本後，沒有人能幫你找回，開發者也不能。請把應急卡、主密碼和加密備份分開保管。",
     "docsTitle": "深入閱讀",
@@ -339,7 +339,6 @@
   },
   "footer": {
     "tagline": "所有鑰匙，一處收納。",
-    "audit": "Keyfold 尚未經過獨立安全稽核。",
     "updated": "頁面更新於 {date}"
   }
 }

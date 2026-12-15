@@ -27,7 +27,7 @@
     "changelog": "Changelog",
     "pending": "First release coming soon",
     "platforms": "iPhone · iPad · Mac · Windows · Android · Chrome / Edge / Brave",
-    "chips": ["Local-first", "No cloud account", "End-to-end encrypted", "Post-quantum pairing"]
+    "chips": ["Local-first", "No cloud account", "End-to-end encrypted", "Post-quantum pairing", "Open source"]
   },
   "about": {
     "title": "What is Keyfold",
@@ -179,8 +179,8 @@
       ["The paper emergency kit is lost", "The Secret Key", "The emergency kit holds neither the master password nor the ciphertext vault, so it cannot decrypt anything alone"],
       ["The system keychain, Keystore or DPAPI is read", "This device's Secret Key", "The system does not store the master password, which still has to be verified through Argon2id"]
     ],
-    "auditTitle": "Not yet independently audited",
-    "auditBody": "Keyfold has complete end-to-end implementations and automated tests on every platform, but it has not yet passed a third-party cryptographic security audit. Until then, do not make it the only place you keep irreplaceable credentials, and keep another backup.",
+    "openTitle": "Open source, so you can verify it yourself",
+    "openBody": "The cryptographic design, the sync protocol and the full source code are public on GitHub. You don't have to take our word for it: anyone can review the code, build the apps themselves and check the installer checksums.",
     "recoveryTitle": "No backdoor and no reset service",
     "recoveryBody": "If you forget your master password or lose every copy of your Secret Key, no one can recover them for you, including the developer. Keep your emergency kit, master password and encrypted backup in separate places.",
     "docsTitle": "Further reading",
@@ -339,7 +339,6 @@
   },
   "footer": {
     "tagline": "All your keys. One fold.",
-    "audit": "Keyfold has not yet been independently audited.",
     "updated": "Page updated {date}"
   }
 }
