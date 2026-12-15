@@ -405,20 +405,20 @@ pub fn is_internal_host(host: &str) -> bool {
 
 fn public_suffix_len(labels: &[&str]) -> usize {
     let n = labels.len();
-    if n >= 3 {
-        if let (Some(a), Some(b), Some(c)) = (labels.get(n - 3), labels.get(n - 2), labels.get(n - 1)) {
-            let tail3 = format!("{a}.{b}.{c}");
-            if PUBLIC_SUFFIX_3.contains(&tail3.as_str()) {
-                return 3;
-            }
+    if n >= 3
+        && let (Some(a), Some(b), Some(c)) = (labels.get(n - 3), labels.get(n - 2), labels.get(n - 1))
+    {
+        let tail3 = format!("{a}.{b}.{c}");
+        if PUBLIC_SUFFIX_3.contains(&tail3.as_str()) {
+            return 3;
         }
     }
-    if n >= 2 {
-        if let (Some(b), Some(c)) = (labels.get(n - 2), labels.get(n - 1)) {
-            let tail2 = format!("{b}.{c}");
-            if PUBLIC_SUFFIX_2.contains(&tail2.as_str()) {
-                return 2;
-            }
+    if n >= 2
+        && let (Some(b), Some(c)) = (labels.get(n - 2), labels.get(n - 1))
+    {
+        let tail2 = format!("{b}.{c}");
+        if PUBLIC_SUFFIX_2.contains(&tail2.as_str()) {
+            return 2;
         }
     }
     1

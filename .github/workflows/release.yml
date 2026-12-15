@@ -245,6 +245,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           Push-Location core
           cargo test --locked
+          cargo build --locked -p keyfold-cli --bin kf -p keyfold-native-host --bin keyfold-native-host
           Pop-Location
           Push-Location apps\windows
           cargo test --locked
@@ -514,20 +515,12 @@ jobs:
             gh release create "$TAG" release-staging/* "${ARGS[@]}"
           fi
 
-  deploy-pages:
-    name: Update & Deploy GitHub Pages
+  build-pages:
+    name: Build GitHub Pages
     needs: [prepare, publish-release]
     runs-on: ubuntu-latest
     permissions:
-      pages: write
-      id-token: write
       contents: read
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout tag
         uses: actions/checkout@v4
@@ -552,6 +545,21 @@ jobs:
         with:
           path: dist/pages
 
+  deploy-pages:
+    name: Deploy GitHub Pages
+    needs: build-pages
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

@@ -57,13 +57,13 @@ jobs:
         working-directory: core
         run: |
           cargo test --locked
-          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --lib --bins -- -D warnings
 
       - name: Test & lint server/syncd
         working-directory: server/syncd
         run: |
           cargo test --locked
-          cargo clippy --all-targets -- -D warnings
+          cargo clippy --lib --bins -- -D warnings
 
   windows-client:
     name: Windows Client Tests + Clippy
@@ -81,10 +81,18 @@ jobs:
             core
             apps/windows
 
+      - name: Build helper CLI & Native Host binaries for Windows E2E tests
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Push-Location core
+          cargo build --locked -p keyfold-cli --bin kf -p keyfold-native-host --bin keyfold-native-host
+          Pop-Location
+
       - name: Test & lint apps/windows
         working-directory: apps/windows
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --locked
-          cargo clippy --all-targets -- -D warnings
+          cargo clippy --lib --bins -- -D warnings

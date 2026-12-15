@@ -602,7 +602,7 @@ impl VaultBridge {
             .iter()
             .filter_map(|i| i.match_rank(&clean).map(|rank| (rank, i)))
             .collect();
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|a| std::cmp::Reverse(a.0));
         let matched: Vec<JsonValue> = scored
             .into_iter()
             .enumerate()

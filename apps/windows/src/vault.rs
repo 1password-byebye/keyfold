@@ -3902,8 +3902,10 @@ fn accounts_for_group_key_locked(
 
 fn merge_parents_for_item(item: &LoginItem) -> RecordParents {
     let heads = &item.head_revision_ids;
-    if heads.len() >= 2 && heads[0] != heads[1] {
-        return RecordParents::Merge(RevisionId(heads[0]), RevisionId(heads[1]));
+    if let [first, second, ..] = heads.as_slice()
+        && first != second
+    {
+        return RecordParents::Merge(RevisionId(*first), RevisionId(*second));
     }
     if let Some(h) = heads.first() {
         return RecordParents::Edit(RevisionId(*h));

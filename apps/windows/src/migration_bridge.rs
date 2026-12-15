@@ -331,7 +331,10 @@ pub fn commit_migrated_items(
                 if let Some(existing_vid) = vault_id_by_lower_name.get(&low) {
                     existing_vid.clone()
                 } else {
-                    let color = VaultColor::ALL[vault_id_by_lower_name.len() % VaultColor::ALL.len()];
+                    let color = VaultColor::ALL
+                        .get(vault_id_by_lower_name.len() % VaultColor::ALL.len())
+                        .copied()
+                        .unwrap_or_default();
                     let icon = infer_vault_icon(src);
                     match vault.create_vault(src, icon, color, "", false) {
                         Ok(created) => {

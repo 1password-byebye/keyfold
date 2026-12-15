@@ -254,6 +254,7 @@ pub struct ReconstructedVaultState {
     pub missing_parent_hex: Option<String>,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum DecodedPayload {
     Vault(VaultRecord),
     Item(LoginItem),
