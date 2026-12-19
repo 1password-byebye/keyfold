@@ -44,8 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        controller.clearTransientSystemCaptureLockBypass()
-        controller.setPrivacyShield(false)
+        controller.onForegroundResumeFromTransientCapture()
     }
 
     override fun onStop() {

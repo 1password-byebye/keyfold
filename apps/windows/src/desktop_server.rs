@@ -28,11 +28,11 @@ use serde_json::{Value, json};
 use crate::migration_bridge::{self, CommitMigratedItemInput};
 use crate::models::{
     DevCredentialMeta, FieldSection, IdentityGlyph, PairingOfferDTO, VaultColor,
-    VaultDeleteStrategy, VaultIcon, VaultItemKind, bytes_to_hex,
+    VaultDeleteStrategy, VaultIcon, VaultItemKind, bytes_to_hex, now_unix_ms,
 };
 use crate::platform_win;
 use crate::synology::evaluate_network_safety;
-use crate::vault::{SaveItemInput, VaultController};
+use crate::vault::{MigrationPreviewRequest, SaveItemInput, VaultController};
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 const STYLES_CSS: &str = include_str!("../ui/styles.css");
@@ -414,6 +414,13 @@ fn parse_json<T: DeserializeOwned>(req: &HttpRequest) -> Result<T, HttpResponse>
 fn api_result<T: serde::Serialize>(res: Result<T, String>) -> HttpResponse {
     match res {
         Ok(data) => HttpResponse::json_val(200, "OK", &json!({ "ok": true, "data": data })),
+        // Refused because an import is running: the UI words this one itself, from the
+        // locale key, so the user reads it in their own language.
+        Err(err) if err == crate::vault::IMPORT_BUSY => HttpResponse::json_val(
+            400,
+            "Bad Request",
+            &json!({ "ok": false, "error": err, "errorKey": "migrate.busy" }),
+        ),
         Err(err) => HttpResponse::json_val(400, "Bad Request", &json!({ "ok": false, "error": err })),
     }
 }
@@ -526,7 +533,7 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
     }
 
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/api/state") => api_result(state.vault.snapshot()),
+        ("GET", "/api/state") => api_result(state.vault.snapshot().map(|s| s.redacted_for_ui())),
         ("POST", "/api/identities/create") => match parse_json::<CreateIdentityReq>(req) {
             Ok(body) => {
                 let glyph = IdentityGlyph::from_raw(&body.glyph);
@@ -583,14 +590,19 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
         }
         ("POST", "/api/identities/emergency-kit/save-to-vault") => {
             match parse_json::<SaveEmergencyKitReq>(req) {
-                Ok(body) => api_result(state.vault.save_emergency_kit_to_default_vault(
-                    body.title.as_deref(),
-                    body.section_name.as_deref(),
-                    body.key_label.as_deref(),
-                    body.space_label.as_deref(),
-                    body.identity_label.as_deref(),
-                    body.notes.as_deref(),
-                )),
+                Ok(body) => api_result(
+                    state
+                        .vault
+                        .save_emergency_kit_to_default_vault(
+                            body.title.as_deref(),
+                            body.section_name.as_deref(),
+                            body.key_label.as_deref(),
+                            body.space_label.as_deref(),
+                            body.identity_label.as_deref(),
+                            body.notes.as_deref(),
+                        )
+                        .map(|i| i.redacted_for_ui()),
+                ),
                 Err(r) => r,
             }
         }
@@ -647,30 +659,61 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
-                let groups = state.vault.platform_groups_in_vault(
-                    &body.query,
-                    body.sort_alphabetical,
-                    kf,
-                    vf,
-                );
+                let groups: Vec<_> = state
+                    .vault
+                    .platform_groups_in_vault(&body.query, body.sort_alphabetical, kf, vf)
+                    .into_iter()
+                    .map(|g| g.redacted_for_ui())
+                    .collect();
                 api_result(Ok(groups))
             }
             Err(r) => r,
         },
-        ("POST", "/api/items/save") => match parse_json::<SaveItemInput>(req) {
-            Ok(input) => api_result(state.vault.save_item(input)),
+        ("POST", "/api/items/save") => match parse_json::<Value>(req) {
+            Ok(raw) => {
+                let preserve_user = raw.as_object().is_some_and(|m| !m.contains_key("username"));
+                let preserve_pw = raw.as_object().is_some_and(|m| !m.contains_key("password"));
+                match serde_json::from_value::<SaveItemInput>(raw) {
+                    Ok(input) => api_result(
+                        state
+                            .vault
+                            .save_item_preserving_omitted(input, preserve_user, preserve_pw)
+                            .map(|i| i.redacted_for_ui()),
+                    ),
+                    Err(e) => HttpResponse::json_val(
+                        400,
+                        "Bad Request",
+                        &json!({ "ok": false, "error": format!("请求 JSON 解析失败：{e}") }),
+                    ),
+                }
+            }
             Err(r) => r,
         },
         ("POST", "/api/items/move") => match parse_json::<MoveItemReq>(req) {
-            Ok(body) => api_result(state.vault.move_item(&body.item_id, &body.target_vault_id)),
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .move_item(&body.item_id, &body.target_vault_id)
+                    .map(|i| i.redacted_for_ui()),
+            ),
             Err(r) => r,
         },
         ("POST", "/api/items/archive") => match parse_json::<DeleteItemReq>(req) {
-            Ok(body) => api_result(state.vault.archive_item(&body.item_id)),
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .archive_item(&body.item_id)
+                    .map(|i| i.redacted_for_ui()),
+            ),
             Err(r) => r,
         },
         ("POST", "/api/items/unarchive") => match parse_json::<DeleteItemReq>(req) {
-            Ok(body) => api_result(state.vault.unarchive_item(&body.item_id)),
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .unarchive_item(&body.item_id)
+                    .map(|i| i.redacted_for_ui()),
+            ),
             Err(r) => r,
         },
         ("POST", "/api/items/delete") => match parse_json::<DeleteItemReq>(req) {
@@ -683,7 +726,12 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/items/restore") => match parse_json::<DeleteItemReq>(req) {
-            Ok(body) => api_result(state.vault.restore_deleted_item(&body.item_id)),
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .restore_deleted_item(&body.item_id)
+                    .map(|i| i.redacted_for_ui()),
+            ),
             Err(r) => r,
         },
         ("POST", "/api/items/permanent-delete") => match parse_json::<DeleteItemReq>(req) {
@@ -720,15 +768,18 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/items/totp") => match parse_json::<TotpReq>(req) {
-            Ok(body) => api_result(VaultController::compute_live_totp(&body.secret).map(
-                |(digits, formatted, remaining)| {
-                    json!({
-                        "digits": digits,
-                        "formatted": formatted,
-                        "remainingSeconds": remaining
-                    })
-                },
-            )),
+            Ok(body) => api_result(VaultController::live_totp_response(&body.secret, now_unix_ms())),
+            Err(r) => r,
+        },
+        ("POST", "/api/items/totp/batch") => match parse_json::<TotpBatchReq>(req) {
+            Ok(body) => {
+                // Take one timestamp for all entries. A malformed field occupies its own null slot.
+                let now_ms = now_unix_ms();
+                let results: Vec<_> = body.secrets.iter().take(256)
+                    .map(|secret| VaultController::live_totp_response(secret, now_ms).ok())
+                    .collect();
+                api_result::<Value>(Ok(json!({ "results": results })))
+            }
             Err(r) => r,
         },
         ("POST", "/api/otp/parse") => match parse_json::<OtpParseReq>(req) {
@@ -741,15 +792,17 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/clipboard/copy") => match parse_json::<CopyReq>(req) {
-            Ok(body) => {
-                if let Some(ref id) = body.account_id {
-                    state.vault.mark_account_used(id);
-                }
-                api_result(
-                    platform_win::copy_sensitive_ephemeral(&body.secret, body.ttl_seconds)
-                        .map(|()| json!({ "copied": true, "ttlSeconds": body.ttl_seconds })),
-                )
-            }
+            Ok(body) => api_result(state.vault.with_clipboard_copy(
+                body.session_epoch,
+                body.copy_sequence,
+                body.account_id.as_deref(),
+                || platform_win::copy_sensitive_ephemeral(&body.secret, body.ttl_seconds, body.otp_window.as_ref()),
+            ).map(|outcome| json!({
+                "copied": outcome == Some(platform_win::ClipboardWrite::Native),
+                "expired": outcome == Some(platform_win::ClipboardWrite::Expired),
+                "superseded": outcome.is_none(),
+                "ttlSeconds": body.ttl_seconds,
+            }))),
             Err(r) => r,
         },
         ("POST", "/api/generator") => match parse_json::<GenReq>(req) {
@@ -793,17 +846,23 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                 } else {
                     body.domain
                 };
-                api_result(state.vault.resolve_conflict(
-                    &body.item_id,
-                    body.title,
-                    resolved_domain,
-                    body.username,
-                    body.password,
-                    body.notes,
-                    body.sections,
-                    body.item_kind,
-                    body.dev_meta,
-                ))
+                api_result(
+                    state
+                        .vault
+                        .resolve_conflict_from_revision(
+                            &body.item_id,
+                            body.selected_revision.as_deref(),
+                            body.title,
+                            resolved_domain,
+                            body.username,
+                            body.password,
+                            body.notes,
+                            body.sections,
+                            body.item_kind,
+                            body.dev_meta,
+                        )
+                        .map(|i| i.redacted_for_ui()),
+                )
             }
             Err(r) => r,
         },
@@ -945,23 +1004,128 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             }
             Err(r) => r,
         },
+        ("POST", "/api/items/remove-passkey") => match parse_json::<RemovePasskeyReq>(req) {
+            Ok(body) => api_result(
+                state
+                    .vault
+                    .remove_passkey(&body.item_id, body.rp_id.as_deref(), &body.credential_id)
+                    .map(|i| i.redacted_for_ui()),
+            ),
+            Err(r) => r,
+        },
         ("GET", "/api/migration/providers") => api_result::<Value>(Ok(migration_bridge::providers_payload())),
+        ("POST", "/api/migration/export-cxf") => match parse_json::<ExportCxfReq>(req) {
+            Ok(body) => {
+                if !body.confirmed {
+                    return api_result::<Value>(Err("请先确认明文导出风险提示".to_string()));
+                }
+                let Some(epoch) = body.session_epoch else {
+                    return api_result::<Value>(Err("缺少有效解锁会话标识，已拒绝导出".to_string()));
+                };
+                if state.vault.active_unlocked_session_epoch().ok() != Some(epoch) {
+                    return api_result::<Value>(Err("会话已切换或重新锁定，已取消导出".to_string()));
+                }
+                let chosen = match body.target_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(p) => Some(PathBuf::from(p)),
+                    None => match platform_win::pick_cxf_save_path() {
+                        Ok(opt) => opt,
+                        Err(e) => return api_result::<Value>(Err(e)),
+                    },
+                };
+                let Some(path) = chosen else {
+                    return api_result::<Value>(Ok(json!({ "exported": false, "cancelled": true })));
+                };
+                api_result(
+                    state
+                        .vault
+                        .export_vault_as_cxf_to_file(epoch, &path)
+                        .map(|saved| {
+                            let fname = saved
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("keyfold-export.cxf")
+                                .to_string();
+                            json!({
+                                "exported": true,
+                                "cancelled": false,
+                                "path": saved.to_string_lossy(),
+                                "filename": fname,
+                            })
+                        }),
+                )
+            }
+            Err(r) => r,
+        },
+        ("POST", "/api/migration/pick-and-preview-file") => {
+            match parse_json::<MigrationPickFileReq>(req) {
+                Ok(body) => handle_migration_pick_and_preview(body, state),
+                Err(r) => r,
+            }
+        }
         ("POST", "/api/migration/preview-file") => match parse_json::<MigrationPreviewFileReq>(req) {
             Ok(body) => handle_migration_preview_file(body, state),
             Err(r) => r,
         },
-        ("POST", "/api/migration/preview-op-cli") => {
-            api_result(migration_bridge::preview_from_1password_cli_live(&state.vault))
+        ("POST", "/api/migration/preview-op-cli") => match parse_json::<MigrationSelection>(req) {
+            Ok(selection) => api_result(selection.begin(&state.vault).and_then(|request| {
+                migration_bridge::preview_from_1password_cli_for_request(&state.vault, request)
+            })),
+            Err(r) => r,
+        },
+        ("POST", "/api/migration/clear-preview") => {
+            let selection = serde_json::from_slice::<MigrationClearPreviewReq>(&req.body).unwrap_or_default();
+            state.vault.clear_preview_selection(
+                selection.preview_id.as_deref(), selection.selection_id.as_deref(),
+                selection.selection_seq, selection.session_epoch,
+            );
+            api_result::<Value>(Ok(json!({ "cleared": true })))
         }
         ("POST", "/api/migration/commit") => match parse_json::<MigrationCommitReq>(req) {
-            Ok(body) => api_result(migration_bridge::commit_migrated_items(
-                &state.vault,
-                body.items,
-                &body.dedup_policy,
-                &body.vault_mode,
-                body.target_vault_id.as_deref(),
-                body.shred_local_path.as_deref(),
-            )),
+            Ok(body) => {
+                if let Some(preview_id) = body.preview_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                    api_result(migration_bridge::commit_stored_preview(
+                        &state.vault,
+                        preview_id,
+                        body.session_epoch,
+                        &body.dedup_policy,
+                        &body.vault_mode,
+                        body.target_vault_id.as_deref(),
+                    ))
+                } else {
+                    // Security boundary: legacy direct commit without a server-verified previewId
+                    // MUST NEVER write unvalidated/redacted passkeys (`F197`).
+                    let raw_items = body.items.unwrap_or_default();
+                    if raw_items.iter().any(|i| !i.passkeys.is_empty()) {
+                        return api_result::<Value>(Err(
+                            "包含通行密钥的迁移提交必须绑定服务端预览 previewId，禁止直接提交未验证凭据".to_string(),
+                        ));
+                    }
+                    api_result(migration_bridge::commit_migrated_items_with_guard(
+                        &state.vault,
+                        raw_items,
+                        &body.dedup_policy,
+                        &body.vault_mode,
+                        body.target_vault_id.as_deref(),
+                        body.session_epoch,
+                    ))
+                }
+            }
+            Err(r) => r,
+        },
+        ("POST", "/api/migration/shred-source") => match parse_json::<MigrationShredSourceReq>(req) {
+            Ok(body) => {
+                if !body.confirmed {
+                    return api_result::<Value>(Err("请先确认后再安全粉碎源文件".to_string()));
+                }
+                api_result(
+                    migration_bridge::shred_last_committed_source(
+                        &state.vault,
+                        body.session_epoch,
+                        &body.shred_token,
+                    )
+                    .map(|shredded| json!({ "shredded": shredded })),
+                )
+            }
             Err(r) => r,
         },
         _ => HttpResponse::json_val(
@@ -1183,11 +1347,21 @@ struct TotpReq {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct TotpBatchReq {
+    #[serde(default)]
+    secrets: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CopyReq {
     secret: String,
+    session_epoch: u64,
+    copy_sequence: u64,
     #[serde(default = "default_ttl")]
     ttl_seconds: u64,
     account_id: Option<String>,
+    otp_window: Option<std::ops::Range<u64>>,
 }
 
 fn default_ttl() -> u64 {
@@ -1235,6 +1409,7 @@ struct DomainSuggestReq {
 #[serde(rename_all = "camelCase")]
 struct ResolveConflictReq {
     item_id: String,
+    selected_revision: Option<String>,
     title: String,
     #[serde(default)]
     domain: String,
@@ -1309,40 +1484,170 @@ struct ShareSessionReq {
     enabled: bool,
 }
 
-fn handle_migration_preview_file(
-    body: MigrationPreviewFileReq,
+fn handle_migration_pick_and_preview(
+    body: MigrationPickFileReq,
     state: &UiServerState,
 ) -> HttpResponse {
-    if let Some(local_path) = body.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let path = PathBuf::from(local_path);
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) => return api_result::<Value>(Err(format!("无法读取本地文件：{e}"))),
-        };
-        let fname = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("export.1pux");
-        return api_result(migration_bridge::preview_from_bytes(
+    let request = match body.selection.begin(&state.vault) {
+        Ok(request) => request,
+        Err(err) => return api_result::<Value>(Err(err)),
+    };
+    let (initial_epoch, req_seq) = (request.epoch, request.seq);
+    let chosen = match platform_win::pick_migration_open_path(&body.provider_id) {
+        Ok(opt) => opt,
+        Err(e) => return api_result::<Value>(Err(e)),
+    };
+    let Some(path) = chosen else {
+        return api_result::<Value>(Ok(json!({ "cancelled": true })));
+    };
+    // Re-verify unlocked session after native modal file dialog closes.
+    if state.vault.active_unlocked_session_epoch().ok() != Some(initial_epoch) {
+        return api_result::<Value>(Err("会话已切换或重新锁定，已取消导入预览".to_string()));
+    }
+    let path_str = path.to_string_lossy().to_string();
+    let (bytes, file_sha256, file_identity) = match migration_bridge::read_bounded_verified_migration_file(
+        &path,
+        migration_bridge::MAX_MIGRATION_FILE_BYTES,
+    ) {
+        Ok(triple) => triple,
+        Err(e) => return api_result::<Value>(Err(e)),
+    };
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export.cxf");
+    let (shred_path, shred_sha, shred_id) = match file_identity {
+        Some(id) => (Some(path_str.clone()), Some(file_sha256), Some(id)),
+        None => (None, None, None),
+    };
+    api_result(
+        migration_bridge::preview_from_bytes_with_request(
             &state.vault,
             &body.provider_id,
             fname,
             &bytes,
+            Some(initial_epoch),
+            Some(req_seq),
+            shred_path,
+            shred_sha,
+            shred_id,
+        )
+        .map(|mut val| {
+            if let Some(map) = val.as_object_mut() {
+                map.insert("cancelled".to_string(), json!(false));
+                map.insert("localPath".to_string(), json!(path_str));
+            }
+            val
+        }),
+    )
+}
+
+fn handle_migration_preview_file(
+    body: MigrationPreviewFileReq,
+    state: &UiServerState,
+) -> HttpResponse {
+    let request = match body.selection.begin(&state.vault) {
+        Ok(request) => request,
+        Err(err) => return api_result::<Value>(Err(err)),
+    };
+    let (initial_epoch, req_seq) = (request.epoch, request.seq);
+    if body
+        .content_base64
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty())
+    {
+        return api_result::<Value>(Err(
+            "安全策略禁止经 WebView 内存上传明文迁移文件，请使用系统文件选择或本地路径直接读取".to_string(),
         ));
     }
 
-    let Some(b64) = body.content_base64.filter(|s| !s.trim().is_empty()) else {
-        return api_result::<Value>(Err("请上传或选择 1Password 导出文件 (.1pux / .csv)".to_string()));
+    let Some(local_path) = body.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return api_result::<Value>(Err("请使用系统文件选择对话框或提供本地文件路径".to_string()));
     };
-    let Ok(bytes) = Base64::decode_vec(b64.trim()) else {
-        return api_result::<Value>(Err("文件内容 Base64 解码失败".to_string()));
+    let path = PathBuf::from(local_path);
+    let (bytes, file_sha256, file_identity) = match migration_bridge::read_bounded_verified_migration_file(
+        &path,
+        migration_bridge::MAX_MIGRATION_FILE_BYTES,
+    ) {
+        Ok(triple) => triple,
+        Err(e) => return api_result::<Value>(Err(e)),
     };
-    api_result(migration_bridge::preview_from_bytes(
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export.1pux");
+    let (shred_path, shred_sha, shred_id) = match file_identity {
+        Some(id) => (Some(local_path.to_string()), Some(file_sha256), Some(id)),
+        None => (None, None, None),
+    };
+    api_result(migration_bridge::preview_from_bytes_with_request(
         &state.vault,
         &body.provider_id,
-        &body.filename,
+        fname,
         &bytes,
+        Some(initial_epoch),
+        Some(req_seq),
+        shred_path,
+        shred_sha,
+        shred_id,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationSelection {
+    session_epoch: Option<u64>,
+    replaces_preview_id: Option<String>,
+    selection_id: Option<String>,
+    selection_seq: Option<u64>,
+}
+
+impl MigrationSelection {
+    fn begin<'a>(&self, vault: &'a VaultController) -> Result<MigrationPreviewRequest<'a>, String> {
+        vault.begin_replacing_migration_preview(
+            self.session_epoch, self.replaces_preview_id.as_deref(), self.selection_id.as_deref(), self.selection_seq,
+        )
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationPickFileReq {
+    #[serde(default = "default_onepassword_id")]
+    provider_id: String,
+    #[serde(flatten)]
+    selection: MigrationSelection,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemovePasskeyReq {
+    item_id: String,
+    #[serde(default)]
+    rp_id: Option<String>,
+    credential_id: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ExportCxfReq {
+    #[serde(default)]
+    session_epoch: Option<u64>,
+    #[serde(default)]
+    confirmed: bool,
+    #[serde(default)]
+    target_path: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct MigrationClearPreviewReq {
+    session_epoch: Option<u64>,
+    selection_id: Option<String>,
+    selection_seq: Option<u64>,
+    #[serde(default)]
+    preview_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1351,9 +1656,10 @@ struct MigrationPreviewFileReq {
     #[serde(default = "default_onepassword_id")]
     provider_id: String,
     #[serde(default)]
-    filename: String,
     content_base64: Option<String>,
     local_path: Option<String>,
+    #[serde(flatten)]
+    selection: MigrationSelection,
 }
 
 fn default_onepassword_id() -> String {
@@ -1363,13 +1669,25 @@ fn default_onepassword_id() -> String {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MigrationCommitReq {
-    items: Vec<CommitMigratedItemInput>,
+    preview_id: Option<String>,
+    session_epoch: Option<u64>,
+    items: Option<Vec<CommitMigratedItemInput>>,
     #[serde(default = "default_dedup_skip")]
     dedup_policy: String,
     #[serde(default = "default_vault_mode_preserve")]
     vault_mode: String,
     target_vault_id: Option<String>,
-    shred_local_path: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct MigrationShredSourceReq {
+    #[serde(default)]
+    session_epoch: Option<u64>,
+    #[serde(default)]
+    confirmed: bool,
+    #[serde(default)]
+    shred_token: String,
 }
 
 fn default_vault_mode_preserve() -> String {

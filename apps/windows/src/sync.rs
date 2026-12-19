@@ -250,8 +250,24 @@ pub struct ReconstructedVaultState {
     pub deleted_items: Vec<LoginItem>,
     pub expired_deleted_items: Vec<LoginItem>,
     pub conflicts: Vec<ConflictBranch>,
+    /// All non-permanently-deleted DAG head branches for multi-head items (including trashed
+    /// items omitted from UI `conflicts`) so restoring concurrently deleted items losslessly
+    /// unions passkeys across every merged parent revision (`F339`).
+    pub item_head_branches: BTreeMap<String, Vec<LoginItem>>,
     pub head_revision_hexes: Vec<String>,
     pub missing_parent_hex: Option<String>,
+    /// Exact SHA-256 digest of the sorted `.kfobj` object IDs that produced this snapshot (`F363`).
+    pub objects_digest: [u8; 32],
+}
+
+pub fn compute_object_ids_digest<'a>(ids: impl IntoIterator<Item = &'a str>) -> [u8; 32] {
+    let unique_sorted: BTreeSet<String> = ids.into_iter().map(|id| id.to_ascii_lowercase()).collect();
+    let mut hasher = Sha256::new();
+    for id in unique_sorted {
+        hasher.update(id.as_bytes());
+        hasher.update(b"\n");
+    }
+    hasher.finalize().into()
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -299,9 +315,19 @@ pub fn reconstruct_vault_state_at(
     storage: &EncryptedVaultStorage,
     now_ms: u64,
 ) -> Result<ReconstructedVaultState, String> {
-    let sealed = storage.load_all_sealed_objects(space_id);
+    let sealed = storage.load_all_sealed_objects_strict(space_id)?;
+    let objects_digest = compute_object_ids_digest(sealed.iter().map(|(id, _)| id.as_str()));
     let auth = authenticate_records(&sealed, root_key, vault_id, generation)?;
-    Ok(evaluate_history(auth, vault_id, generation, now_ms))
+    let mut rec = evaluate_history(auth, vault_id, generation, now_ms);
+    // NEVER stamp an incomplete DAG snapshot (missing parent) with the disk object digest (`F377`):
+    // keeping `[0u8; 32]` guarantees strict refresh paths ALWAYS re-verify and fail closed until
+    // the missing parent arrives and complete reconstruction succeeds.
+    rec.objects_digest = if rec.missing_parent_hex.is_some() {
+        [0u8; 32]
+    } else {
+        objects_digest
+    };
+    Ok(rec)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -406,10 +432,17 @@ where
     ));
 
     // Step 4: Evaluate combined DAG history via `core/sync::History` BEFORE committing!
-    let mut combined = storage.load_all_sealed_objects(space_id);
+    let mut combined = storage.load_all_sealed_objects_strict(space_id)?;
     combined.extend(verified_remote.iter().cloned());
+    let combined_digest = compute_object_ids_digest(combined.iter().map(|(id, _)| id.as_str()));
     let combined_auth = authenticate_records(&combined, root_key, vault_id, generation)?;
-    let reconstructed = evaluate_history(combined_auth, vault_id, generation, crate::models::now_unix_ms());
+    let mut reconstructed =
+        evaluate_history(combined_auth, vault_id, generation, crate::models::now_unix_ms());
+    reconstructed.objects_digest = if reconstructed.missing_parent_hex.is_some() {
+        [0u8; 32]
+    } else {
+        combined_digest
+    };
 
     if let Some(ref missing_hex) = reconstructed.missing_parent_hex {
         logs.push(format!(
@@ -700,6 +733,7 @@ fn evaluate_history(
     let mut deleted_items: Vec<LoginItem> = Vec::new();
     let mut expired_deleted_items: Vec<LoginItem> = Vec::new();
     let mut conflicts: Vec<ConflictBranch> = Vec::new();
+    let mut item_head_branches: BTreeMap<String, Vec<LoginItem>> = BTreeMap::new();
     let mut all_heads: Vec<String> = Vec::new();
 
     // 1. Evaluate Vault DAGs
@@ -717,8 +751,10 @@ fn evaluate_history(
                     deleted_items: Vec::new(),
                     expired_deleted_items: Vec::new(),
                     conflicts: Vec::new(),
+                    item_head_branches: BTreeMap::new(),
                     head_revision_hexes: Vec::new(),
                     missing_parent_hex: Some(short),
+                    objects_digest: [0u8; 32],
                 };
             }
             DagOutcome::Resolved(head_hexes) => {
@@ -787,8 +823,10 @@ fn evaluate_history(
                     deleted_items: Vec::new(),
                     expired_deleted_items: Vec::new(),
                     conflicts: Vec::new(),
+                    item_head_branches: BTreeMap::new(),
                     head_revision_hexes: Vec::new(),
                     missing_parent_hex: Some(short),
+                    objects_digest: [0u8; 32],
                 };
             }
             DagOutcome::Resolved(head_hexes) => {
@@ -847,6 +885,17 @@ fn evaluate_history(
                     }
                 };
 
+                if head_items.len() > 1 {
+                    let non_purged: Vec<LoginItem> = head_items
+                        .iter()
+                        .filter(|i| !i.is_permanently_deleted)
+                        .cloned()
+                        .collect();
+                    if !non_purged.is_empty() {
+                        item_head_branches.insert(item_id.clone(), non_purged);
+                    }
+                }
+
                 if let Some(mut primary) = active_heads.into_iter().next() {
                     normalize(&mut primary);
                     if head_items.len() > 1 {
@@ -897,7 +946,9 @@ fn evaluate_history(
         deleted_items,
         expired_deleted_items,
         conflicts,
+        item_head_branches,
         head_revision_hexes: all_heads,
         missing_parent_hex: None,
+        objects_digest: [0u8; 32],
     }
 }

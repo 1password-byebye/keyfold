@@ -27,10 +27,10 @@ public enum OTPClipboardImporter {
         #if os(iOS)
         let pb = UIPasteboard.general
         // 1. Check text / URL first if it already contains a valid OTP secret or otpauth:// URI
-        if let str = pb.string, let parsed = OTPAuthParser.parse(str) {
+        if let str = pb.string, let parsed = OTPAuthParser.parseSingleImport(str) {
             return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardText")))
         }
-        if let urlStr = pb.url?.absoluteString, let parsed = OTPAuthParser.parse(urlStr) {
+        if let urlStr = pb.url?.absoluteString, let parsed = OTPAuthParser.parseSingleImport(urlStr) {
             return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardLink")))
         }
         // 2. Check image data on clipboard (copied QR image or iOS screenshot copied via markup preview)
@@ -50,7 +50,7 @@ public enum OTPClipboardImporter {
         #elseif os(macOS)
         let pb = NSPasteboard.general
         // 1. Check text first if valid OTP
-        if let str = pb.string(forType: .string), let parsed = OTPAuthParser.parse(str) {
+        if let str = pb.string(forType: .string), let parsed = OTPAuthParser.parseSingleImport(str) {
             return .success(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcClipboardText")))
         }
         // 2. Check clipboard image (Cmd+Ctrl+Shift+4 screenshot, Copy Image, PNG/TIFF)
@@ -170,7 +170,7 @@ struct IOSCameraQRScannerSheet: View {
                     torchOn: $torchOn,
                     onUnavailable: { cameraUnavailable = true },
                     onScannedString: { payload in
-                        if let parsed = OTPAuthParser.parse(payload) {
+                        if let parsed = OTPAuthParser.parseSingleImport(payload) {
                             let gen = UINotificationFeedbackGenerator()
                             gen.notificationOccurred(.success)
                             onDetected(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcCamera")))
@@ -596,7 +596,7 @@ struct IOSScreenWindowQRScannerSheet: View {
                let obs = request.results {
                 for item in obs {
                     if let payload = item.payloadStringValue,
-                       let parsed = OTPAuthParser.parse(payload) {
+                       let parsed = OTPAuthParser.parseSingleImport(payload) {
                         guard box.claimFinish() else { return }
                         Task { @MainActor in
                             recorder.stopCapture { _ in }
@@ -649,7 +649,7 @@ struct IOSScreenWindowQRScannerSheet: View {
             if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.plainText.identifier) { data, _ in
                     guard let data, let str = String(data: data, encoding: .utf8),
-                          let parsed = OTPAuthParser.parse(str) else { return }
+                          let parsed = OTPAuthParser.parseSingleImport(str) else { return }
                     Task { @MainActor in
                         deliverSuccess(OTPImportOutcome(config: parsed, sourceDescription: kfTr("otp.srcDrop")))
                     }

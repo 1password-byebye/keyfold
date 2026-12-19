@@ -32,8 +32,16 @@
                 <true/>
                 <key>ProvidesOneTimeCodes</key>
                 <true/>
+                <key>ProvidesPasskeys</key>
+                <true/>
                 <key>ProvidesTextToInsert</key>
                 <true/>
+                <key>SupportsCredentialExchange</key>
+                <true/>
+                <key>SupportedCredentialExchangeVersions</key>
+                <array>
+                    <string>1.0</string>
+                </array>
             </dict>
         </dict>
         <key>NSExtensionPointIdentifier</key>

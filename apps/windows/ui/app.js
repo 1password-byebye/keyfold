@@ -5,6 +5,22 @@ const CSRF = document.querySelector('meta[name="kf-csrf"]')?.getAttribute('conte
 const $ = (id) => document.getElementById(id);
 const t = (key, params) => (window.KeyfoldI18n ? window.KeyfoldI18n.t(key, params) : key);
 
+// The migration core names its own refusals by code. Each code has a text in every UI language.
+const MERGE_ERROR_KEYS = {
+  'merge.passkey_conflict': 'migrate.errPasskeyConflict',
+  'merge.damaged_source_item': 'migrate.errDamagedSourceItem',
+  'merge.target_changed': 'migrate.errTargetChanged',
+  'merge.target_missing': 'migrate.errTargetMissing',
+  'merge.store_unreadable': 'migrate.errStoreUnreadable',
+  'merge.session_closed': 'migrate.errSessionClosed'
+};
+function localizeMergeError(message) {
+  return Object.entries(MERGE_ERROR_KEYS).reduce(
+    (text, [code, key]) => text.split(code).join(t(key)),
+    String(message ?? '')
+  );
+}
+
 // Icon system lives in icons.js (single module for glyphs, brand marks and emblems).
 const Icons = window.KeyfoldIcons;
 const ico = (name, opts) => Icons.icon(name, opts);
@@ -56,21 +72,32 @@ let selectedTrashId = null;
 let revealPassword = false;
 let revealSshKey = false;
 let revealedExtraIds = new Set();
+let lastDetailItemId = null;
+let lastLifecycleItemId = null;
+const extraRevealKey = (itemId, fieldId) => `${itemId}:${fieldId}`;
+function resetDetailRevealState() {
+  revealPassword = false;
+  revealSshKey = false;
+  revealedExtraIds.clear();
+}
 let collapsedSectionIds = new Set();
 let totpTimer = null;
-let liveTotp = null;
+let otpRenderGen = 0;
 let toastTimer = null;
 let migrationState = {
   providersData: null,
   selectedProvider: 'onepassword',
   tab: 'file', // 'file' | 'cli'
   preview: null,
+  previewSeq: 0,
+  selectionId: null,
+  pendingClear: null,
   dedupPolicy: 'skip',
   vaultMode: 'preserve', // 'preserve' | 'single'
   targetVaultId: '',
   localPath: '',
-  shredAfterImport: false,
   busy: false,
+  shredding: false,
   lastReport: null
 };
 
@@ -132,18 +159,47 @@ async function api(path, body = null) {
   }
   const resp = await fetch(path, opts);
   const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
-  if (!data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  // An error that names a locale key (`migrate.busy`) is shown in the UI language.
+  if (!data.ok) throw new Error((data.errorKey && t(data.errorKey)) || localizeMergeError(data.error) || `HTTP ${resp.status}`);
   return data.data;
 }
 
-async function copySensitive(secret, label, accountId = null) {
+let copySensitiveSeq = 0;
+
+// Reserve the copy when the user clicks, even when getting the value is asynchronous.
+function beginSensitiveCopy() {
+  // Align each window's monotonic clock before starting any asynchronous work.
+  // A local increment also orders clicks that fall in one timer tick.
+  const clicked = Number.isFinite(performance.timeOrigin)
+    ? Math.floor((performance.timeOrigin + performance.now()) * 1000) : 0;
+  copySensitiveSeq = Math.max(copySensitiveSeq + 1, clicked);
+  const seq = copySensitiveSeq;
+  return () => seq === copySensitiveSeq;
+}
+
+async function copySensitive(secret, label, accountId = null, {
+  stillValid = beginSensitiveCopy(), otpWindow, sessionEpoch = state?.sessionEpoch
+} = {}) {
+  if (!stillValid()) return;
+  let nativeCopied = false;
   try {
-    await api('/api/clipboard/copy', { secret, ttlSeconds: 45, accountId });
+    const response = await api('/api/clipboard/copy', {
+      secret, ttlSeconds: 45, accountId, otpWindow, sessionEpoch, copySequence: copySensitiveSeq
+    });
+    if (response?.expired || response?.superseded) return;
+    nativeCopied = response?.copied === true;
   } catch {}
-  try {
-    await navigator.clipboard.writeText(secret);
-  } catch {}
-  showToast(t('app.copiedEphemeral', { label, seconds: 45 }));
+  // Re-verify session/expiry/superseding copy before touching fallback clipboard (`F939`),
+  // and skip redundant WebView clipboard writes when the native ephemeral clipboard succeeded.
+  if (!stillValid()) return;
+  if (!nativeCopied) {
+    try {
+      await navigator.clipboard.writeText(secret);
+    } catch { return; }
+  }
+  if (stillValid()) {
+    showToast(t(nativeCopied ? 'app.copiedEphemeral' : 'app.copied', { label, seconds: 45 }));
+  }
 }
 
 function itemDomains(item) {
@@ -189,34 +245,43 @@ function computeQuickCopy(acc) {
     if (acc.password) return { label: t('dev.quickCopyExport'), hint: `export ${p}_API_KEY='••••••'`, value: `export ${p}_API_KEY='${acc.password}'` };
   }
   if (kind === 'server' && m.host) {
+    const ep = acc.resolvedEndpoint || {};
+    const host = (ep.host || m.host || '').trim();
+    if (!host) return null;
+    const port = (ep.port !== undefined ? ep.port : (m.port || '')).trim();
     const user = acc.username || 'root';
-    const pArg = m.port && m.port !== '22' ? ` -p ${m.port}` : '';
-    const jArg = m.jumpHost ? ` -J ${m.jumpHost}` : '';
-    const cmd = `ssh${jArg} ${user}@${m.host}${pArg}`;
+    const pArg = port && port !== '22' ? ` -p ${port}` : '';
+    const jump = String(ep.jumpHost !== undefined ? ep.jumpHost : (m.jumpHost || '')).trim();
+    const jArg = jump ? ` -J ${jump}` : '';
+    const cmd = `ssh${jArg} ${user}@${host}${pArg}`;
     return { label: t('dev.quickCopySsh'), hint: cmd, value: cmd };
   }
   if (kind === 'database' && m.host) {
+    const ep = acc.resolvedEndpoint || {};
+    const host = (ep.uriHost || ep.host || m.host || '').trim();
+    if (!host) return null;
+    const port = (ep.port !== undefined ? ep.port : (m.port || '')).trim();
     // Credentials are optional: leave them out of the URL instead of printing `:@`.
     const dbAuth = (masked) => (acc.username
       ? `${acc.username}${acc.password ? `:${masked ? '••••' : acc.password}` : ''}@`
       : '');
-    const eng = (m.dbEngine || 'PostgreSQL').toLowerCase();
-    const db = m.databaseName || '';
+    const eng = (ep.dbEngine || m.dbEngine || 'PostgreSQL').toLowerCase();
+    const db = (ep.databaseName !== undefined ? ep.databaseName : (m.databaseName || '')).trim();
     if (eng.includes('redis')) {
-      const p = m.port || '6379';
-      return { label: t('dev.quickCopyDb'), hint: `redis://${acc.password ? ':••••@' : ''}${m.host}:${p}/${db || '0'}`, value: `redis://${acc.password ? `:${acc.password}@` : ''}${m.host}:${p}/${db || '0'}` };
+      const p = port || '6379';
+      return { label: t('dev.quickCopyDb'), hint: `redis://${acc.password ? ':••••@' : ''}${host}:${p}/${db || '0'}`, value: `redis://${acc.password ? `:${acc.password}@` : ''}${host}:${p}/${db || '0'}` };
     }
     if (eng.includes('mongo')) {
-      const p = m.port || '27017';
-      return { label: t('dev.quickCopyDb'), hint: `mongodb://${dbAuth(true)}${m.host}:${p}/${db}`, value: `mongodb://${dbAuth(false)}${m.host}:${p}/${db}` };
+      const p = port || '27017';
+      return { label: t('dev.quickCopyDb'), hint: `mongodb://${dbAuth(true)}${host}:${p}/${db}`, value: `mongodb://${dbAuth(false)}${host}:${p}/${db}` };
     }
-    if (eng.includes('mysql')) {
-      const p = m.port || '3306';
-      return { label: t('dev.quickCopyDb'), hint: `mysql://${dbAuth(true)}${m.host}:${p}/${db}`, value: `mysql://${dbAuth(false)}${m.host}:${p}/${db}` };
+    if (eng.includes('mysql') || eng.includes('maria')) {
+      const p = port || '3306';
+      return { label: t('dev.quickCopyDb'), hint: `mysql://${dbAuth(true)}${host}:${p}/${db}`, value: `mysql://${dbAuth(false)}${host}:${p}/${db}` };
     }
-    const p = m.port || '5432';
+    const p = port || '5432';
     const ssl = m.sslMode ? `?sslmode=${m.sslMode}` : '';
-    return { label: t('dev.quickCopyDb'), hint: `postgresql://${dbAuth(true)}${m.host}:${p}/${db}${ssl}`, value: `postgresql://${dbAuth(false)}${m.host}:${p}/${db}${ssl}` };
+    return { label: t('dev.quickCopyDb'), hint: `postgresql://${dbAuth(true)}${host}:${p}/${db}${ssl}`, value: `postgresql://${dbAuth(false)}${host}:${p}/${db}${ssl}` };
   }
   if (kind === 'secureNote' && acc.notes) {
     return { label: t('dev.quickCopyNote'), hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${acc.notes.length}`, value: acc.notes };
@@ -224,8 +289,45 @@ function computeQuickCopy(acc) {
   return null;
 }
 
+let lastSessionEpoch = null;
+// Covers the round trip before the shared vault has acquired its import hold.
+let localImportSeq = null;
+
+function clearSensitiveUiState() {
+  localImportSeq = null;
+  setImportOverlay(false);
+  copySensitiveSeq += 1;
+  otpRenderGen += 1;
+  if (totpTimer) {
+    clearTimeout(totpTimer);
+    totpTimer = null;
+  }
+  groupsCache = [];
+  selectedGroupKey = null;
+  selectedAccountId = null;
+  lastDetailItemId = null;
+  lastLifecycleItemId = null;
+  resetDetailRevealState();
+  migrationState.previewSeq = (migrationState.previewSeq || 0) + 1;
+  migrationState.preview = null;
+  migrationState.lastReport = null;
+  migrationState.localPath = '';
+  migrationState.busy = false;
+  migrationState.shredding = false;
+  if ($('middleColumn')) $('middleColumn').replaceChildren();
+  if ($('detailColumn')) $('detailColumn').replaceChildren();
+}
+
 async function refreshAll() {
+  const prevEpoch = lastSessionEpoch;
   state = await api('/api/state');
+  copySensitiveSeq = Math.max(copySensitiveSeq, state?.lastCopySequence ?? 0);
+  const curEpoch = state?.sessionEpoch ?? null;
+  if (!state.isUnlocked || (prevEpoch !== null && curEpoch !== prevEpoch)) {
+    clearSensitiveUiState();
+  }
+  lastSessionEpoch = curEpoch;
+  syncImportOverlay();
   if (state.isUnlocked && nav === 'chromeBridge') {
     try {
       extensionOptions = await api('/api/chrome/installer');
@@ -527,7 +629,9 @@ function renderMiddleColumn() {
 }
 
 function renderDetailColumn() {
-  clearInterval(totpTimer);
+  otpRenderGen += 1;
+  clearTimeout(totpTimer);
+  totpTimer = null;
   const det = $('detailColumn');
 
   if (nav === 'archive') { renderLifecycleDetailColumn(det, 'archive'); return; }
@@ -542,12 +646,18 @@ function renderDetailColumn() {
   const groups = filteredGroups();
   const group = groups.find((g) => g.domain === selectedGroupKey) || groups[0];
   if (!group) {
+    lastDetailItemId = null;
+    resetDetailRevealState();
     det.innerHTML = `<div class="empty-state"><img src="/keyfold.svg" width="112" height="112" alt=""><strong>${esc(t('win.emptySelectTitle'))}</strong><span>${esc(t('win.emptySelectSub'))}</span></div>`;
     return;
   }
 
   const acc = group.accounts.find((a) => a.id === selectedAccountId) || group.accounts[0];
   selectedAccountId = acc.id;
+  if (lastDetailItemId !== acc.id) {
+    lastDetailItemId = acc.id;
+    resetDetailRevealState();
+  }
   const kind = acc.itemKind || 'login';
   const km = kindMeta(kind);
   const snippet = computeQuickCopy(acc);
@@ -590,14 +700,17 @@ function renderDetailColumn() {
   const accDomains = itemDomains(acc);
   const isMultiAccount = kind === 'login' && group.accounts.length > 1;
 
-  // Primary OTP extraction
-  let primaryOtp = null;
+  // Collect ALL OTP fields across sections so primary AND 2nd+ OTP fields compute live codes
+  // and NEVER display or copy raw TOTP seeds as plaintext (`F367`).
+  const allOtpFields = [];
   for (const sec of (acc.sections || [])) {
     for (const f of (sec.fields || [])) {
-      if (f.type === 'otp' && f.value?.trim()) { primaryOtp = f; break; }
+      if (f.type === 'otp' && f.value?.trim()) { allOtpFields.push(f); }
     }
-    if (primaryOtp) break;
   }
+  const primaryOtp = allOtpFields[0] || null;
+  let copyOtp;
+  const failedOtpIds = new Set();
 
   det.innerHTML = `
     <div class="detail-wrap">
@@ -672,6 +785,25 @@ function renderDetailColumn() {
             </div>` : ''}
         </div>` : ''}
 
+      ${Array.isArray(acc.passkeys) && acc.passkeys.length > 0 ? `
+        <div class="card tight">
+          <div class="card-row" style="padding-bottom:8px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <strong style="font-size:14px">${esc(t('passkey.title'))}</strong>
+              ${!acc.password ? `<span class="pill ok">${esc(t('passkey.passwordlessBadge'))}</span>` : ''}
+            </div>
+          </div>
+          ${acc.passkeys.map((pk) => `
+            <div class="card-row">
+              <div>
+                <div class="row-value" style="font-weight:650">${esc(pk.userName || pk.userDisplayName || pk.rpId)}</div>
+                <div class="mono" style="font-size:12px;color:var(--brand);margin-top:2px">${esc(t('passkey.rpId'))}: ${esc(pk.rpId)}</div>
+                <div style="font-size:11.5px;color:var(--sub);margin-top:3px">${esc(t('passkey.privateKeyProtected'))}</div>
+              </div>
+              <button class="btn secondary sm" data-remove-passkey="${esc(pk.credentialId)}" data-remove-rp="${esc(pk.rpId)}">${esc(t('passkey.delete'))}</button>
+            </div>`).join('')}
+        </div>` : ''}
+
       ${snippet ? `
         <button id="btnQuickCopy" class="quick-copy-banner" type="button">
           <div>
@@ -737,9 +869,26 @@ function renderDetailColumn() {
             ${collapsed ? '' : `
               <div class="card tight">
                 ${fields.map((f) => {
+                  const isOtp = f.type === 'otp';
                   const isSecret = f.type === 'password' || f.type === 'question';
-                  const shown = revealedExtraIds.has(f.id);
+                  const shown = revealedExtraIds.has(extraRevealKey(acc.id, f.id));
                   const val = f.type === 'address' ? [f.region, f.value, f.postal].filter(Boolean).join(' ') : f.value;
+                  if (isOtp) {
+                    return `
+                    <div class="card-row">
+                      <div>
+                        <div class="row-label">${esc(f.label || t('otp.labelDefault'))}</div>
+                        <div class="row-gap" style="gap:8px;align-items:center">
+                          <div class="row-value mono" data-otp-code="${esc(f.id)}">••••••••••</div>
+                          <span class="pill" data-otp-rem="${esc(f.id)}" style="display:none"></span>
+                        </div>
+                      </div>
+                      <div class="row-gap">
+                        <button class="btn secondary sm" data-reveal-field="${esc(f.id)}" data-otp-reveal="${esc(f.id)}" style="display:none">${esc(shown ? t('app.hide') : t('app.show'))}</button>
+                        <button class="btn secondary sm" data-copy-field="${esc(f.id)}">${esc(t('app.copy'))}</button>
+                      </div>
+                    </div>`;
+                  }
                   return `
                     <div class="card-row">
                       <div>
@@ -747,8 +896,8 @@ function renderDetailColumn() {
                         <div class="row-value ${f.type === 'password' ? 'mono' : ''}">${isSecret && !shown ? '••••••••••' : esc(val)}</div>
                       </div>
                       <div class="row-gap">
-                        ${isSecret ? `<button class="btn secondary sm" data-reveal-field="${esc(f.id)}">${shown ? '隐藏' : '显示'}</button>` : ''}
-                        <button class="btn secondary sm" data-copy-field="${esc(f.id)}">复制</button>
+                        ${isSecret ? `<button class="btn secondary sm" data-reveal-field="${esc(f.id)}">${esc(shown ? t('app.hide') : t('app.show'))}</button>` : ''}
+                        <button class="btn secondary sm" data-copy-field="${esc(f.id)}">${esc(t('app.copy'))}</button>
                       </div>
                     </div>`;
                 }).join('')}
@@ -821,12 +970,26 @@ function renderDetailColumn() {
   det.querySelectorAll('[data-acc-id]').forEach((b) => {
     b.addEventListener('click', () => {
       selectedAccountId = b.getAttribute('data-acc-id');
-      revealPassword = false;
+      resetDetailRevealState();
       renderDetailColumn();
     });
   });
   $('btnCopyUser')?.addEventListener('click', () => copySensitive(acc.username, km.userLabel, acc.id));
   $('btnCopyPw')?.addEventListener('click', () => copySensitive(acc.password, km.pwLabel, acc.id));
+  det.querySelectorAll('[data-remove-passkey]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const credId = btn.getAttribute('data-remove-passkey');
+      const rpId = btn.getAttribute('data-remove-rp') || '';
+      if (!confirm(t('passkey.deleteMsg', { rpId }))) return;
+      try {
+        await api('/api/items/remove-passkey', { itemId: acc.id, rpId, credentialId: credId });
+        showToast(t('passkey.deletedToast', { rpId }));
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
   $('btnRevealPw')?.addEventListener('click', () => { revealPassword = !revealPassword; renderDetailColumn(); });
   $('btnQuickCopy')?.addEventListener('click', () => copySensitive(snippet.value, snippet.label, acc.id));
   $('btnRevealSsh')?.addEventListener('click', () => { revealSshKey = !revealSshKey; renderDetailColumn(); });
@@ -848,18 +1011,23 @@ function renderDetailColumn() {
   });
   det.querySelectorAll('[data-reveal-field]').forEach((b) => {
     b.addEventListener('click', () => {
-      const fid = b.getAttribute('data-reveal-field');
-      if (revealedExtraIds.has(fid)) revealedExtraIds.delete(fid);
-      else revealedExtraIds.add(fid);
+      const key = extraRevealKey(acc.id, b.getAttribute('data-reveal-field'));
+      if (revealedExtraIds.has(key)) revealedExtraIds.delete(key);
+      else revealedExtraIds.add(key);
       renderDetailColumn();
     });
   });
   det.querySelectorAll('[data-copy-field]').forEach((b) => {
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const fid = b.getAttribute('data-copy-field');
       for (const s of (acc.sections || [])) {
         const f = (s.fields || []).find((x) => x.id === fid);
         if (f) {
+          if (f.type === 'otp') {
+            if (copyOtp) return copyOtp(f);
+            showToast(t('otp.invalidFormat'));
+            return;
+          }
           const val = f.type === 'address' ? [f.region, f.value, f.postal].filter(Boolean).join(' ') : f.value;
           copySensitive(val, f.label || f.type, acc.id);
           return;
@@ -868,28 +1036,336 @@ function renderDetailColumn() {
     });
   });
 
-  if (primaryOtp) {
-    const tickOtp = async () => {
-      try {
-        liveTotp = await api('/api/items/totp', { secret: primaryOtp.value });
-        const dEl = $('otpDigits');
-        const rEl = $('otpRem');
-        const urgent = liveTotp.remainingSeconds <= 5;
-        if (dEl) dEl.textContent = liveTotp.formatted;
-        if (rEl) rEl.textContent = `${liveTotp.remainingSeconds}`;
-        $('otpRing')?.classList.toggle('urgent', urgent);
-        $('otpRingArc')?.setAttribute('stroke-dasharray', `${Math.min(30, liveTotp.remainingSeconds)} 31`);
-      } catch {}
+  if (allOtpFields.length > 0) {
+    const renderGen = otpRenderGen;
+    const renderEpoch = state?.sessionEpoch;
+    // Both display and copy use only this detail view's entries.
+    const otpCache = Object.create(null);
+    let otpBatchInFlight = false;
+    let retryAfterMs = 0;
+
+    // Reject both forward expiry AND backward OS clock jumps across a period boundary (`F938`).
+    const isFreshTotp = (entry, nowMs = Date.now()) => Boolean(
+      entry?.digits
+      && Number(entry.expiresAtMs) > nowMs
+      && nowMs >= entry.validFromMs
+    );
+
+    const normalizeTotpResponse = (res, fetchedMs) => {
+      if (!res?.digits) return null;
+      const expiresAtMs = Number(res.expiresAtMs);
+      const periodMs = Number(res.period) * 1000;
+      if (!Number.isFinite(expiresAtMs) || !Number.isFinite(periodMs) || periodMs <= 0) return null;
+      const validFromMs = expiresAtMs - periodMs;
+      const remMs = Math.max(0, expiresAtMs - fetchedMs);
+      return {
+        ...res,
+        remainingSeconds: Math.max(0, Math.ceil(remMs / 1000)),
+        remainingMs: remMs,
+        expiresAtMs,
+        validFromMs,
+      };
     };
-    tickOtp();
-    totpTimer = setInterval(tickOtp, 1000);
-    const copyOtp = () => {
-      if (liveTotp?.digits) copySensitive(liveTotp.digits, '动态验证码', acc.id);
-    };
-    $('otpHeroCard')?.addEventListener('click', copyOtp);
-    $('otpHeroCard')?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copyOtp(); }
+
+    // Cache all OTP DOM references ONCE per detail render (`F883`) so countdown ticks never
+    // rescan the detail subtree with attribute selectors and skip unchanged DOM writes.
+    const primaryOtpDom = primaryOtp ? {
+      digitsEl: $('otpDigits'),
+      remEl: $('otpRem'),
+      ringEl: $('otpRing'),
+      ringArcEl: $('otpRingArc'),
+      lastDigits: null,
+      lastRem: null,
+      lastUrgent: null,
+    } : null;
+    const secondaryOtpDom = Object.create(null);
+    const ensureSecondarySlot = (id) => (secondaryOtpDom[id] ||= {
+      codeEl: null,
+      remEl: null,
+      revEl: null,
+      lastMode: null,
+      lastText: null,
+      lastRem: null,
     });
+    det.querySelectorAll('[data-otp-code]').forEach((el) => {
+      const id = el.getAttribute('data-otp-code');
+      if (id) ensureSecondarySlot(id).codeEl = el;
+    });
+    det.querySelectorAll('[data-otp-rem]').forEach((el) => {
+      const id = el.getAttribute('data-otp-rem');
+      if (id) ensureSecondarySlot(id).remEl = el;
+    });
+    det.querySelectorAll('[data-otp-reveal]').forEach((el) => {
+      const id = el.getAttribute('data-otp-reveal');
+      if (id) ensureSecondarySlot(id).revEl = el;
+    });
+
+    const renderOtpEntry = (otpField, entry, remSec, expired = false) => {
+      const isPrimary = primaryOtp && otpField.id === primaryOtp.id;
+      if (entry) {
+        const displayRem = Math.max(1, remSec);
+        if (isPrimary) {
+          if (!primaryOtpDom) return;
+          const urgent = displayRem <= 5;
+          if (primaryOtpDom.lastDigits !== entry.formatted) {
+            primaryOtpDom.lastDigits = entry.formatted;
+            if (primaryOtpDom.digitsEl) primaryOtpDom.digitsEl.textContent = entry.formatted;
+          }
+          const remText = `${displayRem}`;
+          if (primaryOtpDom.lastRem !== remText) {
+            primaryOtpDom.lastRem = remText;
+            if (primaryOtpDom.remEl) primaryOtpDom.remEl.textContent = remText;
+            primaryOtpDom.ringArcEl?.setAttribute('stroke-dasharray', `${30 * displayRem / entry.period} 31`);
+          }
+          if (primaryOtpDom.lastUrgent !== urgent) {
+            primaryOtpDom.lastUrgent = urgent;
+            primaryOtpDom.ringEl?.classList.toggle('urgent', urgent);
+          }
+        } else {
+          const slot = secondaryOtpDom[otpField.id];
+          if (!slot) return;
+          if (slot.lastText !== entry.formatted) {
+            slot.lastText = entry.formatted;
+            if (slot.codeEl) slot.codeEl.textContent = entry.formatted;
+          }
+          const remText = `${displayRem}s`;
+          if (slot.lastRem !== remText) {
+            slot.lastRem = remText;
+            if (slot.remEl) slot.remEl.textContent = remText;
+          }
+          if (slot.lastMode !== 'live') {
+            slot.lastMode = 'live';
+            if (slot.remEl) slot.remEl.style.display = '';
+            if (slot.revEl) slot.revEl.style.display = 'none';
+          }
+        }
+      } else {
+        if (isPrimary) {
+          if (!primaryOtpDom) return;
+          const placeholder = '--- ---';
+          if (primaryOtpDom.lastDigits !== placeholder) {
+            primaryOtpDom.lastDigits = placeholder;
+            if (primaryOtpDom.digitsEl) primaryOtpDom.digitsEl.textContent = placeholder;
+          }
+          if (primaryOtpDom.lastRem !== '--') {
+            primaryOtpDom.lastRem = '--';
+            if (primaryOtpDom.remEl) primaryOtpDom.remEl.textContent = '--';
+            primaryOtpDom.ringArcEl?.setAttribute('stroke-dasharray', '0 31');
+          }
+          if (primaryOtpDom.lastUrgent !== false) {
+            primaryOtpDom.lastUrgent = false;
+            primaryOtpDom.ringEl?.classList.remove('urgent');
+          }
+        } else {
+          const slot = secondaryOtpDom[otpField.id];
+          if (!slot) return;
+          const nextMode = expired ? 'expired' : 'invalid';
+          const nextText = expired
+            ? '--- ---'
+            : (revealedExtraIds.has(extraRevealKey(acc.id, otpField.id)) ? otpField.value : '••••••••••');
+          if (slot.lastText !== nextText) {
+            slot.lastText = nextText;
+            if (slot.codeEl) slot.codeEl.textContent = nextText;
+          }
+          if (slot.lastMode !== nextMode) {
+            slot.lastMode = nextMode;
+            slot.lastRem = null;
+            if (slot.remEl) slot.remEl.style.display = 'none';
+            if (slot.revEl) slot.revEl.style.display = expired ? 'none' : '';
+          }
+        }
+      }
+    };
+
+    const scheduleNextOtpTick = () => {
+      if (totpTimer) {
+        clearTimeout(totpTimer);
+        totpTimer = null;
+      }
+      if (renderGen !== otpRenderGen) return;
+      const nowMs = Date.now();
+      const retryWait = retryAfterMs - performance.now();
+      let delayMs = Infinity;
+      for (const otpField of allOtpFields) {
+        if (failedOtpIds.has(otpField.id)) continue;
+        const cached = otpCache[otpField.id];
+        if (!cached) {
+          // Track network retry backoff separately without postponing earlier local expiries (`F904`).
+          delayMs = Math.min(delayMs, retryWait > 0 ? retryWait : 1000);
+          continue;
+        }
+        if (!isFreshTotp(cached, nowMs)) {
+          delayMs = 50;
+          break;
+        }
+        const remMs = cached.expiresAtMs - nowMs;
+        // Wake right at the next integer-second decrement OR exact period boundary (`F880`).
+        const stepMs = ((remMs - 1) % 1000) + 1;
+        delayMs = Math.min(delayMs, stepMs + 20);
+      }
+      if (!Number.isFinite(delayMs)) return;
+      totpTimer = setTimeout(tickAllOtps, Math.max(50, Math.min(1000, delayMs)));
+    };
+
+    const refreshDueOtps = async (forceAll) => {
+      if (otpBatchInFlight || renderGen !== otpRenderGen) return;
+      const nowMs = Date.now();
+      const due = allOtpFields.filter((f) => {
+        if (forceAll) return true;
+        if (failedOtpIds.has(f.id)) return false;
+        const cached = otpCache[f.id];
+        return !cached || !isFreshTotp(cached, nowMs);
+      });
+      if (due.length === 0) return;
+      otpBatchInFlight = true;
+      let batchFailed = false;
+      try {
+        const CHUNK = 256;
+        for (let off = 0; off < due.length; off += CHUNK) {
+          if (renderGen !== otpRenderGen) return;
+          const slice = due.slice(off, off + CHUNK);
+          const batchRes = await api('/api/items/totp/batch', {
+            secrets: slice.map((f) => f.value)
+          });
+          if (renderGen !== otpRenderGen) return;
+          const fetchedMs = Date.now();
+          const results = Array.isArray(batchRes?.results) ? batchRes.results : [];
+          for (let i = 0; i < slice.length; i += 1) {
+            const otpField = slice[i];
+            const res = results[i];
+            if (res && res.digits) {
+              const entry = normalizeTotpResponse(res, fetchedMs);
+              if (isFreshTotp(entry, fetchedMs)) {
+                otpCache[otpField.id] = entry;
+                failedOtpIds.delete(otpField.id);
+                renderOtpEntry(otpField, entry, Math.max(1, Math.ceil((entry.expiresAtMs - fetchedMs) / 1000)));
+              } else {
+                // Boundary race: response already expired by arrival time; invalidate and retry.
+                delete otpCache[otpField.id];
+                renderOtpEntry(otpField, null, 0, true);
+              }
+            } else {
+              delete otpCache[otpField.id];
+              failedOtpIds.add(otpField.id);
+              renderOtpEntry(otpField, null, 0, false);
+            }
+          }
+          // Keep local countdown & expiry active for already-updated entries while later chunks
+          // are still in flight (`F893`).
+          scheduleNextOtpTick();
+        }
+      } catch {
+        batchFailed = true;
+        if (renderGen !== otpRenderGen) return;
+        // On transient refresh error, clear every already-expired code so stale digits are NEVER
+        // retained on screen or copied (`F880`), while keeping non-expired codes and already-confirmed
+        // invalid fields intact (`F919`).
+        const errNowMs = Date.now();
+        for (const otpField of due) {
+          if (failedOtpIds.has(otpField.id)) continue;
+          const cached = otpCache[otpField.id];
+          if (!cached || !isFreshTotp(cached, errNowMs)) {
+            delete otpCache[otpField.id];
+            renderOtpEntry(otpField, null, 0, true);
+          }
+        }
+      } finally {
+        otpBatchInFlight = false;
+        if (renderGen === otpRenderGen) {
+          const finNowMs = Date.now();
+          const hasStillDue = allOtpFields.some((f) => {
+            if (failedOtpIds.has(f.id)) return false;
+            const c = otpCache[f.id];
+            return !c || !isFreshTotp(c, finNowMs);
+          });
+          if (hasStillDue) {
+            retryAfterMs = performance.now() + (batchFailed ? 1000 : 50);
+          } else {
+            retryAfterMs = 0;
+          }
+          scheduleNextOtpTick();
+        }
+      }
+    };
+
+    const tickAllOtps = () => {
+      if (renderGen !== otpRenderGen) return;
+      const nowMs = Date.now();
+      let needRefresh = false;
+      let freshlyExpired = false;
+      for (const otpField of allOtpFields) {
+        if (failedOtpIds.has(otpField.id)) continue;
+        const cached = otpCache[otpField.id];
+        if (!cached) {
+          needRefresh = true;
+          continue;
+        }
+        if (!isFreshTotp(cached, nowMs)) {
+          // Expire immediately at exact period boundary OR backward clock jump (`F880`/`F938`).
+          delete otpCache[otpField.id];
+          needRefresh = true;
+          freshlyExpired = true;
+          renderOtpEntry(otpField, null, 0, true);
+        } else {
+          const remMs = cached.expiresAtMs - nowMs;
+          renderOtpEntry(otpField, cached, Math.max(1, Math.ceil(remMs / 1000)));
+        }
+      }
+      // Always keep local countdown & expiry scheduled independently of in-flight network
+      // refreshes and retry backoffs (`F893`/`F904`).
+      scheduleNextOtpTick();
+      if (freshlyExpired || (needRefresh && performance.now() >= retryAfterMs)) {
+        refreshDueOtps(false);
+      }
+    };
+
+    copyOtp = async (field) => {
+      const latest = beginSensitiveCopy();
+      const current = () => latest() && renderGen === otpRenderGen
+        && state?.isUnlocked && state.sessionEpoch === renderEpoch;
+      if (!current()) return;
+      let entry = otpCache[field.id];
+      if (!isFreshTotp(entry)) {
+        try {
+          const live = await api('/api/items/totp', { secret: field.value });
+          if (!current()) return;
+          const now = Date.now();
+          entry = normalizeTotpResponse(live, now);
+          if (isFreshTotp(entry, now)) {
+            otpCache[field.id] = entry;
+            failedOtpIds.delete(field.id);
+            renderOtpEntry(field, entry, entry.remainingSeconds);
+            scheduleNextOtpTick();
+          }
+        } catch {}
+      }
+      if (!current()) return;
+      if (isFreshTotp(entry)) {
+        return copySensitive(entry.digits, field.label || t('otp.labelDefault'), acc.id, {
+          stillValid: () => current() && isFreshTotp(entry),
+          otpWindow: { start: entry.validFromMs, end: entry.expiresAtMs }
+        });
+      }
+      // Only invalid secondary fields explicitly revealed in this view can copy their raw value.
+      if (field !== primaryOtp && failedOtpIds.has(field.id)) {
+        const revealed = () => failedOtpIds.has(field.id) && revealedExtraIds.has(extraRevealKey(acc.id, field.id));
+        if (revealed()) {
+          return copySensitive(field.value, field.label || t('otp.rawSecretLabel'), acc.id, {
+            stillValid: () => current() && revealed()
+          });
+        }
+        showToast(t('otp.errRevealRawSecret'));
+      } else {
+        showToast(t('otp.errComputeRetry'));
+      }
+    };
+    refreshDueOtps(true);
+    if (primaryOtp) {
+      $('otpHeroCard')?.addEventListener('click', () => copyOtp(primaryOtp));
+      $('otpHeroCard')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copyOtp(primaryOtp); }
+      });
+    }
   }
 }
 
@@ -930,7 +1406,13 @@ function lifecycleSubtitle(it) {
     const host = m.host || primaryDomain(it);
     return it.username ? `${it.username}@${host}` : host;
   }
-  if (kind === 'database') return [m.dbEngine, m.databaseName ? `${m.host}/${m.databaseName}` : m.host].filter(Boolean).join(' · ');
+  if (kind === 'database') {
+    const ep = it.resolvedEndpoint || null;
+    const eng = String(ep?.dbEngine || m.dbEngine || '').trim();
+    const host = String(ep?.host || m.host || '').trim();
+    const db = String(ep && ep.databaseName !== undefined ? ep.databaseName : (m.databaseName || '')).trim();
+    return [eng, db ? `${host}/${db}` : host].filter(Boolean).join(' · ');
+  }
   return kindMeta(kind).title;
 }
 
@@ -1034,8 +1516,15 @@ function renderLifecycleDetailColumn(det, mode) {
   const acc = filtered.find((x) => x.id === selectedId) || filtered[0];
 
   if (!acc) {
+    lastLifecycleItemId = null;
+    resetDetailRevealState();
     det.innerHTML = renderLifecycleEmptyHtml(mode);
     return;
+  }
+  const lcKey = `${mode}:${acc.id}`;
+  if (lastLifecycleItemId !== lcKey) {
+    lastLifecycleItemId = lcKey;
+    resetDetailRevealState();
   }
 
   const kind = acc.itemKind || 'login';
@@ -1109,7 +1598,7 @@ function renderLifecycleDetailColumn(det, mode) {
             <div class="card tight">
               ${fields.map((f) => {
                 const isSecret = f.type === 'password' || f.type === 'question';
-                const shown = revealedExtraIds.has(f.id);
+                const shown = revealedExtraIds.has(extraRevealKey(acc.id, f.id));
                 const val = f.type === 'address' ? [f.region, f.value, f.postal].filter(Boolean).join(' ') : f.value;
                 return `
                   <div class="card-row">
@@ -1173,9 +1662,9 @@ function renderLifecycleDetailColumn(det, mode) {
   $('btnLcRevealPw')?.addEventListener('click', () => { revealPassword = !revealPassword; renderLifecycleDetailColumn(det, mode); });
   det.querySelectorAll('[data-lc-reveal]').forEach((b) => {
     b.addEventListener('click', () => {
-      const fid = b.getAttribute('data-lc-reveal');
-      if (revealedExtraIds.has(fid)) revealedExtraIds.delete(fid);
-      else revealedExtraIds.add(fid);
+      const key = extraRevealKey(acc.id, b.getAttribute('data-lc-reveal'));
+      if (revealedExtraIds.has(key)) revealedExtraIds.delete(key);
+      else revealedExtraIds.add(key);
       renderLifecycleDetailColumn(det, mode);
     });
   });
@@ -1240,6 +1729,7 @@ function renderConflictWorkbench(det) {
       try {
         await api('/api/conflicts/resolve', {
           itemId: cid,
+          selectedRevision: b.revisionIDBase64,
           title: b.title,
           domains: itemDomains(b),
           username: b.username,
@@ -1411,11 +1901,22 @@ async function updateConnection() {
   try {
     const status = await api('/api/chrome/connections');
     if (state?.chromeBridge !== cb) return;
-    if (status.locked) {
+    if (status.locked || status.sessionEpoch !== lastSessionEpoch) {
       closeModal();
       await refreshAll();
       return;
     }
+    if (status.isImportInProgress) {
+      state.isImportInProgress = true;
+      syncImportOverlay();
+      return;
+    }
+    // Refresh even if the entire import took place while this window was hidden.
+    if (state.isImportInProgress || status.importGeneration !== state.importGeneration) {
+      await refreshAll();
+      return;
+    }
+    if (localImportSeq !== null) return;
     const pending = status.pending;
     if ($('denyBrowser') && $('denyBrowser').dataset.request !== pending?.request) {
       modalCleanup = null;
@@ -1457,10 +1958,11 @@ let checkingCli = false;
 let latestCliStatus = null;
 
 async function pollCliBridge() {
-  if (checkingCli || !state || document.hidden) return;
+  if (checkingCli || !state || document.hidden || importOverlayShown()) return;
   checkingCli = true;
   try {
     const status = await api('/api/cli/status');
+    if (importOverlayShown()) return;
     latestCliStatus = status;
     const pending = status.pending;
     if ($('denyCliApproval') && $('denyCliApproval').dataset.request !== pending?.id) {
@@ -2248,7 +2750,7 @@ function openCreateIdentityModal() {
         showToast(t('kit.pdfSavedToast'));
       });
       $('btnKitCopySec')?.addEventListener('click', () => {
-        copySensitive(receipt.emergencyKitString, t('kit.fieldSecretKey'));
+        copySensitive(receipt.emergencyKitString, t('kit.fieldSecretKey'), null, { sessionEpoch: receipt.sessionEpoch });
       });
       $('btnKitSaved').addEventListener('click', async () => {
         if ($('chkStoreKitInVault')?.checked) {
@@ -2301,7 +2803,15 @@ function splitHostPort(raw) {
   return { host: trimmed, port: '' };
 }
 
-function formatServerAddress(meta = {}) {
+function formatServerAddress(meta = {}, resolvedEndpoint = null) {
+  if (resolvedEndpoint) {
+    const h = String(resolvedEndpoint.host || '').trim();
+    if (!h) return '';
+    const p = String(resolvedEndpoint.port || '').trim();
+    if (!p || p === '22') return h;
+    const uriHost = String(resolvedEndpoint.uriHost || h).trim();
+    return `${uriHost}:${p}`;
+  }
   const h = String(meta.host || '').trim();
   if (!h) return '';
   const p = String(meta.port || '').trim();
@@ -2328,11 +2838,22 @@ function applyServerAddress(baseMeta, raw, currentUsername) {
   };
 }
 
-function formatDatabaseAddress(meta = {}) {
+function formatDatabaseAddress(meta = {}, resolvedEndpoint = null) {
+  const db = String(
+    resolvedEndpoint && resolvedEndpoint.databaseName !== undefined
+      ? resolvedEndpoint.databaseName
+      : (meta.databaseName || '')
+  ).trim();
+  if (resolvedEndpoint) {
+    const uriHost = String(resolvedEndpoint.uriHost || resolvedEndpoint.host || '').trim();
+    if (!uriHost) return '';
+    const p = String(resolvedEndpoint.port || '').trim();
+    const hostPart = p ? `${uriHost}:${p}` : uriHost;
+    return db ? `${hostPart}/${db}` : hostPart;
+  }
   const h = String(meta.host || '').trim();
   if (!h) return '';
   const p = String(meta.port || '').trim();
-  const db = String(meta.databaseName || '').trim();
   const hostPart = p ? (h.includes(':') && !h.startsWith('[') ? `[${h}]:${p}` : `${h}:${p}`) : h;
   return db ? `${hostPart}/${db}` : hostPart;
 }
@@ -2615,10 +3136,21 @@ function openItemEditorModal(existing, prefill = {}) {
   let lastAutoTitle = '';
   let suggestSeq = 0;
 
+  const initialServerAddr = isEdit && kind === 'server'
+    ? formatServerAddress(m, existing?.resolvedEndpoint || null)
+    : '';
+  const initialDatabaseAddr = isEdit && kind === 'database'
+    ? formatDatabaseAddress(m, existing?.resolvedEndpoint || null)
+    : '';
+
   const renderForm = () => {
     const km = kindMeta(kind);
-    const srvAddrInit = kind === 'server' ? formatServerAddress(m) : '';
-    const dbAddrInit = kind === 'database' ? formatDatabaseAddress(m) : '';
+    const srvAddrInit = kind === 'server'
+      ? (isEdit ? initialServerAddr : formatServerAddress(m, existing?.resolvedEndpoint || null))
+      : '';
+    const dbAddrInit = kind === 'database'
+      ? (isEdit ? initialDatabaseAddr : formatDatabaseAddress(m, existing?.resolvedEndpoint || null))
+      : '';
     const hasCustomFields = customSections.some((sec) => sec.fields && sec.fields.length > 0);
     const vaults = state?.vaults || [];
     showModal(isEdit ? `${t('app.edit')} · ${km.short}` : `${t('app.add')} · ${km.short}`, `
@@ -2790,6 +3322,19 @@ function openItemEditorModal(existing, prefill = {}) {
       }
     });
 
+function sectionsHaveProtectedPrimaryUsername(sections) {
+  const sentinel = String(state?.primaryProtectedUsernameFieldId || '').toLowerCase();
+  if (!sentinel) return false;
+  return (sections || []).some((sec) =>
+    (sec.fields || []).some(
+      (f) =>
+        f.type === 'password' &&
+        String(f.id || '').toLowerCase() === sentinel &&
+        String(f.value || '').trim().length > 0
+    )
+  );
+}
+
     const applyOtpImportResult = (res, targetIdx = null) => {
       const fields = customSections[0].fields;
       const idx = targetIdx !== null ? targetIdx : fields.findIndex((f) => f.type === 'otp');
@@ -2802,7 +3347,12 @@ function openItemEditorModal(existing, prefill = {}) {
       if ($('edTitle') && !$('edTitle').value.trim() && res.issuer) {
         $('edTitle').value = res.issuer;
       }
-      if ($('edUser') && !$('edUser').value.trim() && res.account) {
+      if (
+        $('edUser') &&
+        !$('edUser').value.trim() &&
+        !sectionsHaveProtectedPrimaryUsername(customSections) &&
+        res.account
+      ) {
         $('edUser').value = res.account;
       }
       const srcLabel = res.source === 'clipboard_image'
@@ -2905,7 +3455,7 @@ function openItemEditorModal(existing, prefill = {}) {
     $('btnEdSave').addEventListener('click', async () => {
       $('edErr').textContent = '';
       let resolvedUser = $('edUser')?.value?.trim() ?? (existing?.username || '');
-      let resolvedPass = $('edPw')?.value ?? '';
+      let resolvedPass = $('edPw')?.value ?? (existing?.password || '');
       let devMeta = {
         provider: m.provider || '',
         endpoint: m.endpoint || '',
@@ -2925,14 +3475,26 @@ function openItemEditorModal(existing, prefill = {}) {
       if (kind === 'login') {
         devMeta = {};
       } else if (kind === 'server') {
-        const parsed = applyServerAddress(devMeta, $('edSrvAddr')?.value || '', resolvedUser);
-        devMeta = parsed.meta;
-        resolvedUser = parsed.username;
+        const rawSrv = $('edSrvAddr')?.value || '';
+        if (!isEdit || rawSrv.trim() !== initialServerAddr.trim()) {
+          const parsed = applyServerAddress(devMeta, rawSrv, resolvedUser);
+          devMeta = parsed.meta;
+          resolvedUser = parsed.username;
+        }
       } else if (kind === 'database') {
-        const parsed = applyDatabaseAddress(devMeta, $('edDbAddr')?.value || '', '', resolvedUser, resolvedPass);
-        devMeta = parsed.meta;
-        resolvedUser = parsed.username;
-        resolvedPass = parsed.password;
+        const rawDb = $('edDbAddr')?.value || '';
+        if (!isEdit || rawDb.trim() !== initialDatabaseAddr.trim()) {
+          const parsed = applyDatabaseAddress(
+            devMeta,
+            rawDb,
+            existing?.resolvedEndpoint?.dbEngine || m.dbEngine || '',
+            resolvedUser,
+            resolvedPass
+          );
+          devMeta = parsed.meta;
+          resolvedUser = parsed.username;
+          resolvedPass = parsed.password;
+        }
       } else if (kind === 'secureNote') {
         devMeta.noteFormat = devMeta.noteFormat || 'text';
       }
@@ -2959,6 +3521,7 @@ function openItemEditorModal(existing, prefill = {}) {
           }))
         });
         closeModal();
+        revealedExtraIds.clear();
         selectedAccountId = saved.id;
         showToast(t('app.savedEncrypted'));
         await refreshAll();
@@ -3139,20 +3702,11 @@ async function openEmergencyKitModal() {
   } catch (e) { showToast(e.message); }
 }
 
-function arrayBufferToBase64(buf) {
-  const bytes = new Uint8Array(buf);
-  let bin = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(bin);
-}
-
 function providerDescKey(id) {
   return {
     onepassword: 'migrate.provider.onepasswordDesc',
     apple_passwords: 'migrate.provider.appleDesc',
+    cxf: 'migrate.provider.cxfDesc',
     chrome_edge: 'migrate.provider.chromeDesc',
     bitwarden: 'migrate.provider.bitwardenDesc',
     keepass: 'migrate.provider.keepassDesc'
@@ -3163,6 +3717,7 @@ function providerTitleKey(id, fallback) {
   const k = {
     onepassword: 'migrate.provider.onepassword',
     apple_passwords: 'migrate.provider.apple',
+    cxf: 'migrate.provider.cxf',
     chrome_edge: 'migrate.provider.chrome',
     bitwarden: 'migrate.provider.bitwarden',
     keepass: 'migrate.provider.keepass'
@@ -3170,7 +3725,38 @@ function providerTitleKey(id, fallback) {
   return k ? t(k) : fallback;
 }
 
+function retireMigrationSelection() {
+  const previewId = migrationState.preview?.previewId || null;
+  const selectionId = migrationState.selectionId;
+  migrationState.previewSeq += 1;
+  migrationState.preview = null;
+  migrationState.localPath = '';
+  if (migrationState.lastReport) migrationState.lastReport.canShredSourceFile = false;
+  // Clear requests can complete out of order. Wait for all of this window's
+  // earlier clears before requesting a new ticket for the same selection.
+  const clear = api('/api/migration/clear-preview', {
+    previewId, selectionId, selectionSeq: migrationState.previewSeq, sessionEpoch: lastSessionEpoch
+  }).catch(() => {});
+  const pending = Promise.all([migrationState.pendingClear, clear]);
+  migrationState.pendingClear = pending;
+  pending.then(() => {
+    if (migrationState.pendingClear === pending) migrationState.pendingClear = null;
+  });
+}
+
+function migrationCommitMessage(report) {
+  const counts = {
+    imported: report.importedCount, updated: report.updatedCount,
+    skipped: report.skippedCount, failed: report.failedCount
+  };
+  if (report.refreshFailed) return t('migrate.commitRefreshFailed', counts);
+  if (!counts.failed) return t('migrate.commitSuccess', counts);
+  return t(counts.imported || counts.updated || counts.skipped
+    ? 'migrate.commitPartial' : 'migrate.commitFailed', counts);
+}
+
 async function renderMigrationCenter(det) {
+  if (nav !== 'migration' || !state?.isUnlocked) return;
   if (!migrationState.providersData) {
     try {
       migrationState.providersData = await api('/api/migration/providers');
@@ -3178,6 +3764,8 @@ async function renderMigrationCenter(det) {
       migrationState.providersData = { providers: [], opCli: { installed: false } };
     }
   }
+  // The detail column may have been reused while loading providers.
+  if (nav !== 'migration' || !state?.isUnlocked) return;
   const providers = migrationState.providersData.providers || [];
   const opCli = migrationState.providersData.opCli || { installed: false };
   const selected = migrationState.selectedProvider || 'onepassword';
@@ -3233,7 +3821,6 @@ async function renderMigrationCenter(det) {
               <div style="margin-bottom:6px">${ico('importTray', { cls: 'empty-ico' })}</div>
               <div style="font-weight:700;font-size:14.5px">${esc(t('migrate.dropTitle'))}</div>
               <div style="font-size:12.5px;color:var(--sub);margin-top:4px">${esc(t('migrate.dropSub'))}</div>
-              <input id="migFileInput" type="file" accept=".1pux,.csv,.json" class="hidden" />
               <button id="btnMigChooseFile" class="btn primary sm" style="margin-top:12px">${esc(t('migrate.chooseFile'))}</button>
             </div>
 
@@ -3260,6 +3847,14 @@ async function renderMigrationCenter(det) {
         </div>
       `}
 
+      <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <strong style="font-size:14.5px">${esc(t('migrate.exportCxfBtn'))}</strong>
+          <div style="font-size:12.5px;color:var(--sub);margin-top:3px">${esc(t('migrate.exportCxfSub'))}</div>
+        </div>
+        <button id="btnMigExportCxf" class="btn secondary sm">${esc(t('migrate.exportCxfFileBtn'))}</button>
+      </div>
+
       ${prev ? `
         <div class="card" style="display:flex;flex-direction:column;gap:12px;border:1.5px solid var(--action)">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -3273,6 +3868,7 @@ async function renderMigrationCenter(det) {
           </div>
 
           <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${(prev.summary.passkeyCount || 0) > 0 ? `<span class="pill ok">${esc(t('migrate.previewPasskey', { count: prev.summary.passkeyCount }))}</span>` : ''}
             <span class="pill ico-label" style="gap:5px">${ico('globe')}${esc(t('kind.loginShort'))}: ${prev.summary.loginCount}</span>
             <span class="pill ico-label" style="gap:5px">${ico('keyH')}${esc(t('kind.apiCredentialShort'))}: ${prev.summary.apiCredentialCount}</span>
             <span class="pill ico-label" style="gap:5px">${ico('terminal')}${esc(t('kind.serverShort'))}: ${prev.summary.serverCount}</span>
@@ -3280,7 +3876,12 @@ async function renderMigrationCenter(det) {
             <span class="pill ico-label" style="gap:5px">${ico('docText')}${esc(t('kind.secureNoteShort'))}: ${prev.summary.secureNoteCount}</span>
             <span class="pill ok ico-label" style="gap:5px">${ico('timer')}${esc(t('migrate.previewTotp', { count: prev.summary.totpCount }))}</span>
             ${prev.summary.skippedCount > 0 ? `<span class="pill">${esc(t('migrate.previewSkipped', { count: prev.summary.skippedCount }))}</span>` : ''}
+            ${(prev.summary.droppedCredentialCount || 0) > 0 ? `<span class="pill" style="color:var(--danger);border-color:var(--danger)">⚠ ${esc(String(prev.summary.droppedCredentialCount))}</span>` : ''}
           </div>
+          ${(prev.summary.warnings || []).length > 0 ? `
+            <div class="callout warn" style="font-size:12px;line-height:1.5">
+              ${(prev.summary.warnings || []).slice(0, 8).map((w) => `<div>• ${esc(w)}</div>`).join('')}
+            </div>` : ''}
 
           <div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px">
             ${(prev.items || []).slice(0, 60).map((it) => `
@@ -3327,13 +3928,6 @@ async function renderMigrationCenter(det) {
               </select>` : ''}
           </div>
 
-          ${migrationState.localPath ? `
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--danger);cursor:pointer">
-              <input id="migShredCheck" type="checkbox" ${migrationState.shredAfterImport ? 'checked' : ''} />
-              <span>${esc(t('migrate.shredToggle'))}</span>
-            </label>
-          ` : ''}
-
           <div>
             <button id="btnMigCommit" class="btn primary" ${migrationState.busy || (prev.items || []).length === 0 ? 'disabled' : ''}>
               ${esc(migrationState.busy ? t('migrate.committing') : t('migrate.commitBtn', { count: (prev.items || []).length }))}
@@ -3343,13 +3937,11 @@ async function renderMigrationCenter(det) {
       ` : ''}
 
       ${migrationState.lastReport ? `
-        <div class="callout ok">
-          <strong>${esc(t('migrate.commitSuccess', {
-            imported: migrationState.lastReport.importedCount,
-            updated: migrationState.lastReport.updatedCount,
-            skipped: migrationState.lastReport.skippedCount
-          }))}</strong>
-          ${migrationState.lastReport.shreddedSourceFile ? `<br/>${esc(t('migrate.shredSuccess'))}` : ''}
+        <div class="callout ${migrationState.lastReport.refreshFailed || migrationState.lastReport.failedCount > 0 ? 'warn' : 'ok'}">
+          <strong>${esc(migrationCommitMessage(migrationState.lastReport))}</strong>
+          ${(migrationState.lastReport.errors || []).length > 0 ? `<div style="margin-top:6px;font-size:12px">${migrationState.lastReport.errors.map((e) => `<div>• ${esc(e)}</div>`).join('')}</div>` : ''}
+          ${(migrationState.lastReport.warnings || []).length > 0 ? `<div style="margin-top:6px;font-size:12px">${migrationState.lastReport.warnings.slice(0, 8).map((w) => `<div>• ${esc(w)}</div>`).join('')}</div>` : ''}
+          ${migrationState.lastReport.shreddedSourceFile ? `<div style="margin-top:8px;font-size:12.5px">✓ ${esc(t('migrate.shredSuccess'))}</div>` : (migrationState.lastReport.canShredSourceFile && migrationState.lastReport.shredToken ? `<div style="margin-top:10px"><button id="btnMigShredSource" class="btn danger sm" ${migrationState.shredding ? 'disabled' : ''}>${esc(t('migrate.shredManualBtn'))}</button></div>` : '')}
         </div>
       ` : ''}
     </div>
@@ -3357,8 +3949,9 @@ async function renderMigrationCenter(det) {
 
   det.querySelectorAll('[data-mig-provider]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (migrationState.busy || migrationState.shredding) return;
       migrationState.selectedProvider = btn.getAttribute('data-mig-provider');
-      migrationState.preview = null;
+      retireMigrationSelection();
       renderMigrationCenter(det);
     });
   });
@@ -3372,29 +3965,56 @@ async function renderMigrationCenter(det) {
     renderMigrationCenter(det);
   });
 
-  const handleFileUpload = async (file) => {
-    if (!file) return;
+  // Detach the displayed preview before opening a picker or waiting for I/O.
+  // The same request revokes its stored ID, including on cancellation or error.
+  const beginPreview = () => {
+    const reqSeq = ++migrationState.previewSeq;
+    const reqEpoch = lastSessionEpoch;
+    // One id per document, shared by the picker, local path and op requests.
+    migrationState.selectionId ??= crypto.randomUUID();
+    const selection = { sessionEpoch: reqEpoch, selectionId: migrationState.selectionId, selectionSeq: reqSeq,
+      replacesPreviewId: migrationState.preview?.previewId ?? null };
+    migrationState.preview = null;
+    migrationState.localPath = '';
+    if (migrationState.lastReport) migrationState.lastReport.canShredSourceFile = false;
+    renderMigrationCenter(det);
+    const request = async (path, params = {}) => {
+      if (migrationState.pendingClear) await migrationState.pendingClear;
+      if (reqSeq !== migrationState.previewSeq || lastSessionEpoch !== reqEpoch || !state?.isUnlocked) return;
+      return api(path, { ...params, ...selection });
+    };
+    return { reqSeq, reqEpoch, request };
+  };
+
+  const pickNativeMigrationFile = async () => {
+    if (migrationState.busy || migrationState.shredding) return;
+    const { reqSeq, reqEpoch, request } = beginPreview();
     try {
-      const buf = await file.arrayBuffer();
-      const b64 = arrayBufferToBase64(buf);
-      migrationState.lastReport = null;
-      migrationState.localPath = '';
-      migrationState.preview = await api('/api/migration/preview-file', {
-        providerId: migrationState.selectedProvider,
-        filename: file.name,
-        contentBase64: b64
+      const res = await request('/api/migration/pick-and-preview-file', {
+        providerId: migrationState.selectedProvider
       });
+      if (reqSeq !== migrationState.previewSeq || lastSessionEpoch !== reqEpoch || !state?.isUnlocked) return;
+      if (res?.cancelled) {
+        renderMigrationCenter(det);
+        return;
+      }
+      migrationState.lastReport = null;
+      migrationState.localPath = res?.localPath || '';
+      migrationState.preview = res;
       renderMigrationCenter(det);
     } catch (e) {
-      showToast(e.message);
+      if (reqSeq === migrationState.previewSeq && lastSessionEpoch === reqEpoch) {
+        showToast(e.message);
+        renderMigrationCenter(det);
+      }
     }
   };
 
   $('btnMigChooseFile')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    $('migFileInput')?.click();
+    pickNativeMigrationFile();
   });
-  $('migDropZone')?.addEventListener('click', () => $('migFileInput')?.click());
+  $('migDropZone')?.addEventListener('click', () => pickNativeMigrationFile());
   $('migDropZone')?.addEventListener('dragover', (e) => {
     e.preventDefault();
     $('migDropZone').style.background = 'var(--tint)';
@@ -3405,42 +4025,50 @@ async function renderMigrationCenter(det) {
   $('migDropZone')?.addEventListener('drop', (e) => {
     e.preventDefault();
     $('migDropZone').style.background = 'var(--wash)';
-    const file = e.dataTransfer?.files?.[0];
-    if (file) handleFileUpload(file);
-  });
-  $('migFileInput')?.addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (file) handleFileUpload(file);
-    e.target.value = '';
+    // Never read dropped migration files into WebView JS memory (`F177`); open the native OS
+    // file picker so Rust reads the file directly off disk.
+    pickNativeMigrationFile();
   });
 
   $('btnMigReadLocalPath')?.addEventListener('click', async () => {
+    if (migrationState.busy || migrationState.shredding) return;
     const lp = ($('migLocalPath')?.value || '').trim();
     if (!lp) return;
+    const { reqSeq, reqEpoch, request } = beginPreview();
     try {
-      migrationState.localPath = lp;
-      migrationState.lastReport = null;
-      migrationState.preview = await api('/api/migration/preview-file', {
+      const preview = await request('/api/migration/preview-file', {
         providerId: migrationState.selectedProvider,
         localPath: lp
       });
+      if (reqSeq !== migrationState.previewSeq || lastSessionEpoch !== reqEpoch || !state?.isUnlocked) return;
+      migrationState.localPath = lp;
+      migrationState.lastReport = null;
+      migrationState.preview = preview;
       renderMigrationCenter(det);
     } catch (e) {
-      showToast(e.message);
+      if (reqSeq === migrationState.previewSeq && lastSessionEpoch === reqEpoch) {
+        showToast(e.message);
+        renderMigrationCenter(det);
+      }
     }
   });
 
   $('btnMigRunOpCli')?.addEventListener('click', async () => {
+    if (migrationState.busy || migrationState.shredding) return;
     migrationState.busy = true;
     migrationState.lastReport = null;
-    renderMigrationCenter(det);
+    const { reqSeq, reqEpoch, request } = beginPreview();
     try {
-      migrationState.preview = await api('/api/migration/preview-op-cli', {});
+      const preview = await request('/api/migration/preview-op-cli');
+      if (reqSeq !== migrationState.previewSeq || lastSessionEpoch !== reqEpoch || !state?.isUnlocked) return;
+      migrationState.preview = preview;
     } catch (e) {
-      showToast(e.message);
+      if (reqSeq === migrationState.previewSeq && lastSessionEpoch === reqEpoch) showToast(e.message);
     } finally {
-      migrationState.busy = false;
-      renderMigrationCenter(det);
+      if (reqSeq === migrationState.previewSeq) {
+        migrationState.busy = false;
+        renderMigrationCenter(det);
+      }
     }
   });
 
@@ -3457,51 +4085,182 @@ async function renderMigrationCenter(det) {
   $('migTargetVaultSelect')?.addEventListener('change', (e) => {
     migrationState.targetVaultId = e.target.value;
   });
-  $('migShredCheck')?.addEventListener('change', (e) => {
-    migrationState.shredAfterImport = e.target.checked;
+  $('btnMigShredSource')?.addEventListener('click', () => {
+    const targetReport = migrationState.lastReport;
+    const shredSeq = migrationState.previewSeq;
+    const shredToken = targetReport?.shredToken || '';
+    if (migrationState.shredding || !targetReport?.canShredSourceFile || !shredToken) return;
+    const shredEpoch = lastSessionEpoch;
+    showModal(
+      t('migrate.shredConfirmTitle'),
+      `<div style="font-size:13.5px;line-height:1.55;color:var(--sub);margin-bottom:14px;">${esc(t('migrate.shredConfirmBody'))}</div>
+       <div style="display:flex;gap:10px;justify-content:flex-end;">
+         <button class="btn secondary" id="btnCancelMigShred">${esc(t('app.cancel'))}</button>
+         <button class="btn danger" id="btnConfirmMigShred">${esc(t('migrate.shredConfirmAction'))}</button>
+       </div>`
+    );
+    $('btnCancelMigShred')?.addEventListener('click', closeModal);
+    $('btnConfirmMigShred')?.addEventListener('click', async () => {
+      closeModal();
+      if (
+        migrationState.shredding ||
+        migrationState.busy ||
+        lastSessionEpoch !== shredEpoch ||
+        !state?.isUnlocked ||
+        migrationState.lastReport !== targetReport ||
+        migrationState.previewSeq !== shredSeq ||
+        !targetReport?.canShredSourceFile ||
+        !shredToken
+      ) {
+        return;
+      }
+      migrationState.shredding = true;
+      renderMigrationCenter(det);
+      try {
+        const res = await api('/api/migration/shred-source', {
+          sessionEpoch: shredEpoch,
+          confirmed: true,
+          shredToken
+        });
+        if (
+          lastSessionEpoch !== shredEpoch ||
+          !state?.isUnlocked ||
+          migrationState.lastReport !== targetReport ||
+          migrationState.previewSeq !== shredSeq
+        ) {
+          return;
+        }
+        if (res?.shredded) {
+          targetReport.shreddedSourceFile = true;
+          targetReport.canShredSourceFile = false;
+          migrationState.localPath = '';
+          showToast(t('migrate.shredSuccess'));
+        }
+      } catch (e) {
+        if (
+          lastSessionEpoch === shredEpoch &&
+          migrationState.lastReport === targetReport &&
+          migrationState.previewSeq === shredSeq
+        ) {
+          targetReport.canShredSourceFile = false;
+          showToast(e.message || t('migrate.shredFailed'));
+        }
+      } finally {
+        migrationState.shredding = false;
+        if (lastSessionEpoch === shredEpoch) renderMigrationCenter(det);
+      }
+    });
   });
   $('btnMigClear')?.addEventListener('click', () => {
-    migrationState.preview = null;
+    if (migrationState.busy || migrationState.shredding) return;
+    retireMigrationSelection();
     renderMigrationCenter(det);
+  });
+  $('btnMigExportCxf')?.addEventListener('click', () => {
+    const exportEpoch = lastSessionEpoch;
+    showModal(
+      t('migrate.exportCxfWarnTitle'),
+      `<div style="font-size:13.5px;line-height:1.55;color:var(--sub);margin-bottom:12px;">${esc(t('migrate.exportCxfWarnBody'))}</div>
+       <input id="cxfExportTargetPath" class="input mono" style="margin-bottom:14px;" placeholder="${esc(t('migrate.exportCxfTargetPlaceholder'))}" />
+       <div style="display:flex;gap:10px;justify-content:flex-end;">
+         <button class="btn secondary" id="btnCancelCxfExport">${esc(t('app.cancel'))}</button>
+         <button class="btn danger" id="btnConfirmCxfExport">${esc(t('migrate.exportCxfConfirm'))}</button>
+       </div>`
+    );
+    $('btnCancelCxfExport')?.addEventListener('click', closeModal);
+    $('btnConfirmCxfExport')?.addEventListener('click', async () => {
+      const targetPath = ($('cxfExportTargetPath')?.value || '').trim() || null;
+      closeModal();
+      if (lastSessionEpoch !== exportEpoch || !state?.isUnlocked) return;
+      try {
+        // Native Rust writes directly to the chosen file path; plaintext private keys never enter WebView JS.
+        const res = await api('/api/migration/export-cxf', {
+          sessionEpoch: exportEpoch,
+          confirmed: true,
+          targetPath
+        });
+        if (lastSessionEpoch !== exportEpoch || !state?.isUnlocked) return;
+        if (res?.exported) {
+          showToast(`✓ ${res.filename || 'keyfold-export.cxf'}`);
+        }
+      } catch (e) {
+        if (lastSessionEpoch === exportEpoch) showToast(e.message);
+      }
+    });
   });
   $('btnMigCommit')?.addEventListener('click', async () => {
-    if (!migrationState.preview) return;
+    if (migrationState.busy || migrationState.shredding || !migrationState.preview) return;
+    const commitSeq = ++migrationState.previewSeq;
+    const reqEpoch = lastSessionEpoch;
     migrationState.busy = true;
+    localImportSeq = commitSeq;
+    syncImportOverlay();
     renderMigrationCenter(det);
     try {
+      const prev = migrationState.preview;
       const report = await api('/api/migration/commit', {
-        items: migrationState.preview.items,
+        previewId: prev.previewId || null,
+        sessionEpoch: prev.sessionEpoch ?? state?.sessionEpoch ?? null,
         dedupPolicy: migrationState.dedupPolicy,
         vaultMode: migrationState.vaultMode,
-        targetVaultId: migrationState.vaultMode === 'single' ? (migrationState.targetVaultId || defaultVaultId()) : null,
-        shredLocalPath: migrationState.shredAfterImport ? migrationState.localPath : null
+        targetVaultId: migrationState.vaultMode === 'single' ? (migrationState.targetVaultId || defaultVaultId()) : null
       });
-      migrationState.lastReport = report;
+      if (lastSessionEpoch !== reqEpoch || !state?.isUnlocked) return;
+      // A commit that stopped early still reports what it stored. The reason it stopped
+      // leads the error lines, and the preview is gone either way: it cannot be retried.
+      migrationState.lastReport = {
+        ...report,
+        shreddedSourceFile: false,
+        errors: (report.aborted ? [report.aborted, ...(report.errors || [])] : report.errors || []).map(
+          localizeMergeError
+        ),
+        warnings: Array.isArray(prev.summary?.warnings) ? prev.summary.warnings : []
+      };
       migrationState.preview = null;
-      if (report.shreddedSourceFile) {
-        migrationState.localPath = '';
-        migrationState.shredAfterImport = false;
-      }
-      showToast(t('migrate.commitSuccess', {
-        imported: report.importedCount,
-        updated: report.updatedCount,
-        skipped: report.skippedCount
-      }));
+      showToast(migrationCommitMessage(report));
       await refreshAll();
     } catch (e) {
-      showToast(e.message);
+      if (lastSessionEpoch === reqEpoch) showToast(e.message);
     } finally {
-      migrationState.busy = false;
-      renderMigrationCenter(det);
+      // A late response must not release a newer commit or another window's hold.
+      if (localImportSeq === commitSeq) {
+        localImportSeq = null;
+        syncImportOverlay();
+      }
+      if (commitSeq === migrationState.previewSeq) {
+        migrationState.busy = false;
+        renderMigrationCenter(det);
+      }
     }
   });
+}
+
+// While an import is being committed the vault takes no other write, so the whole window is
+// covered instead of letting each button fail on its own. Locking stays possible (the button
+// on the cover, or Ctrl+L) and ends the import.
+function importOverlayShown() {
+  const el = $('importOverlay');
+  return !!el && !el.classList.contains('hidden');
+}
+
+function syncImportOverlay() {
+  setImportOverlay(!!state?.isUnlocked && (localImportSeq !== null || !!state.isImportInProgress));
+}
+
+function setImportOverlay(on) {
+  const el = $('importOverlay');
+  if (!el) return;
+  const takeFocus = on && !importOverlayShown();
+  el.classList.toggle('hidden', !on);
+  $('workspace').inert = on;
+  $('modalBackdrop').inert = on;
+  if (takeFocus) el.focus();
 }
 
 async function doLock() {
   await api('/api/identities/lock', {});
   closeModal();
-  revealPassword = false;
-  revealSshKey = false;
+  clearSensitiveUiState();
   showToast(t('auth.lockedToast'));
   await refreshAll();
 }
@@ -3556,6 +4315,7 @@ $('btnTbNew').addEventListener('click', () => openItemEditorModal(null));
 $('btnTbSync').addEventListener('click', async () => { nav = 'syncCenter'; await refreshAll(); });
 $('btnTbTheme').addEventListener('click', () => { document.body.classList.toggle('dark'); });
 $('btnTbLock').addEventListener('click', doLock);
+$('btnImportOverlayLock')?.addEventListener('click', doLock);
 
 $('sideIdentitySwitch').addEventListener('change', async (e) => {
   await api('/api/identities/switch', { profileId: e.target.value });
@@ -3580,6 +4340,13 @@ $('modalBackdrop').addEventListener('click', (e) => { if (e.target === $('modalB
 
 window.addEventListener('keydown', (e) => {
   if (!state?.isUnlocked) return;
+  if (importOverlayShown()) {
+    // Only locking gets through; Tab would otherwise walk into the covered window.
+    e.preventDefault();
+    e.stopPropagation();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') doLock();
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); openItemEditorModal(null); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') { e.preventDefault(); doLock(); }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); nav = 'syncCenter'; refreshAll(); }

@@ -58,11 +58,13 @@ import app.keyfold.android.core.ExtraField
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.LoginItem
+import app.keyfold.android.core.PasskeyRecord
 import app.keyfold.android.core.PlatformGroup
 import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.VaultItemKind
 import app.keyfold.android.core.VaultSortOrder
 import app.keyfold.android.core.VaultUiState
+import app.keyfold.android.core.removePasskey
 
 // MARK: - Vault Home Screen
 
@@ -729,7 +731,8 @@ fun PlatformAccountsScreen(
             Row {
                 IconButton(onClick = {
                     runCatching { controller.togglePlatformFavorite(domain) }
-                    onToast(if (primary.isFavorite) "已取消常用收藏" else "已加入常用平台")
+                        .onSuccess { onToast(if (primary.isFavorite) "已取消常用收藏" else "已加入常用平台") }
+                        .onFailure { onToast(it.message ?: "Error") }
                 }) {
                     Icon(
                         if (primary.isFavorite) KeyfoldIcons.StarFill else KeyfoldIcons.Star,
@@ -951,6 +954,7 @@ fun AccountDetailScreen(
     val revealedFields = remember(item.id) { mutableStateMapOf<String, Boolean>() }
     var showSecuritySheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingDeletePasskey by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     Column(
         modifier = Modifier
@@ -973,7 +977,8 @@ fun AccountDetailScreen(
             Row {
                 IconButton(onClick = {
                     runCatching { controller.togglePlatformFavorite(item.groupKey) }
-                    onToast(if (item.isFavorite) "已取消收藏" else "已加入收藏")
+                        .onSuccess { onToast(if (item.isFavorite) "已取消收藏" else "已加入收藏") }
+                        .onFailure { onToast(it.message ?: "Error") }
                 }) {
                     Icon(
                         if (item.isFavorite) KeyfoldIcons.StarFill else KeyfoldIcons.Star,
@@ -1033,6 +1038,7 @@ fun AccountDetailScreen(
                                         if (!isCurrent) {
                                             runCatching { controller.moveItem(item.id, target.id) }
                                                 .onSuccess { onToast(KeyfoldI18n.tr(context, "vault.movedToast", "name" to target.name)) }
+                                                .onFailure { onToast(it.message ?: "Error") }
                                         }
                                     }
                                     .padding(vertical = 6.dp),
@@ -1163,6 +1169,129 @@ fun AccountDetailScreen(
                     }
                 }
             }
+        }
+
+        // Synced Passkeys Section (1Password-compatible: standalone passwordless or hybrid)
+        if (item.hasPasskeys) {
+            val passkeys = item.resolvedPasskeys
+            GroupedCard(contentPadding = 0.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            KeyfoldIcons.Key,
+                            contentDescription = null,
+                            tint = palette.brand,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            kfTr("passkey.title"),
+                            color = palette.ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (item.isPasskeyOnly) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.tint
+                        ) {
+                            Text(
+                                kfTr("passkey.passwordlessBadge"),
+                                color = palette.brand,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            kfTr("passkey.count", "count" to passkeys.size),
+                            color = palette.muted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                passkeys.forEachIndexed { idx, pk ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    pk.rpId,
+                                    color = palette.ink,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "${kfTr("passkey.userLabel")}: ${pk.displayAccountLabel}",
+                                    color = palette.sub,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+                            Text(
+                                kfTr("passkey.delete"),
+                                color = palette.danger,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { pendingDeletePasskey = pk.rpId to pk.credentialId }
+                            )
+                        }
+                        Text(
+                            kfTr("passkey.privateKeyProtected"),
+                            color = palette.muted,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    if (idx < passkeys.lastIndex) {
+                        HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                    }
+                }
+            }
+        }
+
+        pendingDeletePasskey?.let { (targetRpId, targetCredId) ->
+            AlertDialog(
+                onDismissRequest = { pendingDeletePasskey = null },
+                title = { Text(kfTr("passkey.deleteTitle")) },
+                text = { Text(kfTr("passkey.deleteMsg", "rpId" to targetRpId)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                controller.removePasskey(item.id, targetRpId, targetCredId)
+                                onToast(KeyfoldI18n.tr(context, "passkey.deletedToast", "rpId" to targetRpId))
+                            }.onFailure { e -> onToast(e.message ?: "Error") }
+                            pendingDeletePasskey = null
+                        }
+                    ) {
+                        Text(kfTr("passkey.delete"), color = palette.danger, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeletePasskey = null }) {
+                        Text(kfTr("app.cancel"), color = palette.sub)
+                    }
+                }
+            )
         }
 
         // Structured Developer Metadata & One-Click Quick Copy (AK/SSH/DB/Note)
@@ -1464,18 +1593,39 @@ private fun DevMetadataDetailCard(
             if (item.username.isBlank()) "export ${p}_API_KEY='••••••'" else "export ${p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY"
         }
         VaultItemKind.SERVER -> {
+            val ep = m.resolvedDevEndpoint
             val u = item.username.ifBlank { "root" }
-            val pArg = if (m.port.isNotBlank() && m.port != "22") " -p ${m.port}" else ""
-            "ssh $u@${m.host}$pArg"
+            val pArg = if (ep.port.isNotEmpty() && ep.port != "22") " -p ${ep.port}" else ""
+            val jArg = if (ep.jumpHost.isNotEmpty()) " -J ${ep.jumpHost}" else ""
+            "ssh$jArg $u@${ep.host}$pArg"
         }
         VaultItemKind.DATABASE -> {
-            val eng = m.dbEngine.ifBlank { "postgresql" }.lowercase()
-            val auth = when {
-                item.username.isBlank() -> ""
-                item.password.isBlank() -> "${item.username}@"
-                else -> "${item.username}:••••••@"
+            val ep = m.resolvedDevEndpoint
+            val eng = ep.dbEngine.ifBlank { "postgresql" }.lowercase()
+            val scheme = when {
+                eng.contains("redis") -> "redis"
+                eng.contains("mongo") -> "mongodb"
+                eng.contains("mysql") || eng.contains("maria") -> "mysql"
+                else -> "postgresql"
             }
-            "$eng://$auth${m.host}/${m.databaseName}"
+            val auth = if (scheme == "redis") {
+                if (item.password.isBlank()) "" else ":••••••@"
+            } else {
+                when {
+                    item.username.isBlank() -> ""
+                    item.password.isBlank() -> "${item.username}@"
+                    else -> "${item.username}:••••••@"
+                }
+            }
+            val defaultPort = when (scheme) {
+                "redis" -> "6379"
+                "mongodb" -> "27017"
+                "mysql" -> "3306"
+                else -> "5432"
+            }
+            val p = ep.port.ifEmpty { defaultPort }
+            val db = if (scheme == "redis" && ep.databaseName.isEmpty()) "0" else ep.databaseName
+            "$scheme://$auth${ep.uriHost}:$p/$db"
         }
         VaultItemKind.SECURE_NOTE -> "加密正文（点击安全复制到 45 秒临时剪贴板）"
         VaultItemKind.LOGIN -> ""

@@ -21,8 +21,21 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         presentAutoFillUI(mode: .credentialList(domains: domains))
     }
 
+    override func prepareCredentialList(
+        for serviceIdentifiers: [ASCredentialServiceIdentifier],
+        requestParameters: ASPasskeyCredentialRequestParameters
+    ) {
+        let domains = AutoFillIdentitySync.normalizeDomains(from: serviceIdentifiers)
+        presentAutoFillUI(mode: .passkeyCredentialList(
+            domains: domains,
+            rpID: requestParameters.relyingPartyIdentifier,
+            clientDataHash: requestParameters.clientDataHash,
+            allowedCredentials: requestParameters.allowedCredentials
+        ))
+    }
+
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
-        // Security invariant: NEVER release secrets without interactive authentication.
+        // Security invariant: NEVER release secrets or passkey assertions without interactive authentication.
         extensionContext.cancelRequest(withError: NSError(
             domain: ASExtensionErrorDomain,
             code: ASExtensionError.userInteractionRequired.rawValue
@@ -37,12 +50,59 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         switch credentialRequest.type {
         case .oneTimeCode:
             presentAutoFillUI(mode: .provideOneTimeCode(recordRef: ref, domains: domains))
+        case .passkeyAssertion:
+            guard let passkeyReq = credentialRequest as? ASPasskeyCredentialRequest,
+                  let pkIdentity = passkeyReq.credentialIdentity as? ASPasskeyCredentialIdentity else {
+                extensionContext.cancelRequest(withError: NSError(
+                    domain: ASExtensionErrorDomain,
+                    code: ASExtensionError.credentialIdentityNotFound.rawValue
+                ))
+                return
+            }
+            presentAutoFillUI(mode: .providePasskeyAssertion(
+                recordRef: ref,
+                rpID: pkIdentity.relyingPartyIdentifier,
+                credentialID: pkIdentity.credentialID,
+                clientDataHash: passkeyReq.clientDataHash
+            ))
         default:
             presentAutoFillUI(mode: .providePassword(recordRef: ref, domains: domains))
         }
     }
 
+    override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
+        guard let passkeyReq = registrationRequest as? ASPasskeyCredentialRequest,
+              let pkIdentity = passkeyReq.credentialIdentity as? ASPasskeyCredentialIdentity else {
+            extensionContext.cancelRequest(withError: NSError(
+                domain: ASExtensionErrorDomain,
+                code: ASExtensionError.failed.rawValue
+            ))
+            return
+        }
+        // Keyfold generates ES256 (COSE -7) passkeys; reject early if RP does not accept ES256.
+        let algs = passkeyReq.supportedAlgorithms
+        if !algs.isEmpty && !algs.contains(.ES256) {
+            extensionContext.cancelRequest(withError: NSError(
+                domain: ASExtensionErrorDomain,
+                code: ASExtensionError.failed.rawValue
+            ))
+            return
+        }
+        var excludedIDs: [Data] = []
+        if #available(macOS 15.0, *) {
+            excludedIDs = (passkeyReq.excludedCredentials ?? []).map(\.credentialID)
+        }
+        presentAutoFillUI(mode: .registerPasskey(
+            rpID: pkIdentity.relyingPartyIdentifier,
+            userName: pkIdentity.userName,
+            userHandle: pkIdentity.userHandle,
+            clientDataHash: passkeyReq.clientDataHash,
+            excludedCredentialIDs: excludedIDs
+        ))
+    }
+
     private func presentAutoFillUI(mode: AutoFillRequestMode) {
+        vault.reloadProfilesFromStorage()
         hostingController?.view.removeFromSuperview()
         hostingController?.removeFromParent()
 
@@ -63,7 +123,39 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 let cred = ASOneTimeCodeCredential(code: code)
                 self?.extensionContext.completeOneTimeCodeRequest(using: cred, completionHandler: nil)
             },
-            onSelectTextToInsert: { _ in }
+            onSelectTextToInsert: { _ in },
+            onCompletePasskeyAssertion: { [weak self] payload in
+                let cred = ASPasskeyAssertionCredential(
+                    userHandle: payload.userHandle,
+                    relyingParty: payload.relyingParty,
+                    signature: payload.signature,
+                    clientDataHash: payload.clientDataHash,
+                    authenticatorData: payload.authenticatorData,
+                    credentialID: payload.credentialID
+                )
+                self?.extensionContext.completeAssertionRequest(using: cred, completionHandler: nil)
+            },
+            onCompletePasskeyRegistration: { [weak self] payload in
+                let cred = ASPasskeyRegistrationCredential(
+                    relyingParty: payload.relyingParty,
+                    clientDataHash: payload.clientDataHash,
+                    credentialID: payload.credentialID,
+                    attestationObject: payload.attestationObject
+                )
+                self?.extensionContext.completeRegistrationRequest(using: cred, completionHandler: nil)
+            },
+            onMatchedExcludedCredential: { [weak self] in
+                let code: Int
+                if #available(macOS 15.0, *) {
+                    code = ASExtensionError.matchedExcludedCredential.rawValue
+                } else {
+                    code = ASExtensionError.failed.rawValue
+                }
+                self?.extensionContext.cancelRequest(withError: NSError(
+                    domain: ASExtensionErrorDomain,
+                    code: code
+                ))
+            }
         )
 
         let host = NSHostingController(rootView: rootView)

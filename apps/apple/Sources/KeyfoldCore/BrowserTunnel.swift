@@ -6,6 +6,12 @@ enum BrowserError: String, Error {
     case invalid_frame, invalid_client, approval_required, vault_locked, unknown_op
     case invalid_domain, domain_mismatch_blocked, item_not_found, missing_fields, missing_purpose
     case identity_changed, duplicate, save_failed, grant_failed
+    case importInProgress = "migrate.busy"
+
+    static func responseCode(for error: Error) -> String {
+        if (error as? VaultActionError) == .importInProgress { return importInProgress.rawValue }
+        return (error as? BrowserError ?? .save_failed).rawValue
+    }
 }
 
 typealias BrowserJSON = [String: Any]

@@ -8,6 +8,10 @@ import Vision
 /// or a raw RFC 4648 Base32 secret.
 public struct ParsedOTPConfig: Sendable, Equatable {
     public let secret: String
+    /// Canonical value to persist in an `.otp` field (raw Base32 for default SHA1/6/30 with no
+    /// issuer/account, or full canonical `otpauth://totp/...` URI preserving algorithm, digits,
+    /// period, issuer, and account, `F868`).
+    public let storedValue: String
     public let issuer: String?
     public let account: String?
     public let useSha256: Bool
@@ -16,6 +20,7 @@ public struct ParsedOTPConfig: Sendable, Equatable {
 
     public init(
         secret: String,
+        storedValue: String? = nil,
         issuer: String? = nil,
         account: String? = nil,
         useSha256: Bool = false,
@@ -23,6 +28,7 @@ public struct ParsedOTPConfig: Sendable, Equatable {
         digits: Int = 6
     ) {
         self.secret = secret
+        self.storedValue = storedValue ?? secret
         self.issuer = issuer
         self.account = account
         self.useSha256 = useSha256
@@ -36,10 +42,31 @@ public struct ParsedOTPConfig: Sendable, Equatable {
 public enum OTPAuthParser {
     private static let maxInputLength = 4096
 
+    private static func isStandaloneScheme(_ trimmed: String, prefixLower: String) -> Bool {
+        trimmed.lowercased().hasPrefix(prefixLower)
+            && trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+    }
+
+    /// Strict single-entry parser for interactive OTP imports (clipboard, QR scan, screen
+    /// capture, drag-and-drop, manual field input, browser capture). Delegates directly to Rust
+    /// core's `parse_single_otp_import` (`F854`) so conflicting query params, multi-account
+    /// Google migration URIs, and surrounding prose are rejected uniformly across platforms.
+    public static func parseSingleImport(_ raw: String) -> ParsedOTPConfig? {
+        RustCryptoCore.parseSingleOtpImport(raw)
+    }
+
     public static func parse(_ raw: String) -> ParsedOTPConfig? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.utf8.count <= maxInputLength else { return nil }
 
+        // Standalone URIs (e.g. `issuer=O'Reilly&algorithm=SHA256&digits=8`) must be parsed in
+        // full without pasted-prose delimiter truncation (`'` / `)` / `]`, `F444`).
+        if isStandaloneScheme(trimmed, prefixLower: "otpauth://") {
+            return parseOtpAuthURI(trimmed)
+        }
+        if isStandaloneScheme(trimmed, prefixLower: "otpauth-migration://") {
+            return parseGoogleMigrationURI(trimmed)
+        }
         if let uri = extractEmbeddedScheme(trimmed, prefixLower: "otpauth://") {
             return parseOtpAuthURI(uri)
         }
@@ -48,6 +75,93 @@ public enum OTPAuthParser {
         }
         guard let normalized = normalizeAndValidateBase32(trimmed) else { return nil }
         return ParsedOTPConfig(secret: normalized)
+    }
+
+    private static func countOtpSchemes(in lower: String) -> Int {
+        func count(_ needle: String) -> Int {
+            var total = 0
+            var searchStart = lower.startIndex
+            while let range = lower.range(of: needle, range: searchStart..<lower.endIndex) {
+                total += 1
+                searchStart = range.upperBound
+            }
+            return total
+        }
+        return count("otpauth://") + count("otpauth-migration://")
+    }
+
+    private static func parseLosslessSingleLine(_ line: String) -> [ParsedOTPConfig]? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+        let schemeCount = countOtpSchemes(in: lower)
+        if schemeCount > 1 {
+            let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard tokens.count >= schemeCount else { return nil }
+            var out: [ParsedOTPConfig] = []
+            out.reserveCapacity(tokens.count)
+            for token in tokens {
+                let tokenLow = token.lowercased()
+                guard countOtpSchemes(in: tokenLow) == 1 else { return nil }
+                if tokenLow.hasPrefix("otpauth-migration://") {
+                    guard let entries = parseGoogleMigrationURIAllLossless(token), !entries.isEmpty else {
+                        return nil
+                    }
+                    out.append(contentsOf: entries)
+                } else if tokenLow.hasPrefix("otpauth://") {
+                    guard let entry = parseOtpAuthURI(token) else { return nil }
+                    out.append(entry)
+                } else {
+                    return nil
+                }
+            }
+            return out.isEmpty ? nil : out
+        }
+        if schemeCount == 1 {
+            // Strict lossless contract (`F577`/`F595`): NEVER fall back to lossy embedded-URI
+            // extraction or allow trailing whitespace/tab + second Base32 seed!
+            guard trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
+            if lower.hasPrefix("otpauth-migration://") {
+                return parseGoogleMigrationURIAllLossless(trimmed)
+            }
+            if lower.hasPrefix("otpauth://") {
+                return parseOtpAuthURI(trimmed).map { [$0] }
+            }
+            return nil
+        }
+        guard !lower.contains("://"), let normalized = normalizeAndValidateBase32(trimmed) else {
+            return nil
+        }
+        return [ParsedOTPConfig(secret: normalized)]
+    }
+
+    /// Losslessly parses one or more TOTP entries (`F351`/`F444`/`F577`/`F578`).
+    /// Splits CR/LF/CRLF multi-line values and multi-account `otpauth-migration://` URIs strictly
+    /// so every seed is accounted for — returning `nil` if ANY line or entry is invalid, HOTP,
+    /// or prefixed with extra text rather than silently matching a subset during shred verification.
+    public static func parseAllLossless(_ raw: String) -> [ParsedOTPConfig]? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= maxInputLength else { return nil }
+
+        // Split on Unicode scalars (`\n` / `\r`) so CRLF (`\r\n`, a single Swift Character grapheme
+        // cluster) ALWAYS splits into separate lines (`F594`), matching Rust `totp.rs`!
+        let lines = trimmed.unicodeScalars
+            .split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return nil }
+        if lines.count == 1 {
+            return parseLosslessSingleLine(lines[0])
+        }
+        var out: [ParsedOTPConfig] = []
+        out.reserveCapacity(lines.count)
+        for line in lines {
+            guard let parsed = parseLosslessSingleLine(line), !parsed.isEmpty else {
+                return nil
+            }
+            out.append(contentsOf: parsed)
+        }
+        return out.isEmpty ? nil : out
     }
 
     private static func extractEmbeddedScheme(_ input: String, prefixLower: String) -> String? {
@@ -121,6 +235,81 @@ public enum OTPAuthParser {
         )
     }
 
+    /// The core's rule (`parse_google_migration_uri_all` in `core/crypto/src/totp.rs`), read off
+    /// the query as it is written: `data` spelled with escapes (`%64ata`) is the payload to some
+    /// readers and nothing to others, and an empty `data` beside a real one is a second value.
+    /// Such a link has no single meaning.
+    private static func googleMigrationQueryIsAmbiguous(_ uri: String) -> Bool {
+        guard let mark = uri.firstIndex(of: "?") else { return false }
+        var sawEmpty = false
+        var sawValue = false
+        for pair in uri[uri.index(after: mark)...].split(separator: "&", omittingEmptySubsequences: false) {
+            let equals = pair.firstIndex(of: "=")
+            let name = equals.map { pair[..<$0] } ?? pair
+            guard name.lowercased() == "data" else {
+                let spaced = name.replacingOccurrences(of: "+", with: " ")
+                let decoded = (spaced.removingPercentEncoding ?? spaced)
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if decoded == "data" { return true }
+                continue
+            }
+            let value = equals.map { String(pair[pair.index(after: $0)...]) } ?? ""
+            if (value.removingPercentEncoding ?? value).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                sawEmpty = true
+            } else {
+                sawValue = true
+            }
+        }
+        return sawEmpty && sawValue
+    }
+
+    private static func parseGoogleMigrationURIAllLossless(_ uri: String) -> [ParsedOTPConfig]? {
+        guard !googleMigrationQueryIsAmbiguous(uri),
+              let components = URLComponents(string: uri),
+              let queryItems = components.queryItems else {
+            return nil
+        }
+        // Reject ambiguous multiple distinct `data=` query payloads (`F631`, matching Rust `totp.rs`)
+        // so lossless migration preserves the full raw URI instead of silently dropping payload A or B!
+        var distinctData: [String] = []
+        for item in queryItems where item.name.lowercased() == "data" {
+            let trimmed = (item.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if !distinctData.contains(trimmed) {
+                distinctData.append(trimmed)
+            }
+        }
+        guard distinctData.count == 1, let b64Raw = distinctData.first else {
+            return nil
+        }
+        var norm = b64Raw
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+            .replacingOccurrences(of: " ", with: "+")
+        let rem = norm.count % 4
+        if rem > 0 { norm += String(repeating: "=", count: 4 - rem) }
+        guard let payload = Data(base64Encoded: norm) else { return nil }
+
+        let bytes = [UInt8](payload)
+        var pos = 0
+        var results: [ParsedOTPConfig] = []
+        while pos < bytes.count {
+            guard let tag = readVarint(bytes, &pos) else { return nil }
+            let field = tag >> 3
+            let wire = tag & 7
+            if field == 1 && wire == 2 {
+                guard let entry = readBytes(bytes, &pos),
+                      let parsed = parseMigrationEntry(entry) else {
+                    return nil
+                }
+                results.append(parsed)
+            } else if !skipField(bytes, &pos, wire: wire) {
+                return nil
+            }
+        }
+        return results.isEmpty ? nil : results
+    }
+
     private static func parseGoogleMigrationURI(_ uri: String) -> ParsedOTPConfig? {
         guard let components = URLComponents(string: uri),
               let b64Raw = components.queryItems?.first(where: { $0.name.lowercased() == "data" })?.value
@@ -170,14 +359,14 @@ public enum OTPAuthParser {
             case (1, 2):
                 secretData = readBytes(entry, &pos)
             case (2, 2):
-                if let b = readBytes(entry, &pos),
-                   let s = String(bytes: b, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                guard let b = readBytes(entry, &pos) else { return nil }
+                if let s = String(bytes: b, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !s.isEmpty {
                     name = s
                 }
             case (3, 2):
-                if let b = readBytes(entry, &pos),
-                   let s = String(bytes: b, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                guard let b = readBytes(entry, &pos) else { return nil }
+                if let s = String(bytes: b, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !s.isEmpty {
                     issuer = s
                 }
@@ -187,7 +376,11 @@ public enum OTPAuthParser {
                 else if v != 0 && v != 1 { return nil }
             case (5, 0):
                 guard let v = readVarint(entry, &pos) else { return nil }
-                digits = (v == 2) ? 8 : 6
+                // Google Authenticator protobuf DigitCount: 0=unspecified(6), 1=SIX(6), 2=EIGHT(8);
+                // reject unsupported digit enums so lossless export preserves raw URI (`F435`).
+                if v == 0 || v == 1 { digits = 6 }
+                else if v == 2 { digits = 8 }
+                else { return nil }
             case (6, 0):
                 guard let v = readVarint(entry, &pos) else { return nil }
                 otpType = v
@@ -196,7 +389,8 @@ public enum OTPAuthParser {
             }
         }
 
-        guard otpType != 1, let raw = secretData, let encoded = encodeBase32(raw),
+        // OtpType: 0=unspecified(TOTP), 1=HOTP (unsupported), 2=TOTP; reject unknown enum values (`F435`).
+        guard (otpType == 0 || otpType == 2), let raw = secretData, let encoded = encodeBase32(raw),
               let valid = normalizeAndValidateBase32(encoded)
         else {
             return nil
@@ -270,7 +464,8 @@ public enum OTPAuthParser {
     private static func readBytes(_ data: [UInt8], _ pos: inout Int) -> [UInt8]? {
         guard let len64 = readVarint(data, &pos),
               let len = Int(exactly: len64),
-              pos + len <= data.count
+              len >= 0,
+              len <= data.count - pos
         else { return nil }
         let slice = Array(data[pos..<(pos + len)])
         pos += len
@@ -280,9 +475,9 @@ public enum OTPAuthParser {
     private static func skipField(_ data: [UInt8], _ pos: inout Int, wire: UInt64) -> Bool {
         switch wire {
         case 0: return readVarint(data, &pos) != nil
-        case 1: guard pos + 8 <= data.count else { return false }; pos += 8; return true
+        case 1: guard data.count - pos >= 8 else { return false }; pos += 8; return true
         case 2: return readBytes(data, &pos) != nil
-        case 5: guard pos + 4 <= data.count else { return false }; pos += 4; return true
+        case 5: guard data.count - pos >= 4 else { return false }; pos += 4; return true
         default: return false
         }
     }
@@ -327,7 +522,7 @@ public enum AppleQRImageDecoder {
 
     public static func decodeOTP(from cgImage: CGImage) -> ParsedOTPConfig? {
         for payload in decodeQRPayloads(from: cgImage) {
-            if let parsed = OTPAuthParser.parse(payload) {
+            if let parsed = OTPAuthParser.parseSingleImport(payload) {
                 return parsed
             }
         }

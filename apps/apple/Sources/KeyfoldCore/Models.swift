@@ -631,6 +631,24 @@ public struct ExtraField: Identifiable, Codable, Sendable, Equatable {
         }
         return value
     }
+
+    /// Returns a copy with updated field values while preserving the existing field `id` and `type`
+    /// so protected primary username identity (`PRIMARY_PROTECTED_USERNAME_FIELD_ID`) survives edits (`F1133`).
+    public func updating(
+        label: String,
+        value: String,
+        region: String = "",
+        postal: String = ""
+    ) -> ExtraField {
+        ExtraField(
+            id: id,
+            type: type,
+            label: label,
+            value: value,
+            region: region,
+            postal: postal
+        )
+    }
 }
 
 /// Custom field section within one account (`name == ""` represents ungrouped top-level fields).
@@ -812,13 +830,14 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
         return (trimmed, "")
     }
 
-    /// Formats `host` + `port` into a compact single-line address (`10.24.0.15` or `10.24.0.15:2222`).
+    /// Formats core-resolved effective `host` + `port` into a compact single-line address
+    /// (`10.24.0.15` or `10.24.0.15:2222`, omitting default port 22 without exposing a superseded
+    /// inline port, `F1261`).
     public var formattedServerAddress: String {
-        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !h.isEmpty else { return "" }
-        let p = port.trimmingCharacters(in: .whitespacesAndNewlines)
-        if p.isEmpty || p == "22" { return h }
-        return h.contains(":") && !h.hasPrefix("[") ? "[\(h)]:\(p)" : "\(h):\(p)"
+        let ep = RustMigrationCore.resolveDevEndpoint(host: host, port: port)
+        guard !ep.host.isEmpty else { return "" }
+        if ep.port.isEmpty || ep.port == "22" { return ep.host }
+        return "\(ep.uriHost):\(ep.port)"
     }
 
     /// Parses `host[:port]` (or `[user@]host[:port]` / `ssh://...`) into `host` + `port` while preserving unshown fields.
@@ -845,18 +864,23 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
         return (copy, resolvedUser)
     }
 
-    /// Formats `host`, `port`, and `databaseName` into `host[:port][/db]`.
+    /// Core-resolved endpoint & explicit-first database fields (`F1261`/`F1291`).
+    public var resolvedDevEndpoint: RustMigrationCore.ResolvedDevEndpoint {
+        RustMigrationCore.resolveDevEndpoint(
+            host: host,
+            port: port,
+            jumpHost: jumpHost,
+            dbEngine: dbEngine,
+            databaseName: databaseName
+        )
+    }
+
+    /// Formats core-resolved effective `host`, `port`, and `databaseName` into `host[:port][/db]` (`F1261`/`F1291`).
     public var formattedDatabaseAddress: String {
-        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !h.isEmpty else { return "" }
-        let p = port.trimmingCharacters(in: .whitespacesAndNewlines)
-        let db = databaseName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hostPart: String
-        if p.isEmpty {
-            hostPart = h
-        } else {
-            hostPart = h.contains(":") && !h.hasPrefix("[") ? "[\(h)]:\(p)" : "\(h):\(p)"
-        }
+        let ep = resolvedDevEndpoint
+        guard !ep.uriHost.isEmpty else { return "" }
+        let db = ep.databaseName
+        let hostPart = ep.port.isEmpty ? ep.uriHost : "\(ep.uriHost):\(ep.port)"
         return db.isEmpty ? hostPart : "\(hostPart)/\(db)"
     }
 
@@ -953,6 +977,92 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
     }
 }
 
+/// Synced WebAuthn / FIDO2 Passkey stored inside a `LoginItem` (1Password-compatible model:
+/// a login item may contain a passkey alone with no password, or passkey + password + TOTP).
+/// Private key material is sealed inside the encrypted `KFR1` record and redacted in `Debug`.
+public struct PasskeyRecord: Identifiable, Codable, Sendable, Equatable, CustomDebugStringConvertible {
+    public var id: String { credentialId }
+    public var credentialId: String
+    public var rpId: String
+    public var rpName: String
+    public var userHandle: String
+    public var userName: String
+    public var userDisplayName: String
+    public var privateKeyPkcs8: String
+    public var coseAlgorithm: Int32
+    public var createdAtMs: Int64
+    public var lastUsedAtMs: Int64
+    public var origin: String
+    public var hmacSecret: String
+
+    public init(
+        credentialId: String,
+        rpId: String,
+        rpName: String = "",
+        userHandle: String = "",
+        userName: String = "",
+        userDisplayName: String = "",
+        privateKeyPkcs8: String,
+        coseAlgorithm: Int32 = -7,
+        createdAtMs: Int64 = Int64((Date().timeIntervalSince1970 * 1000.0).rounded()),
+        lastUsedAtMs: Int64 = Int64((Date().timeIntervalSince1970 * 1000.0).rounded()),
+        origin: String = "",
+        hmacSecret: String = ""
+    ) {
+        self.credentialId = credentialId
+        self.rpId = rpId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.rpName = rpName
+        self.userHandle = userHandle
+        self.userName = userName
+        self.userDisplayName = userDisplayName
+        self.privateKeyPkcs8 = privateKeyPkcs8
+        self.coseAlgorithm = coseAlgorithm
+        self.createdAtMs = createdAtMs
+        self.lastUsedAtMs = lastUsedAtMs
+        self.origin = origin.isEmpty ? "https://\(self.rpId)" : origin
+        self.hmacSecret = hmacSecret
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.credentialId = try c.decode(String.self, forKey: .credentialId)
+        self.rpId = (try c.decode(String.self, forKey: .rpId)).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.rpName = (try? c.decode(String.self, forKey: .rpName)) ?? ""
+        self.userHandle = (try? c.decode(String.self, forKey: .userHandle)) ?? ""
+        self.userName = (try? c.decode(String.self, forKey: .userName)) ?? ""
+        self.userDisplayName = (try? c.decode(String.self, forKey: .userDisplayName)) ?? ""
+        self.privateKeyPkcs8 = try c.decode(String.self, forKey: .privateKeyPkcs8)
+        self.coseAlgorithm = (try? c.decode(Int32.self, forKey: .coseAlgorithm)) ?? -7
+        self.createdAtMs = (try? c.decode(Int64.self, forKey: .createdAtMs)) ?? 0
+        self.lastUsedAtMs = (try? c.decode(Int64.self, forKey: .lastUsedAtMs)) ?? self.createdAtMs
+        let rawOrigin = (try? c.decode(String.self, forKey: .origin)) ?? ""
+        self.origin = rawOrigin.isEmpty ? "https://\(self.rpId)" : rawOrigin
+        self.hmacSecret = (try? c.decode(String.self, forKey: .hmacSecret)) ?? ""
+    }
+
+    public var credentialIDData: Data? { Data(base64URLFlexible: credentialId) }
+    public var userHandleData: Data { Data(base64URLFlexible: userHandle) ?? Data() }
+    public var privateKeyPkcs8Data: Data? { Data(base64URLFlexible: privateKeyPkcs8) }
+
+    public var createdAt: Date? {
+        createdAtMs > 0 ? Date(timeIntervalSince1970: Double(createdAtMs) / 1000.0) : nil
+    }
+
+    public var lastUsedAt: Date? {
+        lastUsedAtMs > 0 ? Date(timeIntervalSince1970: Double(lastUsedAtMs) / 1000.0) : nil
+    }
+
+    public var displayAccountLabel: String {
+        if !userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return userName }
+        if !userDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return userDisplayName }
+        return rpId
+    }
+
+    public var debugDescription: String {
+        "PasskeyRecord(rpId: \(rpId), user: \(userName), credId: \(credentialId.prefix(8))..., key: [REDACTED])"
+    }
+}
+
 /// Decrypted vault record held strictly in memory while the owning identity is unlocked.
 public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     public static let recentlyDeletedRetentionDays: Int = 30
@@ -989,6 +1099,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     public var devMeta: DevCredentialMeta
     public var isFavorite: Bool
     public var sections: [FieldSection]
+    public var passkeys: [PasskeyRecord]
     public var updatedAt: Date
     public var lastUsedAt: Date
     public var revisionID: Data // 32 bytes
@@ -1017,6 +1128,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         devMeta: DevCredentialMeta = DevCredentialMeta(),
         isFavorite: Bool = false,
         sections: [FieldSection]? = nil,
+        passkeys: [PasskeyRecord] = [],
         updatedAt: Date = Date(),
         lastUsedAt: Date = Date(),
         revisionID: Data,
@@ -1050,6 +1162,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
             }
             self.sections = [FieldSection(name: "", fields: baseFields)]
         }
+        self.passkeys = passkeys
         self.updatedAt = updatedAt
         self.lastUsedAt = lastUsedAt
         self.revisionID = revisionID
@@ -1078,6 +1191,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         devMeta: DevCredentialMeta = DevCredentialMeta(),
         isFavorite: Bool = false,
         sections: [FieldSection]? = nil,
+        passkeys: [PasskeyRecord] = [],
         updatedAt: Date = Date(),
         lastUsedAt: Date = Date(),
         revisionID: Data,
@@ -1106,6 +1220,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
             devMeta: devMeta,
             isFavorite: isFavorite,
             sections: sections,
+            passkeys: passkeys,
             updatedAt: updatedAt,
             lastUsedAt: lastUsedAt,
             revisionID: revisionID,
@@ -1135,6 +1250,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         case devMeta
         case isFavorite
         case sections
+        case passkeys
         case updatedAtMs
         case lastUsedAtMs
         case revisionIDBase64
@@ -1191,6 +1307,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.devMeta = (try? c.decode(DevCredentialMeta.self, forKey: .devMeta)) ?? DevCredentialMeta()
         self.isFavorite = (try? c.decode(Bool.self, forKey: .isFavorite)) ?? false
         self.sections = (try? c.decode([FieldSection].self, forKey: .sections)) ?? [FieldSection(name: "", fields: [])]
+        self.passkeys = (try? c.decode([PasskeyRecord].self, forKey: .passkeys)) ?? []
         let updatedMs = try c.decode(Int64.self, forKey: .updatedAtMs)
         let lastUsedMs = (try? c.decode(Int64.self, forKey: .lastUsedAtMs)) ?? updatedMs
         self.updatedAt = Date(timeIntervalSince1970: Double(updatedMs) / 1000.0)
@@ -1234,6 +1351,9 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         try c.encode(devMeta, forKey: .devMeta)
         try c.encode(isFavorite, forKey: .isFavorite)
         try c.encode(sections, forKey: .sections)
+        if !passkeys.isEmpty {
+            try c.encode(passkeys, forKey: .passkeys)
+        }
         try c.encode(Int64((updatedAt.timeIntervalSince1970 * 1000.0).rounded()), forKey: .updatedAtMs)
         try c.encode(Int64((lastUsedAt.timeIntervalSince1970 * 1000.0).rounded()), forKey: .lastUsedAtMs)
         try c.encode(revisionID.base64EncodedString(), forKey: .revisionIDBase64)
@@ -1255,10 +1375,31 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         return min(Self.recentlyDeletedRetentionDays, max(1, Int(ceil(remaining / 86_400.0))))
     }
 
+    public var hasPasskeys: Bool {
+        itemKind == .login && !passkeys.isEmpty
+    }
+
+    /// True when this login item uses passkey authentication with no traditional password (1Password model).
+    public var isPasskeyOnly: Bool {
+        hasPasskeys && password.isEmpty
+    }
+
+    public func passkeys(matchingRpID rpID: String) -> [PasskeyRecord] {
+        guard itemKind == .login, !passkeys.isEmpty else { return [] }
+        let norm = rpID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !norm.isEmpty else { return [] }
+        return passkeys.filter { $0.rpId == norm }
+    }
+
     /// Unique grouping key: registrable site domain for domain-bound logins; isolated item key otherwise.
     public var groupKey: String {
-        if itemKind == .login, let primary = domains.first, !primary.isEmpty {
-            return DomainDirectory.registrableDomain(for: primary)
+        if itemKind == .login {
+            if let primary = domains.first, !primary.isEmpty {
+                return DomainDirectory.registrableDomain(for: primary)
+            }
+            if let rp = passkeys.first?.rpId, !rp.isEmpty {
+                return DomainDirectory.registrableDomain(for: rp)
+            }
         }
         return "item:\(id.uuidString)"
     }
@@ -1299,13 +1440,15 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
                 .filter { !$0.isEmpty }
             return parts.isEmpty ? "API / AK-SK" : parts.prefix(2).joined(separator: " · ")
         case .server:
-            let host = devMeta.host.isEmpty ? domain : devMeta.host
-            let port = devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
-            let addr = (port.isEmpty || port == "22") ? host : "\(host):\(port)"
+            let rawHost = devMeta.host.isEmpty ? domain : devMeta.host
+            let ep = RustMigrationCore.resolveDevEndpoint(host: rawHost, port: devMeta.port)
+            let addr = (ep.port.isEmpty || ep.port == "22") ? ep.host : "\(ep.uriHost):\(ep.port)"
             return username.isEmpty ? addr : "\(username)@\(addr)"
         case .database:
-            let eng = devMeta.dbEngine.trimmingCharacters(in: .whitespacesAndNewlines)
-            let target = devMeta.databaseName.isEmpty ? devMeta.host : "\(devMeta.host)/\(devMeta.databaseName)"
+            let ep = resolvedDevEndpoint
+            let eng = ep.dbEngine
+            let host = ep.host.isEmpty ? devMeta.host : ep.host
+            let target = ep.databaseName.isEmpty ? host : "\(host)/\(ep.databaseName)"
             return eng.isEmpty ? target : "\(eng) · \(target)"
         case .secureNote:
             let fmt = devMeta.noteFormat.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1314,6 +1457,13 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
             }
             return kfTr("kind.secureNote")
         }
+    }
+
+    /// Core-resolved effective network endpoint (`host`, RFC 3986 `uriHost`, `port`, single-line
+    /// SSH `-J` `jumpHost`, and explicit-first Database `dbEngine`/`databaseName`/`defaultDbPort`)
+    /// without mutating stored display `devMeta` (`F1256`/`F1271`/`F1291`).
+    public var resolvedDevEndpoint: RustMigrationCore.ResolvedDevEndpoint {
+        devMeta.resolvedDevEndpoint
     }
 
     /// One-click developer snippet (ENV export / SSH command / DB DSN / Note text).
@@ -1338,19 +1488,21 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
             }
             return nil
         case .server:
-            let host = devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !host.isEmpty else { return nil }
+            guard !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let ep = resolvedDevEndpoint
+            guard !ep.host.isEmpty else { return nil }
             let user = username.isEmpty ? "root" : username
-            let port = devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
-            let portArg = (!port.isEmpty && port != "22") ? " -p \(port)" : ""
-            let jumpArg = !devMeta.jumpHost.isEmpty ? " -J \(devMeta.jumpHost)" : ""
-            return (kfTr("dev.quickCopySsh"), "ssh\(jumpArg) \(user)@\(host)\(portArg)")
+            let portArg = (!ep.port.isEmpty && ep.port != "22") ? " -p \(ep.port)" : ""
+            let jumpArg = !ep.jumpHost.isEmpty ? " -J \(ep.jumpHost)" : ""
+            return (kfTr("dev.quickCopySsh"), "ssh\(jumpArg) \(user)@\(ep.host)\(portArg)")
         case .database:
-            let host = devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !host.isEmpty else { return nil }
-            let eng = devMeta.dbEngine.lowercased()
-            let port = devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
-            let db = devMeta.databaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let ep = resolvedDevEndpoint
+            guard !ep.uriHost.isEmpty else { return nil }
+            let host = ep.uriHost
+            let eng = ep.dbEngine.lowercased()
+            let port = ep.port
+            let db = ep.databaseName
             if eng.contains("redis") {
                 let p = port.isEmpty ? "6379" : port
                 let auth = password.isEmpty ? "" : ":\(password)@"
@@ -1358,7 +1510,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
             } else if eng.contains("mongo") {
                 let p = port.isEmpty ? "27017" : port
                 return ("\(kfTr("dev.quickCopyDb")) (MongoDB)", "mongodb://\(username):\(password)@\(host):\(p)/\(db)")
-            } else if eng.contains("mysql") {
+            } else if eng.contains("mysql") || eng.contains("maria") {
                 let p = port.isEmpty ? "3306" : port
                 return ("\(kfTr("dev.quickCopyDb")) (MySQL)", "mysql://\(username):\(password)@\(host):\(p)/\(db)")
             } else {

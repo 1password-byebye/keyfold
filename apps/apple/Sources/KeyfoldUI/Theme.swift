@@ -694,6 +694,25 @@ public struct OTPHeroCard: View {
         self.onCopy = onCopy
     }
 
+    /// The display refreshes on a timer. Copy from the field at tap time, including
+    /// its URI algorithm, digit count and period, even if the last timer tick was late.
+    public init(
+        field: ExtraField,
+        displayed: TotpOutput,
+        embedded: Bool = false,
+        onCopy: @escaping (String) -> Void
+    ) {
+        self.init(
+            caption: field.label.isEmpty ? kfTr("otp.labelDefault") : field.label,
+            codeFormatted: displayed.formatted,
+            remainingSeconds: displayed.remainingSeconds,
+            embedded: embedded
+        ) {
+            guard let current = try? RustCryptoCore.computeTotp(base32Secret: field.value) else { return }
+            onCopy(current.digits)
+        }
+    }
+
     /// The last five seconds turn the ring amber so a code about to expire isn't copied by mistake.
     private var isExpiring: Bool { remainingSeconds <= 5 }
 
@@ -1050,3 +1069,64 @@ public struct DesignToastBanner: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
+
+// MARK: - Import in progress
+
+/// Covers a window while a migration import owns the vault (`VaultController.isImportInProgress`).
+/// Editing is refused during an import, so the controls that would be refused are put out of
+/// reach instead of failing one by one. Locking stays possible and ends the import.
+public struct ImportInProgressOverlay: View {
+    let onLock: () -> Void
+
+    public init(onLock: @escaping () -> Void) {
+        self.onLock = onLock
+    }
+
+    public var body: some View {
+        ZStack {
+            // Opaque enough to read as "busy", and hit-testable so nothing below is reached.
+            Indigo21.bg.opacity(0.96).ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                ProgressView()
+                    .controlSize(.large)
+                Text(kfTr("migrate.committing"))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Indigo21.ink)
+                Text(kfTr("migrate.busy"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Indigo21.sub)
+                    .multilineTextAlignment(.center)
+                Button(kfTr("app.lock"), action: onLock)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Indigo21.brand)
+                    .buttonStyle(.plain)
+                    .padding(.top, 10)
+            }
+            .padding(32)
+        }
+        .accessibilityAddTraits(.isModal)
+    }
+}
+
+private struct BlockedWhileImporting: ViewModifier {
+    @ObservedObject var vault: VaultController
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if vault.isImportInProgress {
+                ImportInProgressOverlay { vault.lockCurrentSession() }
+                    .transition(.opacity)
+            }
+        }
+    }
+}
+
+public extension View {
+    /// Covers this view for as long as an import owns `vault`. Put it on every root a user
+    /// can reach during an import: the app's root view, and a sheet that starts an import.
+    func blockedWhileImporting(_ vault: VaultController) -> some View {
+        modifier(BlockedWhileImporting(vault: vault))
+    }
+}
+

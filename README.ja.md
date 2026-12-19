@@ -70,12 +70,14 @@ flowchart LR
 
 ---
 
-## ワンクリック移行センター（1Password 対応済み + 他サービス予約）
+## パスワードとパスキーの移行
 
-共有ゼロ依存 Rust エンジン [`core/migration`](core/migration/) により **macOS** と **Windows** で利用可能：
+[共通の移行エンジン](core/migration/)は、1Password の `.1pux` と CSV、Apple の「パスワード」の CSV、FIDO CXF v1 ファイルに対応しています。プレビューと警告を確認してから、重複する項目をスキップするか、上書きするか、両方残すかを選べます。
 
-- **1Password（利用可能）**：**`.1pux`（1Password 8 ZIP）**・**`.csv`** のドラッグ＆ドロップ移行（5 種別・SSH 鍵・TOTP・カスタムセクション完全保持、重複ポリシー選択、移行後の**一時平文ファイルゼロ上書き完全消去**対応）および **1Password CLI (`op`) ゼロディスク直接移行**（Touch ID / Windows Hello）。
-- **予約済みプロバイダ（近日対応）**：`Apple パスワード（CSV / CXF）`、`Chrome / Edge`、`Bitwarden / Vaultwarden`、`KeePass / KeePassXC`。
+- macOS と Windows では、ファイルをドラッグして読み込めます。1Password CLI（`op`）を使えば、ファイルを書き出さずに直接読み込めます。`.1pux` にはログイン、API 認証情報、サーバー、SSH 鍵、データベース、セキュアノート、ワンタイムコード、お気に入り、カスタムフィールドを含めることができます。
+- パスキーの移行には、iOS、iPadOS、macOS のバージョン 26 以降で対応アプリ間の資格情報交換（CXP）を利用できます。CXF ファイルでの移行も可能です。**CXF ファイルは暗号化されておらず、秘密鍵が含まれる場合があります。** 読み込み後も元のファイルは残ります。デスクトップ版では結果を確認した後、別途確認操作を行うと、元のファイルをゼロで上書きして削除できます。
+
+Chrome / Edge、Bitwarden / Vaultwarden、KeePass / KeePassXC 専用のインポート機能は計画段階です。詳しくは[製品仕様と受け入れテストの例（簡体字中国語）](docs/product.md)をご覧ください。
 
 ---
 

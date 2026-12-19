@@ -604,6 +604,7 @@ dependencies = [
 name = "keyfold-migration"
 version = "0.1.0"
 dependencies = [
+ "keyfold-crypto",
  "zeroize",
 ]
 

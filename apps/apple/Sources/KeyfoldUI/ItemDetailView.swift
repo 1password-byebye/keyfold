@@ -7,6 +7,13 @@ import UIKit
 import AppKit
 #endif
 
+/// Scopes custom-field reveal state to `(itemID, fieldID)` so items sharing the sentinel
+/// protected primary username field UUID never inherit each other's reveal state (`F1134`).
+struct RevealedFieldKey: Hashable {
+    let itemID: UUID
+    let fieldID: UUID
+}
+
 /// Account Detail screen matching `01 账号详情` (`edit-account-light.png`) and
 /// `03 按组查看账号信息` (`fields-light.png` / `fields-dark.png`).
 public struct ItemDetailView: View {
@@ -16,7 +23,7 @@ public struct ItemDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var revealPassword: Bool = false
-    @State private var revealedExtraFieldIDs: Set<UUID> = []
+    @State private var revealedExtraFieldKeys: Set<RevealedFieldKey> = []
     @State private var collapsedSectionIDs: Set<UUID> = []
 
     @State private var showSwitchAccountSheet: Bool = false
@@ -260,6 +267,13 @@ public struct ItemDetailView: View {
                             }
                         }
 
+                        // Synced Passkeys Section (1Password-style: coexists with password or standalone passwordless)
+                        if item.itemKind == .login && !item.passkeys.isEmpty {
+                            PasskeysSectionCard(item: item, vault: vault) { msg in
+                                showToast(msg)
+                            }
+                        }
+
                         // Structured Developer / Infrastructure Metadata + Quick Copy Snippet
                         if item.itemKind != .login {
                             DevItemMetadataDetailSection(item: item) { value, label in
@@ -450,7 +464,7 @@ public struct ItemDetailView: View {
                         onSelect: { id in
                             currentItemID = id
                             revealPassword = false
-                            revealedExtraFieldIDs.removeAll()
+                            revealedExtraFieldKeys.removeAll()
                             vault.markAccountUsed(id)
                         },
                         onAddSamePlatform: {
@@ -515,6 +529,10 @@ public struct ItemDetailView: View {
         }
         .onReceive(timer) { now = $0 }
         .onAppear { vault.markAccountUsed(currentItemID) }
+        .onChange(of: currentItemID) { _, _ in
+            revealPassword = false
+            revealedExtraFieldKeys.removeAll()
+        }
     }
 
     private func quickActions(for item: LoginItem) -> some View {
@@ -601,7 +619,9 @@ public struct ItemDetailView: View {
                         } else {
                             collapsedSectionIDs.insert(section.id)
                             // Re-hide secrets when collapsing group (`interaction.js`).
-                            for f in section.fields { revealedExtraFieldIDs.remove(f.id) }
+                            for f in section.fields {
+                                revealedExtraFieldKeys.remove(RevealedFieldKey(itemID: currentItemID, fieldID: f.id))
+                            }
                         }
                     }
                 } label: {
@@ -644,19 +664,49 @@ public struct ItemDetailView: View {
             base32Secret: field.value,
             timestamp: UInt64(now.timeIntervalSince1970)
         ) {
-            OTPHeroCard(
-                caption: field.label.isEmpty ? "动态验证码" : field.label,
-                codeFormatted: totp.formatted,
-                remainingSeconds: totp.remainingSeconds,
-                embedded: embedded
-            ) {
-                copyEphemeral(totp.digits, label: "验证码")
+            OTPHeroCard(field: field, displayed: totp, embedded: embedded) { digits in
+                copyEphemeral(digits, label: kfTr("otp.labelDefault"))
             }
+        } else {
+            let revealKey = RevealedFieldKey(itemID: currentItemID, fieldID: field.id)
+            let isShown = revealedExtraFieldKeys.contains(revealKey)
+            HStack(spacing: 12) {
+                ExtraFieldIconBadge(type: .otp, size: 35, cornerRadius: 11)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(field.label.isEmpty ? "动态验证码" : field.label)
+                        .font(.system(size: 14))
+                        .foregroundStyle(Indigo21.sub)
+                    Text(isShown ? field.value : "••••••••••")
+                        .font(.system(size: 16, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Indigo21.ink)
+                }
+                Spacer()
+                Button {
+                    if isShown { revealedExtraFieldKeys.remove(revealKey) }
+                    else { revealedExtraFieldKeys.insert(revealKey) }
+                } label: {
+                    Image(systemName: isShown ? "eye.slash" : "eye")
+                        .foregroundStyle(Indigo21.sub)
+                }
+                .buttonStyle(.plain)
+                if isShown {
+                    Button {
+                        copyEphemeral(field.value, label: field.label.isEmpty ? "OTP 密钥" : field.label)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .foregroundStyle(Indigo21.brand)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
 
     private func savedFieldRow(_ field: ExtraField) -> some View {
-        let isShown = revealedExtraFieldIDs.contains(field.id)
+        let revealKey = RevealedFieldKey(itemID: currentItemID, fieldID: field.id)
+        let isShown = revealedExtraFieldKeys.contains(revealKey)
         let displayedText = (field.type.isSecret && !isShown) ? "••••••••••" : (field.type == .address ? field.displayPreview : field.value)
 
         return HStack(spacing: 12) {
@@ -677,10 +727,10 @@ public struct ItemDetailView: View {
             if field.type.isSecret {
                 Button {
                     if isShown {
-                        revealedExtraFieldIDs.remove(field.id)
+                        revealedExtraFieldKeys.remove(revealKey)
                     } else {
                         // Only keep one revealed custom secret at a time (`fields.js`).
-                        revealedExtraFieldIDs = [field.id]
+                        revealedExtraFieldKeys = [revealKey]
                     }
                 } label: {
                     Image(systemName: isShown ? "eye.slash" : "eye")
@@ -1012,15 +1062,22 @@ public struct DevItemMetadataDetailSection: View {
             let prefix = p.isEmpty ? "API" : p
             return item.username.isEmpty ? "export \(prefix)_API_KEY='••••••'" : "export \(prefix)_ACCESS_KEY_ID / SECRET_ACCESS_KEY"
         case .server:
-            let host = item.devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ep = item.resolvedDevEndpoint
             let user = item.username.isEmpty ? "root" : item.username
-            let port = item.devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
-            let pArg = (!port.isEmpty && port != "22") ? " -p \(port)" : ""
-            return "ssh \(user)@\(host)\(pArg)"
+            let pArg = (!ep.port.isEmpty && ep.port != "22") ? " -p \(ep.port)" : ""
+            let jArg = !ep.jumpHost.isEmpty ? " -J \(ep.jumpHost)" : ""
+            return "ssh\(jArg) \(user)@\(ep.host)\(pArg)"
         case .database:
-            let eng = item.devMeta.dbEngine.isEmpty ? "postgresql" : item.devMeta.dbEngine.lowercased()
-            let auth = item.username.isEmpty ? "" : (item.password.isEmpty ? "\(item.username)@" : "\(item.username):••••••@")
-            return "\(eng)://\(auth)\(item.devMeta.host)/\(item.devMeta.databaseName)"
+            let ep = item.resolvedDevEndpoint
+            let eng = ep.dbEngine.isEmpty ? "postgresql" : ep.dbEngine.lowercased()
+            let scheme = eng.contains("redis") ? "redis" : eng.contains("mongo") ? "mongodb" : (eng.contains("mysql") || eng.contains("maria")) ? "mysql" : "postgresql"
+            let auth = scheme == "redis"
+                ? (item.password.isEmpty ? "" : ":••••••@")
+                : (item.username.isEmpty ? "" : (item.password.isEmpty ? "\(item.username)@" : "\(item.username):••••••@"))
+            let defaultPort = eng.contains("redis") ? "6379" : eng.contains("mongo") ? "27017" : (eng.contains("mysql") || eng.contains("maria")) ? "3306" : "5432"
+            let p = ep.port.isEmpty ? defaultPort : ep.port
+            let db = scheme == "redis" && ep.databaseName.isEmpty ? "0" : ep.databaseName
+            return "\(scheme)://\(auth)\(ep.uriHost):\(p)/\(db)"
         case .secureNote:
             return "已加密正文（点击安全复制到临时剪贴板）"
         case .login:

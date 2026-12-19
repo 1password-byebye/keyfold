@@ -44,6 +44,9 @@
   "app_close": {
     "message": "Закрыть"
   },
+  "app_confirm": {
+    "message": "Подтвердить"
+  },
   "app_copied": {
     "message": "Скопировано: {label}"
   },
@@ -1310,6 +1313,15 @@
   "lang_zhHant": {
     "message": "繁體中文"
   },
+  "migrate_busy": {
+    "message": "Идёт импорт. Повторите попытку после его завершения."
+  },
+  "migrate_chooseAppleFile": {
+    "message": "Выбрать экспорт Паролей Apple (.cxf / .csv)"
+  },
+  "migrate_chooseCxfFile": {
+    "message": "Выбрать экспорт CXF (.cxf / .json)"
+  },
   "migrate_chooseFile": {
     "message": "Выбрать экспорт 1Password (.1pux / .csv)"
   },
@@ -1340,11 +1352,26 @@
   "migrate_commitBtn": {
     "message": "Импортировать записи ({count})"
   },
+  "migrate_commitFailed": {
+    "message": "Ошибка импорта: не удалось сохранить {failed} записей. Проверьте подробности ниже."
+  },
+  "migrate_commitPartial": {
+    "message": "Импортировано частично: добавлено {imported}, обновлено {updated}, пропущено {skipped}, ошибок: {failed}."
+  },
+  "migrate_commitRefreshFailed": {
+    "message": "Добавлено {imported}, обновлено {updated}, пропущено {skipped}, не сохранено {failed}. Не удалось перечитать хранилище. Сохраните исходный файл и проверьте результат после повторной разблокировки."
+  },
   "migrate_commitSuccess": {
     "message": "✓ Миграция завершена! Добавлено: {imported}, обновлено: {updated}, пропущено дублей: {skipped}."
   },
   "migrate_committing": {
     "message": "Шифрование и сохранение записей…"
+  },
+  "migrate_cxpImportSub": {
+    "message": "В 1Password, Apple Passwords или Google Password Manager выберите «Экспорт → Keyfold» для переноса ключей доступа без открытых файлов."
+  },
+  "migrate_cxpImportTitle": {
+    "message": "Прямой импорт между приложениями (CXP)"
   },
   "migrate_dedupKeepBoth": {
     "message": "Сохранять все как новые"
@@ -1358,11 +1385,62 @@
   "migrate_dedupSkip": {
     "message": "Пропускать существующие (Рекомендуется)"
   },
+  "migrate_dropAppleTitle": {
+    "message": "Перетащите .cxf / .csv сюда или нажмите для выбора"
+  },
+  "migrate_dropCxfTitle": {
+    "message": "Перетащите .cxf / .json сюда или нажмите для выбора"
+  },
   "migrate_dropSub": {
     "message": "Файл читается на устройстве и никуда не отправляется."
   },
   "migrate_dropTitle": {
     "message": "Перетащите .1pux / .csv сюда или нажмите для выбора"
+  },
+  "migrate_errDamagedSourceItem": {
+    "message": "Импортируемая запись содержит повреждённые учётные данные. Существующая запись в хранилище сохранена и не перезаписана."
+  },
+  "migrate_errPasskeyConflict": {
+    "message": "В хранилище (включая архив и недавно удалённые) уже есть этот ключ доступа с другим закрытым ключом. Существующий сохранён, эта запись не импортирована."
+  },
+  "migrate_errSessionClosed": {
+    "message": "Сеанс импорта завершён. Оставшиеся записи не сохранены."
+  },
+  "migrate_errStoreUnreadable": {
+    "message": "Не удалось прочитать хранилище."
+  },
+  "migrate_errTargetChanged": {
+    "message": "Запись изменилась во время импорта. В неё ничего не записано."
+  },
+  "migrate_errTargetMissing": {
+    "message": "Запись не существует или была удалена."
+  },
+  "migrate_errTitle": {
+    "message": "Ошибка миграции"
+  },
+  "migrate_exportCxfBtn": {
+    "message": "Экспорт в FIDO CXF (с ключами доступа)"
+  },
+  "migrate_exportCxfConfirm": {
+    "message": "Я понимаю риск, экспортировать"
+  },
+  "migrate_exportCxfFileBtn": {
+    "message": "Экспорт незашифрованного файла .cxf"
+  },
+  "migrate_exportCxfHmacOmitted": {
+    "message": "⚠ {title} ({count} расширений HMAC ключей доступа пропущено из-за ограничений Apple CXP — используйте экспорт файла .cxf для их сохранения)"
+  },
+  "migrate_exportCxfSub": {
+    "message": "Стандартный файл CXF v1 не зашифрован и содержит пароли и закрытые ключи Passkey в открытом виде. При возможности используйте системный CXP."
+  },
+  "migrate_exportCxfTargetPlaceholder": {
+    "message": "Оставьте пустым, чтобы открыть системный диалог сохранения (или укажите путь к файлу .cxf)"
+  },
+  "migrate_exportCxfWarnBody": {
+    "message": "Стандартный файл FIDO CXF НЕ зашифрован и содержит открытые пароли, секреты TOTP и закрытые ключи Passkey. Не сохраняйте его в iCloud/OneDrive и удалите сразу после переноса."
+  },
+  "migrate_exportCxfWarnTitle": {
+    "message": "Экспортировать незашифрованный файл .cxf?"
   },
   "migrate_guideStep1": {
     "message": "1. Откройте 1Password 8 Desktop и выберите Файл → Экспорт → Хранилище."
@@ -1382,6 +1460,9 @@
   "migrate_previewFormat": {
     "message": "Формат: {format} · готово записей: {count}"
   },
+  "migrate_previewPasskey": {
+    "message": "Ключей доступа (Passkey): {count}"
+  },
   "migrate_previewSkipped": {
     "message": "Пропущено {count} удалённых/пустых записей"
   },
@@ -1395,7 +1476,7 @@
     "message": "Apple Passwords"
   },
   "migrate_provider_appleDesc": {
-    "message": "Импорт из этого источника пока недоступен"
+    "message": "Поддерживается экспорт Apple Passwords CXF / CXP (с ключами доступа) и .csv."
   },
   "migrate_provider_bitwarden": {
     "message": "Bitwarden / Vaultwarden"
@@ -1409,6 +1490,12 @@
   "migrate_provider_chromeDesc": {
     "message": "Импорт из этого источника пока недоступен"
   },
+  "migrate_provider_cxf": {
+    "message": "Ключи доступа / FIDO CXF"
+  },
+  "migrate_provider_cxfDesc": {
+    "message": "Зашифрованный обмен FIDO CXP/CXF и импорт/экспорт .cxf (1Password, Apple, Google)."
+  },
   "migrate_provider_keepass": {
     "message": "KeePass / KeePassXC"
   },
@@ -1421,11 +1508,23 @@
   "migrate_provider_onepasswordDesc": {
     "message": "Используйте файл .1pux или .csv либо импортируйте напрямую через 1Password CLI."
   },
+  "migrate_shredConfirmAction": {
+    "message": "Уничтожить файл"
+  },
+  "migrate_shredConfirmBody": {
+    "message": "Вы проверили итоги импорта и хотите перезаписать нулями и безвозвратно удалить исходный файл экспорта? Действие необратимо; если файл был изменён после предпросмотра, удаление будет отменено."
+  },
+  "migrate_shredConfirmTitle": {
+    "message": "Безопасно уничтожить исходный файл"
+  },
+  "migrate_shredFailed": {
+    "message": "Не удалось безопасно уничтожить исходный файл (возможно, он был перемещён, изменён или сеанс сменился)."
+  },
+  "migrate_shredManualBtn": {
+    "message": "Безопасно уничтожить исходный файл"
+  },
   "migrate_shredSuccess": {
     "message": "Файл экспорта перезаписан и удалён."
-  },
-  "migrate_shredToggle": {
-    "message": "После успешного импорта перезаписать и удалить исходный файл экспорта"
   },
   "migrate_sourceVaultsDetected": {
     "message": "Обнаружены исходные хранилища: {vaults}"
@@ -1450,6 +1549,9 @@
   },
   "migrate_title": {
     "message": "Центр миграции в один клик"
+  },
+  "migrate_untitledItem": {
+    "message": "Без названия"
   },
   "migrate_vaultModeLabel": {
     "message": "Целевые хранилища"
@@ -1529,11 +1631,17 @@
   "otp_errClipboardInvalid": {
     "message": "В буфере обмена нет подходящего ключа, ссылки или QR-кода."
   },
+  "otp_errComputeRetry": {
+    "message": "Не удалось вычислить код подтверждения. Повторите попытку позже."
+  },
   "otp_errNoQrInImage": {
     "message": "QR-код для двухэтапной проверки не найден. Попробуйте более чёткое изображение."
   },
   "otp_errNoQrInTab": {
     "message": "В видимой области вкладки не найден QR-код."
+  },
+  "otp_errRevealRawSecret": {
+    "message": "Не удалось вычислить код. Сначала нажмите «Показать», чтобы скопировать исходный секрет."
   },
   "otp_fieldPlaceholder": {
     "message": "Введите ключ или ссылку либо отсканируйте QR-код"
@@ -1595,6 +1703,9 @@
   "otp_liveValid": {
     "message": "✓ Верно · Текущий код {code} (осталось {seconds} с)"
   },
+  "otp_rawSecretLabel": {
+    "message": "Секрет OTP"
+  },
   "otp_readClipboard": {
     "message": "Буфер (текст/фото)"
   },
@@ -1648,6 +1759,102 @@
   },
   "otp_srcScreenWindow": {
     "message": "QR из окна экрана"
+  },
+  "passkey_badge": {
+    "message": "Passkey"
+  },
+  "passkey_count": {
+    "message": "Ключей доступа: {count}"
+  },
+  "passkey_createdAt": {
+    "message": "Создан {date}"
+  },
+  "passkey_delete": {
+    "message": "Удалить ключ доступа"
+  },
+  "passkey_deleteMsg": {
+    "message": "Вы больше не сможете входить на {rpId} с этим ключом доступа. Убедитесь, что настроен запасной способ входа."
+  },
+  "passkey_deleteTitle": {
+    "message": "Удалить ключ доступа?"
+  },
+  "passkey_deletedToast": {
+    "message": "Ключ доступа для {rpId} удалён"
+  },
+  "passkey_errAssertionFailed": {
+    "message": "Не удалось войти с ключом доступа. Повторите попытку."
+  },
+  "passkey_errAssetLinksFailed": {
+    "message": "Не удалось проверить авторизацию приложения через Digital Asset Links для этого домена."
+  },
+  "passkey_errBrowserNotAuthorized": {
+    "message": "Этот браузер не авторизован запрашивать ключи доступа от имени сайтов."
+  },
+  "passkey_errCallerUnverified": {
+    "message": "Не удалось проверить вызывающее приложение или браузер."
+  },
+  "passkey_errCreateFailed": {
+    "message": "Не удалось создать ключ доступа. Повторите попытку."
+  },
+  "passkey_errInvalidOrigin": {
+    "message": "Адрес сайта или идентификатор домена (RP ID) недействителен либо не совпадает."
+  },
+  "passkey_errScopeMismatch": {
+    "message": "Этот ключ доступа больше не соответствует текущему хранилищу или сайту."
+  },
+  "passkey_errVaultLocked": {
+    "message": "Хранилище заблокировано. Разблокируйте Keyfold и повторите попытку."
+  },
+  "passkey_excludedAutoFillSub": {
+    "message": "В этом хранилище уже есть подходящий ключ доступа для этого сайта (повторная регистрация исключена сайтом)."
+  },
+  "passkey_excludedSub": {
+    "message": "В Keyfold уже есть подходящий ключ доступа для {rpId}. Выберите «Системный / аппаратный ключ» ниже, чтобы зарегистрировать дополнительный аутентификатор."
+  },
+  "passkey_fallbackSystem": {
+    "message": "Системный / аппаратный ключ"
+  },
+  "passkey_noMatching": {
+    "message": "Ключи доступа для {rpId} не найдены"
+  },
+  "passkey_passwordlessBadge": {
+    "message": "Только Passkey · Без пароля"
+  },
+  "passkey_privateKeyProtected": {
+    "message": "Закрытый ключ зашифрован сквозным шифрованием и не отображается"
+  },
+  "passkey_registerConfirm": {
+    "message": "Создать и сохранить"
+  },
+  "passkey_registerSub": {
+    "message": "Генерирует пару ключей P-256 локально, шифрует в хранилище и синхронизирует между устройствами."
+  },
+  "passkey_registerTitle": {
+    "message": "Создать ключ доступа"
+  },
+  "passkey_reportExcludedBtn": {
+    "message": "Сообщить, что уже зарегистрирован"
+  },
+  "passkey_rpId": {
+    "message": "Домен (RP ID)"
+  },
+  "passkey_saveTargetAttach": {
+    "message": "Прикрепить к записи: {title}"
+  },
+  "passkey_saveTargetNew": {
+    "message": "Создать запись только с Passkey (без пароля)"
+  },
+  "passkey_signInConfirm": {
+    "message": "Войти с ключом доступа"
+  },
+  "passkey_signInTitle": {
+    "message": "Вход по ключу доступа"
+  },
+  "passkey_title": {
+    "message": "Ключи доступа"
+  },
+  "passkey_userLabel": {
+    "message": "Аккаунт"
   },
   "perm_android_screenQrBody": {
     "message": "После распознавания сканирование остановится. Изображения не сохраняются."

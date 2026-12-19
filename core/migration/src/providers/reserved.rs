@@ -1,4 +1,4 @@
-//! Reserved future migration providers (Apple Passwords, Chrome/Edge, Bitwarden, KeePass).
+//! Reserved future migration providers (Chrome/Edge, Bitwarden, KeePass).
 //! Registered in `MigrationRegistry` so UI and FFI layers automatically discover both active
 //! and upcoming providers without changing any API contracts later.
 
@@ -6,36 +6,6 @@ use crate::{
     MigrationError, MigrationPreview, MigrationProviderDescriptor, MigrationProviderStatus,
     MigrationSourceId, VaultImporter,
 };
-
-#[derive(Debug)]
-pub struct ApplePasswordsPlaceholder;
-
-impl VaultImporter for ApplePasswordsPlaceholder {
-    fn descriptor(&self) -> MigrationProviderDescriptor {
-        MigrationProviderDescriptor {
-            id: MigrationSourceId::ApplePasswords,
-            display_name: "Apple Passwords",
-            status: MigrationProviderStatus::ComingSoon,
-            supported_extensions: &["csv", "cxf"],
-            supports_live_cli: false,
-            formats_summary: ".csv / Apple CXF (macOS & iOS Passwords.app)",
-        }
-    }
-
-    fn can_handle(&self, _filename: &str, _bytes: &[u8]) -> bool {
-        false
-    }
-
-    fn parse_bytes(
-        &self,
-        _filename: &str,
-        _bytes: &[u8],
-    ) -> Result<MigrationPreview, MigrationError> {
-        Err(MigrationError::ProviderNotYetImplemented(
-            MigrationSourceId::ApplePasswords,
-        ))
-    }
-}
 
 #[derive(Debug)]
 pub struct ChromeEdgePlaceholder;

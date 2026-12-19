@@ -9,4 +9,5 @@ description = "Extensible zero-dependency vault migration engine (1Password .1pu
 workspace = true
 
 [dependencies]
+keyfold-crypto = { path = "../crypto" }
 zeroize = { version = "1.9", features = ["derive"] }

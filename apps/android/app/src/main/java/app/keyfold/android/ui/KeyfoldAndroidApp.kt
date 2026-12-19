@@ -317,6 +317,10 @@ fun KeyfoldAndroidApp(controller: VaultController) {
             if (uiState.isPrivacyShieldActive) {
                 PrivacyShieldOverlay()
             }
+
+            if (uiState.isImportInProgress) {
+                ImportInProgressOverlay(onLock = { controller.lockCurrentSession() })
+            }
         }
     }
 }

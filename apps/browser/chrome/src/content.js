@@ -548,6 +548,7 @@
   }
 
   function failureText(error, fallback) {
+    if (error === 'migrate.busy') return tr('migrate_busy', 'An import is in progress. Try again when it finishes.');
     if (/locked/.test(error)) return tr('chrome_content_lockedHint', 'Keyfold 已锁定，请在电脑上解锁');
     if (/domain|origin|blocked/.test(error)) return tr('chrome_blocked', '已阻止自动填写');
     return fallback;
@@ -673,11 +674,11 @@
     clearTimeout(toastTimer);
     dismiss(toastEl);
     const otpOnly = isOtpInput(input);
-    const resp = await sendBg({ type: 'CONTENT_QUERY_DOMAIN' });
+    const resp = await sendBg({ type: 'CONTENT_QUERY_DOMAIN', otpOnly });
     if (request !== pickerRequest || input !== activeInput || !isVisibleInput(input)) return;
 
     const data = resp.data || {};
-    const accounts = (data.accounts || []).filter((account) => !otpOnly || account.hasTotp);
+    const accounts = data.accounts || [];
     // A click in a field is enough to offer metadata. The user must still click
     // the fill button or an account before any secret leaves the worker.
     if (compact && !accounts.length) return closePopover();
@@ -726,7 +727,7 @@
           <span class="kf-row-action">${fillLabel}</span>
         </button>`;
       }).join('')}</div>`;
-    } else if (otpOnly && data.accounts?.length) {
+    } else if (otpOnly && data.hasSiteAccounts) {
       listHtml = `<div class="kf-note">${escHtml(tr('chrome_content_noTotp', '未设置动态验证码'))}</div>`;
     } else {
       listHtml = `<div class="kf-note">${escHtml(tr('chrome_content_noAccounts', '当前站点暂无已保存登录账号'))}</div>`;

@@ -72,6 +72,16 @@ public struct IdentitySettingsView: View {
                                 settingsRow(icon: "key.viewfinder", title: kfTr("ui.autofillPreview"), value: nil)
                             }
                             .buttonStyle(.plain)
+
+                            #if os(iOS)
+                            InsetDivider(leading: 62)
+                            NavigationLink {
+                                MobileMigrationCenterView(vault: vault)
+                            } label: {
+                                settingsRow(icon: "arrow.left.arrow.right.circle", title: kfTr("migrate.navTitle"), value: kfTr("passkey.badge"))
+                            }
+                            .buttonStyle(.plain)
+                            #endif
                         }
                         .padding(.top, 10)
 

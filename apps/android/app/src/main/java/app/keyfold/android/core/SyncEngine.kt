@@ -49,8 +49,10 @@ data class ReconstructedVaultState(
     val deletedItems: List<LoginItem> = emptyList(),
     val expiredDeletedItems: List<LoginItem> = emptyList(),
     val conflicts: List<ConflictBranch>,
+    val itemHeadBranches: Map<String, List<LoginItem>> = emptyMap(),
     val headRevisionHexes: List<String>,
-    val missingParentHex: String?
+    val missingParentHex: String?,
+    val objectsDigest: String = ""
 )
 
 enum class CheckpointOutcome {
@@ -234,9 +236,10 @@ object SyncEngine {
         storage: EncryptedVaultStorage,
         nowMs: Long = System.currentTimeMillis()
     ): ReconstructedVaultState {
-        val sealed = storage.loadAllSealedObjects(spaceId)
+        val sealed = storage.loadAllSealedObjectsStrict(spaceId)
+        val snapshotDigest = EncryptedVaultStorage.digestForObjectIds(sealed.map { it.first })
         val records = authenticateRecords(sealed, rootKey, vaultId, generation)
-        return evaluateHistory(records, vaultId, generation, nowMs)
+        return evaluateHistory(records, vaultId, generation, nowMs, objectsDigest = snapshotDigest)
     }
 
     suspend fun sync(
@@ -308,11 +311,13 @@ object SyncEngine {
         logs.add("[2/4] 已下载并检查 ${verifiedRemote.size} 项更新。")
 
         // Step 5: Evaluate combined history DAG via Rust `core/sync::History` BEFORE committing!
-        val existingLocal = storage.loadAllSealedObjects(spaceId)
+        val existingLocal = storage.loadAllSealedObjectsStrict(spaceId)
         val committed = existingLocal.mapTo(hashSetOf()) { it.first }
         verifiedRemote.removeAll { it.first in committed }
-        val combinedAuth = authenticateRecords(existingLocal + verifiedRemote, rootKey, vaultId, generation)
-        val reconstructed = evaluateHistory(combinedAuth, vaultId, generation)
+        val combinedSealed = existingLocal + verifiedRemote
+        val combinedDigest = EncryptedVaultStorage.digestForObjectIds(combinedSealed.map { it.first })
+        val combinedAuth = authenticateRecords(combinedSealed, rootKey, vaultId, generation)
+        val reconstructed = evaluateHistory(combinedAuth, vaultId, generation, objectsDigest = combinedDigest)
 
         if (reconstructed.missingParentHex != null) {
             logs.add("[3/4] 缺少版本 ${reconstructed.missingParentHex}，同步已暂停。本机记录已保留。")
@@ -521,9 +526,13 @@ object SyncEngine {
         records: List<AuthenticatedRecord>,
         vaultId: ByteArray,
         generation: Int,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        objectsDigest: String = ""
     ): ReconstructedVaultState {
         val scope = RustCryptoCore.computeSyncScope(vaultId, generation)
+        val resolvedDigest = objectsDigest.ifEmpty {
+            EncryptedVaultStorage.digestForObjectIds(records.map { it.objectIdHex })
+        }
 
         val vaultGroups = linkedMapOf<String, MutableList<AuthenticatedRecord>>()
         val itemGroups = linkedMapOf<String, MutableList<AuthenticatedRecord>>()
@@ -540,6 +549,7 @@ object SyncEngine {
         val deletedItems = mutableListOf<LoginItem>()
         val expiredDeletedItems = mutableListOf<LoginItem>()
         val conflicts = mutableListOf<ConflictBranch>()
+        val itemHeadBranches = linkedMapOf<String, List<LoginItem>>()
         val allHeads = mutableListOf<String>()
 
         // 1. Evaluate Vault DAGs
@@ -624,6 +634,13 @@ object SyncEngine {
                         return withVault.copy(headRevisionIDsBase64 = headB64)
                     }
 
+                    if (headItems.size > 1) {
+                        val nonPurged = headItems.filter { !it.isPermanentlyDeleted }
+                        if (nonPurged.isNotEmpty()) {
+                            itemHeadBranches[itemId] = nonPurged
+                        }
+                    }
+
                     when {
                         activeHeads.isNotEmpty() -> {
                             val primary = normalizeItem(activeHeads.first())
@@ -657,8 +674,10 @@ object SyncEngine {
             deletedItems = deletedItems.sortedByDescending { it.deletedAtMs ?: it.updatedAtMs },
             expiredDeletedItems = expiredDeletedItems,
             conflicts = conflicts.sortedBy { it.itemTitle.lowercase() },
+            itemHeadBranches = itemHeadBranches,
             headRevisionHexes = allHeads.sorted(),
-            missingParentHex = null
+            missingParentHex = null,
+            objectsDigest = resolvedDigest
         )
     }
 }

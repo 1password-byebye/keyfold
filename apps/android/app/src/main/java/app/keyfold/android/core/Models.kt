@@ -323,11 +323,10 @@ data class DevCredentialMeta(
 
     val formattedServerAddress: String
         get() {
-            val h = host.trim()
-            if (h.isEmpty()) return ""
-            val p = port.trim()
-            if (p.isEmpty() || p == "22") return h
-            return if (h.contains(":") && !h.startsWith("[")) "[$h]:$p" else "$h:$p"
+            val ep = RustCryptoCore.resolveDevEndpoint(host, port)
+            if (ep.host.isEmpty()) return ""
+            if (ep.port.isEmpty() || ep.port == "22") return ep.host
+            return "${ep.uriHost}:${ep.port}"
         }
 
     fun applyingServerAddress(raw: String, currentUsername: String): Pair<DevCredentialMeta, String> {
@@ -350,13 +349,15 @@ data class DevCredentialMeta(
         return updated to resolvedUser
     }
 
+    val resolvedDevEndpoint: ResolvedDevEndpoint
+        get() = RustCryptoCore.resolveDevEndpoint(host, port, jumpHost, dbEngine, databaseName)
+
     val formattedDatabaseAddress: String
         get() {
-            val h = host.trim()
-            if (h.isEmpty()) return ""
-            val p = port.trim()
-            val db = databaseName.trim()
-            val hostPart = if (p.isEmpty()) h else if (h.contains(":") && !h.startsWith("[")) "[$h]:$p" else "$h:$p"
+            val ep = resolvedDevEndpoint
+            if (ep.uriHost.isEmpty()) return ""
+            val db = ep.databaseName
+            val hostPart = if (ep.port.isEmpty()) ep.uriHost else "${ep.uriHost}:${ep.port}"
             return if (db.isEmpty()) hostPart else "$hostPart/$db"
         }
 
@@ -516,6 +517,50 @@ data class DevCredentialMeta(
     }
 }
 
+/**
+ * Synced WebAuthn / FIDO2 Passkey stored inside a `LoginItem` (1Password-compatible model:
+ * a login item may contain a passkey alone with no password, or passkey + password + TOTP).
+ * Private key bytes are encrypted inside the KFR1 record and redacted in `toString()`.
+ */
+data class PasskeyRecord(
+    val credentialId: String,
+    val rpId: String,
+    val rpName: String = "",
+    val userHandle: String = "",
+    val userName: String = "",
+    val userDisplayName: String = "",
+    val privateKeyPkcs8: String,
+    val coseAlgorithm: Int = -7,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val lastUsedAtMs: Long = System.currentTimeMillis(),
+    val origin: String = "",
+    val hmacSecret: String = ""
+) {
+    @Suppress("USELESS_ELVIS")
+    fun safe(): PasskeyRecord {
+        val normRp = (rpId ?: "").trim().lowercase()
+        val rawOrigin = (origin ?: "").trim()
+        return copy(
+            credentialId = (credentialId ?: "").trim(),
+            rpId = normRp,
+            rpName = rpName ?: "",
+            userHandle = (userHandle ?: "").trim(),
+            userName = userName ?: "",
+            userDisplayName = userDisplayName ?: "",
+            privateKeyPkcs8 = (privateKeyPkcs8 ?: "").trim(),
+            coseAlgorithm = if (coseAlgorithm == 0) -7 else coseAlgorithm,
+            origin = rawOrigin.ifEmpty { if (normRp.isNotEmpty()) "https://$normRp" else "" },
+            hmacSecret = hmacSecret ?: ""
+        )
+    }
+
+    val displayAccountLabel: String
+        get() = userName.ifBlank { userDisplayName.ifBlank { rpId } }
+
+    override fun toString(): String =
+        "PasskeyRecord(rpId=$rpId, user=$userName, credId=${credentialId.take(8)}..., key=[REDACTED])"
+}
+
 data class LoginItem(
     val recordType: String = "item",
     val id: String = UUID.randomUUID().toString().lowercase(),
@@ -534,6 +579,7 @@ data class LoginItem(
     val devMeta: DevCredentialMeta? = DevCredentialMeta(),
     val isFavorite: Boolean = false,
     val sections: List<FieldSection> = listOf(FieldSection(name = "", fields = emptyList())),
+    val passkeys: List<PasskeyRecord>? = emptyList(),
     val updatedAtMs: Long = System.currentTimeMillis(),
     val lastUsedAtMs: Long = System.currentTimeMillis(),
     val revisionIDBase64: String,
@@ -553,6 +599,10 @@ data class LoginItem(
     @Suppress("USELESS_ELVIS")
     val resolvedDomains: List<String> get() = (domains ?: emptyList()).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
     val domain: String get() = resolvedDomains.firstOrNull() ?: ""
+    @Suppress("USELESS_ELVIS")
+    val resolvedPasskeys: List<PasskeyRecord> get() = (passkeys ?: emptyList()).map { it.safe() }
+    val hasPasskeys: Boolean get() = resolvedItemKind == VaultItemKind.LOGIN && resolvedPasskeys.isNotEmpty()
+    val isPasskeyOnly: Boolean get() = hasPasskeys && password.isEmpty()
 
     fun isExpiredInRecentlyDeleted(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (!isDeleted || isPermanentlyDeleted) return false
@@ -589,14 +639,20 @@ data class LoginItem(
         notes = notes ?: "",
         devMeta = resolvedDevMeta,
         sections = sections ?: listOf(FieldSection(name = "", fields = emptyList())),
+        passkeys = resolvedPasskeys,
         objectIDHex = objectIDHex ?: "",
         authorDeviceName = authorDeviceName ?: "Android",
         headRevisionIDsBase64 = headRevisionIDsBase64 ?: emptyList()
     )
 
     val groupKey: String
-        get() = if (resolvedItemKind == VaultItemKind.LOGIN && domain.isNotEmpty()) {
-            DomainDirectory.registrableDomain(domain)
+        get() = if (resolvedItemKind == VaultItemKind.LOGIN) {
+            when {
+                domain.isNotEmpty() -> DomainDirectory.registrableDomain(domain)
+                resolvedPasskeys.isNotEmpty() && resolvedPasskeys.first().rpId.isNotEmpty() ->
+                    DomainDirectory.registrableDomain(resolvedPasskeys.first().rpId)
+                else -> "item:$id"
+            }
         } else {
             "item:$id"
         }
@@ -626,14 +682,16 @@ data class LoginItem(
                     if (parts.isEmpty()) "API / AK-SK" else parts.take(2).joinToString(" · ")
                 }
                 VaultItemKind.SERVER -> {
-                    val host = m.host.ifBlank { domain }
-                    val port = m.port.trim()
-                    val addr = if (port.isEmpty() || port == "22") host else "$host:$port"
+                    val rawHost = m.host.ifBlank { domain }
+                    val ep = RustCryptoCore.resolveDevEndpoint(rawHost, m.port)
+                    val addr = if (ep.port.isEmpty() || ep.port == "22") ep.host else "${ep.uriHost}:${ep.port}"
                     if (username.isBlank()) addr else "$username@$addr"
                 }
                 VaultItemKind.DATABASE -> {
-                    val eng = m.dbEngine.trim()
-                    val target = if (m.databaseName.isBlank()) m.host else "${m.host}/${m.databaseName}"
+                    val ep = m.resolvedDevEndpoint
+                    val eng = ep.dbEngine
+                    val host = ep.host.ifEmpty { m.host }
+                    val target = if (ep.databaseName.isEmpty()) host else "$host/${ep.databaseName}"
                     if (eng.isEmpty()) target else "$eng · $target"
                 }
                 VaultItemKind.SECURE_NOTE -> {
@@ -670,20 +728,24 @@ data class LoginItem(
                     }
                 }
                 VaultItemKind.SERVER -> {
-                    val host = m.host.trim()
+                    if (m.host.isBlank()) return null
+                    val ep = RustCryptoCore.resolveDevEndpoint(m.host, m.port, m.jumpHost)
+                    val host = ep.host
                     if (host.isEmpty()) return null
                     val user = username.trim().ifEmpty { "root" }
-                    val port = m.port.trim()
+                    val port = ep.port
                     val portArg = if (port.isNotEmpty() && port != "22") " -p $port" else ""
-                    val jumpArg = if (m.jumpHost.isNotBlank()) " -J ${m.jumpHost.trim()}" else ""
+                    val jumpArg = if (ep.jumpHost.isNotEmpty()) " -J ${ep.jumpHost}" else ""
                     "复制 SSH 连接命令" to "ssh$jumpArg $user@$host$portArg"
                 }
                 VaultItemKind.DATABASE -> {
-                    val host = m.host.trim()
+                    if (m.host.isBlank()) return null
+                    val ep = m.resolvedDevEndpoint
+                    val host = ep.uriHost
                     if (host.isEmpty()) return null
-                    val eng = m.dbEngine.lowercase()
-                    val port = m.port.trim()
-                    val db = m.databaseName.trim()
+                    val eng = ep.dbEngine.lowercase()
+                    val port = ep.port
+                    val db = ep.databaseName
                     when {
                         eng.contains("redis") -> {
                             val p = port.ifEmpty { "6379" }
@@ -694,7 +756,7 @@ data class LoginItem(
                             val p = port.ifEmpty { "27017" }
                             "复制 MongoDB URI" to "mongodb://$username:$password@$host:$p/$db"
                         }
-                        eng.contains("mysql") -> {
+                        eng.contains("mysql") || eng.contains("maria") -> {
                             val p = port.ifEmpty { "3306" }
                             "复制 MySQL DSN" to "mysql://$username:$password@$host:$p/$db"
                         }
@@ -785,7 +847,12 @@ class VaultActionException(val kind: Kind, override val message: String) : Excep
         DUPLICATE_VAULT_NAME,
         CANNOT_DELETE_LAST_VAULT,
         INVALID_TARGET_VAULT,
-        VAULT_NOT_FOUND
+        VAULT_NOT_FOUND,
+        SHARED_STORAGE_INCOMPLETE,
+        MISSING_PASSKEY_PRIVATE_KEY,
+        CONCURRENT_MODIFICATION,
+        /** A migration import has the vault to itself; the write was refused (`migrate.busy`). */
+        IMPORT_IN_PROGRESS
     }
 }
 

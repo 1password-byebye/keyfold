@@ -1075,6 +1075,44 @@ fun PrivacyShieldOverlay() {
     }
 }
 
+/**
+ * Covers the whole screen while a migration import has the vault to itself. Editing is refused
+ * during an import, so everything that would be refused is put out of reach instead of failing
+ * tap by tap. It is its own window, so it also lies over dialogs and sheets that are open.
+ * Back and outside taps do nothing; locking stays possible and ends the import.
+ */
+@Composable
+fun ImportInProgressOverlay(onLock: () -> Unit) {
+    val palette = LocalIndigo.current
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = {},
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.bg),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                androidx.compose.material3.CircularProgressIndicator(color = palette.brand)
+                Text(kfTr("migrate.committing"), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(kfTr("migrate.busy"), color = palette.muted, fontSize = 13.sp)
+                androidx.compose.material3.TextButton(onClick = onLock) {
+                    Text(kfTr("app.lock"), color = palette.brand, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun DesignToastBanner(message: String, modifier: Modifier = Modifier) {
     val palette = LocalIndigo.current

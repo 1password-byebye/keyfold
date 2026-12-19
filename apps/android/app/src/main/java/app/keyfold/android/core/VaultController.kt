@@ -40,7 +40,9 @@ data class VaultUiState(
     val activePairingFingerprint: String? = null,
     val pairingCode: String? = null,
     val lastPairedNotice: String? = null,
-    val lockedSyncNotice: String? = null
+    val lockedSyncNotice: String? = null,
+    /** True while a migration import has the vault to itself; the app covers its screen meanwhile. */
+    val isImportInProgress: Boolean = false
 ) {
     val activeProfile: IdentityProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -131,6 +133,383 @@ class VaultController(
 
     private val headsLock = Any()
     private val cachedHeadsBySpace = mutableMapOf<String, List<String>>()
+    private val sessionEpoch = java.util.concurrent.atomic.AtomicLong(1L)
+    /** Monotonic generation incremented whenever `_uiState.value.items` is rebuilt or replaced. */
+    private var itemsStateGeneration: Long = 0L
+
+    private class DeferredSiteFavState(
+        var latestItemId: String,
+        var latestUsedAtMs: Long,
+        var latestFavorite: Boolean,
+        var defaultFavorite: Boolean?
+    )
+
+    /**
+     * In-batch index maintained during `deferRefresh = true` migration writes (`F927`/`F935`) so
+     * each saved item updates in O(1) amortized time while matching `SyncEngine`'s
+     * `sortedByDescending { it.lastUsedAtMs }` primary-item selection for site favorite inheritance.
+     */
+    internal class DeferredBatchIndex(
+        val sessionEpoch: Long,
+        val baseGeneration: Long,
+        val baseUiItems: List<LoginItem>,
+        val defaultAccountIDs: Map<String, String>
+    ) {
+        val items: ArrayList<LoginItem> = ArrayList(baseUiItems)
+        val indexById: HashMap<String, Int> = HashMap((baseUiItems.size * 4) / 3 + 16)
+        private val siteFavorites: HashMap<Pair<String, String>, DeferredSiteFavState> = HashMap()
+        private val dirtySiteKeys: HashSet<Pair<String, String>> = HashSet()
+
+        init {
+            for (idx in items.indices) {
+                val it = items[idx]
+                indexById[it.id] = idx
+                indexLoginSite(it)
+            }
+        }
+
+        private fun indexLoginSite(it: LoginItem) {
+            if (it.resolvedItemKind != VaultItemKind.LOGIN || it.isDeleted || it.isArchived) return
+            val gk = it.groupKey
+            if (gk.isEmpty()) return
+            val key = it.vaultId to gk
+            val existing = siteFavorites[key]
+            val isDefault = defaultAccountIDs[gk] == it.id
+            if (existing == null) {
+                siteFavorites[key] = DeferredSiteFavState(
+                    latestItemId = it.id,
+                    latestUsedAtMs = it.lastUsedAtMs,
+                    latestFavorite = it.isFavorite,
+                    defaultFavorite = if (isDefault) it.isFavorite else null
+                )
+            } else {
+                if (it.lastUsedAtMs > existing.latestUsedAtMs) {
+                    existing.latestItemId = it.id
+                    existing.latestUsedAtMs = it.lastUsedAtMs
+                    existing.latestFavorite = it.isFavorite
+                }
+                if (isDefault) {
+                    existing.defaultFavorite = it.isFavorite
+                }
+            }
+        }
+
+        fun findById(id: String): LoginItem? {
+            val idx = indexById[id] ?: return null
+            return items.getOrNull(idx)
+        }
+
+        fun isSiteFavorite(vaultId: String, groupKey: String): Boolean {
+            if (groupKey.isEmpty()) return false
+            val key = vaultId to groupKey
+            if (dirtySiteKeys.remove(key)) {
+                siteFavorites.remove(key)
+                for (it in items) {
+                    if (it.resolvedItemKind == VaultItemKind.LOGIN &&
+                        !it.isDeleted &&
+                        !it.isArchived &&
+                        it.vaultId == vaultId &&
+                        it.groupKey == groupKey
+                    ) {
+                        indexLoginSite(it)
+                    }
+                }
+            }
+            val state = siteFavorites[key] ?: return false
+            return state.defaultFavorite ?: state.latestFavorite
+        }
+
+        fun recordWrite(savedItem: LoginItem) {
+            val existingIdx = indexById[savedItem.id]
+            val oldItem = if (existingIdx != null) items[existingIdx] else null
+            if (existingIdx != null) {
+                items[existingIdx] = savedItem
+            } else {
+                indexById[savedItem.id] = items.size
+                items.add(savedItem)
+            }
+            if (oldItem != null && oldItem.resolvedItemKind == VaultItemKind.LOGIN && !oldItem.isDeleted && !oldItem.isArchived) {
+                val oldGk = oldItem.groupKey
+                if (oldGk.isNotEmpty()) {
+                    val oldKey = oldItem.vaultId to oldGk
+                    val newGk = if (savedItem.resolvedItemKind == VaultItemKind.LOGIN && !savedItem.isDeleted && !savedItem.isArchived) {
+                        savedItem.groupKey
+                    } else {
+                        ""
+                    }
+                    if (savedItem.vaultId != oldItem.vaultId || newGk != oldGk) {
+                        val oldState = siteFavorites[oldKey]
+                        if (oldState != null && (oldState.latestItemId == oldItem.id || defaultAccountIDs[oldGk] == oldItem.id)) {
+                            siteFavorites.remove(oldKey)
+                            dirtySiteKeys.add(oldKey)
+                        }
+                    }
+                }
+            }
+            if (savedItem.resolvedItemKind == VaultItemKind.LOGIN && !savedItem.isDeleted && !savedItem.isArchived) {
+                val gk = savedItem.groupKey
+                if (gk.isNotEmpty()) {
+                    val key = savedItem.vaultId to gk
+                    if (key !in dirtySiteKeys) {
+                        val cur = siteFavorites[key]
+                        val isDefault = defaultAccountIDs[gk] == savedItem.id
+                        if (cur == null) {
+                            siteFavorites[key] = DeferredSiteFavState(
+                                latestItemId = savedItem.id,
+                                latestUsedAtMs = savedItem.lastUsedAtMs,
+                                latestFavorite = savedItem.isFavorite,
+                                defaultFavorite = if (isDefault) savedItem.isFavorite else null
+                            )
+                        } else if (cur.latestItemId == savedItem.id && savedItem.lastUsedAtMs < cur.latestUsedAtMs) {
+                            // A local overwrite can predate another device's second-most-recent account.
+                            // Resolve the new leader lazily, including the explicit default if present.
+                            siteFavorites.remove(key)
+                            dirtySiteKeys.add(key)
+                        } else {
+                            if (savedItem.lastUsedAtMs >= cur.latestUsedAtMs) {
+                                cur.latestItemId = savedItem.id
+                                cur.latestUsedAtMs = savedItem.lastUsedAtMs
+                                cur.latestFavorite = savedItem.isFavorite
+                            }
+                            if (isDefault) {
+                                cur.defaultFavorite = savedItem.isFavorite
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var deferredBatchIndex: DeferredBatchIndex? = null
+
+    private fun clearDeferredBatchIndex() {
+        deferredBatchIndex = null
+    }
+
+    private fun activeDeferredBatchOrNull(): DeferredBatchIndex? {
+        val batch = deferredBatchIndex ?: return null
+        val curItems = _uiState.value.items
+        if (batch.sessionEpoch != sessionEpoch.get() ||
+            batch.baseGeneration != itemsStateGeneration ||
+            batch.baseUiItems !== curItems
+        ) {
+            deferredBatchIndex = null
+            return null
+        }
+        return batch
+    }
+
+    private fun ensureDeferredBatchIndex(): DeferredBatchIndex {
+        activeDeferredBatchOrNull()?.let { return it }
+        val batch = DeferredBatchIndex(
+            sessionEpoch = sessionEpoch.get(),
+            baseGeneration = itemsStateGeneration,
+            baseUiItems = _uiState.value.items,
+            defaultAccountIDs = activeProfile?.defaultAccountIDs ?: emptyMap()
+        )
+        deferredBatchIndex = batch
+        return batch
+    }
+
+    @Synchronized internal fun currentItemsGenerationForImport(): Long = itemsStateGeneration
+
+    @Synchronized internal fun currentItemsForImport(): List<LoginItem> =
+        activeDeferredBatchOrNull()?.items ?: _uiState.value.items
+
+    @Synchronized internal fun currentActiveItemByIdForImport(id: String): LoginItem? {
+        val item = activeDeferredBatchOrNull()?.findById(id)
+            ?: _uiState.value.items.firstOrNull { it.id == id }
+        return item?.takeIf { !it.isDeleted && !it.isArchived }
+    }
+
+    @Synchronized internal fun currentProfileIdForSession(expectedEpoch: Long): String? =
+        if (sessionEpoch.get() == expectedEpoch && _uiState.value.isUnlocked) activeProfile?.id else null
+
+    private data class StoredMigrationPreview(
+        val epoch: Long,
+        val preview: MigrationPreviewDTO
+    )
+
+    private val passkeySecretsLock = Any()
+    private val unlockedPasskeySecrets = HashMap<String, Pair<String, String>>()
+    private val storedMigrationPreviews = HashMap<String, StoredMigrationPreview>()
+
+    internal fun currentSessionEpoch(): Long = sessionEpoch.get()
+
+    private fun passkeySecretKey(
+        itemId: String,
+        revisionIdBase64: String,
+        rpId: String,
+        credentialId: String
+    ): String = "${itemId.lowercase()}|$revisionIdBase64|${rpId.lowercase()}|$credentialId"
+
+    internal fun cacheAndRedactPasskeys(item: LoginItem): LoginItem {
+        val rawPasskeys = item.resolvedPasskeys
+        if (rawPasskeys.isEmpty()) return item
+        val revKey = item.revisionIDBase64
+        val redacted = synchronized(passkeySecretsLock) {
+            rawPasskeys.map { pk ->
+                val safePk = pk.safe()
+                val k = passkeySecretKey(item.id, revKey, safePk.rpId, safePk.credentialId)
+                if (safePk.privateKeyPkcs8.isNotEmpty() || safePk.hmacSecret.isNotEmpty()) {
+                    unlockedPasskeySecrets[k] = Pair(safePk.privateKeyPkcs8, safePk.hmacSecret)
+                }
+                safePk.copy(privateKeyPkcs8 = "", hmacSecret = "")
+            }
+        }
+        return item.copy(passkeys = redacted)
+    }
+
+    /**
+     * Rehydrates ONLY redacted UI passkey records (`privateKeyPkcs8.isEmpty()`) from the exact
+     * revision-scoped secret cache (`F196`/`F199`), never attaching stale cached HMAC secrets
+     * onto a newly written full passkey credential.
+     */
+    internal fun rehydratePasskeys(
+        item: LoginItem,
+        fallbackRevisionsBase64: List<String> = emptyList()
+    ): LoginItem {
+        val rawPasskeys = item.resolvedPasskeys
+        if (rawPasskeys.isEmpty()) return item
+        val candidates = listOf(item.revisionIDBase64) + fallbackRevisionsBase64
+        val hydrated = synchronized(passkeySecretsLock) {
+            rawPasskeys.map { pk ->
+                val safePk = pk.safe()
+                if (safePk.privateKeyPkcs8.isNotEmpty()) return@map safePk
+                for (rev in candidates) {
+                    val k = passkeySecretKey(item.id, rev, safePk.rpId, safePk.credentialId)
+                    val sec = unlockedPasskeySecrets[k]
+                    if (sec != null) {
+                        return@map safePk.copy(
+                            privateKeyPkcs8 = sec.first,
+                            hmacSecret = safePk.hmacSecret.ifEmpty { sec.second }
+                        )
+                    }
+                }
+                safePk
+            }
+        }
+        return item.copy(passkeys = hydrated)
+    }
+
+    private var lastSyncedObjectsDigest: String? = null
+    private var itemHeadBranches: Map<String, List<LoginItem>> = emptyMap()
+
+    /**
+     * Detects out-of-instance writes into the shared encrypted vault directory (for example,
+     * `MainActivity` deleting a passkey in split-screen while `KeyfoldPasskeyActivity` holds an
+     * unlocked controller instance) and refreshes state + passkey secret cache (`F346`).
+     */
+    @Synchronized
+    internal fun syncFromSharedStorageIfChanged() {
+        runCatching { syncFromSharedStorageIfChangedStrict() }
+    }
+
+    /**
+     * Strict shared-storage refresh for security-critical paths (passkey signing/mutation, export,
+     * vault deletion): fails closed if disk digest or reconstruction fails OR if missing parents
+     * prevented updating the in-memory snapshot to `currentDigest` (`F359`).
+     */
+    @Synchronized
+    internal fun syncFromSharedStorageIfChangedStrict() {
+        val profile = activeProfile ?: return
+        if (!_uiState.value.isUnlocked) return
+        val currentDigest = storage.objectsDigestStrict(profile.spaceIDString)
+        val cachedDigest = synchronized(passkeySecretsLock) { lastSyncedObjectsDigest }
+        if (currentDigest != cachedDigest) {
+            refreshReconstructedStateIfUnlocked(allowAutoPurge = false)
+            val updatedDigest = synchronized(passkeySecretsLock) { lastSyncedObjectsDigest }
+            if (updatedDigest != currentDigest) {
+                throw VaultActionException(
+                    VaultActionException.Kind.SHARED_STORAGE_INCOMPLETE,
+                    "共享存储同步尚未完整，已中止此安全操作"
+                )
+            }
+        }
+    }
+
+    private fun installHeadBranchesAndDigest(state: ReconstructedVaultState) {
+        val redactedHeadMap = LinkedHashMap<String, List<LoginItem>>()
+        for ((itemId, branches) in state.itemHeadBranches) {
+            redactedHeadMap[itemId] = branches.map { cacheAndRedactPasskeys(it) }
+        }
+        synchronized(passkeySecretsLock) {
+            itemHeadBranches = redactedHeadMap
+            lastSyncedObjectsDigest = state.objectsDigest.ifEmpty { null }
+        }
+    }
+
+    /**
+     * The passkeys of everything this identity holds outside its active items: archived items,
+     * items in the trash, and every version of an item whose concurrent versions are not resolved
+     * (resolving them joins the passkeys of all versions). An import is never written to any of
+     * them; the core reads them so that a passkey one of them holds is not stored a second time
+     * under another private key.
+     */
+    @Synchronized
+    internal fun setAsidePasskeysForMerge(): List<PasskeyRecord> {
+        val state = _uiState.value
+        val headBranches = synchronized(passkeySecretsLock) { itemHeadBranches.values.flatten() }
+        return (state.archivedItems + state.deletedItems + headBranches + state.conflicts.flatMap { it.branches })
+            .filter { !it.isPermanentlyDeleted }
+            .flatMap { rehydratePasskeys(it).resolvedPasskeys }
+    }
+
+    @Synchronized
+    internal fun rehydratedActiveItemsForExport(expectedSessionEpoch: Long? = null): List<LoginItem> {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "Vault is locked")
+        }
+        if (expectedSessionEpoch != null && sessionEpoch.get() != expectedSessionEpoch) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "Session locked or switched")
+        }
+        syncFromSharedStorageIfChangedStrict()
+        return _uiState.value.items
+            .filter { !it.isDeleted && !it.isArchived }
+            .map { rehydratePasskeys(it) }
+    }
+
+    @Synchronized
+    internal fun storeMigrationPreview(
+        preview: MigrationPreviewDTO,
+        expectedSessionEpoch: Long? = null
+    ): Pair<String, MigrationPreviewDTO> {
+        val epoch = sessionEpoch.get()
+        if (!_uiState.value.isUnlocked || (expectedSessionEpoch != null && epoch != expectedSessionEpoch)) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "会话已切换或已锁定，请重新选择迁移文件")
+        }
+        val redacted = preview.redactedForUI()
+        val previewId = UUID.randomUUID().toString()
+        synchronized(passkeySecretsLock) {
+            storedMigrationPreviews[previewId] = StoredMigrationPreview(epoch, preview)
+        }
+        return previewId to redacted
+    }
+
+    internal fun takeStoredMigrationPreview(previewId: String): Pair<Long, MigrationPreviewDTO>? {
+        if (!_uiState.value.isUnlocked) return null
+        val epoch = sessionEpoch.get()
+        return synchronized(passkeySecretsLock) {
+            val stored = storedMigrationPreviews.remove(previewId) ?: return@synchronized null
+            if (stored.epoch != epoch) null else (stored.epoch to stored.preview)
+        }
+    }
+
+    fun discardStoredMigrationPreview(previewId: String) {
+        synchronized(passkeySecretsLock) {
+            storedMigrationPreviews.remove(previewId)
+        }
+    }
+
+    private fun clearSessionPasskeyAndPreviewStores() {
+        synchronized(passkeySecretsLock) {
+            unlockedPasskeySecrets.clear()
+            storedMigrationPreviews.clear()
+            itemHeadBranches = emptyMap()
+            lastSyncedObjectsDigest = null
+        }
+    }
 
     init {
         reloadProfiles()
@@ -163,28 +542,177 @@ class VaultController(
         _uiState.update { it.copy(lastPairedNotice = null) }
     }
 
+    private val transientLockLock = Any()
+
     @Volatile
-    private var transientAutoLockSkipUntilMs: Long = 0L
+    private var transientAutoLockSkipDeadlineNs: Long? = null
+    private var transientLockTimerJob: Job? = null
 
     fun setPrivacyShield(active: Boolean) {
         _uiState.update { it.copy(isPrivacyShieldActive = active) }
     }
 
     /**
+     * Monotonic clock that ALSO advances across Android deep sleep (`elapsedRealtimeNanos`),
+     * falling back to `System.nanoTime()` only on pure JVM host unit tests (`F180`).
+     */
+    private fun monotonicSleepAwareNanos(): Long =
+        runCatching { android.os.SystemClock.elapsedRealtimeNanos() }
+            .getOrElse { System.nanoTime() }
+
+    /**
      * Briefly defers `onStop()` auto-lock when the user explicitly opens an OS system dialog
-     * (MediaProjection screen-window chooser or Photo Picker) for offline QR code capture.
+     * (MediaProjection screen-window chooser, Photo Picker, or SAF Document Picker).
+     * Uses a sleep-aware monotonic clock (`elapsedRealtimeNanos`) so neither backward wall-clock
+     * changes nor device deep sleep can extend the unlock window past its hard deadline (`F164`/`F180`).
      */
     fun allowTransientSystemCapture(durationMs: Long = 20_000L) {
-        transientAutoLockSkipUntilMs = System.currentTimeMillis() + durationMs.coerceIn(5_000L, 30_000L)
+        synchronized(transientLockLock) {
+            transientLockTimerJob?.cancel()
+            transientLockTimerJob = null
+            val clampedNs = durationMs.coerceIn(5_000L, 30_000L) * 1_000_000L
+            transientAutoLockSkipDeadlineNs = monotonicSleepAwareNanos() + clampedNs
+        }
     }
 
     fun consumeTransientSystemCaptureLockBypass(): Boolean {
-        val now = System.currentTimeMillis()
-        return now < transientAutoLockSkipUntilMs
+        synchronized(transientLockLock) {
+            val deadline = transientAutoLockSkipDeadlineNs ?: return false
+            val remainingNs = deadline - monotonicSleepAwareNanos()
+            if (remainingNs <= 0L) {
+                transientAutoLockSkipDeadlineNs = null
+                transientLockTimerJob?.cancel()
+                transientLockTimerJob = null
+                return false
+            }
+            transientLockTimerJob?.cancel()
+            transientLockTimerJob = CoroutineScope(Dispatchers.Default).launch {
+                while (true) {
+                    val remNs = synchronized(transientLockLock) {
+                        if (transientAutoLockSkipDeadlineNs != deadline) return@launch
+                        deadline - monotonicSleepAwareNanos()
+                    }
+                    if (remNs <= 0L) break
+                    delay((remNs / 1_000_000L).coerceAtLeast(1L))
+                }
+                val shouldLock = synchronized(transientLockLock) {
+                    if (transientAutoLockSkipDeadlineNs == deadline && (deadline - monotonicSleepAwareNanos()) <= 0L) {
+                        transientAutoLockSkipDeadlineNs = null
+                        transientLockTimerJob = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldLock) {
+                    setPrivacyShield(true)
+                    lockCurrentSession()
+                }
+            }
+            return true
+        }
+    }
+
+    fun onForegroundResumeFromTransientCapture() {
+        val expired = synchronized(transientLockLock) {
+            transientLockTimerJob?.cancel()
+            transientLockTimerJob = null
+            val deadline = transientAutoLockSkipDeadlineNs
+            transientAutoLockSkipDeadlineNs = null
+            deadline != null && (deadline - monotonicSleepAwareNanos()) <= 0L
+        }
+        if (expired) {
+            lockCurrentSession()
+        }
+        // Activity is now back in the foreground (`F632`): ALWAYS clear the privacy shield AFTER
+        // completing any expired-session lock so the locked Master Password screen is usable
+        // rather than trapping the user behind `PrivacyShieldOverlay`!
+        setPrivacyShield(false)
     }
 
     fun clearTransientSystemCaptureLockBypass() {
-        transientAutoLockSkipUntilMs = 0L
+        synchronized(transientLockLock) {
+            transientLockTimerJob?.cancel()
+            transientLockTimerJob = null
+            transientAutoLockSkipDeadlineNs = null
+        }
+    }
+
+    // MARK: - Exclusive migration import
+
+    /** The token of one running import, and the space directory it has to itself. */
+    private class ImportHold(val spaceKey: String)
+
+    private fun importBusy() = VaultActionException(
+        VaultActionException.Kind.IMPORT_IN_PROGRESS,
+        KeyfoldI18n.tr(appContext, "migrate.busy")
+    )
+
+    /** A shared text in the language the user chose, for code that reports on this vault. */
+    internal fun localizedText(key: String): String = KeyfoldI18n.tr(appContext, key)
+
+    /**
+     * Gives the unlocked identity's vault to one migration import. Until [endImport], sealed
+     * records are stored only when they carry the returned token, and sync waits; every other
+     * write is refused with `migrate.busy`. A second import is refused the same way.
+     *
+     * Locking never waits for the import: it ends the session as always, and the import stops
+     * at its next operation.
+     */
+    internal fun beginImport(expectedSessionEpoch: Long): Any {
+        fun sessionEnded() = VaultActionException(VaultActionException.Kind.LOCKED, "Session locked or switched")
+        // Under the monitor, so an edit that is half way through its records finishes first.
+        val hold = synchronized(this) {
+            val profile = activeProfile
+            if (!_uiState.value.isUnlocked || profile == null || sessionEpoch.get() != expectedSessionEpoch) {
+                throw sessionEnded()
+            }
+            val mine = ImportHold(storage.spaceKey(profile.spaceIDString))
+            val taken = synchronized(importHolds) { importHolds.putIfAbsent(mine.spaceKey, mine) == null }
+            if (!taken) throw importBusy()
+            mine
+        }
+        _uiState.update { it.copy(isImportInProgress = true) }
+        // A sync that is already running finishes first. Any sync started later waits on this
+        // mutex and runs as soon as the import ends, so nothing it would bring is lost.
+        try {
+            while (!syncMutex.tryLock(hold)) {
+                if (sessionEpoch.get() != expectedSessionEpoch) throw sessionEnded()
+                Thread.sleep(20)
+            }
+        } catch (e: Throwable) {
+            synchronized(importHolds) { importHolds.remove(hold.spaceKey, hold) }
+            _uiState.update { it.copy(isImportInProgress = false) }
+            throw e
+        }
+        return hold
+    }
+
+    /** Ends the import started by [beginImport]. Must run however the import ended. */
+    internal fun endImport(importToken: Any) {
+        val hold = importToken as? ImportHold ?: return
+        synchronized(importHolds) { importHolds.remove(hold.spaceKey, hold) }
+        _uiState.update { it.copy(isImportInProgress = false) }
+        syncMutex.unlock(hold)
+        // Peers whose records were turned away meanwhile are asked again.
+        synchronized(this) { automaticLan?.changed() }
+    }
+
+    /**
+     * The one place this controller stores a sealed record. While a migration import holds the
+     * space, only that import's own writes ([importToken]) are stored; anything else is refused.
+     */
+    private fun storeSealedObject(bytes: ByteArray, objectIdHex: String, spaceId: String, importToken: Any? = null) {
+        val stored = synchronized(importHolds) {
+            val holder = importHolds[storage.spaceKey(spaceId)]
+            if (holder != null && holder !== importToken) {
+                false
+            } else {
+                storage.saveSealedObject(bytes, objectIdHex, spaceId)
+                true
+            }
+        }
+        if (!stored) throw importBusy()
     }
 
     // MARK: - Multi-Vault Management
@@ -202,24 +730,28 @@ class VaultController(
     fun itemCountInVault(vaultId: String): Int =
         _uiState.value.items.count { it.vaultId == vaultId }
 
-    private fun ensureDefaultVaultId(): String {
+    private fun ensureDefaultVaultId(importToken: Any? = null): String {
         _uiState.value.defaultVault?.let { return it.id }
         val defaultName = KeyfoldI18n.tr(appContext, "vault.defaultName")
             .takeIf { it.isNotBlank() && it != "vault.defaultName" } ?: "个人"
-        return createVault(name = defaultName, icon = VaultIcon.USER, color = VaultColor.INDIGO, notes = "", markAsDefault = true).id
+        return createVault(
+            name = defaultName, icon = VaultIcon.USER, color = VaultColor.INDIGO, notes = "", markAsDefault = true,
+            importToken = importToken
+        ).id
     }
 
     private fun mergeParentsForVault(vault: VaultRecord): List<ByteArray> {
-        val heads = vault.headRevisionIDs
-        return when {
-            heads.size >= 2 -> listOf(heads[0], heads[1])
-            heads.size == 1 -> listOf(heads[0])
-            else -> listOf(vault.revisionID)
-        }
+        val primary = vault.revisionID
+        val other = vault.headRevisionIDs.firstOrNull { !it.contentEquals(primary) }
+        return if (other != null) listOf(primary, other) else listOf(primary)
     }
 
     @Synchronized
-    private fun sealAndWriteVaultRecord(input: VaultRecord, parents: List<ByteArray>): VaultRecord {
+    private fun sealAndWriteVaultRecord(
+        input: VaultRecord,
+        parents: List<ByteArray>,
+        importToken: Any? = null
+    ): VaultRecord {
         val rootBox = activeRootKey
         val profile = activeProfile
         if (!_uiState.value.isUnlocked || rootBox == null || profile == null) {
@@ -237,8 +769,47 @@ class VaultController(
                 plaintext = payload
             )
         }
-        storage.saveSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString)
+        storeSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString, importToken)
         return input.copy(objectIDHex = sealed.objectIdHex)
+    }
+
+    private fun unionPasskeyRecords(
+        primary: List<PasskeyRecord>,
+        branches: List<LoginItem>
+    ): List<PasskeyRecord> {
+        val merged = mutableListOf<PasskeyRecord>()
+        val allRecords = primary + branches.flatMap { rehydratePasskeys(it).resolvedPasskeys }
+        for (pk in allRecords) {
+            val idx = merged.indexOfFirst {
+                it.credentialId == pk.credentialId && it.rpId.equals(pk.rpId, ignoreCase = true)
+            }
+            if (idx >= 0) {
+                val ex = merged[idx]
+                val healedEx = if (ex.privateKeyPkcs8.isEmpty() && pk.privateKeyPkcs8.isNotEmpty()) {
+                    ex.copy(privateKeyPkcs8 = pk.privateKeyPkcs8)
+                } else {
+                    ex
+                }
+                if (healedEx.privateKeyPkcs8 == pk.privateKeyPkcs8) {
+                    val (created, lastUsed) = RustCryptoCore.completedPasskeyTimes(healedEx, pk)
+                    merged[idx] = healedEx.copy(
+                        hmacSecret = mergeCompatibleHmac(fallback = pk.hmacSecret, preferred = healedEx.hmacSecret),
+                        userHandle = healedEx.userHandle.ifEmpty { pk.userHandle },
+                        userName = healedEx.userName.ifEmpty { pk.userName },
+                        userDisplayName = healedEx.userDisplayName.ifEmpty { pk.userDisplayName },
+                        rpName = healedEx.rpName.ifEmpty { pk.rpName },
+                        origin = healedEx.origin.ifEmpty { pk.origin },
+                        createdAtMs = created,
+                        lastUsedAtMs = lastUsed
+                    )
+                } else if (healedEx !== ex) {
+                    merged[idx] = healedEx
+                }
+            } else {
+                merged.add(pk)
+            }
+        }
+        return merged
     }
 
     @Synchronized
@@ -248,20 +819,53 @@ class VaultController(
         if (!_uiState.value.isUnlocked || rootBox == null || profile == null) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
-        val payload = gson.toJson(input.normalized()).toByteArray(Charsets.UTF_8)
+        val parentRevB64s = parents.map { Base64.getEncoder().encodeToString(it) }
+        var hydrated = rehydratePasskeys(input, fallbackRevisionsBase64 = parentRevB64s)
+        // Whenever a lifecycle write (archive/unarchive/delete/restore/deleteVault) collapses
+        // multiple DAG heads, losslessly union passkeys from ALL non-permanently-deleted parent
+        // revisions (including concurrently deleted heads omitted from UI `conflicts`, `F214`/`F339`).
+        if (!hydrated.isPermanentlyDeleted &&
+            hydrated.resolvedItemKind == VaultItemKind.LOGIN &&
+            parents.size >= 2
+        ) {
+            val allCandidateBranches = synchronized(passkeySecretsLock) {
+                itemHeadBranches[hydrated.id]
+            } ?: _uiState.value.conflicts.firstOrNull { it.id == hydrated.id }?.branches
+            val nonPurged = allCandidateBranches?.filter { !it.isPermanentlyDeleted }.orEmpty()
+            if (nonPurged.isNotEmpty()) {
+                val parentSet = parentRevB64s.toSet()
+                val mergedBranches = nonPurged.filter { it.revisionIDBase64 in parentSet }
+                val mergedPasskeys = unionPasskeyRecords(
+                    hydrated.resolvedPasskeys,
+                    mergedBranches.ifEmpty { nonPurged }
+                )
+                hydrated = hydrated.copy(passkeys = mergedPasskeys)
+            }
+        }
+        // Fail closed: NEVER seal a non-purged Login containing an un-rehydrated empty passkey key (`F358`).
+        if (!hydrated.isPermanentlyDeleted &&
+            hydrated.resolvedItemKind == VaultItemKind.LOGIN &&
+            hydrated.resolvedPasskeys.any { it.privateKeyPkcs8.isBlank() }
+        ) {
+            throw VaultActionException(
+                VaultActionException.Kind.MISSING_PASSKEY_PRIVATE_KEY,
+                "通行密钥私钥未能恢复，已拒绝写入不完整记录"
+            )
+        }
+        val payload = gson.toJson(hydrated.normalized()).toByteArray(Charsets.UTF_8)
         val sealed = rootBox.withBytes { rk ->
             RustCryptoCore.sealItemRecord(
                 rootKey = rk,
                 vaultId = profile.vaultID,
                 generation = profile.keyGeneration,
-                revisionId = input.revisionID,
+                revisionId = hydrated.revisionID,
                 parents = parents,
                 authorDeviceId = profile.localDeviceID,
                 plaintext = payload
             )
         }
-        storage.saveSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString)
-        return input.copy(objectIDHex = sealed.objectIdHex)
+        storeSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString)
+        return cacheAndRedactPasskeys(hydrated.copy(objectIDHex = sealed.objectIdHex))
     }
 
     @Synchronized
@@ -270,18 +874,25 @@ class VaultController(
         icon: VaultIcon = VaultIcon.LOCK,
         color: VaultColor = VaultColor.INDIGO,
         notes: String = "",
-        markAsDefault: Boolean = false
+        markAsDefault: Boolean = false,
+        expectedSessionEpoch: Long? = null,
+        /** Only the running migration import has one; see [beginImport]. */
+        importToken: Any? = null
     ): VaultRecord {
         val profile = activeProfile
         if (!_uiState.value.isUnlocked || profile == null) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        if (expectedSessionEpoch != null && sessionEpoch.get() != expectedSessionEpoch) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "会话已切换或已锁定，已中止剩余迁移写入")
         }
         val trimmed = name.trim()
         if (trimmed.isEmpty()) {
             throw VaultActionException(VaultActionException.Kind.EMPTY_VAULT_NAME, KeyfoldI18n.tr(appContext, "vault.errEmptyName"))
         }
         val currentVaults = _uiState.value.vaults
-        if (currentVaults.any { it.name.equals(trimmed, ignoreCase = true) }) {
+        val trimmedNorm = normalizeNfcLowercase(trimmed)
+        if (currentVaults.any { normalizeNfcLowercase(it.name) == trimmedNorm }) {
             throw VaultActionException(VaultActionException.Kind.DUPLICATE_VAULT_NAME, KeyfoldI18n.tr(appContext, "vault.errDuplicateName"))
         }
 
@@ -298,7 +909,7 @@ class VaultController(
                     revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
                     authorDeviceName = currentDeviceDisplayName()
                 )
-                sealAndWriteVaultRecord(demoted, mergeParentsForVault(oldDef))
+                sealAndWriteVaultRecord(demoted, mergeParentsForVault(oldDef), importToken)
                 written++
             }
         }
@@ -317,9 +928,9 @@ class VaultController(
             authorDeviceName = currentDeviceDisplayName(),
             keyGeneration = profile.keyGeneration
         )
-        val saved = sealAndWriteVaultRecord(created, emptyList())
+        val saved = sealAndWriteVaultRecord(created, emptyList(), importToken)
         written++
-        refreshReconstructedStateIfUnlocked(newVersions = written)
+        refreshAfterLocalWrites(written, expectedSessionEpoch, profile.id)
         return _uiState.value.vaults.firstOrNull { it.id == saved.id } ?: saved
     }
 
@@ -385,6 +996,9 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        // Refresh shared storage BEFORE enumerating vaults/items so passkeys created in another
+        // Activity/controller inside this vault are tombstoned or moved too (`F360`).
+        syncFromSharedStorageIfChangedStrict()
         val currentVaults = _uiState.value.vaults
         val target = currentVaults.firstOrNull { it.id == vaultId }
             ?: throw VaultActionException(VaultActionException.Kind.VAULT_NOT_FOUND, KeyfoldI18n.tr(appContext, "vault.errInvalidTarget"))
@@ -406,7 +1020,7 @@ class VaultController(
                 }
                 promotedId = destId
                 for (item in vaultItems) {
-                    val moved = item.copy(
+                    val moved = rehydratePasskeys(item).copy(
                         vaultId = destId,
                         updatedAtMs = now,
                         revisionIDBase64 = enc.encodeToString(RustCryptoCore.generateRootKey()),
@@ -418,7 +1032,7 @@ class VaultController(
             }
             VaultDeleteStrategy.DeleteItems -> {
                 for (item in vaultItems) {
-                    val tombstone = item.copy(
+                    val tombstone = rehydratePasskeys(item).copy(
                         isDeleted = true,
                         deletedAtMs = now,
                         isPermanentlyDeleted = false,
@@ -470,13 +1084,14 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        syncFromSharedStorageIfChangedStrict()
         if (_uiState.value.vaults.none { it.id == targetVaultId }) {
             throw VaultActionException(VaultActionException.Kind.INVALID_TARGET_VAULT, KeyfoldI18n.tr(appContext, "vault.errInvalidTarget"))
         }
         val oldItem = _uiState.value.items.firstOrNull { it.id == itemId }
             ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到记录")
         if (oldItem.vaultId == targetVaultId) return oldItem
-        val moved = oldItem.copy(
+        val moved = rehydratePasskeys(oldItem).copy(
             vaultId = targetVaultId,
             updatedAtMs = System.currentTimeMillis(),
             revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
@@ -490,9 +1105,10 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        syncFromSharedStorageIfChangedStrict()
         val oldItem = _uiState.value.items.firstOrNull { it.id == itemId }
             ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到记录")
-        val archived = oldItem.copy(
+        val archived = rehydratePasskeys(oldItem).copy(
             isArchived = true,
             archivedAtMs = nowMs,
             isDeleted = false,
@@ -512,6 +1128,7 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        syncFromSharedStorageIfChangedStrict()
         val oldItem = _uiState.value.archivedItems.firstOrNull { it.id == itemId }
             ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到存档记录")
         val targetVaultId = if (_uiState.value.vaults.any { it.id == oldItem.vaultId }) {
@@ -519,7 +1136,7 @@ class VaultController(
         } else {
             ensureDefaultVaultId()
         }
-        val restored = oldItem.copy(
+        val restored = rehydratePasskeys(oldItem).copy(
             vaultId = targetVaultId,
             isArchived = false,
             archivedAtMs = null,
@@ -541,10 +1158,11 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        syncFromSharedStorageIfChangedStrict()
         val oldItem = _uiState.value.items.firstOrNull { it.id == itemId }
             ?: _uiState.value.archivedItems.firstOrNull { it.id == itemId }
             ?: return
-        val tombstone = oldItem.copy(
+        val tombstone = rehydratePasskeys(oldItem).copy(
             isDeleted = true,
             deletedAtMs = nowMs,
             isPermanentlyDeleted = false,
@@ -563,6 +1181,7 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        syncFromSharedStorageIfChangedStrict()
         val oldItem = _uiState.value.deletedItems.firstOrNull { it.id == itemId }
             ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到最近删除的记录")
         val targetVaultId = if (_uiState.value.vaults.any { it.id == oldItem.vaultId }) {
@@ -570,7 +1189,8 @@ class VaultController(
         } else {
             ensureDefaultVaultId()
         }
-        val restored = oldItem.copy(
+        // Rehydrate primary branch passkey private keys BEFORE replacing `revisionIDBase64` (`F358`).
+        val restored = rehydratePasskeys(oldItem).copy(
             vaultId = targetVaultId,
             isDeleted = false,
             deletedAtMs = null,
@@ -592,6 +1212,7 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        syncFromSharedStorageIfChangedStrict()
         val oldItem = _uiState.value.deletedItems.firstOrNull { it.id == itemId }
             ?: _uiState.value.archivedItems.firstOrNull { it.id == itemId }
             ?: _uiState.value.items.firstOrNull { it.id == itemId }
@@ -606,6 +1227,7 @@ class VaultController(
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        syncFromSharedStorageIfChangedStrict()
         val targets = _uiState.value.deletedItems
         if (targets.isEmpty()) return 0
         for (oldItem in targets) {
@@ -673,8 +1295,10 @@ class VaultController(
     )
 
     private fun mergeParentsForItem(item: LoginItem): List<ByteArray> {
-        val heads = item.headRevisionBytes()
-        return if (heads.size >= 2) listOf(heads[0], heads[1]) else listOf(heads.firstOrNull() ?: item.revisionID)
+        // Always keep `item.revisionID` as parent #0 so 3+ head restores never omit the primary branch (`F358`).
+        val primary = item.revisionID
+        val other = item.headRevisionBytes().firstOrNull { !it.contentEquals(primary) }
+        return if (other != null) listOf(primary, other) else listOf(primary)
     }
 
     // MARK: - Platform Grouping & Multi-Kind Isolation
@@ -797,15 +1421,18 @@ class VaultController(
             it.id == accountId && it.resolvedItemKind == VaultItemKind.LOGIN
         } ?: return
         if (target.groupKey != normalized && !target.matchesDomain(normalized)) return
-        val newDefaults = profile.defaultAccountIDs.toMutableMap().apply {
-            put(normalized, accountId)
-            if (target.groupKey != normalized && !target.groupKey.startsWith("item:")) {
-                put(target.groupKey, accountId)
+        updateProfileFields(profile.id) { latest ->
+            val newDefaults = latest.defaultAccountIDs.toMutableMap().apply {
+                put(normalized, accountId)
+                if (target.groupKey != normalized && !target.groupKey.startsWith("item:")) {
+                    put(target.groupKey, accountId)
+                }
             }
+            latest.copy(defaultAccountIDs = newDefaults)
         }
-        updateProfile(profile.copy(defaultAccountIDs = newDefaults))
     }
 
+    @Synchronized
     fun togglePlatformFavorite(domain: String) {
         if (!_uiState.value.isUnlocked) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
@@ -830,6 +1457,27 @@ class VaultController(
         _uiState.update { state ->
             val updated = state.items.map {
                 if (it.id == accountId) it.copy(lastUsedAtMs = System.currentTimeMillis()) else it
+            }
+            state.copy(items = updated)
+        }
+    }
+
+    internal fun markPasskeyUsed(accountId: String, rpId: String, credentialId: String) {
+        val now = System.currentTimeMillis()
+        _uiState.update { state ->
+            val updated = state.items.map { item ->
+                if (item.id != accountId) {
+                    item
+                } else {
+                    val updatedPks = item.resolvedPasskeys.map { pk ->
+                        if (pk.credentialId == credentialId && pk.rpId.equals(rpId, ignoreCase = true)) {
+                            pk.copy(lastUsedAtMs = now)
+                        } else {
+                            pk
+                        }
+                    }
+                    item.copy(lastUsedAtMs = now, passkeys = updatedPks)
+                }
             }
             state.copy(items = updated)
         }
@@ -890,8 +1538,7 @@ class VaultController(
             )
             storage.saveWrappedRootKey(wrappedRoot, profile.spaceIDString)
 
-            val updatedProfiles = _uiState.value.profiles + profile
-            storage.saveProfiles(updatedProfiles, secretStore)
+            val updatedProfiles = storage.upsertProfileAtomically(secretStore, profile)
 
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(rootKey)
@@ -1068,6 +1715,8 @@ class VaultController(
             return false
         }
 
+        val startedEpoch = sessionEpoch.get()
+        val startedProfileId = profile.id
         _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
         return try {
             val secretKey = secretStore.loadSecretKey(profile.vaultID)
@@ -1094,32 +1743,56 @@ class VaultController(
                 }
             }
 
-            activeRootKey?.wipe()
-            activeRootKey = MutableSecretBox(rootKey)
-            Arrays.fill(rootKey, 0)
+            // Atomically verify no lock or identity switch occurred while Argon2id/reconstruction ran.
+            val installed = synchronized(this) {
+                if (sessionEpoch.get() != startedEpoch || _uiState.value.selectedProfileId != startedProfileId) {
+                    Arrays.fill(rootKey, 0)
+                    _uiState.update { it.copy(isBusy = false) }
+                    false
+                } else {
+                    activeRootKey?.wipe()
+                    activeRootKey = MutableSecretBox(rootKey)
+                    Arrays.fill(rootKey, 0)
+                    sessionEpoch.incrementAndGet()
 
-            updateCachedHeads(state.headRevisionHexes, profile.spaceIDString)
-            val updated = profile.copy(
-                hasConflict = state.conflicts.isNotEmpty(),
-                conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle,
-                missingParentHex = state.missingParentHex,
-                unverifiedLockedObjectCount = 0
-            )
-            updateProfile(updated)
-            _uiState.update {
-                val keptSelected = it.selectedVaultId?.takeIf { sel -> state.vaults.any { v -> v.id == sel } }
-                it.copy(
-                    vaults = state.vaults,
-                    selectedVaultId = keptSelected,
-                    items = state.items,
-                    archivedItems = state.archivedItems,
-                    deletedItems = state.deletedItems,
-                    conflicts = state.conflicts,
-                    isUnlocked = true,
-                    isBusy = false,
-                    lockedSyncNotice = null
-                )
+                    updateCachedHeads(state.headRevisionHexes, profile.spaceIDString)
+                    // Patch ONLY unlock-derived status fields onto the latest on-disk profile so
+                    // an independent controller (e.g. `KeyfoldPasskeyActivity`) NEVER clobbers
+                    // sibling identities or concurrent sync/config updates from `MainActivity` (`R27`).
+                    updateProfileFields(profile.id) { latest ->
+                        latest.copy(
+                            hasConflict = state.conflicts.isNotEmpty(),
+                            conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle,
+                            missingParentHex = state.missingParentHex,
+                            unverifiedLockedObjectCount = 0
+                        )
+                    }
+                    clearSessionPasskeyAndPreviewStores()
+                    val redactedItems = state.items.map { cacheAndRedactPasskeys(it) }
+                    val redactedArchived = state.archivedItems.map { cacheAndRedactPasskeys(it) }
+                    val redactedDeleted = state.deletedItems.map { cacheAndRedactPasskeys(it) }
+                    val redactedConflicts = state.conflicts.map { cb ->
+                        cb.copy(branches = cb.branches.map { cacheAndRedactPasskeys(it) })
+                    }
+                    installHeadBranchesAndDigest(state)
+                    _uiState.update {
+                        val keptSelected = it.selectedVaultId?.takeIf { sel -> state.vaults.any { v -> v.id == sel } }
+                        it.copy(
+                            vaults = state.vaults,
+                            selectedVaultId = keptSelected,
+                            items = redactedItems,
+                            archivedItems = redactedArchived,
+                            deletedItems = redactedDeleted,
+                            conflicts = redactedConflicts,
+                            isUnlocked = true,
+                            isBusy = false,
+                            lockedSyncNotice = null
+                        )
+                    }
+                    true
+                }
             }
+            if (!installed) return false
             if (state.expiredDeletedItems.isNotEmpty()) {
                 runCatching { purgeExpiredItemsInternal(state.expiredDeletedItems, System.currentTimeMillis()) }
             }
@@ -1151,6 +1824,10 @@ class VaultController(
     }
 
     @Synchronized fun lockCurrentSession() {
+        sessionEpoch.incrementAndGet()
+        itemsStateGeneration += 1L
+        clearDeferredBatchIndex()
+        clearSessionPasskeyAndPreviewStores()
         stopAutomaticLanSync()
         manualPeers.value = emptyList()
         activeRootKey?.wipe()
@@ -1172,7 +1849,7 @@ class VaultController(
 
     @Synchronized fun setSyncWhileLocked(enabled: Boolean) {
         val profile = activeProfile ?: return
-        updateProfile(profile.copy(syncWhileLockedRaw = enabled))
+        updateProfileFields(profile.id) { latest -> latest.copy(syncWhileLockedRaw = enabled) }
         lanServer?.advertise(advertisement())
     }
 
@@ -1190,6 +1867,13 @@ class VaultController(
 
     companion object {
         const val EMERGENCY_KIT_NOTE_FORMAT = "emergency-kit"
+
+        /**
+         * Spaces a migration import has to itself, by storage directory. Shared by the whole
+         * process because the passkey activity writes the same files through a controller of
+         * its own. Guarded by itself; a record is checked and stored under the same lock.
+         */
+        private val importHolds = HashMap<String, ImportHold>()
 
         fun isValidExactDomain(domain: String): Boolean = DomainDirectory.isValidNormalizedHost(domain)
 
@@ -1229,14 +1913,39 @@ class VaultController(
         password: String,
         notes: String = "",
         devMeta: DevCredentialMeta = DevCredentialMeta(),
-        sections: List<FieldSection>? = null
+        sections: List<FieldSection>? = null,
+        passkeys: List<PasskeyRecord>? = null,
+        isFavoriteOverride: Boolean? = null,
+        deferRefresh: Boolean = false,
+        expectedSessionEpoch: Long? = null,
+        mergeExistingPasskeys: Boolean = false,
+        expectedBaseRevisionBase64: String? = null,
+        skipPreSync: Boolean = false,
+        allowDuplicateUsername: Boolean = false,
+        /** Only the running migration import has one; see [beginImport]. */
+        importToken: Any? = null
     ): LoginItem {
         val profile = activeProfile
         if (!_uiState.value.isUnlocked || profile == null) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
+        if (expectedSessionEpoch != null && sessionEpoch.get() != expectedSessionEpoch) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "会话已切换或已锁定，已中止剩余迁移写入")
+        }
+        if (!deferRefresh && !skipPreSync) {
+            syncFromSharedStorageIfChangedStrict()
+        }
 
-        val oldItem = existingId?.let { id -> _uiState.value.items.firstOrNull { it.id == id } }
+        val deferredBatch = if (deferRefresh) ensureDeferredBatchIndex() else null
+        val oldItem = existingId?.let { id ->
+            deferredBatch?.findById(id) ?: _uiState.value.items.firstOrNull { it.id == id }
+        }
+        if (expectedBaseRevisionBase64 != null && oldItem?.revisionIDBase64 != expectedBaseRevisionBase64) {
+            throw VaultActionException(
+                VaultActionException.Kind.CONCURRENT_MODIFICATION,
+                "条目已被其他进程修改，请重试"
+            )
+        }
         val activeVaults = _uiState.value.vaults
         val resolvedVaultId: String = when {
             vaultId != null -> {
@@ -1247,7 +1956,7 @@ class VaultController(
             }
             oldItem != null && activeVaults.any { it.id == oldItem.vaultId } -> oldItem.vaultId
             _uiState.value.selectedVaultId != null && activeVaults.any { it.id == _uiState.value.selectedVaultId } -> _uiState.value.selectedVaultId!!
-            else -> ensureDefaultVaultId()
+            else -> ensureDefaultVaultId(importToken)
         }
 
         val rawDomains = domains ?: if (domain.isBlank()) emptyList() else listOf(domain)
@@ -1271,7 +1980,42 @@ class VaultController(
         } else {
             null
         }
-        val existingSiteInVault = targetGroupKey?.let { accountsForGroupKey(it, resolvedVaultId) } ?: emptyList()
+        // During deferred migration batches (`allowDuplicateUsername == true`, `F927`), derive site
+        // favorite inheritance from the O(1) `DeferredBatchIndex` instead of scanning every item
+        // and recomputing registrable domains per write.
+        val inheritedSiteFavorite: Boolean
+        val existingSiteInVault: List<LoginItem>
+        if (deferredBatch != null && allowDuplicateUsername) {
+            existingSiteInVault = emptyList()
+            inheritedSiteFavorite = if (isFavoriteOverride == null && oldItem == null && targetGroupKey != null) {
+                deferredBatch.isSiteFavorite(resolvedVaultId, targetGroupKey)
+            } else {
+                false
+            }
+        } else if (deferredBatch != null) {
+            existingSiteInVault = targetGroupKey?.let { gk ->
+                val normalized = DomainDirectory.extractHostRaw(gk)
+                if (normalized.isEmpty()) {
+                    emptyList()
+                } else {
+                    deferredBatch.items.filter {
+                        it.resolvedItemKind == VaultItemKind.LOGIN &&
+                            !it.isDeleted &&
+                            !it.isArchived &&
+                            it.groupKey == normalized &&
+                            it.vaultId == resolvedVaultId
+                    }
+                }
+            } ?: emptyList()
+            inheritedSiteFavorite = if (isFavoriteOverride == null && oldItem == null && targetGroupKey != null) {
+                deferredBatch.isSiteFavorite(resolvedVaultId, targetGroupKey)
+            } else {
+                false
+            }
+        } else {
+            existingSiteInVault = targetGroupKey?.let { accountsForGroupKey(it, resolvedVaultId) } ?: emptyList()
+            inheritedSiteFavorite = existingSiteInVault.firstOrNull()?.isFavorite ?: false
+        }
 
         val cleanTitle = title.trim().ifEmpty {
             if (itemKind == VaultItemKind.LOGIN && cleanDomains.isNotEmpty()) {
@@ -1289,9 +2033,29 @@ class VaultController(
         // a server / database and the body of a secure note identify a record.
         when (itemKind) {
             VaultItemKind.LOGIN -> {
+                // Updating an ALREADY-existing `keep_both` duplicate-username Login without changing
+                // its `(vaultId, username, domains)` identity MUST remain allowed so passkey
+                // removal/registration and item edits stay manageable (`F424`).
+                val unchangedLoginIdentity = oldItem != null &&
+                    oldItem.resolvedItemKind == VaultItemKind.LOGIN &&
+                    oldItem.vaultId == resolvedVaultId &&
+                    oldItem.username.trim() == cleanUser &&
+                    oldItem.resolvedDomains.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet() ==
+                    cleanDomains.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
                 // Accounts without a username cannot collide with each other.
-                if (cleanUser.isNotEmpty() && cleanDomains.isNotEmpty() &&
-                    existingSiteInVault.any { it.username == cleanUser && it.id != existingId }
+                // Verify domain overlap via full Rust PSL so distinct registrable domains under
+                // multi-label ccSLDs (e.g. a.co.ke vs b.co.ke) never falsely collide.
+                if (!allowDuplicateUsername && !unchangedLoginIdentity && cleanUser.isNotEmpty() && cleanDomains.isNotEmpty() &&
+                    existingSiteInVault.any { existing ->
+                        if (existing.username != cleanUser || existing.id == existingId) return@any false
+                        cleanDomains.any { d ->
+                            existing.resolvedDomains.any { ed ->
+                                ed.equals(d, ignoreCase = true) ||
+                                    runCatching { RustCryptoCore.passkeyValidateRpId(ed, d) }.isSuccess ||
+                                    runCatching { RustCryptoCore.passkeyValidateRpId(d, ed) }.isSuccess
+                            }
+                        }
+                    }
                 ) {
                     throw VaultActionException(VaultActionException.Kind.DUPLICATE_USERNAME, "这个用户名已存在，请打开原账号编辑")
                 }
@@ -1337,8 +2101,25 @@ class VaultController(
             password = password,
             notes = notes.trim(),
             devMeta = cleanMeta,
-            isFavorite = oldItem?.isFavorite ?: existingSiteInVault.firstOrNull()?.isFavorite ?: false,
+            isFavorite = isFavoriteOverride ?: oldItem?.isFavorite ?: inheritedSiteFavorite,
             sections = normalizedSections,
+            passkeys = if (itemKind == VaultItemKind.LOGIN) {
+                val baseList = (passkeys ?: oldItem?.resolvedPasskeys ?: emptyList()).map { it.safe() }
+                if (mergeExistingPasskeys && oldItem != null) {
+                    val byKey = LinkedHashMap<String, PasskeyRecord>()
+                    baseList.forEach { byKey["${it.rpId.lowercase()}|${it.credentialId}"] = it }
+                    oldItem.resolvedPasskeys.forEach { livePk ->
+                        val safePk = livePk.safe()
+                        val k = "${safePk.rpId.lowercase()}|${safePk.credentialId}"
+                        if (k !in byKey) byKey[k] = safePk
+                    }
+                    byKey.values.toList()
+                } else {
+                    baseList
+                }
+            } else {
+                emptyList()
+            },
             updatedAtMs = now,
             lastUsedAtMs = now,
             revisionIDBase64 = Base64.getEncoder().encodeToString(revBytes),
@@ -1347,18 +2128,204 @@ class VaultController(
             dualSignatureVerified = true
         )
 
-        return persistSealedUpdate(item, previousRevision = oldItem?.revisionID)
+        return persistSealedUpdate(
+            item,
+            previousRevision = oldItem?.revisionID,
+            deferRefresh = deferRefresh,
+            expectedSessionEpoch = expectedSessionEpoch,
+            importToken = importToken
+        )
+    }
+
+    /**
+     * Atomically registers a newly generated passkey onto the latest shared-storage state under
+     * `VaultController`'s synchronized monitor (`F357`/`F359`), avoiding stale-list overwrites
+     * when another controller concurrently edited the same Login.
+     */
+    @Synchronized
+    internal fun registerPasskeyAtomically(
+        record: PasskeyRecord,
+        validatedRp: String,
+        cleanRpName: String,
+        cleanUser: String,
+        attachToItemId: String?,
+        vaultId: String?,
+        excludedCredentialIds: List<String>
+    ): LoginItem {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "Vault is locked")
+        }
+        syncFromSharedStorageIfChangedStrict()
+        if (excludedCredentialIds.isNotEmpty() &&
+            matchingPasskeys(validatedRp, excludedCredentialIds, restricted = true).isNotEmpty()
+        ) {
+            throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
+        }
+        val existing = if (attachToItemId != null) {
+            _uiState.value.items.firstOrNull { it.id == attachToItemId && it.resolvedItemKind == VaultItemKind.LOGIN }
+                ?: throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
+        } else if (cleanUser.isNotEmpty()) {
+            val rpCandidates = _uiState.value.items.filter { item ->
+                if (item.resolvedItemKind != VaultItemKind.LOGIN || item.isDeleted || item.isArchived) return@filter false
+                if (vaultId != null && item.vaultId != vaultId) return@filter false
+                val exUser = item.username.trim()
+                item.resolvedDomains.any { d ->
+                    domainMatchesPasskeyRp(d, validatedRp) || domainMatchesPasskeyRp(validatedRp, d)
+                } || item.resolvedPasskeys.any { ep ->
+                    val epUser = ep.userName.trim()
+                    ep.rpId.equals(validatedRp, ignoreCase = true) &&
+                        (exUser.isEmpty() || epUser.isEmpty() || sameUserIgnoringAsciiCase(exUser, epUser))
+                }
+            }
+            // Only ASCII letters fold, as in the core: `ı` and `i`, or `É` and `é`, are two accounts.
+            rpCandidates.firstOrNull { it.username.trim() == cleanUser }
+                ?: rpCandidates.firstOrNull { sameUserIgnoringAsciiCase(it.username.trim(), cleanUser) }
+        } else {
+            null
+        }
+        val rpDomains = if (RustCryptoCore.passkeyIsAutofillDomain(validatedRp)) listOf(validatedRp) else emptyList()
+        return if (existing != null) {
+            val nextPasskeys = existing.resolvedPasskeys.filter {
+                !(it.credentialId == record.credentialId && it.rpId.equals(record.rpId, ignoreCase = true))
+            } + record
+            val existingHasSecret = existing.password.isNotEmpty() || existing.primaryOTPField != null
+            val nextDomains = if (existingHasSecret) {
+                existing.resolvedDomains
+            } else {
+                (existing.resolvedDomains + rpDomains).distinct()
+            }
+            val existingHasProtectedUsername = existing.sections.orEmpty().hasProtectedPrimaryUsername()
+            val resolvedUsername = if (existing.username.trim().isEmpty() && !existingHasProtectedUsername) {
+                cleanUser
+            } else {
+                existing.username
+            }
+            saveLoginItem(
+                existingId = existing.id,
+                vaultId = existing.vaultId,
+                itemKind = VaultItemKind.LOGIN,
+                title = existing.title,
+                domains = nextDomains,
+                username = resolvedUsername,
+                password = existing.password,
+                notes = existing.notes,
+                devMeta = existing.resolvedDevMeta,
+                sections = existing.sections,
+                passkeys = nextPasskeys,
+                expectedBaseRevisionBase64 = existing.revisionIDBase64,
+                skipPreSync = true,
+                // Existing passkey-only and password logins can share this username.
+                allowDuplicateUsername = true
+            )
+        } else {
+            val title = cleanRpName.ifEmpty {
+                suggestPlatformName(listOf(validatedRp), vaultId) ?: validatedRp
+            }
+            saveLoginItem(
+                existingId = null,
+                vaultId = vaultId,
+                itemKind = VaultItemKind.LOGIN,
+                title = title,
+                domains = rpDomains,
+                username = cleanUser,
+                password = "",
+                notes = "",
+                devMeta = DevCredentialMeta(),
+                sections = null,
+                passkeys = listOf(record),
+                skipPreSync = true
+            )
+        }
+    }
+
+    /**
+     * Atomically removes a passkey under `VaultController`'s synchronized monitor so concurrent
+     * LAN sync or passkey updates on the same Login item can never be lost via TOCTOU (`F181`).
+     */
+    @Synchronized
+    internal fun removePasskeyAtomically(
+        itemId: String,
+        rpId: String? = null,
+        credentialId: String
+    ): LoginItem {
+        if (!_uiState.value.isUnlocked) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        syncFromSharedStorageIfChangedStrict()
+        val latest = _uiState.value.items.firstOrNull {
+            it.id == itemId && it.resolvedItemKind == VaultItemKind.LOGIN && !it.isDeleted
+        } ?: throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
+        val normRp = rpId?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val existingPasskeys = latest.resolvedPasskeys
+        val remaining = existingPasskeys.filter { pk ->
+            if (normRp != null) {
+                !(pk.credentialId == credentialId && pk.rpId.equals(normRp, ignoreCase = true))
+            } else {
+                pk.credentialId != credentialId
+            }
+        }
+        if (remaining.size == existingPasskeys.size) {
+            throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
+        }
+        return saveLoginItem(
+            existingId = latest.id,
+            vaultId = latest.vaultId,
+            itemKind = latest.resolvedItemKind,
+            title = latest.title,
+            domains = latest.resolvedDomains,
+            username = latest.username,
+            password = latest.password,
+            notes = latest.notes,
+            devMeta = latest.resolvedDevMeta,
+            sections = latest.sections,
+            passkeys = remaining,
+            expectedBaseRevisionBase64 = latest.revisionIDBase64,
+            skipPreSync = true
+        )
+    }
+
+    @Synchronized internal fun finishDeferredBatchRefresh(
+        writtenCount: Int,
+        expectedSessionEpoch: Long? = null,
+        originalProfileId: String? = null
+    ) {
+        clearDeferredBatchIndex()
+        refreshAfterLocalWrites(writtenCount, expectedSessionEpoch, originalProfileId)
+    }
+
+    private fun refreshAfterLocalWrites(writtenCount: Int, expectedSessionEpoch: Long?, originalProfileId: String?) {
+        if (writtenCount <= 0) return
+        // The writes belong to the original profile regardless of the state of
+        // the UI. A failed inventory read must not discard their sync counts.
+        val sameSession = expectedSessionEpoch == null || sessionEpoch.get() == expectedSessionEpoch
+        val pid = checkNotNull(originalProfileId ?: activeProfile?.id?.takeIf { sameSession })
+        val recorded = updateProfileFields(pid) { latest ->
+            val merged = latest.queueVersions(writtenCount)
+            if (merged.synologyHub?.isApprovedByDSM == true) {
+                merged.copy(pendingHubCount = merged.pendingHubCount + writtenCount)
+            } else merged
+        }
+        check(recorded)
+        if (sameSession && activeProfile?.id == pid && _uiState.value.isUnlocked) {
+            refreshReconstructedStateIfUnlocked(localWritesRecorded = true, requireCompleteState = true)
+        }
     }
 
     @Synchronized private fun persistSealedUpdate(
         input: LoginItem,
         previousRevision: ByteArray? = null,
-        additionalParentRevision: ByteArray? = null
+        additionalParentRevision: ByteArray? = null,
+        deferRefresh: Boolean = false,
+        expectedSessionEpoch: Long? = null,
+        importToken: Any? = null
     ): LoginItem {
         val rootBox = activeRootKey
         val profile = activeProfile
         if (!_uiState.value.isUnlocked || rootBox == null || profile == null) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
+        }
+        if (expectedSessionEpoch != null && sessionEpoch.get() != expectedSessionEpoch) {
+            throw VaultActionException(VaultActionException.Kind.LOCKED, "会话已切换或已锁定，已中止剩余迁移写入")
         }
 
         val parents = mutableListOf<ByteArray>()
@@ -1369,27 +2336,46 @@ class VaultController(
             parents.add(additionalParentRevision)
         }
 
-        val payload = gson.toJson(input).toByteArray(Charsets.UTF_8)
+        val parentRevB64s = parents.map { Base64.getEncoder().encodeToString(it) }
+        val hydrated = rehydratePasskeys(input, fallbackRevisionsBase64 = parentRevB64s)
+        if (!hydrated.isPermanentlyDeleted &&
+            hydrated.resolvedItemKind == VaultItemKind.LOGIN &&
+            hydrated.resolvedPasskeys.any { it.privateKeyPkcs8.isBlank() }
+        ) {
+            throw VaultActionException(
+                VaultActionException.Kind.MISSING_PASSKEY_PRIVATE_KEY,
+                "通行密钥私钥未能恢复，已拒绝写入不完整记录"
+            )
+        }
+        val payload = gson.toJson(hydrated).toByteArray(Charsets.UTF_8)
         val sealed = rootBox.withBytes { rk ->
             RustCryptoCore.sealItemRecord(
                 rootKey = rk,
                 vaultId = profile.vaultID,
                 generation = profile.keyGeneration,
-                revisionId = input.revisionID,
+                revisionId = hydrated.revisionID,
                 parents = parents,
                 authorDeviceId = profile.localDeviceID,
                 plaintext = payload
             )
         }
-        val savedItem = input.copy(objectIDHex = sealed.objectIdHex)
-        storage.saveSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString)
+        // Persist ciphertext to disk BEFORE mutating in-memory secret cache (`F201`).
+        storeSealedObject(sealed.sealedBytes, sealed.objectIdHex, profile.spaceIDString, importToken)
+        val savedItem = cacheAndRedactPasskeys(hydrated.copy(objectIDHex = sealed.objectIdHex))
 
-        refreshReconstructedStateIfUnlocked(newVersions = 1)
+        if (deferRefresh) {
+            ensureDeferredBatchIndex().recordWrite(savedItem)
+        } else {
+            clearDeferredBatchIndex()
+            refreshReconstructedStateIfUnlocked(newVersions = 1)
+        }
         return savedItem
     }
 
     @Synchronized private fun refreshReconstructedStateIfUnlocked(
         newVersions: Int = 0,
+        localWritesRecorded: Boolean = false,
+        requireCompleteState: Boolean = false,
         from: String? = null,
         allowAutoPurge: Boolean = true,
         nowMs: Long = System.currentTimeMillis()
@@ -1408,33 +2394,68 @@ class VaultController(
                 nowMs = nowMs
             )
         }
-        var updated = profile.copy(
-            missingParentHex = if (from != null) state.missingParentHex else state.missingParentHex ?: profile.missingParentHex
-        )
-        if (newVersions > 0) {
-            updated = updated.queueVersions(newVersions)
-            if (from == null && updated.synologyHub?.isApprovedByDSM == true) {
-                updated = updated.copy(pendingHubCount = updated.pendingHubCount + newVersions)
-            }
-        }
         // Hash-ordered PUTs can deliver children first. Never publish a partial history as an empty vault.
+        // Patch ONLY state-derived status & pending sync counters onto the latest on-disk profile
+        // (`F517`) so concurrent `MainActivity` config edits (`defaultAccountIDs`, `synologyHub`)
+        // are NEVER rolled back when `KeyfoldPasskeyActivity` registers a passkey!
         if (state.missingParentHex != null) {
-            updateProfile(updated)
+            updateProfileFields(profile.id) { latest ->
+                var merged = latest.copy(
+                    missingParentHex = if (from != null) state.missingParentHex else state.missingParentHex ?: latest.missingParentHex
+                )
+                if (newVersions > 0) {
+                    merged = merged.queueVersions(newVersions)
+                    if (from == null && merged.synologyHub?.isApprovedByDSM == true) {
+                        merged = merged.copy(pendingHubCount = merged.pendingHubCount + newVersions)
+                    }
+                }
+                merged
+            }
+            if (requireCompleteState) {
+                throw VaultActionException(
+                    VaultActionException.Kind.SHARED_STORAGE_INCOMPLETE,
+                    "共享存储同步尚未完整，已中止此安全操作"
+                )
+            }
             return
         }
         updateCachedHeads(state.headRevisionHexes, profile.spaceIDString)
-        if (newVersions > 0 && updated.missingParentHex == null) automaticLan?.changed(except = from)
-        updateProfile(updated.copy(hasConflict = state.conflicts.isNotEmpty(),
-            conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle))
+        var mergedMissingParentHex: String? = null
+        updateProfileFields(profile.id) { latest ->
+            var merged = latest.copy(
+                missingParentHex = if (from != null) state.missingParentHex else state.missingParentHex ?: latest.missingParentHex,
+                hasConflict = state.conflicts.isNotEmpty(),
+                conflictItemTitle = state.conflicts.firstOrNull()?.itemTitle
+            )
+            if (newVersions > 0) {
+                merged = merged.queueVersions(newVersions)
+                if (from == null && merged.synologyHub?.isApprovedByDSM == true) {
+                    merged = merged.copy(pendingHubCount = merged.pendingHubCount + newVersions)
+                }
+            }
+            mergedMissingParentHex = merged.missingParentHex
+            merged
+        }
+        if ((newVersions > 0 || localWritesRecorded) && mergedMissingParentHex == null) automaticLan?.changed(except = from)
+        synchronized(passkeySecretsLock) { unlockedPasskeySecrets.clear() }
+        val redactedItems = state.items.map { cacheAndRedactPasskeys(it) }
+        val redactedArchived = state.archivedItems.map { cacheAndRedactPasskeys(it) }
+        val redactedDeleted = state.deletedItems.map { cacheAndRedactPasskeys(it) }
+        val redactedConflicts = state.conflicts.map { cb ->
+            cb.copy(branches = cb.branches.map { cacheAndRedactPasskeys(it) })
+        }
+        installHeadBranchesAndDigest(state)
+        itemsStateGeneration += 1L
+        clearDeferredBatchIndex()
         _uiState.update {
             val keptSelected = it.selectedVaultId?.takeIf { sel -> state.vaults.any { v -> v.id == sel } }
             it.copy(
                 vaults = state.vaults,
                 selectedVaultId = keptSelected,
-                items = state.items,
-                archivedItems = state.archivedItems,
-                deletedItems = state.deletedItems,
-                conflicts = state.conflicts
+                items = redactedItems,
+                archivedItems = redactedArchived,
+                deletedItems = redactedDeleted,
+                conflicts = redactedConflicts
             )
         }
         if (allowAutoPurge && state.expiredDeletedItems.isNotEmpty()) {
@@ -1483,8 +2504,10 @@ class VaultController(
         return copy(trustedPeers = peers, pendingPeerCount = peers.maxOfOrNull { it.pendingVersions } ?: 0)
     }
 
-    private fun IdentityProfile.verifiedWith(id: String): IdentityProfile {
-        automaticLan?.verified(id)
+    private fun IdentityProfile.verifiedWith(id: String, notifyAutomaticLan: Boolean = true): IdentityProfile {
+        if (notifyAutomaticLan) {
+            automaticLan?.verified(id)
+        }
         val now = System.currentTimeMillis()
         val peers = trustedPeers.map {
             if (it.deviceIDHex == id) it.copy(lastVerifiedAtMs = now, pendingVersions = 0) else it
@@ -1493,8 +2516,10 @@ class VaultController(
             pendingPeerCount = peers.maxOfOrNull { it.pendingVersions } ?: 0)
     }
 
-    private fun IdentityProfile.deliveredTo(id: String): IdentityProfile {
-        automaticLan?.verified(id)
+    private fun IdentityProfile.deliveredTo(id: String, notifyAutomaticLan: Boolean = true): IdentityProfile {
+        if (notifyAutomaticLan) {
+            automaticLan?.verified(id)
+        }
         val now = System.currentTimeMillis()
         val peers = trustedPeers.map {
             if (it.deviceIDHex == id) it.copy(lastCiphertextDeliveredAtMs = now, pendingVersions = 0) else it
@@ -1552,7 +2577,9 @@ class VaultController(
                         return try {
                             box.withBytes { RustCryptoCore.openItemRecord(it, p.vaultID, p.keyGeneration, bytes) }
                             if (storage.loadSealedObject(objectId, spaceId) != null) return true
-                            storage.saveSealedObject(bytes, objectId, spaceId)
+                            // Refused while an import holds the vault: the peer is told
+                            // "rejected", keeps the record, and offers it again.
+                            storeSealedObject(bytes, objectId, spaceId)
                             refreshReconstructedStateIfUnlocked(newVersions = 1, from = peerId)
                             true
                         } catch (_: Exception) { false }
@@ -1573,8 +2600,10 @@ class VaultController(
                         return false
                     }
                     return try {
-                        storage.saveSealedObject(bytes, objectId, spaceId)
-                        updateProfile(lockedProfile.copy(unverifiedLockedObjectCount = lockedProfile.unverifiedLockedObjectCount + 1))
+                        storeSealedObject(bytes, objectId, spaceId)
+                        updateProfileFields(lockedProfile.id) { latest ->
+                            latest.copy(unverifiedLockedObjectCount = latest.unverifiedLockedObjectCount + 1)
+                        }
                         true
                     } catch (_: Exception) { false }
                 }
@@ -1590,13 +2619,53 @@ class VaultController(
                 val digest = storage.objectsDigest(spaceId)
                 val state = _uiState.value
                 if (state.isUnlocked) {
-                    val local = synchronized(headsLock) { cachedHeadsBySpace[spaceId].orEmpty() }
                     val p = state.activeProfile
-                    if (p != null && p.spaceIDString == spaceId && !remoteLocked &&
-                        p.missingParentHex == null && local.toSet() == remote.toSet()
-                    ) {
-                        updateProfile(p.verifiedWith(peerId))
+                    if (p != null && p.spaceIDString == spaceId) {
+                        // Refresh from shared storage before confirming checkpoint (`F538`) so a new
+                        // passkey written by `KeyfoldPasskeyActivity` is NEVER masked by stale heads!
+                        val cachedDigest = synchronized(passkeySecretsLock) { lastSyncedObjectsDigest }
+                        if (cachedDigest != digest) {
+                            runCatching { syncFromSharedStorageIfChangedStrict() }
+                        }
+                        val refreshedIds = storage.listSealedObjectIds(spaceId)
+                        val refreshedDigest = storage.objectsDigest(spaceId)
+                        val updatedDigest = synchronized(passkeySecretsLock) { lastSyncedObjectsDigest }
+                        val headsFresh = refreshedDigest.isNotEmpty() && updatedDigest == refreshedDigest
+                        val local = if (headsFresh) {
+                            synchronized(headsLock) { cachedHeadsBySpace[spaceId].orEmpty() }
+                        } else {
+                            emptyList()
+                        }
+                        var replyHeads = local
+                        var replyDigest = refreshedDigest
+                        var replyCount = refreshedIds.size
+                        // Re-verify `objectsDigest` INSIDE the cross-process catalog lock (`F556`)
+                        // so any passkey written by `KeyfoldPasskeyActivity` after `refreshedDigest`
+                        // was sampled NEVER has its `pendingVersions` cleared or stale heads confirmed!
+                        if (headsFresh && !remoteLocked && p.missingParentHex == null && local.toSet() == remote.toSet()) {
+                            var verifiedUnderLock = false
+                            var staleDigestUnderLock: String? = null
+                            val persisted = updateProfileFields(p.id) { latest ->
+                                val lockDigest = storage.objectsDigest(spaceId)
+                                if (lockDigest.isEmpty() || lockDigest != refreshedDigest || latest.missingParentHex != null) {
+                                    staleDigestUnderLock = lockDigest
+                                    latest
+                                } else {
+                                    verifiedUnderLock = true
+                                    latest.verifiedWith(peerId, notifyAutomaticLan = false)
+                                }
+                            }
+                            if (persisted && verifiedUnderLock) {
+                                automaticLan?.verified(peerId)
+                            } else if (staleDigestUnderLock != null) {
+                                replyHeads = emptyList()
+                                replyDigest = staleDigestUnderLock!!
+                                replyCount = storage.listSealedObjectIds(spaceId).size
+                            }
+                        }
+                        return PeerCheckpointReply(heads = replyHeads, locked = false, objectDigest = replyDigest, objectCount = replyCount)
                     }
+                    val local = synchronized(headsLock) { cachedHeadsBySpace[spaceId].orEmpty() }
                     return PeerCheckpointReply(heads = local, locked = false, objectDigest = digest, objectCount = ids.size)
                 }
                 val eligible = state.profiles.any {
@@ -1674,6 +2743,9 @@ class VaultController(
         }
 
         val initialHeads = synchronized(headsLock) { cachedHeadsBySpace[profile.spaceIDString] }
+        val preSyncProfile = runCatching {
+            storage.loadProfiles(secretStore).firstOrNull { it.id == profile.id }
+        }.getOrNull() ?: profile
         _uiState.update { it.copy(isSyncing = true) }
         return try {
             val rootKeyCopy = rootBox.withBytes { it.copyOf() }
@@ -1697,16 +2769,26 @@ class VaultController(
                     throw VaultActionException(VaultActionException.Kind.LOCKED, "同步期间已锁定或切换身份")
                 }
                 if (summary.missingParentHex != null) {
-                    updateProfile((activeProfile ?: profile).copy(missingParentHex = summary.missingParentHex))
+                    val targetId = (activeProfile ?: profile).id
+                    updateProfileFields(targetId) { latest ->
+                        latest.copy(missingParentHex = summary.missingParentHex)
+                    }
                     _uiState.update { it.copy(syncActivityLog = summary.logLines) }
                     return summary
                 }
                 fun currentHeads() = synchronized(headsLock) { cachedHeadsBySpace[profile.spaceIDString] }
                 val snapshot = reconstructed.headRevisionHexes.toSet()
                 val changed = currentHeads().orEmpty().toSet() != snapshot
-                if (initialHeads != currentHeads()) {
+                // Detect BOTH in-memory head mutations AND out-of-controller `KeyfoldPasskeyActivity`
+                // writes to shared storage while `checkpointVerifier` awaited (`F538`/`F539`).
+                val postSyncDiskDigest = runCatching { storage.objectsDigestStrict(profile.spaceIDString) }.getOrNull()
+                val diskDiverged = reconstructed.objectsDigest.isNotEmpty() && postSyncDiskDigest != reconstructed.objectsDigest
+                if (initialHeads != currentHeads() || diskDiverged) {
                     refreshReconstructedStateIfUnlocked()
-                    if (snapshot != currentHeads().orEmpty().toSet()) {
+                    val refreshedDigest = runCatching { storage.objectsDigestStrict(profile.spaceIDString) }.getOrNull()
+                    if (snapshot != currentHeads().orEmpty().toSet() ||
+                        (reconstructed.objectsDigest.isNotEmpty() && refreshedDigest != reconstructed.objectsDigest)
+                    ) {
                         automaticLan?.changed()
                         val log = listOf("同步时有新的更改，将在下次同步时核对。")
                         _uiState.update { it.copy(syncActivityLog = log) }
@@ -1714,36 +2796,73 @@ class VaultController(
                     }
                 }
                 updateCachedHeads(reconstructed.headRevisionHexes, profile.spaceIDString)
-                var updated = (activeProfile ?: profile).copy(
-                    hasConflict = reconstructed.conflicts.isNotEmpty(),
-                    conflictItemTitle = reconstructed.conflicts.firstOrNull()?.itemTitle,
-                    missingParentHex = summary.missingParentHex
-                )
                 val id = (transport as? LanPeerTransport)?.peerID
                 if (changed) {
-                    updated = updated.queueVersions(maxOf(1, summary.downloadedCount))
                     automaticLan?.changed(except = id)
                 }
-                if (channel == SyncChannelKind.PEER_DIRECT) {
-                    updated = when {
-                        summary.checkpointVerified && id != null -> updated.verifiedWith(id)
-                        summary.peerLockedDelivered && id != null -> updated.deliveredTo(id)
-                        else -> updated.copy(lastPeerVerifiedAtMs = null)
+                val prePeerPending = id?.let { pid ->
+                    preSyncProfile.trustedPeers.firstOrNull { it.deviceIDHex == pid }?.pendingVersions
+                } ?: 0
+                val preHubPending = preSyncProfile.pendingHubCount
+                var clearPeerPendingAfterMerge = false
+                val persistedSyncProfile = updateProfileFields(profile.id) { latest ->
+                    var merged = latest.copy(
+                        hasConflict = reconstructed.conflicts.isNotEmpty(),
+                        conflictItemTitle = reconstructed.conflicts.firstOrNull()?.itemTitle,
+                        missingParentHex = summary.missingParentHex
+                    )
+                    if (changed) {
+                        merged = merged.queueVersions(maxOf(1, summary.downloadedCount))
                     }
-                } else {
-                    val hub = updated.synologyHub?.copy(lastSyncedAtMs = System.currentTimeMillis(), isSimulatedOffline = false)
-                    updated = updated.copy(pendingHubCount = 0, synologyHub = hub)
+                    if (channel == SyncChannelKind.PEER_DIRECT) {
+                        val curPeerPending = id?.let { pid ->
+                            latest.trustedPeers.firstOrNull { it.deviceIDHex == pid }?.pendingVersions
+                        } ?: 0
+                        val concurrentDelta = maxOf(0, curPeerPending - prePeerPending)
+                        merged = when {
+                            summary.checkpointVerified && id != null -> merged.verifiedWith(id, notifyAutomaticLan = false)
+                            summary.peerLockedDelivered && id != null -> merged.deliveredTo(id, notifyAutomaticLan = false)
+                            else -> merged.copy(lastPeerVerifiedAtMs = null)
+                        }
+                        if (id != null && concurrentDelta > 0 && (summary.checkpointVerified || summary.peerLockedDelivered)) {
+                            val restoredPeers = merged.trustedPeers.map { peer ->
+                                if (peer.deviceIDHex == id) peer.copy(pendingVersions = concurrentDelta) else peer
+                            }
+                            merged = merged.copy(
+                                trustedPeers = restoredPeers,
+                                pendingPeerCount = restoredPeers.maxOfOrNull { it.pendingVersions } ?: 0
+                            )
+                        }
+                        clearPeerPendingAfterMerge = (id != null && concurrentDelta == 0 && (summary.checkpointVerified || summary.peerLockedDelivered))
+                    } else {
+                        val hub = merged.synologyHub?.copy(lastSyncedAtMs = System.currentTimeMillis(), isSimulatedOffline = false)
+                        merged = merged.copy(
+                            pendingHubCount = maxOf(0, merged.pendingHubCount - preHubPending),
+                            synologyHub = hub
+                        )
+                    }
+                    merged
                 }
-                updateProfile(updated)
+                if (persistedSyncProfile && clearPeerPendingAfterMerge && id != null) {
+                    automaticLan?.verified(id)
+                }
+                synchronized(passkeySecretsLock) { unlockedPasskeySecrets.clear() }
+                val redactedItems = reconstructed.items.map { cacheAndRedactPasskeys(it) }
+                val redactedArchived = reconstructed.archivedItems.map { cacheAndRedactPasskeys(it) }
+                val redactedDeleted = reconstructed.deletedItems.map { cacheAndRedactPasskeys(it) }
+                val redactedConflicts = reconstructed.conflicts.map { cb ->
+                    cb.copy(branches = cb.branches.map { cacheAndRedactPasskeys(it) })
+                }
+                installHeadBranchesAndDigest(reconstructed)
                 _uiState.update {
                     val keptSelected = it.selectedVaultId?.takeIf { sel -> reconstructed.vaults.any { v -> v.id == sel } }
                     it.copy(
                         vaults = reconstructed.vaults,
                         selectedVaultId = keptSelected,
-                        items = reconstructed.items,
-                        archivedItems = reconstructed.archivedItems,
-                        deletedItems = reconstructed.deletedItems,
-                        conflicts = reconstructed.conflicts,
+                        items = redactedItems,
+                        archivedItems = redactedArchived,
+                        deletedItems = redactedDeleted,
+                        conflicts = redactedConflicts,
                         syncActivityLog = summary.logLines
                     )
                 }
@@ -1911,11 +3030,8 @@ class VaultController(
     }
 
     private fun persistPairing(profile: IdentityProfile) {
-        val profiles = _uiState.value.profiles.toMutableList()
-        val i = profiles.indexOfFirst { it.id == profile.id }
-        if (i < 0) profiles.add(profile) else profiles[i] = profile
-        storage.saveProfiles(profiles, secretStore)
-        _uiState.update { it.copy(profiles = profiles) }
+        val merged = storage.upsertProfileAtomically(secretStore, profile)
+        _uiState.update { it.copy(profiles = merged) }
     }
 
     private fun importPairedPayload(payload: PairingSecretPayload): String {
@@ -1970,7 +3086,9 @@ class VaultController(
         notes: String,
         sections: List<FieldSection>,
         itemKind: VaultItemKind? = null,
-        devMeta: DevCredentialMeta? = null
+        devMeta: DevCredentialMeta? = null,
+        passkeys: List<PasskeyRecord>? = null,
+        selectedRevisionIDBase64: String? = null
     ): LoginItem {
         val profile = activeProfile
         if (!_uiState.value.isUnlocked || profile == null) {
@@ -1978,15 +3096,18 @@ class VaultController(
         }
         val conflict = _uiState.value.conflicts.firstOrNull { it.id == itemId }
             ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到待合并的冲突记录")
-        if (conflict.branches.size < 2) {
-            throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "冲突分支数量不足")
-        }
+        val selected = conflict.branches.firstOrNull {
+            selectedRevisionIDBase64 == null || it.revisionIDBase64 == selectedRevisionIDBase64
+        } ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "未找到待合并的冲突记录")
+        val other = conflict.branches.firstOrNull { it.revisionIDBase64 != selected.revisionIDBase64 }
+            ?: throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "冲突分支数量不足")
+        val parents = listOf(selected, other)
 
         val revBytes = RustCryptoCore.generateRootKey()
         val now = System.currentTimeMillis()
-        val resolvedKind = itemKind ?: conflict.branches[0].resolvedItemKind
-        val resolvedMeta = (devMeta ?: conflict.branches[0].resolvedDevMeta).safe()
-        val resolvedVaultId = conflict.branches.firstOrNull { b ->
+        val resolvedKind = itemKind ?: selected.resolvedItemKind
+        val resolvedMeta = (devMeta ?: selected.resolvedDevMeta).safe()
+        val resolvedVaultId = parents.firstOrNull { b ->
             _uiState.value.vaults.any { it.id == b.vaultId }
         }?.vaultId ?: ensureDefaultVaultId()
         val resolvedDomains = if (domains != null) {
@@ -1994,6 +3115,11 @@ class VaultController(
         } else {
             val d = domain.trim().lowercase()
             if (d.isEmpty()) emptyList() else listOf(d)
+        }
+        val resolvedPasskeys = when {
+            resolvedKind != VaultItemKind.LOGIN -> emptyList()
+            passkeys != null -> passkeys.map { it.safe() }
+            else -> unionPasskeyRecords(emptyList(), parents)
         }
         val merged = LoginItem(
             id = itemId,
@@ -2008,6 +3134,7 @@ class VaultController(
             devMeta = resolvedMeta,
             isFavorite = conflict.branches.any { it.isFavorite },
             sections = if (sections.isEmpty()) listOf(FieldSection(name = "", fields = emptyList())) else sections,
+            passkeys = resolvedPasskeys,
             updatedAtMs = now,
             lastUsedAtMs = now,
             revisionIDBase64 = Base64.getEncoder().encodeToString(revBytes),
@@ -2018,8 +3145,8 @@ class VaultController(
 
         val saved = persistSealedUpdate(
             merged,
-            previousRevision = conflict.branches[0].revisionID,
-            additionalParentRevision = conflict.branches[1].revisionID
+            previousRevision = selected.revisionID,
+            additionalParentRevision = other.revisionID
         )
         _uiState.update {
             it.copy(syncActivityLog = it.syncActivityLog + "已保存所选版本 ${saved.shortRevisionHex}，冲突已解决。")
@@ -2036,7 +3163,8 @@ class VaultController(
         val profile = activeProfile ?: return
         if (!_uiState.value.isUnlocked) return
 
-        val base = _uiState.value.items.firstOrNull()
+        val rawBase = _uiState.value.items.firstOrNull()
+        val base = rawBase?.let { rehydratePasskeys(it) }
         if (base != null) {
             try {
                 val remoteDeviceId = RustCryptoCore.generateVaultID()
@@ -2081,8 +3209,8 @@ class VaultController(
                     )
                     a to b
                 }
-                storage.saveSealedObject(sealedLocal.sealedBytes, sealedLocal.objectIdHex, profile.spaceIDString)
-                storage.saveSealedObject(sealedRemote.sealedBytes, sealedRemote.objectIdHex, profile.spaceIDString)
+                storeSealedObject(sealedLocal.sealedBytes, sealedLocal.objectIdHex, profile.spaceIDString)
+                storeSealedObject(sealedRemote.sealedBytes, sealedRemote.objectIdHex, profile.spaceIDString)
                 refreshReconstructedStateIfUnlocked(newVersions = 2)
                 _uiState.update {
                     it.copy(
@@ -2097,7 +3225,7 @@ class VaultController(
                 _uiState.update { it.copy(lastErrorMessage = "构造冲突测试失败：${e.message}") }
             }
         }
-        updateProfile(profile.copy(hasConflict = true))
+        updateProfileFields(profile.id) { latest -> latest.copy(hasConflict = true) }
     }
 
     // MARK: - Offline Emergency Kit Recovery (`KF1-...` + Master Password + KFW1)
@@ -2165,7 +3293,7 @@ class VaultController(
             }
 
             storage.saveWrappedRootKey(wrappedRootKeyEnvelope, profile.spaceIDString)
-            storage.saveProfiles(list, secretStore)
+            val persistedProfiles = storage.upsertProfileAtomically(secretStore, profile)
 
             if (_uiState.value.selectedProfileId != profile.id) lockCurrentSession()
             activeRootKey?.wipe()
@@ -2174,7 +3302,7 @@ class VaultController(
 
             _uiState.update {
                 it.copy(
-                    profiles = list,
+                    profiles = persistedProfiles,
                     selectedProfileId = profile.id,
                     isUnlocked = true,
                     isBusy = false
@@ -2238,18 +3366,20 @@ class VaultController(
             isSimulatedOffline = false,
             lastSyncedAtMs = null
         )
-        updateProfile(profile.copy(synologyHub = hub))
+        updateProfileFields(profile.id) { latest -> latest.copy(synologyHub = hub) }
     }
 
     fun approveSynologyBinding() {
         val profile = activeProfile ?: return
-        val hub = profile.synologyHub ?: return
-        updateProfile(
-            profile.copy(
-                synologyHub = hub.copy(isApprovedByDSM = true),
-                pendingHubCount = maxOf(1, _uiState.value.items.size)
+        if (profile.synologyHub == null) return
+        val initialPending = maxOf(1, _uiState.value.items.size)
+        updateProfileFields(profile.id) { latest ->
+            val latestHub = latest.synologyHub ?: return@updateProfileFields latest
+            latest.copy(
+                synologyHub = latestHub.copy(isApprovedByDSM = true),
+                pendingHubCount = maxOf(latest.pendingHubCount, initialPending)
             )
-        )
+        }
     }
 
     suspend fun runSynologyAsyncSync() {
@@ -2269,7 +3399,10 @@ class VaultController(
             syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB)
         } catch (e: Exception) {
             if (!_uiState.value.isUnlocked || activeProfile?.id != profile.id) return
-            updateProfile((activeProfile ?: return).copy(synologyHub = hub.copy(isSimulatedOffline = true)))
+            updateProfileFields(profile.id) { latest ->
+                val latestHub = latest.synologyHub ?: return@updateProfileFields latest
+                latest.copy(synologyHub = latestHub.copy(isSimulatedOffline = true))
+            }
             _uiState.update {
                 it.copy(
                     syncActivityLog = listOf(
@@ -2302,16 +3435,23 @@ class VaultController(
             authTokenProvider = { hub.authToken }
         )
         try {
+            val preHubPending = runCatching {
+                storage.loadProfiles(secretStore).firstOrNull { it.id == profile.id }?.pendingHubCount
+            }.getOrNull() ?: profile.pendingHubCount
             val localDigest = storage.objectsDigest(profile.spaceIDString)
             val summary = runCatching { client.fetchSummary() }.getOrNull()
             if (summary != null && summary.object_digest == localDigest && summary.has_root_wrap) {
                 if (_uiState.value.isUnlocked) return@withLock null
-                updateProfile(
-                    profile.copy(
-                        pendingHubCount = 0,
-                        synologyHub = hub.copy(lastSyncedAtMs = System.currentTimeMillis(), isSimulatedOffline = false)
+                updateProfileFields(profile.id) { latest ->
+                    val latestHub = latest.synologyHub?.copy(
+                        lastSyncedAtMs = System.currentTimeMillis(),
+                        isSimulatedOffline = false
                     )
-                )
+                    latest.copy(
+                        pendingHubCount = maxOf(0, latest.pendingHubCount - preHubPending),
+                        synologyHub = latestHub
+                    )
+                }
                 val notice = KeyfoldI18n.tr(appContext, "sync.lockedSyncDone", "up" to 0, "down" to 0)
                 _uiState.update { it.copy(lockedSyncNotice = notice) }
                 return@withLock (0 to 0)
@@ -2328,15 +3468,17 @@ class VaultController(
                 storage = storage
             )
             if (_uiState.value.isUnlocked) return@withLock null
-            val latest = _uiState.value.profiles.firstOrNull { it.id == profile.id } ?: profile
-            val latestHub = latest.synologyHub ?: hub
-            updateProfile(
-                latest.copy(
-                    pendingHubCount = 0,
-                    unverifiedLockedObjectCount = latest.unverifiedLockedObjectCount + result.downloaded,
-                    synologyHub = latestHub.copy(lastSyncedAtMs = System.currentTimeMillis(), isSimulatedOffline = false)
+            updateProfileFields(profile.id) { latest ->
+                val latestHub = latest.synologyHub?.copy(
+                    lastSyncedAtMs = System.currentTimeMillis(),
+                    isSimulatedOffline = false
                 )
-            )
+                latest.copy(
+                    pendingHubCount = maxOf(0, latest.pendingHubCount - preHubPending),
+                    unverifiedLockedObjectCount = latest.unverifiedLockedObjectCount + result.downloaded,
+                    synologyHub = latestHub
+                )
+            }
             val notice = KeyfoldI18n.tr(
                 appContext,
                 "sync.lockedSyncDone",
@@ -2347,10 +3489,9 @@ class VaultController(
             result.uploaded to result.downloaded
         } catch (_: Exception) {
             if (!_uiState.value.isUnlocked) {
-                val latest = _uiState.value.profiles.firstOrNull { it.id == profile.id }
-                val latestHub = latest?.synologyHub
-                if (latest != null && latestHub != null) {
-                    updateProfile(latest.copy(synologyHub = latestHub.copy(isSimulatedOffline = true)))
+                updateProfileFields(profile.id) { latest ->
+                    val latestHub = latest.synologyHub ?: return@updateProfileFields latest
+                    latest.copy(synologyHub = latestHub.copy(isSimulatedOffline = true))
                 }
             }
             null
@@ -2361,13 +3502,16 @@ class VaultController(
 
     fun toggleSynologyOfflineDemo() {
         val profile = activeProfile ?: return
-        val hub = profile.synologyHub ?: return
-        updateProfile(profile.copy(synologyHub = hub.copy(isSimulatedOffline = !hub.isSimulatedOffline)))
+        if (profile.synologyHub == null) return
+        updateProfileFields(profile.id) { latest ->
+            val latestHub = latest.synologyHub ?: return@updateProfileFields latest
+            latest.copy(synologyHub = latestHub.copy(isSimulatedOffline = !latestHub.isSimulatedOffline))
+        }
     }
 
     fun triggerHistoryGapDemo() {
         val profile = activeProfile ?: return
-        updateProfile(profile.copy(missingParentHex = "rev_84c1e20d"))
+        updateProfileFields(profile.id) { latest -> latest.copy(missingParentHex = "rev_84c1e20d") }
         _uiState.update {
             it.copy(
                 syncActivityLog = listOf(
@@ -2380,37 +3524,53 @@ class VaultController(
 
     fun clearHistoryGapDemo() {
         val profile = activeProfile ?: return
-        updateProfile(profile.copy(missingParentHex = null))
+        updateProfileFields(profile.id) { latest -> latest.copy(missingParentHex = null) }
     }
 
     fun unbindSynologyHub() {
         val profile = activeProfile ?: return
-        updateProfile(
-            profile.copy(
+        updateProfileFields(profile.id) { latest ->
+            latest.copy(
                 synologyHub = null,
                 pendingHubCount = 0,
                 missingParentHex = null
             )
-        )
+        }
     }
 
     fun hasLocalSecretKey(profile: IdentityProfile): Boolean = secretStore.hasSecretKey(profile.vaultID)
 
-    private fun updateProfile(updated: IdentityProfile) {
-        if (catalogError != null) return
+    /**
+     * Reloads the shared `profiles.json` catalog from disk so an independent controller
+     * (`KeyfoldPasskeyActivity`) picks up newly added identities or config updates from
+     * `MainActivity` without overwriting them (`R27`).
+     */
+    @Synchronized
+    fun reloadProfilesFromStorage() {
+        val loaded = runCatching { storage.loadProfiles(secretStore) }.getOrNull() ?: return
+        catalogError = null
         _uiState.update { state ->
-            val idx = state.profiles.indexOfFirst { it.id == updated.id }
-            if (idx < 0) state
-            else {
-                val list = state.profiles.toMutableList()
-                list[idx] = updated
-                try {
-                    storage.saveProfiles(list, secretStore)
-                    state.copy(profiles = list)
-                } catch (e: Exception) {
-                    state.copy(profiles = list, lastErrorMessage = "本机身份设置保存失败：${e.message}")
-                }
+            val keptSelected = state.selectedProfileId?.takeIf { sel -> loaded.any { it.id == sel } }
+                ?: loaded.firstOrNull()?.id
+            state.copy(profiles = loaded, selectedProfileId = keptSelected)
+        }
+    }
+
+    private fun updateProfileFields(profileId: String, transform: (IdentityProfile) -> IdentityProfile): Boolean {
+        if (catalogError != null) return false
+        return try {
+            val merged = storage.updateProfileAtomically(secretStore, profileId, transform)
+            _uiState.update { state ->
+                val keptSelected = state.selectedProfileId?.takeIf { sel -> merged.any { it.id == sel } }
+                    ?: merged.firstOrNull()?.id
+                state.copy(profiles = merged, selectedProfileId = keptSelected)
             }
+            true
+        } catch (e: Exception) {
+            _uiState.update { state ->
+                state.copy(lastErrorMessage = "本机身份设置保存失败：${e.message}")
+            }
+            false
         }
     }
 
@@ -2421,4 +3581,15 @@ class VaultController(
     }
 
     private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+}
+
+fun List<FieldSection>.hasProtectedPrimaryUsername(): Boolean {
+    val sentinelId = RustCryptoCore.primaryProtectedUsernameFieldId()
+    return asSequence()
+        .flatMap { it.fields.asSequence() }
+        .any {
+            it.type == ExtraFieldType.PASSWORD &&
+                it.id.equals(sentinelId, ignoreCase = true) &&
+                it.value.trim().isNotEmpty()
+        }
 }

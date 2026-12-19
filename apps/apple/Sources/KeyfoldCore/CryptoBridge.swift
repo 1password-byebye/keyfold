@@ -89,6 +89,46 @@ public struct TotpOutput: Sendable, Equatable {
     }
 }
 
+public struct PasskeyCreatedOutput: Sendable, Equatable {
+    public let credentialID: Data
+    public let privateKeyPkcs8: Data
+    public let authenticatorData: Data
+    public let attestationObject: Data
+    public let publicKeySpkiDer: Data
+}
+
+public struct PasskeyAssertionOutput: Sendable, Equatable {
+    public let authenticatorData: Data
+    public let signatureDer: Data
+}
+
+public extension Data {
+    /// RFC 4648 §5 Base64URL encoding without `=` padding (WebAuthn & FIDO CXF wire format).
+    func base64URLEncodedString() -> String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// Decodes either Base64URL (padded or unpadded) or standard Base64.
+    init?(base64URLFlexible raw: String) {
+        var s = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = s.count % 4
+        if rem == 2 {
+            s.append("==")
+        } else if rem == 3 {
+            s.append("=")
+        } else if rem == 1 {
+            return nil
+        }
+        self.init(base64Encoded: s)
+    }
+}
+
 /// Safe Swift 6 facade over the audited Rust `keyfold-crypto` & `keyfold-sync` core.
 public enum RustCryptoCore {
     public static let recommendedMemoryKiB: UInt32 = 65_536 // 64 MiB (RFC 9106 §4)
@@ -716,6 +756,283 @@ public enum RustCryptoCore {
             throw KeyfoldCryptoError.malformedEncoding
         }
         return TotpOutput(digits: digits, remainingSeconds: rem)
+    }
+
+    // MARK: - WebAuthn / FIDO2 Synced Passkeys (ES256 P-256 · PKCS#8 · CTAP2 CBOR)
+
+    public static func passkeyCreate(rpID: String, userVerified: Bool = true) throws -> PasskeyCreatedOutput {
+        let rpBytes = Data(rpID.utf8)
+        var outCredId = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        var outPkcs8 = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        var outAuthData = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        var outAttObj = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        var outSpki = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+
+        let rc = rpBytes.withUnsafeBytes { ptr in
+            keyfold_passkey_create(
+                ptr.bindMemory(to: UInt8.self).baseAddress,
+                rpBytes.count,
+                userVerified,
+                &outCredId,
+                &outPkcs8,
+                &outAuthData,
+                &outAttObj,
+                &outSpki
+            )
+        }
+        guard rc == KF_OK else {
+            keyfold_buffer_free(outCredId)
+            keyfold_buffer_free(outPkcs8)
+            keyfold_buffer_free(outAuthData)
+            keyfold_buffer_free(outAttObj)
+            keyfold_buffer_free(outSpki)
+            throw KeyfoldCryptoError.from(code: rc)
+        }
+        return PasskeyCreatedOutput(
+            credentialID: takeDataAndFree(outCredId),
+            privateKeyPkcs8: takeDataAndFree(outPkcs8),
+            authenticatorData: takeDataAndFree(outAuthData),
+            attestationObject: takeDataAndFree(outAttObj),
+            publicKeySpkiDer: takeDataAndFree(outSpki)
+        )
+    }
+
+    public static func passkeySignAssertion(
+        privateKeyPkcs8Der: Data,
+        rpID: String,
+        clientDataHash: Data,
+        userVerified: Bool = true
+    ) throws -> PasskeyAssertionOutput {
+        guard clientDataHash.count == 32 else { throw KeyfoldCryptoError.invalidLength }
+        let rpBytes = Data(rpID.utf8)
+        var outAuthData = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        var outSigDer = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+
+        let rc = privateKeyPkcs8Der.withUnsafeBytes { pkPtr in
+            rpBytes.withUnsafeBytes { rpPtr in
+                clientDataHash.withUnsafeBytes { cdhPtr in
+                    keyfold_passkey_sign_assertion(
+                        pkPtr.bindMemory(to: UInt8.self).baseAddress,
+                        privateKeyPkcs8Der.count,
+                        rpPtr.bindMemory(to: UInt8.self).baseAddress,
+                        rpBytes.count,
+                        cdhPtr.bindMemory(to: UInt8.self).baseAddress,
+                        userVerified,
+                        &outAuthData,
+                        &outSigDer
+                    )
+                }
+            }
+        }
+        guard rc == KF_OK else {
+            keyfold_buffer_free(outAuthData)
+            keyfold_buffer_free(outSigDer)
+            throw KeyfoldCryptoError.from(code: rc)
+        }
+        return PasskeyAssertionOutput(
+            authenticatorData: takeDataAndFree(outAuthData),
+            signatureDer: takeDataAndFree(outSigDer)
+        )
+    }
+
+    public static func passkeyValidateRpID(_ rpID: String, originHost: String) throws -> String {
+        let rpBytes = Data(rpID.utf8)
+        let hostBytes = Data(originHost.utf8)
+        var outNorm = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let rc = rpBytes.withUnsafeBytes { rpPtr in
+            hostBytes.withUnsafeBytes { hostPtr in
+                keyfold_passkey_validate_rp_id(
+                    rpPtr.bindMemory(to: UInt8.self).baseAddress,
+                    rpBytes.count,
+                    hostPtr.bindMemory(to: UInt8.self).baseAddress,
+                    hostBytes.count,
+                    &outNorm
+                )
+            }
+        }
+        try check(rc)
+        let data = takeDataAndFree(outNorm)
+        guard let str = String(data: data, encoding: .utf8) else {
+            throw KeyfoldCryptoError.malformedEncoding
+        }
+        return str
+    }
+
+    public static func passkeyValidateWebOrigin(
+        _ origin: String,
+        originHost: String,
+        rpID: String
+    ) throws -> (rpID: String, origin: String) {
+        let originBytes = Data(origin.utf8)
+        let hostBytes = Data(originHost.utf8)
+        let rpBytes = Data(rpID.utf8)
+        var outRp = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        var outOrigin = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let rc = originBytes.withUnsafeBytes { origPtr in
+            hostBytes.withUnsafeBytes { hostPtr in
+                rpBytes.withUnsafeBytes { rpPtr in
+                    keyfold_passkey_validate_web_origin(
+                        origPtr.bindMemory(to: UInt8.self).baseAddress,
+                        originBytes.count,
+                        hostPtr.bindMemory(to: UInt8.self).baseAddress,
+                        hostBytes.count,
+                        rpPtr.bindMemory(to: UInt8.self).baseAddress,
+                        rpBytes.count,
+                        &outRp,
+                        &outOrigin
+                    )
+                }
+            }
+        }
+        guard rc == KF_OK else {
+            keyfold_buffer_free(outRp)
+            keyfold_buffer_free(outOrigin)
+            throw KeyfoldCryptoError.from(code: rc)
+        }
+        let rpData = takeDataAndFree(outRp)
+        let origData = takeDataAndFree(outOrigin)
+        guard let normRp = String(data: rpData, encoding: .utf8),
+              let normOrig = String(data: origData, encoding: .utf8) else {
+            throw KeyfoldCryptoError.malformedEncoding
+        }
+        return (normRp, normOrig)
+    }
+
+    static func completedPasskeyTimes(_ preferred: PasskeyRecord, _ other: PasskeyRecord) -> (Int64, Int64) {
+        let times = keyfold_complete_passkey_times(
+            preferred.createdAtMs, preferred.lastUsedAtMs, other.createdAtMs, other.lastUsedAtMs
+        )
+        return (times.created_at_ms, times.last_used_at_ms)
+    }
+
+    static func passwordCaptureRank(_ saved: String, submitted: String) -> UInt8 {
+        keyfold_password_capture_rank(!saved.isEmpty, saved.utf8.elementsEqual(submitted.utf8))
+    }
+
+    static func passkeyIsAutofillDomain(_ normalizedRp: String) -> Bool {
+        let bytes = Data(normalizedRp.utf8)
+        return bytes.withUnsafeBytes { ptr in
+            keyfold_passkey_is_autofill_domain(ptr.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        }
+    }
+
+    public static func passkeyValidatePkcs8(_ der: Data) throws -> Data {
+        var outDer = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let rc = der.withUnsafeBytes { ptr in
+            keyfold_passkey_validate_pkcs8(
+                ptr.bindMemory(to: UInt8.self).baseAddress,
+                der.count,
+                &outDer
+            )
+        }
+        try check(rc)
+        return takeDataAndFree(outDer)
+    }
+
+    /// Whether any URL line in `raw` carries embedded `user:pass@` authority credentials,
+    /// delegating directly to Rust core's `url_has_embedded_userinfo` (`F793`).
+    public static func urlHasEmbeddedUserinfo(_ raw: String) -> Bool {
+        let utf8 = Data(raw.utf8)
+        return utf8.withUnsafeBytes { ptr in
+            keyfold_url_has_embedded_userinfo(
+                ptr.bindMemory(to: UInt8.self).baseAddress,
+                utf8.count
+            )
+        }
+    }
+
+    static func isStructuredAddressSection(_ name: String, count: Int, hasParts: Bool) -> Bool {
+        let bytes = Array(name.utf8)
+        return bytes.withUnsafeBufferPointer {
+            keyfold_cxf_is_structured_address_section($0.baseAddress, $0.count, count, hasParts)
+        }
+    }
+
+    static func keepAddressText(_ label: String, structured: Bool, hasSection: Bool) -> Bool {
+        let bytes = Array(label.utf8)
+        return bytes.withUnsafeBufferPointer {
+            keyfold_cxf_keep_address_text($0.baseAddress, $0.count, structured, hasSection)
+        }
+    }
+
+    /// Whether `label` is a built-in default primary OTP label across shipped languages,
+    /// delegating directly to Rust core's `is_default_primary_totp_label` (`F842`).
+    public static func isDefaultTotpLabel(_ label: String) -> Bool {
+        let utf8 = Data(label.utf8)
+        return utf8.withUnsafeBytes { ptr in
+            keyfold_is_default_totp_label(
+                ptr.bindMemory(to: UInt8.self).baseAddress,
+                utf8.count
+            )
+        }
+    }
+
+    struct ExchangeOTP: Decodable {
+        enum Algorithm: String, Decodable { case sha1, sha256, sha512 }
+        let secret: String
+        let period: UInt16
+        let digits: UInt16
+        let algorithm: Algorithm
+        let issuer: String?
+        let account: String?
+    }
+
+    static func parseExchangeOTPs(_ raw: String) -> [ExchangeOTP]? {
+        let utf8 = Data(raw.utf8)
+        var output = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let rc = utf8.withUnsafeBytes { ptr in
+            keyfold_parse_exchange_otps(ptr.bindMemory(to: UInt8.self).baseAddress, ptr.count, &output)
+        }
+        guard rc == KF_OK else {
+            keyfold_buffer_free(output)
+            return nil
+        }
+        var data = takeDataAndFree(output)
+        defer { data.resetBytes(in: 0..<data.count) }
+        return try? JSONDecoder().decode([ExchangeOTP].self, from: data)
+    }
+
+    private struct ParsedOtpImportDTO: Decodable {
+        let secret: String
+        let storedValue: String
+        let issuer: String?
+        let account: String?
+        let useSha256: Bool
+        let period: UInt64
+        let digits: Int
+    }
+
+    /// Strictly parses ONE interactive OTP import input (standalone URI with at most one matched
+    /// outer delimiter pair, single-entry Google migration URI, or raw Base32 seed), delegating
+    /// directly to Rust core's `parse_single_otp_import` (`F854`/`F868`).
+    public static func parseSingleOtpImport(_ raw: String) -> ParsedOTPConfig? {
+        let utf8 = Data(raw.utf8)
+        var outBuf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let rc = utf8.withUnsafeBytes { ptr in
+            keyfold_parse_single_otp_import(
+                ptr.bindMemory(to: UInt8.self).baseAddress,
+                utf8.count,
+                &outBuf
+            )
+        }
+        guard rc == KF_OK else {
+            keyfold_buffer_free(outBuf)
+            return nil
+        }
+        var jsonData = takeDataAndFree(outBuf)
+        defer { jsonData.resetBytes(in: 0..<jsonData.count) }
+        guard let dto = try? JSONDecoder().decode(ParsedOtpImportDTO.self, from: jsonData) else {
+            return nil
+        }
+        return ParsedOTPConfig(
+            secret: dto.secret,
+            storedValue: dto.storedValue,
+            issuer: dto.issuer,
+            account: dto.account,
+            useSha256: dto.useSha256,
+            period: dto.period,
+            digits: dto.digits
+        )
     }
 }
 

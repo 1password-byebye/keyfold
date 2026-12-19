@@ -165,7 +165,59 @@ internal object KeyfoldNative {
     @JvmStatic external fun wireDecodeFrame(body: ByteArray): Array<ByteArray>
     @JvmStatic external fun pairingBuildAad(sessionNonce: ByteArray): ByteArray
     @JvmStatic external fun syncComputeScope(vaultId: ByteArray, generation: Int): ByteArray
+
+    @JvmStatic external fun passkeyCreate(rpIdUtf8: ByteArray, userVerified: Boolean): Array<ByteArray>
+    @JvmStatic external fun passkeySignAssertion(
+        pkcs8Der: ByteArray,
+        rpIdUtf8: ByteArray,
+        clientDataHash: ByteArray,
+        userVerified: Boolean
+    ): Array<ByteArray>
+    @JvmStatic external fun completePasskeyTimes(created: Long, lastUsed: Long, otherCreated: Long, otherUsed: Long): LongArray
+    @JvmStatic external fun passkeyIsAutofillDomain(rpIdUtf8: ByteArray): Boolean
+    @JvmStatic external fun passkeyValidateRpId(rpIdUtf8: ByteArray, originHostUtf8: ByteArray): String
+    @JvmStatic external fun passkeyValidateWebOrigin(
+        originUtf8: ByteArray,
+        originHostUtf8: ByteArray,
+        rpIdUtf8: ByteArray
+    ): Array<String>
+    @JvmStatic external fun passkeyValidatePkcs8(der: ByteArray): ByteArray
+
+    @JvmStatic external fun detectPasswordFile(filenameUtf8: ByteArray, input: ByteArray): String
+    @JvmStatic external fun migrationProvidersJson(): String
+    @JvmStatic external fun migrationParse(providerUtf8: ByteArray, filenameUtf8: ByteArray, input: ByteArray): String
+    @JvmStatic external fun migrationExportCxf(requestJsonUtf8: ByteArray): String
+
+    // Merge engine payloads cross as UTF-8 bytes, never as `jstring`: see `keyfold_jni.c`.
+    @JvmStatic external fun mergeBegin(requestJsonUtf8: ByteArray, outHandle: LongArray): ByteArray
+    @JvmStatic external fun mergeStep(handle: Long, replyJsonUtf8: ByteArray): ByteArray
+    @JvmStatic external fun mergeFree(handle: Long)
+    @JvmStatic external fun mergeDuplicateFlags(requestJsonUtf8: ByteArray): ByteArray
+    @JvmStatic external fun primaryProtectedUsernameFieldId(): String
+    @JvmStatic external fun resolveDevEndpoint(
+        hostUtf8: ByteArray,
+        portUtf8: ByteArray,
+        jumpHostUtf8: ByteArray,
+        dbEngineUtf8: ByteArray,
+        dbNameUtf8: ByteArray
+    ): ByteArray
 }
+
+data class PasskeyCreatedOutput(
+    val credentialId: ByteArray,
+    val privateKeyPkcs8: ByteArray,
+    val authenticatorData: ByteArray,
+    val attestationObject: ByteArray,
+    val publicKeySpkiDer: ByteArray
+) {
+    override fun toString(): String =
+        "PasskeyCreatedOutput(credIdBytes=${credentialId.size}, privateKey=[REDACTED], authDataBytes=${authenticatorData.size})"
+}
+
+data class PasskeyAssertionOutput(
+    val authenticatorData: ByteArray,
+    val signatureDer: ByteArray
+)
 
 data class UnwrappedRootKey(val rootKey: ByteArray, val generation: Int)
 data class SealedRecordOutput(val sealedBytes: ByteArray, val objectId: ByteArray) {
@@ -185,11 +237,38 @@ data class TotpOutput(val digits: String, val remainingSeconds: Int) {
 }
 data class DecodedWireFrame(val headerJson: ByteArray, val payload: ByteArray)
 data class RootWrapHeader(val vaultId: ByteArray, val generation: Int)
+data class ResolvedDevEndpoint(
+    val host: String,
+    val uriHost: String,
+    val port: String,
+    val jumpHost: String = "",
+    val dbEngine: String = "",
+    val databaseName: String = "",
+    val defaultDbPort: String = ""
+)
 
 /**
  * Safe Kotlin facade over the audited Rust `keyfold-crypto` + `keyfold-sync` core via JNI.
  */
 object RustCryptoCore {
+    private val endpointGson = com.google.gson.Gson()
+
+    fun resolveDevEndpoint(
+        host: String,
+        port: String,
+        jumpHost: String = "",
+        dbEngine: String = "",
+        databaseName: String = ""
+    ): ResolvedDevEndpoint {
+        val raw = KeyfoldNative.resolveDevEndpoint(
+            host.toByteArray(Charsets.UTF_8),
+            port.toByteArray(Charsets.UTF_8),
+            jumpHost.toByteArray(Charsets.UTF_8),
+            dbEngine.toByteArray(Charsets.UTF_8),
+            databaseName.toByteArray(Charsets.UTF_8)
+        )
+        return endpointGson.fromJson(String(raw, Charsets.UTF_8), ResolvedDevEndpoint::class.java)
+    }
     const val RECOMMENDED_MEMORY_KIB = 65_536 // 64 MiB (RFC 9106 §4)
     const val RECOMMENDED_ITERATIONS = 3
     const val RECOMMENDED_LANES = 4
@@ -401,7 +480,118 @@ object RustCryptoCore {
     fun computeSyncScope(vaultId: ByteArray, generation: Int): ByteArray =
         KeyfoldNative.syncComputeScope(vaultId, generation)
 
+    fun passkeyCreate(rpId: String, userVerified: Boolean = true): PasskeyCreatedOutput {
+        val parts = KeyfoldNative.passkeyCreate(rpId.toByteArray(Charsets.UTF_8), userVerified)
+        return PasskeyCreatedOutput(
+            credentialId = parts[0],
+            privateKeyPkcs8 = parts[1],
+            authenticatorData = parts[2],
+            attestationObject = parts[3],
+            publicKeySpkiDer = parts[4]
+        )
+    }
+
+    fun passkeySignAssertion(
+        privateKeyPkcs8Der: ByteArray,
+        rpId: String,
+        clientDataHash: ByteArray,
+        userVerified: Boolean = true
+    ): PasskeyAssertionOutput {
+        val parts = KeyfoldNative.passkeySignAssertion(
+            privateKeyPkcs8Der,
+            rpId.toByteArray(Charsets.UTF_8),
+            clientDataHash,
+            userVerified
+        )
+        return PasskeyAssertionOutput(authenticatorData = parts[0], signatureDer = parts[1])
+    }
+
+    fun completedPasskeyTimes(preferred: PasskeyRecord, other: PasskeyRecord): LongArray =
+        KeyfoldNative.completePasskeyTimes(
+            preferred.createdAtMs, preferred.lastUsedAtMs, other.createdAtMs, other.lastUsedAtMs
+        )
+
+    fun passkeyIsAutofillDomain(normalizedRp: String): Boolean =
+        KeyfoldNative.passkeyIsAutofillDomain(normalizedRp.toByteArray(Charsets.UTF_8))
+
+    fun passkeyValidateRpId(rpId: String, originHost: String): String =
+        KeyfoldNative.passkeyValidateRpId(
+            rpId.toByteArray(Charsets.UTF_8),
+            originHost.toByteArray(Charsets.UTF_8)
+        )
+
+    fun passkeyValidateWebOrigin(origin: String, originHost: String = "", rpId: String): Pair<String, String> {
+        val parts = KeyfoldNative.passkeyValidateWebOrigin(
+            origin.toByteArray(Charsets.UTF_8),
+            originHost.toByteArray(Charsets.UTF_8),
+            rpId.toByteArray(Charsets.UTF_8)
+        )
+        return parts[0] to parts[1]
+    }
+
+    fun passkeyValidatePkcs8(der: ByteArray): ByteArray =
+        KeyfoldNative.passkeyValidatePkcs8(der)
+
+    fun detectPasswordFile(filename: String, input: ByteArray): String =
+        KeyfoldNative.detectPasswordFile(filename.toByteArray(Charsets.UTF_8), input)
+
+    fun migrationProvidersJson(): String = KeyfoldNative.migrationProvidersJson()
+
+    fun migrationParse(providerId: String, filename: String, input: ByteArray): String =
+        KeyfoldNative.migrationParse(
+            providerId.toByteArray(Charsets.UTF_8),
+            filename.toByteArray(Charsets.UTF_8),
+            input
+        )
+
+    fun migrationExportCxf(requestJson: String): String =
+        KeyfoldNative.migrationExportCxf(requestJson.toByteArray(Charsets.UTF_8))
+
+    /**
+     * Starts a migration commit in the core merge engine and returns its first operation.
+     * The session handle is written to `outHandle[0]` as soon as it exists, so the caller can
+     * release it with [mergeFree] in a `finally` block whatever happens afterwards.
+     */
+    fun mergeBegin(requestJson: String, outHandle: LongArray): String =
+        withSecretUtf8(requestJson) { KeyfoldNative.mergeBegin(it, outHandle) }
+
+    /** Hands the engine the reply to its previous operation and returns the next one. */
+    fun mergeStep(handle: Long, replyJson: String): String =
+        withSecretUtf8(replyJson) { KeyfoldNative.mergeStep(handle, it) }
+
+    /** Ends a merge session. An unfinished commit stops at its next vault access. */
+    fun mergeFree(handle: Long) {
+        if (handle != 0L) KeyfoldNative.mergeFree(handle)
+    }
+
+    /**
+     * `{"existing":[stored items],"incoming":[preview items]}` -> JSON array with one boolean per
+     * incoming item: whether the vault already holds it.
+     */
+    fun mergeDuplicateFlags(requestJson: String): String =
+        withSecretUtf8(requestJson) { KeyfoldNative.mergeDuplicateFlags(it) }
+
+    /**
+     * Runs one native call that takes and returns secret-bearing UTF-8 JSON, and wipes both
+     * byte copies afterwards.
+     */
+    private inline fun withSecretUtf8(text: String, call: (ByteArray) -> ByteArray): String {
+        val input = text.toByteArray(Charsets.UTF_8)
+        try {
+            val output = call(input)
+            try {
+                return String(output, Charsets.UTF_8)
+            } finally {
+                output.fill(0)
+            }
+        } finally {
+            input.fill(0)
+        }
+    }
+
     fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(data)
+
+    fun primaryProtectedUsernameFieldId(): String = KeyfoldNative.primaryProtectedUsernameFieldId()
 }
 
 /**

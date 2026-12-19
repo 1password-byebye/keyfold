@@ -163,14 +163,14 @@ flowchart TB
 
 ---
 
-## One-Click Migration (1Password Ready + Extensible Registry)
+## Importing passwords and passkeys
 
-Built into [`core/migration`](core/migration/) (zero external dependencies, `#![forbid(unsafe_code)]`, `ZeroizeOnDrop`) and exposed on **macOS** and **Windows**:
+The [shared migration engine](core/migration/) supports 1Password `.1pux` and CSV files, Apple Passwords CSV files, and FIDO CXF v1 files. Preview the entries, check any warnings, then choose how to handle duplicates. You can skip them, overwrite matching entries, or keep both.
 
-- **1Password (Available Now)**:
-  - **`.1pux` (1Password 8 Export ZIP)** & **`.csv` (1Password 7/8)** drag-and-drop import: maps Logins, API Credentials (`AK/SK`), Servers, SSH Keys (`PEM` + public key), Databases, Secure Notes, TOTP `otpauth://` secrets, favorites, and custom sections/fields, with duplicate detection (`skip` / `overwrite` / `keep_both`) and optional **post-import zero-overwrite secure shredding** of the temporary plaintext export file.
-  - **Zero-Disk Live 1Password CLI (`op`) Integration**: when 1Password 8 CLI integration is enabled, streams items directly into RAM after Touch ID / Windows Hello authentication—zero plaintext files touch disk.
-- **Reserved Provider Slots (Coming Soon)**: `Apple Passwords` (macOS/iOS CSV & Apple Credential Exchange `CXF`), `Chrome / Edge Passwords`, `Bitwarden / Vaultwarden`, and `KeePass / KeePassXC` are pre-registered in `MigrationRegistry` via the uniform `VaultImporter` trait.
+- On macOS and Windows, drag in a file or connect to the 1Password CLI (`op`) to import without creating an export file. A `.1pux` file can carry logins, API credentials, servers, SSH keys, databases, secure notes, one-time codes, favorites and custom fields.
+- To transfer passkeys, use system credential exchange (CXP) on iOS, iPadOS or macOS 26 or later with a compatible app, or use a CXF file. **CXF files are unencrypted and can contain private keys.** Keyfold keeps the source file after import. On desktop, you can review the results and separately confirm overwriting and deleting the original file.
+
+Dedicated importers for Chrome / Edge, Bitwarden / Vaultwarden and KeePass / KeePassXC are reserved for future work. See the [product guide and acceptance scenarios (Simplified Chinese)](docs/product.md).
 
 ---
 

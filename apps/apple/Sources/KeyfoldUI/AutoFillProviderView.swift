@@ -1,11 +1,76 @@
 import KeyfoldCore
 import SwiftUI
 
+/// Result returned by `AutoFillProviderView` when completing a Passkey assertion.
+public struct AutoFillPasskeyAssertionPayload: Sendable, Equatable {
+    public let userHandle: Data
+    public let relyingParty: String
+    public let signature: Data
+    public let clientDataHash: Data
+    public let authenticatorData: Data
+    public let credentialID: Data
+
+    public init(
+        userHandle: Data,
+        relyingParty: String,
+        signature: Data,
+        clientDataHash: Data,
+        authenticatorData: Data,
+        credentialID: Data
+    ) {
+        self.userHandle = userHandle
+        self.relyingParty = relyingParty
+        self.signature = signature
+        self.clientDataHash = clientDataHash
+        self.authenticatorData = authenticatorData
+        self.credentialID = credentialID
+    }
+}
+
+/// Result returned by `AutoFillProviderView` when completing a Passkey registration.
+public struct AutoFillPasskeyRegistrationPayload: Sendable, Equatable {
+    public let relyingParty: String
+    public let clientDataHash: Data
+    public let credentialID: Data
+    public let attestationObject: Data
+
+    public init(
+        relyingParty: String,
+        clientDataHash: Data,
+        credentialID: Data,
+        attestationObject: Data
+    ) {
+        self.relyingParty = relyingParty
+        self.clientDataHash = clientDataHash
+        self.credentialID = credentialID
+        self.attestationObject = attestationObject
+    }
+}
+
 /// Describes why the OS woke Keyfold's AutoFill Credential Provider Extension.
 public enum AutoFillRequestMode: Sendable, Equatable {
     case credentialList(domains: [String])
     case providePassword(recordRef: AutoFillRecordRef?, domains: [String])
     case provideOneTimeCode(recordRef: AutoFillRecordRef?, domains: [String])
+    case providePasskeyAssertion(
+        recordRef: AutoFillRecordRef?,
+        rpID: String,
+        credentialID: Data,
+        clientDataHash: Data
+    )
+    case passkeyCredentialList(
+        domains: [String],
+        rpID: String,
+        clientDataHash: Data,
+        allowedCredentials: [Data]
+    )
+    case registerPasskey(
+        rpID: String,
+        userName: String,
+        userHandle: Data,
+        clientDataHash: Data,
+        excludedCredentialIDs: [Data] = []
+    )
     case textToInsert
 }
 
@@ -23,11 +88,17 @@ public struct AutoFillProviderView: View {
     public let onSelectPassword: (String, String) -> Void
     public let onSelectOneTimeCode: (String) -> Void
     public let onSelectTextToInsert: (String) -> Void
+    public let onCompletePasskeyAssertion: (AutoFillPasskeyAssertionPayload) -> Void
+    public let onCompletePasskeyRegistration: (AutoFillPasskeyRegistrationPayload) -> Void
+    public let onMatchedExcludedCredential: () -> Void
 
     @State private var masterPassword: String = ""
     @State private var revealPassword: Bool = false
     @State private var searchText: String = ""
     @State private var didAttemptAutoBiometry: Bool = false
+    @State private var passkeyError: String?
+    @State private var selectedSaveTarget: PasskeySaveTarget = .createNew
+    @State private var hasUserPickedSaveTarget: Bool = false
 
     public init(
         vault: VaultController,
@@ -35,7 +106,10 @@ public struct AutoFillProviderView: View {
         onCancel: @escaping () -> Void,
         onSelectPassword: @escaping (String, String) -> Void,
         onSelectOneTimeCode: @escaping (String) -> Void,
-        onSelectTextToInsert: @escaping (String) -> Void
+        onSelectTextToInsert: @escaping (String) -> Void,
+        onCompletePasskeyAssertion: @escaping (AutoFillPasskeyAssertionPayload) -> Void = { _ in },
+        onCompletePasskeyRegistration: @escaping (AutoFillPasskeyRegistrationPayload) -> Void = { _ in },
+        onMatchedExcludedCredential: @escaping () -> Void = {}
     ) {
         self.vault = vault
         self.mode = mode
@@ -43,6 +117,9 @@ public struct AutoFillProviderView: View {
         self.onSelectPassword = onSelectPassword
         self.onSelectOneTimeCode = onSelectOneTimeCode
         self.onSelectTextToInsert = onSelectTextToInsert
+        self.onCompletePasskeyAssertion = onCompletePasskeyAssertion
+        self.onCompletePasskeyRegistration = onCompletePasskeyRegistration
+        self.onMatchedExcludedCredential = onMatchedExcludedCredential
     }
 
     private var requestedDomains: [String] {
@@ -51,6 +128,11 @@ public struct AutoFillProviderView: View {
              let .providePassword(_, domains),
              let .provideOneTimeCode(_, domains):
             return domains
+        case let .providePasskeyAssertion(_, rpID, _, _),
+             let .registerPasskey(rpID, _, _, _, _):
+            return rpID.isEmpty ? [] : [rpID]
+        case let .passkeyCredentialList(domains, rpID, _, _):
+            return domains.isEmpty ? (rpID.isEmpty ? [] : [rpID]) : domains
         case .textToInsert:
             return []
         }
@@ -58,7 +140,9 @@ public struct AutoFillProviderView: View {
 
     private var requestedRecordRef: AutoFillRecordRef? {
         switch mode {
-        case let .providePassword(ref, _), let .provideOneTimeCode(ref, _):
+        case let .providePassword(ref, _),
+             let .provideOneTimeCode(ref, _),
+             let .providePasskeyAssertion(ref, _, _, _):
             return ref
         default:
             return nil
@@ -96,6 +180,16 @@ public struct AutoFillProviderView: View {
             masterPassword = ""
             vault.lockCurrentSession()
         }
+        .onChange(of: vault.activeProfile?.id) { _, _ in
+            hasUserPickedSaveTarget = false
+            selectedSaveTarget = .createNew
+            passkeyError = nil
+        }
+        .onChange(of: vault.unlockSessionID) { _, _ in
+            hasUserPickedSaveTarget = false
+            selectedSaveTarget = .createNew
+            passkeyError = nil
+        }
     }
 
     private var headerBar: some View {
@@ -124,6 +218,9 @@ public struct AutoFillProviderView: View {
                     ForEach(vault.profiles) { profile in
                         Button {
                             masterPassword = ""
+                            hasUserPickedSaveTarget = false
+                            selectedSaveTarget = .createNew
+                            passkeyError = nil
                             vault.switchIdentity(to: profile.id)
                         } label: {
                             Label(profile.displayName, systemImage: profile.glyph.sfSymbol)
@@ -272,9 +369,41 @@ public struct AutoFillProviderView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if case .textToInsert = mode {
+                    if let passkeyError {
+                        Text(passkeyError)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Indigo21.danger)
+                            .padding(.horizontal, 4)
+                    }
+                    switch mode {
+                    case .textToInsert:
                         textInsertionList
-                    } else {
+                    case let .registerPasskey(rpID, userName, userHandle, clientDataHash, excludedCredentialIDs):
+                        passkeyRegistrationPanel(
+                            rpID: rpID,
+                            userName: userName,
+                            userHandle: userHandle,
+                            clientDataHash: clientDataHash,
+                            excludedCredentialIDs: excludedCredentialIDs
+                        )
+                    case let .providePasskeyAssertion(_, rpID, credID, clientDataHash):
+                        passkeySelectionList(
+                            rpID: rpID,
+                            clientDataHash: clientDataHash,
+                            allowedCredentials: credID.isEmpty ? [] : [credID]
+                        )
+                    case let .passkeyCredentialList(_, rpID, clientDataHash, allowed):
+                        let pkMatches = vault.matchingPasskeys(forRpID: rpID, allowedCredentialIDs: allowed)
+                        if !pkMatches.isEmpty {
+                            passkeySelectionList(
+                                rpID: rpID,
+                                clientDataHash: clientDataHash,
+                                allowedCredentials: allowed
+                            )
+                        }
+                        // Hybrid request contract: always retain password choices alongside passkeys.
+                        credentialSelectionList
+                    default:
                         credentialSelectionList
                     }
                 }
@@ -480,7 +609,322 @@ public struct AutoFillProviderView: View {
         }
     }
 
+    @ViewBuilder
+    private func passkeySelectionList(
+        rpID: String,
+        clientDataHash: Data,
+        allowedCredentials: [Data]
+    ) -> some View {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matches: [(rowKey: String, item: LoginItem, passkey: PasskeyRecord)] = vault
+            .matchingPasskeys(forRpID: rpID, allowedCredentialIDs: allowedCredentials)
+            .filter { pair in
+                guard !q.isEmpty else { return true }
+                return pair.item.title.lowercased().contains(q)
+                    || pair.passkey.userName.lowercased().contains(q)
+                    || pair.passkey.rpId.lowercased().contains(q)
+            }
+            .map { pair in
+                // Composite identity (`item.id + rpId + credentialId`) so duplicate credentials across
+                // multiple vaults or `keepBoth` imports keep distinct SwiftUI row identities (`F374`).
+                (
+                    rowKey: "\(pair.item.id.uuidString)|\(pair.passkey.rpId.lowercased())|\(pair.passkey.credentialId)",
+                    item: pair.item,
+                    passkey: pair.passkey
+                )
+            }
+
+        Text(kfTr("passkey.signInTitle"))
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Indigo21.brand)
+            .padding(.horizontal, 4)
+
+        if matches.isEmpty {
+            GroupedCard {
+                VStack(spacing: 8) {
+                    Image(systemName: "person.badge.key")
+                        .font(.system(size: 28))
+                        .foregroundStyle(Indigo21.sub)
+                    Text(kfTr("passkey.noMatching", ["rpId": rpID]))
+                        .font(.system(size: 14))
+                        .foregroundStyle(Indigo21.sub)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(20)
+            }
+        } else {
+            GroupedCard {
+                ForEach(
+                    Array(matches.enumerated()),
+                    id: \.element.rowKey
+                ) { idx, pair in
+                    if idx > 0 { InsetDivider(leading: 60) }
+                    Button {
+                        deliverPasskeyAssertion(
+                            item: pair.item,
+                            passkey: pair.passkey,
+                            rpID: rpID,
+                            clientDataHash: clientDataHash
+                        )
+                    } label: {
+                        HStack(spacing: 12) {
+                            PlatformLogoView(domain: pair.passkey.rpId, title: pair.item.title, size: 36, itemKind: .login)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pair.item.title)
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundStyle(Indigo21.ink)
+                                    .lineLimit(1)
+                                Text("\(pair.passkey.displayAccountLabel) · \(pair.passkey.rpId)")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Indigo21.sub)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Label(kfTr("passkey.badge"), systemImage: "person.badge.key.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Indigo21.brand)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Indigo21.tint, in: Capsule())
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func passkeyRegistrationPanel(
+        rpID: String,
+        userName: String,
+        userHandle: Data,
+        clientDataHash: Data,
+        excludedCredentialIDs: [Data]
+    ) -> some View {
+        let candidates = vault.items.filter { VaultController.loginMatchesRegistrationRP($0, rpID: rpID) }
+        let vaultNameByID = Dictionary(uniqueKeysWithValues: vault.vaults.map { ($0.id, $0.name) })
+        let createDestinationVaultID = vault.defaultVault?.id
+        let cleanUser = userName.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Scope duplicate-creation blocking strictly to items that actually collide with
+        // `.createNew`'s destination vault (`vault.defaultVault`, `F471`), exact-case username
+        // (`F301`), AND overlapping `item.domains` (`F491`), so attachable passkey-only candidates
+        // or cross-vault Logins NEVER hide `.createNew`.
+        let exactUserCandidate = candidates.first(where: {
+            VaultController.loginBlocksNewPasskeyCreation(
+                $0,
+                rpID: rpID,
+                username: cleanUser,
+                destinationVaultID: createDestinationVaultID
+            )
+        })
+        let effectiveSaveTarget = VaultController.resolvedPasskeySaveTarget(
+            hasUserPicked: hasUserPickedSaveTarget,
+            selected: selectedSaveTarget,
+            candidates: candidates,
+            exactUserCandidate: exactUserCandidate
+        )
+        let excludedMatches = excludedCredentialIDs.isEmpty
+            ? []
+            : vault.matchingPasskeys(forRpID: rpID, allowedCredentialIDs: excludedCredentialIDs)
+
+        GroupedCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    PlatformLogoView(domain: rpID, title: rpID, size: 42, itemKind: .login)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(kfTr("passkey.registerTitle"))
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Indigo21.ink)
+                        Text(rpID)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(Indigo21.brand)
+                        if !userName.isEmpty {
+                            Text(userName)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(Indigo21.sub)
+                        }
+                    }
+                    Spacer()
+                }
+                Text(kfTr("passkey.registerSub"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Indigo21.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+        }
+
+        if !excludedMatches.isEmpty {
+            DesignCallout(
+                icon: "exclamationmark.triangle.fill",
+                title: rpID,
+                message: kfTr("passkey.excludedAutoFillSub"),
+                tone: .danger
+            )
+            IndigoSecondaryButton(kfTr("app.close"), systemImage: "xmark") {
+                vault.lockCurrentSession()
+                onMatchedExcludedCredential()
+            }
+        } else {
+            if !candidates.isEmpty {
+                GroupedCard {
+                    VStack(spacing: 0) {
+                        if exactUserCandidate == nil {
+                            Button {
+                                hasUserPickedSaveTarget = true
+                                selectedSaveTarget = .createNew
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: effectiveSaveTarget == .createNew ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(effectiveSaveTarget == .createNew ? Indigo21.brand : Indigo21.hint)
+                                    Text(kfTr("passkey.saveTargetNew"))
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(Indigo21.ink)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(Array(candidates.enumerated()), id: \.element.id) { idx, existing in
+                            if exactUserCandidate == nil || idx > 0 {
+                                InsetDivider(leading: 40)
+                            }
+                            Button {
+                                hasUserPickedSaveTarget = true
+                                selectedSaveTarget = .attachTo(existing.id)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: effectiveSaveTarget == .attachTo(existing.id) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(effectiveSaveTarget == .attachTo(existing.id) ? Indigo21.brand : Indigo21.hint)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(kfTr("passkey.saveTargetAttach", ["title": existing.title]))
+                                            .font(.system(size: 14, weight: .medium))
+                                            .foregroundStyle(Indigo21.ink)
+                                        let candidateVaultName = vault.vaults.count > 1 ? (vaultNameByID[existing.vaultID] ?? "") : ""
+                                        let subLabel: String = {
+                                            if !existing.username.isEmpty && !candidateVaultName.isEmpty {
+                                                return "\(existing.username) · \(candidateVaultName)"
+                                            }
+                                            return existing.username.isEmpty ? candidateVaultName : existing.username
+                                        }()
+                                        if !subLabel.isEmpty {
+                                            Text(subLabel)
+                                                .font(.system(size: 12.5))
+                                                .foregroundStyle(Indigo21.sub)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            IndigoPrimaryButton(kfTr("passkey.registerConfirm"), systemImage: "person.badge.key.fill") {
+                // Re-check excluded credentials right before key generation.
+                if !excludedCredentialIDs.isEmpty,
+                   !vault.matchingPasskeys(forRpID: rpID, allowedCredentialIDs: excludedCredentialIDs).isEmpty {
+                    vault.lockCurrentSession()
+                    onMatchedExcludedCredential()
+                    return
+                }
+                do {
+                    let result = try vault.registerPasskey(
+                        rpID: rpID,
+                        originHost: rpID,
+                        rpName: "",
+                        userName: userName,
+                        userDisplayName: userName,
+                        userHandle: userHandle,
+                        saveTarget: effectiveSaveTarget,
+                        excludedCredentialIDs: excludedCredentialIDs
+                    )
+                    let payload = AutoFillPasskeyRegistrationPayload(
+                        relyingParty: result.passkey.rpId,
+                        clientDataHash: clientDataHash,
+                        credentialID: result.created.credentialID,
+                        attestationObject: result.created.attestationObject
+                    )
+                    vault.lockCurrentSession()
+                    onCompletePasskeyRegistration(payload)
+                } catch PasskeyVaultError.excludedCredentialExists {
+                    vault.lockCurrentSession()
+                    onMatchedExcludedCredential()
+                } catch {
+                    passkeyError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func deliverPasskeyAssertion(
+        item: LoginItem,
+        passkey: PasskeyRecord,
+        rpID: String,
+        clientDataHash: Data
+    ) {
+        do {
+            let signed = try vault.signPasskeyAssertion(
+                itemID: item.id,
+                credentialID: passkey.credentialId,
+                rpID: rpID,
+                originHost: rpID,
+                clientDataHash: clientDataHash
+            )
+            guard let credIDData = signed.passkey.credentialIDData else {
+                passkeyError = PasskeyVaultError.passkeyNotFound.localizedDescription
+                return
+            }
+            let payload = AutoFillPasskeyAssertionPayload(
+                userHandle: signed.passkey.userHandleData,
+                relyingParty: signed.passkey.rpId,
+                signature: signed.assertion.signatureDer,
+                clientDataHash: clientDataHash,
+                authenticatorData: signed.assertion.authenticatorData,
+                credentialID: credIDData
+            )
+            vault.lockCurrentSession()
+            onCompletePasskeyAssertion(payload)
+        } catch {
+            passkeyError = error.localizedDescription
+        }
+    }
+
     private func autoDeliverIfDirectRequest() {
+        switch mode {
+        case let .providePasskeyAssertion(ref, rpID, credID, clientDataHash):
+            let credB64 = credID.base64URLEncodedString()
+            if let ref,
+               let target = vault.items.first(where: { $0.id == ref.itemID && $0.itemKind == .login }),
+               let pk = target.passkeys.first(where: { $0.credentialId == credB64 && $0.rpId == rpID.lowercased() }) {
+                deliverPasskeyAssertion(item: target, passkey: pk, rpID: rpID, clientDataHash: clientDataHash)
+                return
+            }
+            let matches = vault.matchingPasskeys(forRpID: rpID, allowedCredentialIDs: credID.isEmpty ? [] : [credID])
+            if matches.count == 1, let only = matches.first {
+                deliverPasskeyAssertion(item: only.item, passkey: only.passkey, rpID: rpID, clientDataHash: clientDataHash)
+            }
+            return
+        case .providePassword, .provideOneTimeCode:
+            break
+        case .credentialList, .passkeyCredentialList, .registerPasskey, .textToInsert:
+            return
+        }
+
         guard let ref = requestedRecordRef,
               let target = vault.items.first(where: { $0.id == ref.itemID && $0.itemKind == .login }) else {
             return
@@ -494,7 +938,7 @@ public struct AutoFillProviderView: View {
             deliverCredential(target, otpOnly: false)
         case .provideOneTimeCode:
             deliverCredential(target, otpOnly: true)
-        case .credentialList, .textToInsert:
+        default:
             break
         }
     }

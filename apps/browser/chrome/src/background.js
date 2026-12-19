@@ -7,7 +7,7 @@
  *    silently switch vaults on disconnect, timeout, lock or an authorization error.
  */
 import { DesktopLink } from './shared/desktop_link.js';
-import { suggestPlatformName, validateOriginAndDomain } from './shared/security.js';
+import { accountsForFill, suggestPlatformName, validateOriginAndDomain } from './shared/security.js';
 
 const desktop = new DesktopLink();
 const AUTO_LOCK_ALARM = 'keyfold_auto_lock';
@@ -40,16 +40,82 @@ const declinedCaptures = new Map();
 const captureChecks = new Map();
 const captureSalt = crypto.getRandomValues(new Uint8Array(16));
 
+// Active WebAuthn / Passkey confirmation ceremonies managed exclusively inside
+// trusted `chrome-extension://` popup windows (zero webpage DOM exposure).
+// Keyed strictly by Service-Worker-generated `promptId` (NEVER by untrusted page `reqId`).
+const pendingPasskeys = new Map(); // promptId -> ceremony state
+const pageReqToPromptId = new Map(); // `${tabId}:${frameId}:${pageReqId}` -> promptId
+
+function makePageReqKey(tabId, frameId, pageReqId) {
+  return `${tabId}:${frameId || 0}:${pageReqId}`;
+}
+
+function closePasskeyWindow(windowId) {
+  if (typeof windowId === 'number') {
+    chrome.windows?.remove?.(windowId).catch(() => {});
+  }
+}
+
+function settlePendingPasskey(promptId, response) {
+  const entry = pendingPasskeys.get(promptId);
+  if (!entry) return;
+  entry.cancelled = true;
+  pendingPasskeys.delete(promptId);
+  if (entry.pageReqKey && pageReqToPromptId.get(entry.pageReqKey) === promptId) {
+    pageReqToPromptId.delete(entry.pageReqKey);
+  }
+  clearTimeout(entry.timer);
+  const winId = entry.windowId;
+  entry.windowId = null;
+  closePasskeyWindow(winId);
+  try {
+    entry.resolve(response);
+  } catch {}
+}
+
+function cancelPasskeysForTab(tabId, response = { cancelled: true }) {
+  for (const [promptId, entry] of Array.from(pendingPasskeys.entries())) {
+    if (entry.tabId === tabId) settlePendingPasskey(promptId, response);
+  }
+}
+
+function cancelAllPendingPasskeys(response = { fallback: true }, onlyBoundToSession = false) {
+  for (const [promptId, entry] of Array.from(pendingPasskeys.entries())) {
+    if (onlyBoundToSession && entry.viewToken === null) continue;
+    settlePendingPasskey(promptId, response);
+  }
+}
+
 chrome.tabs.onRemoved.addListener((tabId) => {
   recentChoices.delete(tabId);
   pendingCaptures.delete(tabId);
   declinedCaptures.delete(tabId);
   captureChecks.delete(tabId);
+  cancelPasskeysForTab(tabId, { cancelled: true });
 });
 
-function forgetTabHints() {
+chrome.windows?.onRemoved?.addListener((windowId) => {
+  for (const [reqId, entry] of Array.from(pendingPasskeys.entries())) {
+    if (entry.windowId === windowId) {
+      entry.windowId = null;
+      settlePendingPasskey(reqId, { cancelled: true });
+    }
+  }
+});
+
+function forgetTabHints(includeUnboundPasskeys = false) {
   recentChoices.clear();
   pendingCaptures.clear();
+  cancelAllPendingPasskeys({ fallback: true }, !includeUnboundPasskeys);
+}
+
+function base64UrlDecodedByteLength(str) {
+  if (typeof str !== 'string' || !str) return 0;
+  if (!/^[A-Za-z0-9_-]+=*$/.test(str)) return -1;
+  const unpadded = str.replace(/=+$/, '');
+  const rem = unpadded.length % 4;
+  if (rem === 1) return -1;
+  return Math.floor((unpadded.length * 3) / 4);
 }
 
 function pendingCapture(tabId) {
@@ -63,6 +129,27 @@ async function captureDigest(domain, username, password) {
   const text = new TextEncoder().encode(JSON.stringify([domain, username, password]));
   const hash = await crypto.subtle.digest('SHA-256', new Uint8Array([...captureSalt, ...text]));
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function bytesToBase64Url(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function buildWebAuthnClientData(type, challengeB64Url, trustedOrigin) {
+  const clientDataObj = {
+    type,
+    challenge: String(challengeB64Url || ''),
+    origin: trustedOrigin,
+    crossOrigin: false
+  };
+  const bytes = new TextEncoder().encode(JSON.stringify(clientDataObj));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return {
+    clientDataJSON: bytesToBase64Url(bytes),
+    clientDataHash: bytesToBase64Url(digest)
+  };
 }
 
 // Everything the save card may show. The password is not part of it.
@@ -110,6 +197,7 @@ async function touchActivityAlarm() {
 
 let approvalTimer;
 let activeIdentity;
+let desktopSessionToken;
 let viewToken;
 
 async function callBackend(op, params = {}) {
@@ -121,14 +209,23 @@ async function callBackend(op, params = {}) {
     if (['pending', 'code'].includes(status.state)) {
       approvalTimer = setTimeout(() => callBackend('status').catch(() => {}), status.state === 'code' ? 10000 : 1200);
     }
-    if (status.locked || status.activeIdentityId !== activeIdentity) {
-      forgetTabHints();
+    const nextSession = status.locked ? null : (status.sessionToken ? String(status.sessionToken) : null);
+    if (
+      status.locked ||
+      status.activeIdentityId !== activeIdentity ||
+      (nextSession !== null && nextSession !== desktopSessionToken)
+    ) {
+      forgetTabHints(Boolean(status.locked));
       activeIdentity = status.locked ? null : status.activeIdentityId;
+      desktopSessionToken = nextSession;
       viewToken = activeIdentity ? crypto.randomUUID() : null;
     }
     return status;
   }
-  if (op === 'lock') forgetTabHints();
+  if (op === 'lock') {
+    desktopSessionToken = null;
+    forgetTabHints(true);
+  }
   return desktop.call(op, params);
 }
 
@@ -227,17 +324,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 async function handleMessage(msg, sender) {
   await loadSettings();
   const popupURL = chrome.runtime.getURL('popup/popup.html');
+  const passkeyPromptURL = chrome.runtime.getURL('popup/passkey.html');
   const welcome = sender.url === popupURL + '#connect';
   const popup = sender.id === chrome.runtime.id && (sender.url === popupURL || welcome);
-  const isFromContentScript = !popup && Boolean(sender.tab);
+  const isPasskeyPrompt =
+    sender.id === chrome.runtime.id &&
+    typeof sender.url === 'string' &&
+    sender.url.startsWith(passkeyPromptURL);
+  const isFromContentScript = !popup && !isPasskeyPrompt && Boolean(sender.tab);
   if (msg.type.startsWith('POPUP_') && !popup) throw new Error('popup_only');
+  if (msg.type.startsWith('PASSKEY_PROMPT_') && !isPasskeyPrompt) throw new Error('passkey_prompt_only');
   if (isFromContentScript && sender.frameId !== 0) throw new Error('tab_context_required');
 
   switch (msg?.type) {
     // --- Content Script Messages (STRICT origin authority from `sender.tab.url` & `sender.url`) ---
     case 'CONTENT_SITE': {
       if (!isFromContentScript || sender.frameId !== 0) throw new Error('tab_context_required');
-      return validateOriginAndDomain(sender.tab.url, sender.url);
+      return validateOriginAndDomain(sender.tab.url, sender.url, sender.origin ?? '');
     }
     case 'CONTENT_SESSION': {
       if (!isFromContentScript) throw new Error('tab_context_required');
@@ -250,7 +353,7 @@ async function handleMessage(msg, sender) {
     }
     case 'CONTENT_QUERY_DOMAIN': {
       if (!isFromContentScript) throw new Error('tab_context_required');
-      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url);
+      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url, sender.origin ?? '');
       if (!originCheck.ok) {
         return { locked: false, blocked: true, reason: originCheck.reason, message: originCheck.message, accounts: [] };
       }
@@ -260,10 +363,11 @@ async function handleMessage(msg, sender) {
         return { locked: true, state: st.state, blocked: false, domain: originCheck.domain, accounts: [] };
       }
       const res = await callBackend('query_domain', { domain: originCheck.domain });
-      const accounts = res.accounts || [];
+      const accounts = accountsForFill(res.accounts, msg.otpOnly);
       const previousId = recentChoice(sender.tab.id, originCheck.origin);
       return {
         locked: false, blocked: false, domain: originCheck.domain, accounts, viewToken,
+        hasSiteAccounts: Boolean(res.accounts?.length),
         previousId: accounts.some((account) => account.id === previousId) ? previousId : null
       };
     }
@@ -271,7 +375,7 @@ async function handleMessage(msg, sender) {
     case 'CONTENT_REQUEST_FILL': {
       if (!isFromContentScript) throw new Error('tab_context_required');
       if (msg.userGesture !== true) throw new Error('user_gesture_required');
-      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url);
+      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url, sender.origin ?? '');
       if (!originCheck.ok) throw new Error(originCheck.reason);
       const creds = await callBackend('get_credentials', {
         itemId: msg.itemId,
@@ -305,7 +409,7 @@ async function handleMessage(msg, sender) {
 
     case 'CONTENT_FORM_SUBMIT': {
       if (!isFromContentScript) throw new Error('tab_context_required');
-      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url);
+      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url, sender.origin ?? '');
       if (!originCheck.ok) return { action: 'ignore' };
       // The next page may ask for this login before the desktop has answered. Let it wait.
       const tabId = sender.tab.id;
@@ -323,7 +427,7 @@ async function handleMessage(msg, sender) {
       if (!isFromContentScript) throw new Error('tab_context_required');
       await captureChecks.get(sender.tab.id)?.catch(() => {});
       const pending = pendingCapture(sender.tab.id);
-      if (!pending || !validateOriginAndDomain(sender.tab.url, sender.url).ok) return null;
+      if (!pending || !validateOriginAndDomain(sender.tab.url, sender.url, sender.origin ?? '').ok) return null;
       const st = await callBackend('status');
       if (st.locked || pending.viewToken !== viewToken) {
         pendingCaptures.delete(sender.tab.id);
@@ -344,7 +448,7 @@ async function handleMessage(msg, sender) {
     case 'CONTENT_SAVE_CAPTURED': {
       if (!isFromContentScript) throw new Error('tab_context_required');
       if (msg.userGesture !== true) throw new Error('user_gesture_required');
-      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url);
+      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url, sender.origin ?? '');
       if (!originCheck.ok) throw new Error(originCheck.reason);
       const pending = pendingCapture(sender.tab.id);
       if (!pending) throw new Error('capture_expired');
@@ -371,6 +475,304 @@ async function handleMessage(msg, sender) {
       return saved;
     }
 
+    // --- WebAuthn / FIDO2 Passkey Trusted Extension Window Bridge ---
+    // Private keys stay in desktop Rust core; confirmation UI runs strictly inside
+    // an extension-origin popup window (`popup/passkey.html`) immune to webpage DOM tampering.
+    case 'CONTENT_PASSKEY_CANCEL': {
+      if (!isFromContentScript) throw new Error('tab_context_required');
+      const pageReqId = String(msg.reqId || '');
+      const pageKey = makePageReqKey(sender.tab.id, sender.frameId, pageReqId);
+      const promptId = pageReqToPromptId.get(pageKey);
+      if (promptId) {
+        const existing = pendingPasskeys.get(promptId);
+        if (existing && existing.tabId === sender.tab.id) {
+          settlePendingPasskey(promptId, { cancelled: true });
+        }
+      }
+      return { cancelled: true };
+    }
+
+    case 'CONTENT_PASSKEY_BEGIN': {
+      if (!isFromContentScript) throw new Error('tab_context_required');
+      const pageReqId = String(msg.reqId || '');
+      const action = msg.action === 'create' ? 'create' : (msg.action === 'get' ? 'get' : '');
+      const payload = msg.payload || {};
+      if (!pageReqId || !action) return { fallback: true };
+      if (typeof payload.challenge !== 'string' || !payload.challenge) return { fallback: true };
+
+      const originCheck = validateOriginAndDomain(sender.tab.url, sender.url, sender.origin ?? '', 'passkey');
+      if (!originCheck.ok) return { fallback: true };
+
+      if (action === 'create') {
+        const uhLen = base64UrlDecodedByteLength(String(payload.userHandle || ''));
+        if (uhLen < 1 || uhLen > 64) return { fallback: true };
+      }
+
+      // Supersede any older open/in-flight Passkey ceremony on this tab immediately
+      // without letting the superseded ceremony silently fall back to native WebAuthn.
+      cancelPasskeysForTab(sender.tab.id, { cancelled: true });
+
+      // Generate an unguessable Service-Worker-owned promptId and register BEFORE any
+      // async desktop IPC so AbortSignal / navigation / supersede cancels in-flight IPC too.
+      const promptId = crypto.randomUUID();
+      const pageReqKey = makePageReqKey(sender.tab.id, sender.frameId, pageReqId);
+
+      return await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          settlePendingPasskey(promptId, { fallback: true });
+        }, 120000);
+        const entry = {
+          promptId,
+          pageReqKey,
+          tabId: sender.tab.id,
+          origin: originCheck.origin,
+          originHost: originCheck.domain,
+          rpId: originCheck.domain,
+          action,
+          payload,
+          matches: [],
+          excludedMatch: false,
+          viewToken: null,
+          desktopSessionToken: null,
+          windowId: null,
+          cancelled: false,
+          deciding: false,
+          timer,
+          resolve
+        };
+        pendingPasskeys.set(promptId, entry);
+        pageReqToPromptId.set(pageReqKey, promptId);
+
+        (async () => {
+          try {
+            const st = await callBackend('status');
+            if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return;
+            if (st.locked || !viewToken) {
+              forgetTabHints(true);
+              settlePendingPasskey(promptId, { fallback: true });
+              return;
+            }
+            // Bind this ceremony to the active desktop unlock session immediately before querying
+            // so any subsequent lock/re-unlock or identity switch cancels it deterministically (`F162`).
+            const sessionToken = viewToken;
+            entry.viewToken = sessionToken;
+            entry.desktopSessionToken = desktopSessionToken;
+
+            const queryRes = await callBackend('passkey_query', {
+              originHost: originCheck.domain,
+              rpId: String(payload.rpId || originCheck.domain),
+              allowedCredentialIds: Array.isArray(payload.allowedCredentialIds) ? payload.allowedCredentialIds : []
+            });
+            if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return;
+            if (entry.viewToken !== viewToken || entry.desktopSessionToken !== desktopSessionToken) {
+              settlePendingPasskey(promptId, { fallback: true });
+              return;
+            }
+
+            entry.rpId = queryRes.rpId || originCheck.domain;
+            entry.matches = Array.isArray(queryRes.passkeys) ? queryRes.passkeys : [];
+
+            if (action === 'create') {
+              const excludeSet = new Set(Array.isArray(payload.excludeCredentialIds) ? payload.excludeCredentialIds : []);
+              // Keep trusted authenticator choice visible when excluded so users can still fall back
+              // to System / Hardware Key (e.g. adding a 2nd key) without leaking existence silently.
+              entry.excludedMatch = excludeSet.size > 0 && entry.matches.some((pk) => excludeSet.has(pk.credentialId));
+            } else if (entry.matches.length === 0) {
+              settlePendingPasskey(promptId, { fallback: true });
+              return;
+            }
+
+            const promptUrl = `${passkeyPromptURL}?promptId=${encodeURIComponent(promptId)}`;
+            chrome.windows.create(
+              { url: promptUrl, type: 'popup', focused: true, width: 420, height: 520 },
+              (win) => {
+                if (chrome.runtime.lastError || !win?.id) {
+                  settlePendingPasskey(promptId, { fallback: true });
+                  return;
+                }
+                if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) {
+                  closePasskeyWindow(win.id);
+                  return;
+                }
+                entry.windowId = win.id;
+              }
+            );
+          } catch {
+            settlePendingPasskey(promptId, { fallback: true });
+          }
+        })();
+      });
+    }
+
+    case 'PASSKEY_PROMPT_GET': {
+      const promptId = String(msg.promptId || '');
+      const entry = pendingPasskeys.get(promptId);
+      if (!entry || entry.cancelled) return { active: false };
+      if (typeof entry.windowId === 'number' && typeof sender.tab?.windowId === 'number' && sender.tab.windowId !== entry.windowId) {
+        return { active: false };
+      }
+      const st = await callBackend('status');
+      if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return { active: false };
+      if (st.locked || entry.viewToken !== viewToken || entry.desktopSessionToken !== desktopSessionToken) {
+        settlePendingPasskey(promptId, { fallback: true });
+        return { active: false };
+      }
+      return {
+        active: true,
+        action: entry.action,
+        origin: entry.origin,
+        rpId: entry.rpId,
+        userName: String(entry.payload?.userName || ''),
+        excludedMatch: Boolean(entry.excludedMatch),
+        passkeys: entry.matches
+      };
+    }
+
+    case 'PASSKEY_PROMPT_POLL': {
+      const promptId = String(msg.promptId || '');
+      const entry = pendingPasskeys.get(promptId);
+      if (!entry || entry.cancelled) return { active: false };
+      if (typeof entry.windowId === 'number' && typeof sender.tab?.windowId === 'number' && sender.tab.windowId !== entry.windowId) {
+        return { active: false };
+      }
+      const st = await callBackend('status');
+      if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return { active: false };
+      if (st.locked || entry.viewToken !== viewToken || entry.desktopSessionToken !== desktopSessionToken) {
+        settlePendingPasskey(promptId, { fallback: true });
+        return { active: false };
+      }
+      return { active: true };
+    }
+
+    case 'PASSKEY_PROMPT_DECIDE': {
+      if (msg.userGesture !== true) throw new Error('user_gesture_required');
+      const promptId = String(msg.promptId || '');
+      const entry = pendingPasskeys.get(promptId);
+      if (!entry || entry.cancelled || entry.deciding) return { settled: false };
+      if (typeof entry.windowId === 'number' && typeof sender.tab?.windowId === 'number' && sender.tab.windowId !== entry.windowId) {
+        return { settled: false };
+      }
+
+      if (msg.decision === 'cancel') {
+        settlePendingPasskey(promptId, { cancelled: true });
+        return { settled: true };
+      }
+      if (msg.decision === 'fallback') {
+        settlePendingPasskey(promptId, { fallback: true });
+        return { settled: true };
+      }
+      if (msg.decision === 'report_excluded' && entry.action === 'create' && entry.excludedMatch) {
+        settlePendingPasskey(promptId, { excluded: true });
+        return { settled: true };
+      }
+
+      entry.deciding = true;
+      try {
+        const st = await callBackend('status');
+        if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return { settled: false };
+        if (st.locked || entry.viewToken !== viewToken || entry.desktopSessionToken !== desktopSessionToken) {
+          settlePendingPasskey(promptId, { fallback: true });
+          throw new Error('vault_locked');
+        }
+
+        if (msg.decision === 'approve_create' && entry.action === 'create' && !entry.excludedMatch) {
+          const excludeSet = new Set(
+            Array.isArray(entry.payload?.excludeCredentialIds) ? entry.payload.excludeCredentialIds : []
+          );
+          if (excludeSet.size > 0) {
+            const freshQuery = await callBackend('passkey_query', {
+              originHost: entry.originHost,
+              rpId: entry.rpId,
+              allowedCredentialIds: []
+            });
+            if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return { settled: false };
+            const freshMatches = Array.isArray(freshQuery.passkeys) ? freshQuery.passkeys : [];
+            entry.matches = freshMatches;
+            if (freshMatches.some((pk) => excludeSet.has(pk.credentialId))) {
+              entry.excludedMatch = true;
+              return { settled: false, excludedMatch: true };
+            }
+          }
+          const { clientDataJSON } = await buildWebAuthnClientData(
+            'webauthn.create',
+            entry.payload?.challenge,
+            entry.origin
+          );
+          if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return { settled: false };
+          let created;
+          try {
+            created = await callBackend('passkey_create', {
+              origin: entry.origin,
+              originHost: entry.originHost,
+              rpId: entry.rpId,
+              rpName: String(entry.payload?.rpName || ''),
+              userName: String(entry.payload?.userName || ''),
+              userDisplayName: String(entry.payload?.userDisplayName || ''),
+              userHandle: String(entry.payload?.userHandle || ''),
+              excludeCredentialIds: Array.from(excludeSet),
+              expectedSessionToken: entry.desktopSessionToken || '',
+              attachToItemId: ''
+            });
+          } catch (err) {
+            if (String(err?.message || '').includes('excluded_credential_exists')) {
+              entry.excludedMatch = true;
+              return { settled: false, excludedMatch: true };
+            }
+            throw err;
+          }
+          await touchActivityAlarm();
+          await updateTabBadge(entry.tabId, entry.origin);
+          // Strip internal vault `itemId`; return strictly public WebAuthn fields to the webpage.
+          const publicResult = {
+            credentialId: created.credentialId,
+            rpId: created.rpId,
+            attestationObject: created.attestationObject,
+            authenticatorData: created.authenticatorData,
+            publicKeySpki: created.publicKeySpki,
+            clientDataJSON
+          };
+          settlePendingPasskey(promptId, { ok: true, result: publicResult });
+          return { settled: true };
+        }
+
+        if (msg.decision === 'approve_assert' && entry.action === 'get') {
+          const chosen = entry.matches.find(
+            (m) => m.itemId === String(msg.itemId || '') && m.credentialId === String(msg.credentialId || '')
+          );
+          if (!chosen) throw new Error('passkey_not_found');
+          const { clientDataJSON, clientDataHash } = await buildWebAuthnClientData(
+            'webauthn.get',
+            entry.payload?.challenge,
+            entry.origin
+          );
+          if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return { settled: false };
+          const asserted = await callBackend('passkey_assert', {
+            itemId: chosen.itemId,
+            credentialId: chosen.credentialId,
+            originHost: entry.originHost,
+            rpId: chosen.rpId,
+            clientDataHash,
+            expectedSessionToken: entry.desktopSessionToken || ''
+          });
+          await touchActivityAlarm();
+          const publicResult = {
+            credentialId: asserted.credentialId,
+            authenticatorData: asserted.authenticatorData,
+            signature: asserted.signature,
+            userHandle: asserted.userHandle || '',
+            clientDataJSON
+          };
+          settlePendingPasskey(promptId, { ok: true, result: publicResult });
+          return { settled: true };
+        }
+
+        settlePendingPasskey(promptId, { fallback: true });
+        return { settled: true };
+      } finally {
+        entry.deciding = false;
+      }
+    }
+
     // --- Extension Popup Messages (Extension-origin only; reject content scripts!) ---
     case 'POPUP_POLL':
     case 'POPUP_STATUS': {
@@ -384,7 +786,7 @@ async function handleMessage(msg, sender) {
       let siteAccounts = [];
       if (!st.locked && site.ok) {
         const q = await callBackend('query_domain', { domain: site.domain });
-        siteAccounts = (q.accounts || []).filter((account) => !site.otpOnly || account.hasTotp);
+        siteAccounts = accountsForFill(q.accounts, site.otpOnly);
       }
       return {
         ...st,
@@ -445,6 +847,11 @@ async function handleMessage(msg, sender) {
         migrationTarget: msg.migrationTarget
       });
       return { saved: true };
+    }
+
+    case 'POPUP_PREVIEW_OTP': {
+      if (isFromContentScript) throw new Error('popup_only');
+      return callBackend('preview_otp', { raw: msg.raw });
     }
 
     case 'POPUP_SAVE_ITEM': {

@@ -259,7 +259,11 @@ extension VaultController {
 
     private func cliFormatExtraFieldValue(_ field: ExtraField) throws -> String {
         if field.type == .otp {
-            guard let config = OTPAuthParser.parse(field.value) else {
+            let rawOtp = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let code = try? RustCryptoCore.computeTotp(base32Secret: rawOtp) {
+                return code.digits
+            }
+            guard let config = OTPAuthParser.parse(rawOtp) else {
                 throw CLIError.simple(.fieldNotFound, "Invalid OTP configuration on field '\(field.label)'")
             }
             let code = try RustCryptoCore.computeTotp(
@@ -279,9 +283,14 @@ extension VaultController {
     }
 
     func cliComputeLiveTotp(for item: LoginItem) throws -> (digits: String, remainingSeconds: UInt64) {
-        guard let field = item.primaryOTPField,
-              let config = OTPAuthParser.parse(field.value)
-        else {
+        guard let field = item.primaryOTPField else {
+            throw CLIError.simple(.fieldNotFound, "Item '\(item.title)' has no TOTP configured")
+        }
+        let rawOtp = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let code = try? RustCryptoCore.computeTotp(base32Secret: rawOtp) {
+            return (code.digits, UInt64(code.remainingSeconds))
+        }
+        guard let config = OTPAuthParser.parse(rawOtp) else {
             throw CLIError.simple(.fieldNotFound, "Item '\(item.title)' has no TOTP configured")
         }
         let code = try RustCryptoCore.computeTotp(
@@ -293,13 +302,17 @@ extension VaultController {
     }
 
     func cliBuildDatabaseDSN(item: LoginItem) throws -> String {
-        let host = item.devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !item.devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CLIError.simple(.fieldNotFound, "Database item '\(item.title)' has no host configured")
+        }
+        let ep = item.resolvedDevEndpoint
+        let host = ep.uriHost
         guard !host.isEmpty else {
             throw CLIError.simple(.fieldNotFound, "Database item '\(item.title)' has no host configured")
         }
-        let eng = item.devMeta.dbEngine.lowercased()
-        let port = item.devMeta.port.trimmingCharacters(in: .whitespacesAndNewlines)
-        let db = item.devMeta.databaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let eng = ep.dbEngine.lowercased()
+        let port = ep.port
+        let db = ep.databaseName
         let encUser = item.username.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? item.username
         let encPass = item.password.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? item.password
 
@@ -340,15 +353,18 @@ extension VaultController {
             if let dsn = try? cliBuildDatabaseDSN(item: item) {
                 env["DATABASE_URL"] = dsn
             }
-            if !item.devMeta.host.isEmpty { env["DB_HOST"] = item.devMeta.host }
-            if !item.devMeta.port.isEmpty { env["DB_PORT"] = item.devMeta.port }
-            if !item.devMeta.databaseName.isEmpty { env["DB_NAME"] = item.devMeta.databaseName }
+            let ep = item.resolvedDevEndpoint
+            if !ep.host.isEmpty { env["DB_HOST"] = ep.host }
+            let effectivePort = ep.port.isEmpty ? ep.defaultDbPort : ep.port
+            if !effectivePort.isEmpty { env["DB_PORT"] = effectivePort }
+            if !ep.databaseName.isEmpty { env["DB_NAME"] = ep.databaseName }
             if !item.username.isEmpty { env["DB_USER"] = item.username }
             if !item.password.isEmpty { env["DB_PASSWORD"] = item.password }
         case .server:
-            let host = item.devMeta.host.isEmpty ? item.domain : item.devMeta.host
-            if !host.isEmpty { env["SSH_HOST"] = host }
-            if !item.devMeta.port.isEmpty { env["SSH_PORT"] = item.devMeta.port }
+            let rawHost = item.devMeta.host.isEmpty ? item.domain : item.devMeta.host
+            let ep = RustMigrationCore.resolveDevEndpoint(host: rawHost, port: item.devMeta.port, jumpHost: item.devMeta.jumpHost)
+            if !ep.host.isEmpty { env["SSH_HOST"] = ep.host }
+            if !ep.port.isEmpty { env["SSH_PORT"] = ep.port }
             if !item.username.isEmpty { env["SSH_USER"] = item.username }
             if !item.password.isEmpty { env["SSH_PASSWORD"] = item.password }
             if !item.devMeta.sshPrivateKey.isEmpty { env["SSH_PRIVATE_KEY"] = item.devMeta.sshPrivateKey }

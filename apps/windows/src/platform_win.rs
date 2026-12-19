@@ -572,26 +572,47 @@ fn unix_inspect_manifests() -> Vec<ChromeBrowserRegistration> {
         .collect()
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) enum ClipboardWrite {
+    Native,
+    #[cfg(not(windows))]
+    Browser,
+    Expired,
+}
+
+fn code_expired(window: Option<&std::ops::Range<u64>>) -> bool {
+    window.is_some_and(|valid| !valid.contains(&crate::models::now_unix_ms()))
+}
+
 /// Copies a secret to the OS clipboard with Windows 10/11 Clipboard History & Cloud Sync
-/// suppression (`ExcludeClipboardContentFromMonitorProcessing` + `CanIncludeInClipboardHistory = 0`
-/// + `CanUploadToCloudClipboard = 0`) and automatic 45-second sequence-verified wipe.
-pub fn copy_sensitive_ephemeral(secret: &str, ttl_secs: u64) -> Result<(), String> {
+/// suppression (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`,
+/// `CanUploadToCloudClipboard = 0`) and automatic 45-second sequence-verified wipe.
+pub(crate) fn copy_sensitive_ephemeral(
+    secret: &str,
+    ttl_secs: u64,
+    otp_window: Option<&std::ops::Range<u64>>,
+) -> Result<ClipboardWrite, String> {
+    if code_expired(otp_window) {
+        return Ok(ClipboardWrite::Expired);
+    }
     #[cfg(windows)]
     {
-        win_copy_sensitive(secret, ttl_secs)
+        win_copy_sensitive(secret, ttl_secs, otp_window)
     }
-
     #[cfg(not(windows))]
     {
         let _ = (secret, ttl_secs);
-        // On non-Windows preview runs, browser JS clipboard handles copy directly.
-        Ok(())
+        Ok(ClipboardWrite::Browser)
     }
 }
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn win_copy_sensitive(secret: &str, ttl_secs: u64) -> Result<(), String> {
+fn win_copy_sensitive(
+    secret: &str,
+    ttl_secs: u64,
+    otp_window: Option<&std::ops::Range<u64>>,
+) -> Result<ClipboardWrite, String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
@@ -639,8 +660,6 @@ fn win_copy_sensitive(secret: &str, ttl_secs: u64) -> Result<(), String> {
         if OpenClipboard(ptr::null_mut()) == 0 {
             return Err("无法打开 Windows 剪贴板".to_string());
         }
-        let _ = EmptyClipboard();
-
         let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
         if hmem.is_null() {
             let _ = CloseClipboard();
@@ -654,6 +673,14 @@ fn win_copy_sensitive(secret: &str, ttl_secs: u64) -> Result<(), String> {
         }
         ptr::copy_nonoverlapping(utf16.as_ptr(), dst, utf16.len());
         GlobalUnlock(hmem);
+        // The request can spend time waiting for the vault or the system clipboard.
+        // Leave the previous clipboard untouched if this period has already ended.
+        if code_expired(otp_window) {
+            GlobalFree(hmem);
+            let _ = CloseClipboard();
+            return Ok(ClipboardWrite::Expired);
+        }
+        let _ = EmptyClipboard();
         if SetClipboardData(CF_UNICODETEXT as u32, hmem).is_null() {
             GlobalFree(hmem);
             let _ = CloseClipboard();
@@ -688,7 +715,7 @@ fn win_copy_sensitive(secret: &str, ttl_secs: u64) -> Result<(), String> {
             }
         }
     });
-    Ok(())
+    Ok(ClipboardWrite::Native)
 }
 
 /// Payload read from the OS clipboard for one-time password (TOTP) import.
@@ -773,7 +800,7 @@ fn win_read_clipboard_otp() -> Result<ClipboardOtpPayload, String> {
         // 2. Check Image Bitmap (`CF_DIBV5` or `CF_DIB`, auto-synthesized by Windows for PNG/CF_BITMAP/Snipping Tool!)
         let text_is_valid_otp = text_candidate
             .as_deref()
-            .is_some_and(|t| keyfold_crypto::parse_otp_input(t).is_ok());
+            .is_some_and(|t| keyfold_migration::merge::prepare_single_otp_import(t).is_ok());
 
         if !text_is_valid_otp {
             for fmt in [u32::from(CF_DIBV5), u32::from(CF_DIB)] {
@@ -799,7 +826,7 @@ fn win_read_clipboard_otp() -> Result<ClipboardOtpPayload, String> {
     }
 
     if let Some(ref text) = text_candidate
-        && keyfold_crypto::parse_otp_input(text).is_ok()
+        && keyfold_migration::merge::prepare_single_otp_import(text).is_ok()
     {
         return Ok(ClipboardOtpPayload::Text(text.clone()));
     }
@@ -850,5 +877,190 @@ pub fn launch_desktop_window(url: &str) {
     #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
+/// Lexically resolves `.` and `..` segments on an already-absolute path without touching the filesystem.
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Converts a user-provided path into an absolute path against the current working directory (`F178`).
+pub fn absolutize_path(target: &Path) -> Result<PathBuf, String> {
+    if target.is_absolute() {
+        Ok(normalize_lexical(target))
+    } else {
+        let cwd = std::env::current_dir().map_err(|e| format!("无法解析当前工作目录：{e}"))?;
+        Ok(normalize_lexical(&cwd.join(target)))
+    }
+}
+
+/// Checks whether `candidate` (absolutizing relative paths, normalizing `..`, and resolving symlinks
+/// on existing ancestors/targets) lies inside `root_dir`.
+/// Fails CLOSED (`true` = blocked) whenever the path or root cannot be resolved safely (`F178`).
+pub fn is_path_inside_dir(candidate: &Path, root_dir: &Path) -> bool {
+    let Ok(abs_candidate) = absolutize_path(candidate) else {
+        return true;
+    };
+    let Ok(canon_root) = fs::canonicalize(root_dir) else {
+        return true;
+    };
+    if let Ok(canon_target) = fs::canonicalize(&abs_candidate) {
+        return canon_target.starts_with(&canon_root);
+    }
+    let mut existing = abs_candidate;
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return true;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            return true;
+        };
+        existing = parent.to_path_buf();
+    }
+    let Ok(mut resolved) = fs::canonicalize(&existing) else {
+        return true;
+    };
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved.starts_with(&canon_root)
+}
+
+/// Decodes a Base64-encoded UTF-8 path emitted by PowerShell WinForms file dialogs on Windows.
+/// Compiled on all platforms so host tests and clippy always verify it (`F190`).
+pub fn decode_ps_base64_utf8_path(stdout: &[u8]) -> Result<Option<PathBuf>, String> {
+    use base64ct::Encoding as _;
+    let b64 = std::str::from_utf8(stdout)
+        .map_err(|_| "系统文件对话框返回了非 ASCII 输出".to_string())?
+        .trim();
+    if b64.is_empty() {
+        return Ok(None);
+    }
+    let raw = base64ct::Base64::decode_vec(b64)
+        .map_err(|_| "系统文件对话框返回路径编码无效".to_string())?;
+    let path_str = String::from_utf8(raw)
+        .map_err(|_| "系统文件对话框返回路径不是有效 UTF-8".to_string())?;
+    let trimmed = path_str.trim();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(PathBuf::from(trimmed)))
+    }
+}
+
+/// Prompts the user with a native OS Save File Dialog to choose a destination `.cxf` export path
+/// so plaintext Passkey private keys never pass through WebView JavaScript.
+/// On Windows, the path is emitted as UTF-8 Base64 (pure ASCII) so non-ASCII paths survive any code page.
+pub fn pick_cxf_save_path() -> Result<Option<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; \
+            $d = New-Object System.Windows.Forms.SaveFileDialog; \
+            $d.Title = 'Export FIDO CXF'; \
+            $d.FileName = 'keyfold-export.cxf'; \
+            $d.Filter = 'FIDO CXF (*.cxf)|*.cxf|JSON (*.json)|*.json'; \
+            if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { \
+                [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))) \
+            }";
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
+            .output()
+            .map_err(|e| format!("无法打开系统保存对话框：{e}"))?;
+        if !out.status.success() {
+            return Err("系统保存对话框未能完成".to_string());
+        }
+        decode_ps_base64_utf8_path(&out.stdout)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", "POSIX path of (choose file name default name \"keyfold-export.cxf\")"])
+            .output()
+            .map_err(|e| format!("无法打开系统保存对话框：{e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let chosen = String::from_utf8(out.stdout)
+            .map_err(|_| "系统保存对话框返回路径编码无效".to_string())?;
+        let trimmed = chosen.trim();
+        if trimmed.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(PathBuf::from(trimmed)))
+        }
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        Err("请填写导出文件的完整保存路径（.cxf）".to_string())
+    }
+}
+
+/// Prompts the user with a native OS Open File Dialog to choose a migration file (`.cxf`, `.1pux`, `.csv`)
+/// so plaintext Passkey private keys are read directly by Rust and NEVER touch WebView JS or HTTP.
+pub fn pick_migration_open_path(provider_id: &str) -> Result<Option<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        let filter = match provider_id {
+            "cxf" => "FIDO CXF (*.cxf;*.json)|*.cxf;*.json|All Files (*.*)|*.*",
+            "apple_passwords" => "Apple Passwords CSV / CXF (*.csv;*.cxf;*.json)|*.csv;*.cxf;*.json|All Files (*.*)|*.*",
+            _ => "1Password / CXF (*.1pux;*.csv;*.cxf;*.json)|*.1pux;*.csv;*.cxf;*.json|All Files (*.*)|*.*",
+        };
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+            $d = New-Object System.Windows.Forms.OpenFileDialog; \
+            $d.Title = 'Import Credentials'; \
+            $d.Filter = '{filter}'; \
+            if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+                [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))) \
+            }}"
+        );
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+            .output()
+            .map_err(|e| format!("无法打开系统文件选择对话框：{e}"))?;
+        if !out.status.success() {
+            return Err("系统文件选择对话框未能完成".to_string());
+        }
+        decode_ps_base64_utf8_path(&out.stdout)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = provider_id;
+        let out = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", "POSIX path of (choose file with prompt \"Select migration file\")"])
+            .output()
+            .map_err(|e| format!("无法打开系统文件选择对话框：{e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let chosen = String::from_utf8(out.stdout)
+            .map_err(|_| "系统文件选择对话框返回路径编码无效".to_string())?;
+        let trimmed = chosen.trim();
+        if trimmed.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(PathBuf::from(trimmed)))
+        }
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = provider_id;
+        Err("请填写本地迁移文件的完整路径".to_string())
     }
 }

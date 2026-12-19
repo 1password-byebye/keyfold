@@ -263,50 +263,164 @@ const REGISTRABLE_PLATFORM_ENTRIES: &[PlatformEntry] = &[
     PlatformEntry { domain: "cnb.cool", en: "CNB", zh_hans: "CNB", zh_hant: "CNB" },
 ];
 
+/// Returns `true` when `s` is a valid RFC 3986 URL scheme (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`).
+fn is_valid_rfc3986_scheme(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphabetic() {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// Non-host / pseudo-URL schemes that MUST NEVER be normalized into an autofillable web domain (`F396`).
+const REJECTED_NON_HOST_SCHEMES: &[&str] = &[
+    "javascript",
+    "data",
+    "vbscript",
+    "about",
+    "file",
+    "blob",
+    "mailto",
+    "tel",
+    "urn",
+    "android",
+];
+
+pub(crate) fn is_rejected_non_host_scheme(scheme: &str) -> bool {
+    REJECTED_NON_HOST_SCHEMES
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(scheme))
+}
+
 /// Extracts a bare lowercase hostname from a URL or host string (without validating labels).
+/// Only recognizes `scheme://` when a valid RFC 3986 scheme appears at the START of the string,
+/// never matching `://` inside a path or query parameter (`F396`).
 pub fn extract_host_raw(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    let without_scheme = if let Some(idx) = trimmed.find("://") {
-        trimmed.get(idx + 3..).unwrap_or("")
+    let (has_scheme, without_scheme) = if let Some(idx) = trimmed.find("://") {
+        let prefix = trimmed.get(..idx).unwrap_or("");
+        if is_valid_rfc3986_scheme(prefix) {
+            (true, trimmed.get(idx + 3..).unwrap_or(""))
+        } else {
+            (false, trimmed)
+        }
     } else {
-        trimmed
+        (false, trimmed)
     };
     let authority = without_scheme
         .split(['/', '?', '#'])
         .next()
         .unwrap_or("")
         .trim();
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host_port = if has_scheme {
+        authority.rsplit('@').next().unwrap_or(authority)
+    } else {
+        authority
+    };
     let host = if host_port.starts_with('[') {
         host_port
             .trim_start_matches('[')
             .split(']')
             .next()
             .unwrap_or("")
+    } else if host_port.parse::<std::net::Ipv6Addr>().is_ok() {
+        host_port
     } else {
         host_port.split(':').next().unwrap_or(host_port)
     };
     host.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
-/// Validates and normalizes a user-entered domain or URL into a safe lowercase ASCII host.
+/// Strictly validates and normalizes a domain or URL scope into a safe lowercase ASCII host (`F396`).
 ///
 /// Accepts:
 /// - Full URLs (`https://account.apple.com:443/sign-in` -> `account.apple.com`)
-/// - Bare hostnames (`apple.com`, `sub.apple.com`, `nas.home.arpa`)
+/// - Bare hostnames (`apple.com`, `sub.apple.com`, `nas.home.arpa`) or bare host+path (`login.example.com/start`)
 /// - `localhost` and valid IPv4 addresses (`127.0.0.1`, `192.168.1.10`)
 ///
 /// Rejects:
-/// - Non-ASCII homographs (`githuЬ.com`)
-/// - Punycode labels (`xn--...`)
-/// - Single-label non-localhost words (`foo`), malformed labels, spaces, or >253 chars
+/// - Non-ASCII homographs (`githuЬ.com`) and Punycode labels (`xn--...`)
+/// - Embedded schemes in malformed/ambiguous scopes, non-host schemes (`javascript://`, `mailto:`, `android://`),
+///   empty authorities (`https:///foo`, `//foo`), backslashes, whitespace, invalid ports, and userinfo without scheme.
 pub fn normalize_domain_input(raw: &str) -> Result<String, &'static str> {
-    let clean = extract_host_raw(raw);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("invalid_domain");
+    }
+    let (has_scheme, without_scheme) = if let Some(idx) = trimmed.find("://") {
+        let prefix = trimmed.get(..idx).unwrap_or("");
+        if !prefix.contains(['/', '?', '#', '\\']) {
+            if !is_valid_rfc3986_scheme(prefix) {
+                return Err("invalid_domain");
+            }
+            let scheme_low = prefix.to_ascii_lowercase();
+            if REJECTED_NON_HOST_SCHEMES.contains(&scheme_low.as_str()) {
+                return Err("invalid_domain");
+            }
+            (true, trimmed.get(idx + 3..).unwrap_or(""))
+        } else {
+            // `://` appeared inside a path/query/fragment of a scheme-less URL; do NOT strip it (`F396`).
+            (false, trimmed)
+        }
+    } else {
+        (false, trimmed)
+    };
+
+    let authority = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    if authority.is_empty()
+        || authority.contains('\\')
+        || authority.bytes().any(|b| b.is_ascii_whitespace())
+    {
+        return Err("invalid_domain");
+    }
+
+    let host_port = if has_scheme {
+        authority.rsplit('@').next().unwrap_or(authority)
+    } else {
+        if authority.contains('@') {
+            return Err("invalid_domain");
+        }
+        authority
+    };
+    if host_port.is_empty() || host_port.starts_with('[') {
+        return Err("invalid_domain");
+    }
+
+    let host_raw = if let Some((h, port_str)) = host_port.split_once(':') {
+        if port_str.is_empty()
+            || port_str.len() > 5
+            || !port_str.bytes().all(|b| b.is_ascii_digit())
+            || port_str.parse::<u16>().ok().filter(|&p| p >= 1).is_none()
+        {
+            return Err("invalid_domain");
+        }
+        h
+    } else {
+        host_port
+    };
+    if host_raw.ends_with("..") {
+        return Err("invalid_domain");
+    }
+    let clean = host_raw.trim_end_matches('.').to_ascii_lowercase();
     validate_normalized_host(&clean)?;
     Ok(clean)
+}
+
+/// A passkey keeps its RP ID even when that ID is not a permissible password
+/// autofill host. Only an eligible bare host may also be added to login domains.
+pub fn passkey_autofill_domain(rp_id: &str) -> Option<String> {
+    let host = keyfold_crypto::normalize_rp_id(rp_id).ok()?;
+    validate_normalized_host(&host).ok()?;
+    Some(host)
 }
 
 /// Strictly validates a bare lowercase ASCII hostname (no URL stripping).
@@ -403,14 +517,16 @@ pub fn is_internal_host(host: &str) -> bool {
     INTERNAL_TLDS.contains(&tld)
 }
 
-fn public_suffix_len(labels: &[&str]) -> usize {
+fn public_suffix_len(host: &str, labels: &[&str]) -> usize {
+    let psl_len = keyfold_crypto::public_suffix_label_count(host);
     let n = labels.len();
+    let mut best = psl_len.max(1);
     if n >= 3
         && let (Some(a), Some(b), Some(c)) = (labels.get(n - 3), labels.get(n - 2), labels.get(n - 1))
     {
         let tail3 = format!("{a}.{b}.{c}");
         if PUBLIC_SUFFIX_3.contains(&tail3.as_str()) {
-            return 3;
+            best = best.max(3);
         }
     }
     if n >= 2
@@ -418,10 +534,10 @@ fn public_suffix_len(labels: &[&str]) -> usize {
     {
         let tail2 = format!("{b}.{c}");
         if PUBLIC_SUFFIX_2.contains(&tail2.as_str()) {
-            return 2;
+            best = best.max(2);
         }
     }
-    1
+    best
 }
 
 pub fn is_bare_public_suffix(host: &str) -> bool {
@@ -429,7 +545,7 @@ pub fn is_bare_public_suffix(host: &str) -> bool {
         return false;
     }
     let labels: Vec<&str> = host.split('.').collect();
-    labels.len() <= public_suffix_len(&labels)
+    labels.len() <= public_suffix_len(host, &labels)
 }
 
 /// Computes the registrable site domain (`eTLD+1`) for grouping and same-site matching.
@@ -446,7 +562,7 @@ pub fn registrable_domain(host: &str) -> String {
         return clean;
     }
     let labels: Vec<&str> = clean.split('.').collect();
-    let suffix_len = public_suffix_len(&labels);
+    let suffix_len = public_suffix_len(&clean, &labels);
     let take = suffix_len + 1;
     if labels.len() <= take {
         return clean;
@@ -506,6 +622,12 @@ pub fn domains_match_rank(saved_domains: &[String], target_host: &str) -> Option
         .max()
 }
 
+/// Among the already matched accounts for a submitted username, prefer an
+/// unchanged password, then an existing password. Preserve site order on ties.
+pub fn password_capture_rank(has_password: bool, matches_submitted: bool) -> u8 {
+    if matches_submitted { 2 } else { u8::from(has_password) }
+}
+
 /// Offline platform name recognition from a domain or URL.
 pub fn suggest_platform_name(raw_domain: &str, prefer_zh: bool, traditional_zh: bool) -> Option<String> {
     let host = normalize_domain_input(raw_domain).ok()?;
@@ -553,7 +675,7 @@ pub fn suggest_platform_name(raw_domain: &str, prefer_zh: bool, traditional_zh: 
             .unwrap_or(host.as_str())
     } else {
         let reg_labels: Vec<&str> = reg.split('.').collect();
-        let suffix_len = public_suffix_len(&reg_labels);
+        let suffix_len = public_suffix_len(&reg, &reg_labels);
         if reg_labels.len() > suffix_len {
             let main_idx = reg_labels.len() - suffix_len - 1;
             reg_labels.get(main_idx).copied().unwrap_or(host.as_str())
@@ -608,6 +730,14 @@ mod tests {
         assert!(normalize_domain_input("xn--githb-9ua.com").is_err());
         assert!(normalize_domain_input("githu\u{042c}.com").is_err());
         assert!(normalize_domain_input("notadomain").is_err());
+    }
+
+    #[test]
+    fn password_capture_prefers_an_exact_password_over_an_update_or_passwordless_login() {
+        let passwordless = password_capture_rank(false, false);
+        let update = password_capture_rank(true, false);
+        let unchanged = password_capture_rank(true, true);
+        assert!(passwordless < update && update < unchanged);
     }
 
     #[test]

@@ -86,6 +86,7 @@ public struct KeyfoldMacRootView: View {
             }
         }
         .background(Indigo21.bg)
+        .blockedWhileImporting(vault)
         .environment(\.locale, i18n.effectiveFoundationLocale)
         .onAppear {
             browserBridge.start(vault, origins: MacExtensionRegistration.allowedOrigins)
@@ -202,6 +203,7 @@ public struct KeyfoldMacRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacOpenMigration)) { _ in
             if vault.isUnlocked { sidebarSelection = .migration }
         }
+        .handleKeyfoldCredentialExchange(vault: vault)
         .task(id: vault.hasLANPeers ? vault.activeProfile?.id : nil) { await vault.prepareForLANSync() }
         .task(id: vault.lockedPassiveSyncKey) { await vault.prepareLockedPassiveSync() }
         .onChange(of: vault.lastPairedNotice) { _, notice in
@@ -1626,7 +1628,7 @@ private struct MacPlatformInspectorView: View {
     let onToast: (String) -> Void
 
     @State private var revealPassword: Bool = false
-    @State private var revealedExtraIDs: Set<UUID> = []
+    @State private var revealedExtraKeys: Set<RevealedFieldKey> = []
     @State private var collapsedSectionIDs: Set<UUID> = []
     @State private var tick: Date = Date()
 
@@ -1722,7 +1724,7 @@ private struct MacPlatformInspectorView: View {
         Button {
             selectedAccountID = acc.id
             revealPassword = false
-            revealedExtraIDs.removeAll()
+            revealedExtraKeys.removeAll()
         } label: {
             HStack(spacing: 6) {
                 Text(acc.accountLabel)
@@ -1974,6 +1976,11 @@ private struct MacPlatformInspectorView: View {
                         }
                     }
 
+                    // Synced Passkeys Card (1Password-compatible: standalone passwordless or hybrid)
+                    if account.hasPasskeys {
+                        PasskeysSectionCard(item: account, vault: vault, onToast: onToast)
+                    }
+
                     // Developer / Infrastructure Metadata + Quick-Copy Snippet Card
                     if account.itemKind != .login {
                         DevItemMetadataDetailSection(item: account) { value, label in
@@ -1982,23 +1989,23 @@ private struct MacPlatformInspectorView: View {
                     }
 
                     // Live Rust TOTP Hero Card
-                    if let otpField = account.primaryOTPField,
-                       let totp = try? RustCryptoCore.computeTotp(
-                           base32Secret: otpField.value,
-                           timestamp: UInt64(tick.timeIntervalSince1970)
-                       ) {
-                        OTPHeroCard(
-                            caption: otpField.label,
-                            codeFormatted: totp.formatted,
-                            remainingSeconds: totp.remainingSeconds
-                        ) {
-                            copyTemporary(totp.digits, label: "动态验证码")
+                    let primaryOtpTotp = account.primaryOTPField.flatMap { otpField in
+                        try? RustCryptoCore.computeTotp(
+                            base32Secret: otpField.value,
+                            timestamp: UInt64(tick.timeIntervalSince1970)
+                        )
+                    }
+                    if let otpField = account.primaryOTPField, let totp = primaryOtpTotp {
+                        OTPHeroCard(field: otpField, displayed: totp) { digits in
+                            copyTemporary(digits, label: kfTr("otp.labelDefault"))
                         }
                     }
 
                     // Collapsible Custom 8-Type Field Sections
                     ForEach(account.sections) { section in
-                        let visibleFields = section.fields.filter { $0.id != account.primaryOTPField?.id }
+                        let visibleFields = section.fields.filter {
+                            !(primaryOtpTotp != nil && $0.id == account.primaryOTPField?.id)
+                        }
                         if !visibleFields.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 if !section.isUngrouped {
@@ -2026,33 +2033,49 @@ private struct MacPlatformInspectorView: View {
                                     GroupedCard {
                                         ForEach(Array(visibleFields.enumerated()), id: \.element.id) { idx, field in
                                             if idx > 0 { InsetDivider(leading: 60) }
-                                            let isShown = revealedExtraIDs.contains(field.id)
-                                            let text = (field.type.isSecret && !isShown) ? "••••••••••" : (field.type == .address ? field.displayPreview : field.value)
-                                            HStack(spacing: 12) {
-                                                ExtraFieldIconBadge(type: field.type, size: 34, cornerRadius: 10)
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text(field.label).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
-                                                    Text(text).font(.system(size: 15, weight: .medium)).foregroundStyle(Indigo21.ink).textSelection(.enabled)
+                                            // Compute live TOTP code for EVERY `.otp` field and mask uncomputable
+                                            // seeds as concealed secrets so raw TOTP seeds are never exposed/copied (`F367`).
+                                            if field.type == .otp,
+                                               let extraTotp = try? RustCryptoCore.computeTotp(
+                                                   base32Secret: field.value,
+                                                   timestamp: UInt64(tick.timeIntervalSince1970)
+                                               ) {
+                                                OTPHeroCard(field: field, displayed: extraTotp, embedded: true) { digits in
+                                                    copyTemporary(digits, label: kfTr("otp.labelDefault"))
                                                 }
-                                                Spacer()
-                                                if field.type.isSecret {
-                                                    Button {
-                                                        if isShown { revealedExtraIDs.remove(field.id) }
-                                                        else { revealedExtraIDs.insert(field.id) }
-                                                    } label: {
-                                                        Image(systemName: isShown ? "eye.slash" : "eye").foregroundStyle(Indigo21.sub)
+                                            } else {
+                                                let isProtected = field.type.isSecret || field.type == .otp
+                                                let revealKey = RevealedFieldKey(itemID: account.id, fieldID: field.id)
+                                                let isShown = revealedExtraKeys.contains(revealKey)
+                                                let text = (isProtected && !isShown) ? "••••••••••" : (field.type == .address ? field.displayPreview : field.value)
+                                                HStack(spacing: 12) {
+                                                    ExtraFieldIconBadge(type: field.type, size: 34, cornerRadius: 10)
+                                                    VStack(alignment: .leading, spacing: 2) {
+                                                        Text(field.label).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
+                                                        Text(text).font(.system(size: 15, weight: .medium)).foregroundStyle(Indigo21.ink).textSelection(.enabled)
                                                     }
-                                                    .buttonStyle(.plain)
+                                                    Spacer()
+                                                    if isProtected {
+                                                        Button {
+                                                            if isShown { revealedExtraKeys.remove(revealKey) }
+                                                            else { revealedExtraKeys.insert(revealKey) }
+                                                        } label: {
+                                                            Image(systemName: isShown ? "eye.slash" : "eye").foregroundStyle(Indigo21.sub)
+                                                        }
+                                                        .buttonStyle(.plain)
+                                                    }
+                                                    if field.type != .otp || isShown {
+                                                        Button {
+                                                            copyTemporary(field.type == .address ? field.displayPreview : field.value, label: field.type.copyActionTitle)
+                                                        } label: {
+                                                            Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
+                                                        }
+                                                        .buttonStyle(.plain)
+                                                    }
                                                 }
-                                                Button {
-                                                    copyTemporary(field.type == .address ? field.displayPreview : field.value, label: field.type.copyActionTitle)
-                                                } label: {
-                                                    Image(systemName: "doc.on.doc").foregroundStyle(Indigo21.brand)
-                                                }
-                                                .buttonStyle(.plain)
+                                                .padding(.horizontal, 16)
+                                                .padding(.vertical, 12)
                                             }
-                                            .padding(.horizontal, 16)
-                                            .padding(.vertical, 12)
                                         }
                                     }
                                 }
@@ -2111,7 +2134,11 @@ private struct MacPlatformInspectorView: View {
         .onReceive(timer) { tick = $0 }
         .onChange(of: domain) { _, _ in
             revealPassword = false
-            revealedExtraIDs.removeAll()
+            revealedExtraKeys.removeAll()
+        }
+        .onChange(of: activeAccount?.id) { _, _ in
+            revealPassword = false
+            revealedExtraKeys.removeAll()
         }
     }
 
@@ -2260,7 +2287,8 @@ private struct MacConflictWorkbenchView: View {
                                                         notes: branch.notes,
                                                         sections: branch.sections,
                                                         itemKind: branch.itemKind,
-                                                        devMeta: branch.devMeta
+                                                        devMeta: branch.devMeta,
+                                                        selectedRevisionID: branch.revisionID
                                                     )
                                                     onToast(kfTr("sync.resolved"))
                                                 } catch {

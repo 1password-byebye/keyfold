@@ -1,4 +1,5 @@
 #if os(macOS)
+import CryptoKit
 import KeyfoldCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -17,14 +18,24 @@ struct MacMigrationCenterDetailView: View {
     @State private var showFileImporter: Bool = false
     @State private var isDropTargeted: Bool = false
     @State private var pickedFileURL: URL?
-    @State private var preview: MigrationPreviewDTO?
+    @State private var selection = MigrationPreviewSelection()
+    @State private var pickerRequest: MigrationPreviewSelection.Request?
+    private var preview: MigrationPreviewDTO? { selection.preview }
+    private var previewToken: UUID? { selection.token }
     @State private var dedupPolicy: MigrationDedupPolicy = .skip
     @State private var preserveSourceVaults: Bool = true
     @State private var targetVaultID: UUID?
-    @State private var shredSourceAfterImport: Bool = false
     @State private var isBusy: Bool = false
+    @State private var isCommitting: Bool = false
+    @State private var canShredLastSourceFile: Bool = false
+    @State private var didShredLastSourceFile: Bool = false
+    @State private var isShreddingSourceFile: Bool = false
+    @State private var showShredConfirmAlert: Bool = false
+    @State private var shredRequestID: UUID = UUID()
     @State private var errorMessage: String?
     @State private var lastReport: MigrationCommitReport?
+    @State private var lastPreviewWarnings: [String] = []
+    @State private var cachedDuplicateCount: Int = 0
 
     var body: some View {
         ScrollView {
@@ -52,8 +63,9 @@ struct MacMigrationCenterDetailView: View {
                             ForEach(providers) { provider in
                                 let active = provider.id == selectedProviderId
                                 Button {
+                                    guard !isCommitting, !isShreddingSourceFile else { return }
                                     selectedProviderId = provider.id
-                                    preview = nil
+                                    clearPreviewState()
                                     errorMessage = nil
                                 } label: {
                                     VStack(alignment: .leading, spacing: 6) {
@@ -88,6 +100,7 @@ struct MacMigrationCenterDetailView: View {
                                     .opacity(provider.isAvailable ? 1.0 : 0.78)
                                 }
                                 .buttonStyle(.plain)
+                                .disabled(isCommitting || isShreddingSourceFile)
                             }
                         }
                     }
@@ -102,9 +115,14 @@ struct MacMigrationCenterDetailView: View {
                         message: kfTr("migrate.comingSoonNotice"),
                         tone: .pending
                     )
-                } else {
+                } else if selectedProviderId == "onepassword" {
                     onePasswordImportCard
+                } else {
+                    cxfAndAppleImportCard
                 }
+
+                // 2b. Export Keyfold Vault via System CXP or Standard CXF v1 File
+                cxfExportCard
 
                 if let errorMessage {
                     DesignCallout(
@@ -122,16 +140,53 @@ struct MacMigrationCenterDetailView: View {
 
                 // 4. Completion Summary Banner
                 if let report = lastReport {
-                    DesignCallout(
-                        icon: "checkmark.shield.fill",
-                        title: kfTr("migrate.commitSuccess", [
+                    let isTotalFailure = report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0
+                    let isPartialFailure = (report.failedCount > 0 || report.refreshFailed) && !isTotalFailure
+                    let tone: CalloutTone = isTotalFailure ? .danger : (isPartialFailure ? .pending : .ok)
+                    let title: String = {
+                        if isTotalFailure {
+                            return kfTr("migrate.commitFailed", ["failed": "\(report.failedCount)"])
+                        }
+                        if isPartialFailure {
+                            return kfTr(report.refreshFailed ? "migrate.commitRefreshFailed" : "migrate.commitPartial", [
+                                "imported": "\(report.importedCount)",
+                                "updated": "\(report.updatedCount)",
+                                "skipped": "\(report.skippedCount)",
+                                "failed": "\(report.failedCount)",
+                            ])
+                        }
+                        return kfTr("migrate.commitSuccess", [
                             "imported": "\(report.importedCount)",
                             "updated": "\(report.updatedCount)",
                             "skipped": "\(report.skippedCount)",
-                        ]),
-                        message: report.shreddedSourceFile ? kfTr("migrate.shredSuccess") : "",
-                        tone: .ok
+                        ])
+                    }()
+                    let details = (
+                        [didShredLastSourceFile ? kfTr("migrate.shredSuccess") : ""]
+                        + report.errors
+                        + lastPreviewWarnings
                     )
+                        .filter { !$0.isEmpty }
+                        .prefix(8)
+                        .joined(separator: "\n")
+                    VStack(alignment: .leading, spacing: 10) {
+                        DesignCallout(
+                            icon: isTotalFailure ? "xmark.octagon.fill" : (isPartialFailure ? "exclamationmark.triangle.fill" : "checkmark.shield.fill"),
+                            title: title,
+                            message: details,
+                            tone: tone
+                        )
+                        if canShredLastSourceFile && !didShredLastSourceFile {
+                            Button(role: .destructive) {
+                                showShredConfirmAlert = true
+                            } label: {
+                                Label(kfTr("migrate.shredManualBtn"), systemImage: "flame.fill")
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(Indigo21.danger)
+                            .disabled(isShreddingSourceFile || isCommitting)
+                        }
+                    }
                 }
             }
             .padding(28)
@@ -143,16 +198,50 @@ struct MacMigrationCenterDetailView: View {
                 providers = (try? RustMigrationCore.providers()) ?? []
             }
         }
+        .onDisappear {
+            // A confirmed commit owns its token, including while waiting for the main actor.
+            guard !isCommitting, selection.current != nil else { return }
+            selection.release(in: vault)
+            resetPreviewDisplay()
+        }
+        .onChange(of: importMode) { _, _ in
+            if previewToken == nil && selection.current != nil { clearPreviewState() }
+        }
+        .onChange(of: vault.unlockSessionID) { _, _ in
+            clearPreviewState(force: true)
+            lastReport = nil
+            lastPreviewWarnings = []
+            canShredLastSourceFile = false
+            didShredLastSourceFile = false
+            isShreddingSourceFile = false
+            shredRequestID = UUID()
+            showShredConfirmAlert = false
+            errorMessage = nil
+        }
+        .alert(kfTr("migrate.shredConfirmTitle"), isPresented: $showShredConfirmAlert) {
+            Button(kfTr("app.cancel"), role: .cancel) {}
+            Button(kfTr("migrate.shredConfirmAction"), role: .destructive) {
+                shredLastCommittedSource()
+            }
+        } message: {
+            Text(kfTr("migrate.shredConfirmBody"))
+        }
+        .onChange(of: previewToken) { _, _ in refreshDuplicateCount() }
+        .onChange(of: preserveSourceVaults) { _, _ in refreshDuplicateCount() }
+        .onChange(of: targetVaultID) { _, _ in refreshDuplicateCount() }
+        .onChange(of: vault.itemsStateGeneration) { _, _ in refreshDuplicateCount() }
         .task {
             cliStatus = await OnePasswordCLIBridge.detectCLI()
         }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.data, .commaSeparatedText, .zip, .json]
-        ) { result in
+        ) { [request = pickerRequest] result in
+            guard let request, selection.accepts(request, providerID: selectedProviderId, in: vault) else { return }
+            pickerRequest = nil
             switch result {
             case let .success(url):
-                loadExportFile(url)
+                loadExportFile(url, for: request)
             case let .failure(err):
                 errorMessage = err.localizedDescription
             }
@@ -194,10 +283,11 @@ struct MacMigrationCenterDetailView: View {
                             .font(.system(size: 12.5))
                             .foregroundStyle(Indigo21.sub)
                         Button(kfTr("migrate.chooseFile")) {
-                            showFileImporter = true
+                            chooseExportFile()
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(Indigo21.action)
+                        .disabled(isCommitting || isShreddingSourceFile)
                         .padding(.top, 4)
                     }
                     .frame(maxWidth: .infinity)
@@ -239,7 +329,7 @@ struct MacMigrationCenterDetailView: View {
                             isBusy ? kfTr("migrate.cliRunning") : kfTr("migrate.cliRunBtn"),
                             systemImage: "bolt.shield.fill",
                             isLoading: isBusy,
-                            disabled: !cliStatus.installed
+                            disabled: !cliStatus.installed || isCommitting || isShreddingSourceFile
                         ) {
                             runLiveOpCliFetch()
                         }
@@ -259,8 +349,15 @@ struct MacMigrationCenterDetailView: View {
         return .singleVault(target)
     }
 
+    private func refreshDuplicateCount() {
+        // Counted on the stored preview: the one held here is redacted.
+        cachedDuplicateCount = previewToken.map {
+            vault.migrationDuplicateCount(forStoredPreview: $0, vaultMode: effectiveVaultMode)
+        } ?? 0
+    }
+
     private func previewCommitCard(_ prev: MigrationPreviewDTO) -> some View {
-        let dupCount = vault.migrationDuplicateCount(for: prev, vaultMode: effectiveVaultMode)
+        let dupCount = cachedDuplicateCount
         return GroupedCard {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -277,14 +374,17 @@ struct MacMigrationCenterDetailView: View {
                     }
                     Spacer()
                     Button(kfTr("migrate.clearPreview")) {
-                        preview = nil
-                        pickedFileURL = nil
+                        clearPreviewState()
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isCommitting || isShreddingSourceFile)
                 }
 
                 // 5-Kind & TOTP Summary Pills
                 HStack(spacing: 8) {
+                    if prev.summary.passkeyCount > 0 {
+                        statPill("🔐 \(kfTr("passkey.badge")): \(prev.summary.passkeyCount)", highlight: true)
+                    }
                     statPill("🌐 \(VaultItemKind.login.shortTitle): \(prev.summary.loginCount)")
                     statPill("🔑 \(VaultItemKind.apiCredential.shortTitle): \(prev.summary.apiCredentialCount)")
                     statPill("🖥️ \(VaultItemKind.server.shortTitle): \(prev.summary.serverCount)")
@@ -294,8 +394,23 @@ struct MacMigrationCenterDetailView: View {
                     if dupCount > 0 {
                         statPill("DUP: \(dupCount)")
                     }
+                    if prev.summary.skippedCount > 0 {
+                        statPill(kfTr("migrate.previewSkipped", ["count": "\(prev.summary.skippedCount)"]))
+                    }
+                    if prev.summary.droppedCredentialCount > 0 {
+                        statPill("⚠ \(prev.summary.droppedCredentialCount)")
+                    }
                 }
                 .lineLimit(1)
+
+                if !prev.summary.warnings.isEmpty {
+                    DesignCallout(
+                        icon: "exclamationmark.triangle.fill",
+                        title: "⚠ \(prev.summary.warnings.count)",
+                        message: prev.summary.warnings.prefix(6).joined(separator: "\n"),
+                        tone: .pending
+                    )
+                }
 
                 // Sample Items Scrollable Preview
                 ScrollView {
@@ -311,6 +426,14 @@ struct MacMigrationCenterDetailView: View {
                                     .foregroundStyle(Indigo21.sub)
                                     .lineLimit(1)
                                 Spacer()
+                                if !it.passkeys.isEmpty {
+                                    Text(kfTr("passkey.badge"))
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(Indigo21.brand)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Indigo21.tint, in: Capsule())
+                                }
                                 if !it.totpSecret.isEmpty {
                                     Text(kfTr("otp.labelDefault"))
                                         .font(.system(size: 10, weight: .bold))
@@ -387,19 +510,11 @@ struct MacMigrationCenterDetailView: View {
                     }
                 }
 
-                if pickedFileURL != nil {
-                    Toggle(isOn: $shredSourceAfterImport) {
-                        Text(kfTr("migrate.shredToggle"))
-                            .font(.system(size: 13))
-                            .foregroundStyle(Indigo21.danger)
-                    }
-                }
-
                 IndigoPrimaryButton(
                     isBusy ? kfTr("migrate.committing") : kfTr("migrate.commitBtn", ["count": "\(prev.items.count)"]),
                     systemImage: "lock.shield.fill",
                     isLoading: isBusy,
-                    disabled: prev.items.isEmpty
+                    disabled: prev.items.isEmpty || isShreddingSourceFile
                 ) {
                     commitImport(prev)
                 }
@@ -418,10 +533,153 @@ struct MacMigrationCenterDetailView: View {
             .background(highlight ? Indigo21.ok.opacity(0.14) : Indigo21.tint, in: Capsule())
     }
 
+    private var cxfAndAppleImportCard: some View {
+        GroupedCard {
+            VStack(alignment: .leading, spacing: 14) {
+                DesignCallout(
+                    icon: "arrow.left.arrow.right.circle.fill",
+                    title: kfTr("migrate.cxpImportTitle"),
+                    message: kfTr("migrate.cxpImportSub"),
+                    tone: .brand
+                )
+
+                VStack(spacing: 10) {
+                    Image(systemName: "person.badge.key.fill")
+                        .font(.system(size: 28))
+                        .foregroundStyle(Indigo21.brand)
+                    Text(selectedProviderDropTitle)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Indigo21.ink)
+                    Text(kfTr("migrate.dropSub"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Indigo21.sub)
+                    Button(selectedProviderChooseButtonLabel) {
+                        chooseExportFile()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Indigo21.action)
+                    .disabled(isCommitting || isShreddingSourceFile)
+                    .padding(.top, 4)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 22)
+                .padding(.horizontal, 16)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(isDropTargeted ? Indigo21.tint : Indigo21.bg)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(
+                            isDropTargeted ? Indigo21.action : Indigo21.brand.opacity(0.45),
+                            style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                        )
+                )
+                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    handleDroppedFileProviders(providers)
+                }
+            }
+            .padding(18)
+        }
+    }
+
+    private var cxfExportCard: some View {
+        GroupedCard {
+            HStack(spacing: 14) {
+                KeyfoldIconTile("square.and.arrow.up")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(kfTr("migrate.exportCxfBtn"))
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Indigo21.ink)
+                    Text(kfTr("migrate.exportCxfSub"))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Indigo21.sub)
+                }
+                Spacer()
+                if AppleCXPExporter.isSupported {
+                    Button("CXP") {
+                        Task {
+                            do {
+                                let omittedHmac = try await AppleCXPExporter.exportVaultViaSystemCXP(vault: vault)
+                                if omittedHmac > 0 {
+                                    errorMessage = kfTr("migrate.exportCxfHmacOmitted", [
+                                        "title": kfTr("migrate.exportCxfBtn"),
+                                        "count": "\(omittedHmac)",
+                                    ])
+                                } else {
+                                    onToast("✓ \(kfTr("migrate.exportCxfBtn"))")
+                                }
+                            } catch {
+                                errorMessage = error.localizedDescription
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Indigo21.action)
+                }
+                Button(".cxf") {
+                    exportCxfFilePanel()
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(16)
+        }
+    }
+
+    private func exportCxfFilePanel() {
+        let expectedSessionID = vault.unlockSessionID
+        let expectedProfileID = vault.activeProfile?.id
+        guard vault.isUnlocked, expectedProfileID != nil else { return }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = kfTr("migrate.exportCxfWarnTitle")
+        alert.informativeText = kfTr("migrate.exportCxfWarnBody")
+        alert.addButton(withTitle: kfTr("migrate.exportCxfConfirm"))
+        alert.addButton(withTitle: kfTr("app.cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard vault.isUnlocked,
+              vault.unlockSessionID == expectedSessionID,
+              vault.activeProfile?.id == expectedProfileID else {
+            return
+        }
+
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "keyfold-export.cxf"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        // Re-check session lock & identity AFTER modal save panel closes and BEFORE serializing plaintext.
+        guard vault.isUnlocked,
+              vault.unlockSessionID == expectedSessionID,
+              vault.activeProfile?.id == expectedProfileID else {
+            return
+        }
+        // Reject exporting plaintext .cxf inside Keyfold's encrypted vault directory or via a symlink.
+        if vault.isURLInsideVaultStorage(url) {
+            errorMessage = "Cannot export plaintext .cxf inside Keyfold vault storage directory"
+            return
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+            errorMessage = "Refusing to overwrite symlink destination for plaintext .cxf export"
+            return
+        }
+        do {
+            let cxfData = try vault.exportVaultAsCxfData()
+            try cxfData.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            onToast("✓ \(url.lastPathComponent)")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func providerDisplayName(_ p: MigrationProviderInfo) -> String {
         switch p.id {
         case "onepassword": return kfTr("migrate.provider.onepassword")
         case "apple_passwords": return kfTr("migrate.provider.apple")
+        case "cxf": return kfTr("migrate.provider.cxf")
         case "chrome_edge": return kfTr("migrate.provider.chrome")
         case "bitwarden": return kfTr("migrate.provider.bitwarden")
         case "keepass": return kfTr("migrate.provider.keepass")
@@ -433,6 +691,7 @@ struct MacMigrationCenterDetailView: View {
         switch id {
         case "onepassword": return kfTr("migrate.provider.onepasswordDesc")
         case "apple_passwords": return kfTr("migrate.provider.appleDesc")
+        case "cxf": return kfTr("migrate.provider.cxfDesc")
         case "chrome_edge": return kfTr("migrate.provider.chromeDesc")
         case "bitwarden": return kfTr("migrate.provider.bitwardenDesc")
         case "keepass": return kfTr("migrate.provider.keepassDesc")
@@ -440,29 +699,94 @@ struct MacMigrationCenterDetailView: View {
         }
     }
 
-    private func loadExportFile(_ url: URL) {
+    private var selectedProviderDropTitle: String {
+        switch selectedProviderId {
+        case "cxf": return kfTr("migrate.dropCxfTitle")
+        case "apple_passwords": return kfTr("migrate.dropAppleTitle")
+        default: return kfTr("migrate.dropTitle")
+        }
+    }
+
+    private var selectedProviderChooseButtonLabel: String {
+        switch selectedProviderId {
+        case "cxf": return kfTr("migrate.chooseCxfFile")
+        case "apple_passwords": return kfTr("migrate.chooseAppleFile")
+        default: return kfTr("migrate.chooseFile")
+        }
+    }
+
+    private func clearPreviewState(force: Bool = false) {
+        guard force || (!isCommitting && !isShreddingSourceFile) else { return }
+        selection.clear(in: vault)
+        resetPreviewDisplay()
+        if force { isCommitting = false }
+    }
+
+    private func resetPreviewDisplay() {
+        pickerRequest = nil
+        isBusy = false
+        pickedFileURL = nil
+        canShredLastSourceFile = false
+        didShredLastSourceFile = false
+    }
+
+    private func beginSourceSelection() -> MigrationPreviewSelection.Request? {
+        guard vault.isUnlocked, !isCommitting, !isShreddingSourceFile else { return nil }
+        resetPreviewDisplay()
         errorMessage = nil
         lastReport = nil
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let data = try Data(contentsOf: url)
-            let parsed = try RustMigrationCore.parse(
-                providerId: selectedProviderId,
-                filename: url.lastPathComponent,
-                data: data
-            )
-            pickedFileURL = url
-            preview = parsed
-        } catch {
-            errorMessage = error.localizedDescription
+        return selection.begin(providerID: selectedProviderId, in: vault)
+    }
+
+    private func chooseExportFile() {
+        guard let request = beginSourceSelection() else { return }
+        pickerRequest = request
+        showFileImporter = true
+    }
+
+    private func loadExportFile(_ url: URL, for request: MigrationPreviewSelection.Request) {
+        guard selection.accepts(request, providerID: selectedProviderId, in: vault),
+              !isCommitting, !isShreddingSourceFile else { return }
+        let providerId = request.providerID
+        isBusy = true
+        Task {
+            do {
+                let (parsed, sha256, fileIdentity) = try await Task.detached(priority: .userInitiated) { () throws -> (MigrationPreviewDTO, Data, ExportFileIdentity?) in
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let verified = try RustMigrationCore.readVerifiedMigrationFile(from: url)
+                    let dto = try RustMigrationCore.parse(
+                        providerId: providerId,
+                        filename: url.lastPathComponent,
+                        data: verified.data
+                    )
+                    return (dto, verified.sha256, verified.identity)
+                }.value
+                if selection.publish(
+                    parsed, for: request, providerID: selectedProviderId, in: vault,
+                    sourceURL: fileIdentity != nil ? url : nil,
+                    sourceSHA256: fileIdentity != nil ? sha256 : nil,
+                    sourceIdentity: fileIdentity
+                ) {
+                    pickedFileURL = url
+                }
+            } catch {
+                if selection.accepts(request, providerID: selectedProviderId, in: vault) {
+                    errorMessage = error.localizedDescription
+                }
+            }
+            if selection.current == request {
+                isBusy = false
+            }
         }
     }
 
     private func handleDroppedFileProviders(_ providers: [NSItemProvider]) -> Bool {
+        guard !isCommitting, !isShreddingSourceFile else { return false }
         guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
             return false
         }
+        guard let request = beginSourceSelection() else { return false }
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
             let url: URL?
             if let data = item as? Data {
@@ -474,7 +798,7 @@ struct MacMigrationCenterDetailView: View {
             }
             if let url {
                 Task { @MainActor in
-                    loadExportFile(url)
+                    loadExportFile(url, for: request)
                 }
             }
         }
@@ -482,42 +806,118 @@ struct MacMigrationCenterDetailView: View {
     }
 
     private func runLiveOpCliFetch() {
+        guard let request = beginSourceSelection() else { return }
         isBusy = true
-        errorMessage = nil
-        lastReport = nil
         Task {
             do {
                 let parsed = try await OnePasswordCLIBridge.fetchLivePreview()
-                pickedFileURL = nil
-                preview = parsed
+                selection.publish(parsed, for: request, providerID: selectedProviderId, in: vault)
             } catch {
-                errorMessage = error.localizedDescription
+                if selection.accepts(request, providerID: selectedProviderId, in: vault) {
+                    errorMessage = error.localizedDescription
+                }
             }
-            isBusy = false
+            if selection.current == request {
+                isBusy = false
+            }
+        }
+    }
+
+    private func shredLastCommittedSource() {
+        guard !isShreddingSourceFile,
+              canShredLastSourceFile,
+              let expectedReport = lastReport,
+              let shredToken = expectedReport.shredToken else {
+            return
+        }
+        let expectedSession = vault.unlockSessionID
+        let expectedReq = selection.current
+        let shredID = UUID()
+        shredRequestID = shredID
+        isShreddingSourceFile = true
+        Task { @MainActor in
+            let ok = await vault.shredLastCommittedMigrationSourceFileAsync(token: shredToken)
+            guard shredRequestID == shredID else { return }
+            isShreddingSourceFile = false
+            guard vault.isUnlocked,
+                  vault.unlockSessionID == expectedSession,
+                  lastReport == expectedReport,
+                  selection.current == expectedReq else {
+                return
+            }
+            canShredLastSourceFile = false
+            if ok {
+                didShredLastSourceFile = true
+                pickedFileURL = nil
+                onToast(kfTr("migrate.shredSuccess"))
+            } else {
+                onToast(kfTr("migrate.shredFailed"))
+            }
         }
     }
 
     private func commitImport(_ prev: MigrationPreviewDTO) {
+        guard !isCommitting, !isShreddingSourceFile else { return }
+        let expectedSession = vault.unlockSessionID
+        let commitToken = previewToken
+        let policy = dedupPolicy
+        let mode = effectiveVaultMode
+        isCommitting = true
         isBusy = true
         errorMessage = nil
-        let report = vault.commitMigration(
-            preview: prev,
-            dedupPolicy: dedupPolicy,
-            vaultMode: effectiveVaultMode,
-            shredSourceURL: shredSourceAfterImport ? pickedFileURL : nil
-        )
-        lastReport = report
-        preview = nil
-        if report.shreddedSourceFile {
-            pickedFileURL = nil
-            shredSourceAfterImport = false
+        canShredLastSourceFile = false
+        didShredLastSourceFile = false
+        Task { @MainActor in
+            await Task.yield()
+            guard vault.isUnlocked, vault.unlockSessionID == expectedSession else {
+                isCommitting = false
+                isBusy = false
+                return
+            }
+            let report: MigrationCommitReport
+            if let commitToken {
+                report = await vault.commitStoredMigrationAsync(
+                    token: commitToken,
+                    dedupPolicy: policy,
+                    vaultMode: mode,
+                    expectedItemCount: prev.items.count
+                )
+            } else {
+                report = await vault.commitMigrationAsync(
+                    preview: prev,
+                    dedupPolicy: policy,
+                    vaultMode: mode
+                )
+            }
+            guard vault.isUnlocked, vault.unlockSessionID == expectedSession else {
+                isCommitting = false
+                isBusy = false
+                return
+            }
+            lastPreviewWarnings = prev.summary.warnings
+            lastReport = report
+            canShredLastSourceFile = report.canShredSourceFile
+            didShredLastSourceFile = false
+            selection.didCommit(token: commitToken, in: vault)
+            isCommitting = false
+            isBusy = false
+            if report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0 {
+                onToast(kfTr("migrate.commitFailed", ["failed": "\(report.failedCount)"]))
+            } else if report.failedCount > 0 || report.refreshFailed {
+                onToast(kfTr(report.refreshFailed ? "migrate.commitRefreshFailed" : "migrate.commitPartial", [
+                    "imported": "\(report.importedCount)",
+                    "updated": "\(report.updatedCount)",
+                    "skipped": "\(report.skippedCount)",
+                    "failed": "\(report.failedCount)",
+                ]))
+            } else {
+                onToast(kfTr("migrate.commitSuccess", [
+                    "imported": "\(report.importedCount)",
+                    "updated": "\(report.updatedCount)",
+                    "skipped": "\(report.skippedCount)",
+                ]))
+            }
         }
-        isBusy = false
-        onToast(kfTr("migrate.commitSuccess", [
-            "imported": "\(report.importedCount)",
-            "updated": "\(report.updatedCount)",
-            "skipped": "\(report.skippedCount)",
-        ]))
     }
 }
 #endif

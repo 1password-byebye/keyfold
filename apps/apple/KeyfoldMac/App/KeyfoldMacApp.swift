@@ -37,7 +37,7 @@ struct KeyfoldMacApp: App {
                     NotificationCenter.default.post(name: .keyfoldMacNewLogin, object: nil)
                 }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(!vault.isUnlocked)
+                .disabled(!vault.isUnlocked || vault.isImportInProgress)
 
                 Button("创建新身份…") {
                     NotificationCenter.default.post(name: .keyfoldMacCreateIdentity, object: nil)
@@ -50,7 +50,7 @@ struct KeyfoldMacApp: App {
                     NotificationCenter.default.post(name: .keyfoldMacOpenMigration, object: nil)
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
-                .disabled(!vault.isUnlocked)
+                .disabled(!vault.isUnlocked || vault.isImportInProgress)
             }
 
             CommandMenu("保险库") {
@@ -58,7 +58,7 @@ struct KeyfoldMacApp: App {
                     NotificationCenter.default.post(name: .keyfoldMacSyncNow, object: nil)
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(!vault.isUnlocked)
+                .disabled(!vault.isUnlocked || vault.isImportInProgress)
 
                 Divider()
 
@@ -66,6 +66,7 @@ struct KeyfoldMacApp: App {
                     vault.lockCurrentSession()
                 }
                 .keyboardShortcut("l", modifiers: .command)
+                // Locking stays available during an import; it ends the import.
                 .disabled(!vault.isUnlocked)
             }
         }

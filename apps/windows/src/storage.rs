@@ -239,35 +239,45 @@ impl EncryptedVaultStorage {
     }
 
     pub fn load_sealed_object(&self, space_id: &str, oid_hex: &str) -> Option<Vec<u8>> {
+        self.load_sealed_object_strict(space_id, oid_hex).ok()
+    }
+
+    pub fn load_sealed_object_strict(&self, space_id: &str, oid_hex: &str) -> Result<Vec<u8>, String> {
         let p = self
             .root_dir
             .join("spaces")
             .join(space_id)
             .join("objects")
             .join(format!("{}.kfobj", oid_hex.to_ascii_lowercase()));
-        fs::read(&p).ok()
+        fs::read(&p).map_err(|e| format!("读取加密对象 {oid_hex} 失败：{e}"))
     }
 
     pub fn list_sealed_object_ids(&self, space_id: &str) -> Vec<String> {
+        self.list_sealed_object_ids_strict(space_id)
+            .unwrap_or_default()
+    }
+
+    pub fn list_sealed_object_ids_strict(&self, space_id: &str) -> Result<Vec<String>, String> {
         let dir = self.root_dir.join("spaces").join(space_id).join("objects");
-        let mut ids: Vec<String> = fs::read_dir(&dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| {
-                let p = e.path();
-                if p.extension().and_then(|s| s.to_str()) == Some("kfobj") {
-                    p.file_stem()
-                        .and_then(|s| s.to_str())
-                        .map(|s| s.to_ascii_lowercase())
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let entries = match fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("读取加密对象目录失败：{e}")),
+        };
+        let mut ids = Vec::new();
+        for entry_res in entries {
+            let entry = entry_res.map_err(|e| format!("枚举加密对象目录失败：{e}"))?;
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("kfobj") {
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(|| "加密对象文件名无效".to_string())?;
+                ids.push(stem.to_ascii_lowercase());
+            }
+        }
         ids.sort();
-        ids
+        Ok(ids)
     }
 
     pub fn load_all_sealed_objects(&self, space_id: &str) -> Vec<(String, Vec<u8>)> {
@@ -277,6 +287,22 @@ impl EncryptedVaultStorage {
             .collect()
     }
 
+    /// Strict object loader for vault reconstruction & security-sensitive refresh paths (`F378`):
+    /// propagates directory enumeration AND individual `.kfobj` read failures instead of silently
+    /// dropping unreadable revisions (such as a newly synced passkey deletion tombstone).
+    pub fn load_all_sealed_objects_strict(
+        &self,
+        space_id: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let ids = self.list_sealed_object_ids_strict(space_id)?;
+        let mut out = Vec::with_capacity(ids.len());
+        for oid in ids {
+            let bytes = self.load_sealed_object_strict(space_id, &oid)?;
+            out.push((oid, bytes));
+        }
+        Ok(out)
+    }
+
     pub fn objects_digest(&self, space_id: &str) -> [u8; 32] {
         let mut hasher = Sha256::new();
         for id in self.list_sealed_object_ids(space_id) {
@@ -284,6 +310,15 @@ impl EncryptedVaultStorage {
             hasher.update(b"\n");
         }
         hasher.finalize().into()
+    }
+
+    pub fn objects_digest_strict(&self, space_id: &str) -> Result<[u8; 32], String> {
+        let mut hasher = Sha256::new();
+        for id in self.list_sealed_object_ids_strict(space_id)? {
+            hasher.update(id.as_bytes());
+            hasher.update(b"\n");
+        }
+        Ok(hasher.finalize().into())
     }
 
     pub fn objects_digest_hex(&self, space_id: &str) -> String {

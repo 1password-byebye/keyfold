@@ -96,6 +96,8 @@ final class LANAutoSync {
                 let result = try await vault.syncWithLANPeer(endpoint: address, expectedDeviceID: id)
                 guard !result.checkpointVerified, !result.peerLockedDelivered, result.missingParentHex == nil else { return }
                 retry(id, address, message: "两端仍有更改，稍后自动重试。")
+            } catch VaultActionError.importInProgress {
+                // Postponed by the vault: the end of the import schedules every peer again.
             } catch LANPeerError.fingerprintMismatch {
                 if !Task.isCancelled, endpoints[id] == address {
                     vault.lanSyncFailures[id] = "无法核验设备身份，请检查两端解锁的身份。"

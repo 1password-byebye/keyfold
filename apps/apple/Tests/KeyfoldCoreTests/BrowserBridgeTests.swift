@@ -58,6 +58,72 @@ private final class TestGrants: BrowserGrantStore {
     let workItemsResp = try vault.browserRequest(["op": "list_items", "vaultId": workVaultID])
     let workItems = try #require(workItemsResp["items"] as? [BrowserJSON])
     #expect(workItems.count == 1 && workItems[0].string("domain") == "gitlab.work.test" && workItems[0].string("vaultName") == "Work")
+
+    // Browser detail exposes `hasProtectedPrimaryUsername` (`F1143`), and Secure Note
+    // edits omitting `password` preserve existing primary password (`F1142`).
+    let protectedFieldID = RustMigrationCore.primaryProtectedUsernameFieldID
+    let hiddenLogin = try vault.saveLoginItem(
+        title: "Hidden Portal",
+        domain: "hidden.test",
+        username: "",
+        password: "hidden-login-pw",
+        notes: "",
+        sections: [FieldSection(fields: [
+            ExtraField(id: protectedFieldID, type: .password, label: "Username (Protected)", value: "secret-alice")
+        ])]
+    )
+    let hiddenDetail = try vault.browserRequest([
+        "op": "get_credentials", "itemId": hiddenLogin.id.uuidString, "purpose": "detail"
+    ])
+    #expect(hiddenDetail.string("username").isEmpty)
+    #expect(hiddenDetail["hasProtectedPrimaryUsername"] as? Bool == true)
+    let normalDetail = try vault.browserRequest([
+        "op": "get_credentials", "itemId": id, "purpose": "detail"
+    ])
+    #expect(normalDetail["hasProtectedPrimaryUsername"] as? Bool == false)
+
+    let pwNote = try vault.saveLoginItem(
+        itemKind: .secureNote,
+        title: "Vault Key",
+        domain: "",
+        username: "",
+        password: "note-secret-pw",
+        notes: "Vault Key"
+    )
+    let noteDetail = try vault.browserRequest([
+        "op": "get_credentials", "itemId": pwNote.id.uuidString, "purpose": "detail"
+    ])
+    #expect(noteDetail.string("password") == "note-secret-pw")
+    _ = try vault.browserRequest([
+        "op": "save_item",
+        "existingId": pwNote.id.uuidString,
+        "itemKind": "secureNote",
+        "title": "Renamed Vault Key",
+        "notes": "Renamed Vault Key"
+    ])
+    let updatedNote = try #require(vault.items.first { $0.id == pwNote.id })
+    #expect(updatedNote.title == "Renamed Vault Key" && updatedNote.password == "note-secret-pw")
+
+    // Core-resolved endpoint is forwarded on Server/Database detail responses without mutating display host (`F1262`).
+    let inlineDb = try vault.saveLoginItem(
+        itemKind: .database,
+        title: "Inline Port DB",
+        domain: "",
+        username: "dba",
+        password: "secret",
+        notes: "",
+        devMeta: DevCredentialMeta(host: "db.example:6432", port: "", dbEngine: "PostgreSQL", databaseName: "orders")
+    )
+    let dbDetail = try vault.browserRequest([
+        "op": "get_credentials", "itemId": inlineDb.id.uuidString, "purpose": "detail"
+    ])
+    let dbMeta = dbDetail["devMeta"] as? BrowserJSON
+    let dbEp = dbDetail["resolvedEndpoint"] as? BrowserJSON
+    #expect(dbMeta?.string("host") == "db.example:6432")
+    #expect(dbEp?.string("host") == "db.example")
+    #expect(dbEp?.string("uriHost") == "db.example")
+    #expect(dbEp?.string("port") == "6432")
+
     #expect(throws: BrowserError.unknown_op) { try vault.browserRequest(["op": "unlock"]) }
     vault.lockCurrentSession()
     #expect(throws: BrowserError.vault_locked) { try vault.browserRequest(get) }

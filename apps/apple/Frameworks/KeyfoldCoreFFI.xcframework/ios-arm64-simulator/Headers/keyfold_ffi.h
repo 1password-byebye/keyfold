@@ -230,8 +230,75 @@ int32_t keyfold_sync_compute_scope(
     uint8_t out_scope[32]
 );
 
-/* ---- Extensible Vault Migration Engine (1Password .1pux/.csv/op CLI + Reserved Providers) ---- */
+/* ---- WebAuthn / FIDO2 Synced Passkeys (ES256 P-256 · PKCS#8 · CTAP2 CBOR) ---- */
+int32_t keyfold_passkey_create(
+    const uint8_t *rp_id_utf8,
+    size_t rp_id_len,
+    bool user_verified,
+    KeyfoldBuffer *out_credential_id,
+    KeyfoldBuffer *out_private_key_pkcs8,
+    KeyfoldBuffer *out_authenticator_data,
+    KeyfoldBuffer *out_attestation_object,
+    KeyfoldBuffer *out_public_key_spki
+);
+int32_t keyfold_passkey_sign_assertion(
+    const uint8_t *pkcs8_ptr,
+    size_t pkcs8_len,
+    const uint8_t *rp_id_utf8,
+    size_t rp_id_len,
+    const uint8_t client_data_hash[32],
+    bool user_verified,
+    KeyfoldBuffer *out_authenticator_data,
+    KeyfoldBuffer *out_signature_der
+);
+int32_t keyfold_passkey_validate_rp_id(
+    const uint8_t *rp_id_utf8,
+    size_t rp_id_len,
+    const uint8_t *origin_host_utf8,
+    size_t origin_host_len,
+    KeyfoldBuffer *out_normalized_rp_id_utf8
+);
+int32_t keyfold_passkey_validate_web_origin(
+    const uint8_t *origin_utf8,
+    size_t origin_len,
+    const uint8_t *origin_host_utf8,
+    size_t origin_host_len,
+    const uint8_t *rp_id_utf8,
+    size_t rp_id_len,
+    KeyfoldBuffer *out_normalized_rp_id_utf8,
+    KeyfoldBuffer *out_canonical_origin_utf8
+);
+/* Sync and import complete the same key's timestamps without passing private data. */
+typedef struct {
+    int64_t created_at_ms;
+    int64_t last_used_at_ms;
+} KeyfoldPasskeyTimes;
+KeyfoldPasskeyTimes keyfold_complete_passkey_times(
+    int64_t created, int64_t last_used, int64_t other_created, int64_t other_used);
+uint8_t keyfold_password_capture_rank(bool has_password, bool matches_submitted);
+
+/* For the normalized RP returned above. False leaves the passkey's RP intact
+ * but does not add it to a login's password autofill domains. */
+bool keyfold_passkey_is_autofill_domain(const uint8_t *rp_id_utf8, size_t rp_id_len);
+int32_t keyfold_passkey_validate_pkcs8(
+    const uint8_t *der_ptr,
+    size_t der_len,
+    KeyfoldBuffer *out_canonical_pkcs8
+);
+
+/* ---- Extensible Vault Migration Engine (1Password / Apple Passwords / FIDO CXF v1) ---- */
 int32_t keyfold_migration_providers_json(KeyfoldBuffer *out_json_utf8);
+/* Select a provider for a file picker without an explicit source. Returns its UTF-8 id. */
+int32_t keyfold_detect_password_file(
+    const uint8_t *filename_utf8, size_t filename_len,
+    const uint8_t *input_ptr, size_t input_len,
+    KeyfoldBuffer *out_provider_utf8);
+/* Frame the unmodified stdout of one successful op item get, before concatenation.
+ * previous_bytes is the size of the sequence so far. Abort the entire preview on
+ * error. Append the complete record on success, then call keyfold_buffer_free. */
+int32_t keyfold_op_cli_record(
+    const uint8_t *input_ptr, size_t input_len, size_t previous_bytes,
+    KeyfoldBuffer *out_record);
 int32_t keyfold_migration_parse(
     const uint8_t *provider_id_utf8,
     size_t provider_id_len,
@@ -241,9 +308,189 @@ int32_t keyfold_migration_parse(
     size_t input_len,
     KeyfoldBuffer *out_preview_json_utf8
 );
+int32_t keyfold_migration_export_cxf(
+    const uint8_t *request_json_utf8,
+    size_t request_json_len,
+    KeyfoldBuffer *out_cxf_json_utf8
+);
 int32_t keyfold_migration_shred_file(
     const uint8_t *path_utf8,
     size_t path_len
+);
+int32_t keyfold_migration_read_verified_file(
+    const uint8_t *path_utf8,
+    size_t path_len,
+    size_t max_bytes,
+    KeyfoldBuffer *out_bytes,
+    uint8_t *out_sha256_32,
+    bool *out_has_identity,
+    uint64_t *out_id_primary,
+    uint64_t *out_id_secondary
+);
+int32_t keyfold_migration_shred_verified_file(
+    const uint8_t *path_utf8,
+    size_t path_len,
+    const uint8_t *expected_sha256_ptr,
+    size_t expected_sha256_len,
+    size_t max_bytes
+);
+int32_t keyfold_migration_shred_verified_file_with_identity(
+    const uint8_t *path_utf8,
+    size_t path_len,
+    const uint8_t *expected_sha256_ptr,
+    size_t expected_sha256_len,
+    bool has_identity,
+    uint64_t expected_id_primary,
+    uint64_t expected_id_secondary,
+    size_t max_bytes
+);
+
+/*
+ * Committing a migration preview. The core decides everything; the caller only performs the
+ * operations it is handed against its own vault.
+ *
+ * An incoming item is the unit: it is stored as one new item, written over the stored item
+ * that is the same item ("overwrite"), or left out ("skip"). It is never taken apart, and
+ * nothing of it (a passkey, a note, a field, the favorite mark) is put on any other item. A
+ * login made of passkeys alone and a login with a password are two items, also for one
+ * account on one site. An item that brings a passkey the identity already holds under another
+ * private key is not stored at all and fails with "merge.passkey_conflict"; "holds" includes
+ * the archive, the trash, and every version of an item that is still in conflict. Preserve
+ * "hasPasskeyConflict" from preview through commit: the batch may contain conflicting keys
+ * even when metadata refusal removed one copy. Forward "rejectedPasskeyChecks" unchanged
+ * in memory too. These (rpId, credentialId, keyDigest) checks let the engine compare
+ * refused copies against stored keys without restoring them. Omit them from the UI.
+ * An item with malformed or refused credentials ("hasDamagedCredentials":true) never
+ * overwrites an existing healthy vault item and fails with "merge.damaged_source_item".
+ *
+ *   keyfold_merge_begin(request)        -> handle + first operation
+ *   keyfold_merge_step(handle, reply)   -> next operation, until its "op" is "done" or "failed"
+ *   keyfold_merge_free(handle)
+ *
+ * Request:  {"items":[...preview items...], "dedupPolicy":"skip"|"overwrite"|"keep_both",
+ *            "vaultMode":"preserve"|"single", "targetVaultId":string|null,
+ *            "vaultNotes":{name:note},
+ *            "defaultVaultName":string, "otpFieldLabel":string, "defaultItemTitle":string?}
+ *
+ *   "targetVaultId" is the vault the user picked: "single" puts everything there, "preserve"
+ *   puts there only the items that name no source vault. Absent or gone -> the default vault.
+ *   "defaultItemTitle" names an item that has neither a title nor an address.
+ *
+ * Operations and their replies ({"ok":true,...} or {"ok":false,"fatal":bool,"message":string}):
+ *   {"op":"load"}                                   -> "state":{"vaults":[..],"defaultVaultId":..,"items":[..],
+ *                                                                "setAsidePasskeys":[..]}
+ *   {"op":"checkpoint","done":n,"total":m}          -> "changed":bool
+ *   {"op":"createVault","name","notes","iconKey","paletteIndex","markAsDefault"} -> "vault":{..}
+ *   {"op":"saveItem","purpose","existingId","expectedRevision","allowDuplicateUsername","item":{..}}
+ *                                                   -> "item":{..}  or  "stale":true
+ *   {"op":"setFavorite","itemId"}                   -> "item":{..}
+ *
+ *   "items" are the active items only. "setAsidePasskeys" is required, also when empty: the
+ *   passkeys (in the shape an item carries them, private keys included) of archived items, of
+ *   items in the trash that can still be restored, and of every version of an item whose
+ *   concurrent versions are unresolved. Nothing is ever written to those; the engine only
+ *   checks incoming passkeys against them. A state without the member is not read.
+ *
+ *   Source-file shredding is never performed automatically by the merge engine; platforms
+ *   expose an explicit user-triggered post-import shred action after the user reviews the
+ *   commit report.
+ *
+ *   "saveItem": "item" is always the whole item to store. "purpose" is "create" (no
+ *   "existingId"), or "replace" / "overwrite" (the item "existingId" gets this content).
+ *   "allowDuplicateUsername" is always true: an import is never refused because another login
+ *   of the same site has the same user name. When "existingId" is given, store the item
+ *   only while that item still has "expectedRevision", checked in the same critical section
+ *   as the write; otherwise answer "stale":true and store nothing. The core then reads the
+ *   vault again, does not repeat the write, and reports that item as failed.
+ *
+ *   An import has the vault to itself. From keyfold_merge_begin until the terminal operation
+ *   the platform refuses every other write to the vault (edits, other imports) and postpones
+ *   sync, and takes them up again afterwards. Locking and switching identity stay possible at
+ *   any time and end the commit through a fatal reply. "checkpoint" and "stale" therefore
+ *   only catch a platform that broke this rule; they are not a way to merge with other
+ *   writers. "checkpoint" compares the items and the vaults (ids, names, the default one).
+ *   "createVault": an error that is not fatal fails the items of that source vault. They are
+ *   never filed under another vault instead. The core first reads the vault again and uses
+ *   a vault of that name if one has appeared meanwhile.
+ *   "setFavorite": an error that is not fatal is counted as a failure in the report.
+ *   {"op":"done","report":{..}}                                                    (terminal)
+ *   {"op":"failed","fatal":bool,"message":string,"report":{..}?,"processedItems":n?} (terminal)
+ *     "report" is present when the commit had started: what was stored stays stored, and its
+ *     "failedCount" already includes every item the commit never reached. Without "report"
+ *     nothing was written.
+ *
+ * Items in "state" must carry passkey private keys. All buffers are freed with
+ * keyfold_buffer_free, which wipes them.
+ *
+ * keyfold_merge_duplicate_flags answers, for a preview, which incoming items the vault already
+ * holds: {"existing":[items], "incoming":[preview items]} -> [bool, ...]. Add "vaultMode",
+ * "targetVaultId", "vaults":[..] and "defaultVaultId" (same shapes as above) to count an
+ * identical item only in the vault the incoming one would land in, as the commit does.
+ */
+typedef struct KeyfoldMergeHandle KeyfoldMergeHandle;
+
+int32_t keyfold_merge_begin(
+    const uint8_t *request_json_utf8,
+    size_t request_json_len,
+    KeyfoldMergeHandle **out_handle,
+    KeyfoldBuffer *out_op_json_utf8
+);
+int32_t keyfold_merge_step(
+    KeyfoldMergeHandle *handle,
+    const uint8_t *reply_json_utf8,
+    size_t reply_json_len,
+    KeyfoldBuffer *out_op_json_utf8
+);
+void keyfold_merge_free(KeyfoldMergeHandle *handle);
+int32_t keyfold_merge_duplicate_flags(
+    const uint8_t *request_json_utf8,
+    size_t request_json_len,
+    KeyfoldBuffer *out_flags_json_utf8
+);
+bool keyfold_url_has_embedded_userinfo(
+    const uint8_t *url_utf8,
+    size_t url_len
+);
+bool keyfold_cxf_is_structured_address_section(
+    const uint8_t *name_utf8, size_t name_len, size_t address_count, bool has_parts
+);
+bool keyfold_cxf_keep_address_text(
+    const uint8_t *label_utf8, size_t label_len, bool structured, bool has_section
+);
+bool keyfold_is_default_totp_label(
+    const uint8_t *label_utf8,
+    size_t label_len
+);
+/* Whole OTP field for system exchange. JSON array of {secret (base64url),
+ * algorithm, period, digits, issuer, account}. Free with keyfold_buffer_free. */
+int32_t keyfold_parse_exchange_otps(
+    const uint8_t *input_utf8, size_t input_len, KeyfoldBuffer *out_json_utf8
+);
+int32_t keyfold_parse_single_otp_import(
+    const uint8_t *input_utf8,
+    size_t input_len,
+    KeyfoldBuffer *out_json_utf8
+);
+/* Stable UUID assigned by core to an item's protected primary username field.
+ * Returned pointer refers to static NUL-terminated storage owned by the library; do NOT free. */
+const char *keyfold_primary_protected_username_field_id(void);
+/* Resolves the effective network endpoint (`host`, RFC 3986 `uriHost`, `port`,
+ * single-line SSH `-J` `jumpHost`, and explicit-first Database `dbEngine`,
+ * `databaseName`, `defaultDbPort`) from a Server or Database display host, explicit
+ * port, optional jump host, and optional database engine/name.
+ * JSON object freed with keyfold_buffer_free. */
+int32_t keyfold_resolve_dev_endpoint(
+    const uint8_t *host_utf8,
+    size_t host_len,
+    const uint8_t *port_utf8,
+    size_t port_len,
+    const uint8_t *jump_utf8,
+    size_t jump_len,
+    const uint8_t *db_engine_utf8,
+    size_t db_engine_len,
+    const uint8_t *db_name_utf8,
+    size_t db_name_len,
+    KeyfoldBuffer *out_json_utf8
 );
 
 #ifdef __cplusplus

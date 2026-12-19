@@ -343,7 +343,10 @@ fn dispatch_bridge_rpc(
     };
     match res {
         Ok(data) => json!({ "id": req_id, "ok": true, "data": data }),
-        Err(err) => json!({ "id": req_id, "ok": false, "error": err }),
+        Err(err) => {
+            let code = if err == crate::vault::IMPORT_BUSY { "migrate.busy" } else { &err };
+            json!({ "id": req_id, "ok": false, "error": code })
+        }
     }
 }
 
@@ -412,6 +415,9 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                                 "subtitle": acc.subtitle_text(),
                                 "devMeta": {},
                                 "hasTotp": acc.primary_totp_secret().is_some(),
+                                "hasPassword": !acc.password.is_empty(),
+                                "hasProtectedPrimaryUsername": acc.has_protected_primary_username(),
+                                "hasPasskey": acc.has_passkeys(),
                                 "isDefault": idx == 0,
                                 "updatedAtMs": acc.updated_at_ms,
                             })
@@ -466,6 +472,10 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                             "username": acc.username,
                             "subtitle": acc.subtitle_text(),
                             "hasTotp": acc.primary_totp_secret().is_some(),
+                            "hasPassword": !acc.password.is_empty(),
+                            "hasProtectedPrimaryUsername": acc.has_protected_primary_username(),
+                            "hasPasskey": acc.has_passkeys(),
+                            "passkeyCount": acc.passkeys.len(),
                             "isDefault": false,
                             "updatedAtMs": acc.updated_at_ms,
                         }));
@@ -500,7 +510,32 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     .is_some_and(|fields| fields.iter().any(|f| f == name))
             };
             let mut result = if detail {
-                json!({
+                let resolved_endpoint = matches!(
+                    item.item_kind,
+                    VaultItemKind::Server | VaultItemKind::Database
+                )
+                .then(|| {
+                    let ep = keyfold_migration::resolve_dev_endpoint(
+                        &item.dev_meta.host,
+                        &item.dev_meta.port,
+                    );
+                    let jump_host = keyfold_migration::resolve_dev_jump_host(&item.dev_meta.jump_host);
+                    let db = keyfold_migration::resolve_dev_database(
+                        &item.dev_meta.host,
+                        &item.dev_meta.db_engine,
+                        &item.dev_meta.database_name,
+                    );
+                    json!({
+                        "host": ep.host,
+                        "uriHost": ep.uri_host,
+                        "port": ep.port,
+                        "jumpHost": jump_host,
+                        "dbEngine": db.db_engine,
+                        "databaseName": db.database_name,
+                        "defaultDbPort": db.default_port,
+                    })
+                });
+                let mut detail_obj = json!({
                     "id": item.id,
                     "vaultId": item.vault_id,
                     "vaultName": item_vault.map(|v| v.name.as_str()).unwrap_or(""),
@@ -511,8 +546,13 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     "domains": item.domains,
                     "notes": item.notes,
                     "devMeta": item.dev_meta.to_string_map(true),
-                    "hasTotp": item.primary_totp_secret().is_some()
-                })
+                    "hasTotp": item.primary_totp_secret().is_some(),
+                    "hasProtectedPrimaryUsername": item.has_protected_primary_username()
+                });
+                if let (Some(obj), Some(ep)) = (detail_obj.as_object_mut(), resolved_endpoint) {
+                    obj.insert("resolvedEndpoint".into(), ep);
+                }
+                detail_obj
             } else {
                 json!({})
             };
@@ -540,6 +580,16 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
             }
             Ok(result)
         }
+        "preview_otp" => {
+            vault.active_unlocked_session_epoch()?;
+            match VaultController::import_otp_from_text(req["raw"].as_str().unwrap_or(""), "browser") {
+                Ok(otp) => Ok(json!({
+                    "valid": true, "digits": otp.live_code, "remaining": otp.remaining_seconds,
+                    "issuer": otp.issuer, "account": otp.account
+                })),
+                Err(_) => Ok(json!({"valid": false})),
+            }
+        }
         "check_capture" => match vault.snapshot() {
             Ok(s) if !s.is_unlocked => Err("vault_locked".to_string()),
             Ok(_) => {
@@ -560,7 +610,9 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 } else if let Some(ex) = vault
                     .accounts_for_domain(&dom)
                     .into_iter()
-                    .find(|a| a.username == user)
+                    .rev() // max_by_key keeps the last tie, prefer the first site candidate.
+                    .filter(|a| a.username == user)
+                    .max_by_key(|a| keyfold_migration::domain::password_capture_rank(!a.password.is_empty(), a.password == pw))
                 {
                     if ex.password == pw {
                         Ok(json!({ "action": "unchanged" }))
@@ -643,7 +695,11 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 req_domains = prev.domains.clone();
             }
             let mut sections = old.map(|i| i.sections.clone()).unwrap_or_default();
-            if let Some(otp) = req["totpSecret"].as_str().filter(|s| !s.is_empty()) {
+            let mut totp_secret = String::new();
+            if let Some(raw) = req["totpSecret"].as_str().filter(|s| !s.is_empty()) {
+                totp_secret = VaultController::import_otp_from_text(raw, "browser")
+                    .map_err(|_| "invalid_otp".to_string())?.secret;
+                let otp = totp_secret.as_str();
                 if let Some(field) = sections
                     .iter_mut()
                     .flat_map(|s| &mut s.fields)
@@ -666,6 +722,27 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     });
                 }
             }
+            let item_kind = VaultItemKind::from_raw(req.get("itemKind").and_then(Value::as_str));
+            let resolved_username = req
+                .get("username")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    (item_kind == VaultItemKind::SecureNote)
+                        .then(|| old.map(|i| i.username.as_str()))
+                        .flatten()
+                })
+                .unwrap_or("")
+                .to_string();
+            let resolved_password = req
+                .get("password")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    (item_kind == VaultItemKind::SecureNote)
+                        .then(|| old.map(|i| i.password.as_str()))
+                        .flatten()
+                })
+                .unwrap_or("")
+                .to_string();
             let input = SaveItemInput {
                 vault_id: req
                     .get("vaultId")
@@ -677,7 +754,7 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     .get("existingId")
                     .and_then(Value::as_str)
                     .map(String::from),
-                item_kind: VaultItemKind::from_raw(req.get("itemKind").and_then(Value::as_str)),
+                item_kind,
                 title: req
                     .get("title")
                     .and_then(Value::as_str)
@@ -685,21 +762,9 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     .to_string(),
                 domain: req_domains.first().cloned().unwrap_or_default(),
                 domains: Some(req_domains),
-                username: req
-                    .get("username")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                password: req
-                    .get("password")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                totp_secret: req
-                    .get("totpSecret")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                username: resolved_username,
+                password: resolved_password,
+                totp_secret,
                 notes: req["notes"]
                     .as_str()
                     .or_else(|| old.map(|i| i.notes.as_str()))
@@ -719,6 +784,7 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                         "domain": saved.primary_domain(),
                         "domains": saved.domains,
                         "username": saved.username,
+                        "hasProtectedPrimaryUsername": saved.has_protected_primary_username(),
                         "subtitle": saved.subtitle_text(),
                         "hasTotp": saved.primary_totp_secret().is_some(),
                         "updatedAtMs": saved.updated_at_ms,
@@ -736,6 +802,156 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
             let word_count = req.get("wordCount").and_then(Value::as_u64).unwrap_or(4) as usize;
             VaultController::generate_password(mode, length, include_symbols, word_count)
                 .map(|pw| json!({ "password": pw }))
+        }
+        "passkey_query" => {
+            let origin_host = req
+                .get("originHost")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let rp_raw = req
+                .get("rpId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(origin_host.as_str());
+            let validated_rp = keyfold_crypto::validate_rp_id_for_origin(rp_raw, &origin_host)
+                .map_err(|_| "domain_mismatch_blocked".to_string())?;
+            let allowed: Vec<String> = req
+                .get("allowedCredentialIds")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let matches = vault.matching_passkeys(&validated_rp, &allowed)?;
+            let out: Vec<Value> = matches
+                .into_iter()
+                .map(|m| {
+                    json!({
+                        "itemId": m.item_id,
+                        "title": m.title,
+                        "credentialId": m.credential_id,
+                        "rpId": m.rp_id,
+                        "userName": m.user_name,
+                        "userDisplayName": m.user_display_name,
+                        "userHandle": m.user_handle,
+                    })
+                })
+                .collect();
+            Ok(json!({ "rpId": validated_rp, "passkeys": out }))
+        }
+        "passkey_create" => {
+            let origin_host = req
+                .get("originHost")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let raw_origin = match req.get("origin") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
+                _ => return Err("domain_mismatch_blocked".to_string()),
+            };
+            let rp_raw = req
+                .get("rpId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(origin_host);
+            let expected_epoch = match req
+                .get("expectedSessionToken")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(tok) => Some(tok.parse::<u64>().map_err(|_| "vault_locked".to_string())?),
+                None => None,
+            };
+            let exclude_ids: Vec<String> = req
+                .get("excludeCredentialIds")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (saved, pk, created) = vault.register_passkey_with_origin_for_session(
+                rp_raw,
+                origin_host,
+                raw_origin,
+                req.get("rpName").and_then(Value::as_str).unwrap_or(""),
+                req.get("userName").and_then(Value::as_str).unwrap_or(""),
+                req.get("userDisplayName").and_then(Value::as_str).unwrap_or(""),
+                req.get("userHandle").and_then(Value::as_str).unwrap_or(""),
+                req.get("attachToItemId")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty()),
+                &exclude_ids,
+                expected_epoch,
+            )?;
+            Ok(json!({
+                "itemId": saved.id,
+                "rpId": pk.rp_id,
+                "credentialId": keyfold_migration::base64url_encode(&created.credential_id),
+                "authenticatorData": keyfold_migration::base64url_encode(&created.authenticator_data),
+                "attestationObject": keyfold_migration::base64url_encode(&created.attestation_object),
+                "publicKeySpki": keyfold_migration::base64url_encode(&created.public_key_spki_der),
+                "coseAlgorithm": created.cose_algorithm,
+            }))
+        }
+        "passkey_assert" => {
+            let origin_host = req
+                .get("originHost")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let rp_raw = req
+                .get("rpId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(origin_host.as_str());
+            let item_id = req.get("itemId").and_then(Value::as_str).unwrap_or("");
+            let cred_id = req.get("credentialId").and_then(Value::as_str).unwrap_or("");
+            let cdh_b64 = req.get("clientDataHash").and_then(Value::as_str).unwrap_or("");
+            let cdh_vec = keyfold_migration::base64url_decode_flexible(cdh_b64)
+                .ok_or_else(|| "invalid_client_data_hash".to_string())?;
+            let cdh: [u8; 32] = cdh_vec
+                .try_into()
+                .map_err(|_| "invalid_client_data_hash".to_string())?;
+            let expected_epoch = match req
+                .get("expectedSessionToken")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(tok) => Some(tok.parse::<u64>().map_err(|_| "vault_locked".to_string())?),
+                None => None,
+            };
+            let (pk, assertion) = vault.sign_passkey_assertion_for_session(
+                item_id,
+                cred_id,
+                rp_raw,
+                &origin_host,
+                &cdh,
+                expected_epoch,
+            )?;
+            Ok(json!({
+                "rpId": pk.rp_id,
+                "credentialId": pk.credential_id,
+                "userHandle": pk.user_handle,
+                "authenticatorData": keyfold_migration::base64url_encode(&assertion.authenticator_data),
+                "signature": keyfold_migration::base64url_encode(&assertion.signature_der),
+            }))
         }
         _ => Err("unknown_op".to_string()),
     }
@@ -773,4 +989,177 @@ fn write_le_frame<W: Write>(writer: &mut W, value: &Value) -> Result<(), String>
         .map_err(|e| e.to_string())?;
     writer.write_all(&body).map_err(|e| e.to_string())?;
     writer.flush().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::models::IdentityGlyph;
+
+    #[test]
+    fn browser_passkey_create_persists_actual_origin_and_rejects_invalid_origins() {
+        let dir = std::env::temp_dir().join(format!("kf-win-origin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vc = VaultController::open(dir.clone(), Some("WinOrigin".into()), None).unwrap();
+        let pw = "win-origin-test-pw-2026!";
+        vc.create_identity("OriginTest", IdentityGlyph::User, pw).unwrap();
+
+        let created = dispatch_authorized(
+            &vc,
+            &json!({
+                "origin": "https://login.example.com:8443",
+                "originHost": "login.example.com",
+                "rpId": "example.com",
+                "rpName": "Example",
+                "userName": "alice",
+                "userDisplayName": "Alice",
+                "userHandle": "YWxpY2U",
+            }),
+            "passkey_create",
+        )
+        .unwrap();
+        assert_eq!(created["rpId"], "example.com");
+
+        let local = dispatch_authorized(
+            &vc,
+            &json!({
+                "origin": "http://localhost:3000",
+                "originHost": "localhost",
+                "rpId": "localhost",
+                "rpName": "Local",
+                "userName": "dev",
+                "userDisplayName": "Dev",
+                "userHandle": "ZGV2",
+            }),
+            "passkey_create",
+        )
+        .unwrap();
+        assert_eq!(local["rpId"], "localhost");
+
+        // Invalid / mismatched / non-loopback HTTP origins must fail closed.
+        for bad in [
+            json!({"origin": "http://login.example.com:8443", "originHost": "login.example.com", "rpId": "example.com", "userHandle": "YQ"}),
+            json!({"origin": "https://evil.example.com:8443", "originHost": "login.example.com", "rpId": "example.com", "userHandle": "YQ"}),
+            json!({"origin": "https://login.example.com/path", "originHost": "login.example.com", "rpId": "example.com", "userHandle": "YQ"}),
+            json!({"origin": 12345, "originHost": "login.example.com", "rpId": "example.com", "userHandle": "YQ"}),
+            json!({"origin": "", "originHost": "login.example.com", "rpId": "example.com", "userHandle": "YQ"}),
+        ] {
+            let err = dispatch_authorized(&vc, &bad, "passkey_create").unwrap_err();
+            assert_eq!(err, "domain_mismatch_blocked", "must reject {bad}");
+        }
+
+        // Verify persisted origin survives lock/reopen and CXF export + overwrite re-import.
+        vc.lock_current_session();
+        vc.unlock_selected_identity(None, pw).unwrap();
+        let snap = vc.snapshot().unwrap();
+        let alice = snap.items.iter().find(|i| i.username == "alice").unwrap();
+        assert_eq!(alice.passkeys[0].origin, "https://login.example.com:8443");
+        let dev = snap.items.iter().find(|i| i.username == "dev").unwrap();
+        assert_eq!(dev.passkeys[0].origin, "http://localhost:3000");
+
+        let cxf = vc.export_vault_as_cxf().unwrap();
+        let preview = crate::migration_bridge::preview_from_bytes(&vc, "cxf", "rt.cxf", cxf.as_bytes()).unwrap();
+        let preview_id = preview["previewId"].as_str().unwrap().to_string();
+        let epoch = preview["sessionEpoch"].as_u64().unwrap();
+        let rep = crate::migration_bridge::commit_stored_preview(&vc, &preview_id, Some(epoch), "overwrite", "preserve", None).unwrap();
+        assert_eq!(rep.updated_count, 2);
+        let after = vc.snapshot().unwrap();
+        let alice_after = after.items.iter().find(|i| i.username == "alice").unwrap();
+        assert_eq!(alice_after.passkeys[0].origin, "https://login.example.com:8443");
+        let dev_after = after.items.iter().find(|i| i.username == "dev").unwrap();
+        assert_eq!(dev_after.passkeys[0].origin, "http://localhost:3000");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn browser_get_credentials_detail_includes_core_resolved_endpoint() {
+        let dir = std::env::temp_dir().join(format!("kf-win-ep-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vc = VaultController::open(dir.clone(), Some("WinEp".into()), None).unwrap();
+        vc.create_identity("EpTest", IdentityGlyph::User, "win-ep-test-pw-2026!").unwrap();
+
+        let db = dispatch_authorized(
+            &vc,
+            &json!({
+                "itemKind": "database",
+                "title": "Inline Port DB",
+                "username": "dba",
+                "password": "secret",
+                "devMeta": {
+                    "dbEngine": "PostgreSQL",
+                    "host": "db.example:6432",
+                    "port": "",
+                    "databaseName": "orders"
+                }
+            }),
+            "save_item",
+        )
+        .unwrap();
+        let db_id = db["item"]["id"].as_str().unwrap();
+        let db_detail = dispatch_authorized(
+            &vc,
+            &json!({"itemId": db_id, "purpose": "detail"}),
+            "get_credentials",
+        )
+        .unwrap();
+        assert_eq!(db_detail["devMeta"]["host"], "db.example:6432");
+        assert_eq!(db_detail["resolvedEndpoint"]["host"], "db.example");
+        assert_eq!(db_detail["resolvedEndpoint"]["uriHost"], "db.example");
+        assert_eq!(db_detail["resolvedEndpoint"]["port"], "6432");
+        assert_eq!(db_detail["resolvedEndpoint"]["dbEngine"], "PostgreSQL");
+        assert_eq!(db_detail["resolvedEndpoint"]["databaseName"], "orders");
+
+        let dsn_db = dispatch_authorized(
+            &vc,
+            &json!({
+                "itemKind": "database",
+                "title": "MySQL DSN DB",
+                "username": "dba",
+                "password": "secret",
+                "devMeta": {
+                    "host": "mysql://db.example/orders"
+                }
+            }),
+            "save_item",
+        )
+        .unwrap();
+        let dsn_detail = dispatch_authorized(
+            &vc,
+            &json!({"itemId": dsn_db["item"]["id"].as_str().unwrap(), "purpose": "detail"}),
+            "get_credentials",
+        )
+        .unwrap();
+        assert_eq!(dsn_detail["resolvedEndpoint"]["dbEngine"], "MySQL");
+        assert_eq!(dsn_detail["resolvedEndpoint"]["databaseName"], "orders");
+        assert_eq!(dsn_detail["resolvedEndpoint"]["defaultDbPort"], "3306");
+
+        let srv = dispatch_authorized(
+            &vc,
+            &json!({
+                "itemKind": "server",
+                "title": "Explicit Port 22 Srv",
+                "username": "ops",
+                "devMeta": {
+                    "host": "srv.example:2222",
+                    "port": "22"
+                }
+            }),
+            "save_item",
+        )
+        .unwrap();
+        let srv_id = srv["item"]["id"].as_str().unwrap();
+        let srv_detail = dispatch_authorized(
+            &vc,
+            &json!({"itemId": srv_id, "purpose": "detail"}),
+            "get_credentials",
+        )
+        .unwrap();
+        assert_eq!(srv_detail["devMeta"]["host"], "srv.example:2222");
+        assert_eq!(srv_detail["resolvedEndpoint"]["host"], "srv.example");
+        assert_eq!(srv_detail["resolvedEndpoint"]["port"], "22");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

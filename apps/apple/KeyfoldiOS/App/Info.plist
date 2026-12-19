@@ -26,6 +26,10 @@
     <array>
         <string>_keyfold._tcp</string>
     </array>
+    <key>NSUserActivityTypes</key>
+    <array>
+        <string>ASCredentialExchangeActivity</string>
+    </array>
     <key>NSCameraUsageDescription</key>
     <string>用相机扫描两步验证二维码。画面只在本机处理，不会录制或上传。</string>
     <key>NSFaceIDUsageDescription</key>

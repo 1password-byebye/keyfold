@@ -66,6 +66,7 @@ import app.keyfold.android.core.OtpImportOutcome
 import app.keyfold.android.core.RustCryptoCore
 import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.VaultItemKind
+import app.keyfold.android.core.hasProtectedPrimaryUsername
 
 sealed class AccountEditorMode {
     data object NewLogin : AccountEditorMode()
@@ -133,16 +134,14 @@ fun AddOrEditAccountScreen(
     var username by remember { mutableStateOf(initialItem?.username ?: "") }
     var password by remember { mutableStateOf(initialItem?.password ?: "") }
     var notes by remember { mutableStateOf(initialItem?.notes ?: "") }
-    var serverAddress by remember {
-        mutableStateOf(
-            if (initialItem?.resolvedItemKind == VaultItemKind.SERVER) initialMeta.formattedServerAddress else ""
-        )
+    val initialServerAddress = remember(initialItem?.id) {
+        if (initialItem?.resolvedItemKind == VaultItemKind.SERVER) initialMeta.formattedServerAddress else ""
     }
-    var databaseAddress by remember {
-        mutableStateOf(
-            if (initialItem?.resolvedItemKind == VaultItemKind.DATABASE) initialMeta.formattedDatabaseAddress else ""
-        )
+    val initialDatabaseAddress = remember(initialItem?.id) {
+        if (initialItem?.resolvedItemKind == VaultItemKind.DATABASE) initialMeta.formattedDatabaseAddress else ""
     }
+    var serverAddress by remember { mutableStateOf(initialServerAddress) }
+    var databaseAddress by remember { mutableStateOf(initialDatabaseAddress) }
     var sections by remember {
         mutableStateOf(
             initialItem?.sections?.takeIf { it.isNotEmpty() }
@@ -182,7 +181,7 @@ fun AddOrEditAccountScreen(
             title = outcome.config.issuer
             titleManuallyEdited = true
         }
-        if (username.isBlank() && !outcome.config.account.isNullOrBlank()) {
+        if (username.isBlank() && !sections.hasProtectedPrimaryUsername() && !outcome.config.account.isNullOrBlank()) {
             username = outcome.config.account
         }
         val live = runCatching {
@@ -690,21 +689,29 @@ fun AddOrEditAccountScreen(
                     VaultItemKind.LOGIN -> DevCredentialMeta()
                     VaultItemKind.API_CREDENTIAL -> initialMeta.safe()
                     VaultItemKind.SERVER -> {
-                        val (parsedMeta, parsedUser) = initialMeta.safe()
-                            .applyingServerAddress(serverAddress, username)
-                        resolvedUser = parsedUser
-                        parsedMeta
+                        if (initialItem != null && serverAddress.trim() == initialServerAddress.trim()) {
+                            initialMeta.safe()
+                        } else {
+                            val (parsedMeta, parsedUser) = initialMeta.safe()
+                                .applyingServerAddress(serverAddress, username)
+                            resolvedUser = parsedUser
+                            parsedMeta
+                        }
                     }
                     VaultItemKind.DATABASE -> {
-                        val (parsedMeta, parsedUser, parsedPass) = initialMeta.safe().applyingDatabaseAddress(
-                            raw = databaseAddress,
-                            selectedEngine = initialMeta.dbEngine,
-                            currentUsername = username,
-                            currentPassword = password
-                        )
-                        resolvedUser = parsedUser
-                        resolvedPass = parsedPass
-                        parsedMeta
+                        if (initialItem != null && databaseAddress.trim() == initialDatabaseAddress.trim()) {
+                            initialMeta.safe()
+                        } else {
+                            val (parsedMeta, parsedUser, parsedPass) = initialMeta.safe().applyingDatabaseAddress(
+                                raw = databaseAddress,
+                                selectedEngine = initialMeta.dbEngine.ifBlank { initialMeta.safe().resolvedDevEndpoint.dbEngine },
+                                currentUsername = username,
+                                currentPassword = password
+                            )
+                            resolvedUser = parsedUser
+                            resolvedPass = parsedPass
+                            parsedMeta
+                        }
                     }
                     VaultItemKind.SECURE_NOTE -> initialMeta.safe().copy(
                         noteFormat = initialMeta.noteFormat.ifBlank { "text" }

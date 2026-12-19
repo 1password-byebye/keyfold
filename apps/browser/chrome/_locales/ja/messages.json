@@ -44,6 +44,9 @@
   "app_close": {
     "message": "閉じる"
   },
+  "app_confirm": {
+    "message": "確認"
+  },
   "app_copied": {
     "message": "{label}をコピーしました"
   },
@@ -1310,6 +1313,15 @@
   "lang_zhHant": {
     "message": "繁體中文"
   },
+  "migrate_busy": {
+    "message": "インポート中です。完了してからもう一度お試しください。"
+  },
+  "migrate_chooseAppleFile": {
+    "message": "Apple パスワード エクスポートを選択 (.cxf / .csv)"
+  },
+  "migrate_chooseCxfFile": {
+    "message": "CXF エクスポートを選択 (.cxf / .json)"
+  },
   "migrate_chooseFile": {
     "message": "1Password エクスポートを選択 (.1pux / .csv)"
   },
@@ -1340,11 +1352,26 @@
   "migrate_commitBtn": {
     "message": "{count}件を取り込む"
   },
+  "migrate_commitFailed": {
+    "message": "インポート失敗：{failed} 件を保存できませんでした。下のエラーを確認してください。"
+  },
+  "migrate_commitPartial": {
+    "message": "一部完了：新規 {imported} 件・更新 {updated} 件・スキップ {skipped} 件、失敗 {failed} 件。"
+  },
+  "migrate_commitRefreshFailed": {
+    "message": "追加 {imported} 件、更新 {updated} 件、スキップ {skipped} 件、失敗 {failed} 件。保管庫を再読み込みできませんでした。元のファイルを残し、再度ロックを解除して結果を確認してください。"
+  },
   "migrate_commitSuccess": {
     "message": "✓ 移行完了！新規 {imported} 件・更新 {updated} 件・重複スキップ {skipped} 件。"
   },
   "migrate_committing": {
     "message": "項目を暗号化して保存中…"
+  },
+  "migrate_cxpImportSub": {
+    "message": "1Password や Apple パスワードから「書き出し → Keyfold」を選ぶと、平文ファイルを作らずパスキーとパスワードを移行できます。"
+  },
+  "migrate_cxpImportTitle": {
+    "message": "他アプリから直接移行（CXP）"
   },
   "migrate_dedupKeepBoth": {
     "message": "すべて新規項目として保持"
@@ -1358,11 +1385,62 @@
   "migrate_dedupSkip": {
     "message": "既存の重複をスキップ（推奨）"
   },
+  "migrate_dropAppleTitle": {
+    "message": ".cxf / .csv をここにドロップ、またはクリックして選択"
+  },
+  "migrate_dropCxfTitle": {
+    "message": ".cxf / .json をここにドロップ、またはクリックして選択"
+  },
   "migrate_dropSub": {
     "message": "ファイルはこの端末でのみ読み取り、アップロードしません。"
   },
   "migrate_dropTitle": {
     "message": ".1pux / .csv をここにドロップ、またはクリックして選択"
+  },
+  "migrate_errDamagedSourceItem": {
+    "message": "取り込み元のこの項目には破損した認証情報が含まれているため、既存の正常な項目を上書きせず保持しました。"
+  },
+  "migrate_errPasskeyConflict": {
+    "message": "保管庫（アーカイブ済みと最近削除した項目を含む）に同じパスキーが別の秘密鍵で保存されています。既存のものを残し、この項目はインポートしませんでした。"
+  },
+  "migrate_errSessionClosed": {
+    "message": "移行セッションが終了したため、残りの書き込みを中止しました。"
+  },
+  "migrate_errStoreUnreadable": {
+    "message": "保管庫の状態を読み取れませんでした。"
+  },
+  "migrate_errTargetChanged": {
+    "message": "インポート中に項目が変更されたため、書き込みを中止しました。"
+  },
+  "migrate_errTargetMissing": {
+    "message": "対象の項目は存在しないか、削除されています。"
+  },
+  "migrate_errTitle": {
+    "message": "移行エラー"
+  },
+  "migrate_exportCxfBtn": {
+    "message": "FIDO CXF で書き出す（パスキー対応）"
+  },
+  "migrate_exportCxfConfirm": {
+    "message": "リスクを理解して書き出す"
+  },
+  "migrate_exportCxfFileBtn": {
+    "message": "未暗号化 .cxf ファイルを書き出す（パスキー対応）"
+  },
+  "migrate_exportCxfHmacOmitted": {
+    "message": "⚠ {title}（{count} 件のパスキーの HMAC 拡張は Apple CXP の制限により省略されました。保持するには .cxf ファイルでエクスポートしてください）"
+  },
+  "migrate_exportCxfSub": {
+    "message": "標準 CXF v1 ファイルは暗号化されておらず、パスワードとパスキーの秘密鍵を平文で含みます。可能な場合はシステム CXP を優先してください。"
+  },
+  "migrate_exportCxfTargetPlaceholder": {
+    "message": "空欄のままにするとシステムの保存ダイアログが開きます（または .cxf の保存先を入力）"
+  },
+  "migrate_exportCxfWarnBody": {
+    "message": "標準 FIDO CXF ファイルには暗号化保護がなく、すべてのパスワード・TOTP 秘密鍵・パスキー秘密鍵が平文で含まれます。iCloud や OneDrive 等のクラウド同期フォルダに保存せず、移行後は直ちに完全削除してください。"
+  },
+  "migrate_exportCxfWarnTitle": {
+    "message": "暗号化されていない平文 .cxf ファイルを書き出しますか？"
   },
   "migrate_guideStep1": {
     "message": "1. 1Password 8 デスクトップを開き、「ファイル → エクスポート → 保管庫を選択」をクリックします。"
@@ -1382,6 +1460,9 @@
   "migrate_previewFormat": {
     "message": "検出形式：{format} · {count} 件移行可能"
   },
+  "migrate_previewPasskey": {
+    "message": "パスキー {count} 件を含む"
+  },
   "migrate_previewSkipped": {
     "message": "ゴミ箱・空項目 {count} 件をスキップ"
   },
@@ -1395,7 +1476,7 @@
     "message": "Apple パスワード"
   },
   "migrate_provider_appleDesc": {
-    "message": "このサービスからはまだ取り込めません"
+    "message": "Apple パスワードの CXF / CXP（パスキー対応）と .csv に対応しています。"
   },
   "migrate_provider_bitwarden": {
     "message": "Bitwarden / Vaultwarden"
@@ -1409,6 +1490,12 @@
   "migrate_provider_chromeDesc": {
     "message": "このサービスからはまだ取り込めません"
   },
+  "migrate_provider_cxf": {
+    "message": "パスキー / FIDO CXF 移行"
+  },
+  "migrate_provider_cxfDesc": {
+    "message": "1Password・Apple・Google などの FIDO CXP/CXF 暗号化移行と .cxf の入出力に対応しています。"
+  },
   "migrate_provider_keepass": {
     "message": "KeePass / KeePassXC"
   },
@@ -1421,11 +1508,23 @@
   "migrate_provider_onepasswordDesc": {
     "message": ".1pux、.csvファイル、または1Password CLIから直接取り込めます。"
   },
+  "migrate_shredConfirmAction": {
+    "message": "完全消去する"
+  },
+  "migrate_shredConfirmBody": {
+    "message": "上記の取り込み結果を確認したうえで、元のエクスポートファイルをゼロ上書きして完全に削除しますか？この操作は元に戻せません。プレビュー後に変更された場合は中止されます。"
+  },
+  "migrate_shredConfirmTitle": {
+    "message": "元のファイルを完全消去"
+  },
+  "migrate_shredFailed": {
+    "message": "元のファイルを完全消去できませんでした（移動・変更されたか、セッションが切り替わりました）。"
+  },
+  "migrate_shredManualBtn": {
+    "message": "元のファイルを完全消去"
+  },
   "migrate_shredSuccess": {
     "message": "元のファイルを上書きして削除しました。"
-  },
-  "migrate_shredToggle": {
-    "message": "取り込みに成功したら元のファイルを上書きして削除する"
   },
   "migrate_sourceVaultsDetected": {
     "message": "検出された元の保管庫：{vaults}"
@@ -1450,6 +1549,9 @@
   },
   "migrate_title": {
     "message": "ワンクリック移行センター"
+  },
+  "migrate_untitledItem": {
+    "message": "無題の項目"
   },
   "migrate_vaultModeLabel": {
     "message": "移行先の保管庫"
@@ -1529,11 +1631,17 @@
   "otp_errClipboardInvalid": {
     "message": "クリップボードに有効な設定キー、リンク、QRコードの画像がありません。"
   },
+  "otp_errComputeRetry": {
+    "message": "確認コードを計算できませんでした。しばらくしてからもう一度お試しください。"
+  },
   "otp_errNoQrInImage": {
     "message": "2段階認証用のQRコードが見つかりません。鮮明な画像を選んでください。"
   },
   "otp_errNoQrInTab": {
     "message": "現在のページ表示領域から QR コードを検出できませんでした。"
+  },
+  "otp_errRevealRawSecret": {
+    "message": "確認コードを計算できませんでした。元のシークレットをコピーするには先に「表示」を押してください。"
   },
   "otp_fieldPlaceholder": {
     "message": "設定キーかリンクを入力、またはQRコードをスキャン"
@@ -1595,6 +1703,9 @@
   "otp_liveValid": {
     "message": "✓ 有効 · 現在のコード {code}（残り {seconds}秒）"
   },
+  "otp_rawSecretLabel": {
+    "message": "OTP シークレット"
+  },
   "otp_readClipboard": {
     "message": "クリップボード(文字/画像)"
   },
@@ -1648,6 +1759,102 @@
   },
   "otp_srcScreenWindow": {
     "message": "画面ウィンドウリアルタイムQR"
+  },
+  "passkey_badge": {
+    "message": "パスキー"
+  },
+  "passkey_count": {
+    "message": "パスキー {count} 件"
+  },
+  "passkey_createdAt": {
+    "message": "作成日: {date}"
+  },
+  "passkey_delete": {
+    "message": "パスキーを削除"
+  },
+  "passkey_deleteMsg": {
+    "message": "削除するとこのパスキーで {rpId} にサインインできなくなります。別のサインイン手段があることを確認してください。"
+  },
+  "passkey_deleteTitle": {
+    "message": "このパスキーを削除しますか？"
+  },
+  "passkey_deletedToast": {
+    "message": "{rpId} のパスキーを削除しました"
+  },
+  "passkey_errAssertionFailed": {
+    "message": "パスキーでのサインインに失敗しました。もう一度お試しください。"
+  },
+  "passkey_errAssetLinksFailed": {
+    "message": "ドメインの Digital Asset Links でこのアプリの認可を確認できませんでした。"
+  },
+  "passkey_errBrowserNotAuthorized": {
+    "message": "このブラウザーは Web サイトに代わってパスキーを要求する権限がありません。"
+  },
+  "passkey_errCallerUnverified": {
+    "message": "呼び出し元のアプリまたはブラウザーを検証できません。"
+  },
+  "passkey_errCreateFailed": {
+    "message": "パスキーの作成に失敗しました。もう一度お試しください。"
+  },
+  "passkey_errInvalidOrigin": {
+    "message": "Web サイトのオリジンまたは RP ID が無効か一致しません。"
+  },
+  "passkey_errScopeMismatch": {
+    "message": "このパスキーは現在の保管庫またはサイトと一致しません。"
+  },
+  "passkey_errVaultLocked": {
+    "message": "保管庫はロックされています。ロック解除後にもう一度お試しください。"
+  },
+  "passkey_excludedAutoFillSub": {
+    "message": "この保管庫にはこの Web サイトに一致するパスキーがすでに存在します（Web サイトにより重複登録が除外されました）。"
+  },
+  "passkey_excludedSub": {
+    "message": "Keyfold にはすでに {rpId} の一致するパスキーが保存されています。別の認証器を登録する場合は下の「システム / ハードウェアキーを使用」を選択してください。"
+  },
+  "passkey_fallbackSystem": {
+    "message": "システム / ハードウェアキーを使用"
+  },
+  "passkey_noMatching": {
+    "message": "{rpId} のパスキーが見つかりません"
+  },
+  "passkey_passwordlessBadge": {
+    "message": "パスキーのみ · パスワード不要"
+  },
+  "passkey_privateKeyProtected": {
+    "message": "秘密鍵はエンドツーエンド暗号化され、平文では表示されません"
+  },
+  "passkey_registerConfirm": {
+    "message": "パスキーを作成して保存"
+  },
+  "passkey_registerSub": {
+    "message": "端末内で P-256 鍵ペアを生成し、暗号化して保管庫に保存・安全に同期します。"
+  },
+  "passkey_registerTitle": {
+    "message": "パスキーを作成"
+  },
+  "passkey_reportExcludedBtn": {
+    "message": "登録済みとしてサイトに報告"
+  },
+  "passkey_rpId": {
+    "message": "関連ドメイン (RP ID)"
+  },
+  "passkey_saveTargetAttach": {
+    "message": "既存のログインに追加: {title}"
+  },
+  "passkey_saveTargetNew": {
+    "message": "パスキー専用ログインを作成（パスワードなし）"
+  },
+  "passkey_signInConfirm": {
+    "message": "パスキーで認証"
+  },
+  "passkey_signInTitle": {
+    "message": "パスキーでサインイン"
+  },
+  "passkey_title": {
+    "message": "パスキー"
+  },
+  "passkey_userLabel": {
+    "message": "アカウント"
   },
   "perm_android_screenQrBody": {
     "message": "読み取ると自動的に停止します。画像は保存しません。"

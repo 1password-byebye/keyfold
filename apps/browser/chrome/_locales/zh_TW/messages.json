@@ -44,6 +44,9 @@
   "app_close": {
     "message": "關閉"
   },
+  "app_confirm": {
+    "message": "確認"
+  },
   "app_copied": {
     "message": "已複製{label}"
   },
@@ -1310,6 +1313,15 @@
   "lang_zhHant": {
     "message": "繁體中文"
   },
+  "migrate_busy": {
+    "message": "正在匯入，請等匯入完成後再操作"
+  },
+  "migrate_chooseAppleFile": {
+    "message": "選擇 Apple 密碼匯出檔案 (.cxf / .csv)"
+  },
+  "migrate_chooseCxfFile": {
+    "message": "選擇 CXF 匯出檔案 (.cxf / .json)"
+  },
   "migrate_chooseFile": {
     "message": "選擇 1Password 匯出檔案 (.1pux / .csv)"
   },
@@ -1340,11 +1352,26 @@
   "migrate_commitBtn": {
     "message": "匯入 {count} 筆記錄"
   },
+  "migrate_commitFailed": {
+    "message": "匯入失敗：共 {failed} 筆記錄未能儲存，請檢查下方錯誤詳情。"
+  },
+  "migrate_commitPartial": {
+    "message": "部分完成：新增 {imported} 筆、更新 {updated} 筆、略過 {skipped} 筆，另有 {failed} 筆儲存失敗。"
+  },
+  "migrate_commitRefreshFailed": {
+    "message": "新增 {imported} 筆、更新 {updated} 筆、略過 {skipped} 筆、失敗 {failed} 筆。保險庫重新整理失敗，請保留原始檔案，重新解鎖後確認。"
+  },
   "migrate_commitSuccess": {
     "message": "✓ 遷移完成！新增 {imported} 筆、更新 {updated} 筆、略過重複 {skipped} 筆。"
   },
   "migrate_committing": {
     "message": "正在加密儲存記錄…"
+  },
+  "migrate_cxpImportSub": {
+    "message": "在 1Password、Apple 密碼或 Google 密碼管理器選擇「匯出 → Keyfold」，即可零明文落碟匯入通行密鑰與密碼。"
+  },
+  "migrate_cxpImportTitle": {
+    "message": "從其他密碼管理器直接匯入（CXP）"
   },
   "migrate_dedupKeepBoth": {
     "message": "全部保留為新項目"
@@ -1358,11 +1385,62 @@
   "migrate_dedupSkip": {
     "message": "略過已存在項目（推薦）"
   },
+  "migrate_dropAppleTitle": {
+    "message": "拖放 .cxf / .csv 檔案到此處，或點擊選擇"
+  },
+  "migrate_dropCxfTitle": {
+    "message": "拖放 .cxf / .json 檔案到此處，或點擊選擇"
+  },
   "migrate_dropSub": {
     "message": "檔案只在這台裝置上讀取，不會上傳。"
   },
   "migrate_dropTitle": {
     "message": "拖放 .1pux / .csv 檔案到此處，或點擊選擇"
+  },
+  "migrate_errDamagedSourceItem": {
+    "message": "匯入檔案中這筆記錄包含損壞的憑證，為避免破壞現有資料，已保留保險庫中原記錄未覆寫"
+  },
+  "migrate_errPasskeyConflict": {
+    "message": "保險庫（含已封存和最近刪除）裡已有同一個通行密鑰但私鑰不同，已保留原有的，這一筆未匯入"
+  },
+  "migrate_errSessionClosed": {
+    "message": "遷移工作階段已結束，已中止其餘遷移寫入"
+  },
+  "migrate_errStoreUnreadable": {
+    "message": "保險庫狀態讀取失敗"
+  },
+  "migrate_errTargetChanged": {
+    "message": "目標項目已同時被變更，已中止寫入"
+  },
+  "migrate_errTargetMissing": {
+    "message": "目標項目不存在或已被刪除"
+  },
+  "migrate_errTitle": {
+    "message": "遷移出錯"
+  },
+  "migrate_exportCxfBtn": {
+    "message": "匯出為 FIDO CXF（含通行密鑰）"
+  },
+  "migrate_exportCxfConfirm": {
+    "message": "我已知悉風險，繼續匯出"
+  },
+  "migrate_exportCxfFileBtn": {
+    "message": "匯出明文 .cxf 檔案（含通行密鑰）"
+  },
+  "migrate_exportCxfHmacOmitted": {
+    "message": "⚠ {title}（{count} 枚通行金鑰的 HMAC 擴充受 Apple CXP 限制已省略，如需保留請改用 .cxf 檔案匯出）"
+  },
+  "migrate_exportCxfSub": {
+    "message": "標準 CXF v1 JSON 檔案未加密且包含明文密碼與通行密鑰私鑰；支援系統 CXP 時請優先使用零落碟直傳。"
+  },
+  "migrate_exportCxfTargetPlaceholder": {
+    "message": "留空將開啟系統儲存對話框（或填寫 .cxf 儲存路徑）"
+  },
+  "migrate_exportCxfWarnBody": {
+    "message": "標準 FIDO CXF 檔案不含加密保護，內含全部明文密碼、驗證碼金鑰與通行密鑰私鑰。請勿儲存至 iCloud / OneDrive 等雲端同步資料夾，完成遷移後請立即徹底刪除該檔案。"
+  },
+  "migrate_exportCxfWarnTitle": {
+    "message": "匯出未加密的明文 .cxf 檔案？"
   },
   "migrate_guideStep1": {
     "message": "1. 開啟 1Password 8 桌面端，點擊選單「檔案 → 匯出 → 選擇保險庫」。"
@@ -1382,6 +1460,9 @@
   "migrate_previewFormat": {
     "message": "識別格式：{format} · 共 {count} 筆可匯入"
   },
+  "migrate_previewPasskey": {
+    "message": "含通行密鑰（Passkey）共 {count} 枚"
+  },
   "migrate_previewSkipped": {
     "message": "已自動略過 {count} 筆垃圾桶/空項目"
   },
@@ -1395,7 +1476,7 @@
     "message": "Apple 密碼 (Passwords)"
   },
   "migrate_provider_appleDesc": {
-    "message": "暫不支援從這裡匯入"
+    "message": "支援 Apple 密碼 CXF / CXP（含通行密鑰）與 .csv 匯出檔案。"
   },
   "migrate_provider_bitwarden": {
     "message": "Bitwarden / Vaultwarden"
@@ -1409,6 +1490,12 @@
   "migrate_provider_chromeDesc": {
     "message": "暫不支援從這裡匯入"
   },
+  "migrate_provider_cxf": {
+    "message": "通行密鑰 / FIDO CXF 遷移"
+  },
+  "migrate_provider_cxfDesc": {
+    "message": "支援 1Password / Apple 密碼 / Google 等 FIDO CXP/CXF 加密交換與 .cxf 匯入匯出。"
+  },
   "migrate_provider_keepass": {
     "message": "KeePass / KeePassXC"
   },
@@ -1421,11 +1508,23 @@
   "migrate_provider_onepasswordDesc": {
     "message": "支援 .1pux 和 .csv 檔案。也可以透過 1Password CLI 直接匯入。"
   },
+  "migrate_shredConfirmAction": {
+    "message": "確認粉碎"
+  },
+  "migrate_shredConfirmBody": {
+    "message": "確認已核對上方匯入結果，並準備以零覆寫後永久刪除原匯出檔案？此操作無法復原；若來源檔案在預覽後被更動，Keyfold 會自動中止粉碎。"
+  },
+  "migrate_shredConfirmTitle": {
+    "message": "安全粉碎原匯出檔案"
+  },
+  "migrate_shredFailed": {
+    "message": "無法安全粉碎來源檔案（可能已移動、被修改或工作階段已切換）。"
+  },
+  "migrate_shredManualBtn": {
+    "message": "安全粉碎原匯出檔案"
+  },
   "migrate_shredSuccess": {
     "message": "已覆寫並刪除匯出檔案。"
-  },
-  "migrate_shredToggle": {
-    "message": "匯入成功後，覆寫並刪除原本的匯出檔案"
   },
   "migrate_sourceVaultsDetected": {
     "message": "偵測到原保險庫：{vaults}"
@@ -1450,6 +1549,9 @@
   },
   "migrate_title": {
     "message": "一鍵遷移中心"
+  },
+  "migrate_untitledItem": {
+    "message": "未命名項目"
   },
   "migrate_vaultModeLabel": {
     "message": "目標保險庫歸屬"
@@ -1529,11 +1631,17 @@
   "otp_errClipboardInvalid": {
     "message": "剪貼簿裡沒有可用的設定金鑰、驗證連結或 QR Code 圖片。"
   },
+  "otp_errComputeRetry": {
+    "message": "無法計算動態驗證碼，請稍後重試"
+  },
   "otp_errNoQrInImage": {
     "message": "圖片裡找不到兩步驟驗證的 QR Code，請換一張清晰的圖片。"
   },
   "otp_errNoQrInTab": {
     "message": "目前網頁可見區域未偵測到 QR Code"
+  },
+  "otp_errRevealRawSecret": {
+    "message": "無法計算動態驗證碼，請先點擊顯示後再複製原始金鑰"
   },
   "otp_fieldPlaceholder": {
     "message": "輸入設定金鑰或連結，也可以掃碼"
@@ -1595,6 +1703,9 @@
   "otp_liveValid": {
     "message": "✓ 有效 · 目前驗證碼 {code}（剩餘 {seconds}s）"
   },
+  "otp_rawSecretLabel": {
+    "message": "OTP 金鑰"
+  },
   "otp_readClipboard": {
     "message": "讀剪貼簿(文/圖)"
   },
@@ -1648,6 +1759,102 @@
   },
   "otp_srcScreenWindow": {
     "message": "螢幕視窗即時 QR Code"
+  },
+  "passkey_badge": {
+    "message": "通行密鑰"
+  },
+  "passkey_count": {
+    "message": "{count} 枚通行密鑰"
+  },
+  "passkey_createdAt": {
+    "message": "建立於 {date}"
+  },
+  "passkey_delete": {
+    "message": "移除通行密鑰"
+  },
+  "passkey_deleteMsg": {
+    "message": "移除後將無法用此通行密鑰登入 {rpId}，請確認已在目標網站設定備用登入方式。"
+  },
+  "passkey_deleteTitle": {
+    "message": "移除此通行密鑰？"
+  },
+  "passkey_deletedToast": {
+    "message": "已移除 {rpId} 的通行密鑰"
+  },
+  "passkey_errAssertionFailed": {
+    "message": "通行密鑰驗證登入失敗，請重試。"
+  },
+  "passkey_errAssetLinksFailed": {
+    "message": "無法透過網域的數位資產連結 (Digital Asset Links) 驗證此應用程式。"
+  },
+  "passkey_errBrowserNotAuthorized": {
+    "message": "此瀏覽器未獲授權代表網站請求通行密鑰。"
+  },
+  "passkey_errCallerUnverified": {
+    "message": "無法驗證發起請求的應用程式或瀏覽器身分。"
+  },
+  "passkey_errCreateFailed": {
+    "message": "建立通行密鑰失敗，請重試。"
+  },
+  "passkey_errInvalidOrigin": {
+    "message": "網站來源或關聯網域 (RP ID) 無效或不相符。"
+  },
+  "passkey_errScopeMismatch": {
+    "message": "此通行密鑰與目前保險庫或網站不相符。"
+  },
+  "passkey_errVaultLocked": {
+    "message": "保險庫已鎖定，請先解鎖後再試。"
+  },
+  "passkey_excludedAutoFillSub": {
+    "message": "目前保險庫中已存在此網站相符的通行金鑰（網站已排除重複註冊）。"
+  },
+  "passkey_excludedSub": {
+    "message": "Keyfold 中已存在 {rpId} 相符的通行金鑰。如需新增其他驗證器，請選擇下方「改用系統 / 硬體金鑰」。"
+  },
+  "passkey_fallbackSystem": {
+    "message": "改用系統 / 硬體金鑰"
+  },
+  "passkey_noMatching": {
+    "message": "找不到 {rpId} 對應的通行密鑰"
+  },
+  "passkey_passwordlessBadge": {
+    "message": "僅通行密鑰 · 無密碼"
+  },
+  "passkey_privateKeyProtected": {
+    "message": "私鑰已端對端加密保存，不提供明文顯示"
+  },
+  "passkey_registerConfirm": {
+    "message": "建立並儲存通行密鑰"
+  },
+  "passkey_registerSub": {
+    "message": "將在本機產生 P-256 金鑰對並加密存入目前保險庫，可安全同步至你的其他裝置。"
+  },
+  "passkey_registerTitle": {
+    "message": "建立通行密鑰"
+  },
+  "passkey_reportExcludedBtn": {
+    "message": "向網站回報已註冊"
+  },
+  "passkey_rpId": {
+    "message": "關聯網域 (RP ID)"
+  },
+  "passkey_saveTargetAttach": {
+    "message": "附加至既有登入項目：{title}"
+  },
+  "passkey_saveTargetNew": {
+    "message": "建立純通行密鑰登入項目（無需密碼）"
+  },
+  "passkey_signInConfirm": {
+    "message": "使用通行密鑰驗證登入"
+  },
+  "passkey_signInTitle": {
+    "message": "使用通行密鑰登入"
+  },
+  "passkey_title": {
+    "message": "通行密鑰"
+  },
+  "passkey_userLabel": {
+    "message": "關聯帳號"
   },
   "perm_android_screenQrBody": {
     "message": "辨識後自動停止，不儲存畫面。"

@@ -98,6 +98,7 @@ struct FieldTypePickerSheet: View {
 }
 
 struct CustomFieldEditorSheet: View {
+    let originalField: ExtraField
     let fieldType: ExtraFieldType
     let isEditing: Bool
     let sections: [FieldSection]
@@ -134,6 +135,7 @@ struct CustomFieldEditorSheet: View {
         onCreateGroupInline: @escaping () -> Void,
         onDelete: (() -> Void)?
     ) {
+        self.originalField = field
         self.fieldType = field.type
         self.isEditing = isEditing
         self.sections = sections
@@ -405,9 +407,9 @@ struct CustomFieldEditorSheet: View {
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     #endif
-                if let parsed = OTPAuthParser.parse(value),
+                if let parsed = OTPAuthParser.parseSingleImport(value),
                    let live = try? RustCryptoCore.computeTotp(
-                       base32Secret: parsed.secret,
+                       base32Secret: parsed.storedValue,
                        period: parsed.period,
                        useSha256: parsed.useSha256
                    ) {
@@ -548,7 +550,7 @@ struct CustomFieldEditorSheet: View {
     }
 
     private func applyImportedOTP(_ outcome: OTPImportOutcome) {
-        value = outcome.config.secret
+        value = outcome.config.storedValue
         if label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             label = kfTr("otp.labelDefault")
         }
@@ -569,15 +571,14 @@ struct CustomFieldEditorSheet: View {
             return
         }
         if fieldType == .otp {
-            guard let parsed = OTPAuthParser.parse(cleanVal) else {
+            guard let parsed = OTPAuthParser.parseSingleImport(cleanVal) else {
                 showError(kfTr("otp.invalidFormat"))
                 return
             }
-            cleanVal = parsed.secret
+            cleanVal = parsed.storedValue
         }
 
-        let built = ExtraField(
-            type: fieldType,
+        let built = originalField.updating(
             label: resolvedLabel,
             value: cleanVal,
             region: region.trimmingCharacters(in: .whitespacesAndNewlines),

@@ -131,12 +131,14 @@ flowchart TB
 
 ---
 
-## 一鍵遷移中心（1Password 立即可用 + 預留多平台）
+## 移轉密碼與通行密鑰
 
-由共享零依賴 Rust 引擎 [`core/migration`](core/migration/) 驅動，已於 **macOS** 與 **Windows** 上線：
+[共用移轉引擎](core/migration/)支援 1Password 的 `.1pux` 和 CSV、Apple「密碼」的 CSV，以及 FIDO CXF v1 檔案。先檢查預覽和警告，再選擇略過、覆寫或保留所有重複項目。
 
-- **1Password（立即可用）**：支援 **`.1pux`（1Password 8 官方匯出 ZIP）**、**`.csv`** 拖放匯入（保留 5 大分類、SSH 私鑰、TOTP、自訂分組與欄位，提供去重策略及匯入後**零位元組覆寫安全粉碎**暫存檔），以及 **1Password CLI (`op`) 零落盤記憶體直連**。
-- **已預留擴充介面（即將支援）**：`Apple 密碼（CSV / CXF）`、`Chrome / Edge 密碼`、`Bitwarden / Vaultwarden`、`KeePass / KeePassXC`。
+- 在 macOS 和 Windows 上可以拖入檔案，也可以透過 1Password CLI（`op`）直接讀取，無須先匯出檔案。`.1pux` 可保留登入項目、API 憑證、伺服器、SSH 金鑰、資料庫、安全備忘錄、動態驗證碼、收藏和自訂欄位。
+- 移轉通行密鑰時，iOS、iPadOS 和 macOS 26 以上版本可透過系統憑證交換（CXP）與相容的 App 直接傳輸，也可以使用 CXF 檔案。**CXF 檔案未加密，可能含有私密金鑰。** 匯入後會保留原始檔。桌面版使用者可在核對結果後另行確認，以零覆寫並刪除原始檔。
+
+Chrome / Edge、Bitwarden / Vaultwarden 和 KeePass / KeePassXC 的專用匯入功能仍在規劃中。詳見[產品說明與驗收情境（簡體中文）](docs/product.md)。
 
 ---
 

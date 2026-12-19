@@ -25,6 +25,12 @@ class EncryptedVaultStorage(private val rootDir: File) {
     private fun spaceDir(spaceId: String): File = File(File(rootDir, "spaces"), spaceId).apply { mkdirs() }
     private fun objectsDir(spaceId: String): File = File(spaceDir(spaceId), "objects").apply { mkdirs() }
 
+    /** Names a space's directory the same way for every storage instance that points at it. */
+    internal fun spaceKey(spaceId: String): String {
+        val dir = File(File(rootDir, "spaces"), spaceId)
+        return runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+    }
+
     private fun atomicWrite(target: File, data: ByteArray) {
         target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, "${target.name}.tmp")
@@ -47,7 +53,11 @@ class EncryptedVaultStorage(private val rootDir: File) {
     private fun settingsKeyId(profile: IdentityProfile): ByteArray =
         "keyfold/local-settings/v1".toByteArray() + profile.vaultID + profile.localDeviceID
 
-    fun loadProfiles(keys: SecretKeyStore): List<IdentityProfile> {
+    fun loadProfiles(keys: SecretKeyStore): List<IdentityProfile> = synchronized(PROFILES_LOCK) {
+        loadProfilesLocked(keys)
+    }
+
+    private fun loadProfilesLocked(keys: SecretKeyStore): List<IdentityProfile> {
         if (!profilesFile.exists()) return emptyList()
         val type = object : TypeToken<List<IdentityProfile>>() {}.type
         val disk = gson.fromJson<List<IdentityProfile>>(profilesFile.readText(), type)
@@ -72,12 +82,50 @@ class EncryptedVaultStorage(private val rootDir: File) {
         }
         // Re-seal legacy settings only after every entry has loaded successfully.
         if (disk.any { it.synologyHub != null || it.defaultAccountIDs.isNotEmpty() || it.conflictItemTitle != null }) {
-            saveProfiles(profiles, keys)
+            saveProfilesLocked(profiles, keys)
         }
         return profiles
     }
 
-    fun saveProfiles(profiles: List<IdentityProfile>, keys: SecretKeyStore) {
+    /**
+     * Atomically reloads the latest `profiles.json` under a process-wide lock, applies [transform]
+     * ONLY to the target [profileId] (preserving sibling identities and concurrent edits made by
+     * another `VaultController`, e.g. `MainActivity` vs `KeyfoldPasskeyActivity`, `R27`), persists
+     * the merged catalog, and returns the updated list.
+     */
+    fun updateProfileAtomically(
+        keys: SecretKeyStore,
+        profileId: String,
+        transform: (IdentityProfile) -> IdentityProfile
+    ): List<IdentityProfile> = synchronized(PROFILES_LOCK) {
+        val current = loadProfilesLocked(keys).toMutableList()
+        val idx = current.indexOfFirst { it.id == profileId }
+        if (idx < 0) return@synchronized current
+        current[idx] = transform(current[idx])
+        saveProfilesLocked(current, keys)
+        current
+    }
+
+    /**
+     * Atomically reloads the latest `profiles.json` under [PROFILES_LOCK], replaces or appends
+     * [profile] by ID (preserving concurrent additions/edits to sibling identities), and persists.
+     */
+    fun upsertProfileAtomically(
+        keys: SecretKeyStore,
+        profile: IdentityProfile
+    ): List<IdentityProfile> = synchronized(PROFILES_LOCK) {
+        val current = loadProfilesLocked(keys).toMutableList()
+        val idx = current.indexOfFirst { it.id == profile.id }
+        if (idx < 0) current.add(profile) else current[idx] = profile
+        saveProfilesLocked(current, keys)
+        current
+    }
+
+    fun saveProfiles(profiles: List<IdentityProfile>, keys: SecretKeyStore) = synchronized(PROFILES_LOCK) {
+        saveProfilesLocked(profiles, keys)
+    }
+
+    private fun saveProfilesLocked(profiles: List<IdentityProfile>, keys: SecretKeyStore) {
         val disk = profiles.map { profile ->
             val entry = profile.copy(conflictItemTitle = null)
             if (profile.synologyHub == null && profile.defaultAccountIDs.isEmpty() && profile.lanLinks == null && profile.lanDiscoveryKey == null) return@map entry
@@ -128,20 +176,76 @@ class EncryptedVaultStorage(private val rootDir: File) {
         return files.sortedBy { it.name }.map { f -> f.nameWithoutExtension to f.readBytes() }
     }
 
+    /**
+     * Strict NIO directory enumeration for vault reconstruction & security-sensitive refresh (`F386`/`F400`):
+     * - Returns empty ONLY when `Files.newDirectoryStream` throws `NoSuchFileException` (truly non-existent space).
+     * - Propagates `AccessDeniedException` / `NotDirectoryException` / `IOException` when the objects directory
+     *   or any parent directory is unreadable/untraversable OR when `.kfobj` attribute lookup fails.
+     */
+    private fun listStrictKfobjPaths(spaceId: String): List<java.nio.file.Path> {
+        val dirPath = File(File(File(rootDir, "spaces"), spaceId), "objects").toPath()
+        val stream = try {
+            java.nio.file.Files.newDirectoryStream(dirPath)
+        } catch (_: java.nio.file.NoSuchFileException) {
+            return emptyList()
+        }
+        val paths = mutableListOf<java.nio.file.Path>()
+        stream.use { ds ->
+            for (entry in ds) {
+                val name = entry.fileName?.toString() ?: continue
+                if (!name.endsWith(".kfobj")) continue
+                val attrs = java.nio.file.Files.readAttributes(
+                    entry,
+                    java.nio.file.attribute.BasicFileAttributes::class.java
+                )
+                if (attrs.isRegularFile) {
+                    paths.add(entry)
+                }
+            }
+        }
+        paths.sortBy { it.fileName.toString() }
+        return paths
+    }
+
+    fun loadAllSealedObjectsStrict(spaceId: String): List<Pair<String, ByteArray>> {
+        return listStrictKfobjPaths(spaceId).map { p ->
+            val fileName = p.fileName.toString()
+            val stem = fileName.removeSuffix(".kfobj")
+            stem to java.nio.file.Files.readAllBytes(p)
+        }
+    }
+
     fun listSealedObjectIds(spaceId: String): List<String> {
         val dir = objectsDir(spaceId)
         val files = dir.listFiles { f -> f.isFile && f.extension == "kfobj" } ?: return emptyList()
         return files.map { it.nameWithoutExtension.lowercase() }.sorted()
     }
 
+    fun listSealedObjectIdsStrict(spaceId: String): List<String> {
+        return listStrictKfobjPaths(spaceId)
+            .map { p -> p.fileName.toString().removeSuffix(".kfobj").lowercase() }
+            .sorted()
+    }
+
     /** Canonical space object inventory digest (`SHA-256` of sorted lowercase IDs separated by `\n`). */
-    fun objectsDigest(spaceId: String): String {
-        val md = java.security.MessageDigest.getInstance("SHA-256")
-        for (id in listSealedObjectIds(spaceId)) {
-            md.update(id.toByteArray(Charsets.UTF_8))
-            md.update(byteArrayOf('\n'.code.toByte()))
+    fun objectsDigest(spaceId: String): String =
+        digestForObjectIds(listSealedObjectIds(spaceId))
+
+    /** Strict variant that propagates directory enumeration errors instead of hashing an empty list (`F386`). */
+    fun objectsDigestStrict(spaceId: String): String =
+        digestForObjectIds(listSealedObjectIdsStrict(spaceId))
+
+    companion object {
+        private val PROFILES_LOCK = Any()
+
+        fun digestForObjectIds(ids: Collection<String>): String {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            for (id in ids.distinct().sorted()) {
+                md.update(id.toByteArray(Charsets.UTF_8))
+                md.update(byteArrayOf('\n'.code.toByte()))
+            }
+            return md.digest().toHexLower()
         }
-        return md.digest().toHexLower()
     }
 
     fun totalObjectsBytes(spaceId: String): Long {

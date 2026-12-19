@@ -318,6 +318,7 @@ export class LocalEncryptedVault {
         username: i.username,
         subtitle: computeSubtitle(i),
         devMeta: {},
+        hasPassword: Boolean(i.password),
         hasTotp: Boolean(i.totpSecret && i.totpSecret.trim()),
         isDefault: idx === 0,
         updatedAtMs: i.updatedAtMs || 0
@@ -359,6 +360,7 @@ export class LocalEncryptedVault {
           username: i.username || '',
           subtitle: computeSubtitle(i),
           devMeta: sanitizeDevMeta(i.devMeta, false),
+          hasPassword: Boolean(i.password),
           hasTotp: Boolean(i.totpSecret && i.totpSecret.trim()),
           updatedAtMs: i.updatedAtMs || 0
         };

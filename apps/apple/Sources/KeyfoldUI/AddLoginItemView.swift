@@ -37,6 +37,8 @@ public struct AddLoginItemView: View {
     @State private var devMeta: DevCredentialMeta
     @State private var serverAddress: String
     @State private var databaseAddress: String
+    private let initialServerAddress: String
+    private let initialDatabaseAddress: String
     @State private var sections: [FieldSection]
 
     @State private var revealPassword: Bool = false
@@ -83,6 +85,8 @@ public struct AddLoginItemView: View {
             _devMeta = State(initialValue: DevCredentialMeta())
             _serverAddress = State(initialValue: "")
             _databaseAddress = State(initialValue: "")
+            self.initialServerAddress = ""
+            self.initialDatabaseAddress = ""
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .addToPlatform(t, ds):
             let rows = ds.isEmpty ? [DomainRow(value: "")] : ds.map { DomainRow(value: $0) }
@@ -98,6 +102,8 @@ public struct AddLoginItemView: View {
             _devMeta = State(initialValue: DevCredentialMeta())
             _serverAddress = State(initialValue: "")
             _databaseAddress = State(initialValue: "")
+            self.initialServerAddress = ""
+            self.initialDatabaseAddress = ""
             _sections = State(initialValue: [FieldSection(name: "", fields: [])])
         case let .editAccount(item):
             let rows = item.domains.isEmpty ? [DomainRow(value: "")] : item.domains.map { DomainRow(value: $0) }
@@ -111,8 +117,12 @@ public struct AddLoginItemView: View {
             _password = State(initialValue: item.password)
             _notes = State(initialValue: item.notes)
             _devMeta = State(initialValue: item.devMeta)
-            _serverAddress = State(initialValue: item.itemKind == .server ? item.devMeta.formattedServerAddress : "")
-            _databaseAddress = State(initialValue: item.itemKind == .database ? item.devMeta.formattedDatabaseAddress : "")
+            let initSrv = item.itemKind == .server ? item.devMeta.formattedServerAddress : ""
+            let initDb = item.itemKind == .database ? item.devMeta.formattedDatabaseAddress : ""
+            _serverAddress = State(initialValue: initSrv)
+            _databaseAddress = State(initialValue: initDb)
+            self.initialServerAddress = initSrv
+            self.initialDatabaseAddress = initDb
             _sections = State(initialValue: item.sections.isEmpty ? [FieldSection(name: "", fields: [])] : item.sections)
         }
     }
@@ -833,10 +843,10 @@ public struct AddLoginItemView: View {
             sections = [FieldSection(name: "", fields: [])]
         }
         if let idx = sections[0].fields.firstIndex(where: { $0.type == .otp }) {
-            sections[0].fields[idx].value = outcome.config.secret
+            sections[0].fields[idx].value = outcome.config.storedValue
         } else {
             sections[0].fields.append(
-                ExtraField(type: .otp, label: kfTr("otp.labelDefault"), value: outcome.config.secret)
+                ExtraField(type: .otp, label: kfTr("otp.labelDefault"), value: outcome.config.storedValue)
             )
         }
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -845,11 +855,12 @@ public struct AddLoginItemView: View {
             titleManuallyEdited = true
         }
         if username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           sections.protectedPrimaryUsernameField == nil,
            let account = outcome.config.account {
             username = account
         }
         if let live = try? RustCryptoCore.computeTotp(
-            base32Secret: outcome.config.secret,
+            base32Secret: outcome.config.storedValue,
             period: outcome.config.period,
             useSha256: outcome.config.useSha256
         ) {
@@ -894,19 +905,29 @@ public struct AddLoginItemView: View {
         var resolvedPass = password
         switch itemKind {
         case .server:
-            let parsed = devMeta.applyingServerAddress(serverAddress, currentUsername: username)
-            resolvedMeta = parsed.meta
-            resolvedUser = parsed.username
+            if existingID == nil
+                || serverAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                    != initialServerAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+            {
+                let parsed = devMeta.applyingServerAddress(serverAddress, currentUsername: username)
+                resolvedMeta = parsed.meta
+                resolvedUser = parsed.username
+            }
         case .database:
-            let parsed = devMeta.applyingDatabaseAddress(
-                databaseAddress,
-                selectedEngine: devMeta.dbEngine,
-                currentUsername: username,
-                currentPassword: password
-            )
-            resolvedMeta = parsed.meta
-            resolvedUser = parsed.username
-            resolvedPass = parsed.password
+            if existingID == nil
+                || databaseAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                    != initialDatabaseAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+            {
+                let parsed = devMeta.applyingDatabaseAddress(
+                    databaseAddress,
+                    selectedEngine: devMeta.dbEngine.isEmpty ? devMeta.resolvedDevEndpoint.dbEngine : devMeta.dbEngine,
+                    currentUsername: username,
+                    currentPassword: password
+                )
+                resolvedMeta = parsed.meta
+                resolvedUser = parsed.username
+                resolvedPass = parsed.password
+            }
         case .secureNote:
             if resolvedMeta.noteFormat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 resolvedMeta.noteFormat = "text"

@@ -3,12 +3,10 @@
  */
 
 import {
-  computeWebCryptoTotp,
   formatDatabaseAddress,
   formatServerAddress,
   normalizeDomainsLossy,
   parseDatabaseAddress,
-  parseOtpInput,
   parseServerAddress,
   suggestPlatformName
 } from '../src/shared/security.js';
@@ -160,11 +158,18 @@ let currentTab = 'Site';
 let vaultFilterId = 'all';
 let vaultKindFilter = 'all';
 let editorKind = 'login';
+let editorOtpRevision = 0;
+let editorSave = null;
 let genMode = 'random';
 let editingItemId = null;
 let editingBaseDevMeta = {};
+let editingInitialServerAddress = '';
+let editingInitialDatabaseAddress = '';
+let editingInitialDatabaseEngine = '';
 let editingBaseDomain = '';
 let editingBaseUsername = '';
+let editingBasePassword = '';
+let editingHasProtectedPrimaryUsername = false;
 let detailItem = null;
 let totpTimer = null;
 
@@ -217,21 +222,24 @@ function buildQuickCopySnippet(creds) {
     return null;
   }
   if (kind === 'server') {
-    const host = (m.host || '').trim();
+    const ep = creds.resolvedEndpoint || null;
+    const host = String(ep ? (ep.host || '') : (m.host || '')).trim();
     if (!host) return null;
     const user = (creds.username || 'root').trim() || 'root';
-    const port = (m.port || '').trim();
+    const port = String(ep ? (ep.port || '') : (m.port || '')).trim();
     const portArg = port && port !== '22' ? ` -p ${port}` : '';
-    const jumpArg = m.jumpHost ? ` -J ${m.jumpHost.trim()}` : '';
+    const jump = String(ep && ep.jumpHost !== undefined ? ep.jumpHost : (m.jumpHost || '')).trim();
+    const jumpArg = jump ? ` -J ${jump}` : '';
     const cmd = `ssh${jumpArg} ${user}@${host}${portArg}`;
     return { label: t('dev.quickCopySsh'), hint: cmd, value: cmd };
   }
   if (kind === 'database') {
-    const host = (m.host || '').trim();
+    const ep = creds.resolvedEndpoint || null;
+    const host = String(ep ? (ep.uriHost || ep.host || '') : (m.host || '')).trim();
     if (!host) return null;
-    const eng = (m.dbEngine || 'PostgreSQL').toLowerCase();
-    const port = (m.port || '').trim();
-    const db = (m.databaseName || '').trim();
+    const eng = String(ep && ep.dbEngine ? ep.dbEngine : (m.dbEngine || 'PostgreSQL')).toLowerCase();
+    const port = String(ep ? (ep.port || '') : (m.port || '')).trim();
+    const db = String(ep && ep.databaseName !== undefined ? ep.databaseName : (m.databaseName || '')).trim();
     const u = creds.username || '';
     const pw = creds.password || '';
     if (eng.includes('redis')) {
@@ -251,7 +259,7 @@ function buildQuickCopySnippet(creds) {
         value: `mongodb://${u}:${pw}@${host}:${p}/${db}`
       };
     }
-    if (eng.includes('mysql')) {
+    if (eng.includes('mysql') || eng.includes('maria')) {
       const p = port || '3306';
       return {
         label: `${t('dev.quickCopyDb')} (MySQL)`,
@@ -287,7 +295,7 @@ function sendBg(msg) {
       if (chrome.runtime.lastError) {
         reject(new Error(chrome.runtime.lastError.message));
       } else if (!resp || !resp.ok) {
-        reject(new Error(resp?.error || 'request_failed'));
+        reject(new Error(resp?.error === 'migrate.busy' ? t('migrate.busy') : resp?.error || 'request_failed'));
       } else {
         resolve(resp.data);
       }
@@ -528,9 +536,9 @@ function renderSiteTab() {
           ${info.length ? `<span class="account-meta">${info.join('<i></i>')}</span>` : ''}
         </span>
       </button>
-      <button class="icon-btn" data-copy-pw-id="${esc(acc.id)}" title="${esc(t('chrome.copyPassword'))}" aria-label="${esc(t('chrome.copyPassword'))} · ${esc(name)}">
+      ${acc.hasPassword === false ? '' : `<button class="icon-btn" data-copy-pw-id="${esc(acc.id)}" title="${esc(t('chrome.copyPassword'))}" aria-label="${esc(t('chrome.copyPassword'))} · ${esc(name)}">
         ${kfIcon('copy')}
-      </button>
+      </button>`}
       <button class="fill-btn" data-fill-id="${esc(acc.id)}" aria-label="${esc(t('chrome.fillNow'))} · ${esc(name)}">${esc(t('chrome.fillNow'))}</button>
     </div>`;
   }).join('');
@@ -560,7 +568,7 @@ function renderSiteTab() {
           itemId: btn.getAttribute('data-copy-pw-id'),
           expectedDomain: site.domain
         });
-        await copySecret(creds.password, '密码');
+        if (creds.password) await copySecret(creds.password, '密码');
       } catch (e) {
         showToast(`读取失败：${e.message}`);
       }
@@ -628,7 +636,7 @@ async function openDetail(itemId) {
   clearInterval(totpTimer);
   try {
     const creds = await sendBg({ type: 'POPUP_GET_CREDENTIALS', itemId });
-    if (appState?.locked) return;
+    if (appState?.locked || editorSave) return;
     const kind = creds.itemKind || 'login';
     const km = kindMeta(kind);
     const m = creds.devMeta || {};
@@ -899,6 +907,7 @@ function renderPopupDomainRows() {
 }
 
 function applyEditorKind(kind) {
+  ++editorOtpRevision;
   editorKind = ['login', 'apiCredential', 'server', 'database', 'secureNote'].includes(kind) ? kind : 'login';
   const km = kindMeta(editorKind);
   document.querySelectorAll('#edKindChips .chip').forEach((btn) => {
@@ -931,6 +940,7 @@ function applyEditorKind(kind) {
 }
 
 function openEditor(prefill = {}) {
+  setEditorSave(null);
   clearInterval(totpTimer);
   editingItemId = prefill.id || null;
   const initialKind = prefill.itemKind || (vaultKindFilter !== 'all' && !prefill.domain ? vaultKindFilter : 'login');
@@ -941,6 +951,8 @@ function openEditor(prefill = {}) {
     : (prefill.domain ? [prefill.domain] : (initialKind === 'login' && appState?.activeSite?.ok ? [appState.activeSite.domain] : []));
   editingBaseDomain = preDomains[0] || '';
   editingBaseUsername = prefill.username || '';
+  editingBasePassword = prefill.password || '';
+  editingHasProtectedPrimaryUsername = Boolean(prefill.hasProtectedPrimaryUsername);
   editorDomainInputs = preDomains.length ? [...preDomains] : [''];
 
   $('btnEditMode').classList.add('hidden');
@@ -978,8 +990,17 @@ function openEditor(prefill = {}) {
   $('edTotpPreview').style.color = '';
   $('edNotes').value = prefill.notes || '';
 
-  $('edSrvAddr').value = initialKind === 'server' ? formatServerAddress(m) : '';
-  $('edDbAddr').value = initialKind === 'database' ? formatDatabaseAddress(m) : '';
+  editingInitialServerAddress = initialKind === 'server'
+    ? formatServerAddress(m, prefill.resolvedEndpoint || null)
+    : '';
+  editingInitialDatabaseAddress = initialKind === 'database'
+    ? formatDatabaseAddress(m, prefill.resolvedEndpoint || null)
+    : '';
+  editingInitialDatabaseEngine = initialKind === 'database'
+    ? String(prefill.resolvedEndpoint?.dbEngine || m.dbEngine || '').trim()
+    : '';
+  $('edSrvAddr').value = editingInitialServerAddress;
+  $('edDbAddr').value = editingInitialDatabaseAddress;
   $('edErr').textContent = '';
 
   applyEditorKind(initialKind);
@@ -989,9 +1010,17 @@ function openEditor(prefill = {}) {
 }
 
 function closeSheet() {
+  setEditorSave(null);
+  ++editorOtpRevision;
   clearInterval(totpTimer);
   $('editorSheet').classList.add('hidden');
   detailItem = null;
+  editingBaseUsername = '';
+  editingBasePassword = '';
+  editingInitialServerAddress = '';
+  editingInitialDatabaseAddress = '';
+  editingInitialDatabaseEngine = '';
+  editingHasProtectedPrimaryUsername = false;
   $('detailContent').replaceChildren();
   $('edPassword').value = '';
   $('edTotp').value = '';
@@ -1158,36 +1187,49 @@ $('btnEdGen').addEventListener('click', async () => {
 });
 
 $('btnEdSave').addEventListener('click', async () => {
+  if (editorSave) return;
   $('edErr').textContent = '';
   let resolvedUser = editorKind === 'secureNote' ? editingBaseUsername : $('edUsername').value.trim();
-  let resolvedPass = editorKind === 'secureNote' ? '' : $('edPassword').value;
+  let resolvedPass = editorKind === 'secureNote' ? editingBasePassword : $('edPassword').value;
   let devMeta = { ...editingBaseDevMeta };
   if (editorKind === 'login') {
     devMeta = {};
   } else if (editorKind === 'server') {
-    const parsed = parseServerAddress(devMeta, $('edSrvAddr').value, resolvedUser);
-    devMeta = parsed.meta;
-    resolvedUser = parsed.username;
+    const rawSrv = $('edSrvAddr').value;
+    if (!editingItemId || rawSrv.trim() !== editingInitialServerAddress.trim()) {
+      const parsed = parseServerAddress(devMeta, rawSrv, resolvedUser);
+      devMeta = parsed.meta;
+      resolvedUser = parsed.username;
+    }
   } else if (editorKind === 'database') {
-    const parsed = parseDatabaseAddress(devMeta, $('edDbAddr').value, '', resolvedUser, resolvedPass);
-    devMeta = parsed.meta;
-    resolvedUser = parsed.username;
-    resolvedPass = parsed.password;
+    const rawDb = $('edDbAddr').value;
+    if (!editingItemId || rawDb.trim() !== editingInitialDatabaseAddress.trim()) {
+      const parsed = parseDatabaseAddress(
+        devMeta,
+        rawDb,
+        editingInitialDatabaseEngine,
+        resolvedUser,
+        resolvedPass
+      );
+      devMeta = parsed.meta;
+      resolvedUser = parsed.username;
+      resolvedPass = parsed.password;
+    }
   } else if (editorKind === 'secureNote') {
     devMeta.noteFormat = devMeta.noteFormat || 'text';
   }
 
+  // Freeze the draft during validation and submission. Only the owner of
+  // this save can close the sheet or release the controls when it completes.
+  const ticket = {};
+  setEditorSave(ticket);
+  const revision = ++editorOtpRevision;
   try {
     const rawTotp = editorKind === 'login' ? $('edTotp').value.trim() : '';
-    const parsedOtp = rawTotp ? parseOtpInput(rawTotp) : null;
-    if (rawTotp && !parsedOtp) {
-      $('edErr').textContent = t('otp.invalidFormat');
-      return;
-    }
     const cleanDomains = editorKind === 'login'
       ? editorDomainInputs.map((d) => d.trim()).filter(Boolean)
       : (editingBaseDomain ? [editingBaseDomain] : []);
-    await sendBg({
+    const request = {
       type: 'POPUP_SAVE_ITEM',
       existingId: editingItemId || undefined,
       vaultId: $('edVault')?.value || undefined,
@@ -1197,58 +1239,83 @@ $('btnEdSave').addEventListener('click', async () => {
       domains: cleanDomains,
       username: resolvedUser,
       password: resolvedPass,
-      totpSecret: parsedOtp ? parsedOtp.secret : '',
+      totpSecret: rawTotp,
       notes: $('edNotes').value.trim(),
       devMeta
-    });
+    };
+    if (rawTotp) {
+      const preview = await sendBg({ type: 'POPUP_PREVIEW_OTP', raw: rawTotp });
+      if (editorSave !== ticket || revision !== editorOtpRevision) return;
+      if (!preview.valid) {
+        $('edErr').textContent = t('otp.invalidFormat');
+        return;
+      }
+    }
+    await sendBg(request);
+    if (editorSave !== ticket) return;
+
     closeSheet();
     showToast(t('app.savedEncrypted'));
     await refreshState();
   } catch (e) {
-    $('edErr').textContent = `保存失败：${e.message}`;
+    if (editorSave === ticket) $('edErr').textContent = `保存失败：${e.message}`;
+  } finally {
+    if (editorSave === ticket) setEditorSave(null);
   }
 });
 
+function setEditorSave(ticket) {
+  editorSave = ticket;
+  $('editorSheet').inert = !!ticket;
+  $('btnEdSave').disabled = !!ticket;
+}
+
 // MARK: - OTP Import (Clipboard Text/Image + Active Tab QR + File + Ctrl+V Paste)
-async function applyParsedOtpToEditor(rawText, sourceLabel) {
-  const parsed = parseOtpInput(rawText);
-  if (!parsed) {
-    $('edTotpPreview').textContent = t('otp.invalidFormat');
-    $('edTotpPreview').style.color = 'var(--danger)';
-    showToast(t('otp.invalidFormat'));
+// The desktop parses and computes a single code with the same core used at save time.
+// Keep the entire input in the editor, including non-default parameters and line breaks.
+async function applyParsedOtpToEditor(rawText, sourceLabel, revision) {
+  if (editorSave || revision !== editorOtpRevision || editorKind !== 'login') return false;
+  const preview = $('edTotpPreview');
+  preview.textContent = '';
+  if (!rawText.trim()) return false;
+  let otp;
+  try {
+    otp = await sendBg({ type: 'POPUP_PREVIEW_OTP', raw: rawText });
+  } catch (err) {
+    if (revision !== editorOtpRevision) return false;
+    preview.textContent = err.message;
+    preview.style.color = 'var(--danger)';
     return false;
   }
-  $('edTotp').value = parsed.secret;
-  if (!$('edTitle').value.trim() && parsed.issuer) $('edTitle').value = parsed.issuer;
-  if (!$('edUsername').value.trim() && parsed.account) $('edUsername').value = parsed.account;
-  const live = await computeWebCryptoTotp(parsed.secret);
-  const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
-  const msg = t('otp.importedSuccess', { source: sourceLabel, code: formatted, seconds: live?.remaining || 30 });
-  $('edTotpPreview').textContent = msg;
-  $('edTotpPreview').style.color = 'var(--ok)';
-  showToast(msg);
+  if (revision !== editorOtpRevision) return false;
+  if (!otp.valid) {
+    preview.textContent = t('otp.invalidFormat');
+    preview.style.color = 'var(--danger)';
+    if (sourceLabel) showToast(preview.textContent);
+    return false;
+  }
+  if (sourceLabel) {
+    $('edTotp').value = rawText;
+    if (!$('edTitle').value.trim() && otp.issuer) $('edTitle').value = otp.issuer;
+    if (!$('edUsername').value.trim() && !editingHasProtectedPrimaryUsername && otp.account) {
+      $('edUsername').value = otp.account;
+    }
+  }
+  const split = otp.digits.length / 2;
+  const code = otp.digits.slice(0, split) + ' ' + otp.digits.slice(split);
+  preview.textContent = t(sourceLabel ? 'otp.importedSuccess' : 'otp.liveValid',
+    { source: sourceLabel, code, seconds: otp.remaining });
+  preview.style.color = 'var(--ok)';
+  if (sourceLabel) showToast(preview.textContent);
   return true;
 }
 
-$('edTotp')?.addEventListener('input', async () => {
-  const val = $('edTotp').value.trim();
-  if (!val) {
-    $('edTotpPreview').textContent = '';
-    return;
-  }
-  const parsed = parseOtpInput(val);
-  if (!parsed) {
-    $('edTotpPreview').textContent = t('otp.invalidFormat');
-    $('edTotpPreview').style.color = 'var(--danger)';
-    return;
-  }
-  const live = await computeWebCryptoTotp(parsed.secret);
-  const formatted = live ? `${live.digits.slice(0, 3)} ${live.digits.slice(3)}` : '------';
-  $('edTotpPreview').textContent = t('otp.liveValid', { code: formatted, seconds: live?.remaining || 30 });
-  $('edTotpPreview').style.color = 'var(--ok)';
-});
+$('edTotp')?.addEventListener('input', () =>
+  !editorSave && applyParsedOtpToEditor($('edTotp').value, '', ++editorOtpRevision));
 
 $('btnEdTotpClipboard')?.addEventListener('click', async () => {
+  if (editorSave) return;
+  const revision = ++editorOtpRevision;
   try {
     if (navigator.clipboard?.read) {
       const items = await navigator.clipboard.read();
@@ -1258,15 +1325,15 @@ $('btnEdTotpClipboard')?.addEventListener('click', async () => {
           const blob = await item.getType(imgType);
           const qrText = await decodeQrFromImageBlob(blob);
           if (qrText) {
-            await applyParsedOtpToEditor(qrText, t('otp.srcClipboardImage'));
+            await applyParsedOtpToEditor(qrText, t('otp.srcClipboardImage'), revision);
             return;
           }
         }
         if (item.types.includes('text/plain')) {
           const blob = await item.getType('text/plain');
           const txt = (await blob.text()).trim();
-          if (txt && parseOtpInput(txt)) {
-            await applyParsedOtpToEditor(txt, t('otp.srcClipboardText'));
+          if (txt) {
+            await applyParsedOtpToEditor(txt, t('otp.srcClipboardText'), revision);
             return;
           }
         }
@@ -1275,7 +1342,7 @@ $('btnEdTotpClipboard')?.addEventListener('click', async () => {
     if (navigator.clipboard?.readText) {
       const txt = (await navigator.clipboard.readText()).trim();
       if (txt) {
-        await applyParsedOtpToEditor(txt, t('otp.srcClipboardText'));
+        await applyParsedOtpToEditor(txt, t('otp.srcClipboardText'), revision);
         return;
       }
     }
@@ -1286,6 +1353,8 @@ $('btnEdTotpClipboard')?.addEventListener('click', async () => {
 });
 
 $('btnEdTotpTabQr')?.addEventListener('click', async () => {
+  if (editorSave) return;
+  const revision = ++editorOtpRevision;
   try {
     const dataUrl = await new Promise((resolve, reject) => {
       chrome.tabs.captureVisibleTab(null, { format: 'png' }, (url) => {
@@ -1296,13 +1365,14 @@ $('btnEdTotpTabQr')?.addEventListener('click', async () => {
     const resp = await fetch(dataUrl);
     const blob = await resp.blob();
     const qrText = await decodeQrFromImageBlob(blob);
+    if (revision !== editorOtpRevision) return;
     if (!qrText) {
       $('edTotpPreview').textContent = t('otp.errNoQrInTab');
       $('edTotpPreview').style.color = 'var(--danger)';
       showToast(t('otp.errNoQrInTab'));
       return;
     }
-    await applyParsedOtpToEditor(qrText, t('otp.srcActiveTab'));
+    await applyParsedOtpToEditor(qrText, t('otp.srcActiveTab'), revision);
   } catch (e) {
     showToast(e.message);
   }
@@ -1311,14 +1381,16 @@ $('btnEdTotpTabQr')?.addEventListener('click', async () => {
 $('btnEdTotpFile')?.addEventListener('click', () => $('edTotpFileInput')?.click());
 $('edTotpFileInput')?.addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
-  if (!file) return;
+  if (!file || editorSave) return;
+  const revision = ++editorOtpRevision;
   try {
     const qrText = await decodeQrFromImageBlob(file);
+    if (revision !== editorOtpRevision) return;
     if (!qrText) {
       showToast(t('otp.errNoQrInImage'));
       return;
     }
-    await applyParsedOtpToEditor(qrText, t('otp.srcImageFile'));
+    await applyParsedOtpToEditor(qrText, t('otp.srcImageFile'), revision);
   } catch (err) {
     showToast(err.message);
   } finally {
@@ -1327,20 +1399,22 @@ $('edTotpFileInput')?.addEventListener('change', async (e) => {
 });
 
 $('editorSheet')?.addEventListener('paste', async (e) => {
-  if ($('editorForm').classList.contains('hidden')) return;
+  if (editorSave || $('editorForm').classList.contains('hidden')) return;
   const items = Array.from(e.clipboardData?.items || []);
   const imgItem = items.find((it) => it.type.startsWith('image/'));
   if (!imgItem) return;
   const blob = imgItem.getAsFile();
   if (!blob) return;
   e.preventDefault();
+  const revision = ++editorOtpRevision;
   try {
     const qrText = await decodeQrFromImageBlob(blob);
+    if (revision !== editorOtpRevision) return;
     if (!qrText) {
       showToast(t('otp.errNoQrInImage'));
       return;
     }
-    await applyParsedOtpToEditor(qrText, t('otp.srcClipboardImage'));
+    await applyParsedOtpToEditor(qrText, t('otp.srcClipboardImage'), revision);
   } catch (err) {
     showToast(err.message);
   }

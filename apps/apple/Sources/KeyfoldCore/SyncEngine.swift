@@ -38,8 +38,15 @@ public struct ReconstructedVaultState: Sendable, Equatable {
     public let deletedItems: [LoginItem]
     public let expiredDeletedItems: [LoginItem]
     public let conflicts: [ConflictBranch]
+    /// All non-permanently-deleted DAG head branches for multi-head items (including trashed items
+    /// that do not appear in UI `conflicts`) so restoring concurrently deleted items losslessly
+    /// unions passkeys across every merged parent revision (`F339`).
+    public let itemHeadBranches: [UUID: [LoginItem]]
     public let headRevisionHexes: [String]
     public let missingParentHex: String?
+    /// Exact SHA-256 digest of the `.kfobj` IDs actually loaded into this snapshot (`F342`),
+    /// eliminating any TOCTOU window against concurrent AutoFill extension writes.
+    public let objectsDigest: String
 
     public init(
         vaults: [VaultRecord],
@@ -48,8 +55,10 @@ public struct ReconstructedVaultState: Sendable, Equatable {
         deletedItems: [LoginItem] = [],
         expiredDeletedItems: [LoginItem] = [],
         conflicts: [ConflictBranch],
+        itemHeadBranches: [UUID: [LoginItem]] = [:],
         headRevisionHexes: [String],
-        missingParentHex: String?
+        missingParentHex: String?,
+        objectsDigest: String = ""
     ) {
         self.vaults = vaults
         self.items = items
@@ -57,8 +66,10 @@ public struct ReconstructedVaultState: Sendable, Equatable {
         self.deletedItems = deletedItems
         self.expiredDeletedItems = expiredDeletedItems
         self.conflicts = conflicts
+        self.itemHeadBranches = itemHeadBranches
         self.headRevisionHexes = headRevisionHexes
         self.missingParentHex = missingParentHex
+        self.objectsDigest = objectsDigest
     }
 }
 
@@ -253,13 +264,20 @@ public enum SyncEngine {
         now: Date = Date()
     ) throws -> ReconstructedVaultState {
         let sealedObjects = try storage.loadAllSealedObjects(spaceID: spaceID)
+        let snapshotDigest = EncryptedVaultStorage.digest(forObjectIDs: sealedObjects.map(\.objectIDHex))
         let records = try authenticateRecords(
             sealedObjects,
             rootKey: rootKey,
             vaultID: vaultID,
             generation: generation
         )
-        return try evaluateHistory(records: records, vaultID: vaultID, generation: generation, now: now)
+        return try evaluateHistory(
+            records: records,
+            vaultID: vaultID,
+            generation: generation,
+            now: now,
+            objectsDigest: snapshotDigest
+        )
     }
 
     /// Runs a full bidirectional encrypted sync cycle over ANY `CiphertextTransport`
@@ -358,6 +376,7 @@ public enum SyncEngine {
         let existingIDs = Set(existingLocal.map(\.objectIDHex))
         fetchedVerified.removeAll { existingIDs.contains($0.objectIDHex) }
         let combinedRaw = existingLocal + fetchedVerified
+        let combinedDigest = EncryptedVaultStorage.digest(forObjectIDs: combinedRaw.map(\.objectIDHex))
         let allAuthRecords = try authenticateRecords(
             combinedRaw,
             rootKey: rootKey,
@@ -367,7 +386,8 @@ public enum SyncEngine {
         let reconstructed = try evaluateHistory(
             records: allAuthRecords,
             vaultID: vaultID,
-            generation: generation
+            generation: generation,
+            objectsDigest: combinedDigest
         )
 
         if let missingParent = reconstructed.missingParentHex {
@@ -397,8 +417,10 @@ public enum SyncEngine {
                 deletedItems: localOnlyReconstructed.deletedItems,
                 expiredDeletedItems: localOnlyReconstructed.expiredDeletedItems,
                 conflicts: localOnlyReconstructed.conflicts,
+                itemHeadBranches: localOnlyReconstructed.itemHeadBranches,
                 headRevisionHexes: localOnlyReconstructed.headRevisionHexes,
-                missingParentHex: missingParent
+                missingParentHex: missingParent,
+                objectsDigest: localOnlyReconstructed.objectsDigest
             ))
         }
 
@@ -586,9 +608,13 @@ public enum SyncEngine {
         records: [AuthenticatedRecord],
         vaultID: Data,
         generation: UInt32,
-        now: Date = Date()
+        now: Date = Date(),
+        objectsDigest: String = ""
     ) throws -> ReconstructedVaultState {
         let scope = RustCryptoCore.computeSyncScope(vaultID: vaultID, generation: generation)
+        let resolvedDigest = objectsDigest.isEmpty
+            ? EncryptedVaultStorage.digest(forObjectIDs: records.map(\.objectIDHex))
+            : objectsDigest
 
         var vaultGroups: [UUID: [AuthenticatedRecord]] = [:]
         var itemGroups: [UUID: [AuthenticatedRecord]] = [:]
@@ -607,6 +633,7 @@ public enum SyncEngine {
         var deletedItems: [LoginItem] = []
         var expiredDeletedItems: [LoginItem] = []
         var conflicts: [ConflictBranch] = []
+        var itemHeadBranches: [UUID: [LoginItem]] = [:]
         var allHeads: [String] = []
 
         // 1. Evaluate Vault DAGs
@@ -690,6 +717,13 @@ public enum SyncEngine {
                     }
                 }
 
+                if headItems.count > 1 {
+                    let nonPurged = headItems.filter { !$0.isPermanentlyDeleted }
+                    if !nonPurged.isEmpty {
+                        itemHeadBranches[itemID] = nonPurged
+                    }
+                }
+
                 if var primary = activeHeads.first {
                     normalizeVault(&primary)
                     resolvedItems.append(primary)
@@ -735,8 +769,10 @@ public enum SyncEngine {
             deletedItems: deletedItems,
             expiredDeletedItems: expiredDeletedItems,
             conflicts: conflicts,
+            itemHeadBranches: itemHeadBranches,
             headRevisionHexes: allHeads,
-            missingParentHex: nil
+            missingParentHex: nil,
+            objectsDigest: resolvedDigest
         )
     }
 }

@@ -529,6 +529,21 @@ pub enum ExtraFieldType {
     Address,
 }
 
+impl ExtraFieldType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Question => "question",
+            Self::Password => "password",
+            Self::Otp => "otp",
+            Self::Text => "text",
+            Self::Url => "url",
+            Self::Email => "email",
+            Self::Tel => "tel",
+            Self::Address => "address",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtraField {
@@ -688,6 +703,90 @@ pub struct QuickCopySnippet {
 pub const RECENTLY_DELETED_RETENTION_DAYS: u64 = 30;
 pub const RECENTLY_DELETED_RETENTION_MS: u64 = RECENTLY_DELETED_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
+fn default_cose_alg() -> i32 {
+    -7
+}
+
+/// Synced WebAuthn / FIDO2 Passkey stored inside a `LoginItem` (1Password-compatible model:
+/// supports both passkey-only passwordless logins and passkey + password + TOTP logins).
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PasskeyRecord {
+    pub credential_id: String,
+    pub rp_id: String,
+    #[serde(default)]
+    pub rp_name: String,
+    #[serde(default)]
+    pub user_handle: String,
+    #[serde(default)]
+    pub user_name: String,
+    #[serde(default)]
+    pub user_display_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub private_key_pkcs8: String,
+    #[serde(default = "default_cose_alg")]
+    pub cose_algorithm: i32,
+    #[serde(default)]
+    pub created_at_ms: i64,
+    #[serde(default)]
+    pub last_used_at_ms: i64,
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hmac_secret: String,
+}
+
+impl std::fmt::Debug for PasskeyRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasskeyRecord")
+            .field("rp_id", &self.rp_id)
+            .field("user_name", &self.user_name)
+            .field("credential_id_prefix", &self.credential_id.chars().take(8).collect::<String>())
+            .field("private_key_pkcs8", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl PasskeyRecord {
+    pub fn redacted_for_ui(&self) -> Self {
+        let mut copy = self.clone();
+        copy.private_key_pkcs8.clear();
+        copy.hmac_secret.clear();
+        copy
+    }
+
+    pub fn public_summary_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "credentialId": self.credential_id,
+            "rpId": self.rp_id,
+            "rpName": self.rp_name,
+            "userHandle": self.user_handle,
+            "userName": self.user_name,
+            "userDisplayName": self.user_display_name,
+            "coseAlgorithm": self.cose_algorithm,
+            "createdAtMs": self.created_at_ms,
+            "lastUsedAtMs": self.last_used_at_ms,
+            "origin": self.origin,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedEndpointDTO {
+    pub host: String,
+    pub uri_host: String,
+    pub port: String,
+    #[serde(default)]
+    pub jump_host: String,
+    #[serde(default)]
+    pub db_engine: String,
+    #[serde(default)]
+    pub database_name: String,
+    #[serde(default)]
+    pub default_db_port: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginItem {
@@ -725,6 +824,8 @@ pub struct LoginItem {
     pub is_favorite: bool,
     #[serde(default)]
     pub sections: Vec<FieldSection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passkeys: Vec<PasskeyRecord>,
     #[serde(default = "now_unix_ms")]
     pub updated_at_ms: u64,
     #[serde(default = "now_unix_ms")]
@@ -742,6 +843,10 @@ pub struct LoginItem {
     /// Runtime-only DAG head revision IDs populated by `sync::evaluate_history`.
     #[serde(skip)]
     pub head_revision_ids: Vec<[u8; 32]>,
+    /// UI-only core-resolved endpoint populated exclusively by `redacted_for_ui` (`F1256`).
+    /// Never written to encrypted vault records (`None` on stored items).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_endpoint: Option<ResolvedEndpointDTO>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -757,6 +862,55 @@ fn default_true() -> bool {
 }
 
 impl LoginItem {
+    /// Returns a UI-safe clone with all Passkey private keys and HMAC secrets stripped
+    /// so WebView JavaScript never receives raw Passkey key material.
+    pub fn redacted_for_ui(&self) -> Self {
+        let mut copy = self.clone();
+        copy.passkeys = self.passkeys.iter().map(PasskeyRecord::redacted_for_ui).collect();
+        copy.resolved_endpoint = if matches!(self.item_kind, VaultItemKind::Server | VaultItemKind::Database)
+            && !self.dev_meta.host.trim().is_empty()
+        {
+            let ep = keyfold_migration::resolve_dev_endpoint(&self.dev_meta.host, &self.dev_meta.port);
+            let jump_host = keyfold_migration::resolve_dev_jump_host(&self.dev_meta.jump_host);
+            let db = keyfold_migration::resolve_dev_database(
+                &self.dev_meta.host,
+                &self.dev_meta.db_engine,
+                &self.dev_meta.database_name,
+            );
+            Some(ResolvedEndpointDTO {
+                host: ep.host,
+                uri_host: ep.uri_host,
+                port: ep.port,
+                jump_host,
+                db_engine: db.db_engine,
+                database_name: db.database_name,
+                default_db_port: db.default_port.to_string(),
+            })
+        } else {
+            None
+        };
+        copy
+    }
+
+    pub fn has_passkeys(&self) -> bool {
+        self.item_kind == VaultItemKind::Login && !self.passkeys.is_empty()
+    }
+
+    pub fn is_passkey_only(&self) -> bool {
+        self.has_passkeys() && self.password.is_empty()
+    }
+
+    /// Returns true when the item carries a non-blank protected primary username field
+    /// assigned by the migration core (`PRIMARY_PROTECTED_USERNAME_FIELD_ID`, `F1131`).
+    pub fn has_protected_primary_username(&self) -> bool {
+        self.username.trim().is_empty()
+            && self.sections.iter().flat_map(|s| &s.fields).any(|f| {
+                f.field_type == ExtraFieldType::Password
+                    && f.id.eq_ignore_ascii_case(keyfold_migration::PRIMARY_PROTECTED_USERNAME_FIELD_ID)
+                    && !f.value.trim().is_empty()
+            })
+    }
+
     pub fn is_expired_in_recently_deleted(&self, now_ms: u64) -> bool {
         if !self.is_deleted || self.is_permanently_deleted {
             return false;
@@ -858,16 +1012,16 @@ impl LoginItem {
                 }
             }
             VaultItemKind::Server => {
-                let host = if m.host.trim().is_empty() {
+                let raw_host = if m.host.trim().is_empty() {
                     self.primary_domain().trim()
                 } else {
                     m.host.trim()
                 };
-                let port = m.port.trim();
-                let addr = if port.is_empty() || port == "22" {
-                    host.to_string()
+                let ep = keyfold_migration::resolve_dev_endpoint(raw_host, &m.port);
+                let addr = if ep.port.is_empty() || ep.port == "22" {
+                    ep.host
                 } else {
-                    format!("{host}:{port}")
+                    format!("{}:{}", ep.uri_host, ep.port)
                 };
                 if self.username.trim().is_empty() {
                     addr
@@ -876,11 +1030,14 @@ impl LoginItem {
                 }
             }
             VaultItemKind::Database => {
-                let eng = m.db_engine.trim();
-                let target = if m.database_name.trim().is_empty() {
-                    m.host.trim().to_string()
+                let ep = keyfold_migration::resolve_dev_endpoint(&m.host, &m.port);
+                let db = keyfold_migration::resolve_dev_database(&m.host, &m.db_engine, &m.database_name);
+                let eng = db.db_engine.trim();
+                let host = if ep.host.is_empty() { m.host.trim() } else { ep.host.as_str() };
+                let target = if db.database_name.is_empty() {
+                    host.to_string()
                 } else {
-                    format!("{}/{}", m.host.trim(), m.database_name.trim())
+                    format!("{host}/{}", db.database_name)
                 };
                 if eng.is_empty() {
                     target
@@ -932,7 +1089,11 @@ impl LoginItem {
                 }
             }
             VaultItemKind::Server => {
-                let host = m.host.trim();
+                if m.host.trim().is_empty() {
+                    return None;
+                }
+                let ep = keyfold_migration::resolve_dev_endpoint(&m.host, &m.port);
+                let host = ep.host.as_str();
                 if host.is_empty() {
                     return None;
                 }
@@ -941,14 +1102,15 @@ impl LoginItem {
                 } else {
                     self.username.trim()
                 };
-                let port = m.port.trim();
+                let port = ep.port.as_str();
                 let port_arg = if !port.is_empty() && port != "22" {
                     format!(" -p {port}")
                 } else {
                     String::new()
                 };
-                let jump_arg = if !m.jump_host.trim().is_empty() {
-                    format!(" -J {}", m.jump_host.trim())
+                let jump = keyfold_migration::resolve_dev_jump_host(&m.jump_host);
+                let jump_arg = if !jump.is_empty() {
+                    format!(" -J {jump}")
                 } else {
                     String::new()
                 };
@@ -960,13 +1122,18 @@ impl LoginItem {
                 })
             }
             VaultItemKind::Database => {
-                let host = m.host.trim();
+                if m.host.trim().is_empty() {
+                    return None;
+                }
+                let ep = keyfold_migration::resolve_dev_endpoint(&m.host, &m.port);
+                let db_meta = keyfold_migration::resolve_dev_database(&m.host, &m.db_engine, &m.database_name);
+                let host = ep.uri_host.as_str();
                 if host.is_empty() {
                     return None;
                 }
-                let eng = m.db_engine.to_ascii_lowercase();
-                let port = m.port.trim();
-                let db = m.database_name.trim();
+                let eng = db_meta.db_engine.to_ascii_lowercase();
+                let port = ep.port.as_str();
+                let db = db_meta.database_name.as_str();
                 if eng.contains("redis") {
                     let p = if port.is_empty() { "6379" } else { port };
                     let auth = if self.password.is_empty() {
@@ -988,7 +1155,7 @@ impl LoginItem {
                         masked_hint: format!("mongodb://{}:••••@{host}:{p}/{db}", self.username),
                         value: format!("mongodb://{}:{}@{host}:{p}/{db}", self.username, self.password),
                     })
-                } else if eng.contains("mysql") {
+                } else if eng.contains("mysql") || eng.contains("maria") {
                     let p = if port.is_empty() { "3306" } else { port };
                     Some(QuickCopySnippet {
                         label: "复制 MySQL DSN".to_string(),
@@ -1043,6 +1210,14 @@ pub struct PlatformGroup {
     pub accounts: Vec<LoginItem>,
 }
 
+impl PlatformGroup {
+    pub fn redacted_for_ui(&self) -> Self {
+        let mut copy = self.clone();
+        copy.accounts = self.accounts.iter().map(LoginItem::redacted_for_ui).collect();
+        copy
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictBranch {
@@ -1050,6 +1225,14 @@ pub struct ConflictBranch {
     pub item_title: String,
     pub domain: String,
     pub branches: Vec<LoginItem>,
+}
+
+impl ConflictBranch {
+    pub fn redacted_for_ui(&self) -> Self {
+        let mut copy = self.clone();
+        copy.branches = self.branches.iter().map(LoginItem::redacted_for_ui).collect();
+        copy
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1089,6 +1272,7 @@ pub struct SyncPersistenceState {
 #[serde(rename_all = "camelCase")]
 pub struct CreatedIdentityReceipt {
     pub profile: IdentityProfile,
+    pub session_epoch: u64,
     pub emergency_kit_string: String,
     pub emergency_kit_groups: Vec<String>,
 }
@@ -1149,4 +1333,117 @@ pub struct ChromeBridgeStatus {
     pub manifest_path: String,
     pub browsers: Vec<ChromeBrowserRegistration>,
     pub platform: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quick_copy_and_redacted_ui_use_core_resolved_endpoint() {
+        let mut db_meta = DevCredentialMeta::default();
+        db_meta.db_engine = "PostgreSQL".into();
+        db_meta.host = "db.example:6432".into();
+        db_meta.database_name = "orders".into();
+        let db_item = LoginItem {
+            record_type: default_item_record_type(),
+            id: "db1".into(),
+            vault_id: "v1".into(),
+            is_archived: false,
+            is_deleted: false,
+            is_permanently_deleted: false,
+            deleted_at_ms: None,
+            archived_at_ms: None,
+            item_kind: VaultItemKind::Database,
+            title: "DB".into(),
+            domains: Vec::new(),
+            username: "dba".into(),
+            password: "pw".into(),
+            notes: String::new(),
+            dev_meta: db_meta,
+            is_favorite: false,
+            sections: Vec::new(),
+            passkeys: Vec::new(),
+            updated_at_ms: 0,
+            last_used_at_ms: 0,
+            revision_id_base64: String::new(),
+            object_id_hex: String::new(),
+            author_device_name: "Windows".into(),
+            key_generation: 1,
+            dual_signature_verified: true,
+            head_revision_ids: Vec::new(),
+            resolved_endpoint: None,
+        };
+        assert_eq!(
+            db_item.quick_copy_snippet().unwrap().value,
+            "postgresql://dba:pw@db.example:6432/orders"
+        );
+        let ui_db = db_item.redacted_for_ui();
+        assert_eq!(ui_db.dev_meta.host, "db.example:6432");
+        assert_eq!(
+            ui_db.resolved_endpoint,
+            Some(ResolvedEndpointDTO {
+                host: "db.example".into(),
+                uri_host: "db.example".into(),
+                port: "6432".into(),
+                jump_host: String::new(),
+                db_engine: "PostgreSQL".into(),
+                database_name: "orders".into(),
+                default_db_port: "5432".into(),
+            })
+        );
+
+        let mut srv_item = db_item;
+        srv_item.item_kind = VaultItemKind::Server;
+        srv_item.username = "ops".into();
+        srv_item.dev_meta = DevCredentialMeta::default();
+        srv_item.dev_meta.host = "srv.example:2222".into();
+        srv_item.dev_meta.jump_host = "jump1.example\njump2.example".into();
+        assert_eq!(
+            srv_item.quick_copy_snippet().unwrap().value,
+            "ssh -J jump1.example ops@srv.example -p 2222"
+        );
+        assert_eq!(srv_item.subtitle_text(), "ops@srv.example:2222");
+        assert_eq!(srv_item.redacted_for_ui().resolved_endpoint.unwrap().jump_host, "jump1.example");
+    }
+
+    #[test]
+    fn f1291_database_quick_copy_uses_dsn_engine_and_name_when_fields_empty() {
+        let mut dsn_meta = DevCredentialMeta::default();
+        dsn_meta.host = "mysql://db.example/orders".into();
+        let dsn_item = LoginItem {
+            record_type: "item".into(),
+            id: "db-dsn-1291".into(),
+            vault_id: "v1".into(),
+            is_archived: false,
+            is_deleted: false,
+            is_permanently_deleted: false,
+            deleted_at_ms: None,
+            archived_at_ms: None,
+            item_kind: VaultItemKind::Database,
+            title: "MySQL Orders".into(),
+            domains: Vec::new(),
+            username: "dba".into(),
+            password: "pw".into(),
+            notes: String::new(),
+            dev_meta: dsn_meta,
+            is_favorite: false,
+            sections: Vec::new(),
+            passkeys: Vec::new(),
+            updated_at_ms: 0,
+            last_used_at_ms: 0,
+            revision_id_base64: String::new(),
+            object_id_hex: String::new(),
+            author_device_name: "Windows".into(),
+            key_generation: 1,
+            dual_signature_verified: true,
+            head_revision_ids: Vec::new(),
+            resolved_endpoint: None,
+        };
+        assert_eq!(
+            dsn_item.quick_copy_snippet().unwrap().value,
+            "mysql://dba:pw@db.example:3306/orders",
+            "Database quick_copy_snippet must derive MySQL engine, default port 3306, and DB name from DSN host (`F1291`)"
+        );
+    }
 }

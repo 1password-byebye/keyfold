@@ -184,6 +184,17 @@
     </div>
   </div>
 
+  <!-- Covers the window while an import is being committed. Editing is refused during an
+       import, so everything that would be refused is put out of reach. Locking stays possible. -->
+  <div id="importOverlay" class="import-overlay hidden" role="alertdialog" aria-modal="true" tabindex="-1">
+    <div class="import-overlay-card">
+      <div class="import-overlay-spinner" aria-hidden="true"></div>
+      <h3 data-i18n="migrate.committing">正在加密保存记录…</h3>
+      <p data-i18n="migrate.busy">正在导入，请等导入完成后再操作</p>
+      <button id="btnImportOverlayLock" class="btn" type="button" tabindex="-1"><i data-icon="lock"></i><span data-i18n="app.lock">锁定</span></button>
+    </div>
+  </div>
+
   <!-- Universal Modal Container -->
   <div id="modalBackdrop" class="modal-backdrop hidden">
     <div id="modalDialog" class="modal-dialog">

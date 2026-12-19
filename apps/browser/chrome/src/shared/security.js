@@ -11,10 +11,10 @@ const EXACT_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
  * Security invariants:
  * - Enforces HTTPS (permits HTTP strictly on `localhost` / `127.0.0.1` for local dev).
  * - Blocks cross-origin iframes (prevents invisible third-party iframe credential harvesting).
- * - Blocks Punycode (`xn--`) and non-ASCII IDN homograph phishing domains.
+ * - Excludes Punycode and non-ASCII domains from password matching.
  * - Returns exact lowercase ASCII hostname only (zero fuzzy or wildcard matching).
  */
-export function validateOriginAndDomain(tabUrl, frameUrl) {
+export function validateOriginAndDomain(tabUrl, frameUrl, senderOrigin = undefined, purpose = 'password') {
   if (!tabUrl || typeof tabUrl !== 'string') {
     return { ok: false, reason: 'no_active_url', message: '当前标签页无有效网页地址' };
   }
@@ -52,21 +52,40 @@ export function validateOriginAndDomain(tabUrl, frameUrl) {
     }
   }
 
-  const domainCheck = normalizeExactDomain(host);
+  // Enforce browser-reported security origin when called from a content script so
+  // CSP-sandboxed documents with opaque `sender.origin === "null"` are strictly rejected (`F272`).
+  if (senderOrigin !== undefined) {
+    if (typeof senderOrigin !== 'string' || !senderOrigin || senderOrigin === 'null' || senderOrigin !== top.origin) {
+      return {
+        ok: false,
+        reason: 'opaque_or_mismatched_origin',
+        domain: host,
+        message: '已阻断不透明源或来源不匹配的文档请求'
+      };
+    }
+  }
+
+  // WebAuthn forwards the browser's exact ASCII host, including A-labels and
+  // a possible DNS root dot. The desktop core validates the RP against it.
+  const passkey = purpose === 'passkey';
+  const domainCheck = checkAsciiHost(passkey && host.endsWith('.') ? host.slice(0, -1) : host, passkey);
   if (!domainCheck.ok) {
     return domainCheck;
   }
 
   return {
     ok: true,
-    domain: domainCheck.domain,
+    domain: host,
     origin: top.origin,
     isLoopback
   };
 }
 
 export function normalizeExactDomain(input) {
-  const clean = String(input || '').trim().toLowerCase();
+  return checkAsciiHost(String(input || '').trim().toLowerCase(), false);
+}
+
+function checkAsciiHost(clean, passkey) {
   if (!clean || clean.length > 253) {
     return { ok: false, reason: 'invalid_domain', message: '无效域名格式' };
   }
@@ -84,11 +103,11 @@ export function normalizeExactDomain(input) {
     return { ok: true, domain: clean };
   }
   const labels = clean.split('.');
-  if (labels.length < 2) {
+  if (!passkey && labels.length < 2) {
     return { ok: false, reason: 'invalid_domain', domain: clean, message: '需为完整域名（如 github.com）' };
   }
   for (const label of labels) {
-    if (label.startsWith('xn--')) {
+    if (!passkey && label.startsWith('xn--')) {
       return {
         ok: false,
         reason: 'homograph_punycode',
@@ -891,7 +910,15 @@ function safePercentDecode(s) {
   }
 }
 
-export function formatServerAddress(meta = {}) {
+export function formatServerAddress(meta = {}, resolvedEndpoint = null) {
+  if (resolvedEndpoint) {
+    const h = String(resolvedEndpoint.host || '').trim();
+    if (!h) return '';
+    const p = String(resolvedEndpoint.port || '').trim();
+    if (!p || p === '22') return h;
+    const uriHost = String(resolvedEndpoint.uriHost || h).trim();
+    return `${uriHost}:${p}`;
+  }
   const h = String(meta?.host || '').trim();
   if (!h) return '';
   const p = String(meta?.port || '').trim();
@@ -918,11 +945,22 @@ export function parseServerAddress(baseMeta = {}, raw = '', currentUsername = ''
   };
 }
 
-export function formatDatabaseAddress(meta = {}) {
+export function formatDatabaseAddress(meta = {}, resolvedEndpoint = null) {
+  const db = String(
+    resolvedEndpoint && resolvedEndpoint.databaseName !== undefined
+      ? resolvedEndpoint.databaseName
+      : (meta?.databaseName || '')
+  ).trim();
+  if (resolvedEndpoint) {
+    const uriHost = String(resolvedEndpoint.uriHost || resolvedEndpoint.host || '').trim();
+    if (!uriHost) return '';
+    const p = String(resolvedEndpoint.port || '').trim();
+    const hostPart = p ? `${uriHost}:${p}` : uriHost;
+    return db ? `${hostPart}/${db}` : hostPart;
+  }
   const h = String(meta?.host || '').trim();
   if (!h) return '';
   const p = String(meta?.port || '').trim();
-  const db = String(meta?.databaseName || '').trim();
   const hostPart = p ? (h.includes(':') && !h.startsWith('[') ? `[${h}]:${p}` : `${h}:${p}`) : h;
   return db ? `${hostPart}/${db}` : hostPart;
 }
@@ -1003,4 +1041,10 @@ export function parseDatabaseAddress(
   meta.port = !host ? '' : (port || (engine ? defaultDbPort(engine) : ''));
   meta.databaseName = dbName;
   return { meta, username: resolvedUser, password: resolvedPass };
+}
+
+// A passkey belongs to the independent WebAuthn picker. Older desktop versions
+// may omit hasPassword, so keep their existing login choices available.
+export function accountsForFill(accounts, otpOnly) {
+  return (accounts || []).filter(account => otpOnly ? account.hasTotp : account.hasPassword !== false);
 }

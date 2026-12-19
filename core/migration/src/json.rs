@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-const MAX_DEPTH: usize = 64;
+/// How deep a value may nest. Whatever searches a parsed value can rely on it.
+pub(crate) const MAX_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum JsonValue {
@@ -41,9 +42,17 @@ impl JsonValue {
 
     pub fn as_string_lossy(&self) -> Option<String> {
         match self {
+            Self::Float(f) if f.is_finite() => Some(f.to_string()),
+            _ => self.exact_scalar_string(),
+        }
+    }
+
+    /// Values that can be stored as text without inventing a rounded
+    /// credential. Float also represents integers outside the i64 range.
+    pub(crate) fn exact_scalar_string(&self) -> Option<String> {
+        match self {
             Self::String(s) => Some(s.clone()),
             Self::Int(n) => Some(n.to_string()),
-            Self::Float(f) if f.is_finite() => Some(f.to_string()),
             Self::Bool(b) => Some(b.to_string()),
             _ => None,
         }
@@ -161,20 +170,41 @@ pub fn jstr(s: impl Into<String>) -> JsonValue {
     JsonValue::String(s.into())
 }
 
+/// Why a document was refused by [`parse_json_checked`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsonParseError {
+    Syntax,
+    /// An object repeats a member name. RFC 8259 leaves the result undefined, and keeping only
+    /// one of the values would silently drop the other (for example one of two `credentials`
+    /// arrays), so the document is refused instead of being imported in part.
+    DuplicateMember,
+}
+
+/// Parses `input`, refusing documents with a repeated object member name.
 pub fn parse_json(input: &str) -> Option<JsonValue> {
+    parse_json_checked(input).ok()
+}
+
+/// Same as [`parse_json`], reporting why the document was refused.
+pub fn parse_json_checked(input: &str) -> Result<JsonValue, JsonParseError> {
     let clean = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     let mut parser = Parser {
         src: clean,
         bytes: clean.as_bytes(),
         pos: 0,
         depth: 0,
+        duplicate_member: false,
     };
-    let val = parser.parse_value()?;
+    let parsed = parser.parse_value();
+    if parser.duplicate_member {
+        return Err(JsonParseError::DuplicateMember);
+    }
+    let val = parsed.ok_or(JsonParseError::Syntax)?;
     parser.skip_ws();
     if parser.pos == parser.bytes.len() {
-        Some(val)
+        Ok(val)
     } else {
-        None
+        Err(JsonParseError::Syntax)
     }
 }
 
@@ -183,6 +213,7 @@ struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
     depth: usize,
+    duplicate_member: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -237,18 +268,26 @@ impl<'a> Parser<'a> {
         if self.peek() == Some(b'-') {
             self.bump();
         }
-        let mut has_digit = false;
         let mut is_float = false;
-        while let Some(b) = self.peek() {
-            if b.is_ascii_digit() {
-                has_digit = true;
+        match self.peek()? {
+            b'0' => {
                 self.bump();
-            } else {
-                break;
+                // RFC 8259 §6 forbids leading zeros (`00`, `01`, `-01`, `00.5`, `01e2`, `F1191`).
+                if self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                    return None;
+                }
             }
-        }
-        if !has_digit {
-            return None;
+            b'1'..=b'9' => {
+                self.bump();
+                while let Some(b) = self.peek() {
+                    if b.is_ascii_digit() {
+                        self.bump();
+                    } else {
+                        break;
+                    }
+                }
+            }
+            _ => return None,
         }
         if self.peek() == Some(b'.') {
             is_float = true;
@@ -302,6 +341,10 @@ impl<'a> Parser<'a> {
     fn parse_hex4(&mut self) -> Option<u16> {
         let end = self.pos.checked_add(4)?;
         let hex = self.src.get(self.pos..end)?;
+        // RFC 8259 §7 requires exactly four ASCII hex digits; reject `+`/`-` accepted by `from_str_radix` (`F1196`).
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let val = u16::from_str_radix(hex, 16).ok()?;
         self.pos = end;
         Some(val)
@@ -411,7 +454,10 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let val = self.parse_value()?;
-            map.insert(key, val);
+            if map.insert(key, val).is_some() {
+                self.duplicate_member = true;
+                return None;
+            }
             self.skip_ws();
             match self.bump()? {
                 b',' => continue,
@@ -422,5 +468,25 @@ impl<'a> Parser<'a> {
                 _ => return None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_member_names_are_refused() {
+        for doc in [
+            r#"{"a":1,"a":2}"#,
+            r#"{"items":[{"credentials":[1],"credentials":[2]}]}"#,
+            r#"{"a":{"b":null,"b":null}}"#,
+            "{\"a\":1,\"\\u0061\":2}",
+        ] {
+            assert_eq!(parse_json_checked(doc), Err(JsonParseError::DuplicateMember), "{doc}");
+            assert!(parse_json(doc).is_none(), "{doc}");
+        }
+        assert!(parse_json(r#"{"a":1,"A":2,"b":{"a":3}}"#).is_some());
+        assert_eq!(parse_json_checked("{"), Err(JsonParseError::Syntax));
     }
 }

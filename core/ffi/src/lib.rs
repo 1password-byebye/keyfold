@@ -706,6 +706,153 @@ pub extern "C" fn keyfold_sync_compute_scope(
     })
 }
 
+/* ---- WebAuthn / FIDO2 Synced Passkeys (keyfold_crypto::passkey) ---- */
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_passkey_create(
+    rp_id_utf8: *const u8,
+    rp_id_len: usize,
+    user_verified: bool,
+    out_credential_id: *mut KeyfoldBuffer,
+    out_private_key_pkcs8: *mut KeyfoldBuffer,
+    out_authenticator_data: *mut KeyfoldBuffer,
+    out_attestation_object: *mut KeyfoldBuffer,
+    out_public_key_spki: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let rp_id = unsafe { read_utf8(rp_id_utf8, rp_id_len)? };
+        let created = keyfold_crypto::create_passkey_credential(rp_id, user_verified)
+            .map_err(map_err)?;
+        unsafe {
+            write_buffer(out_credential_id, created.credential_id)?;
+            write_buffer(
+                out_private_key_pkcs8,
+                created.private_key_pkcs8.as_der().to_vec(),
+            )?;
+            write_buffer(out_authenticator_data, created.authenticator_data)?;
+            write_buffer(out_attestation_object, created.attestation_object)?;
+            write_buffer(out_public_key_spki, created.public_key_spki_der)?;
+        }
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_passkey_sign_assertion(
+    pkcs8_ptr: *const u8,
+    pkcs8_len: usize,
+    rp_id_utf8: *const u8,
+    rp_id_len: usize,
+    client_data_hash: *const u8,
+    user_verified: bool,
+    out_authenticator_data: *mut KeyfoldBuffer,
+    out_signature_der: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let pkcs8 = unsafe { read_slice(pkcs8_ptr, pkcs8_len)? };
+        let rp_id = unsafe { read_utf8(rp_id_utf8, rp_id_len)? };
+        let cdh = unsafe { read_fixed::<32>(client_data_hash)? };
+        let assertion =
+            keyfold_crypto::sign_passkey_assertion(pkcs8, rp_id, &cdh, user_verified)
+                .map_err(map_err)?;
+        unsafe {
+            write_buffer(out_authenticator_data, assertion.authenticator_data)?;
+            write_buffer(out_signature_der, assertion.signature_der)?;
+        }
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_passkey_validate_rp_id(
+    rp_id_utf8: *const u8,
+    rp_id_len: usize,
+    origin_host_utf8: *const u8,
+    origin_host_len: usize,
+    out_normalized_rp_id_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let rp_id = unsafe { read_utf8(rp_id_utf8, rp_id_len)? };
+        let origin_host = unsafe { read_utf8(origin_host_utf8, origin_host_len)? };
+        let normalized = keyfold_crypto::validate_rp_id_for_origin(rp_id, origin_host)
+            .map_err(map_err)?;
+        unsafe { write_buffer(out_normalized_rp_id_utf8, normalized.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_passkey_validate_web_origin(
+    origin_utf8: *const u8,
+    origin_len: usize,
+    origin_host_utf8: *const u8,
+    origin_host_len: usize,
+    rp_id_utf8: *const u8,
+    rp_id_len: usize,
+    out_normalized_rp_id_utf8: *mut KeyfoldBuffer,
+    out_canonical_origin_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        if out_normalized_rp_id_utf8.is_null() || out_canonical_origin_utf8.is_null() {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        let origin = unsafe { read_utf8(origin_utf8, origin_len)? };
+        let origin_host = unsafe { read_utf8(origin_host_utf8, origin_host_len)? };
+        let rp_id = unsafe { read_utf8(rp_id_utf8, rp_id_len)? };
+        let (validated_rp, canonical_origin) =
+            keyfold_crypto::validate_passkey_web_origin(origin, origin_host, rp_id)
+                .map_err(map_err)?;
+        unsafe {
+            write_buffer(out_normalized_rp_id_utf8, validated_rp.into_bytes())?;
+            write_buffer(out_canonical_origin_utf8, canonical_origin.into_bytes())?;
+        }
+        Ok(KF_OK)
+    })
+}
+
+#[repr(C)]
+pub struct KeyfoldPasskeyTimes {
+    pub created_at_ms: i64,
+    pub last_used_at_ms: i64,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_complete_passkey_times(
+    created: i64, last_used: i64, other_created: i64, other_used: i64,
+) -> KeyfoldPasskeyTimes {
+    let (created_at_ms, last_used_at_ms) = keyfold_migration::merge::completed_passkey_times(
+        created, last_used, other_created, other_used,
+    );
+    KeyfoldPasskeyTimes { created_at_ms, last_used_at_ms }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_password_capture_rank(has_password: bool, matches_submitted: bool) -> u8 {
+    keyfold_migration::domain::password_capture_rank(has_password, matches_submitted)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_passkey_is_autofill_domain(rp_id_utf8: *const u8, rp_id_len: usize) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(rp) = (unsafe { read_utf8(rp_id_utf8, rp_id_len) }) else { return false; };
+        keyfold_migration::domain::passkey_autofill_domain(rp).as_deref() == Some(rp)
+    })).unwrap_or(false)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_passkey_validate_pkcs8(
+    der_ptr: *const u8,
+    der_len: usize,
+    out_canonical_pkcs8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let der = unsafe { read_slice(der_ptr, der_len)? };
+        let parsed = keyfold_crypto::PasskeyPrivateKeyPkcs8::from_der(der).map_err(map_err)?;
+        unsafe { write_buffer(out_canonical_pkcs8, parsed.as_der().to_vec())? };
+        Ok(KF_OK)
+    })
+}
+
 /* ---- Extensible Vault Migration Engine (keyfold_migration) ---- */
 
 #[unsafe(no_mangle)]
@@ -714,6 +861,42 @@ pub extern "C" fn keyfold_migration_providers_json(out_json_utf8: *mut KeyfoldBu
         let reg = keyfold_migration::MigrationRegistry::default();
         let json = reg.providers_json_string();
         unsafe { write_buffer(out_json_utf8, json.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_detect_password_file(
+    filename_utf8: *const u8,
+    filename_len: usize,
+    input_ptr: *const u8,
+    input_len: usize,
+    out_provider_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let filename = unsafe { read_utf8(filename_utf8, filename_len)? };
+        let input = unsafe { read_slice(input_ptr, input_len)? };
+        let provider = keyfold_migration::providers::detect_password_file(filename, input);
+        unsafe { write_buffer(out_provider_utf8, provider.as_str().as_bytes().to_vec())? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_op_cli_record(
+    input_ptr: *const u8,
+    input_len: usize,
+    previous_bytes: usize,
+    out_record: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let input = unsafe { read_slice(input_ptr, input_len)? };
+        let record = keyfold_migration::providers::onepassword::op_cli_record(input, previous_bytes)
+            .map_err(|err| match err {
+                keyfold_migration::MigrationError::InputTooLarge => KF_ERR_INVALID_LENGTH,
+                _ => KF_ERR_MALFORMED_ENCODING,
+            })?;
+        unsafe { write_buffer(out_record, record)? };
         Ok(KF_OK)
     })
 }
@@ -750,11 +933,413 @@ pub extern "C" fn keyfold_migration_parse(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn keyfold_migration_export_cxf(
+    request_json_utf8: *const u8,
+    request_json_len: usize,
+    out_cxf_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let input = unsafe { read_slice(request_json_utf8, request_json_len)? };
+        let cxf = keyfold_migration::export_keyfold_json_to_cxf(input).map_err(|err| match err {
+            keyfold_migration::MigrationError::EmptyInput
+            | keyfold_migration::MigrationError::InputTooLarge
+            | keyfold_migration::MigrationError::TooManyItems => KF_ERR_INVALID_LENGTH,
+            _ => KF_ERR_MALFORMED_ENCODING,
+        })?;
+        unsafe { write_buffer(out_cxf_json_utf8, cxf.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn keyfold_migration_shred_file(path_utf8: *const u8, path_len: usize) -> i32 {
     ffi_guard(|| {
         let path_str = unsafe { read_utf8(path_utf8, path_len)? };
         let path = std::path::Path::new(path_str);
         keyfold_migration::secure_shred_export_file(path).map_err(|_| KF_ERR_PRIMITIVE)?;
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_migration_read_verified_file(
+    path_utf8: *const u8,
+    path_len: usize,
+    max_bytes: usize,
+    out_bytes: *mut KeyfoldBuffer,
+    out_sha256_32: *mut u8,
+    out_has_identity: *mut bool,
+    out_id_primary: *mut u64,
+    out_id_secondary: *mut u64,
+) -> i32 {
+    ffi_guard(|| {
+        if out_sha256_32.is_null()
+            || out_has_identity.is_null()
+            || out_id_primary.is_null()
+            || out_id_secondary.is_null()
+        {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        let path_str = unsafe { read_utf8(path_utf8, path_len)? };
+        let path = std::path::Path::new(path_str);
+        let (bytes, sha256, identity) =
+            keyfold_migration::read_verified_export_file(path, max_bytes).map_err(|err| {
+                match err {
+                    keyfold_migration::MigrationError::InputTooLarge => KF_ERR_INVALID_LENGTH,
+                    _ => KF_ERR_PRIMITIVE,
+                }
+            })?;
+        unsafe {
+            write_buffer(out_bytes, bytes)?;
+            std::ptr::copy_nonoverlapping(sha256.as_ptr(), out_sha256_32, 32);
+            if let Some(id) = identity {
+                *out_has_identity = true;
+                *out_id_primary = id.primary;
+                *out_id_secondary = id.secondary;
+            } else {
+                *out_has_identity = false;
+                *out_id_primary = 0;
+                *out_id_secondary = 0;
+            }
+        }
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_migration_shred_verified_file(
+    path_utf8: *const u8,
+    path_len: usize,
+    expected_sha256_ptr: *const u8,
+    expected_sha256_len: usize,
+    max_bytes: usize,
+) -> i32 {
+    keyfold_migration_shred_verified_file_with_identity(
+        path_utf8,
+        path_len,
+        expected_sha256_ptr,
+        expected_sha256_len,
+        false,
+        0,
+        0,
+        max_bytes,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_migration_shred_verified_file_with_identity(
+    path_utf8: *const u8,
+    path_len: usize,
+    expected_sha256_ptr: *const u8,
+    expected_sha256_len: usize,
+    has_identity: bool,
+    expected_id_primary: u64,
+    expected_id_secondary: u64,
+    max_bytes: usize,
+) -> i32 {
+    ffi_guard(|| {
+        let path_str = unsafe { read_utf8(path_utf8, path_len)? };
+        let expected_digest: Option<[u8; 32]> = if expected_sha256_len == 0 {
+            if !expected_sha256_ptr.is_null() {
+                return Err(KF_ERR_INVALID_LENGTH);
+            }
+            None
+        } else if expected_sha256_len == 32 {
+            let slice = unsafe { read_slice(expected_sha256_ptr, expected_sha256_len)? };
+            let mut arr = [0u8; 32];
+            arr.copy_from_slice(slice);
+            Some(arr)
+        } else {
+            return Err(KF_ERR_INVALID_LENGTH);
+        };
+        let expected_identity = has_identity.then_some(keyfold_migration::ExportFileIdentity {
+            primary: expected_id_primary,
+            secondary: expected_id_secondary,
+        });
+        let path = std::path::Path::new(path_str);
+        keyfold_migration::secure_shred_verified_export_file_with_identity(
+            path,
+            expected_digest.as_ref(),
+            expected_identity,
+            max_bytes,
+        )
+        .map_err(|_| KF_ERR_PRIMITIVE)?;
+        Ok(KF_OK)
+    })
+}
+
+/// One migration commit in progress. See `keyfold_migration::merge::MergeSession`.
+pub struct KeyfoldMergeHandle {
+    inner: keyfold_migration::merge::MergeSession,
+}
+
+/// Starts committing a migration preview. On success `*out_handle` owns the session and
+/// `out_op_json_utf8` holds the first operation for the caller to perform against its vault.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_merge_begin(
+    request_json_utf8: *const u8,
+    request_json_len: usize,
+    out_handle: *mut *mut KeyfoldMergeHandle,
+    out_op_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        if out_handle.is_null() || out_op_json_utf8.is_null() {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        let request = unsafe { read_utf8(request_json_utf8, request_json_len)? };
+        let (session, first_op) =
+            keyfold_migration::merge::MergeSession::begin(request).map_err(|err| match err {
+                keyfold_migration::MigrationError::MalformedJson(_) => KF_ERR_MALFORMED_ENCODING,
+                _ => KF_ERR_PRIMITIVE,
+            })?;
+        unsafe { write_buffer(out_op_json_utf8, first_op.into_bytes())? };
+        let boxed = Box::new(KeyfoldMergeHandle { inner: session });
+        unsafe {
+            *out_handle = Box::into_raw(boxed);
+        }
+        Ok(KF_OK)
+    })
+}
+
+/// Passes the caller's reply to the previous operation and returns the next one. The session
+/// ends with an operation named `done` or `failed`; free the handle afterwards.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_merge_step(
+    handle: *mut KeyfoldMergeHandle,
+    reply_json_utf8: *const u8,
+    reply_json_len: usize,
+    out_op_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        if handle.is_null() || out_op_json_utf8.is_null() {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        let reply = unsafe { read_utf8(reply_json_utf8, reply_json_len)? };
+        let session = unsafe { &mut *handle };
+        let next_op = session.inner.step(reply);
+        unsafe { write_buffer(out_op_json_utf8, next_op.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+/// Ends a session. Freeing one that has not reached `done` stops the commit at its next
+/// vault access; items already saved stay saved.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_merge_free(handle: *mut KeyfoldMergeHandle) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !handle.is_null() {
+            drop(unsafe { Box::from_raw(handle) });
+        }
+    }));
+}
+
+/// `{"existing":[stored items],"incoming":[preview items]}` -> a JSON array with one boolean
+/// per incoming item: whether the vault already holds it.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_merge_duplicate_flags(
+    request_json_utf8: *const u8,
+    request_json_len: usize,
+    out_flags_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let request = unsafe { read_utf8(request_json_utf8, request_json_len)? };
+        let flags = keyfold_migration::merge::duplicate_flags_json(request)
+            .map_err(|_| KF_ERR_MALFORMED_ENCODING)?;
+        unsafe { write_buffer(out_flags_json_utf8, flags.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+/// Whether an address text (one or several lines) has a user name or password in front of its
+/// host (`user:secret@host`), sharing the exact rule in `keyfold_migration::providers::urls`.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_url_has_embedded_userinfo(
+    url_utf8: *const u8,
+    url_len: usize,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if url_utf8.is_null() || url_len == 0 {
+            return false;
+        }
+        let Ok(raw) = (unsafe { read_utf8(url_utf8, url_len) }) else {
+            return false;
+        };
+        keyfold_migration::url_has_embedded_userinfo(raw)
+    }))
+    .unwrap_or(false)
+}
+
+/// Classify standard and numbered address sections for system credential export.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_cxf_is_structured_address_section(
+    name_utf8: *const u8,
+    name_len: usize,
+    address_count: usize,
+    has_parts: bool,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        unsafe { read_utf8(name_utf8, name_len) }.is_ok_and(|name| {
+            keyfold_migration::providers::cxf::is_structured_address_section(name, address_count, has_parts)
+        })
+    })).unwrap_or(false)
+}
+
+/// Preserve a custom address label or section alongside the standard credential.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_cxf_keep_address_text(
+    label_utf8: *const u8,
+    label_len: usize,
+    structured: bool,
+    has_section: bool,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        unsafe { read_utf8(label_utf8, label_len) }.is_ok_and(|label| {
+            keyfold_migration::providers::cxf::keep_address_text(label, structured, has_section)
+        })
+    })).unwrap_or(false)
+}
+
+/// Whether `label_utf8` is a built-in default primary OTP label across shipped languages,
+/// sharing the exact table in `keyfold_migration::merge::predicates` (`F842`).
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_is_default_totp_label(
+    label_utf8: *const u8,
+    label_len: usize,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if label_utf8.is_null() || label_len == 0 {
+            return true;
+        }
+        let Ok(raw) = (unsafe { read_utf8(label_utf8, label_len) }) else {
+            return false;
+        };
+        keyfold_migration::is_default_primary_totp_label(raw)
+    }))
+    .unwrap_or(false)
+}
+
+/// Parses a whole OTP field for system credential exchange. Every seed is decoded
+/// before any output is returned so the caller can preserve a bad field intact.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_parse_exchange_otps(
+    input_utf8: *const u8, input_len: usize, out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_crypto::totp::{ExchangeOtpAlgorithm, decode_base32_secret, parse_otp_inputs_for_exchange};
+    use keyfold_migration::json::{JsonValue, jstr, obj};
+    ffi_guard(|| {
+        let raw = unsafe { read_utf8(input_utf8, input_len)? };
+        let entries = parse_otp_inputs_for_exchange(raw).map_err(|_| KF_ERR_MALFORMED_ENCODING)?;
+        let mut rows = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let secret = decode_base32_secret(&entry.secret).map_err(|_| KF_ERR_MALFORMED_ENCODING)?;
+            let algorithm = match entry.algorithm {
+                ExchangeOtpAlgorithm::Native(TotpAlgorithm::Sha1) => "sha1",
+                ExchangeOtpAlgorithm::Native(TotpAlgorithm::Sha256) => "sha256",
+                ExchangeOtpAlgorithm::Sha512 => "sha512",
+            };
+            rows.push(obj(vec![
+                ("secret", jstr(keyfold_migration::base64url_encode(&secret))),
+                ("algorithm", jstr(algorithm)),
+                ("period", JsonValue::Int(entry.period as i64)),
+                ("digits", JsonValue::Int(i64::from(entry.digits))),
+                ("issuer", entry.issuer.map_or(JsonValue::Null, jstr)),
+                ("account", entry.account.map_or(JsonValue::Null, jstr)),
+            ]));
+        }
+        let json = JsonValue::Array(rows).to_json_string();
+        unsafe { write_buffer(out_json_utf8, json.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+/// Strictly parses ONE interactive OTP import input (standalone URI with at most one matched
+/// outer delimiter pair, single-entry Google migration URI, or raw Base32 seed), sharing the exact
+/// core rule in `keyfold_crypto::parse_single_otp_import` (`F854`).
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_parse_single_otp_import(
+    input_utf8: *const u8,
+    input_len: usize,
+    out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let raw = unsafe { read_utf8(input_utf8, input_len)? };
+        let (parsed, stored_value) = keyfold_migration::merge::prepare_single_otp_import(raw)
+            .map_err(|_| KF_ERR_MALFORMED_ENCODING)?;
+        let use_sha256 = matches!(parsed.algorithm, keyfold_crypto::TotpAlgorithm::Sha256);
+        let mut fields = vec![
+            ("secret", keyfold_migration::json::jstr(parsed.secret.as_str())),
+            ("storedValue", keyfold_migration::json::jstr(&stored_value)),
+            ("useSha256", keyfold_migration::json::JsonValue::Bool(use_sha256)),
+            ("period", keyfold_migration::json::JsonValue::Int(parsed.period as i64)),
+            ("digits", keyfold_migration::json::JsonValue::Int(i64::from(parsed.digits))),
+        ];
+        if let Some(ref iss) = parsed.issuer {
+            fields.push(("issuer", keyfold_migration::json::jstr(iss)));
+        }
+        if let Some(ref acc) = parsed.account {
+            fields.push(("account", keyfold_migration::json::jstr(acc)));
+        }
+        let json = keyfold_migration::json::obj(fields).to_json_string();
+        unsafe { write_buffer(out_json_utf8, json.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+/// Returns the stable UUID assigned by `keyfold-migration` to an item's protected primary
+/// username field (`PRIMARY_PROTECTED_USERNAME_FIELD_ID`). Points to static NUL-terminated
+/// UTF-8 storage owned by the library; caller must NOT free it.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_primary_protected_username_field_id() -> *const std::ffi::c_char {
+    const ID_NUL: &[u8] = b"6b657966-6f6c-4470-8075-7365726e6165\0";
+    const _: () = {
+        let expected = keyfold_migration::PRIMARY_PROTECTED_USERNAME_FIELD_ID.as_bytes();
+        assert!(ID_NUL.len() == expected.len() + 1);
+        let mut i = 0;
+        while i < expected.len() {
+            assert!(ID_NUL[i] == expected[i]);
+            i += 1;
+        }
+    };
+    ID_NUL.as_ptr().cast()
+}
+
+/// Resolves the effective network endpoint (`host`, RFC 3986 `uriHost`, `port`, single-line
+/// SSH `-J` `jumpHost`, and explicit-first Database `dbEngine`/`databaseName`/`defaultDbPort`)
+/// from a Server or Database item's display metadata (`F1255`/`F1256`/`F1271`/`F1291`).
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_resolve_dev_endpoint(
+    host_utf8: *const u8,
+    host_len: usize,
+    port_utf8: *const u8,
+    port_len: usize,
+    jump_utf8: *const u8,
+    jump_len: usize,
+    db_engine_utf8: *const u8,
+    db_engine_len: usize,
+    db_name_utf8: *const u8,
+    db_name_len: usize,
+    out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let raw_host = unsafe { read_utf8(host_utf8, host_len)? };
+        let raw_port = unsafe { read_utf8(port_utf8, port_len)? };
+        let raw_jump = unsafe { read_utf8(jump_utf8, jump_len)? };
+        let raw_db_engine = unsafe { read_utf8(db_engine_utf8, db_engine_len)? };
+        let raw_db_name = unsafe { read_utf8(db_name_utf8, db_name_len)? };
+        let ep = keyfold_migration::resolve_dev_endpoint(raw_host, raw_port);
+        let jump_host = keyfold_migration::resolve_dev_jump_host(raw_jump);
+        let db = keyfold_migration::resolve_dev_database(raw_host, raw_db_engine, raw_db_name);
+        let json = keyfold_migration::json::obj(vec![
+            ("host", keyfold_migration::json::jstr(&ep.host)),
+            ("uriHost", keyfold_migration::json::jstr(&ep.uri_host)),
+            ("port", keyfold_migration::json::jstr(&ep.port)),
+            ("jumpHost", keyfold_migration::json::jstr(&jump_host)),
+            ("dbEngine", keyfold_migration::json::jstr(&db.db_engine)),
+            ("databaseName", keyfold_migration::json::jstr(&db.database_name)),
+            ("defaultDbPort", keyfold_migration::json::jstr(db.default_port)),
+        ])
+        .to_json_string();
+        unsafe { write_buffer(out_json_utf8, json.into_bytes())? };
         Ok(KF_OK)
     })
 }

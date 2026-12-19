@@ -15,7 +15,9 @@ pub mod error;
 pub mod kdf;
 pub mod keys;
 pub mod pairing;
+pub mod passkey;
 pub mod password_gen;
+mod psl_rules;
 pub mod signing;
 pub mod totp;
 
@@ -30,6 +32,15 @@ pub use pairing::{
     EphemeralPairingReceiver, XWING_ENCAPSULATED_LEN, XWING_PUBLIC_KEY_LEN, XWingPrivateKey,
     compute_session_fingerprint, xwing_encapsulate, xwing_hpke_open, xwing_hpke_seal,
 };
+pub use passkey::{
+    AUTH_FLAG_AT, AUTH_FLAG_BE, AUTH_FLAG_BS, AUTH_FLAG_UP, AUTH_FLAG_UV, COSE_ALG_ES256,
+    KEYFOLD_CREDENTIAL_ID_LEN, KEYFOLD_PASSKEY_AAGUID, PasskeyAssertionOutput, PasskeyCreateOutput,
+    PasskeyPrivateKeyPkcs8, build_assertion_authenticator_data,
+    build_registration_authenticator_data, create_passkey_credential,
+    encode_cose_ec2_p256_public_key, encode_none_attestation_object, normalize_rp_id,
+    public_suffix_label_count, sign_passkey_assertion, validate_passkey_web_origin,
+    validate_rp_id_for_origin, verify_passkey_assertion_for_pkcs8,
+};
 pub use password_gen::{fill_random, generate_passphrase, generate_random_password};
 pub use signing::{
     DualPublicKey, DualSignature, MlDsa65KeyPair, P256Signer, SoftwareP256KeyPair,
@@ -37,8 +48,29 @@ pub use signing::{
 };
 pub use totp::{
     ParsedOtpConfig, TotpAlgorithm, TotpCode, compute_totp, decode_base32_secret,
-    encode_base32_secret, parse_otp_input,
+    encode_base32_secret, parse_otp_input, parse_otp_inputs_lossless, parse_single_otp_import,
 };
+
+/// Computes a standard SHA-256 digest of `data`.
+#[must_use]
+pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(data);
+    let out = h.finalize();
+    let mut arr = [0u8; 32];
+    arr.copy_from_slice(&out);
+    arr
+}
+
+/// Normalizes text via Unicode NFC canonical composition and full Unicode lowercasing so
+/// vault/collection name keys match Swift's canonical-equivalence `String` semantics (`R27`).
+#[must_use]
+pub fn normalize_nfc_lowercase(input: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let nfc: String = input.nfc().collect();
+    nfc.to_lowercase().nfc().collect()
+}
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
@@ -417,6 +449,9 @@ mod tests {
         // compute_totp accepts otpauth:// URI directly too
         let totp_from_uri = compute_totp(uri, 59, 30, TotpAlgorithm::Sha1).unwrap();
         assert_eq!(totp_from_uri.digits, "287082");
+        assert_eq!(totp.period, 30);
+        let minute = compute_totp(&uri.replace("period=30", "period=60"), 61, 30, TotpAlgorithm::Sha1).unwrap();
+        assert_eq!((minute.period, minute.remaining_seconds), (60, 59));
 
         // Embedded otpauth URI inside pasted paragraph
         let embedded = parse_otp_input("Backup 2FA link: otpauth://totp/Cloudflare:ops@dev.io?secret=JBSWY3DPEHPK3PXP&issuer=Cloudflare (keep secret)").unwrap();

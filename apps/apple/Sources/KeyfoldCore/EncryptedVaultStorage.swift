@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 #if os(macOS)
 import Security
@@ -128,6 +129,39 @@ public final class EncryptedVaultStorage: Sendable {
         rootDirectory.appendingPathComponent("profiles.json")
     }
 
+    private var profilesLockURL: URL {
+        rootDirectory.appendingPathComponent("profiles.json.lock")
+    }
+
+    /// Serializes `profiles.json` read-modify-write operations across BOTH threads in the same
+    /// process and separate processes (Main App <-> macOS/iOS AutoFill Extension) via Darwin
+    /// `O_EXLOCK` per-open-file-description exclusive file locking (`F518`).
+    private func withProfilesCatalogLock<T>(_ body: () throws -> T) throws -> T {
+        var fd: Int32 = -1
+        while true {
+            let opened = Darwin.open(
+                profilesLockURL.path,
+                O_CREAT | O_RDWR | O_EXLOCK,
+                S_IRUSR | S_IWUSR
+            )
+            if opened >= 0 {
+                fd = opened
+                break
+            }
+            if errno == EINTR { continue }
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(errno),
+                userInfo: [NSLocalizedDescriptionKey: "Unable to lock profiles catalog"]
+            )
+        }
+        defer {
+            Darwin.close(fd)
+        }
+        try? excludeFromBackup(profilesLockURL)
+        return try body()
+    }
+
     private struct LocalSettings: Codable {
         let hub: SynologyHubConfig?
         let defaults: [String: UUID]
@@ -143,6 +177,12 @@ public final class EncryptedVaultStorage: Sendable {
     }
 
     public func loadProfiles(using keys: any SecretKeyStore) throws -> [IdentityProfile] {
+        try withProfilesCatalogLock {
+            try loadProfilesUnlocked(using: keys)
+        }
+    }
+
+    private func loadProfilesUnlocked(using keys: any SecretKeyStore) throws -> [IdentityProfile] {
         guard FileManager.default.fileExists(atPath: profilesURL.path) else { return [] }
         let data = try Data(contentsOf: profilesURL)
         let decoder = JSONDecoder()
@@ -171,11 +211,56 @@ public final class EncryptedVaultStorage: Sendable {
             profiles[i].sealedLocalSettings = nil
         }
         // Only replace the legacy catalog once all profiles can be read and sealed.
-        if migrate { try saveProfiles(profiles, using: keys) }
+        if migrate { try saveProfilesUnlocked(profiles, using: keys) }
         return profiles
     }
 
+    /// Atomically reloads `profiles.json` under cross-process `flock`, applies `transform` ONLY
+    /// to `profileID` (preserving sibling identities and concurrent Main App <-> AutoFill Extension
+    /// config edits, `F518`), persists the merged catalog, and returns the updated array.
+    @discardableResult
+    public func updateProfileAtomically(
+        profileID: UUID,
+        using keys: any SecretKeyStore,
+        transform: (IdentityProfile) -> IdentityProfile
+    ) throws -> [IdentityProfile] {
+        try withProfilesCatalogLock {
+            var latest = try loadProfilesUnlocked(using: keys)
+            guard let idx = latest.firstIndex(where: { $0.id == profileID }) else {
+                return latest
+            }
+            latest[idx] = transform(latest[idx])
+            try saveProfilesUnlocked(latest, using: keys)
+            return latest
+        }
+    }
+
+    /// Atomically reloads `profiles.json` under cross-process `flock`, inserts or replaces
+    /// `profile` by ID (preserving concurrently added identities), persists, and returns the array.
+    @discardableResult
+    public func upsertProfileAtomically(
+        _ profile: IdentityProfile,
+        using keys: any SecretKeyStore
+    ) throws -> [IdentityProfile] {
+        try withProfilesCatalogLock {
+            var latest = try loadProfilesUnlocked(using: keys)
+            if let idx = latest.firstIndex(where: { $0.id == profile.id }) {
+                latest[idx] = profile
+            } else {
+                latest.append(profile)
+            }
+            try saveProfilesUnlocked(latest, using: keys)
+            return latest
+        }
+    }
+
     public func saveProfiles(_ profiles: [IdentityProfile], using keys: any SecretKeyStore) throws {
+        try withProfilesCatalogLock {
+            try saveProfilesUnlocked(profiles, using: keys)
+        }
+    }
+
+    private func saveProfilesUnlocked(_ profiles: [IdentityProfile], using keys: any SecretKeyStore) throws {
         let encoder = JSONEncoder()
         let catalog = try profiles.map { profile in
             var entry = profile
@@ -269,14 +354,26 @@ public final class EncryptedVaultStorage: Sendable {
 
     /// Canonical space object inventory digest (`SHA-256` of sorted lowercase IDs separated by `\n`).
     /// Identical across Apple, Android, Windows, and `keyfold-syncd`.
-    public func objectsDigest(spaceID: String) throws -> String {
-        let ids = try listSealedObjectIDs(spaceID: spaceID)
+    public static func digest(forObjectIDs ids: [String]) -> String {
+        let sorted = Array(Set(ids)).sorted()
         var hasher = SHA256()
-        for id in ids {
+        for id in sorted {
             hasher.update(data: Data(id.utf8))
             hasher.update(data: Data("\n".utf8))
         }
         return Data(hasher.finalize()).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// When the object folder last gained or lost an entry, or nil when that cannot be read.
+    /// Cheap, and enough to tell "nothing was written since" from "look again".
+    public func objectsFolderStamp(spaceID: String) -> Date? {
+        guard let dir = try? objectsDir(for: spaceID) else { return nil }
+        return (try? FileManager.default.attributesOfItem(atPath: dir.path))?[.modificationDate] as? Date
+    }
+
+    public func objectsDigest(spaceID: String) throws -> String {
+        let ids = try listSealedObjectIDs(spaceID: spaceID)
+        return Self.digest(forObjectIDs: ids)
     }
 
     public func totalObjectsBytes(spaceID: String) -> UInt64 {

@@ -45,19 +45,27 @@ object KeyfoldI18n {
 
     fun init(context: Context) {
         if (initialized) return
-        initialized = true
-        val saved = runCatching {
-            context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_LOCALE, KeyfoldLocale.SYSTEM.tag)
-        }.getOrNull()
-        _currentLocale.value = KeyfoldLocale.fromTag(saved)
+        synchronized(this) {
+            if (initialized) return
+            initialized = true
+            val appCtx = context.applicationContext ?: context
+            val saved = runCatching {
+                appCtx
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_LOCALE, KeyfoldLocale.SYSTEM.tag)
+            }.getOrNull()
+            _currentLocale.value = KeyfoldLocale.fromTag(saved)
+        }
     }
 
     fun setLocale(context: Context, locale: KeyfoldLocale) {
-        _currentLocale.value = locale
+        synchronized(this) {
+            initialized = true
+            _currentLocale.value = locale
+        }
+        val appCtx = context.applicationContext ?: context
         runCatching {
-            context.applicationContext
+            appCtx
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_LOCALE, locale.tag)
@@ -68,8 +76,12 @@ object KeyfoldI18n {
     fun toAndroidResourceName(canonicalKey: String): String =
         "kf_" + canonicalKey.replace(Regex("[^a-zA-Z0-9]"), "_")
 
-    fun localizedContext(context: Context, locale: KeyfoldLocale = _currentLocale.value): Context {
-        val target = locale.javaLocale ?: return context
+    fun localizedContext(context: Context, locale: KeyfoldLocale? = null): Context {
+        if (locale == null && !initialized) {
+            init(context)
+        }
+        val effective = locale ?: _currentLocale.value
+        val target = effective.javaLocale ?: return context
         val cfg = Configuration(context.resources.configuration)
         cfg.setLocale(target)
         return context.createConfigurationContext(cfg)
@@ -81,6 +93,9 @@ object KeyfoldI18n {
         vararg params: Pair<String, Any>,
         localeOverride: KeyfoldLocale? = null
     ): String {
+        if (localeOverride == null && context != null && !initialized) {
+            init(context)
+        }
         val template = resolveTemplate(context, key, localeOverride ?: _currentLocale.value)
         if (params.isEmpty()) return template
         var out = template

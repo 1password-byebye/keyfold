@@ -688,7 +688,8 @@ public struct ConflictDetailView: View {
                                                         username: branch.username,
                                                         password: branch.password,
                                                         notes: branch.notes,
-                                                        sections: branch.sections
+                                                        sections: branch.sections,
+                                                        selectedRevisionID: branch.revisionID
                                                     )
                                                     toast = kfTr("sync.resolved")
                                                 } catch {

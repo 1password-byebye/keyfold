@@ -969,13 +969,16 @@ import Testing
 }
 
 @Test @MainActor func rustMigrationFFIAndOnePasswordZeroPlaintextImportRoundTrip() async throws {
-    // 1. Discover active (1Password) & reserved (Apple Passwords / Chrome / Bitwarden / KeePass) providers from Rust FFI
+    // 1. Discover active (1Password / Apple Passwords / FIDO CXF) & reserved (Chrome / Bitwarden / KeePass) providers from Rust FFI
     let providers = try RustMigrationCore.providers()
-    #expect(providers.count == 5)
+    #expect(providers.count == 6)
     #expect(providers[0].id == "onepassword")
     #expect(providers[0].isAvailable)
     #expect(providers[1].id == "apple_passwords")
-    #expect(!providers[1].isAvailable)
+    #expect(providers[1].isAvailable)
+    #expect(providers[2].id == "cxf")
+    #expect(providers[2].isAvailable)
+    #expect(!providers[3].isAvailable)
 
     // 2. Parse a 1Password CSV containing Login + TOTP + API Credential + Secure Note via Rust FFI
     let csv = """
@@ -1011,11 +1014,21 @@ import Testing
     let vault = VaultController(keychain: keychain, storage: storage)
     _ = try await vault.createIdentity(displayName: "Migration", glyph: .user, masterPassword: "mac-mig-master-2026!")
 
-    let report = vault.commitMigration(preview: preview, dedupPolicy: .skip, shredSourceURL: exportFile)
+    let verifiedExport = try RustMigrationCore.readVerifiedMigrationFile(from: exportFile)
+    let storedPrev = vault.storeMigrationPreview(
+        preview,
+        sourceURL: exportFile,
+        sourceSHA256: verifiedExport.sha256,
+        sourceIdentity: verifiedExport.identity
+    )
+    let report = await vault.commitStoredMigrationAsync(token: storedPrev.token, dedupPolicy: .skip)
     #expect(report.importedCount == 3)
     #expect(report.skippedCount == 0)
     #expect(report.failedCount == 0)
-    #expect(report.shreddedSourceFile)
+    #expect(report.canShredSourceFile)
+    let shredTok = try #require(report.shredToken)
+    #expect(FileManager.default.fileExists(atPath: exportFile.path))
+    #expect(vault.shredLastCommittedMigrationSourceFile(token: shredTok))
     #expect(!FileManager.default.fileExists(atPath: exportFile.path))
 
     // 4. Verify ZERO plaintext on disk across the entire vault directory
@@ -1041,7 +1054,10 @@ import Testing
     #expect(vault.items.count == 3)
     let gh = try #require(vault.items.first(where: { $0.domain == "github.com" }))
     #expect(gh.password == "Mac1P_Secret!99")
-    #expect(gh.primaryOTPField?.value == "JBSWY3DPEHPK3PXP")
+    let ghOtpVal = try #require(gh.primaryOTPField?.value)
+    #expect(ghOtpVal.contains("secret=JBSWY3DPEHPK3PXP"))
+    #expect(ghOtpVal.contains("issuer=GH"))
+    #expect(OTPAuthParser.parse(ghOtpVal)?.secret == "JBSWY3DPEHPK3PXP")
 }
 
 @Test func consolidatedServerAndDatabaseAddressParsingPreservesHiddenFields() {
@@ -1478,7 +1494,9 @@ import Testing
     _ = try devA.archiveItem(itemArchive.id)
 
     // 2. Delete moves item into Recently Deleted (30-day retention), excluded from active & AutoFill
-    let t0 = Date()
+    // A whole second: with a fractional one, `t0 + 29 days - t0` is not exactly 29 days in
+    // floating point, and the day count below lands on either side of the boundary.
+    let t0 = Date(timeIntervalSinceReferenceDate: Date().timeIntervalSinceReferenceDate.rounded(.down))
     try devA.deleteItem(itemTrash.id, at: t0)
     #expect(devA.items.count == 2)
     #expect(devA.deletedItems.count == 1)

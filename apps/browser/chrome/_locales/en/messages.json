@@ -44,6 +44,9 @@
   "app_close": {
     "message": "Close"
   },
+  "app_confirm": {
+    "message": "Confirm"
+  },
   "app_copied": {
     "message": "Copied {label}"
   },
@@ -1310,6 +1313,15 @@
   "lang_zhHant": {
     "message": "繁體中文"
   },
+  "migrate_busy": {
+    "message": "An import is in progress. Try again when it finishes."
+  },
+  "migrate_chooseAppleFile": {
+    "message": "Choose Apple Passwords Export (.cxf / .csv)"
+  },
+  "migrate_chooseCxfFile": {
+    "message": "Choose CXF Export (.cxf / .json)"
+  },
   "migrate_chooseFile": {
     "message": "Choose 1Password Export (.1pux / .csv)"
   },
@@ -1340,11 +1352,26 @@
   "migrate_commitBtn": {
     "message": "Import {count} items"
   },
+  "migrate_commitFailed": {
+    "message": "Import failed: {failed} items could not be saved. Review the errors below."
+  },
+  "migrate_commitPartial": {
+    "message": "Partially imported: {imported} added, {updated} updated, {skipped} skipped, {failed} failed."
+  },
+  "migrate_commitRefreshFailed": {
+    "message": "{imported} added, {updated} updated, {skipped} skipped, {failed} failed. The vault could not refresh. Keep the source file and check the results after unlocking again."
+  },
   "migrate_commitSuccess": {
     "message": "✓ Migration complete! Added {imported}, updated {updated}, skipped {skipped} duplicates."
   },
   "migrate_committing": {
     "message": "Encrypting and saving items…"
+  },
+  "migrate_cxpImportSub": {
+    "message": "In 1Password, Apple Passwords, or Google Password Manager, choose Export → Keyfold to transfer passkeys and passwords with zero plaintext files."
+  },
+  "migrate_cxpImportTitle": {
+    "message": "Direct App-to-App Import (CXP)"
   },
   "migrate_dedupKeepBoth": {
     "message": "Keep all as new items"
@@ -1358,11 +1385,62 @@
   "migrate_dedupSkip": {
     "message": "Skip existing duplicates (Recommended)"
   },
+  "migrate_dropAppleTitle": {
+    "message": "Drop .cxf or .csv here, or click to select"
+  },
+  "migrate_dropCxfTitle": {
+    "message": "Drop .cxf or .json here, or click to select"
+  },
   "migrate_dropSub": {
     "message": "Keyfold reads the file on this device without uploading it."
   },
   "migrate_dropTitle": {
     "message": "Drop .1pux or .csv here, or click to select"
+  },
+  "migrate_errDamagedSourceItem": {
+    "message": "This imported item contains damaged credentials. The existing healthy item in your vault was kept and not overwritten."
+  },
+  "migrate_errPasskeyConflict": {
+    "message": "The vault (archived and recently deleted items included) already holds this passkey with a different private key. The existing one was kept and this item was not imported."
+  },
+  "migrate_errSessionClosed": {
+    "message": "The import session ended. The remaining items were not written."
+  },
+  "migrate_errStoreUnreadable": {
+    "message": "The vault could not be read."
+  },
+  "migrate_errTargetChanged": {
+    "message": "The item changed while it was being imported. Nothing was written to it."
+  },
+  "migrate_errTargetMissing": {
+    "message": "The item no longer exists or has been deleted."
+  },
+  "migrate_errTitle": {
+    "message": "Migration Error"
+  },
+  "migrate_exportCxfBtn": {
+    "message": "Export as FIDO CXF (with Passkeys)"
+  },
+  "migrate_exportCxfConfirm": {
+    "message": "I Understand, Export Plaintext"
+  },
+  "migrate_exportCxfFileBtn": {
+    "message": "Export Unencrypted .cxf File (with Passkeys)"
+  },
+  "migrate_exportCxfHmacOmitted": {
+    "message": "⚠ {title} ({count} passkey HMAC extensions omitted by Apple CXP — use .cxf file export to preserve them)"
+  },
+  "migrate_exportCxfSub": {
+    "message": "Standard CXF v1 files are unencrypted plaintext containing passwords and passkey private keys. Prefer zero-file system CXP whenever available."
+  },
+  "migrate_exportCxfTargetPlaceholder": {
+    "message": "Leave blank to open the system save dialog (or enter a .cxf file path)"
+  },
+  "migrate_exportCxfWarnBody": {
+    "message": "A standard FIDO CXF file is NOT encrypted and contains plaintext passwords, TOTP secrets, and passkey private keys. Do not save it in iCloud, OneDrive, or other cloud folders, and permanently delete it immediately after migrating."
+  },
+  "migrate_exportCxfWarnTitle": {
+    "message": "Export Unencrypted Plaintext .cxf File?"
   },
   "migrate_guideStep1": {
     "message": "1. Open 1Password 8 Desktop and click File → Export → Choose Vault."
@@ -1382,6 +1460,9 @@
   "migrate_previewFormat": {
     "message": "Format: {format} · {count} items ready"
   },
+  "migrate_previewPasskey": {
+    "message": "Passkeys included · {count}"
+  },
   "migrate_previewSkipped": {
     "message": "Skipped {count} trashed/empty items"
   },
@@ -1395,7 +1476,7 @@
     "message": "Apple Passwords"
   },
   "migrate_provider_appleDesc": {
-    "message": "Import from this service isn’t available yet"
+    "message": "Supports Apple Passwords CXF / CXP (with passkeys) and .csv exports."
   },
   "migrate_provider_bitwarden": {
     "message": "Bitwarden / Vaultwarden"
@@ -1409,6 +1490,12 @@
   "migrate_provider_chromeDesc": {
     "message": "Import from this service isn’t available yet"
   },
+  "migrate_provider_cxf": {
+    "message": "Passkey / FIDO CXF Exchange"
+  },
+  "migrate_provider_cxfDesc": {
+    "message": "Supports FIDO CXP/CXF encrypted exchange and .cxf import/export (1Password, Apple, Google)."
+  },
   "migrate_provider_keepass": {
     "message": "KeePass / KeePassXC"
   },
@@ -1421,11 +1508,23 @@
   "migrate_provider_onepasswordDesc": {
     "message": "Use a .1pux or .csv file, or import directly with 1Password CLI."
   },
+  "migrate_shredConfirmAction": {
+    "message": "Shred File"
+  },
+  "migrate_shredConfirmBody": {
+    "message": "Confirm you have reviewed the import summary above and want to overwrite with zeros and permanently delete the original export file? This cannot be undone. Keyfold will abort if the file was modified after preview."
+  },
+  "migrate_shredConfirmTitle": {
+    "message": "Securely Shred Source File"
+  },
+  "migrate_shredFailed": {
+    "message": "Could not securely shred the source file (it may have been moved, modified, or the session changed)."
+  },
+  "migrate_shredManualBtn": {
+    "message": "Securely Shred Source File"
+  },
   "migrate_shredSuccess": {
     "message": "Export file overwritten and deleted."
-  },
-  "migrate_shredToggle": {
-    "message": "Overwrite and delete the original export file after a successful import"
   },
   "migrate_sourceVaultsDetected": {
     "message": "Source vaults detected: {vaults}"
@@ -1450,6 +1549,9 @@
   },
   "migrate_title": {
     "message": "One-Click Migration Center"
+  },
+  "migrate_untitledItem": {
+    "message": "Untitled Item"
   },
   "migrate_vaultModeLabel": {
     "message": "Destination Vaults"
@@ -1529,11 +1631,17 @@
   "otp_errClipboardInvalid": {
     "message": "No valid setup key, link or QR code image found in the clipboard."
   },
+  "otp_errComputeRetry": {
+    "message": "Couldn’t compute a live verification code. Please try again."
+  },
   "otp_errNoQrInImage": {
     "message": "No two-step verification QR code found. Try a clearer image."
   },
   "otp_errNoQrInTab": {
     "message": "No QR code detected in the visible area of this tab."
+  },
+  "otp_errRevealRawSecret": {
+    "message": "Couldn’t compute a live code. Show the raw secret first to copy it."
   },
   "otp_fieldPlaceholder": {
     "message": "Enter a setup key or link, or scan a QR code"
@@ -1595,6 +1703,9 @@
   "otp_liveValid": {
     "message": "✓ Valid · Live code {code} ({seconds}s left)"
   },
+  "otp_rawSecretLabel": {
+    "message": "OTP Secret"
+  },
   "otp_readClipboard": {
     "message": "Clipboard (Text/Img)"
   },
@@ -1648,6 +1759,102 @@
   },
   "otp_srcScreenWindow": {
     "message": "Live Screen Window QR"
+  },
+  "passkey_badge": {
+    "message": "Passkey"
+  },
+  "passkey_count": {
+    "message": "{count} passkeys"
+  },
+  "passkey_createdAt": {
+    "message": "Created {date}"
+  },
+  "passkey_delete": {
+    "message": "Remove Passkey"
+  },
+  "passkey_deleteMsg": {
+    "message": "You will no longer be able to sign in to {rpId} with this passkey. Make sure you have another sign-in method configured."
+  },
+  "passkey_deleteTitle": {
+    "message": "Remove this passkey?"
+  },
+  "passkey_deletedToast": {
+    "message": "Removed passkey for {rpId}"
+  },
+  "passkey_errAssertionFailed": {
+    "message": "Failed to sign in with passkey. Please try again."
+  },
+  "passkey_errAssetLinksFailed": {
+    "message": "Could not verify this app's Digital Asset Links authorization for the domain."
+  },
+  "passkey_errBrowserNotAuthorized": {
+    "message": "This browser is not authorized to request passkeys on behalf of websites."
+  },
+  "passkey_errCallerUnverified": {
+    "message": "Unable to verify the calling app or browser."
+  },
+  "passkey_errCreateFailed": {
+    "message": "Failed to create passkey. Please try again."
+  },
+  "passkey_errInvalidOrigin": {
+    "message": "The website address or Relying Party ID is invalid or does not match."
+  },
+  "passkey_errScopeMismatch": {
+    "message": "This passkey no longer matches the current vault or website."
+  },
+  "passkey_errVaultLocked": {
+    "message": "Your vault is locked. Please unlock Keyfold and try again."
+  },
+  "passkey_excludedAutoFillSub": {
+    "message": "A matching passkey for this website already exists in this vault (excluded by the website)."
+  },
+  "passkey_excludedSub": {
+    "message": "{rpId} already has a matching passkey in Keyfold. Choose System / Hardware Key below to register an additional authenticator."
+  },
+  "passkey_fallbackSystem": {
+    "message": "Use System / Hardware Key"
+  },
+  "passkey_noMatching": {
+    "message": "No passkey found for {rpId}"
+  },
+  "passkey_passwordlessBadge": {
+    "message": "Passkey only · No password"
+  },
+  "passkey_privateKeyProtected": {
+    "message": "Private key is end-to-end encrypted and never shown in plaintext"
+  },
+  "passkey_registerConfirm": {
+    "message": "Create & Save Passkey"
+  },
+  "passkey_registerSub": {
+    "message": "Generates a P-256 key pair locally, encrypts it into your vault, and syncs securely across your devices."
+  },
+  "passkey_registerTitle": {
+    "message": "Create Passkey"
+  },
+  "passkey_reportExcludedBtn": {
+    "message": "Report Already Registered"
+  },
+  "passkey_rpId": {
+    "message": "Relying Party (RP ID)"
+  },
+  "passkey_saveTargetAttach": {
+    "message": "Attach to existing login: {title}"
+  },
+  "passkey_saveTargetNew": {
+    "message": "Create passkey-only login item (no password)"
+  },
+  "passkey_signInConfirm": {
+    "message": "Sign In with Passkey"
+  },
+  "passkey_signInTitle": {
+    "message": "Sign In with Passkey"
+  },
+  "passkey_title": {
+    "message": "Passkeys"
+  },
+  "passkey_userLabel": {
+    "message": "Account"
   },
   "perm_android_screenQrBody": {
     "message": "Scanning stops when a code is found. No images are saved."

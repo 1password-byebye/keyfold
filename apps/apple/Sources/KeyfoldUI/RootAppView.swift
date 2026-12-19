@@ -58,6 +58,7 @@ public struct KeyfoldRootView: View {
                 .zIndex(50)
             }
         }
+        .blockedWhileImporting(vault)
         .sheet(isPresented: $showCreateWizard) {
             CreateIdentityWizardView(
                 vault: vault,
@@ -89,6 +90,7 @@ public struct KeyfoldRootView: View {
             .presentationDragIndicator(.visible)
         }
         .environment(\.locale, i18n.effectiveFoundationLocale)
+        .handleKeyfoldCredentialExchange(vault: vault)
         .task(id: vault.hasLANPeers ? vault.activeProfile?.id : nil) { await vault.prepareForLANSync() }
         .task(id: vault.lockedPassiveSyncKey) { await vault.prepareLockedPassiveSync() }
         .onChange(of: vault.lastPairedNotice) { _, notice in

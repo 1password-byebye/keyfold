@@ -1,6 +1,26 @@
 package app.keyfold.android.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import app.keyfold.android.core.KeyfoldI18n
+import app.keyfold.android.core.MigrationCommitReport
+import app.keyfold.android.core.MigrationPreviewDTO
+import app.keyfold.android.core.awaitStoredMigrationPreview
+import app.keyfold.android.core.commitStoredMigrationPreview
+import app.keyfold.android.core.detectAndroidImportProvider
+import app.keyfold.android.core.exportVaultAsCxfJson
+import app.keyfold.android.core.parseAndStoreMigrationPreview
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,6 +66,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -892,7 +913,8 @@ fun ConflictMergeScreen(
                     notes = mergedNotes,
                     sections = chosen.sections,
                     itemKind = chosen.resolvedItemKind,
-                    devMeta = chosen.resolvedDevMeta
+                    devMeta = chosen.resolvedDevMeta,
+                    selectedRevisionIDBase64 = chosen.revisionIDBase64
                 )
                 onMerged()
             } catch (e: Exception) {
@@ -1054,10 +1076,160 @@ fun IdentitySecurityScreen(
 ) {
     val palette = LocalIndigo.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val profile = uiState.activeProfile ?: return
     var showEmergencyKit by remember { mutableStateOf(false) }
     var showVaultManager by remember { mutableStateOf(false) }
     var emergencyGroups by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingMigrationPreviewId by remember { mutableStateOf<String?>(null) }
+    var pendingMigrationPreview by remember { mutableStateOf<MigrationPreviewDTO?>(null) }
+    var migrationDedupPolicy by remember { mutableStateOf("skip") }
+    var migrationBusy by remember { mutableStateOf(false) }
+    var migrationParseSeq by remember { mutableLongStateOf(0L) }
+    var showCxfExportWarning by remember { mutableStateOf(false) }
+    var lastMigrationResult by remember { mutableStateOf<Pair<MigrationCommitReport, List<String>>?>(null) }
+
+    fun clearPendingMigrationPreview() {
+        pendingMigrationPreviewId?.let { controller.discardStoredMigrationPreview(it) }
+        pendingMigrationPreviewId = null
+        pendingMigrationPreview = null
+    }
+
+    DisposableEffect(controller) {
+        onDispose { clearPendingMigrationPreview() }
+    }
+
+    LaunchedEffect(uiState.isUnlocked, uiState.selectedProfileId) {
+        migrationParseSeq += 1L
+        migrationBusy = false
+        clearPendingMigrationPreview()
+        showCxfExportWarning = false
+        lastMigrationResult = null
+    }
+
+    var pendingMigrationSessionEpoch by remember { mutableStateOf<Long?>(null) }
+    var pendingExportSessionEpoch by remember { mutableStateOf<Long?>(null) }
+
+    val importDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        controller.onForegroundResumeFromTransientCapture()
+        val expectedEpoch = pendingMigrationSessionEpoch
+        pendingMigrationSessionEpoch = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (expectedEpoch == null || !controller.uiState.value.isUnlocked || controller.currentSessionEpoch() != expectedEpoch) {
+            return@rememberLauncherForActivityResult
+        }
+        // Monotonic parse sequence guards against late-finishing older file parses overwriting a
+        // newer migration preview within the same unlocked session (`F305`).
+        val reqSeq = ++migrationParseSeq
+        migrationBusy = true
+        scope.launch {
+            val result = runCatching {
+                controller.awaitStoredMigrationPreview {
+                    val fileName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    } ?: "import.cxf"
+                    val maxImportBytes = 25 * 1024 * 1024
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxImportBytes) {
+                                error("Import file exceeds 25 MiB limit")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    } ?: error("Cannot read selected file")
+                    val providerId = detectAndroidImportProvider(fileName, bytes)
+                    try {
+                        controller.parseAndStoreMigrationPreview(providerId, fileName, bytes, expectedSessionEpoch = expectedEpoch)
+                    } catch (e: app.keyfold.android.core.VaultActionException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        val fallback = when (providerId) {
+                            "cxf" -> "onepassword"
+                            "apple_passwords" -> "onepassword"
+                            else -> "cxf"
+                        }
+                        controller.parseAndStoreMigrationPreview(fallback, fileName, bytes, expectedSessionEpoch = expectedEpoch)
+                    }
+                }
+            }
+            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+            val isCurrentRequest = reqSeq == migrationParseSeq
+            if (isCurrentRequest) {
+                migrationBusy = false
+            }
+            if (!isCurrentRequest ||
+                !controller.uiState.value.isUnlocked ||
+                controller.currentSessionEpoch() != expectedEpoch
+            ) {
+                result.onSuccess { (id, _) -> controller.discardStoredMigrationPreview(id) }
+                return@launch
+            }
+            result.onSuccess { (previewId, redactedPreview) ->
+                clearPendingMigrationPreview()
+                pendingMigrationPreviewId = previewId
+                pendingMigrationPreview = redactedPreview
+            }.onFailure { e ->
+                onToast(e.message ?: "Import parse failed")
+            }
+        }
+    }
+
+    val exportCxfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        controller.onForegroundResumeFromTransientCapture()
+        val expectedEpoch = pendingExportSessionEpoch
+        pendingExportSessionEpoch = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        // Fail closed if original export authorization epoch was lost (e.g. Activity recreation
+        // while SAF picker was open, `F376`), preventing cross-session plaintext export.
+        if (expectedEpoch == null || !controller.uiState.value.isUnlocked || controller.currentSessionEpoch() != expectedEpoch) {
+            onToast("Vault session changed or locked")
+            return@rememberLauncherForActivityResult
+        }
+        migrationBusy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    // Open SAF output stream BEFORE serializing secrets and verify coroutine + session
+                    // epoch immediately before writing so lock/cancel can never write stale plaintext (`F183`).
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        currentCoroutineContext().ensureActive()
+                        if (!controller.uiState.value.isUnlocked || controller.currentSessionEpoch() != expectedEpoch) {
+                            error("Vault session changed or locked")
+                        }
+                        val cxfBytes = controller.exportVaultAsCxfJson(expectedSessionEpoch = expectedEpoch)
+                            .toByteArray(Charsets.UTF_8)
+                        try {
+                            currentCoroutineContext().ensureActive()
+                            if (!controller.uiState.value.isUnlocked || controller.currentSessionEpoch() != expectedEpoch) {
+                                error("Vault session changed or locked")
+                            }
+                            out.write(cxfBytes)
+                            out.flush()
+                        } finally {
+                            cxfBytes.fill(0)
+                        }
+                    } ?: error("Cannot open output file")
+                }
+            }
+            migrationBusy = false
+            result.onSuccess {
+                onToast(KeyfoldI18n.tr(context, "migrate.exportCxfFileBtn"))
+            }.onFailure { e ->
+                onToast(e.message ?: "CXF export failed")
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -1134,6 +1306,75 @@ fun IdentitySecurityScreen(
         // Language Switcher Card (5 languages + Follow System)
         item {
             KeyfoldLanguageSettingsCard()
+        }
+
+        // Passkey & Credential Migration (Android Credential Manager + FIDO CXF / 1Password)
+        item {
+            GroupedCard(contentPadding = 0.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val targetIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                Intent("android.settings.CREDENTIAL_PROVIDER", Uri.parse("package:${context.packageName}"))
+                            } else {
+                                Intent(Settings.ACTION_SETTINGS)
+                            }
+                            runCatching { context.startActivity(targetIntent) }
+                                .onFailure {
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                                }
+                        }
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KeyfoldIconTile(KeyfoldIcons.Key)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(kfTr("passkey.title"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(kfTr("autofill.openSettings"), color = palette.muted, fontSize = 12.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                }
+                HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !migrationBusy) {
+                            pendingMigrationSessionEpoch = controller.currentSessionEpoch()
+                            controller.allowTransientSystemCapture(30_000L)
+                            importDocumentLauncher.launch(arrayOf("*/*"))
+                        }
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KeyfoldIconTile(KeyfoldIcons.SquareStack)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(kfTr("migrate.provider.cxf"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(kfTr("migrate.cxpImportSub"), color = palette.muted, fontSize = 12.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                }
+                HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !migrationBusy) {
+                            showCxfExportWarning = true
+                        }
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KeyfoldIconTile(KeyfoldIcons.DocText)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(kfTr("migrate.exportCxfFileBtn"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(kfTr("migrate.exportCxfSub"), color = palette.muted, fontSize = 12.sp)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                }
+            }
         }
 
         // Security Actions
@@ -1230,6 +1471,255 @@ fun IdentitySecurityScreen(
             controller = controller,
             onDismiss = { showVaultManager = false },
             onToast = onToast
+        )
+    }
+
+    pendingMigrationPreview?.let { preview ->
+        AlertDialog(
+            onDismissRequest = { if (!migrationBusy) clearPendingMigrationPreview() },
+            title = { Text(kfTr("migrate.previewTitle")) },
+            text = {
+                // Keep summary & warnings vertically scrollable while pinning the dedup policy
+                // selector at the bottom so tall warnings or large system fonts can never push
+                // the active overwrite/skip choice off-screen (`F882`).
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            kfTr(
+                                "migrate.previewFormat",
+                                "format" to preview.detectedFormat.ifBlank { preview.providerId },
+                                "count" to preview.summary.totalItems
+                            ),
+                            color = palette.ink,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (preview.summary.passkeyCount > 0) {
+                            Text(
+                                kfTr("migrate.previewPasskey", "count" to preview.summary.passkeyCount),
+                                color = palette.brand,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        if (preview.summary.totpCount > 0) {
+                            Text(
+                                kfTr("migrate.previewTotp", "count" to preview.summary.totpCount),
+                                color = palette.sub,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                        if (preview.summary.skippedCount > 0) {
+                            Text(
+                                kfTr("migrate.previewSkipped", "count" to preview.summary.skippedCount),
+                                color = palette.muted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        if (preview.summary.warnings.isNotEmpty()) {
+                            Text(
+                                preview.summary.warnings.take(3).joinToString("\n"),
+                                color = palette.pending,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = palette.line, thickness = 0.6.dp)
+                    Text(kfTr("migrate.dedupLabel"), color = palette.muted, fontSize = 12.sp)
+                    // The three policies the core knows. They do not fit one line on a narrow
+                    // screen, so the row scrolls.
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "skip" to kfTr("migrate.dedupSkip"),
+                            "overwrite" to kfTr("migrate.dedupOverwrite"),
+                            "keep_both" to kfTr("migrate.dedupKeepBoth")
+                        ).forEach { (policy, label) ->
+                            val selected = migrationDedupPolicy == policy
+                            Surface(
+                                onClick = { migrationDedupPolicy = policy },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) palette.tint else palette.wash
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (selected) palette.brand else palette.sub,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !migrationBusy,
+                    onClick = {
+                        if (migrationBusy) return@TextButton
+                        migrationBusy = true
+                        val snapshotPreviewId = pendingMigrationPreviewId
+                        val snapshotWarnings = preview.summary.warnings
+                        val snapshotEpoch = controller.currentSessionEpoch()
+                        val requestSeq = ++migrationParseSeq
+                        // Close the dialog before dispatch. The pending token remains owned by
+                        // this screen until the worker takes it or the screen is disposed.
+                        pendingMigrationPreview = null
+                        val chosenPolicy = migrationDedupPolicy
+                        scope.launch {
+                            val report = try {
+                                withContext(Dispatchers.Default) {
+                                    controller.commitStoredMigrationPreview(
+                                        previewId = snapshotPreviewId,
+                                        dedupPolicy = chosenPolicy,
+                                        preserveSourceVaults = true,
+                                        expectedItemCount = preview.items.size
+                                    )
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                MigrationCommitReport(
+                                    importedCount = 0,
+                                    updatedCount = 0,
+                                    skippedCount = 0,
+                                    failedCount = preview.items.size.coerceAtLeast(1),
+                                    createdVaultsCount = 0,
+                                    errors = listOf(e.message ?: "Migration commit failed")
+                                )
+                            } finally {
+                                if (requestSeq == migrationParseSeq) {
+                                    migrationBusy = false
+                                    clearPendingMigrationPreview()
+                                }
+                            }
+                            if (requestSeq != migrationParseSeq || snapshotEpoch != controller.currentSessionEpoch() ||
+                                !controller.uiState.value.isUnlocked
+                            ) return@launch
+                            val msg = when {
+                                report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0 ->
+                                    KeyfoldI18n.tr(context, "migrate.commitFailed", "failed" to report.failedCount)
+                                report.failedCount > 0 || report.refreshFailed ->
+                                    KeyfoldI18n.tr(
+                                        context,
+                                        if (report.refreshFailed) "migrate.commitRefreshFailed" else "migrate.commitPartial",
+                                        "imported" to report.importedCount,
+                                        "updated" to report.updatedCount,
+                                        "skipped" to report.skippedCount,
+                                        "failed" to report.failedCount
+                                    )
+                                else ->
+                                    KeyfoldI18n.tr(
+                                        context,
+                                        "migrate.commitSuccess",
+                                        "imported" to report.importedCount,
+                                        "updated" to report.updatedCount,
+                                        "skipped" to report.skippedCount
+                                    )
+                            }
+                            onToast(msg)
+                            if (report.failedCount > 0 || report.errors.isNotEmpty() || snapshotWarnings.isNotEmpty()) {
+                                lastMigrationResult = report to snapshotWarnings
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        kfTr("migrate.commitBtn", "count" to preview.summary.totalItems),
+                        color = palette.brand,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !migrationBusy, onClick = { clearPendingMigrationPreview() }) {
+                    Text(kfTr("app.cancel"), color = palette.sub)
+                }
+            }
+        )
+    }
+
+    if (showCxfExportWarning) {
+        AlertDialog(
+            onDismissRequest = { showCxfExportWarning = false },
+            title = { Text(kfTr("migrate.exportCxfWarnTitle")) },
+            text = {
+                Text(kfTr("migrate.exportCxfWarnBody"), color = palette.sub, fontSize = 13.sp, lineHeight = 19.sp)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCxfExportWarning = false
+                        pendingExportSessionEpoch = controller.currentSessionEpoch()
+                        controller.allowTransientSystemCapture(30_000L)
+                        exportCxfLauncher.launch("keyfold-passkeys.cxf")
+                    }
+                ) {
+                    Text(kfTr("migrate.exportCxfConfirm"), color = palette.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCxfExportWarning = false }) {
+                    Text(kfTr("app.cancel"), color = palette.sub)
+                }
+            }
+        )
+    }
+
+    lastMigrationResult?.let { (report, warnings) ->
+        AlertDialog(
+            onDismissRequest = { lastMigrationResult = null },
+            title = { Text(kfTr("migrate.previewTitle")) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val summaryMsg = when {
+                        report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0 ->
+                            kfTr("migrate.commitFailed", "failed" to report.failedCount)
+                        report.failedCount > 0 || report.refreshFailed ->
+                            kfTr(
+                                if (report.refreshFailed) "migrate.commitRefreshFailed" else "migrate.commitPartial",
+                                "imported" to report.importedCount,
+                                "updated" to report.updatedCount,
+                                "skipped" to report.skippedCount,
+                                "failed" to report.failedCount
+                            )
+                        else ->
+                            kfTr(
+                                "migrate.commitSuccess",
+                                "imported" to report.importedCount,
+                                "updated" to report.updatedCount,
+                                "skipped" to report.skippedCount
+                            )
+                    }
+                    Text(summaryMsg, color = if (report.failedCount > 0 || report.refreshFailed) palette.danger else palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    if (report.errors.isNotEmpty()) {
+                        report.errors.forEach { err ->
+                            Text("• $err", color = palette.danger, fontSize = 12.sp)
+                        }
+                    }
+                    if (warnings.isNotEmpty()) {
+                        warnings.take(10).forEach { w ->
+                            Text("• $w", color = palette.pending, fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { lastMigrationResult = null }) {
+                    Text("OK", color = palette.brand, fontWeight = FontWeight.Bold)
+                }
+            }
         )
     }
 

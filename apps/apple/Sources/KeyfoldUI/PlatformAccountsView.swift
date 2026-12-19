@@ -124,13 +124,8 @@ public struct PlatformAccountsView: View {
                                 base32Secret: otpField.value,
                                 timestamp: UInt64(now.timeIntervalSince1970)
                                ) {
-                                OTPHeroCard(
-                                    caption: otpField.label,
-                                    codeFormatted: totp.formatted,
-                                    remainingSeconds: totp.remainingSeconds,
-                                    embedded: true
-                                ) {
-                                    copyEphemeral(totp.digits, label: "验证码")
+                                OTPHeroCard(field: otpField, displayed: totp, embedded: true) { digits in
+                                    copyEphemeral(digits, label: kfTr("otp.labelDefault"))
                                 }
                             }
                         }

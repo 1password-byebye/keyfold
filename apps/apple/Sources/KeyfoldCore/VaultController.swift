@@ -37,6 +37,10 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
     case cannotDeleteLastVault
     case invalidTargetVault
     case vaultNotFound
+    case sharedStorageIncomplete
+    case missingPasskeyPrivateKey
+    case concurrentModification
+    case importInProgress
 
     public var errorDescription: String? {
         switch self {
@@ -54,6 +58,10 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
         case .cannotDeleteLastVault: return kfTr("vault.errLastVault")
         case .invalidTargetVault: return kfTr("vault.errInvalidTarget")
         case .vaultNotFound: return kfTr("vault.errInvalidTarget")
+        case .sharedStorageIncomplete: return "共享存储同步尚未完整，已中止此安全操作"
+        case .missingPasskeyPrivateKey: return "通行密钥私钥未能恢复，已拒绝写入不完整记录"
+        case .concurrentModification: return "条目已被其他进程修改，请重试"
+        case .importInProgress: return kfTr("migrate.busy")
         }
     }
 }
@@ -91,6 +99,477 @@ public final class VaultController: ObservableObject {
     @Published public private(set) var activePairingFingerprint: String?
     @Published public private(set) var lastPairedNotice: String?
     @Published public private(set) var biometricQuickUnlockEnabled: Bool = false
+    /// Pending FIDO CXP import preview & token handed off by iOS 26+ / macOS 26+ `ASCredentialImportManager`.
+    /// `pendingCXPImportPreview` holds ONLY redacted UI-safe metadata (zero Passkey private keys);
+    /// the full payload lives inside `storedMigrationPreviews` bound strictly to `unlockSessionID`.
+    @Published public var pendingCXPImportPreview: MigrationPreviewDTO?
+    @Published public var pendingCXPPreviewStorageToken: UUID?
+    @Published public var pendingCXPImportError: String?
+    @Published public var pendingCXPImportToken: UUID?
+    @Published public private(set) var unlockSessionID: UUID = UUID()
+
+    private struct StoredMigrationPreview {
+        let sessionID: UUID
+        let preview: MigrationPreviewDTO
+        let sourceURL: URL?
+        let sourceSHA256: Data?
+        let sourceIdentity: ExportFileIdentity?
+    }
+
+    private struct CommittedMigrationSource {
+        let shredToken: UUID
+        let sessionID: UUID
+        let url: URL
+        let sha256: Data
+        let identity: ExportFileIdentity
+    }
+
+    /// In-session private store for Passkey cryptographic material (`privateKeyPkcs8`, `hmacSecret`).
+    /// Published SwiftUI `@Published` arrays (`items`, `archivedItems`, `deletedItems`, `conflicts`)
+    /// NEVER carry plaintext Passkey private keys. Wiped immediately on `lockCurrentSession()`.
+    private var unlockedPasskeySecrets: [String: (privateKeyPkcs8: String, hmacSecret: String)] = [:]
+    public private(set) var itemsStateGeneration: UInt64 = 0
+    private var storedMigrationPreviews: [UUID: StoredMigrationPreview] = [:]
+    private var lastCommittedMigrationSource: CommittedMigrationSource?
+    private var activeUnlockAttemptID: UUID?
+    #if DEBUG
+    /// Test seam invoked immediately before each core merge operation (`F891`).
+    internal var mergeBeforeOperationHook: ((String) -> Void)?
+    #endif
+
+    private static func passkeySecretKey(
+        itemID: UUID,
+        revisionID: Data,
+        rpID: String,
+        credentialID: String
+    ) -> String {
+        "\(itemID.uuidString.lowercased())|\(revisionID.base64EncodedString())|\(rpID.lowercased())|\(credentialID)"
+    }
+
+    internal func cacheAndRedactPasskeys(in item: LoginItem) -> LoginItem {
+        guard !item.passkeys.isEmpty else { return item }
+        var redacted = item
+        redacted.passkeys = item.passkeys.map { pk in
+            let k = Self.passkeySecretKey(
+                itemID: item.id,
+                revisionID: item.revisionID,
+                rpID: pk.rpId,
+                credentialID: pk.credentialId
+            )
+            if !pk.privateKeyPkcs8.isEmpty || !pk.hmacSecret.isEmpty {
+                unlockedPasskeySecrets[k] = (
+                    privateKeyPkcs8: pk.privateKeyPkcs8,
+                    hmacSecret: pk.hmacSecret
+                )
+            }
+            var copy = pk
+            copy.privateKeyPkcs8 = ""
+            copy.hmacSecret = ""
+            return copy
+        }
+        return redacted
+    }
+
+    /// Rehydrates ONLY redacted UI passkey records (`privateKeyPkcs8.isEmpty`) from the exact
+    /// revision-scoped secret cache (`F196`/`F199`), never attaching stale cached HMAC secrets
+    /// onto a full newly-written passkey credential.
+    internal func rehydratePasskeys(
+        _ passkeys: [PasskeyRecord],
+        itemID: UUID,
+        candidateRevisions: [Data]
+    ) -> [PasskeyRecord] {
+        passkeys.map { pk in
+            guard pk.privateKeyPkcs8.isEmpty else { return pk }
+            for rev in candidateRevisions {
+                let k = Self.passkeySecretKey(
+                    itemID: itemID,
+                    revisionID: rev,
+                    rpID: pk.rpId,
+                    credentialID: pk.credentialId
+                )
+                if let secret = unlockedPasskeySecrets[k] {
+                    var copy = pk
+                    copy.privateKeyPkcs8 = secret.privateKeyPkcs8
+                    if copy.hmacSecret.isEmpty { copy.hmacSecret = secret.hmacSecret }
+                    return copy
+                }
+            }
+            return pk
+        }
+    }
+
+    internal func rehydratePasskeys(in item: LoginItem, fallbackRevisions: [Data] = []) -> LoginItem {
+        guard !item.passkeys.isEmpty else { return item }
+        var copy = item
+        copy.passkeys = rehydratePasskeys(
+            item.passkeys,
+            itemID: item.id,
+            candidateRevisions: [item.revisionID] + fallbackRevisions
+        )
+        return copy
+    }
+
+    /// Everything this identity holds outside its active items: archived items,
+    /// items in the trash, and every version of an item whose concurrent versions are not
+    /// resolved (resolving them joins the passkeys of all versions). An import is never written
+    /// to any of them; the core reads them so that a passkey one of them holds is not stored a
+    /// second time under another private key.
+    private var setAsideItemsForMerge: [LoginItem] {
+        (archivedItems + deletedItems + itemHeadBranches.values.flatMap { $0 } + conflicts.flatMap(\.branches))
+            .filter { !$0.isPermanentlyDeleted }
+    }
+
+    /// A losing branch can change the merge's view without replacing the active revision.
+    /// Compare the same records consulted for passkeys without rehydrating their secrets.
+    internal var setAsideRevisionsForMerge: Set<Data> {
+        Set(setAsideItemsForMerge.map(\.revisionID))
+    }
+
+    internal func setAsidePasskeysForMerge() -> [PasskeyRecord] {
+        setAsideItemsForMerge.flatMap { rehydratePasskeys(in: $0).passkeys }
+    }
+
+    private var lastSyncedObjectsDigest: String?
+    /// Objects this process wrote with a deferred refresh since the state was last rebuilt from
+    /// storage: they are in the shared store, not yet in `lastSyncedObjectsDigest`, and they
+    /// are our own.
+    private var deferredObjectIDs: Set<String> = []
+    /// The object folder's modification time when it last held nothing but what this process
+    /// knows about. While it reads the same, nobody else has written.
+    private var knownObjectsFolderStamp: Date?
+    /// Redacted non-permanently-deleted head branches for all multi-head items (including trashed
+    /// items omitted from UI `conflicts`) so restoring concurrently deleted items losslessly unions
+    /// passkeys across every merged parent revision (`F339`). Cleared on lock.
+    private var itemHeadBranches: [UUID: [LoginItem]] = [:]
+
+    /// Detects out-of-process writes into the shared App Group vault directory (for example,
+    /// Passkeys registered inside the macOS/iOS AutoFill extension while the main app stays
+    /// unlocked) and refreshes `items` + `unlockedPasskeySecrets` before queries/writes/exports (`F328`/`F342`/`F343`).
+    internal func syncFromSharedStorageIfChanged() {
+        try? syncFromSharedStorageIfChangedStrict()
+    }
+
+    /// Strict variant for security-critical paths (passkey signing/mutation, export, vault deletion):
+    /// fails closed if storage IO fails OR if `refreshReconstructedStateIfUnlocked` could not
+    /// reconstruct the latest object set (e.g. `missingParentHex != nil` left an older snapshot in RAM, `F359`).
+    internal func syncFromSharedStorageIfChangedStrict() throws {
+        guard isUnlocked, let profile = activeProfile else { return }
+        let currentDigest = try storage.objectsDigest(spaceID: profile.spaceIDString)
+        if currentDigest != lastSyncedObjectsDigest {
+            try refreshReconstructedStateIfUnlocked(allowAutoPurge: false)
+            guard lastSyncedObjectsDigest == currentDigest else {
+                throw VaultActionError.sharedStorageIncomplete
+            }
+        }
+    }
+
+    /// For a batch of deferred writes (a migration commit): reads the shared store again when
+    /// another process has written to it since, and says whether it did. The AutoFill extension
+    /// is such a process, and the import's hold on the vault cannot reach it. While nothing
+    /// happened this costs one look at the folder.
+    ///
+    /// A write of the other process that lands in the instant between one of our own writes
+    /// and the look at the folder right after it is not seen here; it is picked up by the full
+    /// rebuild that ends the batch.
+    internal func absorbForeignWritesDuringDeferredBatch() throws -> Bool {
+        guard isUnlocked, let profile = activeProfile else { return false }
+        let spaceID = profile.spaceIDString
+        let stamp = try storage.objectsFolderStamp(spaceID: spaceID)
+        if let stamp, stamp == knownObjectsFolderStamp { return false }
+        let onDisk = try storage.listSealedObjectIDs(spaceID: spaceID)
+        let notOurs = onDisk.filter { !deferredObjectIDs.contains($0) }
+        if EncryptedVaultStorage.digest(forObjectIDs: notOurs) == lastSyncedObjectsDigest {
+            knownObjectsFolderStamp = stamp
+            return false
+        }
+        try refreshReconstructedStateIfUnlocked(allowAutoPurge: false)
+        guard lastSyncedObjectsDigest == EncryptedVaultStorage.digest(forObjectIDs: onDisk) else {
+            throw VaultActionError.sharedStorageIncomplete
+        }
+        return true
+    }
+
+    private func installReconstructedState(_ state: ReconstructedVaultState) {
+        itemsStateGeneration &+= 1
+        deferredObjectIDs.removeAll(keepingCapacity: true)
+        knownObjectsFolderStamp = nil
+        vaults = state.vaults
+        reconcileSelectedVault()
+        unlockedPasskeySecrets.removeAll(keepingCapacity: true)
+        items = state.items.map { cacheAndRedactPasskeys(in: $0) }
+        archivedItems = state.archivedItems.map { cacheAndRedactPasskeys(in: $0) }
+        deletedItems = state.deletedItems.map { cacheAndRedactPasskeys(in: $0) }
+        conflicts = state.conflicts.map { cb in
+            ConflictBranch(
+                id: cb.id,
+                itemTitle: cb.itemTitle,
+                domain: cb.domain,
+                branches: cb.branches.map { cacheAndRedactPasskeys(in: $0) }
+            )
+        }
+        var redactedHeadMap: [UUID: [LoginItem]] = [:]
+        for (itemID, branches) in state.itemHeadBranches {
+            redactedHeadMap[itemID] = branches.map { cacheAndRedactPasskeys(in: $0) }
+        }
+        itemHeadBranches = redactedHeadMap
+        // Bind digest to the exact object set actually loaded into `state` (`F342`), NEVER re-scanning
+        // live disk after installation where an out-of-process AutoFill write could have landed mid-sync.
+        lastSyncedObjectsDigest = state.objectsDigest.isEmpty ? nil : state.objectsDigest
+    }
+
+    /// Returns active unlocked items with passkey private keys rehydrated strictly for authorized export.
+    /// Fails closed (returns `[]`) if shared storage changed and cannot be completely reconstructed (`F359`).
+    public func rehydratedActiveItemsForExport() -> [LoginItem] {
+        (try? rehydratedActiveItemsForExportStrict()) ?? []
+    }
+
+    /// Throwing strict variant used by `exportVaultAsCxfData()` and system CXP export so
+    /// incomplete/corrupt shared storage aborts export instead of silently exporting stale, deleted,
+    /// or empty passkey sets (`F359`/`F385`).
+    public func rehydratedActiveItemsForExportStrict() throws -> [LoginItem] {
+        guard isUnlocked else { throw VaultActionError.locked }
+        try syncFromSharedStorageIfChangedStrict()
+        return items.filter { !$0.isDeleted && !$0.isArchived }.map { rehydratePasskeys(in: $0) }
+    }
+
+    /// Returns `true` if `url` resolves inside Keyfold's encrypted vault storage directory.
+    /// Used to prevent plaintext `.cxf` exports from ever being written into the vault directory.
+    public func isURLInsideVaultStorage(_ url: URL) -> Bool {
+        guard let vaultRoot = try? storage.rootDirectory else { return false }
+        let canonRoot = Self.canonicalizedPathResolvingParents(vaultRoot)
+        let canonTarget = Self.canonicalizedPathResolvingParents(url)
+        let rootFolded = canonRoot.lowercased()
+        let targetFolded = canonTarget.lowercased()
+        let prefix = canonRoot.hasSuffix("/") ? canonRoot : "\(canonRoot)/"
+        let prefixFolded = rootFolded.hasSuffix("/") ? rootFolded : "\(rootFolded)/"
+        return canonTarget == canonRoot
+            || canonTarget.hasPrefix(prefix)
+            || targetFolded == rootFolded
+            || targetFolded.hasPrefix(prefixFolded)
+    }
+
+    private static func canonicalizedPathResolvingParents(_ url: URL) -> String {
+        let std = url.standardizedFileURL
+        if FileManager.default.fileExists(atPath: std.path) {
+            return std.resolvingSymlinksInPath().path
+        }
+        var suffix: [String] = []
+        var cursor = std
+        while !FileManager.default.fileExists(atPath: cursor.path) {
+            let last = cursor.lastPathComponent
+            let parent = cursor.deletingLastPathComponent()
+            if parent.path == cursor.path || last.isEmpty { break }
+            suffix.append(last)
+            cursor = parent
+        }
+        var resolved = cursor.resolvingSymlinksInPath()
+        for comp in suffix.reversed() {
+            resolved.appendPathComponent(comp)
+        }
+        return resolved.standardizedFileURL.path
+    }
+
+    /// Stores a parsed migration preview (including Passkey private keys) strictly inside the active
+    /// unlocked session and returns an opaque token plus a redacted UI-safe preview projection.
+    public func storeMigrationPreview(
+        _ preview: MigrationPreviewDTO,
+        sourceURL: URL? = nil,
+        sourceSHA256: Data? = nil,
+        sourceIdentity: ExportFileIdentity? = nil
+    ) -> (token: UUID, redactedPreview: MigrationPreviewDTO) {
+        let token = UUID()
+        if isUnlocked {
+            lastCommittedMigrationSource = nil
+            storedMigrationPreviews[token] = StoredMigrationPreview(
+                sessionID: unlockSessionID,
+                preview: preview,
+                sourceURL: sourceURL,
+                sourceSHA256: sourceSHA256,
+                sourceIdentity: sourceIdentity
+            )
+        }
+        return (token, preview.redactedForUI())
+    }
+
+    internal func releaseStoredMigrationPreview(token: UUID) {
+        storedMigrationPreviews.removeValue(forKey: token)
+    }
+
+    public func discardStoredMigrationPreview(token: UUID) {
+        releaseStoredMigrationPreview(token: token)
+        lastCommittedMigrationSource = nil
+    }
+
+    /// A busy import can leave another window's preview available for retry.
+    public func hasStoredMigrationPreview(token: UUID) -> Bool {
+        storedMigrationPreview(token: token) != nil
+    }
+
+    /// The stored preview behind `token`, left in place, while this session still owns it.
+    internal func storedMigrationPreview(token: UUID) -> MigrationPreviewDTO? {
+        guard isUnlocked, let stored = storedMigrationPreviews[token], stored.sessionID == unlockSessionID else {
+            return nil
+        }
+        return stored.preview
+    }
+
+    internal func takeStoredMigrationPreview(
+        token: UUID
+    ) -> (preview: MigrationPreviewDTO, sourceURL: URL?, sourceSHA256: Data?, sourceIdentity: ExportFileIdentity?)? {
+        guard isUnlocked else {
+            storedMigrationPreviews.removeValue(forKey: token)
+            lastCommittedMigrationSource = nil
+            return nil
+        }
+        guard let stored = storedMigrationPreviews[token], stored.sessionID == unlockSessionID else {
+            storedMigrationPreviews.removeValue(forKey: token)
+            return nil
+        }
+        // Only revoke the previous commit's shred token once this preview token is validated
+        // and accepted for commit, so stale/duplicate submit attempts never invalidate an
+        // active report's shred handle (`F1203`).
+        lastCommittedMigrationSource = nil
+        storedMigrationPreviews.removeValue(forKey: token)
+        return (stored.preview, stored.sourceURL, stored.sourceSHA256, stored.sourceIdentity)
+    }
+
+    internal func recordCommittedMigrationSource(
+        sessionID: UUID,
+        url: URL,
+        sha256: Data,
+        identity: ExportFileIdentity
+    ) -> UUID? {
+        guard isUnlocked, unlockSessionID == sessionID else {
+            lastCommittedMigrationSource = nil
+            return nil
+        }
+        let token = UUID()
+        lastCommittedMigrationSource = CommittedMigrationSource(
+            shredToken: token,
+            sessionID: sessionID,
+            url: url,
+            sha256: sha256,
+            identity: identity
+        )
+        return token
+    }
+
+    public func clearLastCommittedMigrationSource() {
+        lastCommittedMigrationSource = nil
+    }
+
+    internal func takeCommittedMigrationSource(
+        expectedToken: UUID
+    ) -> (url: URL, sha256: Data, identity: ExportFileIdentity)? {
+        guard isUnlocked, !isImportInProgress,
+              let src = lastCommittedMigrationSource else {
+            return nil
+        }
+        guard src.sessionID == unlockSessionID else {
+            lastCommittedMigrationSource = nil
+            return nil
+        }
+        // Reject stale confirmations from an older report WITHOUT clearing a newer commit's live
+        // shred handle (`F863`).
+        guard src.shredToken == expectedToken else {
+            return nil
+        }
+        lastCommittedMigrationSource = nil
+        return (src.url, src.sha256, src.identity)
+    }
+
+    /// An accepted system import replaces the last file's shred authorization
+    /// before the asynchronous exchange can fail or be cancelled.
+    public func beginCXPImportPreview() -> UUID? {
+        guard isUnlocked else { return nil }
+        clearLastCommittedMigrationSource()
+        return unlockSessionID
+    }
+
+    public func setPendingCXPImportPreview(_ preview: MigrationPreviewDTO) {
+        if let old = pendingCXPPreviewStorageToken {
+            storedMigrationPreviews.removeValue(forKey: old)
+        }
+        let stored = storeMigrationPreview(preview)
+        pendingCXPPreviewStorageToken = stored.token
+        pendingCXPImportPreview = stored.redactedPreview
+    }
+
+    public func clearPendingCXPImportPreview() {
+        if let old = pendingCXPPreviewStorageToken {
+            storedMigrationPreviews.removeValue(forKey: old)
+        }
+        pendingCXPPreviewStorageToken = nil
+        pendingCXPImportPreview = nil
+    }
+
+    // MARK: - Exclusive import
+
+    /// The migration commit that owns the vault right now. While one is set, the vault of the
+    /// active identity takes writes from that commit only: any other write is refused with
+    /// `VaultActionError.importInProgress`, and sync waits until the commit has ended. Locking
+    /// clears it, which also stops the commit.
+    private struct ExclusiveImport {
+        let id: UUID
+        /// True only while the commit performs one vault operation of the core.
+        var isWriting = false
+        var postponedPeerSync = false
+        var postponedHubSync = false
+    }
+
+    private var exclusiveImport: ExclusiveImport? {
+        didSet {
+            let running = exclusiveImport != nil
+            if isImportInProgress != running { isImportInProgress = running }
+        }
+    }
+
+    /// True while an import owns the vault. The apps cover their windows meanwhile, so that
+    /// nothing that would be refused can be tapped in the first place.
+    @Published public private(set) var isImportInProgress: Bool = false
+
+    /// Hands the vault to a new commit. Returns nil when another commit already owns it.
+    func beginExclusiveImport() -> UUID? {
+        guard exclusiveImport == nil else { return nil }
+        let id = UUID()
+        exclusiveImport = ExclusiveImport(id: id)
+        return id
+    }
+
+    /// Takes the vault back from the commit `id` and starts the sync it postponed.
+    func endExclusiveImport(_ id: UUID) {
+        guard let ended = exclusiveImport, ended.id == id else { return }
+        exclusiveImport = nil
+        if ended.postponedPeerSync { automaticLAN.changed() }
+        if ended.postponedHubSync { Task { await runSynologyAsyncSync() } }
+    }
+
+    /// Performs one vault operation of the commit `id`; its writes are the only ones let through.
+    /// Returns nil without performing it when that commit no longer owns the vault.
+    func asExclusiveImport<T>(_ id: UUID, _ operation: () -> T) -> T? {
+        guard exclusiveImport?.id == id else { return nil }
+        exclusiveImport?.isWriting = true
+        defer { exclusiveImport?.isWriting = false }
+        return operation()
+    }
+
+    /// Checked wherever a sealed record of the active identity is about to be stored.
+    private func refuseWriteDuringImport() throws {
+        if let running = exclusiveImport, !running.isWriting {
+            throw VaultActionError.importInProgress
+        }
+    }
+
+    /// True while a commit owns the vault. The sync is then not run, and remembered so that the
+    /// end of the commit starts it.
+    private func postponeSyncDuringImport(_ channel: SyncChannelKind) -> Bool {
+        guard exclusiveImport != nil else { return false }
+        switch channel {
+        case .peerDirect: exclusiveImport?.postponedPeerSync = true
+        case .synologyHub: exclusiveImport?.postponedHubSync = true
+        }
+        return true
+    }
 
     private var activeRootKey: MutableSecretBox?
     private let keychain: any SecretKeyStore
@@ -270,9 +749,18 @@ public final class VaultController: ObservableObject {
             return false
         }
 
+        let expectedSession = unlockSessionID
+        let expectedProfileID = profile.id
+        let attemptID = UUID()
+        activeUnlockAttemptID = attemptID
         isBusy = true
         lastErrorMessage = nil
-        defer { isBusy = false }
+        defer {
+            if activeUnlockAttemptID == attemptID {
+                activeUnlockAttemptID = nil
+                isBusy = false
+            }
+        }
 
         do {
             let ks = self.keychain
@@ -289,22 +777,30 @@ public final class VaultController: ObservableObject {
                 return (rootKey, state)
             }.value
 
+            // Guard against lock/identity-switch/newer-unlock races across the async suspension (`F179`).
+            guard self.activeUnlockAttemptID == attemptID,
+                  self.unlockSessionID == expectedSession,
+                  self.selectedProfileID == expectedProfileID else {
+                var staleKey = unlocked.rootKey
+                staleKey.resetBytes(in: 0..<staleKey.count)
+                return false
+            }
+
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(unlocked.rootKey)
-            vaults = unlocked.state.vaults
-            reconcileSelectedVault()
-            items = unlocked.state.items
-            archivedItems = unlocked.state.archivedItems
-            deletedItems = unlocked.state.deletedItems
-            conflicts = unlocked.state.conflicts
+            installReconstructedState(unlocked.state)
             updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
-            var updated = profile
-            updated.hasConflict = !unlocked.state.conflicts.isEmpty
-            updated.conflictItemTitle = unlocked.state.conflicts.first?.itemTitle
-            updated.missingParentHex = unlocked.state.missingParentHex
-            updated.unverifiedLockedObjectCount = 0
-            updateProfile(updated)
+            updateProfileFields(profile.id) { latest in
+                var merged = latest
+                merged.hasConflict = !unlocked.state.conflicts.isEmpty
+                merged.conflictItemTitle = unlocked.state.conflicts.first?.itemTitle
+                merged.missingParentHex = unlocked.state.missingParentHex
+                merged.unverifiedLockedObjectCount = 0
+                return merged
+            }
             isUnlocked = true
+            lastCommittedMigrationSource = nil
+            unlockSessionID = UUID()
             lockedSyncNotice = nil
             if !unlocked.state.expiredDeletedItems.isEmpty {
                 _ = try? purgeExpiredItemsInternal(unlocked.state.expiredDeletedItems, at: Date())
@@ -314,7 +810,9 @@ public final class VaultController: ObservableObject {
             scheduleAutoFillIndexSync()
             return true
         } catch {
-            lastErrorMessage = error.localizedDescription
+            if self.activeUnlockAttemptID == attemptID && self.selectedProfileID == expectedProfileID {
+                lastErrorMessage = error.localizedDescription
+            }
             return false
         }
     }
@@ -427,7 +925,7 @@ public final class VaultController: ObservableObject {
         )
         let saved = try sealAndWriteVaultRecord(record, parents: [])
         writtenCount += 1
-        try refreshReconstructedStateIfUnlocked(newVersions: writtenCount)
+        try refreshAfterLocalWrites(writtenCount: writtenCount, profileID: profile.id, sessionID: unlockSessionID)
         return vaults.first(where: { $0.id == saved.id }) ?? saved
     }
 
@@ -484,6 +982,9 @@ public final class VaultController: ObservableObject {
 
     public func deleteVault(id: UUID, strategy: VaultDeleteStrategy) throws {
         guard isUnlocked else { throw VaultActionError.locked }
+        // Refresh shared App Group storage BEFORE enumerating vaults/items so passkey Logins
+        // created out-of-process (e.g. AutoFill extension) in this vault are tombstoned/moved too (`F360`).
+        try syncFromSharedStorageIfChangedStrict()
         guard let target = vaults.first(where: { $0.id == id }) else {
             throw VaultActionError.vaultNotFound
         }
@@ -503,7 +1004,7 @@ public final class VaultController: ObservableObject {
             }
             promotedVaultID = destinationID
             for oldItem in vaultItems {
-                var moved = oldItem
+                var moved = rehydratePasskeys(in: oldItem)
                 moved.vaultID = destinationID
                 moved.updatedAt = now
                 moved.revisionID = try RustCryptoCore.generateRootKey()
@@ -513,7 +1014,7 @@ public final class VaultController: ObservableObject {
             }
         case .deleteItems:
             for oldItem in vaultItems {
-                var tombstone = oldItem
+                var tombstone = rehydratePasskeys(in: oldItem)
                 tombstone.isDeleted = true
                 tombstone.deletedAt = now
                 tombstone.isPermanentlyDeleted = false
@@ -560,6 +1061,7 @@ public final class VaultController: ObservableObject {
     @discardableResult
     public func moveItem(_ itemID: UUID, toVault targetVaultID: UUID) throws -> LoginItem {
         guard isUnlocked else { throw VaultActionError.locked }
+        try syncFromSharedStorageIfChangedStrict()
         guard vaults.contains(where: { $0.id == targetVaultID }) else {
             throw VaultActionError.invalidTargetVault
         }
@@ -569,7 +1071,7 @@ public final class VaultController: ObservableObject {
         if oldItem.vaultID == targetVaultID {
             return oldItem
         }
-        var moved = oldItem
+        var moved = rehydratePasskeys(in: oldItem)
         moved.vaultID = targetVaultID
         moved.updatedAt = Date()
         moved.revisionID = try RustCryptoCore.generateRootKey()
@@ -582,10 +1084,11 @@ public final class VaultController: ObservableObject {
     @discardableResult
     public func archiveItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
         guard isUnlocked else { throw VaultActionError.locked }
+        try syncFromSharedStorageIfChangedStrict()
         guard let oldItem = items.first(where: { $0.id == itemID }) else {
             throw VaultActionError.emptyRequiredFields
         }
-        var archived = oldItem
+        var archived = rehydratePasskeys(in: oldItem)
         archived.isArchived = true
         archived.archivedAt = now
         archived.isDeleted = false
@@ -603,13 +1106,14 @@ public final class VaultController: ObservableObject {
     @discardableResult
     public func unarchiveItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
         guard isUnlocked else { throw VaultActionError.locked }
+        try syncFromSharedStorageIfChangedStrict()
         guard let oldItem = archivedItems.first(where: { $0.id == itemID }) else {
             throw VaultActionError.emptyRequiredFields
         }
         let targetVaultID = vaults.contains(where: { $0.id == oldItem.vaultID })
             ? oldItem.vaultID
             : (try ensureDefaultVaultID())
-        var restored = oldItem
+        var restored = rehydratePasskeys(in: oldItem)
         restored.vaultID = targetVaultID
         restored.isArchived = false
         restored.archivedAt = nil
@@ -628,9 +1132,10 @@ public final class VaultController: ObservableObject {
     /// Soft-deletes an active or archived item into Recently Deleted (retained for 30 days).
     public func deleteItem(_ itemID: UUID, at now: Date = Date()) throws {
         guard isUnlocked else { throw VaultActionError.locked }
+        try syncFromSharedStorageIfChangedStrict()
         guard let oldItem = items.first(where: { $0.id == itemID })
             ?? archivedItems.first(where: { $0.id == itemID }) else { return }
-        var tombstone = oldItem
+        var tombstone = rehydratePasskeys(in: oldItem)
         tombstone.isDeleted = true
         tombstone.deletedAt = now
         tombstone.isPermanentlyDeleted = false
@@ -647,13 +1152,16 @@ public final class VaultController: ObservableObject {
     @discardableResult
     public func restoreDeletedItem(_ itemID: UUID, at now: Date = Date()) throws -> LoginItem {
         guard isUnlocked else { throw VaultActionError.locked }
+        try syncFromSharedStorageIfChangedStrict()
         guard let oldItem = deletedItems.first(where: { $0.id == itemID }) else {
             throw VaultActionError.emptyRequiredFields
         }
         let targetVaultID = vaults.contains(where: { $0.id == oldItem.vaultID })
             ? oldItem.vaultID
             : (try ensureDefaultVaultID())
-        var restored = oldItem
+        // Rehydrate primary branch passkey private keys using `oldItem.revisionID` BEFORE generating
+        // a new revisionID so 3+ head concurrent deletes NEVER lose the primary branch's keys (`F358`).
+        var restored = rehydratePasskeys(in: oldItem)
         restored.vaultID = targetVaultID
         restored.isDeleted = false
         restored.deletedAt = nil
@@ -672,6 +1180,7 @@ public final class VaultController: ObservableObject {
     /// Permanently deletes an item by sealing a scrubbed tombstone revision in the DAG.
     public func permanentlyDeleteItem(_ itemID: UUID, at now: Date = Date()) throws {
         guard isUnlocked else { throw VaultActionError.locked }
+        try syncFromSharedStorageIfChangedStrict()
         guard let oldItem = deletedItems.first(where: { $0.id == itemID })
             ?? archivedItems.first(where: { $0.id == itemID })
             ?? items.first(where: { $0.id == itemID }) else { return }
@@ -684,6 +1193,7 @@ public final class VaultController: ObservableObject {
     @discardableResult
     public func emptyRecentlyDeleted(at now: Date = Date()) throws -> Int {
         guard isUnlocked else { throw VaultActionError.locked }
+        try syncFromSharedStorageIfChangedStrict()
         let targets = deletedItems
         guard !targets.isEmpty else { return 0 }
         for oldItem in targets {
@@ -753,19 +1263,21 @@ public final class VaultController: ObservableObject {
     }
 
     private func mergeParents(for item: LoginItem) -> [Data] {
-        let heads = item.headRevisionIDs
-        if heads.count >= 2 {
-            return [heads[0], heads[1]]
+        // Always include the chosen primary branch as parent #0 so 3+ head restores/deletes
+        // never omit the primary branch from `parents` (`F358`).
+        let primary = item.revisionID
+        if let other = item.headRevisionIDs.first(where: { $0 != primary }) {
+            return [primary, other]
         }
-        return [heads.first ?? item.revisionID]
+        return [primary]
     }
 
     private func mergeParents(for vault: VaultRecord) -> [Data] {
-        let heads = vault.headRevisionIDs
-        if heads.count >= 2 {
-            return [heads[0], heads[1]]
+        let primary = vault.revisionID
+        if let other = vault.headRevisionIDs.first(where: { $0 != primary }) {
+            return [primary, other]
         }
-        return [heads.first ?? vault.revisionID]
+        return [primary]
     }
 
     @discardableResult
@@ -773,6 +1285,7 @@ public final class VaultController: ObservableObject {
         guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
             throw VaultActionError.locked
         }
+        try refuseWriteDuringImport()
         var record = input
         let payload = try JSONEncoder().encode(record)
         let sealed = try rootKeyBox.withBytes { rootKey in
@@ -795,12 +1308,106 @@ public final class VaultController: ObservableObject {
         return record
     }
 
+    /// Merges `credWithUV` and `credWithoutUV` independently when two passkey records share the same
+    /// `(rpId, credentialId, privateKeyPkcs8)` (`F200`/`F219`). On conflict, prefers `preferred`.
+    internal static func mergeCompatibleHmac(fallback: String, preferred: String) -> String {
+        func splitPair(_ raw: String) -> (String, String) {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return ("", "") }
+            let parts = t.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            if parts.count == 2 {
+                return (
+                    String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines),
+                    String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            }
+            return (t, "")
+        }
+        let (fbUv, fbNoUv) = splitPair(fallback)
+        let (prefUv, prefNoUv) = splitPair(preferred)
+        // Resolve UV and non-UV halves independently so a conflict on one half NEVER drops a
+        // non-conflicting complementary half (`F288`).
+        let uv = prefUv.isEmpty ? fbUv : prefUv
+        let noUv = prefNoUv.isEmpty ? fbNoUv : prefNoUv
+        switch (uv.isEmpty, noUv.isEmpty) {
+        case (true, true): return ""
+        case (false, true): return uv
+        case (true, false): return ":\(noUv)"
+        case (false, false): return "\(uv):\(noUv)"
+        }
+    }
+
+    /// Losslessly unions rehydrated passkeys across `primary` and `branches`, preserving primary
+    /// precedence on conflicts while merging complementary UV/non-UV HMAC halves when private keys
+    /// match (`F214`/`F219`).
+    private func unionPasskeyRecords(primary: [PasskeyRecord], branches: [LoginItem]) -> [PasskeyRecord] {
+        var merged: [PasskeyRecord] = []
+        let allRecords = primary + branches.flatMap { rehydratePasskeys(in: $0).passkeys }
+        for pk in allRecords {
+            if let idx = merged.firstIndex(where: {
+                $0.credentialId == pk.credentialId && $0.rpId.caseInsensitiveCompare(pk.rpId) == .orderedSame
+            }) {
+                // Heal any redacted/empty privateKeyPkcs8 from a branch that still has the key (`F358`).
+                if merged[idx].privateKeyPkcs8.isEmpty && !pk.privateKeyPkcs8.isEmpty {
+                    merged[idx].privateKeyPkcs8 = pk.privateKeyPkcs8
+                }
+                if merged[idx].privateKeyPkcs8 == pk.privateKeyPkcs8 {
+                    merged[idx].hmacSecret = Self.mergeCompatibleHmac(fallback: pk.hmacSecret, preferred: merged[idx].hmacSecret)
+                    if merged[idx].userHandle.isEmpty && !pk.userHandle.isEmpty {
+                        merged[idx].userHandle = pk.userHandle
+                    }
+                    if merged[idx].userName.isEmpty && !pk.userName.isEmpty {
+                        merged[idx].userName = pk.userName
+                    }
+                    if merged[idx].userDisplayName.isEmpty && !pk.userDisplayName.isEmpty {
+                        merged[idx].userDisplayName = pk.userDisplayName
+                    }
+                    if merged[idx].rpName.isEmpty && !pk.rpName.isEmpty {
+                        merged[idx].rpName = pk.rpName
+                    }
+                    if merged[idx].origin.isEmpty && !pk.origin.isEmpty {
+                        merged[idx].origin = pk.origin
+                    }
+                    let times = RustCryptoCore.completedPasskeyTimes(merged[idx], pk)
+                    merged[idx].createdAtMs = times.0
+                    merged[idx].lastUsedAtMs = times.1
+                }
+            } else {
+                merged.append(pk)
+            }
+        }
+        return merged
+    }
+
     @discardableResult
     private func sealAndWriteItemRecord(_ input: LoginItem, parents: [Data]) throws -> LoginItem {
         guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
             throw VaultActionError.locked
         }
-        var item = input
+        try refuseWriteDuringImport()
+        var item = rehydratePasskeys(in: input, fallbackRevisions: parents)
+        // Whenever a lifecycle write (archive/unarchive/delete/restore/deleteVault) collapses
+        // multiple DAG heads, losslessly union passkeys from ALL non-permanently-deleted parent
+        // revisions (including concurrently deleted heads not listed in UI `conflicts`, `F214`/`F339`).
+        if !item.isPermanentlyDeleted, item.itemKind == .login, parents.count >= 2 {
+            let candidateBranches = (itemHeadBranches[item.id]
+                ?? conflicts.first(where: { $0.id == item.id })?.branches
+                ?? []).filter { !$0.isPermanentlyDeleted }
+            if !candidateBranches.isEmpty {
+                let parentSet = Set(parents)
+                let mergedBranches = candidateBranches.filter { parentSet.contains($0.revisionID) }
+                item.passkeys = unionPasskeyRecords(
+                    primary: item.passkeys,
+                    branches: mergedBranches.isEmpty ? candidateBranches : mergedBranches
+                )
+            }
+        }
+        // Fail closed: NEVER seal a non-purged Login record containing an un-rehydrated empty
+        // passkey private key (`F358`).
+        if !item.isPermanentlyDeleted, item.itemKind == .login,
+           item.passkeys.contains(where: { $0.privateKeyPkcs8.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            throw VaultActionError.missingPasskeyPrivateKey
+        }
         let payload = try JSONEncoder().encode(item)
         let sealed = try rootKeyBox.withBytes { rootKey in
             try RustCryptoCore.sealItemRecord(
@@ -819,7 +1426,7 @@ public final class VaultController: ObservableObject {
             objectIDHex: sealed.objectIDHex,
             spaceID: profile.spaceIDString
         )
-        return item
+        return cacheAndRedactPasskeys(in: item)
     }
 
     // MARK: - Platform Grouping & Developer Multi-Kind Support
@@ -869,8 +1476,15 @@ public final class VaultController: ObservableObject {
                 && (vaultID == nil || item.vaultID == vaultID)
         }
         guard !matched.isEmpty else { return [] }
-        if let defaultID = activeProfile?.defaultAccountIDs[normalized],
-           let idx = matched.firstIndex(where: { $0.id == defaultID }) {
+        // Deferred writes update items in place. Select the same first account as a
+        // reconstruction, without sorting the entire vault after each write.
+        let preferred = activeProfile?.defaultAccountIDs[normalized].flatMap { id in
+            matched.firstIndex { $0.id == id }
+        }
+        let primaryIndex = preferred ?? (isImportInProgress
+            ? matched.indices.max { matched[$0].lastUsedAt < matched[$1].lastUsedAt }
+            : nil)
+        if let idx = primaryIndex, idx != matched.startIndex {
             let primary = matched.remove(at: idx)
             matched.insert(primary, at: 0)
         }
@@ -951,18 +1565,21 @@ public final class VaultController: ObservableObject {
     }
 
     public func setDefaultAccount(_ accountID: UUID, forDomain domain: String) {
-        guard var profile = activeProfile else { return }
+        guard let profile = activeProfile else { return }
         let normalized = DomainDirectory.extractHostRaw(domain)
         guard !normalized.isEmpty,
               let target = items.first(where: { $0.id == accountID && $0.itemKind == .login }),
               target.groupKey == normalized || target.matchesDomain(normalized) else {
             return
         }
-        profile.defaultAccountIDs[normalized] = accountID
-        if target.groupKey != normalized && !target.groupKey.hasPrefix("item:") {
-            profile.defaultAccountIDs[target.groupKey] = accountID
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            merged.defaultAccountIDs[normalized] = accountID
+            if target.groupKey != normalized && !target.groupKey.hasPrefix("item:") {
+                merged.defaultAccountIDs[target.groupKey] = accountID
+            }
+            return merged
         }
-        updateProfile(profile)
         scheduleAutoFillIndexSync()
     }
 
@@ -981,9 +1598,36 @@ public final class VaultController: ObservableObject {
         }
     }
 
+    /// Explicitly sets `isFavorite` on a SINGLE item without flipping sibling accounts on the
+    /// same domain or in other vaults (`F406`).
+    @discardableResult
+    internal func setItemFavorite(_ itemID: UUID, isFavorite: Bool, deferRefresh: Bool = false) throws -> LoginItem {
+        guard isUnlocked else { throw VaultActionError.locked }
+        guard var target = items.first(where: { $0.id == itemID && !$0.isDeleted && !$0.isArchived }) else {
+            throw VaultActionError.emptyRequiredFields
+        }
+        guard target.isFavorite != isFavorite else { return target }
+        let previousRev = target.revisionID
+        target.isFavorite = isFavorite
+        target.updatedAt = Date()
+        target.revisionID = try RustCryptoCore.generateRootKey()
+        return try persistSealedUpdate(target, previousRevision: previousRev, deferRefresh: deferRefresh)
+    }
+
     public func markAccountUsed(_ accountID: UUID) {
         guard let idx = items.firstIndex(where: { $0.id == accountID }) else { return }
         items[idx].lastUsedAt = Date()
+    }
+
+    internal func markPasskeyUsed(itemID: UUID, rpID: String, credentialID: String) {
+        guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
+        let now = Date()
+        items[idx].lastUsedAt = now
+        if let pkIdx = items[idx].passkeys.firstIndex(where: {
+            $0.credentialId == credentialID && $0.rpId.caseInsensitiveCompare(rpID) == .orderedSame
+        }) {
+            items[idx].passkeys[pkIdx].lastUsedAtMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded())
+        }
     }
 
     // MARK: - Stage 1: Create New Isolated Identity
@@ -1051,8 +1695,7 @@ public final class VaultController: ObservableObject {
 
         try storage.saveWrappedRootKey(cryptoResult.wrappedRoot, spaceID: profile.spaceIDString)
 
-        profiles.append(profile)
-        try storage.saveProfiles(profiles, using: keychain)
+        profiles = try storage.upsertProfileAtomically(profile, using: keychain)
 
         selectedProfileID = profile.id
         activeRootKey = MutableSecretBox(cryptoResult.rootKey)
@@ -1238,9 +1881,18 @@ public final class VaultController: ObservableObject {
             return false
         }
 
+        let expectedSession = unlockSessionID
+        let expectedProfileID = profile.id
+        let attemptID = UUID()
+        activeUnlockAttemptID = attemptID
         isBusy = true
         lastErrorMessage = nil
-        defer { isBusy = false }
+        defer {
+            if activeUnlockAttemptID == attemptID {
+                activeUnlockAttemptID = nil
+                isBusy = false
+            }
+        }
 
         do {
             let secretKey = try keychain.loadSecretKey(forVaultID: profile.vaultID)
@@ -1264,22 +1916,30 @@ public final class VaultController: ObservableObject {
                 return (rootKey, state)
             }.value
 
+            // Guard against lock/identity-switch/newer-unlock races across the async suspension (`F179`).
+            guard self.activeUnlockAttemptID == attemptID,
+                  self.unlockSessionID == expectedSession,
+                  self.selectedProfileID == expectedProfileID else {
+                var staleKey = unlocked.rootKey
+                staleKey.resetBytes(in: 0..<staleKey.count)
+                return false
+            }
+
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(unlocked.rootKey)
-            vaults = unlocked.state.vaults
-            reconcileSelectedVault()
-            items = unlocked.state.items
-            archivedItems = unlocked.state.archivedItems
-            deletedItems = unlocked.state.deletedItems
-            conflicts = unlocked.state.conflicts
+            installReconstructedState(unlocked.state)
             updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
-            var updated = profile
-            updated.hasConflict = !unlocked.state.conflicts.isEmpty
-            updated.conflictItemTitle = unlocked.state.conflicts.first?.itemTitle
-            updated.missingParentHex = unlocked.state.missingParentHex
-            updated.unverifiedLockedObjectCount = 0
-            updateProfile(updated)
+            updateProfileFields(profile.id) { latest in
+                var merged = latest
+                merged.hasConflict = !unlocked.state.conflicts.isEmpty
+                merged.conflictItemTitle = unlocked.state.conflicts.first?.itemTitle
+                merged.missingParentHex = unlocked.state.missingParentHex
+                merged.unverifiedLockedObjectCount = 0
+                return merged
+            }
             isUnlocked = true
+            lastCommittedMigrationSource = nil
+            unlockSessionID = UUID()
             lockedSyncNotice = nil
             if !unlocked.state.expiredDeletedItems.isEmpty {
                 _ = try? purgeExpiredItemsInternal(unlocked.state.expiredDeletedItems, at: Date())
@@ -1289,13 +1949,19 @@ public final class VaultController: ObservableObject {
             scheduleAutoFillIndexSync()
             return true
         } catch KeyfoldCryptoError.authenticationFailed {
-            lastErrorMessage = kfTr("auth.errWrongPw")
+            if self.activeUnlockAttemptID == attemptID && self.selectedProfileID == expectedProfileID {
+                lastErrorMessage = kfTr("auth.errWrongPw")
+            }
             return false
         } catch KeychainError.itemNotFound {
-            lastErrorMessage = kfTr("auth.missingKey")
+            if self.activeUnlockAttemptID == attemptID && self.selectedProfileID == expectedProfileID {
+                lastErrorMessage = kfTr("auth.missingKey")
+            }
             return false
         } catch {
-            lastErrorMessage = "无法解锁。\(error.localizedDescription)"
+            if self.activeUnlockAttemptID == attemptID && self.selectedProfileID == expectedProfileID {
+                lastErrorMessage = "无法解锁。\(error.localizedDescription)"
+            }
             return false
         }
     }
@@ -1312,6 +1978,8 @@ public final class VaultController: ObservableObject {
     }
 
     public func lockCurrentSession() {
+        // A running import loses the vault with the session and stops at its next operation.
+        exclusiveImport = nil
         stopAutomaticLANSync()
         cancelReceivingPairing()
         activeRootKey?.wipe()
@@ -1322,15 +1990,32 @@ public final class VaultController: ObservableObject {
         archivedItems.removeAll(keepingCapacity: false)
         deletedItems.removeAll(keepingCapacity: false)
         conflicts.removeAll(keepingCapacity: false)
+        itemHeadBranches.removeAll(keepingCapacity: false)
+        unlockedPasskeySecrets.removeAll(keepingCapacity: false)
+        lastSyncedObjectsDigest = nil
+        deferredObjectIDs.removeAll(keepingCapacity: false)
+        knownObjectsFolderStamp = nil
+        storedMigrationPreviews.removeAll(keepingCapacity: false)
+        lastCommittedMigrationSource = nil
+        pendingCXPPreviewStorageToken = nil
+        pendingCXPImportPreview = nil
+        pendingCXPImportError = nil
+        pendingCXPImportToken = nil
+        activeUnlockAttemptID = nil
+        isBusy = false
+        unlockSessionID = UUID()
         isUnlocked = false
         refreshAdvertisement()
     }
 
     /// Toggles per-identity blind ciphertext sync while locked (`syncWhileLocked`).
     public func setSyncWhileLocked(_ enabled: Bool) {
-        guard var profile = activeProfile else { return }
-        profile.syncWhileLocked = enabled
-        updateProfile(profile)
+        guard let profile = activeProfile else { return }
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            merged.syncWhileLocked = enabled
+            return merged
+        }
         refreshAdvertisement()
     }
 
@@ -1365,7 +2050,8 @@ public final class VaultController: ObservableObject {
         password: String,
         notes: String = "",
         devMeta: DevCredentialMeta = DevCredentialMeta(),
-        sections: [FieldSection]? = nil
+        sections: [FieldSection]? = nil,
+        passkeys: [PasskeyRecord]? = nil
     ) throws -> LoginItem {
         let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines)
         return try saveLoginItem(
@@ -1378,7 +2064,8 @@ public final class VaultController: ObservableObject {
             password: password,
             notes: notes,
             devMeta: devMeta,
-            sections: sections
+            sections: sections,
+            passkeys: passkeys
         )
     }
 
@@ -1392,13 +2079,27 @@ public final class VaultController: ObservableObject {
         password: String,
         notes: String = "",
         devMeta: DevCredentialMeta = DevCredentialMeta(),
-        sections: [FieldSection]? = nil
+        sections: [FieldSection]? = nil,
+        passkeys: [PasskeyRecord]? = nil,
+        deferRefresh: Bool = false,
+        expectedBaseRevisionID: Data? = nil,
+        skipPreSync: Bool = false,
+        allowDuplicateUsername: Bool = false
     ) throws -> LoginItem {
         guard isUnlocked, let profile = activeProfile else {
             throw VaultActionError.locked
         }
+        // Absorb any out-of-process AutoFill passkey registration before picking `oldItem` &
+        // its parent revision (`F343`), unless the caller already performed an atomic strict sync
+        // and pinned `expectedBaseRevisionID` (`F357`).
+        if !deferRefresh && !skipPreSync {
+            try syncFromSharedStorageIfChangedStrict()
+        }
 
         let oldItem = existingID.flatMap { id in items.first(where: { $0.id == id }) }
+        if let expectedBaseRevisionID, oldItem?.revisionID != expectedBaseRevisionID {
+            throw VaultActionError.concurrentModification
+        }
         let resolvedVaultID: UUID
         if let explicit = vaultID {
             guard vaults.contains(where: { $0.id == explicit }) else {
@@ -1451,9 +2152,35 @@ public final class VaultController: ObservableObject {
         }
         switch itemKind {
         case .login:
+            // Updating an ALREADY-existing `keep_both` duplicate-username Login without changing
+            // its `(vaultID, username, domains)` identity MUST remain allowed so passkey
+            // removal/registration and item edits stay manageable (`F424`).
+            let unchangedLoginIdentity: Bool = {
+                guard let old = oldItem,
+                      old.itemKind == .login,
+                      old.vaultID == resolvedVaultID,
+                      sameUserExactly(old.username.trimmingCharacters(in: .whitespacesAndNewlines), cleanUser) else {
+                    return false
+                }
+                let oldSet = Set(old.domains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+                let newSet = Set(cleanDomains.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+                return oldSet == newSet
+            }()
             // Accounts without a username cannot collide; they stay distinguishable by content.
-            if !cleanUser.isEmpty, !cleanDomains.isEmpty,
-               existingSiteInVault.contains(where: { $0.username == cleanUser && $0.id != existingID }) {
+            // Verify domain overlap via full Rust PSL so distinct registrable domains under
+            // multi-label ccSLDs (e.g. a.co.ke vs b.co.ke) never falsely collide.
+            if !allowDuplicateUsername, !unchangedLoginIdentity, !cleanUser.isEmpty, !cleanDomains.isEmpty,
+               existingSiteInVault.contains(where: { existing in
+                   // Bytes, as the core compares user names: `é` and `e` + U+0301 are two accounts.
+                   guard sameUserExactly(existing.username, cleanUser) && existing.id != existingID else { return false }
+                   return cleanDomains.contains(where: { d in
+                       existing.domains.contains(where: { ed in
+                           ed.caseInsensitiveCompare(d) == .orderedSame
+                               || (try? RustCryptoCore.passkeyValidateRpID(ed, originHost: d)) != nil
+                               || (try? RustCryptoCore.passkeyValidateRpID(d, originHost: ed)) != nil
+                       })
+                   })
+               }) {
                 throw VaultActionError.duplicateUsername
             }
         case .apiCredential:
@@ -1478,6 +2205,10 @@ public final class VaultController: ObservableObject {
             normalizedSections = [FieldSection(name: "", fields: [])]
         }
 
+        let resolvedPasskeys: [PasskeyRecord] = itemKind == .login
+            ? (passkeys ?? oldItem?.passkeys ?? [])
+            : []
+
         let item = LoginItem(
             id: existingID ?? UUID(),
             vaultID: resolvedVaultID,
@@ -1491,6 +2222,7 @@ public final class VaultController: ObservableObject {
             devMeta: devMeta,
             isFavorite: oldItem?.isFavorite ?? existingSiteInVault.first?.isFavorite ?? false,
             sections: normalizedSections,
+            passkeys: resolvedPasskeys,
             updatedAt: now,
             lastUsedAt: now,
             revisionID: revBytes,
@@ -1499,20 +2231,47 @@ public final class VaultController: ObservableObject {
             dualSignatureVerified: true
         )
 
-        return try persistSealedUpdate(item, previousRevision: oldItem?.revisionID)
+        return try persistSealedUpdate(item, previousRevision: oldItem?.revisionID, deferRefresh: deferRefresh)
+    }
+
+    /// Account for sealed writes once on their original profile, even when the
+    /// user locked, switched identity or the final object inventory cannot be read.
+    internal func refreshAfterLocalWrites(writtenCount: Int, profileID: UUID?, sessionID: UUID) throws {
+        guard writtenCount > 0 else { return }
+        guard let profileID else { throw VaultActionError.sharedStorageIncomplete }
+        let recorded = updateProfileFields(profileID) { latest in
+            var merged = latest
+            Self.queueVersions(writtenCount, in: &merged)
+            if merged.synologyHub?.isApprovedByDSM == true {
+                merged.pendingHubCount += writtenCount
+            }
+            return merged
+        }
+        guard recorded else { throw VaultActionError.sharedStorageIncomplete }
+        guard isUnlocked, unlockSessionID == sessionID, activeProfile?.id == profileID else { return }
+        try refreshReconstructedStateIfUnlocked(localWritesRecorded: true, requireCompleteState: true)
     }
 
     @discardableResult
     private func persistSealedUpdate(
         _ input: LoginItem,
         previousRevision: Data? = nil,
-        additionalParentRevision: Data? = nil
+        additionalParentRevision: Data? = nil,
+        deferRefresh: Bool = false
     ) throws -> LoginItem {
         guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
             throw VaultActionError.locked
         }
+        try refuseWriteDuringImport()
 
-        var item = input
+        var fallbackRevs: [Data] = []
+        if let previousRevision { fallbackRevs.append(previousRevision) }
+        if let additionalParentRevision { fallbackRevs.append(additionalParentRevision) }
+        var item = rehydratePasskeys(in: input, fallbackRevisions: fallbackRevs)
+        if !item.isPermanentlyDeleted, item.itemKind == .login,
+           item.passkeys.contains(where: { $0.privateKeyPkcs8.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            throw VaultActionError.missingPasskeyPrivateKey
+        }
         var parents: [Data] = []
         if let previousRevision { parents.append(previousRevision) }
         if let additionalParentRevision, additionalParentRevision != previousRevision {
@@ -1532,23 +2291,33 @@ public final class VaultController: ObservableObject {
         }
 
         item.objectIDHex = sealed.objectIDHex
-        try storage.saveSealedObject(
-            sealed.sealedBytes,
-            objectIDHex: sealed.objectIDHex,
-            spaceID: profile.spaceIDString
-        )
-
-        if let idx = items.firstIndex(where: { $0.id == item.id }) {
-            items[idx] = item
-        } else {
-            items.insert(item, at: 0)
+        let spaceID = profile.spaceIDString
+        let folderBefore = deferRefresh ? try storage.objectsFolderStamp(spaceID: spaceID) : nil
+        try storage.saveSealedObject(sealed.sealedBytes, objectIDHex: sealed.objectIDHex, spaceID: spaceID)
+        if deferRefresh {
+            deferredObjectIDs.insert(sealed.objectIDHex.lowercased())
+            // Our own write moves the folder's time. The new time counts as known only when
+            // nobody else had moved it before; otherwise the next check looks at the objects.
+            let untouched = folderBefore != nil && folderBefore == knownObjectsFolderStamp
+            knownObjectsFolderStamp = untouched ? (try? storage.objectsFolderStamp(spaceID: spaceID)) : nil
         }
-        try refreshReconstructedStateIfUnlocked(newVersions: 1)
-        return item
+
+        let redactedItem = cacheAndRedactPasskeys(in: item)
+        if let idx = items.firstIndex(where: { $0.id == redactedItem.id }) {
+            items[idx] = redactedItem
+        } else {
+            items.insert(redactedItem, at: 0)
+        }
+        if !deferRefresh {
+            try refreshReconstructedStateIfUnlocked(newVersions: 1)
+        }
+        return redactedItem
     }
 
     private func refreshReconstructedStateIfUnlocked(
         newVersions: Int = 0,
+        localWritesRecorded: Bool = false,
+        requireCompleteState: Bool = false,
         from peerID: String? = nil,
         allowAutoPurge: Bool = true,
         now: Date = Date()
@@ -1564,33 +2333,50 @@ public final class VaultController: ObservableObject {
                 now: now
             )
         }
-        var updated = profile
-        if state.missingParentHex != nil || peerID != nil {
-            updated.missingParentHex = state.missingParentHex
-        }
-        if newVersions > 0 {
-            Self.queueVersions(newVersions, in: &updated)
-            if peerID == nil, updated.synologyHub?.isApprovedByDSM == true {
-                updated.pendingHubCount += newVersions
-            }
-        }
         // PUTs arrive in content-hash order. A child may precede its parent.
         // Keep the last complete snapshot visible until all its ancestors arrive.
+        // Merge ONLY state-derived status & pending sync counters onto the latest shared catalog
+        // entry (`F518`) so macOS/iOS AutoFill extensions NEVER drop newly created identities or
+        // roll back Main App sync/default-account config edits!
         guard state.missingParentHex == nil else {
-            updateProfile(updated)
+            updateProfileFields(profile.id) { latest in
+                var merged = latest
+                if state.missingParentHex != nil || peerID != nil {
+                    merged.missingParentHex = state.missingParentHex
+                }
+                if newVersions > 0 {
+                    Self.queueVersions(newVersions, in: &merged)
+                    if peerID == nil, merged.synologyHub?.isApprovedByDSM == true {
+                        merged.pendingHubCount += newVersions
+                    }
+                }
+                return merged
+            }
+            if requireCompleteState {
+                throw VaultActionError.sharedStorageIncomplete
+            }
             return
         }
-        vaults = state.vaults
-        reconcileSelectedVault()
-        items = state.items
-        archivedItems = state.archivedItems
-        deletedItems = state.deletedItems
-        conflicts = state.conflicts
+        installReconstructedState(state)
         updateCachedHeads(state.headRevisionHexes, for: profile.spaceIDString)
-        updated.hasConflict = !state.conflicts.isEmpty
-        updated.conflictItemTitle = state.conflicts.first?.itemTitle
-        if newVersions > 0, updated.missingParentHex == nil { automaticLAN.changed(except: peerID) }
-        updateProfile(updated)
+        var mergedMissingParentHex: String?
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            if state.missingParentHex != nil || peerID != nil {
+                merged.missingParentHex = state.missingParentHex
+            }
+            if newVersions > 0 {
+                Self.queueVersions(newVersions, in: &merged)
+                if peerID == nil, merged.synologyHub?.isApprovedByDSM == true {
+                    merged.pendingHubCount += newVersions
+                }
+            }
+            merged.hasConflict = !state.conflicts.isEmpty
+            merged.conflictItemTitle = state.conflicts.first?.itemTitle
+            mergedMissingParentHex = merged.missingParentHex
+            return merged
+        }
+        if newVersions > 0 || localWritesRecorded, mergedMissingParentHex == nil { automaticLAN.changed(except: peerID) }
         scheduleAutoFillIndexSync()
         if allowAutoPurge, !state.expiredDeletedItems.isEmpty {
             _ = try? purgeExpiredItemsInternal(state.expiredDeletedItems, at: now)
@@ -1652,6 +2438,8 @@ public final class VaultController: ObservableObject {
                 do {
                     if self.isUnlocked, let box = self.activeRootKey, let p = self.activeProfile {
                         guard p.spaceIDString == spaceID else { return false }
+                        // Nothing from a peer is stored during an import; it is fetched afterwards.
+                        guard !self.postponeSyncDuringImport(.peerDirect) else { return false }
                         _ = try box.withBytes { root in
                             try RustCryptoCore.openItemRecord(rootKey: root, expectedVaultID: p.vaultID,
                                                              expectedGeneration: p.keyGeneration, sealedBytes: bytes)
@@ -1663,7 +2451,7 @@ public final class VaultController: ObservableObject {
                     }
                     // Locked blind-ciphertext mode: ZERO VaultRootKey touched!
                     guard !self.isUnlocked,
-                          var lockedProfile = self.profiles.first(where: {
+                          let lockedProfile = self.profiles.first(where: {
                               $0.spaceIDString == spaceID && $0.syncWhileLocked && $0.lanLinks?[peerID] != nil
                           }) else { return false }
                     guard SyncEngine.validateBlindKFR1(
@@ -1680,8 +2468,11 @@ public final class VaultController: ObservableObject {
                         return false
                     }
                     try vaultStorage.saveSealedObject(bytes, objectIDHex: objectID, spaceID: spaceID)
-                    lockedProfile.unverifiedLockedObjectCount += 1
-                    self.updateProfile(lockedProfile)
+                    self.updateProfileFields(lockedProfile.id) { latest in
+                        var merged = latest
+                        merged.unverifiedLockedObjectCount += 1
+                        return merged
+                    }
                     return true
                 } catch {
                     return false
@@ -1693,19 +2484,53 @@ public final class VaultController: ObservableObject {
                 }
                 let objectIDs = (try? vaultStorage.listSealedObjectIDs(spaceID: spaceID)) ?? []
                 let objectDigest = (try? vaultStorage.objectsDigest(spaceID: spaceID)) ?? ""
-                if self.isUnlocked, var profile = self.activeProfile, profile.spaceIDString == spaceID {
-                    let local = self.cachedHeadsBySpace[spaceID] ?? []
-                    // Publish verified status ONLY when both sides are unlocked and DAG heads match.
-                    if !remoteLocked, profile.missingParentHex == nil, Set(local) == Set(remote) {
-                        Self.recordPeerVerification(&profile, deviceID: peerID)
-                        self.automaticLAN.clearPending(peerID)
-                        self.updateProfile(profile)
+                if self.isUnlocked, let profile = self.activeProfile, profile.spaceIDString == spaceID {
+                    // Refresh from shared storage before verifying checkpoint (`F538`) so a new
+                    // passkey written by AutoFill Extension is NEVER silently masked by stale heads!
+                    if self.lastSyncedObjectsDigest != objectDigest {
+                        try? self.syncFromSharedStorageIfChangedStrict()
+                    }
+                    let refreshedIDs = (try? vaultStorage.listSealedObjectIDs(spaceID: spaceID)) ?? objectIDs
+                    let refreshedDigest = (try? vaultStorage.objectsDigest(spaceID: spaceID)) ?? objectDigest
+                    let headsFresh = !refreshedDigest.isEmpty && self.lastSyncedObjectsDigest == refreshedDigest
+                    let local = headsFresh ? (self.cachedHeadsBySpace[spaceID] ?? []) : []
+                    var replyHeads = local
+                    var replyDigest = refreshedDigest
+                    var replyCount = refreshedIDs.count
+                    // Publish verified status ONLY when local cached heads match current on-disk
+                    // objects AND both sides are unlocked and DAG heads match (`F538`).
+                    // Re-verify `objectsDigest` INSIDE the cross-process catalog lock (`F556`) so
+                    // any AutoFill Extension passkey write landing after `refreshedDigest` was
+                    // sampled NEVER has its `pendingVersions` cleared or stale heads advertised!
+                    if headsFresh, !remoteLocked, profile.missingParentHex == nil, Set(local) == Set(remote) {
+                        var verifiedUnderLock = false
+                        var staleDigestUnderLock: String?
+                        let persisted = self.updateProfileFields(profile.id) { latest in
+                            let lockDigest = (try? vaultStorage.objectsDigest(spaceID: spaceID)) ?? ""
+                            guard !lockDigest.isEmpty,
+                                  lockDigest == refreshedDigest,
+                                  latest.missingParentHex == nil else {
+                                staleDigestUnderLock = lockDigest
+                                return latest
+                            }
+                            verifiedUnderLock = true
+                            var merged = latest
+                            Self.recordPeerVerification(&merged, deviceID: peerID)
+                            return merged
+                        }
+                        if persisted && verifiedUnderLock {
+                            self.automaticLAN.clearPending(peerID)
+                        } else if let staleDigest = staleDigestUnderLock {
+                            replyHeads = []
+                            replyDigest = staleDigest
+                            replyCount = (try? vaultStorage.listSealedObjectIDs(spaceID: spaceID))?.count ?? refreshedIDs.count
+                        }
                     }
                     return PeerCheckpointReply(
-                        heads: local,
+                        heads: replyHeads,
                         locked: false,
-                        objectDigest: objectDigest,
-                        objectCount: objectIDs.count
+                        objectDigest: replyDigest,
+                        objectCount: replyCount
                     )
                 }
                 if !self.isUnlocked,
@@ -1809,6 +2634,7 @@ public final class VaultController: ObservableObject {
         guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else {
             throw SyncEngineError.locked
         }
+        guard !postponeSyncDuringImport(channel) else { throw VaultActionError.importInProgress }
         guard !isSyncing else { throw SyncEngineError.busy }
         isSyncing = true
         defer {
@@ -1817,6 +2643,7 @@ public final class VaultController: ObservableObject {
         }
 
         let initialHeads = cachedHeadsBySpace[profile.spaceIDString]
+        let preSyncProfile = (try? storage.loadProfiles(using: keychain).first(where: { $0.id == profile.id })) ?? profile
         let rootKeyCopy = rootKeyBox.withBytes { $0 }
         let (summary, reconstructed) = try await SyncEngine.sync(
             transport: transport,
@@ -1835,18 +2662,26 @@ public final class VaultController: ObservableObject {
         }
         try Task.checkCancellation()
         let peer = transport as? LANPeerTransport
-        if let gap = summary.missingParentHex, var current = activeProfile {
-            current.missingParentHex = gap
-            updateProfile(current)
+        if let gap = summary.missingParentHex {
+            updateProfileFields(profile.id) { latest in
+                var merged = latest
+                merged.missingParentHex = gap
+                return merged
+            }
             syncActivityLog = summary.logLines
             return summary
         }
         let changed = Set(cachedHeadsBySpace[profile.spaceIDString] ?? []) != Set(reconstructed.headRevisionHexes)
-        // Local saves and inbound PUTs are allowed while a request awaits its reply.
-        // Never replace those edits or acknowledge their queue using an older snapshot.
-        if initialHeads != cachedHeadsBySpace[profile.spaceIDString] {
+        // Local saves, inbound PUTs, AND out-of-process AutoFill Extension writes may occur while
+        // a request awaits its reply (`F538`/`F539`). Check BOTH in-memory heads AND on-disk digest!
+        let postSyncDiskDigest = try? storage.objectsDigest(spaceID: profile.spaceIDString)
+        let diskDivergedFromSnapshot = !reconstructed.objectsDigest.isEmpty
+            && postSyncDiskDigest != reconstructed.objectsDigest
+        if initialHeads != cachedHeadsBySpace[profile.spaceIDString] || diskDivergedFromSnapshot {
             try refreshReconstructedStateIfUnlocked()
-            if Set(cachedHeadsBySpace[profile.spaceIDString] ?? []) != Set(reconstructed.headRevisionHexes) {
+            let refreshedDigest = try? storage.objectsDigest(spaceID: profile.spaceIDString)
+            if Set(cachedHeadsBySpace[profile.spaceIDString] ?? []) != Set(reconstructed.headRevisionHexes)
+                || (!reconstructed.objectsDigest.isEmpty && refreshedDigest != reconstructed.objectsDigest) {
                 automaticLAN.changed()
                 syncActivityLog = ["同步时有新的更改，将在下次同步时核对。"]
                 return SyncRunSummary(channel: channel, uploadedCount: summary.uploadedCount,
@@ -1855,49 +2690,71 @@ public final class VaultController: ObservableObject {
                     checkpointVerified: false, logLines: syncActivityLog)
             }
         }
-        vaults = reconstructed.vaults
-        reconcileSelectedVault()
-        items = reconstructed.items
-        archivedItems = reconstructed.archivedItems
-        deletedItems = reconstructed.deletedItems
-        conflicts = reconstructed.conflicts
+        installReconstructedState(reconstructed)
         updateCachedHeads(reconstructed.headRevisionHexes, for: profile.spaceIDString)
         syncActivityLog = summary.logLines
 
-        var updated = activeProfile ?? profile
-        updated.hasConflict = !reconstructed.conflicts.isEmpty
-        updated.conflictItemTitle = reconstructed.conflicts.first?.itemTitle
-        updated.missingParentHex = summary.missingParentHex
-
         if changed {
-            Self.queueVersions(max(1, summary.downloadedCount), in: &updated)
             automaticLAN.changed(except: peer?.peerID)
             scheduleAutoFillIndexSync()
         }
-        if channel == .peerDirect && summary.checkpointVerified {
-            Self.recordPeerVerification(&updated, deviceID: peer?.peerID)
-            if let peer, let id = peer.peerID {
-                automaticLAN.remember(peer.endpoint, for: id)
-                automaticLAN.clearPending(id)
+        let peerID = peer?.peerID
+        let prePeerPending = peerID.flatMap { pid in
+            preSyncProfile.trustedPeers.first(where: { $0.deviceIDHex == pid })?.pendingVersions
+        } ?? 0
+        let preHubPending = preSyncProfile.pendingHubCount
+        var clearPeerPendingAfterMerge = false
+        let persistedSyncProfile = updateProfileFields(profile.id) { latest in
+            var merged = latest
+            merged.hasConflict = !reconstructed.conflicts.isEmpty
+            merged.conflictItemTitle = reconstructed.conflicts.first?.itemTitle
+            merged.missingParentHex = summary.missingParentHex
+            if changed {
+                Self.queueVersions(max(1, summary.downloadedCount), in: &merged)
             }
-        } else if channel == .peerDirect && summary.peerLockedDelivered {
-            // Honest delivery status: ciphertext reached the locked peer, awaiting peer unlock for DAG verification.
-            Self.recordPeerCiphertextDelivery(&updated, deviceID: peer?.peerID)
-            if let peer, let id = peer.peerID {
-                automaticLAN.remember(peer.endpoint, for: id)
-                automaticLAN.clearPending(id)
+            if channel == .peerDirect && summary.checkpointVerified {
+                let curPeerPending = peerID.flatMap { pid in
+                    latest.trustedPeers.first(where: { $0.deviceIDHex == pid })?.pendingVersions
+                } ?? 0
+                let concurrentDelta = max(0, curPeerPending - prePeerPending)
+                Self.recordPeerVerification(&merged, deviceID: peerID)
+                if let peerID, concurrentDelta > 0,
+                   let idx = merged.trustedPeers.firstIndex(where: { $0.deviceIDHex == peerID }) {
+                    merged.trustedPeers[idx].pendingVersions = concurrentDelta
+                    merged.pendingPeerCount = merged.trustedPeers.compactMap(\.pendingVersions).max() ?? 0
+                }
+                clearPeerPendingAfterMerge = (concurrentDelta == 0)
+            } else if channel == .peerDirect && summary.peerLockedDelivered {
+                let curPeerPending = peerID.flatMap { pid in
+                    latest.trustedPeers.first(where: { $0.deviceIDHex == pid })?.pendingVersions
+                } ?? 0
+                let concurrentDelta = max(0, curPeerPending - prePeerPending)
+                Self.recordPeerCiphertextDelivery(&merged, deviceID: peerID)
+                if let peerID, concurrentDelta > 0,
+                   let idx = merged.trustedPeers.firstIndex(where: { $0.deviceIDHex == peerID }) {
+                    merged.trustedPeers[idx].pendingVersions = concurrentDelta
+                    merged.pendingPeerCount = merged.trustedPeers.compactMap(\.pendingVersions).max() ?? 0
+                }
+                clearPeerPendingAfterMerge = (concurrentDelta == 0)
+            } else if channel == .peerDirect {
+                merged.lastPeerVerifiedAt = nil
+            } else {
+                merged.pendingHubCount = max(0, merged.pendingHubCount - preHubPending)
+                if var hub = merged.synologyHub {
+                    hub.lastSyncedAt = Date()
+                    hub.isSimulatedOffline = false
+                    merged.synologyHub = hub
+                }
             }
-        } else if channel == .peerDirect {
-            updated.lastPeerVerifiedAt = nil
-        } else {
-            updated.pendingHubCount = 0
-            if var hub = updated.synologyHub {
-                hub.lastSyncedAt = Date()
-                hub.isSimulatedOffline = false
-                updated.synologyHub = hub
+            return merged
+        }
+        if channel == .peerDirect && (summary.checkpointVerified || summary.peerLockedDelivered),
+           let peer, let id = peer.peerID {
+            automaticLAN.remember(peer.endpoint, for: id)
+            if persistedSyncProfile && clearPeerPendingAfterMerge {
+                automaticLAN.clearPending(id)
             }
         }
-        updateProfile(updated)
         if !reconstructed.expiredDeletedItems.isEmpty {
             _ = try? purgeExpiredItemsInternal(reconstructed.expiredDeletedItems, at: Date())
         }
@@ -2099,11 +2956,7 @@ public final class VaultController: ObservableObject {
     }
 
     private func persistPairing(_ profile: IdentityProfile) throws {
-        var next = profiles
-        if let index = next.firstIndex(where: { $0.id == profile.id }) { next[index] = profile }
-        else { next.append(profile) }
-        try storage.saveProfiles(next, using: keychain)
-        profiles = next
+        profiles = try storage.upsertProfileAtomically(profile, using: keychain)
     }
 
     private func importPairedPayload(_ payload: PairingSecretPayload) throws -> String {
@@ -2175,22 +3028,26 @@ public final class VaultController: ObservableObject {
         sections: [FieldSection],
         itemKind: VaultItemKind? = nil,
         devMeta: DevCredentialMeta? = nil,
-        vaultID: UUID? = nil
+        vaultID: UUID? = nil,
+        passkeys: [PasskeyRecord]? = nil,
+        selectedRevisionID: Data? = nil
     ) throws -> LoginItem {
         guard isUnlocked, let profile = activeProfile else { throw VaultActionError.locked }
-        guard let conflict = conflicts.first(where: { $0.id == itemID }), conflict.branches.count >= 2 else {
+        guard let conflict = conflicts.first(where: { $0.id == itemID }),
+              let selected = conflict.branches.first(where: { selectedRevisionID == nil || $0.revisionID == selectedRevisionID }),
+              let other = conflict.branches.first(where: { $0.revisionID != selected.revisionID }) else {
             throw VaultActionError.emptyRequiredFields
         }
 
         let revBytes = try RustCryptoCore.generateRootKey()
         let now = Date()
-        let resolvedKind = itemKind ?? conflict.branches[0].itemKind
-        let resolvedMeta = devMeta ?? conflict.branches[0].devMeta
+        let resolvedKind = itemKind ?? selected.itemKind
+        let resolvedMeta = devMeta ?? selected.devMeta
         let resolvedVaultID: UUID
         if let explicit = vaultID, vaults.contains(where: { $0.id == explicit }) {
             resolvedVaultID = explicit
-        } else if vaults.contains(where: { $0.id == conflict.branches[0].vaultID }) {
-            resolvedVaultID = conflict.branches[0].vaultID
+        } else if vaults.contains(where: { $0.id == selected.vaultID }) {
+            resolvedVaultID = selected.vaultID
         } else {
             resolvedVaultID = try ensureDefaultVaultID()
         }
@@ -2200,6 +3057,14 @@ public final class VaultController: ObservableObject {
         } else {
             let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             resolvedDomains = trimmed.isEmpty ? [] : [trimmed]
+        }
+        let resolvedPasskeys: [PasskeyRecord]
+        if let passkeys {
+            resolvedPasskeys = resolvedKind == .login ? passkeys : []
+        } else if resolvedKind == .login {
+            resolvedPasskeys = unionPasskeyRecords(primary: [], branches: [selected, other])
+        } else {
+            resolvedPasskeys = []
         }
         let merged = LoginItem(
             id: itemID,
@@ -2214,6 +3079,7 @@ public final class VaultController: ObservableObject {
             devMeta: resolvedMeta,
             isFavorite: conflict.branches.contains(where: \.isFavorite),
             sections: sections.isEmpty ? [FieldSection(name: "", fields: [])] : sections,
+            passkeys: resolvedPasskeys,
             updatedAt: now,
             lastUsedAt: now,
             revisionID: revBytes,
@@ -2224,8 +3090,8 @@ public final class VaultController: ObservableObject {
 
         let saved = try persistSealedUpdate(
             merged,
-            previousRevision: conflict.branches[0].revisionID,
-            additionalParentRevision: conflict.branches[1].revisionID
+            previousRevision: selected.revisionID,
+            additionalParentRevision: other.revisionID
         )
         syncActivityLog.append("已保存所选版本 \(saved.shortRevisionHex)，冲突已解决。")
         return saved
@@ -2297,7 +3163,7 @@ public final class VaultController: ObservableObject {
         }
 
         try storage.saveWrappedRootKey(wrappedRootKeyEnvelope, spaceID: profile.spaceIDString)
-        try storage.saveProfiles(profiles, using: keychain)
+        profiles = try storage.upsertProfileAtomically(profile, using: keychain)
         if selectedProfileID != profile.id { lockCurrentSession() }
         selectedProfileID = profile.id
         activeRootKey?.wipe()
@@ -2313,10 +3179,12 @@ public final class VaultController: ObservableObject {
     /// (two diverging AES-256-GCM child revisions sharing the same parent revision) so users
     /// can test real `core/sync` `PreserveBranches` detection and 2-parent merge on macOS/iOS.
     public func triggerConcurrentConflictDemo() {
-        guard isUnlocked, let rootKeyBox = activeRootKey, var profile = activeProfile else { return }
+        guard isUnlocked, let rootKeyBox = activeRootKey, let profile = activeProfile else { return }
 
-        if let base = items.first {
+        if let rawBase = items.first {
+            let base = rehydratePasskeys(in: rawBase)
             do {
+                try refuseWriteDuringImport()
                 let remoteDeviceID = try RustCryptoCore.generateVaultID()
                 let remoteRevID = try RustCryptoCore.generateRootKey()
                 let remoteName = currentDeviceDisplayName() == "Mac" ? "iPhone" : "MacBook Pro"
@@ -2372,18 +3240,21 @@ public final class VaultController: ObservableObject {
             }
         }
 
-        profile.hasConflict = true
         syncActivityLog = [
             "收到不同的版本 rev_84c1e20d。",
             "两个版本都已保留。"
         ]
-        updateProfile(profile)
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            merged.hasConflict = true
+            return merged
+        }
     }
 
     public func initiateSynologyBinding(endpointURL: String, authToken: String = "keyfold-dev-token") {
-        guard var profile = activeProfile else { return }
+        guard let profile = activeProfile else { return }
         let authFP = deviceSigner?.shortFingerprint ?? "P256:5e81c304"
-        profile.synologyHub = SynologyHubConfig(
+        let newHub = SynologyHubConfig(
             endpointURL: endpointURL,
             tlsFingerprint: "3E77 9BF1 81A4 5D28 700E 3AB2 1190 44FC 68ED 10B7 2C55 8A94 1B3D 75C6 09FA 24B1",
             deviceAuthPublicKeyFingerprint: authFP,
@@ -2392,20 +3263,33 @@ public final class VaultController: ObservableObject {
             isSimulatedOffline: false,
             lastSyncedAt: nil
         )
-        updateProfile(profile)
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            merged.synologyHub = newHub
+            return merged
+        }
     }
 
     public func approveSynologyBinding() {
-        guard var profile = activeProfile, var hub = profile.synologyHub else { return }
-        hub.isApprovedByDSM = true
-        profile.synologyHub = hub
-        profile.pendingHubCount = max(1, items.count)
-        updateProfile(profile)
+        guard let profile = activeProfile, profile.synologyHub != nil else { return }
+        let initialPending = max(1, items.count)
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            guard var hub = merged.synologyHub else { return merged }
+            hub.isApprovedByDSM = true
+            merged.synologyHub = hub
+            merged.pendingHubCount = max(merged.pendingHubCount, initialPending)
+            return merged
+        }
     }
 
     /// Executes real HTTP sync against `keyfold-syncd` / Synology Hub (`SynologyHubClient` + `SyncEngine`).
     public func runSynologyAsyncSync() async {
-        guard isUnlocked, var profile = activeProfile, var hub = profile.synologyHub, hub.isApprovedByDSM else { return }
+        guard isUnlocked, let profile = activeProfile, let hub = profile.synologyHub, hub.isApprovedByDSM else { return }
+        guard !postponeSyncDuringImport(.synologyHub) else {
+            syncActivityLog = [kfTr("migrate.busy")]
+            return
+        }
 
         guard let baseURL = URL(string: hub.endpointURL) else {
             lastErrorMessage = "自建中心地址无效"
@@ -2429,15 +3313,18 @@ public final class VaultController: ObservableObject {
             lastErrorMessage = SyncEngineError.busy.localizedDescription
         } catch {
             guard isUnlocked, let live = activeProfile, live.id == profile.id else { return }
-            profile = live
-            // Network unreachable -> honest offline state, NEVER discard local data.
-            hub.isSimulatedOffline = true
-            profile.synologyHub = hub
             syncActivityLog = [
                 "[离线保护] 无法连接自建中心 \(hub.hostDisplay)：\(error.localizedDescription)",
                 "更改已保存在本机，网络恢复后可继续同步。"
             ]
-            updateProfile(profile)
+            updateProfileFields(live.id) { latest in
+                var merged = latest
+                if var latestHub = merged.synologyHub {
+                    latestHub.isSimulatedOffline = true
+                    merged.synologyHub = latestHub
+                }
+                return merged
+            }
         }
     }
 
@@ -2452,9 +3339,9 @@ public final class VaultController: ObservableObject {
         } else {
             targetProfile = activeProfile
         }
-        guard var profile = targetProfile,
+        guard let profile = targetProfile,
               profile.syncWhileLocked,
-              var hub = profile.synologyHub,
+              let hub = profile.synologyHub,
               hub.isApprovedByDSM,
               let baseURL = URL(string: hub.endpointURL) else {
             return nil
@@ -2471,16 +3358,22 @@ public final class VaultController: ObservableObject {
         )
         do {
             let vaultStorage = try self.storage
+            let preHubPending = (try? vaultStorage.loadProfiles(using: keychain).first(where: { $0.id == profile.id })?.pendingHubCount) ?? profile.pendingHubCount
             let localDigest = try vaultStorage.objectsDigest(spaceID: profile.spaceIDString)
             if let summary = try? await client.fetchSummary(),
                summary.objectDigest == localDigest,
                summary.hasRootWrap {
                 guard !isUnlocked else { return nil }
-                hub.lastSyncedAt = Date()
-                hub.isSimulatedOffline = false
-                profile.synologyHub = hub
-                profile.pendingHubCount = 0
-                updateProfile(profile)
+                updateProfileFields(profile.id) { latest in
+                    var merged = latest
+                    if var latestHub = merged.synologyHub {
+                        latestHub.lastSyncedAt = Date()
+                        latestHub.isSimulatedOffline = false
+                        merged.synologyHub = latestHub
+                    }
+                    merged.pendingHubCount = max(0, merged.pendingHubCount - preHubPending)
+                    return merged
+                }
                 lockedSyncNotice = kfTr("sync.lockedSyncDone", ["up": "0", "down": "0"])
                 return (0, 0)
             }
@@ -2496,15 +3389,16 @@ public final class VaultController: ObservableObject {
                 storage: vaultStorage
             )
             guard !isUnlocked else { return nil }
-            if var latest = profiles.first(where: { $0.id == profile.id }) {
-                if var latestHub = latest.synologyHub {
+            updateProfileFields(profile.id) { latest in
+                var merged = latest
+                if var latestHub = merged.synologyHub {
                     latestHub.lastSyncedAt = Date()
                     latestHub.isSimulatedOffline = false
-                    latest.synologyHub = latestHub
+                    merged.synologyHub = latestHub
                 }
-                latest.pendingHubCount = 0
-                latest.unverifiedLockedObjectCount += result.downloaded
-                updateProfile(latest)
+                merged.pendingHubCount = max(0, merged.pendingHubCount - preHubPending)
+                merged.unverifiedLockedObjectCount += result.downloaded
+                return merged
             }
             lockedSyncNotice = kfTr("sync.lockedSyncDone", [
                 "up": String(result.uploaded),
@@ -2513,53 +3407,90 @@ public final class VaultController: ObservableObject {
             return (result.uploaded, result.downloaded)
         } catch {
             guard !isUnlocked else { return nil }
-            if var latest = profiles.first(where: { $0.id == profile.id }), var latestHub = latest.synologyHub {
-                latestHub.isSimulatedOffline = true
-                latest.synologyHub = latestHub
-                updateProfile(latest)
+            updateProfileFields(profile.id) { latest in
+                var merged = latest
+                if var latestHub = merged.synologyHub {
+                    latestHub.isSimulatedOffline = true
+                    merged.synologyHub = latestHub
+                }
+                return merged
             }
             return nil
         }
     }
 
     public func toggleSynologyOfflineDemo() {
-        guard var profile = activeProfile, var hub = profile.synologyHub else { return }
-        hub.isSimulatedOffline.toggle()
-        profile.synologyHub = hub
-        updateProfile(profile)
+        guard let profile = activeProfile, profile.synologyHub != nil else { return }
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            if var hub = merged.synologyHub {
+                hub.isSimulatedOffline.toggle()
+                merged.synologyHub = hub
+            }
+            return merged
+        }
     }
 
     public func triggerHistoryGapDemo() {
-        guard var profile = activeProfile else { return }
-        profile.missingParentHex = "rev_84c1e20d"
+        guard let profile = activeProfile else { return }
         syncActivityLog = [
             "[保护阻断] 群晖返回历史缺少前序版本 rev_84c1e20d",
             "缺少部分记录，同步已暂停。本机记录已保留。"
         ]
-        updateProfile(profile)
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            merged.missingParentHex = "rev_84c1e20d"
+            return merged
+        }
     }
 
     public func unbindSynologyHub() {
-        guard var profile = activeProfile else { return }
-        profile.synologyHub = nil
-        profile.pendingHubCount = 0
-        profile.missingParentHex = nil
-        updateProfile(profile)
+        guard let profile = activeProfile else { return }
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            merged.synologyHub = nil
+            merged.pendingHubCount = 0
+            merged.missingParentHex = nil
+            return merged
+        }
     }
 
     public func hasLocalSecretKey(for profile: IdentityProfile) -> Bool {
         keychain.hasSecretKey(forVaultID: profile.vaultID)
     }
 
-    private func updateProfile(_ updated: IdentityProfile) {
-        guard catalogError == nil else { return }
-        if let idx = profiles.firstIndex(where: { $0.id == updated.id }) {
-            profiles[idx] = updated
-            do {
-                try storage.saveProfiles(profiles, using: keychain)
-            } catch {
-                lastErrorMessage = "本机身份设置保存失败：\(error.localizedDescription)"
+    /// Reloads the shared App Group `profiles.json` catalog from disk so an independent controller
+    /// (such as macOS/iOS AutoFill extensions) observes newly added identities or settings (`F518`).
+    public func reloadProfilesFromStorage() {
+        guard let loaded = try? storage.loadProfiles(using: keychain) else { return }
+        catalogError = nil
+        profiles = loaded
+        if let selected = selectedProfileID, !loaded.contains(where: { $0.id == selected }) {
+            selectedProfileID = loaded.first?.id
+        } else if selectedProfileID == nil {
+            selectedProfileID = loaded.first?.id
+        }
+    }
+
+    @discardableResult
+    private func updateProfileFields(_ profileID: UUID, transform: (IdentityProfile) -> IdentityProfile) -> Bool {
+        guard catalogError == nil else { return false }
+        do {
+            let merged = try storage.updateProfileAtomically(
+                profileID: profileID,
+                using: keychain,
+                transform: transform
+            )
+            profiles = merged
+            if let selected = selectedProfileID, !merged.contains(where: { $0.id == selected }) {
+                selectedProfileID = merged.first?.id
+            } else if selectedProfileID == nil {
+                selectedProfileID = merged.first?.id
             }
+            return true
+        } catch {
+            lastErrorMessage = "本机身份设置保存失败：\(error.localizedDescription)"
+            return false
         }
     }
 

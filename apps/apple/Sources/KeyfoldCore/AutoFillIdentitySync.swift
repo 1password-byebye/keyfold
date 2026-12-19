@@ -57,6 +57,33 @@ public struct AutoFillIndexEntry: Sendable, Equatable {
     }
 }
 
+/// Non-sensitive Passkey metadata entry indexed into `ASCredentialIdentityStore`
+/// (ONLY RP ID, username, credentialID, userHandle, and opaque recordRef — zero private keys!).
+public struct AutoFillPasskeyIndexEntry: Sendable, Equatable {
+    public let rpID: String
+    public let userName: String
+    public let credentialID: Data
+    public let userHandle: Data
+    public let recordRef: AutoFillRecordRef
+    public let rank: Int
+
+    public init(
+        rpID: String,
+        userName: String,
+        credentialID: Data,
+        userHandle: Data,
+        recordRef: AutoFillRecordRef,
+        rank: Int
+    ) {
+        self.rpID = rpID
+        self.userName = userName
+        self.credentialID = credentialID
+        self.userHandle = userHandle
+        self.recordRef = recordRef
+        self.rank = rank
+    }
+}
+
 /// Bridges Keyfold's strict-domain `.login` items to Apple's `ASCredentialIdentityStore`
 /// and `ASSettingsHelper` (iOS 18+ / macOS 15+).
 ///
@@ -153,7 +180,53 @@ public enum AutoFillIdentitySync {
         return entries
     }
 
-    /// Synchronizes `.login` non-sensitive metadata (domain + username + opaque record ID)
+    /// Builds deterministic, non-sensitive Passkey QuickType index entries strictly from `.login` items.
+    /// ZERO private key bytes ever leave Keyfold's encrypted vault into the OS store.
+    public static func buildPasskeyIndexEntries(
+        items: [LoginItem],
+        spaceID: String,
+        defaultAccountIDs: [String: UUID] = [:]
+    ) -> [AutoFillPasskeyIndexEntry] {
+        var entries: [AutoFillPasskeyIndexEntry] = []
+        var seenCredIDs: Set<String> = []
+
+        for item in items {
+            guard item.itemKind == .login, !item.isDeleted, !item.isArchived, !item.passkeys.isEmpty else { continue }
+            for pk in item.passkeys {
+                guard let validRp = try? RustCryptoCore.passkeyValidateRpID(pk.rpId, originHost: pk.rpId),
+                      let credData = pk.credentialIDData,
+                      !credData.isEmpty,
+                      seenCredIDs.insert("\(validRp)|\(pk.credentialId)").inserted else {
+                    continue
+                }
+                let reg = DomainDirectory.registrableDomain(for: validRp)
+                var rank = 10
+                if defaultAccountIDs[validRp] == item.id
+                    || defaultAccountIDs[reg] == item.id
+                    || defaultAccountIDs[item.groupKey] == item.id {
+                    rank += 100
+                }
+                if item.isFavorite { rank += 20 }
+
+                let displayUser = pk.userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? (item.username.isEmpty ? item.title : item.username)
+                    : pk.userName
+                entries.append(
+                    AutoFillPasskeyIndexEntry(
+                        rpID: validRp,
+                        userName: displayUser,
+                        credentialID: credData,
+                        userHandle: pk.userHandleData,
+                        recordRef: AutoFillRecordRef(spaceID: spaceID, itemID: item.id),
+                        rank: rank
+                    )
+                )
+            }
+        }
+        return entries
+    }
+
+    /// Synchronizes `.login` non-sensitive metadata (passwords, TOTP, and Passkey identities)
     /// into Apple's `ASCredentialIdentityStore` if the user has enabled Keyfold AutoFill.
     public static func syncToSystemStore(
         items: [LoginItem],
@@ -165,8 +238,9 @@ public enum AutoFillIdentitySync {
         guard state.isEnabled else { return }
 
         let entries = buildIndexEntries(items: items, spaceID: spaceID, defaultAccountIDs: defaultAccountIDs)
+        let passkeyEntries = buildPasskeyIndexEntries(items: items, spaceID: spaceID, defaultAccountIDs: defaultAccountIDs)
         var identities: [any ASCredentialIdentity] = []
-        identities.reserveCapacity(entries.count * 2)
+        identities.reserveCapacity(entries.count * 2 + passkeyEntries.count)
 
         for entry in entries {
             let service = ASCredentialServiceIdentifier(identifier: entry.domain, type: .domain)
@@ -189,6 +263,18 @@ public enum AutoFillIdentitySync {
                 otpIdentity.rank = entry.rank
                 identities.append(otpIdentity)
             }
+        }
+
+        for pk in passkeyEntries {
+            let pkIdentity = ASPasskeyCredentialIdentity(
+                relyingPartyIdentifier: pk.rpID,
+                userName: pk.userName,
+                credentialID: pk.credentialID,
+                userHandle: pk.userHandle,
+                recordIdentifier: pk.recordRef.encoded
+            )
+            pkIdentity.rank = pk.rank
+            identities.append(pkIdentity)
         }
 
         try? await store.replaceCredentialIdentities(identities)

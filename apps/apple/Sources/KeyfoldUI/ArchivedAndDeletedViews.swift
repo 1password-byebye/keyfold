@@ -180,7 +180,7 @@ public struct ReadOnlyLifecycleItemBody: View {
     let onCopyToast: (String) -> Void
 
     @State private var revealPassword: Bool = false
-    @State private var revealedFieldIDs: Set<UUID> = []
+    @State private var revealedFieldKeys: Set<RevealedFieldKey> = []
 
     public init(
         vault: VaultController,
@@ -340,7 +340,8 @@ public struct ReadOnlyLifecycleItemBody: View {
                         GroupedCard {
                             ForEach(Array(section.fields.enumerated()), id: \.element.id) { idx, field in
                                 if idx > 0 { InsetDivider(leading: 58) }
-                                let shown = revealedFieldIDs.contains(field.id)
+                                let revealKey = RevealedFieldKey(itemID: item.id, fieldID: field.id)
+                                let shown = revealedFieldKeys.contains(revealKey)
                                 let value = (field.type.isSecret && !shown)
                                     ? "••••••••••"
                                     : (field.type == .address ? field.displayPreview : field.value)
@@ -358,8 +359,8 @@ public struct ReadOnlyLifecycleItemBody: View {
                                     Spacer()
                                     if field.type.isSecret && !field.value.isEmpty {
                                         Button {
-                                            if shown { revealedFieldIDs.remove(field.id) }
-                                            else { revealedFieldIDs.insert(field.id) }
+                                            if shown { revealedFieldKeys.remove(revealKey) }
+                                            else { revealedFieldKeys.insert(revealKey) }
                                         } label: {
                                             Image(systemName: shown ? "eye.slash" : "eye")
                                                 .foregroundStyle(Indigo21.sub)
@@ -405,7 +406,7 @@ public struct ReadOnlyLifecycleItemBody: View {
         }
         .onChange(of: item.id) { _, _ in
             revealPassword = false
-            revealedFieldIDs.removeAll()
+            revealedFieldKeys.removeAll()
         }
     }
 

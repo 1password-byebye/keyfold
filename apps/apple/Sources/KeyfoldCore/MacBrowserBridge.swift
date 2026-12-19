@@ -157,7 +157,7 @@ public final class MacBrowserBridge: ObservableObject {
             result["ok"] = true
         } catch {
             result["ok"] = false
-            result["error"] = (error as? BrowserError ?? .save_failed).rawValue
+            result["error"] = BrowserError.responseCode(for: error)
         }
         let response = try session.tunnel.seal(result)
         connections[id] = session

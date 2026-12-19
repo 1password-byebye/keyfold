@@ -164,14 +164,14 @@ flowchart TB
 
 ---
 
-## 一键迁移中心（1Password 立即可用 + 多平台预留）
+## 迁移密码与通行密钥
 
-由共享无依赖 Rust crate [`core/migration`](core/migration/) 驱动（`#![forbid(unsafe_code)]`、`ZeroizeOnDrop`），已在 **macOS** 与 **Windows** 桌面端上线：
+[共享迁移引擎](core/migration/)支持 1Password 的 `.1pux` 和 CSV、Apple 密码的 CSV 以及 FIDO CXF v1 文件。先核对预览和告警，再选择如何处理重复条目。可以跳过、覆盖或全部保留。
 
-- **1Password（现已支持）**：
-  - **`.1pux`（1Password 8 官方导出 ZIP）与 `.csv`（1Password 7/8）拖放导入**：完整映射网站登录、API 密钥（`AK/SK`）、服务器、SSH 密钥（PEM 私钥与公钥）、数据库、安全笔记、TOTP `otpauth://`、收藏与自定义分组字段；支持重复项策略（跳过 / 覆盖 / 全部保留）与**导入成功后零字节覆写安全粉碎临时明文导出文件**。
-  - **1Password 桌面端 CLI (`op`) 零落盘直连**：开启 1Password 8 CLI 集成后，通过 Touch ID / Windows Hello 直接经内存管道读取并加密入库，硬盘零明文残留。
-- **预留多平台扩展槽（即将支持）**：`Apple 密码（CSV / Apple CXF）`、`Chrome / Edge 密码`、`Bitwarden / Vaultwarden`、`KeePass / KeePassXC` 已按统一 `VaultImporter` 接口注册在 `MigrationRegistry` 中。
+- 在 macOS 和 Windows 上可以拖入文件，也可以连接 1Password CLI（`op`）直接读取，省去导出文件的步骤。`.1pux` 可携带登录项、API 凭据、服务器、SSH 密钥、数据库、安全笔记、动态验证码、收藏和自定义分组字段。
+- 迁移通行密钥时，iOS、iPadOS 和 macOS 26 及以上可通过系统凭据交换（CXP）与兼容应用直传，也可使用 CXF 文件。**CXF 文件未加密，可能包含通行密钥私钥。** 导入后保留原文件。桌面端用户核对结果后，可以单独确认覆零并删除原件。
+
+Chrome / Edge、Bitwarden / Vaultwarden 和 KeePass / KeePassXC 的专用导入入口仍在规划中。详见[产品说明与验收场景](docs/product.md)。
 
 ---
 

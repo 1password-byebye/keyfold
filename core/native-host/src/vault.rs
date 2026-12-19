@@ -225,6 +225,7 @@ impl BridgeLoginItem {
             ("username", jstr(self.username.clone())),
             ("subtitle", jstr(self.subtitle())),
             ("devMeta", dev_meta_to_json(&self.dev_meta, false)),
+            ("hasPassword", JsonValue::Bool(!self.password.is_empty())),
             ("hasTotp", JsonValue::Bool(!self.totp_secret.trim().is_empty())),
             ("isDefault", JsonValue::Bool(is_default)),
             ("updatedAtMs", JsonValue::Number(self.updated_at_ms as i64)),
@@ -718,7 +719,10 @@ impl VaultBridge {
             .items
             .iter()
             .filter(|i| i.username == user && i.match_rank(&clean).is_some())
-            .max_by_key(|i| i.match_rank(&clean).unwrap_or(0))
+            .max_by_key(|i| (
+                keyfold_migration::domain::password_capture_rank(!i.password.is_empty(), i.password == password),
+                i.match_rank(&clean).unwrap_or(0),
+            ))
         {
             if existing.password == password {
                 Ok(obj(vec![("action", jstr("unchanged"))]))
