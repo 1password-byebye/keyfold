@@ -1,69 +1,96 @@
-# Keyfold 安全架构与验收清单
+# Keyfold 技术设计
 
-**安全性是 Keyfold 的第一原则。** 当便利性、兼容性或上线进度与安全性发生冲突时，优先保护用户数据的机密性、完整性和可恢复性。
+本文说明模块分工、数据流和实现入口。用户能观察到的行为见[产品说明](product.md)，数据保护和拒绝条件见[安全规则](security.md)。构建命令见[开发约定](../AGENTS.md#构建与检查)。
 
-例如，无法核实新设备身份时，暂停配对，保留原设备的离线访问能力。同步数据校验失败时，保留本机已验证的副本，并向用户说明原因。
+## 模块分工
 
-## 首版范围与技术建议
+平台收集输入，Rust core 返回判断结果或下一步操作，平台调用系统 API 执行并回报结果。平台把默认保险库名、验证码标签和无标题条目的名称作为本地化输入传给 core。
 
-**Apple 首发，端到端加密同步进入首版。中心端可选。** 一台 iPhone 和一台 Mac 就能组成个人密码库。需要异步同步时，用户可增加一台运行自研套件的群晖、其他 NAS 或兼容服务器。换同步端无需更换密码库。此文档是技术建议和原型记录，尚未完成安全审计。
-
-## 用户可以怎样同步
-
-| 模式 | 使用方式 | 代价与限制 |
-| --- | --- | --- |
-| 仅本机 | 本地建库、解锁、自动填充和加密备份 | 丢失设备后依赖独立备份 |
-| 设备直连 | 已配对设备在同一局域网直接交换密文。首版建议从用户主动发起的前台同步开始 | 两端须同时在线且网络可达。首版不承诺公网穿透或后台常驻 |
-| 自建中心 | 手机先上传密文后离线。Mac 随后从中心补取。支持自研群晖 SPK、普通 NAS 容器或用户兼容实现 | 需要维护服务及备份。中心可观察流量和时间，也可能拒绝服务 |
-
-直连和中心可以交替使用。假设出差时手机改了一条密码，回家后先与 Mac 直连，晚上再连上群晖。两边拿到的是同一份不可变密文对象。重复收到时跳过已确认版本，中心里的旧内容不能直接覆盖本地修改。
-
-## 模块与技术选择
-
-| 项目路径 | 推荐职责 | 当前状态 |
-| --- | --- | --- |
-| `apps/apple/` | iPhone、iPad、Mac 使用 Swift 和 SwiftUI。设备发现和连接采用 Network.framework。自动填充接入 AuthenticationServices | Swift Package，已有传输接口、长度和摘要校验、内存测试。尚无完整 App |
-| `core/sync/` | Rust 共享核心维护已认证的版本关系，保留分支。将来通过窄接口供各客户端调用 | 无外部依赖的内存原型，尚未接通 Swift |
-| `apps/android/` · `apps/windows/` | Android 预留 Kotlin、Compose 和 UniFFI。Windows 预留 C#、WinUI 3 和 C ABI。各平台使用本机密钥保护能力 | 预留目录和接入说明 |
-| `protocol/` | 公开密文对象交换接口，允许用户写自己的传输端和中心 | 行为草案，尚未冻结线上协议 |
-| `server/syncd/` | 可选同步中心，建议使用独立的 Rust 服务进程。单用户 NAS 可先用 SQLite 索引和独立的密文对象目录 | 设计说明，尚未实现网络服务 |
-| `deploy/synology/` · `deploy/container/` | 同一中心端分别封装成自研 DSM 套件和普通容器 | 部署边界说明，尚无安装包或发布镜像 |
-
-### 设备直连与自建中心
-
-- **局域网自动同步。** iOS 和 macOS 使用 Bonjour，Android 使用 NSD。首次配对需要核对指纹和配对码。解锁后，应用持续查找当前身份直接配对过的设备，在发现设备和保存记录时自动发起双向同步。锁定或切换身份会取消当前任务。详见[局域网设备识别与隔离](lan-sync.md)。
-- **传输密文。** 客户端在本机完成加密，直连或经中心都传相同的对象。中心端提供列出、读取、追加三种基本操作。使用 HTTPS 与独立设备授权。用户可自己实现兼容端，无需上传密钥或在密码管理器进程内运行第三方代码。
-- **群晖封装。** 自研套件负责进程管理、权限、升级和数据目录。无需依赖官方 WebDAV 套件、Container Manager 或 Keyfold 云账号。按目标 DSM 和 CPU 架构验证首批机型，独立低权限账户运行。参考 [Synology Package Toolkit](https://help.synology.com/developer-guide/toolkit/toolkit.html) 和 [DSM 套件权限](https://help.synology.com/developer-guide/privilege/preface.html)。
-- **连接中断。** 客户端可离线读写，在本地备妥加密副本和待发送记录。中心不可用时可改用设备直连。跨网同步首版建议用户通过受信网络或 VPN 连接自建服务，避免将 NAS 管理面直接暴露到公网。[群晖安全建议](https://kb.synology.com/en-us/DSM/tutorial/How_to_add_extra_security_to_your_Synology_NAS)
-
-## 保险库与设备信任
-
-详细设计见[保险库加密与设备解锁方案](cryptography.md)。以下是选型建议，正式协议还需审查。
-
-1. **建库和开库。** 客户端分别生成 256 位随机 Secret Key 和 256 位保险库根密钥。用主密码、Secret Key 和随机盐通过 Argon2id 派生解锁密钥，仅用它保护根密钥。主密码及其单独校验值不持久化。已授权设备从受保护的钥匙串取出 Secret Key，用户在本机离线输入主密码。建议额外用 Face ID 或 Touch ID 放行本机副本。
-2. **本机存储。** 对内容、标题、域名、用户名、备注、附件、历史和搜索索引进行加密或避免持久化。新版本使用独立子密钥和 AES-256-GCM。评估 SQLCipher 对索引和数据库页的额外保护。禁止明文临时文件、自动生成的诊断数据和第三方统计记录敏感内容。
-3. **授权设备。** 当面核对会话指纹，确认接收公钥并输入一次性配对码。通过 X-Wing HPKE 向接收设备提供受保护的 Secret Key，仍需输入主密码。对设备授权和内容变更评估 P-256 与 ML-DSA-65 双签名。中心的设备访问凭据只用于访问服务。
-4. **恢复与撤销。** 另存完整加密备份、应急卡和可信版本记录。恢复需备份对应的主密码与 Secret Key。设备遗失后撤销中心访问和成员身份，轮换 Secret Key 与根密钥并更新应急材料。已复制的旧明文与旧备份仍需单独处理。
-
-## 为什么同步层要独立
-
-原先考虑用 [KDBX 4.1](https://keepass.info/help/kb/kdbx.html) 整库快照来简化个人离线库。现在首版包含多设备独立授权、可选中心和密钥轮换，建议改用不可变的逐版本密文对象，保留 KDBX 作为兼容导入和加密导出候选。导出需要单独验证保护强度，避免产生只靠弱密码解开的副本。
-
-- 版本的认证范围包含内容、库身份、密钥代次、作者、逻辑版本和父版本。摘要仅用于内容寻址。禁止根据中心提供的陌生公钥增加可信设备。
-- 两台离线设备同时修改密码时保留两个分支。用户解决冲突后写入一个新版本，引用双方父版本。不可依据中心的时间戳静默覆盖，删改冲突同样保留。
-- 现有设备保存已核实的进度和加密备份，发现历史缺口时暂停并向另一设备核对。中心能隐藏、删除、延迟或向不同设备展示不同版本。完全失去独立参照后，客户端无法单独证明历史完整。参考 [USENIX Security 2026 云端密码管理器研究](https://www.usenix.org/conference/usenixsecurity26/presentation/scarlata)。
-
-## 验证计划
-
-| 场景 | 放行条件 |
+| 模块 | 职责 |
 | --- | --- |
-| 加密与互操作 | 审查依赖与独立审计范围，跨实现验证主密码编码、秘密输入、解锁密钥、HPKE、签名与密文格式。缺少任一解密因素均不能开库。 |
-| 接收不可信数据 | 限制输入、解压、分页、历史遍历和密钥派生资源消耗。拒绝损坏、篡改、跨库、伪造作者和错误密钥代次的对象。验证失败保留本地有效副本。 |
-| 多端同步 | 两台真机完成首次配对、断网编辑、双向直连、中心异步转发、重复提交、冲突合并、中心故障及切换。断电后可恢复最新已确认状态。 |
-| 恢复与吊销 | 在没有旧手机和 NAS 的情况下恢复独立备份。测试生物识别变化、遗失设备、轮换和旧设备重新上线。旧设备不得获得新代次的解密材料。 |
-| 自动填充与隐私 | 通过 [系统凭据扩展](https://developer.apple.com/documentation/authenticationservices/ascredentialproviderviewcontroller) 核实来源并要求用户确认，拒绝相似域名和不可信关联。检查日志、索引、剪贴板、后台快照、系统备份和中心日志中是否存在敏感内容。 |
-| 性能和发布 | 用 [RFC 9106 §4](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) 的 Argon2id 64 MiB、3 轮、4 路作为测量起点，在最低支持机型分别测试主应用与扩展。禁止静默降级。锁定依赖和签名权限，按 [OWASP MASVS](https://mas.owasp.org/MASVS/03-Using_the_MASVS/) 复核，独立审计协议与实现，修复并复测。 |
+| [core/crypto](../core/crypto/src/) | 密钥派生、密钥包装、对象加密、设备配对、签名、通行密钥与验证码 |
+| [core/sync](../core/sync/src/) | 跟踪已认证的版本和父版本，识别历史缺口、重复版本和并发分支 |
+| [core/migration](../core/migration/src/) | 格式转换、网址和连接参数解析、导入预览、判重、提交及源文件校验 |
+| [core/ffi](../core/ffi/include/keyfold_ffi.h) | 为 Apple 的 Swift 和 Android 的 JNI 封装提供 C 接口 |
+| [Apple](../apps/apple/) · [Android](../apps/android/) · [Windows](../apps/windows/) | 界面、本地化、钥匙串或系统密钥存储、生物识别、凭据提供方、文件选择、持久化和生命周期。Windows 直接依赖 core crate |
+| [浏览器扩展](../apps/browser/chrome/) · [本机消息宿主](../core/native-host/src/) · [命令行](../core/cli/src/) | 扩展经本机消息宿主转发，命令行用独立的本地通道。两者的授权与凭据操作由桌面端处理 |
+| [同步中心](../server/syncd/README.md) | 通过[密文交换接口](../protocol/README.md)列出、读取、追加对象。部署见[群晖](../deploy/synology/README.md)和[容器](../deploy/container/README.md) |
 
-## 本次验证边界
+## 保险库与同步
 
-macOS、iPhone 模拟器和 iPad 模拟器分别通过了相同的 8 个 Swift 测试。6 个 Rust 测试验证了输入已认证时的历史处理。Swift 与 Rust 尚未集成，测试只用合成数据。详情见[密码学验证记录](cryptography.md#validation)。目前没有完整保险库、真实设备配对、可运行的中心或 SPK。不要存入真实密码。
+[加密与设备解锁设计](cryptography.md)将开库、内容加密和设备授权分开。主密码与 Secret Key 用于解开根密钥包，根密钥按用途和版本派生内容密钥。平台负责系统密钥存储与解锁交互。
+
+同步采用不可变的逐版本密文对象。设备离线时也能各自写入新版本，局域网直连与自建中心可以交换同一批对象。切换传输途径无需重建保险库。早期评估过 [KDBX 4.1](https://keepass.info/help/kb/kdbx.html) 整库快照。为支持多端分支和密钥轮换，日常同步以版本为单位，KDBX 仅作为兼容格式候选。
+
+1. 本机保存加密版本并记录待发送对象。重传沿用同一份密文和对象标识。
+2. 直连通过 Bonjour 或 NSD 定位设备，发现结果不授予信任。握手与重连见[局域网同步设计](lan-sync.md)。中心通过分页列出候选对象，传输游标与本机可信进度分开保存。
+3. 收到对象后先查长度和摘要，再按[同步校验规则](security.md#设备信任与同步)认证。历史模块只接收已认证版本。缺少父版本时先补取或暂停。
+4. 并发修改保留各自分支，包括删除与编辑的冲突。用户解决冲突后，新版本引用双方父版本。本机持久化版本关系和可信进度后再确认。
+
+## 凭据接入
+
+- **浏览器。** [页面脚本](../apps/browser/chrome/src/webauthn_page.js)只能决定是否接管、转发请求和还原结果，无法确定时交回浏览器。后台核对请求上下文，桌面端调用 core 处理来源、`rpId` 和签名。命令行走[独立的本地通道](cli-architecture.md)。
+- **单条验证码。** [parse_single_otp_import](../core/crypto/src/totp.rs) 最多剥离一对匹配的外层分隔符（`<...>`、`"..."`、`'...'`、`(...)`、`[...]`），复用无损解析并要求恰好一条 TOTP。Apple 系统凭据导出通过 `keyfold_parse_exchange_otps` 解析，`PasskeySupport.swift` 负责转换系统对象。
+
+以下两处仍有平台实现，改动时要一起核对。
+
+| 逻辑 | 实现位置 |
+| --- | --- |
+| `otpauth://` 解析 | Rust `totp.rs`、Apple `OTPAuthParser.swift`、Android `OtpImportHelper.kt` |
+| 新注册的通行密钥存到哪个登录项 | Apple `PasskeySupport.swift`、Android `VaultController.kt`、Windows `vault.rs`。三端共用[用户名比较规则](security.md#凭据与自动填充) |
+
+## 导入流程
+
+来源文件或系统凭据 → 来源转换器 → 预览条目 → 选择目标库与重复策略 → core 生成操作 → 平台写入并返回结果。
+
+转换器决定一份来源能生成哪些预览条目。提交引擎以每条预览记录为单位处理，字段、星标和通行密钥随所属记录一起写入。用户选择与计数口径见[迁移流程](product.md#从预览到写入)，拒收和文件处理见[导入与导出](security.md#导入与导出)。
+
+### 从来源到预览
+
+- [来源转换器](../core/migration/src/providers/)共用网址、凭据和连接参数处理。直接导入 1Password 时，平台给每份 `op item get` 原始输出加上 U+001E 前缀后依次拼接。core 逐份校验，任一份无效就拒绝整批预览。平台先解析再编码会丢失重复成员信息。
+- [CXF 结构表](../core/migration/src/providers/cxf/schema.rs)声明可识别的字段及类型。扩展表时同时更新转换器和 `strict_table_*` 测试，逐个验证数据字段能在预览中找回。
+- [CXF 凭据转换](../core/migration/src/providers/cxf/credentials.rs)先暂存包装层和审计字段。`try_absorb_credential` 成功后才写入 `ItemDraft`，失败时丢弃暂存字段，标记不完整并返回具体原因。
+- [提示生成](../core/migration/src/providers/mod.rs)用 `InputIssue` 区分需核对、未读取和实际跳过。`preview_warnings` 生成跨平台提示。审计信息也可能描述已保留的内容，不能用提示数推算丢失数。
+
+### CXF 条目装配
+
+[convert_cxf_item](../core/migration/src/providers/cxf/item.rs)按来源条目独立处理。`userName`、`userHandle` 和 `hmacSecret` 不从其他条目补齐。文档级只跨条目检查[通行密钥私钥冲突](security.md#通行密钥冲突)。
+
+| 阶段 | 处理 |
+| --- | --- |
+| 读作用域和凭据 | `read_item_scope` 和 `absorb_credential` 收集候选值。首份有效 `basic-auth` 对应主账号，后续账号保存在受保护的 `Additional Login N` 字段中 |
+| 确定凭据归属 | `fold_api_and_ssh_keys` 归置 API 和 SSH 密钥。`place_passkeys_of_*` 处理登录项。其他账号或非登录项附带的通行密钥连同恢复字段按 `(rpId, exact_user_name)` 单独分组 |
+| 分配地址并输出 | `hand_out_item_addresses` 处理网址。附加账号不扩大主账号的 `domains`，TOTP 不跨账号重分配。确定主条目类型后，输出主条目和 `emit_passkey_accounts` 产生的独立登录项 |
+
+### 网址与连接参数
+
+所有来源使用 [providers/urls.rs](../core/migration/src/providers/urls.rs)。[数据库参数解析](../core/migration/src/providers/database.rs)与 [CXF 地址归属](../core/migration/src/providers/cxf/endpoints.rs)区分主连接、备用地址和保留字段。字段角色随条目保存，连接行为见[服务器和数据库](product.md#服务器和数据库)。
+
+| 任务 | 共用入口 |
+| --- | --- |
+| 拆分地址 | `address_lines` 按行展开，包括 CXF 的 `urls` 数组元素。仅 1Password 使用 `split_url_list` 识别逗号和分号，跳过用户信息、查询和片段。扫描次数保持固定，避免反复扫描剩余文本 |
+| 提取站点 | `WholeUrls::read` 对同一段输入先保留原值再取站点。只取站点列表用 `read_sites`，判断是否有额外内容用 `WholeUrls::says_more` |
+| 处理原文 | `url_has_embedded_userinfo`、`url_has_query_or_fragment`、`strip_url_userinfo`、`url_location_only` 接受多行输入，也处理 `@` 后缺主机的情况 |
+| 生成可见值 | 写入 `Additional URL`、`Server URL` 等明文字段用 `WholeUrls::show`。从网址提取主机或标题用 `shown_host`。来源直接提供的主机、端点和跳板机分别用 `shown_location`、`shown_endpoint`、`shown_jump_host`。原值交给 `keep`，重复字段也走同一路径 |
+
+### 预览与提交
+
+[提交引擎](../core/migration/src/merge/)由三个平台共用。导入只新增，代码中的 `merge` 指预览提交引擎。
+
+1. 按目标库构造保存内容。预览和提交都调用 [content_key](../core/migration/src/merge/dedup.rs)，比较目标库与完整内容，忽略随机 ID 和版本，保留字段角色。预览重复标记由 `keyfold_merge_duplicate_flags` 返回。
+2. 写入前先检查私钥冲突。`skip` 只跳过确定相同的记录，`keep_both` 全部新增。拒绝未知策略。新增请求使用 `purpose=create` 和 `allowDuplicateUsername=true`，平台拒绝已有条目 ID。
+3. 平台只响应五种操作，即 `load`、`checkpoint`、`createVault`、`saveItem` 和对新条目执行的 `setFavorite`。创建来源库失败时相关条目计为失败，不改投默认库。写入过期不重试，星标失败也计入失败。
+4. core 返回计数和稳定的错误码。`merge.passkey_conflict`、`merge.target_changed`、`merge.target_missing`、`merge.store_unreadable` 和 `merge.session_closed` 由平台映射到 `locales/*.json` 中的 `migrate.err*`。
+
+Windows 的 [migration_bridge.rs](../apps/windows/src/migration_bridge.rs) 直接实现 `MergeStore`。Apple 的 [MigrationBridge.swift](../apps/apple/Sources/KeyfoldCore/MigrationBridge.swift) 和 Android 的 [MigrationMergeStore.kt](../apps/android/app/src/main/java/app/keyfold/android/core/MigrationMergeStore.kt) 通过 `keyfold_merge_begin`、`keyfold_merge_step`、`keyfold_merge_free` 用 JSON 驱动同一引擎。操作与回复格式见 [FFI 头文件](../core/ffi/include/keyfold_ffi.h)。
+
+### 写入独占与测试
+
+平台在写入总入口落实[会话独占](security.md#导入与导出)，忙时提示 `migrate.busy`。导入遮罩只保留锁定入口。Apple 自动填充扩展是独立进程，每次比对或写入前通过 `absorbForeignWritesDuringDeferredBatch` 读入外部写入。检查点比对条目状态、保险库 ID 与名称、默认库选择，变化时交给 core 处理。
+
+提交规则的测试集中在 [merge/tests.rs](../core/migration/src/merge/tests.rs) 和[配套用例](../core/migration/src/merge/tests/)。平台验证五种操作、写入独占、锁定中止与手动粉碎，无需重测整套判重规则。
+
+## 设计参考
+
+- [界面原型](keyfold-redesign/index.html)与[图标方案](keyfold-icons/index.html)供设计参考。交互验收以[产品说明](product.md)为准。
+- [加密流程图](encryption-flow.html)和[早期原型验证记录](cryptography.md#validation)说明设计背景。上线前检查见[安全验证](security.md#上线前验证)，打包与发布见[发布流程](release-workflow.md)。
