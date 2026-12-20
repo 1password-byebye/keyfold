@@ -90,7 +90,6 @@ Windows 的 [migration_bridge.rs](../apps/windows/src/migration_bridge.rs) 直�
 
 提交规则的测试集中在 [merge/tests.rs](../core/migration/src/merge/tests.rs) 和[配套用例](../core/migration/src/merge/tests/)。平台验证五种操作、写入独占、锁定中止与手动粉碎，无需重测整套判重规则。
 
-## 设计参考
+## 相关文档
 
-- [界面原型](keyfold-redesign/index.html)与[图标方案](keyfold-icons/index.html)供设计参考。交互验收以[产品说明](product.md)为准。
-- [加密流程图](encryption-flow.html)和[早期原型验证记录](cryptography.md#validation)说明设计背景。上线前检查见[安全验证](security.md#上线前验证)，打包与发布见[发布流程](release-workflow.md)。
+[加密流程图](encryption-flow.html)和[早期原型验证记录](cryptography.md#validation)说明设计背景。上线前检查见[安全验证](security.md#上线前验证)，打包与发布见[发布流程](release-workflow.md)。

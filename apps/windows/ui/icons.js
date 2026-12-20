@@ -1,6 +1,5 @@
 /* Keyfold for Windows — icon system (parity with iOS / macOS KeyfoldUI `PlatformLogoView`, `KeyfoldIconTile`).
  *
- * Rules (docs/keyfold-redesign/index.html#icons):
  * - One color per icon (currentColor). Outline by default; filled only for state (favorite,
  *   verified) or when drawn on a solid fill (identity avatar, vault badge).
  * - Row-leading icons sit in a tint tile with radius = 0.295 × size; item emblems use the same ratio.

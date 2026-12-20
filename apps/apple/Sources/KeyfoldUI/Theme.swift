@@ -11,7 +11,7 @@ import AppKit
 ///
 /// Every color comes from the app icon: ice-porcelain ground, fingerprint navy ink and the
 /// cobalt keyhole. Cobalt marks what can be tapped; the navy hero gradient is reserved for the
-/// one-time-code and emergency-kit cards. See `docs/keyfold-redesign/index.html`.
+/// one-time-code and emergency-kit cards.
 ///
 /// The type keeps its historical `Indigo21` name so existing call sites pick up the new palette.
 public enum Indigo21 {
