@@ -903,39 +903,39 @@ public struct AddLoginItemView: View {
         var resolvedMeta = devMeta
         var resolvedUser = username
         var resolvedPass = password
-        switch itemKind {
-        case .server:
-            if existingID == nil
-                || serverAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-                    != initialServerAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-            {
-                let parsed = devMeta.applyingServerAddress(serverAddress, currentUsername: username)
-                resolvedMeta = parsed.meta
-                resolvedUser = parsed.username
-            }
-        case .database:
-            if existingID == nil
-                || databaseAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-                    != initialDatabaseAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-            {
-                let parsed = devMeta.applyingDatabaseAddress(
-                    databaseAddress,
-                    selectedEngine: devMeta.dbEngine.isEmpty ? devMeta.resolvedDevEndpoint.dbEngine : devMeta.dbEngine,
-                    currentUsername: username,
-                    currentPassword: password
-                )
-                resolvedMeta = parsed.meta
-                resolvedUser = parsed.username
-                resolvedPass = parsed.password
-            }
-        case .secureNote:
-            if resolvedMeta.noteFormat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                resolvedMeta.noteFormat = "text"
-            }
-        case .apiCredential, .login:
-            break
-        }
         do {
+            switch itemKind {
+            case .server:
+                if existingID == nil
+                    || serverAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                        != initialServerAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                {
+                    let parsed = try devMeta.applyingServerAddress(serverAddress, currentUsername: username, sections: sections)
+                    resolvedMeta = parsed.meta
+                    resolvedUser = parsed.username
+                }
+            case .database:
+                if existingID == nil
+                    || databaseAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                        != initialDatabaseAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                {
+                    let parsed = try devMeta.applyingDatabaseAddress(
+                        databaseAddress,
+                        currentUsername: username,
+                        currentPassword: password,
+                        sections: sections
+                    )
+                    resolvedMeta = parsed.meta
+                    resolvedUser = parsed.username
+                    resolvedPass = parsed.password
+                }
+            case .secureNote:
+                if resolvedMeta.noteFormat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    resolvedMeta.noteFormat = "text"
+                }
+            case .apiCredential, .login:
+                break
+            }
             _ = try vault.saveLoginItem(
                 existingID: existingID,
                 vaultID: vault.vault(for: selectedVaultID)?.id,

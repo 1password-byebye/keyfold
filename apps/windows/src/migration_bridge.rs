@@ -7,7 +7,7 @@
 //! - Detecting installed 1Password CLI (`op` / `op.exe`) and streaming items through stdout
 //!   pipes without ever writing a plaintext export file to disk.
 //! - Committing parsed items into `VaultController` with configurable deduplication
-//!   (`skip` / `overwrite` / `keep_both`), plus explicit user-triggered post-import secure
+//!   (`skip` / `keep_both`), plus explicit user-triggered post-import secure
 //!   zero-overwrite shredding after reviewing the import report.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,13 +104,14 @@ pub struct CommitFieldInput {
     pub postal: String,
     #[serde(default)]
     pub is_primary_username: bool,
+    #[serde(default)]
+    pub retained_role: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MigrationCommitReport {
     pub imported_count: usize,
-    pub updated_count: usize,
     pub skipped_count: usize,
     pub failed_count: usize,
     pub created_vaults_count: usize,
@@ -241,6 +242,25 @@ pub fn preview_from_bytes_with_request(
     source_file_sha256: Option<[u8; 32]>,
     source_file_identity: Option<keyfold_migration::ExportFileIdentity>,
 ) -> Result<Value, String> {
+    preview_from_bytes_localized(
+        vault, provider_id, filename, bytes, expected_session_epoch, expected_preview_seq,
+        source_local_path, source_file_sha256, source_file_identity, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn preview_from_bytes_localized(
+    vault: &VaultController,
+    provider_id: &str,
+    filename: &str,
+    bytes: &[u8],
+    expected_session_epoch: Option<u64>,
+    expected_preview_seq: Option<u64>,
+    source_local_path: Option<String>,
+    source_file_sha256: Option<[u8; 32]>,
+    source_file_identity: Option<keyfold_migration::ExportFileIdentity>,
+    default_item_title: Option<&str>,
+) -> Result<Value, String> {
     let initial_epoch = vault.active_unlocked_session_epoch()?;
     if let Some(exp) = expected_session_epoch
         && exp != initial_epoch
@@ -254,8 +274,8 @@ pub fn preview_from_bytes_with_request(
 
     annotate_preview_with_duplicates(
         vault,
-        &preview.to_json_string(),
-        &preview.items,
+        preview,
+        default_item_title,
         initial_epoch,
         expected_preview_seq,
         source_local_path,
@@ -268,12 +288,13 @@ pub fn preview_from_bytes_with_request(
 /// strictly in RAM — zero plaintext files are ever written to disk.
 pub fn preview_from_1password_cli_live(vault: &VaultController) -> Result<Value, String> {
     let request = vault.begin_replacing_migration_preview(None, None, None, None)?;
-    preview_from_1password_cli_for_request(vault, request)
+    preview_from_1password_cli_for_request(vault, request, None)
 }
 
 pub(crate) fn preview_from_1password_cli_for_request(
     vault: &VaultController,
     request: crate::vault::MigrationPreviewRequest<'_>,
+    default_item_title: Option<&str>,
 ) -> Result<Value, String> {
     let (initial_epoch, req_seq) = (request.epoch, request.seq);
     let cli = detect_1password_cli();
@@ -326,8 +347,8 @@ pub(crate) fn preview_from_1password_cli_for_request(
         .map_err(|e| format!("解析迁移文件失败：{e}"))?;
     annotate_preview_with_duplicates(
         vault,
-        &preview.to_json_string(),
-        &preview.items,
+        preview,
+        default_item_title,
         initial_epoch,
         Some(req_seq),
         None,
@@ -336,36 +357,67 @@ pub(crate) fn preview_from_1password_cli_for_request(
     )
 }
 
+const OTP_FIELD_LABEL: &str = "动态验证码";
+const DEFAULT_ITEM_TITLE: &str = "未命名条目";
+
+/// Preview and commit must both consult every held passkey, but only count active items.
+fn merge_state(
+    vault: &VaultController, snap: &crate::vault::VaultSnapshot,
+) -> Result<merge::StoreState, String> {
+    let conflicted: BTreeSet<&str> = snap.conflicts.iter().map(|c| c.id.as_str()).collect();
+    let set_aside = vault.set_aside_passkeys_for_session(snap.session_epoch)?;
+    Ok(merge::StoreState {
+        vaults: snap.vaults.iter().map(core_vault).collect(),
+        default_vault_id: snap.default_vault_id.clone(),
+        items: snap.items.iter()
+            .filter(|i| !i.is_deleted && !i.is_archived)
+            .map(|i| core_item(i, &conflicted))
+            .collect(),
+        set_aside_passkeys: set_aside.iter().map(core_passkey).collect(),
+    })
+}
+
+/// Destination and vault changes reuse the session-bound preview in Rust.
+pub fn duplicate_flags_for_target(
+    vault: &VaultController, preview_id: &str, epoch: u64, target: Option<&str>,
+) -> Result<Vec<bool>, String> {
+    let incoming = vault.read_migration_preview(preview_id, epoch, |preview| {
+        preview.items.iter().map(core_incoming_item).collect::<Vec<_>>()
+    })?;
+    let snap = vault.snapshot()?;
+    if !snap.is_unlocked || snap.session_epoch != epoch {
+        return Err(merge::ERR_SESSION_CLOSED.into());
+    }
+    let mode = if target.is_some() { "single" } else { "preserve" };
+    Ok(merge_state(vault, &snap)?.duplicate_flags(&incoming, mode, target, OTP_FIELD_LABEL, DEFAULT_ITEM_TITLE))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn annotate_preview_with_duplicates(
     vault: &VaultController,
-    raw_preview_json: &str,
-    items: &[MigratedVaultItem],
+    mut preview: keyfold_migration::MigrationPreview,
+    default_item_title: Option<&str>,
     initial_session_epoch: u64,
     expected_preview_seq: Option<u64>,
     source_local_path: Option<String>,
     source_file_sha256: Option<[u8; 32]>,
     source_file_identity: Option<keyfold_migration::ExportFileIdentity>,
 ) -> Result<Value, String> {
-    let mut val: Value = serde_json::from_str(raw_preview_json)
+    // Freeze the core's resolved titles before projecting or storing the
+    // preview. Rechecking a different target and committing both read it back.
+    let default_title = default_item_title.filter(|t| t.len() <= 128 && !t.trim().is_empty())
+        .unwrap_or(DEFAULT_ITEM_TITLE);
+    for item in &mut preview.items {
+        item.title = item.import_title(default_title).to_owned();
+    }
+    let mut val: Value = serde_json::from_str(&preview.to_json_string())
         .map_err(|e| format!("编码迁移预览失败：{e}"))?;
 
     let snap = vault.snapshot()?;
     if !snap.is_unlocked || snap.session_epoch != initial_session_epoch {
         return Err("会话已切换或重新锁定，请重新预览迁移文件".to_string());
     }
-    // Which incoming items the vault already holds is the core's call, on the same rules the
-    // commit applies afterwards (including excluding unresolved sync-conflicted items, `F875`).
-    let conflicted: BTreeSet<&str> = snap.conflicts.iter().map(|c| c.id.as_str()).collect();
-    let existing: Vec<merge::LoginItem> = snap
-        .items
-        .iter()
-        .filter(|i| !i.is_deleted && !i.is_archived)
-        .map(|i| core_item(i, &conflicted))
-        .collect();
-    // Flags are computed when the file is parsed, before the user picks a vault mode, so an
-    // identical item counts wherever it is stored.
-    let dup_flags = merge::duplicate_flags(&existing, items, None);
+    let dup_flags = merge_state(vault, &snap)?.duplicate_flags(&preview.items, "preserve", None, OTP_FIELD_LABEL, default_title);
     let dup_count = dup_flags.iter().filter(|d| **d).count();
 
     let vault_notes: BTreeMap<String, String> = val
@@ -399,6 +451,7 @@ fn annotate_preview_with_duplicates(
     if let Some(root_obj) = val.as_object_mut() {
         root_obj.insert("previewId".to_string(), Value::String(preview_id));
         root_obj.insert("sessionEpoch".to_string(), json!(session_epoch));
+        root_obj.insert("contentGeneration".to_string(), json!(snap.content_generation));
     }
 
     if let Some(summary) = val.get_mut("summary").and_then(Value::as_object_mut) {
@@ -621,7 +674,7 @@ fn abort_as_error(report: MigrationCommitReport) -> Result<MigrationCommitReport
 }
 
 /// Encrypts and writes migrated items into the unlocked Keyfold vault with the chosen
-/// deduplication policy (`skip`, `overwrite`, or `keep_both`) and vault allocation mode
+/// deduplication policy (`skip` or `keep_both`) and vault allocation mode
 /// (`preserve` to auto-recreate 1Password source vaults, or `single` to import into one vault).
 pub fn commit_migrated_items(
     vault: &VaultController,
@@ -738,13 +791,13 @@ fn commit_migrated_items_internal(
 ) -> Result<MigrationCommitReport, String> {
     let incoming: Vec<MigratedVaultItem> = items.iter().map(core_incoming_item).collect();
     let opts = merge::CommitOptions {
-        dedup_policy: dedup_policy.to_string(),
+        dedup_policy: merge::DedupPolicy::parse(dedup_policy).ok_or_else(|| "invalid dedupPolicy".to_string())?,
         vault_mode: vault_mode.to_string(),
         target_vault_id: target_vault_id.map(str::to_string),
         vault_notes: vault_notes.clone(),
         default_vault_name: "个人".to_string(),
-        otp_field_label: "动态验证码".to_string(),
-        default_item_title: "未命名条目".to_string(),
+        otp_field_label: OTP_FIELD_LABEL.into(),
+        default_item_title: DEFAULT_ITEM_TITLE.into(),
     };
     let mut store = VaultMergeStore {
         vault,
@@ -773,15 +826,13 @@ fn commit_migrated_items_internal(
     let report = outcome.report;
     Ok(MigrationCommitReport {
         imported_count: report.imported_count,
-        updated_count: report.updated_count,
         skipped_count: report.skipped_count,
         failed_count: report.failed_count,
         created_vaults_count: report.created_vaults_count,
         refresh_failed: hold.refresh_failed(),
         can_shred_source_file: false,
         shred_token: None,
-        // The core's own refusals stay as codes (`merge.passkey_conflict`,
-        // `merge.damaged_source_item`); the desktop UI shows each in the user's language.
+        // The desktop UI localizes the core refusal codes.
         errors: report.errors.clone(),
         aborted,
     })
@@ -793,10 +844,6 @@ fn store_error(message: String) -> merge::StoreError {
     merge::StoreError { fatal, message }
 }
 
-/// Returned from a write closure when the stored item is not the revision the core decided on.
-const STALE_TARGET: &str = crate::vault::STALE_ITEM_REVISION;
-
-/// One item's contribution to the vault fingerprint.
 fn item_mark(id: &str, revision: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1035,6 +1082,7 @@ fn core_incoming_item(item: &CommitMigratedItemInput) -> MigratedVaultItem {
                         region: f.region.clone(),
                         postal: f.postal.clone(),
                         is_primary_username: f.is_primary_username,
+                        retained_role: keyfold_migration::RetainedFieldRole::from_raw(&f.retained_role),
                     })
                     .collect(),
             })
@@ -1051,22 +1099,6 @@ fn core_incoming_item(item: &CommitMigratedItemInput) -> MigratedVaultItem {
             }
         }).collect(),
     }
-}
-
-/// Lays the content the core decided on over the stored item, leaving every piece of
-/// bookkeeping (ids, timestamps, revisions, signatures) to the vault.
-fn apply_core_content(content: &merge::LoginItem, stored: &LoginItem) -> LoginItem {
-    let mut next = stored.clone();
-    next.title = content.title.clone();
-    next.domains = content.domains.clone();
-    next.username = content.username.clone();
-    next.password = content.password.clone();
-    next.notes = content.notes.clone();
-    next.dev_meta = local_dev_meta(&content.dev_meta);
-    next.is_favorite = content.is_favorite;
-    next.sections = local_sections(&content.sections);
-    next.passkeys = content.passkeys.iter().map(local_passkey).collect();
-    next
 }
 
 /// The vault as the core merge engine uses it.
@@ -1131,22 +1163,10 @@ impl merge::MergeStore for VaultMergeStore<'_> {
         if snap.session_epoch != epoch {
             return Err(merge::StoreError::fatal("会话已切换或重新锁定，请重新预览迁移文件"));
         }
-        let conflicted: BTreeSet<&str> = snap.conflicts.iter().map(|c| c.id.as_str()).collect();
-        let set_aside = self.vault.set_aside_passkeys_for_session(epoch).map_err(store_error)?;
         self.fingerprint = items_fingerprint(&snap.items);
         self.vaults_fingerprint = vaults_fingerprint(&snap.vaults);
         self.known_generation = snap.content_generation;
-        Ok(merge::StoreState {
-            vaults: snap.vaults.iter().map(core_vault).collect(),
-            default_vault_id: snap.default_vault_id.clone(),
-            items: snap
-                .items
-                .iter()
-                .filter(|i| !i.is_deleted && !i.is_archived)
-                .map(|i| core_item(i, &conflicted))
-                .collect(),
-            set_aside_passkeys: set_aside.iter().map(core_passkey).collect(),
-        })
+        merge_state(self.vault, &snap).map_err(store_error)
     }
 
     fn checkpoint(&mut self, done: usize, _total: usize) -> Result<bool, merge::StoreError> {
@@ -1206,62 +1226,32 @@ impl merge::MergeStore for VaultMergeStore<'_> {
     fn save_item(&mut self, req: &merge::SaveRequest) -> Result<merge::SaveOutcome, merge::StoreError> {
         let epoch = self.epoch()?;
         let content = &req.item;
-        let replaced = req.existing_id.as_deref().zip(req.expected_revision.as_deref());
-        let result = match req.purpose {
-            merge::SavePurpose::Create | merge::SavePurpose::Replace => {
-                // A replacement names the revision it was decided on. Without one there is
-                // nothing to hold the write to, so it is not attempted.
-                if req.purpose == merge::SavePurpose::Replace
-                    && (req.existing_id.is_none() || req.expected_revision.is_none())
-                {
-                    return Err(merge::StoreError::item(merge::ERR_TARGET_MISSING));
-                }
-                let kind = local_item_kind(content.item_kind);
-                let input = SaveItemInput {
-                    existing_id: req.existing_id.clone(),
-                    vault_id: Some(content.vault_id.clone()),
-                    item_kind: kind,
-                    title: content.title.clone(),
-                    domain: content.primary_domain().to_string(),
-                    domains: Some(content.domains.clone()),
-                    username: content.username.clone(),
-                    password: content.password.clone(),
-                    totp_secret: String::new(),
-                    notes: content.notes.clone(),
-                    dev_meta: local_dev_meta(&content.dev_meta),
-                    sections: Some(local_sections(&content.sections)),
-                };
-                let passkeys = (kind == VaultItemKind::Login)
-                    .then(|| content.passkeys.iter().map(local_passkey).collect());
-                self.vault.save_item_with_passkeys_for_migration_session(
-                    input,
-                    passkeys,
-                    Some(epoch),
-                    req.allow_duplicate_username,
-                    req.expected_revision.as_deref(),
-                )
-            }
-            merge::SavePurpose::Overwrite => {
-                let Some(item_id) = req.existing_id.as_deref() else {
-                    return Err(merge::StoreError::item(merge::ERR_TARGET_MISSING));
-                };
-                let expected = req.expected_revision.as_deref();
-                self.vault.update_item_atomically_for_session(
-                    item_id,
-                    Some(epoch),
-                    req.allow_duplicate_username,
-                    |stored: &LoginItem| {
-                        if Some(stored.revision_id_base64.as_str()) != expected {
-                            return Err(STALE_TARGET.to_string());
-                        }
-                        Ok(apply_core_content(content, stored))
-                    },
-                )
-            }
+        let kind = local_item_kind(content.item_kind);
+        let input = SaveItemInput {
+            existing_id: None,
+            vault_id: Some(content.vault_id.clone()),
+            item_kind: kind,
+            title: content.title.clone(),
+            domain: content.primary_domain().to_string(),
+            domains: Some(content.domains.clone()),
+            username: content.username.clone(),
+            password: content.password.clone(),
+            totp_secret: String::new(),
+            notes: content.notes.clone(),
+            dev_meta: local_dev_meta(&content.dev_meta),
+            sections: Some(local_sections(&content.sections)),
         };
+        let passkeys = (kind == VaultItemKind::Login)
+            .then(|| content.passkeys.iter().map(local_passkey).collect());
+        let result = self.vault.create_item_for_migration_session(
+            input,
+            passkeys,
+            Some(epoch),
+            req.allow_duplicate_username,
+            content.is_favorite,
+        );
         match result {
-            Ok(saved) => Ok(merge::SaveOutcome::Saved(Box::new(self.saved(replaced, &saved)))),
-            Err(e) if e == STALE_TARGET => Ok(merge::SaveOutcome::Stale),
+            Ok(saved) => Ok(merge::SaveOutcome::Saved(Box::new(self.saved(None, &saved)))),
             Err(e) => Err(store_error(e)),
         }
     }

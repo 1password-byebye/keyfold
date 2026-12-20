@@ -2,26 +2,7 @@
 
 
 
-pub(super) fn percent_encode_uri_component(input: &str) -> String {
-    let hex_digit = |n: u8| -> char {
-        if n < 10 {
-            (b'0' + n) as char
-        } else {
-            (b'A' + (n - 10)) as char
-        }
-    };
-    let mut out = String::with_capacity(input.len());
-    for b in input.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(hex_digit(b >> 4));
-            out.push(hex_digit(b & 0x0F));
-        }
-    }
-    out
-}
+use crate::providers::urls::percent_encode_uri_component;
 
 pub(super) struct RawOtpAuthParts {
     pub(super) secret: String,
@@ -58,22 +39,7 @@ pub(super) fn percent_decode_uri_component(input: &str) -> String {
 }
 
 pub(super) fn percent_decode_uri_path(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while let Some(&b) = bytes.get(i) {
-        if b == b'%'
-            && let (Some(&b1), Some(&b2)) = (bytes.get(i + 1), bytes.get(i + 2))
-            && let (Some(h), Some(l)) = ((b1 as char).to_digit(16), (b2 as char).to_digit(16))
-        {
-            out.push(((h << 4) | l) as u8);
-            i += 3;
-            continue;
-        }
-        out.push(b);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    crate::percent_decode(input)
 }
 
 fn decode_otpauth_label(label_raw: &str) -> (Option<String>, Option<String>) {

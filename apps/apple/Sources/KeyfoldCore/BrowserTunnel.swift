@@ -10,6 +10,8 @@ enum BrowserError: String, Error {
 
     static func responseCode(for error: Error) -> String {
         if (error as? VaultActionError) == .importInProgress { return importInProgress.rawValue }
+        if (error as? VaultActionError) == .invalidServerAddress { return "editor.invalidServerAddress" }
+        if (error as? VaultActionError) == .invalidDatabaseAddress { return "editor.invalidDatabaseAddress" }
         return (error as? BrowserError ?? .save_failed).rawValue
     }
 }

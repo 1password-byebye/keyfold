@@ -60,6 +60,7 @@ import app.keyfold.android.core.ExtraField
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.FieldSection
 import app.keyfold.android.core.KeyfoldI18n
+import app.keyfold.android.core.VaultActionException
 import app.keyfold.android.core.LoginItem
 import app.keyfold.android.core.OtpAuthParser
 import app.keyfold.android.core.OtpImportOutcome
@@ -693,7 +694,7 @@ fun AddOrEditAccountScreen(
                             initialMeta.safe()
                         } else {
                             val (parsedMeta, parsedUser) = initialMeta.safe()
-                                .applyingServerAddress(serverAddress, username)
+                                .applyingServerAddress(serverAddress, username, sections)
                             resolvedUser = parsedUser
                             parsedMeta
                         }
@@ -704,9 +705,9 @@ fun AddOrEditAccountScreen(
                         } else {
                             val (parsedMeta, parsedUser, parsedPass) = initialMeta.safe().applyingDatabaseAddress(
                                 raw = databaseAddress,
-                                selectedEngine = initialMeta.dbEngine.ifBlank { initialMeta.safe().resolvedDevEndpoint.dbEngine },
                                 currentUsername = username,
-                                currentPassword = password
+                                currentPassword = password,
+                                sections = sections
                             )
                             resolvedUser = parsedUser
                             resolvedPass = parsedPass
@@ -731,7 +732,13 @@ fun AddOrEditAccountScreen(
                 )
                 onSaved(saved)
             } catch (e: Exception) {
-                errorMsg = e.message ?: "保存失败"
+                errorMsg = if (e is VaultActionException && e.kind in setOf(
+                        VaultActionException.Kind.INVALID_DATABASE_ADDRESS, VaultActionException.Kind.INVALID_SERVER_ADDRESS
+                    )) {
+                    KeyfoldI18n.tr(context, e.message)
+                } else {
+                    e.message ?: "保存失败"
+                }
             }
         }
 
@@ -1209,7 +1216,7 @@ private fun CustomFieldEditorDialog(
                 val normalizedVal = if (field.type == ExtraFieldType.OTP) {
                     OtpAuthParser.parse(value)?.secret ?: value.trim()
                 } else {
-                    value.trim()
+                    field.editedValue(value)
                 }
                 onSave(
                     targetSectionId,

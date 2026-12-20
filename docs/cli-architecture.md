@@ -115,6 +115,12 @@ kf://<vault>/<item>/<section>/<field>
   - `database`：`engine`, `host`, `port`, `database`, `ssl_mode`, `dsn`
 - 自定义字段：按 `sections` 中的 `<section>/<label>` 或唯一 `<label>` 匹配。
 
+数据库的 `kf --json item get` 结果中，`devMeta.host` 和 `devMeta.port` 与对应的 `kf://` 引用一致。`devMeta.dbScheme` 单独记录连接协议。例如 `rediss://cache.example:6380/2` 返回主机 `cache.example`、端口 `6380` 和协议 `rediss`。使用 `mongodb+srv` 或多主机地址时，全局端口留空，多主机的各自端口保留在主机列表中。
+
+用户粘贴了不认识的协议时，`dbScheme`、`dsn` 和 `DATABASE_URL` 保留该协议。用户没写端口就不补默认端口，也不沿用旧的隐藏引擎。只有没有明确协议、也无法从引擎确定协议时，`dbScheme` 才留空，命令行继续使用原有的 `postgresql` 兜底值。
+
+导入时受保护的端口、引擎和库名保留在受保护字段里，普通条目详情和地址编辑器不展示这些值。授权读取 `dsn` 或注入数据库环境变量时，core 按导入和判重时的规则补齐主连接参数，`DATABASE_URL`、`DB_PORT` 和 `DB_NAME` 使用同一份连接。备用地址和未确定主次的多组配置不会自动成为主连接。如果编辑后受保护的连接参数互相冲突，或需要使用的受保护端口无效，命令行仍可读取账号与密码，但不提供连接目标、SSH 命令或数据库连接串。若库名、端口或引擎与保存的数据库地址冲突，仍可单独读取明确填写的字段，不从冲突地址补全连接。
+
 ---
 
 ## 5. 分发与内置打包（零外部包管理器安装）

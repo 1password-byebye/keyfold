@@ -632,6 +632,10 @@ public struct ExtraField: Identifiable, Codable, Sendable, Equatable {
         return value
     }
 
+    public func editedValue(_ input: String) -> String {
+        RustMigrationCore.preservesWhitespace(self) ? input : input.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Returns a copy with updated field values while preserving the existing field `id` and `type`
     /// so protected primary username identity (`PRIMARY_PROTECTED_USERNAME_FIELD_ID`) survives edits (`F1133`).
     public func updating(
@@ -797,81 +801,44 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
         self.noteFormat = (try? c.decode(String.self, forKey: .noteFormat)) ?? ""
     }
 
-    public static func defaultPort(forDbEngine engine: String) -> String {
-        let lower = engine.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower.contains("mysql") || lower.contains("maria") { return "3306" }
-        if lower.contains("redis") { return "6379" }
-        if lower.contains("mongo") { return "27017" }
-        return "5432"
-    }
-
-    private static func splitHostPort(_ raw: String) -> (host: String, port: String) {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return ("", "") }
-        if trimmed.hasPrefix("["), let closeIdx = trimmed.firstIndex(of: "]") {
-            let h = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closeIdx])
-            let after = trimmed[trimmed.index(after: closeIdx)...]
-            if after.hasPrefix(":") {
-                let p = String(after.dropFirst())
-                if !p.isEmpty && p.count <= 5 && p.allSatisfy(\.isASCII) && p.allSatisfy(\.isNumber) {
-                    return (h, p)
-                }
-            }
-            return (h, "")
-        }
-        let colonCount = trimmed.filter { $0 == ":" }.count
-        if colonCount == 1, let colonIdx = trimmed.lastIndex(of: ":") {
-            let h = String(trimmed[..<colonIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let p = String(trimmed[trimmed.index(after: colonIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !p.isEmpty && p.count <= 5 && p.allSatisfy(\.isASCII) && p.allSatisfy(\.isNumber) {
-                return (h, p)
-            }
-        }
-        return (trimmed, "")
-    }
-
     /// Formats core-resolved effective `host` + `port` into a compact single-line address
     /// (`10.24.0.15` or `10.24.0.15:2222`, omitting default port 22 without exposing a superseded
     /// inline port, `F1261`).
     public var formattedServerAddress: String {
         let ep = RustMigrationCore.resolveDevEndpoint(host: host, port: port)
         guard !ep.host.isEmpty else { return "" }
-        if ep.port.isEmpty || ep.port == "22" { return ep.host }
-        return "\(ep.uriHost):\(ep.port)"
+        if ep.serverPort.isEmpty || ep.serverPort == "22" { return ep.host }
+        return "\(ep.uriHost):\(ep.serverPort)"
     }
 
     /// Parses `host[:port]` (or `[user@]host[:port]` / `ssh://...`) into `host` + `port` while preserving unshown fields.
-    public func applyingServerAddress(_ raw: String, currentUsername: String) -> (meta: DevCredentialMeta, username: String) {
+    public func applyingServerAddress(
+        _ raw: String, currentUsername: String, sections: [FieldSection] = []
+    ) throws -> (meta: DevCredentialMeta, username: String) {
+        let fields = try RustMigrationCore.endpointEdit(previous: self, sections: sections, input: ["serverAddress": raw])
+        guard let host = fields["host"], let port = fields["port"], let user = fields["username"] else {
+            throw VaultActionError.invalidServerAddress
+        }
         var copy = self
-        var resolvedUser = currentUsername.trimmingCharacters(in: .whitespacesAndNewlines)
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.lowercased().hasPrefix("ssh://") {
-            s = String(s.dropFirst(6))
-        }
-        if let slashIdx = s.firstIndex(of: "/") {
-            s = String(s[..<slashIdx])
-        }
-        if let atIdx = s.lastIndex(of: "@") {
-            let u = String(s[..<atIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if resolvedUser.isEmpty && !u.isEmpty {
-                resolvedUser = u
-            }
-            s = String(s[s.index(after: atIdx)...])
-        }
-        let (h, p) = Self.splitHostPort(s)
-        copy.host = h
-        copy.port = h.isEmpty ? "" : (p.isEmpty ? "22" : p)
-        return (copy, resolvedUser)
+        copy.host = host
+        copy.port = port
+        let typed = currentUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (copy, typed.isEmpty ? user : typed)
     }
 
     /// Core-resolved endpoint & explicit-first database fields (`F1261`/`F1291`).
     public var resolvedDevEndpoint: RustMigrationCore.ResolvedDevEndpoint {
+        displayEndpoint(sections: [])
+    }
+
+    fileprivate func displayEndpoint(sections: [FieldSection]) -> RustMigrationCore.ResolvedDevEndpoint {
         RustMigrationCore.resolveDevEndpoint(
             host: host,
             port: port,
             jumpHost: jumpHost,
             dbEngine: dbEngine,
-            databaseName: databaseName
+            databaseName: databaseName,
+            sections: sections
         )
     }
 
@@ -879,8 +846,8 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
     public var formattedDatabaseAddress: String {
         let ep = resolvedDevEndpoint
         guard !ep.uriHost.isEmpty else { return "" }
-        let db = ep.databaseName
-        let hostPart = ep.port.isEmpty ? ep.uriHost : "\(ep.uriHost):\(ep.port)"
+        let db = ep.dbUriPath
+        let hostPart = ep.dbHostPrefix + (ep.port.isEmpty ? ep.uriHost : "\(ep.uriHost):\(ep.port)")
         return db.isEmpty ? hostPart : "\(hostPart)/\(db)"
     }
 
@@ -890,90 +857,24 @@ public struct DevCredentialMeta: Codable, Sendable, Equatable {
         _ raw: String,
         selectedEngine: String = "",
         currentUsername: String,
-        currentPassword: String
-    ) -> (meta: DevCredentialMeta, username: String, password: String) {
+        currentPassword: String,
+        sections: [FieldSection] = []
+    ) throws -> (meta: DevCredentialMeta, username: String, password: String) {
+        let fields = try RustMigrationCore.endpointEdit(previous: self, sections: sections, input: [
+            "address": raw, "dbEngine": selectedEngine, "sslMode": sslMode
+        ])
+        guard let host = fields["host"], let port = fields["port"],
+              let engine = fields["dbEngine"], let name = fields["databaseName"],
+              let ssl = fields["sslMode"] else { throw VaultActionError.invalidDatabaseAddress }
         var copy = self
-        var engine = selectedEngine.trimmingCharacters(in: .whitespacesAndNewlines)
-        if engine.isEmpty { engine = copy.dbEngine.trimmingCharacters(in: .whitespacesAndNewlines) }
-        var resolvedUser = currentUsername.trimmingCharacters(in: .whitespacesAndNewlines)
-        var resolvedPass = currentPassword
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if let schemeRange = s.range(of: "://") {
-            let scheme = s[..<schemeRange.lowerBound].lowercased()
-            if scheme.hasPrefix("postgres") {
-                engine = "PostgreSQL"
-            } else if scheme.hasPrefix("mysql") || scheme.hasPrefix("maria") {
-                engine = "MySQL"
-            } else if scheme.hasPrefix("redis") {
-                engine = "Redis"
-                if scheme == "rediss" && copy.sslMode.isEmpty {
-                    copy.sslMode = "require"
-                }
-            } else if scheme.hasPrefix("mongo") {
-                engine = "MongoDB"
-            }
-            s = String(s[schemeRange.upperBound...])
-        }
-
-        if let qIdx = s.firstIndex(of: "?") {
-            let query = String(s[s.index(after: qIdx)...])
-            s = String(s[..<qIdx])
-            for pair in query.split(separator: "&") {
-                let parts = pair.split(separator: "=", maxSplits: 1)
-                guard parts.count == 2 else { continue }
-                let k = parts[0].lowercased()
-                let v = String(parts[1]).removingPercentEncoding ?? String(parts[1])
-                if k == "sslmode" && !v.isEmpty {
-                    copy.sslMode = v
-                } else if (k == "ssl" || k == "tls") && (v.lowercased() == "true" || v == "1") && copy.sslMode.isEmpty {
-                    copy.sslMode = "require"
-                }
-            }
-        }
-
-        var dbName = ""
-        if let slashIdx = s.firstIndex(of: "/") {
-            dbName = String(s[s.index(after: slashIdx)...]).trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-            s = String(s[..<slashIdx])
-        }
-
-        if let atIdx = s.lastIndex(of: "@") {
-            let userInfo = String(s[..<atIdx])
-            s = String(s[s.index(after: atIdx)...])
-            if let colonIdx = userInfo.firstIndex(of: ":") {
-                let u = String(userInfo[..<colonIdx]).removingPercentEncoding ?? String(userInfo[..<colonIdx])
-                let pw = String(userInfo[userInfo.index(after: colonIdx)...]).removingPercentEncoding
-                    ?? String(userInfo[userInfo.index(after: colonIdx)...])
-                if resolvedUser.isEmpty && !u.isEmpty { resolvedUser = u }
-                if resolvedPass.isEmpty && !pw.isEmpty { resolvedPass = pw }
-            } else {
-                let u = userInfo.removingPercentEncoding ?? userInfo
-                if resolvedUser.isEmpty && !u.isEmpty { resolvedUser = u }
-            }
-        }
-
-        let (h, p) = Self.splitHostPort(s)
-        if engine.isEmpty {
-            switch p {
-            case "3306": engine = "MySQL"
-            case "6379": engine = "Redis"
-            case "27017": engine = "MongoDB"
-            case "5432": engine = "PostgreSQL"
-            default: break
-            }
-        }
+        copy.host = host
+        copy.port = port
         copy.dbEngine = engine
-        copy.host = h
-        if h.isEmpty {
-            copy.port = ""
-        } else if !p.isEmpty {
-            copy.port = p
-        } else {
-            copy.port = engine.isEmpty ? "" : Self.defaultPort(forDbEngine: engine)
-        }
-        copy.databaseName = dbName
-        return (copy, resolvedUser, resolvedPass)
+        copy.databaseName = name
+        copy.sslMode = ssl
+        let user = currentUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (copy, user.isEmpty ? fields["username"] ?? "" : user,
+                currentPassword.isEmpty ? fields["password"] ?? "" : currentPassword)
     }
 }
 
@@ -1442,7 +1343,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         case .server:
             let rawHost = devMeta.host.isEmpty ? domain : devMeta.host
             let ep = RustMigrationCore.resolveDevEndpoint(host: rawHost, port: devMeta.port)
-            let addr = (ep.port.isEmpty || ep.port == "22") ? ep.host : "\(ep.uriHost):\(ep.port)"
+            let addr = (ep.serverPort.isEmpty || ep.serverPort == "22") ? ep.host : "\(ep.uriHost):\(ep.serverPort)"
             return username.isEmpty ? addr : "\(username)@\(addr)"
         case .database:
             let ep = resolvedDevEndpoint
@@ -1463,13 +1364,20 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     /// SSH `-J` `jumpHost`, and explicit-first Database `dbEngine`/`databaseName`/`defaultDbPort`)
     /// without mutating stored display `devMeta` (`F1256`/`F1271`/`F1291`).
     public var resolvedDevEndpoint: RustMigrationCore.ResolvedDevEndpoint {
-        devMeta.resolvedDevEndpoint
+        devMeta.displayEndpoint(sections: sections)
     }
 
-    /// One-click developer snippet (ENV export / SSH command / DB DSN / Note text).
-    public var quickCopySnippet: (label: String, value: String)? {
+    var sshConnection: RustMigrationCore.SSHConnection? {
+        guard itemKind == .server else { return nil }
+        return try? RustMigrationCore.sshConnection(self, host: devMeta.host)
+    }
+
+    public var serverDisplayPort: String { sshConnection?.displayPort ?? "" }
+
+    /// One-click developer snippet (ENV export / SSH command / Note text).
+    public var quickCopySnippet: (label: String, value: String, hint: String)? {
         switch itemKind {
-        case .login:
+        case .login, .database:
             return nil
         case .apiCredential:
             let prefix = devMeta.envPrefix.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -1482,44 +1390,16 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
                 if !devMeta.endpoint.isEmpty {
                     lines.append("export \(p)_REGION='\(devMeta.endpoint)'")
                 }
-                return (kfTr("dev.quickCopyExport"), lines.joined(separator: "\n"))
+                return (kfTr("dev.quickCopyExport"), lines.joined(separator: "\n"), "export \(p)_ACCESS_KEY_ID / SECRET_ACCESS_KEY")
             } else if !password.isEmpty {
-                return (kfTr("dev.quickCopyExport"), "export \(p)_API_KEY='\(password)'")
+                return (kfTr("dev.quickCopyExport"), "export \(p)_API_KEY='\(password)'", "export \(p)_API_KEY='••••••'")
             }
             return nil
         case .server:
-            guard !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            let ep = resolvedDevEndpoint
-            guard !ep.host.isEmpty else { return nil }
-            let user = username.isEmpty ? "root" : username
-            let portArg = (!ep.port.isEmpty && ep.port != "22") ? " -p \(ep.port)" : ""
-            let jumpArg = !ep.jumpHost.isEmpty ? " -J \(ep.jumpHost)" : ""
-            return (kfTr("dev.quickCopySsh"), "ssh\(jumpArg) \(user)@\(ep.host)\(portArg)")
-        case .database:
-            guard !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            let ep = resolvedDevEndpoint
-            guard !ep.uriHost.isEmpty else { return nil }
-            let host = ep.uriHost
-            let eng = ep.dbEngine.lowercased()
-            let port = ep.port
-            let db = ep.databaseName
-            if eng.contains("redis") {
-                let p = port.isEmpty ? "6379" : port
-                let auth = password.isEmpty ? "" : ":\(password)@"
-                return ("\(kfTr("dev.quickCopyDb")) (Redis)", "redis://\(auth)\(host):\(p)/\(db.isEmpty ? "0" : db)")
-            } else if eng.contains("mongo") {
-                let p = port.isEmpty ? "27017" : port
-                return ("\(kfTr("dev.quickCopyDb")) (MongoDB)", "mongodb://\(username):\(password)@\(host):\(p)/\(db)")
-            } else if eng.contains("mysql") || eng.contains("maria") {
-                let p = port.isEmpty ? "3306" : port
-                return ("\(kfTr("dev.quickCopyDb")) (MySQL)", "mysql://\(username):\(password)@\(host):\(p)/\(db)")
-            } else {
-                let p = port.isEmpty ? "5432" : port
-                let ssl = devMeta.sslMode.isEmpty ? "" : "?sslmode=\(devMeta.sslMode)"
-                return ("\(kfTr("dev.quickCopyDb")) (PostgreSQL)", "postgresql://\(username):\(password)@\(host):\(p)/\(db)\(ssl)")
-            }
+            guard let ssh = sshConnection, !ssh.command.isEmpty else { return nil }
+            return (kfTr("dev.quickCopySsh"), ssh.command, ssh.hint)
         case .secureNote:
-            return notes.isEmpty ? nil : (kfTr("dev.quickCopyNote"), notes)
+            return notes.isEmpty ? nil : (kfTr("dev.quickCopyNote"), notes, "已加密正文（点击安全复制到临时剪贴板）")
         }
     }
 

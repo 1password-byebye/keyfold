@@ -56,6 +56,9 @@
   "app_copy": {
     "message": "Копировать"
   },
+  "app_copyFailed": {
+    "message": "Не удалось скопировать в буфер обмена. Попробуйте ещё раз."
+  },
   "app_delete": {
     "message": "Удалить"
   },
@@ -97,6 +100,9 @@
   },
   "app_remove": {
     "message": "Убрать"
+  },
+  "app_retry": {
+    "message": "Повторить"
   },
   "app_save": {
     "message": "Сохранить"
@@ -812,9 +818,6 @@
   "dev_provider": {
     "message": "Облако / провайдер"
   },
-  "dev_quickCopyDb": {
-    "message": "Копировать строку подключения"
-  },
   "dev_quickCopyExport": {
     "message": "Копировать команду export"
   },
@@ -854,6 +857,9 @@
   "editor_addDomain": {
     "message": "Добавить домен"
   },
+  "editor_addressUpgrade": {
+    "message": "Чтобы сохранить этот адрес, обновите настольное приложение Keyfold."
+  },
   "editor_autoNameHint": {
     "message": "Название определено по домену (можно изменить)"
   },
@@ -866,8 +872,14 @@
   "editor_domainsOptionalHint": {
     "message": "Можно добавить несколько доменов (напр., apple.com и icloud.com), поддомены совпадают автоматически; поле можно оставить пустым."
   },
+  "editor_invalidDatabaseAddress": {
+    "message": "Неверный адрес или порт базы данных. Проверьте имя хоста и номер порта."
+  },
   "editor_invalidDomain": {
     "message": "Введите корректный домен или URL (фишинговые домены блокируются) или оставьте пустым"
+  },
+  "editor_invalidServerAddress": {
+    "message": "Неверный адрес или порт сервера. Проверьте имя хоста и номер порта."
   },
   "editor_itemName": {
     "message": "Название"
@@ -1006,6 +1018,9 @@
   },
   "field_fieldName": {
     "message": "Название поля"
+  },
+  "field_invalidURL": {
+    "message": "Укажите адрес HTTP(S) или адрес сервиса без учётных данных, параметров запроса и фрагмента."
   },
   "field_moveDown": {
     "message": "Ниже"
@@ -1356,16 +1371,19 @@
     "message": "Ошибка импорта: не удалось сохранить {failed} записей. Проверьте подробности ниже."
   },
   "migrate_commitPartial": {
-    "message": "Импортировано частично: добавлено {imported}, обновлено {updated}, пропущено {skipped}, ошибок: {failed}."
+    "message": "Импортировано частично: добавлено {imported}, пропущено {skipped}, ошибок: {failed}."
   },
   "migrate_commitRefreshFailed": {
-    "message": "Добавлено {imported}, обновлено {updated}, пропущено {skipped}, не сохранено {failed}. Не удалось перечитать хранилище. Сохраните исходный файл и проверьте результат после повторной разблокировки."
+    "message": "Добавлено {imported}, пропущено {skipped}, не сохранено {failed}. Не удалось перечитать хранилище. Сохраните исходный файл и проверьте результат после повторной разблокировки."
   },
   "migrate_commitSuccess": {
-    "message": "✓ Миграция завершена! Добавлено: {imported}, обновлено: {updated}, пропущено дублей: {skipped}."
+    "message": "✓ Миграция завершена! Добавлено: {imported}, пропущено дублей: {skipped}."
   },
   "migrate_committing": {
     "message": "Шифрование и сохранение записей…"
+  },
+  "migrate_credentialSkipped": {
+    "message": "Часть учётных данных не удалось импортировать. Сохраните исходный файл и проверьте сообщения ниже."
   },
   "migrate_cxpImportSub": {
     "message": "В 1Password, Apple Passwords или Google Password Manager выберите «Экспорт → Keyfold» для переноса ключей доступа без открытых файлов."
@@ -1374,16 +1392,13 @@
     "message": "Прямой импорт между приложениями (CXP)"
   },
   "migrate_dedupKeepBoth": {
-    "message": "Сохранять все как новые"
+    "message": "Импортировать все, включая дубликаты"
   },
   "migrate_dedupLabel": {
     "message": "Политика дубликатов"
   },
-  "migrate_dedupOverwrite": {
-    "message": "Перезаписывать совпадающие записи"
-  },
   "migrate_dedupSkip": {
-    "message": "Пропускать существующие (Рекомендуется)"
+    "message": "Пропустить полностью совпадающие записи (рекомендуется)"
   },
   "migrate_dropAppleTitle": {
     "message": "Перетащите .cxf / .csv сюда или нажмите для выбора"
@@ -1397,8 +1412,23 @@
   "migrate_dropTitle": {
     "message": "Перетащите .1pux / .csv сюда или нажмите для выбора"
   },
-  "migrate_errDamagedSourceItem": {
-    "message": "Импортируемая запись содержит повреждённые учётные данные. Существующая запись в хранилище сохранена и не перезаписана."
+  "migrate_emptyPasswordConflict": {
+    "message": "В записи «{title}» одно поле пароля пустое, а другое заполнено. Проверьте сохранённый пароль."
+  },
+  "migrate_errCxpImport": {
+    "message": "Не удалось прочитать данные из другого приложения. Ничего не импортировано. Повторите экспорт."
+  },
+  "migrate_errFileImport": {
+    "message": "Не удалось импортировать файл. Проверьте формат и содержимое."
+  },
+  "migrate_errFileRead": {
+    "message": "Не удалось прочитать файл. Проверьте права доступа и выберите файл снова."
+  },
+  "migrate_errFileTooLarge": {
+    "message": "Файл слишком большой. Выберите файл размером не более {maxMiB} МиБ."
+  },
+  "migrate_errInputTooLarge": {
+    "message": "Слишком много данных для одного импорта. Экспортируйте данные по частям и повторите попытку."
   },
   "migrate_errPasskeyConflict": {
     "message": "В хранилище (включая архив и недавно удалённые) уже есть этот ключ доступа с другим закрытым ключом. Существующий сохранён, эта запись не импортирована."
@@ -1417,6 +1447,9 @@
   },
   "migrate_errTitle": {
     "message": "Ошибка миграции"
+  },
+  "migrate_errTooManyItems": {
+    "message": "Слишком много записей в файле. Экспортируйте их по частям и повторите попытку."
   },
   "migrate_exportCxfBtn": {
     "message": "Экспорт в FIDO CXF (с ключами доступа)"
@@ -1442,6 +1475,12 @@
   "migrate_exportCxfWarnTitle": {
     "message": "Экспортировать незашифрованный файл .cxf?"
   },
+  "migrate_fileImportSub": {
+    "message": "Выберите файл экспорта .cxf, .1pux, .csv или .json. В нём могут быть незашифрованные данные. Храните файл в безопасном месте до проверки импорта."
+  },
+  "migrate_fileImportTitle": {
+    "message": "Импорт из файла"
+  },
   "migrate_guideStep1": {
     "message": "1. Откройте 1Password 8 Desktop и выберите Файл → Экспорт → Хранилище."
   },
@@ -1464,13 +1503,19 @@
     "message": "Ключей доступа (Passkey): {count}"
   },
   "migrate_previewSkipped": {
-    "message": "Пропущено {count} удалённых/пустых записей"
+    "message": "При чтении источника пропущено записей — {count}"
   },
   "migrate_previewTitle": {
     "message": "Предпросмотр миграции и категории"
   },
   "migrate_previewTotp": {
     "message": "Записей с кодами подтверждения — {count}"
+  },
+  "migrate_previewWarnings": {
+    "message": "Требуется проверка"
+  },
+  "migrate_protectedURL": {
+    "message": "Адрес в записи «{title}» содержит данные для входа. Полный адрес сохранён в защищённом поле."
   },
   "migrate_provider_apple": {
     "message": "Apple Passwords"
@@ -1507,6 +1552,165 @@
   },
   "migrate_provider_onepasswordDesc": {
     "message": "Используйте файл .1pux или .csv либо импортируйте напрямую через 1Password CLI."
+  },
+  "migrate_reviewConnections": {
+    "message": "Параметры подключения в записи «{title}» противоречат друг другу. Все исходные поля сохранены. Уточните, какое подключение использовать."
+  },
+  "migrate_reviewField_conflicting_address_phone": {
+    "message": "Номер телефона"
+  },
+  "migrate_reviewField_conflicting_api_provider": {
+    "message": "Поставщик API"
+  },
+  "migrate_reviewField_conflicting_api_username": {
+    "message": "Имя пользователя API"
+  },
+  "migrate_reviewField_conflicting_basic_auth_username": {
+    "message": "Имя пользователя для входа"
+  },
+  "migrate_reviewField_conflicting_generated_password": {
+    "message": "Созданный пароль"
+  },
+  "migrate_reviewField_conflicting_primary_notes": {
+    "message": "Заметки"
+  },
+  "migrate_reviewField_conflicting_primary_password": {
+    "message": "Пароль"
+  },
+  "migrate_reviewField_conflicting_primary_username": {
+    "message": "Имя пользователя"
+  },
+  "migrate_reviewField_conflicting_ssh_comment": {
+    "message": "Комментарий к ключу SSH"
+  },
+  "migrate_reviewField_conflicting_totp_username": {
+    "message": "Учётная запись для кода подтверждения"
+  },
+  "migrate_reviewField_conflicting_wifi_secret": {
+    "message": "Пароль Wi-Fi"
+  },
+  "migrate_reviewField_duplicate_password_column": {
+    "message": "Столбец пароля CSV"
+  },
+  "migrate_reviewField_duplicate_scalar_column": {
+    "message": "Повторяющийся столбец CSV"
+  },
+  "migrate_reviewInput_account_credentials": {
+    "message": "Учётные данные, указанные прямо в аккаунте «{title}», пропущены, так как они не относятся ни к одной записи."
+  },
+  "migrate_reviewInput_additional_column": {
+    "message": "В записи «{title}» основной столбец пуст. Значение из повторяющегося столбца сохранено в защищённом дополнительном поле."
+  },
+  "migrate_reviewInput_additional_password": {
+    "message": "Основной пароль записи «{title}» пуст. Пароли из других столбцов сохранены в защищённых дополнительных полях."
+  },
+  "migrate_reviewInput_android_app_scope": {
+    "message": "Для записи «{title}» не импортированы связи с приложениями Android."
+  },
+  "migrate_reviewInput_conflicting_totp_params": {
+    "message": "Настройки кода подтверждения в записи «{title}» противоречат друг другу. Исходные данные сохранены в защищённом поле."
+  },
+  "migrate_reviewInput_document_credentials": {
+    "message": "Учётные данные на верхнем уровне файла CXF пропущены, так как они не относятся ни к одной записи."
+  },
+  "migrate_reviewInput_empty_item": {
+    "message": "Запись «{title}» пропущена, так как в ней нет данных для импорта."
+  },
+  "migrate_reviewInput_host": {
+    "message": "В записи «{title}» указан неверный адрес хоста. Сверьте его с исходным файлом."
+  },
+  "migrate_reviewInput_invalid_csv_quote": {
+    "message": "В записи {title} или в заголовке CSV неверно расставлены кавычки. Проверьте столбцы."
+  },
+  "migrate_reviewInput_invalid_totp": {
+    "message": "Keyfold не может создать код с этими настройками для «{title}». Данные сохранены в защищённом поле."
+  },
+  "migrate_reviewInput_invalid_url_scope": {
+    "message": "Не удалось определить сайт по адресу в записи «{title}». Проверьте исходный URL."
+  },
+  "migrate_reviewInput_jump_host": {
+    "message": "В записи «{title}» неверно указан адрес промежуточного хоста. Проверьте каждый адрес в цепочке."
+  },
+  "migrate_reviewInput_malformed_account_items": {
+    "message": "Неверный формат списка записей для «{title}». Проверьте записи и учётные данные в исходном файле."
+  },
+  "migrate_reviewInput_malformed_api_key": {
+    "message": "В записи «{title}» пропущен ключ API из-за ошибки формата."
+  },
+  "migrate_reviewInput_malformed_basic_auth": {
+    "message": "В записи «{title}» пропущены данные для входа из-за ошибки формата."
+  },
+  "migrate_reviewInput_malformed_credential": {
+    "message": "В записи «{title}» отсутствует поле или нарушен его формат. Сверьте запись с исходным файлом."
+  },
+  "migrate_reviewInput_malformed_credentials_container": {
+    "message": "Неверный формат списка учётных данных в записи «{title}». Проверьте исходный файл."
+  },
+  "migrate_reviewInput_missing_password_column": {
+    "message": "В CSV нет столбца паролей. Проверьте пароль для записи {title}."
+  },
+  "migrate_reviewInput_more_warnings": {
+    "message": "Часть уведомлений не показана. Сохраните исходный файл для проверки."
+  },
+  "migrate_reviewInput_multiple_collection_membership": {
+    "message": "Запись входит в несколько коллекций. Сохранено одно исходное хранилище, связь с коллекцией «{title}» не перенесена."
+  },
+  "migrate_reviewInput_partial_totp": {
+    "message": "Исходный секрет или ссылка для кода подтверждения в записи «{title}» сохранены в защищённом поле. Отдельно заданные алгоритм, число цифр и период не импортированы. Сохраните исходный файл для проверки."
+  },
+  "migrate_reviewInput_passkey_conflict": {
+    "message": "Для одного ключа доступа на сайте «{title}» указаны разные закрытые ключи. Связанные записи нельзя импортировать."
+  },
+  "migrate_reviewInput_password_history_not_migrated": {
+    "message": "История паролей 1Password, в том числе для записи «{title}», не импортирована. Сохраните исходный файл, если нужны старые пароли."
+  },
+  "migrate_reviewInput_port": {
+    "message": "В записи «{title}» указан неверный порт. Сверьте его с исходным файлом."
+  },
+  "migrate_reviewInput_rejected_credential": {
+    "message": "В записи «{title}» пропущены учётные данные с неверными или недостающими полями."
+  },
+  "migrate_reviewInput_rejected_passkey": {
+    "message": "В записи «{title}» пропущен ключ доступа из-за неверных или противоречивых данных."
+  },
+  "migrate_reviewInput_rejected_totp": {
+    "message": "В записи «{title}» пропущен код подтверждения из-за неверного секрета или настроек."
+  },
+  "migrate_reviewInput_source_details": {
+    "message": "Некоторые поля не распознаны или имеют неверный формат. Сверьтесь с исходным файлом."
+  },
+  "migrate_reviewInput_totp_without_secret": {
+    "message": "В записи «{title}» пропущен код подтверждения из-за отсутствия секретного ключа."
+  },
+  "migrate_reviewInput_truncated_csv_row": {
+    "message": "Запись {title} в CSV неполная. Проверьте недостающие поля в исходном файле."
+  },
+  "migrate_reviewInput_unexpected_csv_data": {
+    "message": "В записи {title} в CSV есть значение без заголовка столбца. Сверьтесь с исходным файлом."
+  },
+  "migrate_reviewInput_unknown_csv_column": {
+    "message": "Не удалось распознать столбец в записи {title} в CSV. Его содержимое не импортировано."
+  },
+  "migrate_reviewInput_unreadable_credential": {
+    "message": "Некоторые учётные данные в записи «{title}» не удалось прочитать и импортировать. Сверьтесь с исходным файлом."
+  },
+  "migrate_reviewInput_unreadable_item": {
+    "message": "Не удалось прочитать запись «{title}». Она пропущена целиком. Проверьте исходный файл."
+  },
+  "migrate_reviewInput_unresolved_collection_link": {
+    "message": "Не удалось определить некоторые записи из коллекции «{title}». Их связи с коллекцией не импортированы."
+  },
+  "migrate_reviewInput_unsupported_type": {
+    "message": "В записи «{title}» пропущены учётные данные неподдерживаемого типа."
+  },
+  "migrate_reviewValues": {
+    "message": "В записи «{title}» у поля «{field}» несколько значений. Проверьте основное и дополнительные поля."
+  },
+  "migrate_showFewerWarnings": {
+    "message": "Свернуть уведомления"
+  },
+  "migrate_showMoreWarnings": {
+    "message": "Другие уведомления"
   },
   "migrate_shredConfirmAction": {
     "message": "Уничтожить файл"
@@ -1804,6 +2008,9 @@
   },
   "passkey_errVaultLocked": {
     "message": "Хранилище заблокировано. Разблокируйте Keyfold и повторите попытку."
+  },
+  "passkey_errVaultStorage": {
+    "message": "Не удалось прочитать или сохранить локальное хранилище. Проверьте права доступа и свободное место."
   },
   "passkey_excludedAutoFillSub": {
     "message": "В этом хранилище уже есть подходящий ключ доступа для этого сайта (повторная регистрация исключена сайтом)."

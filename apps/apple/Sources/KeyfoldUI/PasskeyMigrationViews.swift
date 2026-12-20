@@ -8,6 +8,27 @@ import UIKit
 import AppKit
 #endif
 
+/// Keep the summary short while making every remaining notice accessible.
+struct MigrationWarningDetails: View {
+    let remaining: ArraySlice<String>
+
+    var body: some View {
+        if !remaining.isEmpty {
+            DisclosureGroup(kfTr("migrate.showMoreWarnings")) {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(remaining.indices, id: \.self) { index in
+                        Text(MigrationSummaryDTO.warningMessage(remaining[index]))
+                            .foregroundStyle(Indigo21.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, 8)
+            }
+            .font(.system(size: 14))
+        }
+    }
+}
+
 // MARK: - 1. Passkey Detail Section (1Password-style, embedded in LoginItem detail)
 
 /// Displays all synced WebAuthn passkeys belonging to a `.login` item.
@@ -296,11 +317,11 @@ public struct CredentialExchangeImportSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let report {
-                    let isTotalFailure = report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0
+                    let isTotalFailure = report.failedCount > 0 && report.importedCount == 0 && report.skippedCount == 0
                     let isPartialFailure = (report.failedCount > 0 || report.refreshFailed) && !isTotalFailure
-                    let hasDropped = preview.summary.droppedCredentialCount > 0 || !preview.summary.warnings.isEmpty
-                    let calloutTone: CalloutTone = isTotalFailure ? .danger : ((isPartialFailure || hasDropped) ? .pending : .ok)
-                    let calloutIcon = isTotalFailure ? "xmark.octagon.fill" : ((isPartialFailure || hasDropped) ? "exclamationmark.triangle.fill" : "checkmark.shield.fill")
+                    let needsReview = isPartialFailure || !preview.summary.warnings.isEmpty
+                    let calloutTone: CalloutTone = isTotalFailure ? .danger : (needsReview ? .pending : .ok)
+                    let calloutIcon = isTotalFailure ? "xmark.octagon.fill" : (needsReview ? "exclamationmark.triangle.fill" : "checkmark.shield.fill")
                     let titleText: String = {
                         if isTotalFailure {
                             return kfTr("migrate.commitFailed", ["failed": "\(report.failedCount)"])
@@ -308,24 +329,24 @@ public struct CredentialExchangeImportSheet: View {
                         if isPartialFailure {
                             return kfTr(report.refreshFailed ? "migrate.commitRefreshFailed" : "migrate.commitPartial", [
                                 "imported": "\(report.importedCount)",
-                                "updated": "\(report.updatedCount)",
                                 "skipped": "\(report.skippedCount)",
                                 "failed": "\(report.failedCount)",
                             ])
                         }
                         return kfTr("migrate.commitSuccess", [
                             "imported": "\(report.importedCount)",
-                            "updated": "\(report.updatedCount)",
                             "skipped": "\(report.skippedCount)",
                         ])
                     }()
-                    let detailLines = (report.errors + preview.summary.warnings).prefix(8).joined(separator: "\n")
+                    let warnings = preview.summary.warnings.prefix(8).map(MigrationSummaryDTO.warningMessage)
+                    let detailLines = (report.errors + warnings).joined(separator: "\n")
                     DesignCallout(
                         icon: calloutIcon,
                         title: titleText,
                         message: detailLines,
                         tone: calloutTone
                     )
+                    MigrationWarningDetails(remaining: preview.summary.warnings.dropFirst(8))
                     if let previewToken, vault.hasStoredMigrationPreview(token: previewToken) {
                         IndigoPrimaryButton(kfTr("migrate.previewTitle"), systemImage: "arrow.uturn.backward") {
                             self.report = nil
@@ -370,16 +391,20 @@ public struct CredentialExchangeImportSheet: View {
                             if preview.summary.secureNoteCount > 0 {
                                 badgePill("📄 \(VaultItemKind.secureNote.shortTitle): \(preview.summary.secureNoteCount)")
                             }
+                            if preview.summary.skippedCount > 0 {
+                                badgePill(kfTr("migrate.previewSkipped", ["count": String(preview.summary.skippedCount)]))
+                            }
                         }
                     }
 
                     if !preview.summary.warnings.isEmpty {
                         DesignCallout(
                             icon: "exclamationmark.triangle.fill",
-                            title: kfTr("migrate.previewSkipped", ["count": "\(preview.summary.skippedCount + preview.summary.droppedCredentialCount)"]),
-                            message: preview.summary.warnings.prefix(5).joined(separator: "\n"),
+                            title: kfTr("migrate.previewWarnings"),
+                            message: preview.summary.warnings.prefix(5).map(MigrationSummaryDTO.warningMessage).joined(separator: "\n"),
                             tone: .pending
                         )
+                        MigrationWarningDetails(remaining: preview.summary.warnings.dropFirst(5))
                     }
 
                     // Preview items
@@ -388,7 +413,7 @@ public struct CredentialExchangeImportSheet: View {
                             if idx > 0 { InsetDivider(leading: 16) }
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(it.title)
+                                    Text(it.previewTitle)
                                         .font(.system(size: 14.5, weight: .semibold))
                                         .foregroundStyle(Indigo21.ink)
                                         .lineLimit(1)
@@ -417,7 +442,6 @@ public struct CredentialExchangeImportSheet: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Picker(kfTr("migrate.dedupLabel"), selection: $dedupPolicy) {
                                 Text(kfTr("migrate.dedupSkip")).tag(MigrationDedupPolicy.skip)
-                                Text(kfTr("migrate.dedupOverwrite")).tag(MigrationDedupPolicy.overwrite)
                                 Text(kfTr("migrate.dedupKeepBoth")).tag(MigrationDedupPolicy.keepBoth)
                             }
                             Toggle(kfTr("migrate.vaultModePreserve"), isOn: $preserveSourceVaults)

@@ -2,7 +2,11 @@ package app.keyfold.android.core
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -41,7 +45,8 @@ data class MigratedExtraFieldDTO(
     val value: String = "",
     val region: String = "",
     val postal: String = "",
-    val isPrimaryUsername: Boolean? = null
+    val isPrimaryUsername: Boolean? = null,
+    val retainedRole: String? = null
 )
 
 data class MigratedFieldSectionDTO(
@@ -84,7 +89,6 @@ data class MigrationSummaryDTO(
     val totpCount: Int = 0,
     val passkeyCount: Int = 0,
     val skippedCount: Int = 0,
-    val droppedCredentialCount: Int = 0,
     val vaultNames: List<String> = emptyList(),
     val vaultNotes: Map<String, String> = emptyMap(),
     val warnings: List<String> = emptyList()
@@ -124,7 +128,6 @@ data class MigrationPreviewDTO(
 
 data class MigrationCommitReport(
     val importedCount: Int,
-    val updatedCount: Int,
     val skippedCount: Int,
     val failedCount: Int,
     val createdVaultsCount: Int,
@@ -196,32 +199,130 @@ internal fun mergeCompatibleHmac(fallback: String, preferred: String): String {
 
 private val passkeyGson = Gson()
 
+/**
+ * The activity can stop between an IO write and resumption on the main thread.
+ * Publish the public registration response under the same monitor as the write.
+ * Both the normal callback and onStop consume it at most once, before locking.
+ */
+internal class PasskeyCreationDelivery(private val vault: VaultController) {
+    private var pending: Pair<Long, String>? = null
+
+    private fun active(epoch: Long) =
+        vault.uiState.value.isUnlocked && vault.currentSessionEpoch() == epoch
+
+    fun commit(epoch: Long, saveAndBuildResponse: () -> String) = synchronized(vault) {
+        if (!active(epoch)) throw CancellationException("Passkey session ended")
+        check(pending == null)
+        pending = epoch to saveAndBuildResponse()
+    }
+
+    fun finish(stopping: Boolean, deliver: (String) -> Unit): Boolean = synchronized(vault) {
+        val ready = pending
+        pending = null
+        if (ready != null && active(ready.first)) {
+            try {
+                deliver(ready.second)
+            } finally {
+                vault.lockCurrentSession()
+            }
+            true
+        } else {
+            if (stopping) vault.lockCurrentSession()
+            false
+        }
+    }
+}
+
+/** Never publish an IO result after the credential activity locked or switched identities. */
+internal suspend fun <T> VaultController.withPasskeySessionIO(
+    epoch: Long,
+    operation: VaultController.() -> T
+): T {
+    fun checkSession() {
+        if (currentSessionEpoch() != epoch || !uiState.value.isUnlocked) {
+            throw CancellationException("Passkey session ended")
+        }
+    }
+    try {
+        return withContext(Dispatchers.IO) {
+            checkSession()
+            operation()
+        }
+    } finally {
+        // Errors belong to the session that issued the request, too.
+        checkSession()
+    }
+}
+
+// Non-interactive callers never receive stale candidates on a read failure.
 fun VaultController.matchingPasskeys(
     rpId: String,
     allowedCredentialIds: List<String> = emptyList(),
     restricted: Boolean = allowedCredentialIds.isNotEmpty()
-): List<Pair<LoginItem, PasskeyRecord>> {
+): List<Pair<LoginItem, PasskeyRecord>> =
+    loadPasskeyCandidates(rpId, allowedCredentialIds, restricted).getOrDefault(emptyList())
+
+/** Storage reconstruction can fail while decoding, authenticating or reading
+ * a record. Keep this classification local to refresh, before any signing. */
+internal fun VaultController.refreshPasskeyStorage() {
     try {
         syncFromSharedStorageIfChangedStrict()
-    } catch (_: Throwable) {
-        // Fail closed: never advertise stale/deleted passkeys when shared storage is incomplete (`F359`).
-        return emptyList()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: VaultActionException) {
+        throw e
+    } catch (e: IOException) {
+        throw e
+    } catch (e: Exception) {
+        throw IOException("Unable to refresh shared vault records", e)
+    }
+}
+
+/** A successful query can be empty. A storage failure needs an explicit retry. */
+internal fun VaultController.loadPasskeyCandidates(
+    rpId: String,
+    allowedCredentialIds: List<String> = emptyList(),
+    restricted: Boolean = allowedCredentialIds.isNotEmpty(),
+    preselectedItemId: String? = null,
+    preselectedCredentialId: String? = null
+): Result<List<Pair<LoginItem, PasskeyRecord>>> {
+    try {
+        refreshPasskeyStorage()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return Result.failure(e)
     }
     // Normalize `rpId` through core `passkeyValidateRpId` (matching registration & signing, `F881`)
     // so trailing-dot FQDNs (`login.example.com.`) match stored passkeys identically.
     val normRp = try {
         RustCryptoCore.passkeyValidateRpId(rpId, rpId)
     } catch (_: Throwable) {
-        return emptyList()
+        return Result.success(emptyList())
     }
-    if (normRp.isEmpty()) return emptyList()
+    if (normRp.isEmpty()) return Result.success(emptyList())
+    return Result.success(passkeyCandidatesInSnapshot(
+        uiState.value.items, normRp, allowedCredentialIds, restricted, preselectedItemId, preselectedCredentialId
+    ))
+}
+
+// The caller has already refreshed storage and validated the RP. Registration
+// must check exclusions against the very same items it will use for attachment.
+internal fun passkeyCandidatesInSnapshot(
+    items: List<LoginItem>,
+    normRp: String,
+    allowedCredentialIds: List<String>,
+    restricted: Boolean = allowedCredentialIds.isNotEmpty(),
+    preselectedItemId: String? = null,
+    preselectedCredentialId: String? = null
+): List<Pair<LoginItem, PasskeyRecord>> {
     val allowedSet = allowedCredentialIds.mapNotNull { raw ->
         raw.fromBase64UrlFlexible()?.takeIf { it.isNotEmpty() }?.toBase64UrlNoPad()
             ?: raw.trim().takeIf { it.isNotEmpty() }
     }.toSet()
     if (restricted && allowedSet.isEmpty()) return emptyList()
     val results = mutableListOf<Pair<LoginItem, PasskeyRecord>>()
-    for (item in uiState.value.items) {
+    for (item in items) {
         if (item.resolvedItemKind != VaultItemKind.LOGIN || item.isDeleted || item.isArchived) continue
         for (pk in item.resolvedPasskeys) {
             if (!pk.rpId.equals(normRp, ignoreCase = true)) continue
@@ -230,6 +331,13 @@ fun VaultController.matchingPasskeys(
             if (restricted && normCredId !in allowedSet && pk.credentialId !in allowedSet) continue
             results.add(item to pk)
         }
+    }
+    // Preselection is a preference within the current RP and allow list. If the
+    // selected credential disappeared, offer the remaining eligible accounts.
+    if (!preselectedItemId.isNullOrBlank() && !preselectedCredentialId.isNullOrBlank()) {
+        results.firstOrNull { (item, pk) ->
+            item.id == preselectedItemId && pk.credentialId == preselectedCredentialId
+        }?.let { return listOf(it) }
     }
     return results.sortedWith(
         compareByDescending<Pair<LoginItem, PasskeyRecord>> { it.first.isFavorite }
@@ -247,18 +355,19 @@ fun VaultController.registerPasskey(
     attachToItemId: String? = null,
     vaultId: String? = null,
     origin: String = "",
-    excludedCredentialIds: List<String> = emptyList()
+    excludedCredentialIds: List<String> = emptyList(),
+    expectedSessionEpoch: Long = currentSessionEpoch()
 ): PasskeyRegistrationResult {
-    if (!uiState.value.isUnlocked) {
+    if (!uiState.value.isUnlocked || currentSessionEpoch() != expectedSessionEpoch) {
         throw VaultActionException(VaultActionException.Kind.LOCKED, "Vault is locked")
     }
-    syncFromSharedStorageIfChangedStrict()
+    refreshPasskeyStorage()
     if (userHandle.isEmpty() || userHandle.size > 64) {
         throw KeyfoldCryptoException(KF_ERR_INVALID_LENGTH)
     }
     val validatedRp = RustCryptoCore.passkeyValidateRpId(rpId, originHost)
     if (excludedCredentialIds.isNotEmpty() &&
-        matchingPasskeys(validatedRp, excludedCredentialIds, restricted = true).isNotEmpty()
+        passkeyCandidatesInSnapshot(uiState.value.items, validatedRp, excludedCredentialIds).isNotEmpty()
     ) {
         throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
     }
@@ -290,7 +399,8 @@ fun VaultController.registerPasskey(
         cleanUser = cleanUser,
         attachToItemId = attachToItemId,
         vaultId = vaultId,
-        excludedCredentialIds = excludedCredentialIds
+        excludedCredentialIds = excludedCredentialIds,
+        expectedSessionEpoch = expectedSessionEpoch
     )
     val publicRecord = record.copy(privateKeyPkcs8 = "", hmacSecret = "")
     val publicCreated = created.copy(privateKeyPkcs8 = ByteArray(0))
@@ -302,32 +412,40 @@ fun VaultController.signPasskeyAssertion(
     credentialId: String,
     rpId: String,
     originHost: String = rpId,
-    clientDataHash: ByteArray
+    clientDataHash: ByteArray,
+    expectedSessionEpoch: Long = currentSessionEpoch()
 ): PasskeyAssertionResult {
     if (!uiState.value.isUnlocked) {
         throw VaultActionException(VaultActionException.Kind.LOCKED, "Vault is locked")
     }
     // Strict shared-storage refresh before final assertion signing so a passkey deleted in
     // MainActivity OR incomplete sync state NEVER signs from a stale controller snapshot (`F346`/`F359`).
-    syncFromSharedStorageIfChangedStrict()
+    refreshPasskeyStorage()
     val validatedRp = RustCryptoCore.passkeyValidateRpId(rpId, originHost)
-    val rawItem = uiState.value.items.firstOrNull { it.id == itemId && it.resolvedItemKind == VaultItemKind.LOGIN }
-        ?: throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
-    val hydratedItem = rehydratePasskeys(rawItem)
-    val pk = hydratedItem.resolvedPasskeys.firstOrNull {
-        it.credentialId == credentialId && it.rpId.equals(validatedRp, ignoreCase = true)
-    } ?: throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
-    val pkcs8Der = pk.privateKeyPkcs8.fromBase64UrlFlexible()
-        ?: throw KeyfoldCryptoException(KF_ERR_MALFORMED_ENCODING)
-    val assertion = RustCryptoCore.passkeySignAssertion(
-        privateKeyPkcs8Der = pkcs8Der,
-        rpId = validatedRp,
-        clientDataHash = clientDataHash,
-        userVerified = true
-    )
-    markPasskeyUsed(rawItem.id, validatedRp, credentialId)
-    val publicPk = pk.copy(privateKeyPkcs8 = "", hmacSecret = "")
-    return PasskeyAssertionResult(rawItem, publicPk, assertion)
+    // Serialize the final session check, key lookup, signing and use marker
+    // with lockCurrentSession. The shared-storage refresh stays on the IO worker.
+    return synchronized(this) {
+        if (currentSessionEpoch() != expectedSessionEpoch || !uiState.value.isUnlocked) {
+            throw CancellationException("Passkey session ended")
+        }
+        val rawItem = uiState.value.items.firstOrNull { it.id == itemId && it.resolvedItemKind == VaultItemKind.LOGIN }
+            ?: throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
+        val hydratedItem = rehydratePasskeys(rawItem)
+        val pk = hydratedItem.resolvedPasskeys.firstOrNull {
+            it.credentialId == credentialId && it.rpId.equals(validatedRp, ignoreCase = true)
+        } ?: throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
+        val pkcs8Der = pk.privateKeyPkcs8.fromBase64UrlFlexible()
+            ?: throw KeyfoldCryptoException(KF_ERR_MALFORMED_ENCODING)
+        val assertion = RustCryptoCore.passkeySignAssertion(
+            privateKeyPkcs8Der = pkcs8Der,
+            rpId = validatedRp,
+            clientDataHash = clientDataHash,
+            userVerified = true
+        )
+        markPasskeyUsed(rawItem.id, validatedRp, credentialId)
+        val publicPk = pk.copy(privateKeyPkcs8 = "", hmacSecret = "")
+        PasskeyAssertionResult(rawItem, publicPk, assertion)
+    }
 }
 
 fun VaultController.removePasskey(itemId: String, rpId: String? = null, credentialId: String): LoginItem {
@@ -342,6 +460,42 @@ fun VaultController.parseMigrationBytes(
     val json = RustCryptoCore.migrationParse(providerId, filename, bytes)
     return passkeyGson.fromJson(json, MigrationPreviewDTO::class.java)
 }
+
+internal const val PICKED_FILE_MAX_MIB = 25
+private class PickedFileTooLarge : IOException()
+
+internal fun readPickedMigrationFile(input: InputStream?): ByteArray {
+    val stream = input ?: throw IOException()
+    return stream.use {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        while (true) {
+            val n = it.read(buf)
+            if (n < 0) break
+            if (n == 0) throw IOException()
+            if (out.size() + n > PICKED_FILE_MAX_MIB * 1024 * 1024) throw PickedFileTooLarge()
+            out.write(buf, 0, n)
+        }
+        out.toByteArray()
+    }
+}
+
+internal fun pickedFileFailureKey(error: Throwable): String = when {
+    error is PickedFileTooLarge -> "migrate.errFileTooLarge"
+    error is IOException || error is SecurityException -> "migrate.errFileRead"
+    error is KeyfoldCryptoException && error.code == KF_ERR_MIGRATION_TOO_MANY_ITEMS -> "migrate.errTooManyItems"
+    error is KeyfoldCryptoException && error.code == KF_ERR_MIGRATION_INPUT_TOO_LARGE -> "migrate.errInputTooLarge"
+    else -> "migrate.errFileImport"
+}
+
+/** File pickers have no explicit source. The core decides once and its errors are final. */
+internal fun VaultController.previewPickedFile(
+    filename: String,
+    bytes: ByteArray,
+    expectedSessionEpoch: Long
+): Pair<String, MigrationPreviewDTO> = parseAndStoreMigrationPreview(
+    detectAndroidImportProvider(filename, bytes), filename, bytes, expectedSessionEpoch
+)
 
 /**
  * Parses a migration file and stores the full secret-bearing preview strictly inside the active
@@ -386,7 +540,6 @@ fun VaultController.commitStoredMigrationPreview(
     val (storedEpoch, preview) = previewId?.let(::takeStoredMigrationPreview)
         ?: return MigrationCommitReport(
             importedCount = 0,
-            updatedCount = 0,
             skippedCount = 0,
             failedCount = expectedItemCount.coerceAtLeast(1),
             createdVaultsCount = 0,

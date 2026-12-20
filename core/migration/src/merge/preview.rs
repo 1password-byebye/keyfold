@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::MigratedVaultItem;
 
-use super::dedup::*;
+use super::commit::new_content;
+use super::dedup::content_key;
+use super::passkeys::StoredPasskeys;
 use super::model::*;
 
 /// The vault, among those that exist now, an incoming item lands in. `picked_or_default` is
@@ -27,7 +29,7 @@ pub(super) fn landing_vault<'a>(
 /// Where the user wants the batch to go, for a preview that counts duplicates the way the
 /// commit will: an identical item only counts when it sits in the vault the new one lands in.
 #[derive(Clone, Copy, Debug)]
-pub struct VaultChoice<'a> {
+pub(super) struct VaultChoice<'a> {
     pub vaults: &'a [VaultRecord],
     pub default_vault_id: Option<&'a str>,
     /// `preserve` or `single`, as in `CommitOptions`.
@@ -35,22 +37,35 @@ pub struct VaultChoice<'a> {
     pub target_vault_id: Option<&'a str>,
 }
 
-/// For each incoming item, whether the vault already holds the same item (an item with the
-/// same identity). This is what a preview shows as "duplicate" before the user picks a
-/// policy; the commit itself decides again on live state, by the same rule.
-///
-/// Without a `choice` identical items count wherever they are stored. With one, they count
-/// only in the vault the incoming item would land in, which is what the commit does.
-pub fn duplicate_flags(
+impl StoreState {
+    /// Use the same snapshot as commit. Set-aside credentials can rule an item
+    /// out, but archived and deleted records are never duplicate targets.
+    pub fn duplicate_flags(
+        &self, items: &[MigratedVaultItem], vault_mode: &str, target_vault_id: Option<&str>,
+        otp_label: &str, default_title: &str,
+    ) -> Vec<bool> {
+        let choice = VaultChoice {
+            vaults: &self.vaults,
+            default_vault_id: self.default_vault_id.as_deref(),
+            vault_mode,
+            target_vault_id,
+        };
+        preview_flags(&self.items, &self.set_aside_passkeys, items, Some(&choice), otp_label, default_title)
+    }
+}
+
+/// Repeated rows in the batch count only after an eligible earlier row.
+pub(super) fn preview_flags(
     existing: &[LoginItem],
+    set_aside: &[PasskeyRecord],
     items: &[MigratedVaultItem],
     choice: Option<&VaultChoice<'_>>,
+    otp_label: &str,
+    default_title: &str,
 ) -> Vec<bool> {
-    let existing_keys: BTreeSet<MigrationDedupKey> = existing
-        .iter()
-        .filter(|ex| !ex.in_conflict)
-        .map(|ex| key_of_stored(ex, if choice.is_some() { &ex.vault_id } else { "" }))
-        .collect();
+    let mut keys: BTreeSet<_> = existing.iter().filter(|i| !i.in_conflict)
+        .map(|i| content_key(i, if choice.is_some() { &i.vault_id } else { "" })).collect();
+    let passkeys = StoredPasskeys::of(existing, set_aside, items);
     let vault_id_by_lower_name: BTreeMap<String, String> = choice
         .map(|c| {
             c.vaults
@@ -62,14 +77,15 @@ pub fn duplicate_flags(
     let picked_or_default: Option<&str> = choice.and_then(|c| {
         c.target_vault_id.filter(|tid| c.vaults.iter().any(|v| v.id == *tid)).or(c.default_vault_id)
     });
-    items
-        .iter()
-        .map(|it| match choice {
-            None => existing_keys.contains(&key_of_incoming(it, "")),
-            // No vault to land in yet (it would be created): nothing there to duplicate.
-            Some(c) => picked_or_default
-                .and_then(|pd| landing_vault(c.vault_mode, &it.source_vault, pd, &vault_id_by_lower_name))
-                .is_some_and(|vid| existing_keys.contains(&key_of_incoming(it, vid))),
-        })
-        .collect()
+    items.iter().map(|item| {
+        if passkeys.conflicts_with(item) { return false; }
+        let scope = match choice {
+            None => String::new(),
+            Some(c) => landing_vault(c.vault_mode, &item.source_vault, picked_or_default.unwrap_or(""), &vault_id_by_lower_name)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("pending:{}", keyfold_crypto::normalize_nfc_lowercase(item.source_vault.trim()))),
+        };
+        let content = new_content(item, &scope, otp_label, item.import_title(default_title));
+        !keys.insert(content_key(&content, &scope))
+    }).collect()
 }

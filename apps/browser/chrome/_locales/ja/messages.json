@@ -56,6 +56,9 @@
   "app_copy": {
     "message": "コピー"
   },
+  "app_copyFailed": {
+    "message": "クリップボードにコピーできませんでした。もう一度お試しください。"
+  },
   "app_delete": {
     "message": "削除"
   },
@@ -97,6 +100,9 @@
   },
   "app_remove": {
     "message": "削除"
+  },
+  "app_retry": {
+    "message": "再試行"
   },
   "app_save": {
     "message": "保存"
@@ -812,9 +818,6 @@
   "dev_provider": {
     "message": "クラウド / プロバイダー"
   },
-  "dev_quickCopyDb": {
-    "message": "DB 接続 URI をコピー"
-  },
   "dev_quickCopyExport": {
     "message": "export 環境変数コマンドをコピー"
   },
@@ -854,6 +857,9 @@
   "editor_addDomain": {
     "message": "ドメインを追加"
   },
+  "editor_addressUpgrade": {
+    "message": "このアドレスを保存するには、Keyfold デスクトップアプリを更新してください。"
+  },
   "editor_autoNameHint": {
     "message": "ドメインから自動認識されました（変更可）"
   },
@@ -866,8 +872,14 @@
   "editor_domainsOptionalHint": {
     "message": "複数ドメイン（例: apple.com、icloud.com）を登録でき、サブドメインにも自動一致します。空欄でも保存できます。"
   },
+  "editor_invalidDatabaseAddress": {
+    "message": "データベースのアドレスまたはポートが無効です。ホスト名とポート番号を確認してください。"
+  },
   "editor_invalidDomain": {
     "message": "有効なドメインまたはURLを入力してください（空欄も可）"
+  },
+  "editor_invalidServerAddress": {
+    "message": "サーバーのアドレスまたはポートが無効です。ホスト名とポート番号を確認してください。"
   },
   "editor_itemName": {
     "message": "項目名"
@@ -1006,6 +1018,9 @@
   },
   "field_fieldName": {
     "message": "フィールド名"
+  },
+  "field_invalidURL": {
+    "message": "HTTP(S) の URL またはサービスのアドレスを入力してください。サービスのアドレスには認証情報、クエリ、フラグメントを含めないでください。"
   },
   "field_moveDown": {
     "message": "下へ移動"
@@ -1356,16 +1371,19 @@
     "message": "インポート失敗：{failed} 件を保存できませんでした。下のエラーを確認してください。"
   },
   "migrate_commitPartial": {
-    "message": "一部完了：新規 {imported} 件・更新 {updated} 件・スキップ {skipped} 件、失敗 {failed} 件。"
+    "message": "一部完了：新規 {imported} 件・スキップ {skipped} 件、失敗 {failed} 件。"
   },
   "migrate_commitRefreshFailed": {
-    "message": "追加 {imported} 件、更新 {updated} 件、スキップ {skipped} 件、失敗 {failed} 件。保管庫を再読み込みできませんでした。元のファイルを残し、再度ロックを解除して結果を確認してください。"
+    "message": "追加 {imported} 件、スキップ {skipped} 件、失敗 {failed} 件。保管庫を再読み込みできませんでした。元のファイルを残し、再度ロックを解除して結果を確認してください。"
   },
   "migrate_commitSuccess": {
-    "message": "✓ 移行完了！新規 {imported} 件・更新 {updated} 件・重複スキップ {skipped} 件。"
+    "message": "✓ 移行完了！新規 {imported} 件・重複スキップ {skipped} 件。"
   },
   "migrate_committing": {
     "message": "項目を暗号化して保存中…"
+  },
+  "migrate_credentialSkipped": {
+    "message": "一部の認証情報を取り込めませんでした。元のファイルを保管し、以下の内容を確認してください。"
   },
   "migrate_cxpImportSub": {
     "message": "1Password や Apple パスワードから「書き出し → Keyfold」を選ぶと、平文ファイルを作らずパスキーとパスワードを移行できます。"
@@ -1374,16 +1392,13 @@
     "message": "他アプリから直接移行（CXP）"
   },
   "migrate_dedupKeepBoth": {
-    "message": "すべて新規項目として保持"
+    "message": "重複を含めてすべて読み込む"
   },
   "migrate_dedupLabel": {
     "message": "重複項目の処理"
   },
-  "migrate_dedupOverwrite": {
-    "message": "一致する既存項目を上書き"
-  },
   "migrate_dedupSkip": {
-    "message": "既存の重複をスキップ（推奨）"
+    "message": "完全に同じ項目をスキップ（推奨）"
   },
   "migrate_dropAppleTitle": {
     "message": ".cxf / .csv をここにドロップ、またはクリックして選択"
@@ -1397,8 +1412,23 @@
   "migrate_dropTitle": {
     "message": ".1pux / .csv をここにドロップ、またはクリックして選択"
   },
-  "migrate_errDamagedSourceItem": {
-    "message": "取り込み元のこの項目には破損した認証情報が含まれているため、既存の正常な項目を上書きせず保持しました。"
+  "migrate_emptyPasswordConflict": {
+    "message": "「{title}」に空のパスワードと入力済みのパスワードがあります。保存されたパスワードを確認してください。"
+  },
+  "migrate_errCxpImport": {
+    "message": "他のアプリから受け取ったデータを読み取れませんでした。何もインポートされていません。もう一度エクスポートしてください。"
+  },
+  "migrate_errFileImport": {
+    "message": "ファイルをインポートできません。形式と内容を確認してください。"
+  },
+  "migrate_errFileRead": {
+    "message": "選択したファイルを読み込めません。アクセス権を確認し、もう一度選択してください。"
+  },
+  "migrate_errFileTooLarge": {
+    "message": "ファイルが大きすぎます。{maxMiB} MiB 以下のファイルを選択してください。"
+  },
+  "migrate_errInputTooLarge": {
+    "message": "一度にインポートできるデータ量を超えています。分割してエクスポートし、もう一度お試しください。"
   },
   "migrate_errPasskeyConflict": {
     "message": "保管庫（アーカイブ済みと最近削除した項目を含む）に同じパスキーが別の秘密鍵で保存されています。既存のものを残し、この項目はインポートしませんでした。"
@@ -1417,6 +1447,9 @@
   },
   "migrate_errTitle": {
     "message": "移行エラー"
+  },
+  "migrate_errTooManyItems": {
+    "message": "ファイル内の項目数が上限を超えています。複数のファイルに分けてエクスポートし、もう一度お試しください。"
   },
   "migrate_exportCxfBtn": {
     "message": "FIDO CXF で書き出す（パスキー対応）"
@@ -1442,6 +1475,12 @@
   "migrate_exportCxfWarnTitle": {
     "message": "暗号化されていない平文 .cxf ファイルを書き出しますか？"
   },
+  "migrate_fileImportSub": {
+    "message": "エクスポートした .cxf、.1pux、.csv、.json ファイルを選択します。暗号化されていない認証情報を含む場合があるため、取り込み結果を確認するまで安全に保管してください。"
+  },
+  "migrate_fileImportTitle": {
+    "message": "ファイルからインポート"
+  },
   "migrate_guideStep1": {
     "message": "1. 1Password 8 デスクトップを開き、「ファイル → エクスポート → 保管庫を選択」をクリックします。"
   },
@@ -1464,13 +1503,19 @@
     "message": "パスキー {count} 件を含む"
   },
   "migrate_previewSkipped": {
-    "message": "ゴミ箱・空項目 {count} 件をスキップ"
+    "message": "読み込み時に {count} 件の項目をスキップしました"
   },
   "migrate_previewTitle": {
     "message": "移行プレビューとカテゴリ確認"
   },
   "migrate_previewTotp": {
     "message": "確認コードを含む項目は{count}件です"
+  },
+  "migrate_previewWarnings": {
+    "message": "ご確認ください"
+  },
+  "migrate_protectedURL": {
+    "message": "「{title}」の URL にログイン情報が含まれているため、URL 全体を保護されたフィールドに保存しました。"
   },
   "migrate_provider_apple": {
     "message": "Apple パスワード"
@@ -1507,6 +1552,165 @@
   },
   "migrate_provider_onepasswordDesc": {
     "message": ".1pux、.csvファイル、または1Password CLIから直接取り込めます。"
+  },
+  "migrate_reviewConnections": {
+    "message": "「{title}」の接続設定が競合しています。元のフィールドはすべて保持されています。使用する接続先を確認してください。"
+  },
+  "migrate_reviewField_conflicting_address_phone": {
+    "message": "電話番号"
+  },
+  "migrate_reviewField_conflicting_api_provider": {
+    "message": "API プロバイダ"
+  },
+  "migrate_reviewField_conflicting_api_username": {
+    "message": "API ユーザー名"
+  },
+  "migrate_reviewField_conflicting_basic_auth_username": {
+    "message": "ログインユーザー名"
+  },
+  "migrate_reviewField_conflicting_generated_password": {
+    "message": "生成されたパスワード"
+  },
+  "migrate_reviewField_conflicting_primary_notes": {
+    "message": "メモ"
+  },
+  "migrate_reviewField_conflicting_primary_password": {
+    "message": "パスワード"
+  },
+  "migrate_reviewField_conflicting_primary_username": {
+    "message": "ユーザー名"
+  },
+  "migrate_reviewField_conflicting_ssh_comment": {
+    "message": "SSH 鍵のコメント"
+  },
+  "migrate_reviewField_conflicting_totp_username": {
+    "message": "確認コードのアカウント"
+  },
+  "migrate_reviewField_conflicting_wifi_secret": {
+    "message": "Wi-Fi パスワード"
+  },
+  "migrate_reviewField_duplicate_password_column": {
+    "message": "CSV のパスワード列"
+  },
+  "migrate_reviewField_duplicate_scalar_column": {
+    "message": "重複する CSV 列"
+  },
+  "migrate_reviewInput_account_credentials": {
+    "message": "アカウント「{title}」の直下にある認証情報は、どの項目にも属していないためスキップしました。"
+  },
+  "migrate_reviewInput_additional_column": {
+    "message": "「{title}」の元の列が空欄です。同じ見出しの別の列の値は保護された追加フィールドに保存されています。"
+  },
+  "migrate_reviewInput_additional_password": {
+    "message": "「{title}」のメインのパスワードは空欄です。他のパスワード列の内容は保護された追加フィールドに保存されています。"
+  },
+  "migrate_reviewInput_android_app_scope": {
+    "message": "「{title}」と Android アプリの関連付けは取り込まれませんでした。"
+  },
+  "migrate_reviewInput_conflicting_totp_params": {
+    "message": "「{title}」の確認コードの設定に矛盾があります。元の内容は保護されたフィールドに保存されています。"
+  },
+  "migrate_reviewInput_document_credentials": {
+    "message": "CXF ファイルの最上位にある認証情報は、どの項目にも属していないためスキップしました。"
+  },
+  "migrate_reviewInput_empty_item": {
+    "message": "「{title}」には取り込める内容がないため、スキップしました。"
+  },
+  "migrate_reviewInput_host": {
+    "message": "「{title}」のホストアドレスの形式が正しくありません。元のファイルと照合してください。"
+  },
+  "migrate_reviewInput_invalid_csv_quote": {
+    "message": "CSV の {title} 件目のデータまたは見出しの引用符が正しくありません。各列を確認してください。"
+  },
+  "migrate_reviewInput_invalid_totp": {
+    "message": "Keyfold では「{title}」のこの設定で確認コードを生成できません。設定は保護されたフィールドに保存されています。"
+  },
+  "migrate_reviewInput_invalid_url_scope": {
+    "message": "「{title}」にサイトとして認識できない URL があります。元の URL を確認してください。"
+  },
+  "migrate_reviewInput_jump_host": {
+    "message": "「{title}」の踏み台ホストのアドレスが無効です。各ホストのアドレスを確認してください。"
+  },
+  "migrate_reviewInput_malformed_account_items": {
+    "message": "「{title}」の項目リストの形式が正しくありません。元のファイルの項目と認証情報を確認してください。"
+  },
+  "migrate_reviewInput_malformed_api_key": {
+    "message": "「{title}」の API キーは情報の形式が正しくないため、スキップしました。"
+  },
+  "migrate_reviewInput_malformed_basic_auth": {
+    "message": "「{title}」のログイン情報は形式が正しくないため、スキップしました。"
+  },
+  "migrate_reviewInput_malformed_credential": {
+    "message": "「{title}」に不足している項目または形式が正しくない項目があります。元のファイルと照合してください。"
+  },
+  "migrate_reviewInput_malformed_credentials_container": {
+    "message": "「{title}」の認証情報リストの形式が正しくありません。元のファイルを確認してください。"
+  },
+  "migrate_reviewInput_missing_password_column": {
+    "message": "CSV にパスワード列がありません。{title} 件目のパスワードを確認してください。"
+  },
+  "migrate_reviewInput_more_warnings": {
+    "message": "表示しきれない通知があります。確認のために元のファイルを保管してください。"
+  },
+  "migrate_reviewInput_multiple_collection_membership": {
+    "message": "複数のコレクションに属する項目があります。元の保管庫を 1 つだけ保持したため、「{title}」との関連付けは取り込まれませんでした。"
+  },
+  "migrate_reviewInput_partial_totp": {
+    "message": "「{title}」の確認コードの元のシークレットまたはリンクは保護されたフィールドに保存されています。別に指定されたアルゴリズム、桁数、周期は取り込まれていません。確認のため元のファイルを保管してください。"
+  },
+  "migrate_reviewInput_passkey_conflict": {
+    "message": "「{title}」の同じパスキーに異なる秘密鍵があります。該当する項目は取り込めません。"
+  },
+  "migrate_reviewInput_password_history_not_migrated": {
+    "message": "「{title}」を含む 1Password のパスワード履歴は取り込まれませんでした。過去のパスワードが必要な場合は元のファイルを保管してください。"
+  },
+  "migrate_reviewInput_port": {
+    "message": "「{title}」のポートが無効です。元のファイルと照合してください。"
+  },
+  "migrate_reviewInput_rejected_credential": {
+    "message": "「{title}」の認証情報は必要な情報が不足しているか形式が正しくないため、スキップしました。"
+  },
+  "migrate_reviewInput_rejected_passkey": {
+    "message": "「{title}」のパスキーは情報が無効か一致しないため、スキップしました。"
+  },
+  "migrate_reviewInput_rejected_totp": {
+    "message": "「{title}」の確認コードはシークレットまたは設定が無効なため、スキップしました。"
+  },
+  "migrate_reviewInput_source_details": {
+    "message": "認識できないフィールドや形式が正しくないフィールドがあります。元のファイルと照合してください。"
+  },
+  "migrate_reviewInput_totp_without_secret": {
+    "message": "「{title}」の確認コードはシークレットがないため、スキップしました。"
+  },
+  "migrate_reviewInput_truncated_csv_row": {
+    "message": "CSV の {title} 件目のデータが途中で切れています。元のファイルで不足している項目を確認してください。"
+  },
+  "migrate_reviewInput_unexpected_csv_data": {
+    "message": "CSV の {title} 件目に列名のない値があります。元のファイルを確認してください。"
+  },
+  "migrate_reviewInput_unknown_csv_column": {
+    "message": "CSV の {title} 件目に認識できない列があり、その列の内容を取り込めませんでした。"
+  },
+  "migrate_reviewInput_unreadable_credential": {
+    "message": "「{title}」の一部の認証情報を読み取れなかったため、取り込めませんでした。元のファイルを確認してください。"
+  },
+  "migrate_reviewInput_unreadable_item": {
+    "message": "「{title}」を読み取れなかったため、項目全体をスキップしました。元のファイルを確認してください。"
+  },
+  "migrate_reviewInput_unresolved_collection_link": {
+    "message": "「{title}」の一部の項目を特定できなかったため、コレクションとの関連付けは取り込まれませんでした。"
+  },
+  "migrate_reviewInput_unsupported_type": {
+    "message": "「{title}」の認証情報はサポートされていない種類のため、スキップしました。"
+  },
+  "migrate_reviewValues": {
+    "message": "「{title}」の{field}に複数の値があります。メインと追加のフィールドを確認してください。"
+  },
+  "migrate_showFewerWarnings": {
+    "message": "通知を折りたたむ"
+  },
+  "migrate_showMoreWarnings": {
+    "message": "その他の通知"
   },
   "migrate_shredConfirmAction": {
     "message": "完全消去する"
@@ -1804,6 +2008,9 @@
   },
   "passkey_errVaultLocked": {
     "message": "保管庫はロックされています。ロック解除後にもう一度お試しください。"
+  },
+  "passkey_errVaultStorage": {
+    "message": "端末の保管庫にアクセスできません。ストレージのアクセス権と空き容量を確認してください。"
   },
   "passkey_excludedAutoFillSub": {
     "message": "この保管庫にはこの Web サイトに一致するパスキーがすでに存在します（Web サイトにより重複登録が除外されました）。"

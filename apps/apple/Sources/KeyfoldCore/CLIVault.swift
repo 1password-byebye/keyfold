@@ -226,9 +226,10 @@ extension VaultController {
         case "scope":
             return item.devMeta.scope
         case "host", "hostname":
+            if item.itemKind == .database { return item.resolvedDevEndpoint.host }
             return item.devMeta.host.isEmpty ? item.domain : item.devMeta.host
         case "port":
-            return item.devMeta.port
+            return item.itemKind == .database ? item.resolvedDevEndpoint.port : item.devMeta.port
         case "ssh_private_key", "sshprivatekey", "private_key":
             return item.devMeta.sshPrivateKey
         case "ssh_public_key", "sshpublickey", "public_key":
@@ -236,9 +237,9 @@ extension VaultController {
         case "jump_host", "jumphost":
             return item.devMeta.jumpHost
         case "engine", "db_engine", "dbengine":
-            return item.devMeta.dbEngine
+            return item.itemKind == .database ? item.resolvedDevEndpoint.dbEngine : item.devMeta.dbEngine
         case "database", "database_name", "databasename":
-            return item.devMeta.databaseName
+            return item.itemKind == .database ? item.resolvedDevEndpoint.databaseName : item.devMeta.databaseName
         case "ssl_mode", "sslmode":
             return item.devMeta.sslMode
         case "dsn", "connection_string":
@@ -302,35 +303,11 @@ extension VaultController {
     }
 
     func cliBuildDatabaseDSN(item: LoginItem) throws -> String {
-        guard !item.devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw CLIError.simple(.fieldNotFound, "Database item '\(item.title)' has no host configured")
+        guard item.itemKind == .database,
+              let dsn = try RustMigrationCore.databaseCLIEnvironment(item)["DATABASE_URL"] else {
+            throw CLIError.simple(.fieldNotFound, "Database item '\(item.title)' has no usable connection. Check the host and connection settings.")
         }
-        let ep = item.resolvedDevEndpoint
-        let host = ep.uriHost
-        guard !host.isEmpty else {
-            throw CLIError.simple(.fieldNotFound, "Database item '\(item.title)' has no host configured")
-        }
-        let eng = ep.dbEngine.lowercased()
-        let port = ep.port
-        let db = ep.databaseName
-        let encUser = item.username.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? item.username
-        let encPass = item.password.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? item.password
-
-        if eng.contains("redis") {
-            let p = port.isEmpty ? "6379" : port
-            let auth = item.password.isEmpty ? "" : ":\(encPass)@"
-            return "redis://\(auth)\(host):\(p)/\(db.isEmpty ? "0" : db)"
-        } else if eng.contains("mongo") {
-            let p = port.isEmpty ? "27017" : port
-            return "mongodb://\(encUser):\(encPass)@\(host):\(p)/\(db)"
-        } else if eng.contains("mysql") || eng.contains("maria") {
-            let p = port.isEmpty ? "3306" : port
-            return "mysql://\(encUser):\(encPass)@\(host):\(p)/\(db)"
-        } else {
-            let p = port.isEmpty ? "5432" : port
-            let ssl = item.devMeta.sslMode.isEmpty ? "" : "?sslmode=\(item.devMeta.sslMode)"
-            return "postgresql://\(encUser):\(encPass)@\(host):\(p)/\(db)\(ssl)"
-        }
+        return dsn
     }
 
     func cliBuildItemEnvMap(item: LoginItem) -> [String: String] {
@@ -350,19 +327,10 @@ extension VaultController {
                 env["\(p)_ENDPOINT"] = item.devMeta.endpoint
             }
         case .database:
-            if let dsn = try? cliBuildDatabaseDSN(item: item) {
-                env["DATABASE_URL"] = dsn
-            }
-            let ep = item.resolvedDevEndpoint
-            if !ep.host.isEmpty { env["DB_HOST"] = ep.host }
-            let effectivePort = ep.port.isEmpty ? ep.defaultDbPort : ep.port
-            if !effectivePort.isEmpty { env["DB_PORT"] = effectivePort }
-            if !ep.databaseName.isEmpty { env["DB_NAME"] = ep.databaseName }
-            if !item.username.isEmpty { env["DB_USER"] = item.username }
-            if !item.password.isEmpty { env["DB_PASSWORD"] = item.password }
+            return (try? RustMigrationCore.databaseCLIEnvironment(item)) ?? [:]
         case .server:
             let rawHost = item.devMeta.host.isEmpty ? item.domain : item.devMeta.host
-            let ep = RustMigrationCore.resolveDevEndpoint(host: rawHost, port: item.devMeta.port, jumpHost: item.devMeta.jumpHost)
+            guard let ep = try? RustMigrationCore.sshConnection(item, host: rawHost) else { return [:] }
             if !ep.host.isEmpty { env["SSH_HOST"] = ep.host }
             if !ep.port.isEmpty { env["SSH_PORT"] = ep.port }
             if !item.username.isEmpty { env["SSH_USER"] = item.username }
@@ -430,22 +398,26 @@ extension VaultController {
             refs.append(makeRef("ssh_private_key"))
         }
 
+        let database = item.itemKind == .database ? item.resolvedDevEndpoint : nil
         var devMetaOut: BrowserJSON = [
             "provider": item.devMeta.provider,
             "endpoint": item.devMeta.endpoint,
             "envPrefix": item.devMeta.envPrefix,
             "expiresAt": item.devMeta.expiresAt,
             "scope": item.devMeta.scope,
-            "host": item.devMeta.host,
-            "port": item.devMeta.port,
+            "host": database?.host ?? item.devMeta.host,
+            "port": database?.port ?? item.devMeta.port,
             "sshPublicKey": item.devMeta.sshPublicKey,
             "jumpHost": item.devMeta.jumpHost,
-            "dbEngine": item.devMeta.dbEngine,
-            "databaseName": item.devMeta.databaseName,
+            "dbEngine": database?.dbEngine ?? item.devMeta.dbEngine,
+            "databaseName": database?.databaseName ?? item.devMeta.databaseName,
             "sslMode": item.devMeta.sslMode,
             "noteFormat": item.devMeta.noteFormat,
             "hasSshPrivateKey": !item.devMeta.sshPrivateKey.isEmpty,
         ]
+        if let database {
+            devMetaOut["dbScheme"] = database.dbScheme
+        }
         if reveal && !item.devMeta.sshPrivateKey.isEmpty {
             devMetaOut["sshPrivateKey"] = item.devMeta.sshPrivateKey
         }

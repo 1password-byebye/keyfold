@@ -2,11 +2,8 @@
 //!
 //! The engine never touches storage. It reads one full [`StoreState`], keeps it as its own
 //! view, and asks for five operations: load, checkpoint, create a vault, save an item,
-//! mark a favorite. A save that changes an existing item names
-//! the revision the decision was based on; a store that has moved on answers
-//! [`SaveOutcome::Stale`]. The engine then reads the vault again and reports that item as
-//! changed; it does not send the write a second time. That replaces the per-platform
-//! "re-check under the write lock" closures with one rule.
+//! mark a newly created item as a favorite. A stale snapshot causes a
+//! reload and the failed insert is never retried.
 
 use std::collections::HashMap;
 
@@ -21,10 +18,6 @@ pub const ERR_STORE_UNREADABLE: &str = "merge.store_unreadable";
 /// The vault already holds this passkey (same site, same credential id) with another private
 /// key. The stored one is kept: replacing it could disable a passkey that works.
 pub const ERR_PASSKEY_CONFLICT: &str = "merge.passkey_conflict";
-/// The incoming source item contained malformed or refused credentials, so `overwrite` refused
-/// to replace the existing healthy vault item with a damaged source item.
-pub const ERR_DAMAGED_SOURCE_ITEM: &str = "merge.damaged_source_item";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoreError {
     /// The session is gone (locked, switched, cancelled). Nothing further may be written.
@@ -49,35 +42,9 @@ impl core::fmt::Display for StoreError {
     }
 }
 
-/// Why an item is being saved. A platform may use it to pick the matching write path; it
-/// never changes what is saved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SavePurpose {
-    /// A new item.
-    Create,
-    /// Replace the content of `existing_id` with the incoming item.
-    Replace,
-    /// Write the incoming login over `existing_id` (the "overwrite" policy). What the stored
-    /// login holds and the incoming one does not bring is already part of `item`.
-    Overwrite,
-}
-
-impl SavePurpose {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Create => "create",
-            Self::Replace => "replace",
-            Self::Overwrite => "overwrite",
-        }
-    }
-}
-
+/// No target ID or base revision exists on an import request.
 #[derive(Clone, Debug)]
 pub struct SaveRequest {
-    pub purpose: SavePurpose,
-    pub existing_id: Option<String>,
-    /// Revision the decision was made against. `None` for a new item.
-    pub expected_revision: Option<String>,
     /// Content to store. `id` and `revision` are ignored; passkeys apply to logins only.
     pub item: LoginItem,
     /// Always set. An import stores every item it is given: a login is not refused because
@@ -191,7 +158,7 @@ impl<'s> Ctx<'s> {
         self.items = items;
     }
 
-    fn item(&self, item_id: &str) -> Option<&LoginItem> {
+    pub(crate) fn item(&self, item_id: &str) -> Option<&LoginItem> {
         self.places.get(item_id).and_then(|&place| self.items.get(place))
     }
 
@@ -224,12 +191,6 @@ impl<'s> Ctx<'s> {
 
     pub(crate) fn set_aside_passkeys(&self) -> &[PasskeyRecord] {
         &self.set_aside_passkeys
-    }
-
-    pub(crate) fn active_item_meta(&self, item_id: &str) -> Option<(String, super::model::VaultItemKind, String)> {
-        self.item(item_id)
-            .filter(|it| !it.in_conflict)
-            .map(|it| (it.id.clone(), it.item_kind, it.vault_id.clone()))
     }
 
     /// Takes in an item the store handed back: in the place of its earlier version, or as a
@@ -269,54 +230,8 @@ impl<'s> Ctx<'s> {
         Ok(created)
     }
 
-    /// Saves a new item, or replaces `existing_id` with the given content.
-    ///
-    /// A replacement is worked out from the item as the engine last saw it; see
-    /// `save_or_report_changed` for what happens when the store has a newer one.
-    pub(crate) fn save_item(
-        &mut self,
-        existing_id: Option<&str>,
-        item: LoginItem,
-    ) -> Result<LoginItem, StoreError> {
-        let expected_revision = match existing_id {
-            Some(id) => match self.item(id) {
-                Some(live) => Some(live.revision.clone()),
-                None => return Err(StoreError::item(ERR_TARGET_MISSING)),
-            },
-            None => None,
-        };
-        let req = SaveRequest {
-            purpose: if existing_id.is_some() { SavePurpose::Replace } else { SavePurpose::Create },
-            existing_id: existing_id.map(str::to_string),
-            expected_revision,
-            item,
-            allow_duplicate_username: true,
-        };
-        self.save_or_report_changed(&req)
-    }
-
-    /// Read-modify-write on an existing item. `transform` sees the item as the engine last
-    /// read it and returns its replacement, or an error code when the two cannot be
-    /// combined. A stale answer is handled as in `save_item`: nothing is sent again.
-    pub(crate) fn update_item_atomically(
-        &mut self,
-        item_id: &str,
-        transform: impl FnOnce(&LoginItem) -> Result<LoginItem, String>,
-    ) -> Result<LoginItem, StoreError> {
-        let Some(latest) = self.item(item_id) else {
-            return Err(StoreError::item(ERR_TARGET_MISSING));
-        };
-        let mut next = transform(latest).map_err(StoreError::item)?;
-        next.id = latest.id.clone();
-        next.vault_id = latest.vault_id.clone();
-        let req = SaveRequest {
-            purpose: SavePurpose::Overwrite,
-            existing_id: Some(latest.id.clone()),
-            expected_revision: Some(latest.revision.clone()),
-            item: next,
-            allow_duplicate_username: true,
-        };
-        self.save_or_report_changed(&req)
+    pub(crate) fn save_item(&mut self, item: LoginItem) -> Result<LoginItem, StoreError> {
+        self.save_or_report_changed(&SaveRequest { item, allow_duplicate_username: true })
     }
 
     /// Sends one write. While an import runs nothing else writes to the vault, so the store
@@ -326,6 +241,9 @@ impl<'s> Ctx<'s> {
     fn save_or_report_changed(&mut self, req: &SaveRequest) -> Result<LoginItem, StoreError> {
         match self.store.save_item(req)? {
             SaveOutcome::Saved(saved) => {
+                if saved.id.is_empty() || self.places.contains_key(&saved.id) {
+                    return Err(StoreError::fatal(ERR_STORE_UNREADABLE));
+                }
                 self.remember(&saved);
                 Ok(*saved)
             }

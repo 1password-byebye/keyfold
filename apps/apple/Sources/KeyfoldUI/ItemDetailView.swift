@@ -1021,10 +1021,10 @@ public struct DevItemMetadataDetailSection: View {
     private var metadataRows: [MetaRowItem] {
         var rows: [MetaRowItem] = []
         let m = item.devMeta
-        func add(_ id: String, _ label: String, _ value: String, mono: Bool = false, copyable: Bool = true) {
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            rows.append(MetaRowItem(id: id, label: label, value: trimmed, mono: mono, copyable: copyable))
+        func add(_ id: String, _ label: String, _ value: String, mono: Bool = false, copyable: Bool = true, preserveSpaces: Bool = false) {
+            let text = preserveSpaces ? value : value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            rows.append(MetaRowItem(id: id, label: label, value: text, mono: mono, copyable: copyable))
         }
 
         switch item.itemKind {
@@ -1039,50 +1039,21 @@ public struct DevItemMetadataDetailSection: View {
             add("domain", "关联控制台域名", item.domain, mono: true, copyable: true)
         case .server:
             add("host", "主机地址 (Host / IP)", m.host, mono: true, copyable: true)
-            add("port", "端口 (Port)", m.port.isEmpty ? "22" : m.port, mono: true, copyable: true)
+            add("port", "端口 (Port)", item.serverDisplayPort, mono: true, copyable: true)
             add("jumpHost", "跳板机 (JumpHost)", m.jumpHost, mono: true, copyable: true)
             add("sshPublicKey", "SSH 公钥", m.sshPublicKey, mono: true, copyable: true)
         case .database:
-            add("dbEngine", "数据库引擎", m.dbEngine, mono: false, copyable: false)
-            add("host", "主机地址", m.host, mono: true, copyable: true)
-            add("port", "端口", m.port, mono: true, copyable: true)
-            add("databaseName", "数据库名", m.databaseName, mono: true, copyable: true)
+            let ep = item.resolvedDevEndpoint
+            add("dbEngine", "数据库引擎", ep.dbEngine, mono: false, copyable: false)
+            add("host", "主机地址", ep.host, mono: true, copyable: true)
+            add("port", "端口", ep.dbDisplayPort, mono: true, copyable: true)
+            add("databaseName", "数据库名", ep.databaseName, mono: true, preserveSpaces: true)
             add("sslMode", "SSL 模式", m.sslMode, mono: true, copyable: false)
         case .secureNote:
             add("noteFormat", "内容格式", m.noteFormat.isEmpty ? "TEXT" : m.noteFormat.uppercased(), mono: true, copyable: false)
             add("domain", "关联域名 / 标识", item.domain, mono: true, copyable: true)
         }
         return rows
-    }
-
-    private var maskedSnippetHint: String {
-        switch item.itemKind {
-        case .apiCredential:
-            let p = item.devMeta.envPrefix.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            let prefix = p.isEmpty ? "API" : p
-            return item.username.isEmpty ? "export \(prefix)_API_KEY='••••••'" : "export \(prefix)_ACCESS_KEY_ID / SECRET_ACCESS_KEY"
-        case .server:
-            let ep = item.resolvedDevEndpoint
-            let user = item.username.isEmpty ? "root" : item.username
-            let pArg = (!ep.port.isEmpty && ep.port != "22") ? " -p \(ep.port)" : ""
-            let jArg = !ep.jumpHost.isEmpty ? " -J \(ep.jumpHost)" : ""
-            return "ssh\(jArg) \(user)@\(ep.host)\(pArg)"
-        case .database:
-            let ep = item.resolvedDevEndpoint
-            let eng = ep.dbEngine.isEmpty ? "postgresql" : ep.dbEngine.lowercased()
-            let scheme = eng.contains("redis") ? "redis" : eng.contains("mongo") ? "mongodb" : (eng.contains("mysql") || eng.contains("maria")) ? "mysql" : "postgresql"
-            let auth = scheme == "redis"
-                ? (item.password.isEmpty ? "" : ":••••••@")
-                : (item.username.isEmpty ? "" : (item.password.isEmpty ? "\(item.username)@" : "\(item.username):••••••@"))
-            let defaultPort = eng.contains("redis") ? "6379" : eng.contains("mongo") ? "27017" : (eng.contains("mysql") || eng.contains("maria")) ? "3306" : "5432"
-            let p = ep.port.isEmpty ? defaultPort : ep.port
-            let db = scheme == "redis" && ep.databaseName.isEmpty ? "0" : ep.databaseName
-            return "\(scheme)://\(auth)\(ep.uriHost):\(p)/\(db)"
-        case .secureNote:
-            return "已加密正文（点击安全复制到临时剪贴板）"
-        case .login:
-            return ""
-        }
     }
 
     public var body: some View {
@@ -1105,7 +1076,7 @@ public struct DevItemMetadataDetailSection: View {
                             Text(snippet.label)
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Indigo21.brand)
-                            Text(maskedSnippetHint)
+                            Text(snippet.hint)
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(Indigo21.sub)
                                 .lineLimit(1)

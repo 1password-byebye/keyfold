@@ -695,6 +695,7 @@ pub fn export_items_to_cxf_json_with_vaults(
         // Export custom sections & fields, reconstructing structured CXF `address` sections
         // (`Address`, `Address 2`, ...) with `streetAddress`, `city`, `territory`, `country`,
         // `postalCode`, and linked `tel` losslessly (`F432`).
+        let mut field_index = 0usize;
         for sec in &item.sections {
             let mut cxf_fields = Vec::new();
             let addr_count = sec.fields.iter().filter(|f| f.field_type == "address").count();
@@ -702,8 +703,9 @@ pub fn export_items_to_cxf_json_with_vaults(
                 &sec.name,
                 addr_count,
                 addr_count == 0 && sec.fields.iter().any(|f| {
-                    (f.field_type == "text" && matches!(f.label.as_str(), "State" | "Country"))
-                        || (f.field_type == "tel" && f.label == "Phone")
+                    f.retained_role == crate::RetainedFieldRole::None
+                        && ((f.field_type == "text" && matches!(f.label.as_str(), "State" | "Country"))
+                            || (f.field_type == "tel" && f.label == "Phone"))
                 }),
             );
             let mut addr_street = String::new();
@@ -784,7 +786,9 @@ pub fn export_items_to_cxf_json_with_vaults(
                         ]));
                     }
                 }
-                if is_structured_addr_sec {
+                // A service field keeps its exchange ID even if the user
+                // moves it to Address and gives it a postal component label.
+                if is_structured_addr_sec && f.retained_role == crate::RetainedFieldRole::None {
                     if f.field_type == "address" {
                         addr_street = f.value.clone();
                         addr_city = f.region.clone();
@@ -847,11 +851,16 @@ pub fn export_items_to_cxf_json_with_vaults(
                     "url" if url_has_embedded_userinfo(&f.value) => "concealed-string",
                     _ => "string",
                 };
-                cxf_fields.push(obj(vec![
+                let mut field = vec![
                     ("label", jstr(&f.label)),
                     ("fieldType", jstr(cxf_ftype)),
                     ("value", jstr(&f.value)),
-                ]));
+                ];
+                if let Some(id) = f.retained_role.exchange_field_id(field_index, f.field_type == "text") {
+                    field.push(("id", jstr(base64url_encode(id.as_bytes()))));
+                }
+                field_index += 1;
+                cxf_fields.push(obj(field));
             }
             if is_structured_addr_sec
                 && (!addr_street.is_empty()
@@ -1109,6 +1118,7 @@ pub fn export_request_json_to_cxf(input_bytes: &[u8]) -> Result<String, Migratio
                             value: f.get_str("value").unwrap_or("").to_string(),
                             region: f.get_str("region").unwrap_or("").to_string(),
                             postal: f.get_str("postal").unwrap_or("").to_string(),
+                            retained_role: f.get_str("id").map_or(crate::RetainedFieldRole::None, crate::RetainedFieldRole::from_field_id),
                             is_primary_username: f.get_bool("isPrimaryUsername").unwrap_or(false)
                                 || f.get_str("id").is_some_and(|id| {
                                     id.eq_ignore_ascii_case(crate::PRIMARY_PROTECTED_USERNAME_FIELD_ID)

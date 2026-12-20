@@ -518,6 +518,9 @@ body.dark .id-switch {
   border: 1px solid var(--line); background: var(--card); color: var(--ink);
   font-size: 13.5px; outline: none; font-family: inherit;
 }
+textarea[data-item-text] {
+  field-sizing: content; min-width: 0; max-height: 10em; resize: vertical;
+}
 .input.lg { padding: 12px 14px; font-size: 15px; border-radius: 14px; }
 .input:focus { border-color: var(--action); }
 .field-label { display: block; font-size: 12px; font-weight: 650; color: var(--muted); margin: 10px 0 4px; }

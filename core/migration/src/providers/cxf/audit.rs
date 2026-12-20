@@ -25,15 +25,7 @@ pub(super) fn canonical_cxf_cred_type(raw: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-pub(super) fn is_empty_json_value(v: &JsonValue) -> bool {
-    match v {
-        JsonValue::Null => true,
-        JsonValue::String(s) => s.is_empty(),
-        JsonValue::Array(arr) => arr.is_empty(),
-        JsonValue::Object(map) => map.is_empty(),
-        _ => false,
-    }
-}
+pub(super) use crate::json::is_empty_json_value;
 
 /// Checks every standard `EditableField` metadata member (`fieldType`, `label`, `id`) consistently
 /// across both standard-field and unconsumed-member audit paths (`F1171`/`F1175`).
@@ -74,7 +66,7 @@ pub(super) fn preserve_unconsumed_member_value(
             if map.contains_key("value") {
                 // Match standard editable fields (`F1207`): legitimate empty string `""` stays
                 // healthy, whereas empty containers (`[]`/`{}`), `null`, or floats in `value`
-                // mark the source damaged so overwrite cannot replace a healthy record.
+                // mark the source incomplete.
                 if malformed_editable_obj_metadata(v) || malformed_editable_value(Some(v)) {
                     *had_unpreserved_content = true;
                 }
@@ -86,7 +78,7 @@ pub(super) fn preserve_unconsumed_member_value(
                         value: scalar,
                         region: String::new(),
                         postal: String::new(),
-                        is_primary_username: false,
+                        ..Default::default()
                     });
                 } else if let Some(inner_val) = map.get("value")
                     && !is_empty_json_value(inner_val)
@@ -167,7 +159,7 @@ pub(super) fn preserve_unconsumed_member_value(
                     value: scalar,
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 });
             }
         }

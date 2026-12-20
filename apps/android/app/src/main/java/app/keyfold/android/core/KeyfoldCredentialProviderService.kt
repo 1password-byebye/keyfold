@@ -28,6 +28,7 @@ import android.service.credentials.CredentialEntry
 import android.service.credentials.CredentialProviderService
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
@@ -46,6 +47,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +81,7 @@ import java.io.File
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -139,6 +143,7 @@ internal enum class PasskeyFailureReason(val localeKey: String) {
     INVALID_ORIGIN("passkey.errInvalidOrigin"),
     ASSET_LINKS_FAILED("passkey.errAssetLinksFailed"),
     VAULT_LOCKED("passkey.errVaultLocked"),
+    VAULT_STORAGE("passkey.errVaultStorage"),
     IMPORT_BUSY("migrate.busy"),
     SCOPE_MISMATCH("passkey.errScopeMismatch"),
     CREATE_FAILED("passkey.errCreateFailed"),
@@ -590,6 +595,7 @@ internal object PasskeyCredentialHelpers {
         is PasskeyVerificationException -> error.reason.localeKey
         is VaultActionException -> when (error.kind) {
             VaultActionException.Kind.LOCKED -> PasskeyFailureReason.VAULT_LOCKED.localeKey
+            VaultActionException.Kind.SHARED_STORAGE_INCOMPLETE -> PasskeyFailureReason.VAULT_STORAGE.localeKey
             VaultActionException.Kind.IMPORT_IN_PROGRESS -> PasskeyFailureReason.IMPORT_BUSY.localeKey
             VaultActionException.Kind.MISSING_PASSKEY_PRIVATE_KEY -> PasskeyFailureReason.SCOPE_MISMATCH.localeKey
             else -> if (isCreate) PasskeyFailureReason.CREATE_FAILED.localeKey else PasskeyFailureReason.ASSERTION_FAILED.localeKey
@@ -598,7 +604,7 @@ internal object PasskeyCredentialHelpers {
             KF_ERR_SCOPE_MISMATCH -> PasskeyFailureReason.SCOPE_MISMATCH.localeKey
             else -> if (isCreate) PasskeyFailureReason.CREATE_FAILED.localeKey else PasskeyFailureReason.ASSERTION_FAILED.localeKey
         }
-        is java.io.IOException -> PasskeyFailureReason.ASSET_LINKS_FAILED.localeKey
+        is java.io.IOException -> PasskeyFailureReason.VAULT_STORAGE.localeKey
         is SecurityException -> PasskeyFailureReason.CALLER_UNVERIFIED.localeKey
         else -> if (isCreate) PasskeyFailureReason.CREATE_FAILED.localeKey else PasskeyFailureReason.ASSERTION_FAILED.localeKey
     }
@@ -993,6 +999,7 @@ class KeyfoldPasskeyActivity : ComponentActivity() {
 
     private lateinit var controller: VaultController
     private val backgroundLockTick = mutableStateOf(0)
+    private val creation by lazy { PasskeyCreationDelivery(controller) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1059,20 +1066,8 @@ class KeyfoldPasskeyActivity : ComponentActivity() {
                     preselectedItemId = preselectedItemId,
                     preselectedCredentialId = preselectedCredentialId,
                     backgroundLockTick = backgroundLockTick.value,
-                    onCompleteCreate = { responseJson ->
-                        val bundle = Bundle().apply {
-                            putString(BUNDLE_KEY_REGISTRATION_RESPONSE_JSON, responseJson)
-                        }
-                        val resultIntent = Intent().apply {
-                            putExtra(
-                                CredentialProviderService.EXTRA_CREATE_CREDENTIAL_RESPONSE,
-                                CreateCredentialResponse(bundle)
-                            )
-                        }
-                        controller.lockCurrentSession()
-                        setResult(RESULT_OK, resultIntent)
-                        finish()
-                    },
+                    creation = creation,
+                    onCompleteCreate = { finishCreation(stopping = false) },
                     onFailCreate = { type, message ->
                         finishWithCreateException(type, message)
                     },
@@ -1114,6 +1109,17 @@ class KeyfoldPasskeyActivity : ComponentActivity() {
         }
     }
 
+    private fun finishCreation(stopping: Boolean) {
+        val delivered = creation.finish(stopping) { responseJson ->
+            val bundle = Bundle().apply { putString(BUNDLE_KEY_REGISTRATION_RESPONSE_JSON, responseJson) }
+            val result = Intent().apply {
+                putExtra(CredentialProviderService.EXTRA_CREATE_CREDENTIAL_RESPONSE, CreateCredentialResponse(bundle))
+            }
+            setResult(RESULT_OK, result)
+        }
+        if (delivered) finish()
+    }
+
     private fun finishWithCreateException(type: String, message: String) {
         if (::controller.isInitialized) {
             controller.lockCurrentSession()
@@ -1152,7 +1158,7 @@ class KeyfoldPasskeyActivity : ComponentActivity() {
     override fun onStop() {
         backgroundLockTick.value += 1
         if (::controller.isInitialized) {
-            controller.lockCurrentSession()
+            finishCreation(stopping = true)
         }
         super.onStop()
     }
@@ -1176,7 +1182,8 @@ private fun PasskeyActivityScreen(
     preselectedItemId: String?,
     preselectedCredentialId: String?,
     backgroundLockTick: Int,
-    onCompleteCreate: (String) -> Unit,
+    creation: PasskeyCreationDelivery,
+    onCompleteCreate: () -> Unit,
     onFailCreate: (String, String) -> Unit,
     onCompleteBeginGet: (BeginGetCredentialResponse) -> Unit,
     onCompleteGet: (String) -> Unit,
@@ -1188,8 +1195,12 @@ private fun PasskeyActivityScreen(
     val scope = rememberCoroutineScope()
     val uiState by controller.uiState.collectAsState()
     var masterPassword by remember(uiState.selectedProfileId) { mutableStateOf("") }
-    var errorMsg by remember(uiState.selectedProfileId) { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    val epoch = controller.currentSessionEpoch()
+    var errorMsg by remember(epoch, uiState.selectedProfileId) { mutableStateOf<String?>(null) }
+    var busy by remember(epoch, uiState.selectedProfileId, backgroundLockTick) { mutableStateOf(false) }
+    var attempt by remember(mode, epoch, beginGetReq, getReq) { mutableIntStateOf(0) }
+    var candidateLoadFailed by remember(mode, epoch, beginGetReq, getReq, attempt) { mutableStateOf(false) }
+    var listing by remember(mode, epoch, beginGetReq, attempt) { mutableStateOf(true) }
 
     LaunchedEffect(uiState.isUnlocked, uiState.selectedProfileId, backgroundLockTick) {
         if (!uiState.isUnlocked || backgroundLockTick > 0) {
@@ -1247,8 +1258,15 @@ private fun PasskeyActivityScreen(
         PasskeyCredentialHelpers.extractCredentialIdFilter(requestJson, "allowCredentials")
     }
 
+    // Once creation has been confirmed, let the save and result delivery
+    // finish together. Backgrounding still locks the vault and ends the session.
+    var committingCreate by remember(epoch, backgroundLockTick) { mutableStateOf(false) }
+    BackHandler(enabled = mode == PasskeyFlowMode.CREATE) {
+        if (!committingCreate) onCancel()
+    }
+
     // Phase 1 auto-return: once unlocked in UNLOCK_AND_LIST mode, build CredentialEntries & return immediately if any match.
-    LaunchedEffect(mode, uiState.isUnlocked, uiState.selectedProfileId) {
+    LaunchedEffect(mode, epoch, uiState.isUnlocked, uiState.selectedProfileId, beginGetReq, attempt) {
         if (mode == PasskeyFlowMode.UNLOCK_AND_LIST && uiState.isUnlocked && beginGetReq != null) {
             val builder = BeginGetCredentialResponse.Builder()
             var entryCount = 0
@@ -1263,11 +1281,16 @@ private fun PasskeyActivityScreen(
                 val matches = if (optAllowed.malformed) {
                     emptyList()
                 } else {
-                    controller.matchingPasskeys(
-                        rpId = optRp,
-                        allowedCredentialIds = optAllowed.normalizedIds,
-                        restricted = optAllowed.restricted
-                    )
+                    controller.withPasskeySessionIO(epoch) {
+                        loadPasskeyCandidates(
+                            rpId = optRp,
+                            allowedCredentialIds = optAllowed.normalizedIds,
+                            restricted = optAllowed.restricted
+                        )
+                    }.getOrElse {
+                        candidateLoadFailed = true
+                        return@LaunchedEffect
+                    }
                 }
                 for ((item, pk) in matches) {
                     val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
@@ -1298,6 +1321,8 @@ private fun PasskeyActivityScreen(
             }
             if (entryCount > 0) {
                 onCompleteBeginGet(builder.build())
+            } else {
+                listing = false
             }
         }
     }
@@ -1325,7 +1350,10 @@ private fun PasskeyActivityScreen(
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
-            TextButton(onClick = onCancel) {
+            TextButton(
+                enabled = !committingCreate,
+                onClick = { if (!committingCreate) onCancel() }
+            ) {
                 Text(kfTr("app.cancel"), color = palette.sub)
             }
         }
@@ -1425,9 +1453,11 @@ private fun PasskeyActivityScreen(
                 Text(kfTr("passkey.registerSub"), color = palette.sub, fontSize = 13.sp)
                 Spacer(modifier = Modifier.height(14.dp))
                 IndigoPrimaryButton(text = kfTr("passkey.registerConfirm"), enabled = !busy) {
+                    if (busy) return@IndigoPrimaryButton
+                    committingCreate = true
+                    busy = true
+                    errorMsg = null
                     scope.launch {
-                        busy = true
-                        errorMsg = null
                         runCatching {
                             val verified = PasskeyCredentialHelpers.verifyCallerAndBuildOrigin(callingAppInfo, parsedRpId)
                             PasskeyCredentialHelpers.unsupportedCreateRequirementReason(requestJson)?.let { reason ->
@@ -1447,11 +1477,13 @@ private fun PasskeyActivityScreen(
                             }
                             if (excludedFilter.restricted &&
                                 excludedFilter.normalizedIds.isNotEmpty() &&
-                                controller.matchingPasskeys(
-                                    rpId = verified.validatedRpId,
-                                    allowedCredentialIds = excludedFilter.normalizedIds,
-                                    restricted = true
-                                ).isNotEmpty()
+                                controller.withPasskeySessionIO(epoch) {
+                                    loadPasskeyCandidates(
+                                        rpId = verified.validatedRpId,
+                                        allowedCredentialIds = excludedFilter.normalizedIds,
+                                        restricted = true
+                                    ).getOrThrow().isNotEmpty()
+                                }
                             ) {
                                 onFailCreate(
                                     CREATE_DOM_INVALID_STATE_ERROR,
@@ -1475,40 +1507,47 @@ private fun PasskeyActivityScreen(
                                 )
                                 return@launch
                             }
-                            val result = controller.registerPasskey(
-                                rpId = verified.validatedRpId,
-                                originHost = verified.originHost,
-                                rpName = parsedRpName,
-                                userName = parsedUserName,
-                                userDisplayName = parsedUserDisplay,
-                                userHandle = userHandleBytes,
-                                origin = verified.clientDataOrigin,
-                                excludedCredentialIds = excludedFilter.normalizedIds
-                            )
                             val clientDataJson = PasskeyCredentialHelpers.buildClientDataJson(
                                 type = "webauthn.create",
                                 canonicalChallenge = canonicalChallenge,
                                 origin = verified.clientDataOrigin
                             )
-                            val respJson = Gson().toJson(
-                                mapOf(
-                                    "id" to result.passkey.credentialId,
-                                    "rawId" to result.passkey.credentialId,
-                                    "type" to "public-key",
-                                    "authenticatorAttachment" to "platform",
-                                    "clientExtensionResults" to emptyMap<String, Any>(),
-                                    "response" to mapOf(
-                                        "clientDataJSON" to clientDataJson.toByteArray(Charsets.UTF_8).toBase64UrlNoPad(),
-                                        "attestationObject" to result.created.attestationObject.toBase64UrlNoPad(),
-                                        "authenticatorData" to result.created.authenticatorData.toBase64UrlNoPad(),
-                                        "publicKey" to result.created.publicKeySpkiDer.toBase64UrlNoPad(),
-                                        "publicKeyAlgorithm" to -7,
-                                        "transports" to listOf("internal", "hybrid")
+                            controller.withPasskeySessionIO(epoch) {
+                                creation.commit(epoch) {
+                                    val result = registerPasskey(
+                                        rpId = verified.validatedRpId,
+                                        originHost = verified.originHost,
+                                        rpName = parsedRpName,
+                                        userName = parsedUserName,
+                                        userDisplayName = parsedUserDisplay,
+                                        userHandle = userHandleBytes,
+                                        origin = verified.clientDataOrigin,
+                                        excludedCredentialIds = excludedFilter.normalizedIds,
+                                        expectedSessionEpoch = epoch
                                     )
-                                )
-                            )
-                            onCompleteCreate(respJson)
+                                    Gson().toJson(
+                                        mapOf(
+                                            "id" to result.passkey.credentialId,
+                                            "rawId" to result.passkey.credentialId,
+                                            "type" to "public-key",
+                                            "authenticatorAttachment" to "platform",
+                                            "clientExtensionResults" to emptyMap<String, Any>(),
+                                            "response" to mapOf(
+                                                "clientDataJSON" to clientDataJson.toByteArray(Charsets.UTF_8).toBase64UrlNoPad(),
+                                                "attestationObject" to result.created.attestationObject.toBase64UrlNoPad(),
+                                                "authenticatorData" to result.created.authenticatorData.toBase64UrlNoPad(),
+                                                "publicKey" to result.created.publicKeySpkiDer.toBase64UrlNoPad(),
+                                                "publicKeyAlgorithm" to -7,
+                                                "transports" to listOf("internal", "hybrid")
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                            onCompleteCreate()
                         }.onFailure { e ->
+                            if (e is CancellationException) throw e
+                            committingCreate = false
                             busy = false
                             errorMsg = PasskeyCredentialHelpers.localizedFailureMessage(
                                 context = context,
@@ -1519,9 +1558,19 @@ private fun PasskeyActivityScreen(
                     }
                 }
             }
-        } else if (mode == PasskeyFlowMode.UNLOCK_AND_LIST) {
-            // Reached only when no passkeys matched in the currently unlocked identity.
+        } else if (candidateLoadFailed) {
             GroupedCard {
+                Text(kfTr("passkey.errVaultStorage"), color = palette.danger, fontSize = 14.sp)
+                Spacer(modifier = Modifier.height(12.dp))
+                IndigoPrimaryButton(text = kfTr("app.retry")) {
+                    errorMsg = null
+                    attempt++
+                }
+            }
+        } else if (mode == PasskeyFlowMode.UNLOCK_AND_LIST) {
+            if (listing) {
+                CircularProgressIndicator()
+            } else GroupedCard {
                 Text(kfTr("passkey.noMatching", "rpId" to effectiveRpId), color = palette.sub, fontSize = 14.sp)
                 Spacer(modifier = Modifier.height(12.dp))
                 IndigoPrimaryButton(text = kfTr("app.cancel")) {
@@ -1531,32 +1580,32 @@ private fun PasskeyActivityScreen(
         } else {
             // Phase 2 (COMPLETE_GET): fail closed on malformed `allowCredentials` (`F330`),
             // then verify caller/RP and sign assertion for selected passkey.
-            LaunchedEffect(mode, allowedFilter.malformed) {
-                if (mode == PasskeyFlowMode.COMPLETE_GET && allowedFilter.malformed) {
-                    onFailGet(
-                        GET_DOM_DATA_ERROR,
-                        "Malformed WebAuthn allowCredentials"
+            // A final signing refresh can remove the preselection. Reload on a new
+            // item snapshot, without scanning storage on progress or error updates.
+            val matches = remember(
+                epoch, requestJson, effectiveRpId, preselectedItemId, preselectedCredentialId, uiState.items, attempt
+            ) {
+                mutableStateOf<List<Pair<LoginItem, PasskeyRecord>>?>(null)
+            }
+            LaunchedEffect(matches) {
+                if (allowedFilter.malformed) {
+                    onFailGet(GET_DOM_DATA_ERROR, "Malformed WebAuthn allowCredentials")
+                    return@LaunchedEffect
+                }
+                matches.value = controller.withPasskeySessionIO(epoch) {
+                    loadPasskeyCandidates(
+                        effectiveRpId, allowedFilter.normalizedIds, allowedFilter.restricted,
+                        preselectedItemId, preselectedCredentialId
                     )
+                }.getOrElse {
+                    candidateLoadFailed = true
+                    return@LaunchedEffect
                 }
             }
-            val allMatches = if (allowedFilter.malformed) {
-                emptyList()
-            } else {
-                controller.matchingPasskeys(
-                    rpId = effectiveRpId,
-                    allowedCredentialIds = allowedFilter.normalizedIds,
-                    restricted = allowedFilter.restricted
-                )
-            }
-            val focusedMatches = if (!preselectedItemId.isNullOrBlank() && !preselectedCredentialId.isNullOrBlank()) {
-                allMatches.filter { (item, pk) ->
-                    item.id == preselectedItemId && pk.credentialId == preselectedCredentialId
-                }.ifEmpty { allMatches }
-            } else {
-                allMatches
-            }
-
-            if (focusedMatches.isEmpty()) {
+            val focusedMatches = matches.value
+            if (focusedMatches == null) {
+                CircularProgressIndicator()
+            } else if (focusedMatches.isEmpty()) {
                 GroupedCard {
                     Text(kfTr("passkey.noMatching", "rpId" to effectiveRpId), color = palette.sub, fontSize = 14.sp)
                 }
@@ -1600,13 +1649,16 @@ private fun PasskeyActivityScreen(
                                             } else {
                                                 MessageDigest.getInstance("SHA-256").digest(clientDataBytes)
                                             }
-                                            val signed = controller.signPasskeyAssertion(
-                                                itemId = item.id,
-                                                credentialId = pk.credentialId,
-                                                rpId = verified.validatedRpId,
-                                                originHost = verified.originHost,
-                                                clientDataHash = cdh
-                                            )
+                                            val signed = controller.withPasskeySessionIO(epoch) {
+                                                signPasskeyAssertion(
+                                                    itemId = item.id,
+                                                    credentialId = pk.credentialId,
+                                                    rpId = verified.validatedRpId,
+                                                    originHost = verified.originHost,
+                                                    clientDataHash = cdh,
+                                                    expectedSessionEpoch = epoch
+                                                )
+                                            }
                                             val respJson = Gson().toJson(
                                                 mapOf(
                                                     "id" to signed.passkey.credentialId,
@@ -1624,12 +1676,15 @@ private fun PasskeyActivityScreen(
                                             )
                                             onCompleteGet(respJson)
                                         }.onFailure { e ->
+                                            if (e is CancellationException) throw e
                                             busy = false
-                                            errorMsg = PasskeyCredentialHelpers.localizedFailureMessage(
-                                                context = context,
-                                                error = e,
-                                                isCreate = false
-                                            )
+                                            val key = PasskeyCredentialHelpers.failureReasonLocaleKey(e, isCreate = false)
+                                            if (key == PasskeyFailureReason.VAULT_STORAGE.localeKey) {
+                                                matches.value = null
+                                                candidateLoadFailed = true
+                                            } else {
+                                                errorMsg = KeyfoldI18n.tr(context, key)
+                                            }
                                         }
                                     }
                                 }

@@ -1,6 +1,8 @@
 //! RFC 4180 compliant, zero-unsafe, panic-free CSV parser supporting UTF-8 BOM,
 //! CRLF/LF newlines, quoted multiline fields, and escaped double quotes (`""`).
 
+use crate::providers::InputIssue;
+
 /// Parses a UTF-8 CSV document into rows of cell strings.
 pub fn parse_csv(input: &str) -> Vec<Vec<String>> {
     read_rows(input).into_iter().map(|row| row.cells).collect()
@@ -8,7 +10,7 @@ pub fn parse_csv(input: &str) -> Vec<Vec<String>> {
 
 struct CsvRow {
     cells: Vec<String>,
-    quote_issue: Option<&'static str>,
+    quote_issue: Option<InputIssue>,
 }
 
 /// OTP columns have the same sensitivity regardless of which CSV provider is selected.
@@ -22,7 +24,7 @@ pub(crate) struct ImportCsv {
     pub(crate) names: Vec<String>,
     rows: Vec<CsvRow>,
     declared_width: usize,
-    header_issue: Option<&'static str>,
+    header_issue: Option<InputIssue>,
     has_password_column: bool,
 }
 
@@ -42,20 +44,20 @@ impl ImportCsv {
     /// A missing delimiter can truncate a value and an unquoted delimiter can split it.
     /// Padding may be empty, but a value without a column name cannot be assigned safely.
     /// Omitting the `password` column entirely differs from an explicit empty cell in a
-    /// declared `password` column and must block overwriting existing passwords (`F1227`).
-    pub(crate) fn rows(&self) -> impl Iterator<Item = (&[String], Option<&'static str>)> {
+    /// declared `password` column. Only the former needs a warning.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (&[String], Option<InputIssue>)> {
         self.rows.iter().map(|CsvRow { cells: row, quote_issue }| {
             // A bad header affects every column mapping.
             let issue = if let Some(reason) = self.header_issue.or(*quote_issue) {
                 Some(reason)
             } else if row.len() < self.declared_width {
-                Some("truncated_csv_row")
+                Some(InputIssue::TruncatedCsvRow)
             } else if row.iter().enumerate().any(|(col, value)| {
                 self.names.get(col).is_none_or(String::is_empty) && !value.trim().is_empty()
             }) {
-                Some("unexpected_csv_data")
+                Some(InputIssue::UnexpectedCsvData)
             } else if !self.has_password_column {
-                Some("missing_password_column")
+                Some(InputIssue::MissingPasswordColumn)
             } else {
                 None
             };
@@ -103,7 +105,7 @@ fn read_rows(input: &str) -> Vec<CsvRow> {
                 } else {
                     rows.push(CsvRow {
                         cells: std::mem::take(&mut row),
-                        quote_issue: bad_quote.then_some("invalid_csv_quote"),
+                        quote_issue: bad_quote.then_some(InputIssue::InvalidCsvQuote),
                     });
                 }
                 bad_quote = false;
@@ -121,7 +123,7 @@ fn read_rows(input: &str) -> Vec<CsvRow> {
     if !row.iter().all(String::is_empty) {
         rows.push(CsvRow {
             cells: row,
-            quote_issue: if in_quotes { Some("truncated_csv_row") } else { bad_quote.then_some("invalid_csv_quote") },
+            quote_issue: if in_quotes { Some(InputIssue::TruncatedCsvRow) } else { bad_quote.then_some(InputIssue::InvalidCsvQuote) },
         });
     }
     rows

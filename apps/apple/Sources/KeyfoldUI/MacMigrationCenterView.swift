@@ -140,7 +140,7 @@ struct MacMigrationCenterDetailView: View {
 
                 // 4. Completion Summary Banner
                 if let report = lastReport {
-                    let isTotalFailure = report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0
+                    let isTotalFailure = report.failedCount > 0 && report.importedCount == 0 && report.skippedCount == 0
                     let isPartialFailure = (report.failedCount > 0 || report.refreshFailed) && !isTotalFailure
                     let tone: CalloutTone = isTotalFailure ? .danger : (isPartialFailure ? .pending : .ok)
                     let title: String = {
@@ -150,24 +150,21 @@ struct MacMigrationCenterDetailView: View {
                         if isPartialFailure {
                             return kfTr(report.refreshFailed ? "migrate.commitRefreshFailed" : "migrate.commitPartial", [
                                 "imported": "\(report.importedCount)",
-                                "updated": "\(report.updatedCount)",
                                 "skipped": "\(report.skippedCount)",
                                 "failed": "\(report.failedCount)",
                             ])
                         }
                         return kfTr("migrate.commitSuccess", [
                             "imported": "\(report.importedCount)",
-                            "updated": "\(report.updatedCount)",
                             "skipped": "\(report.skippedCount)",
                         ])
                     }()
                     let details = (
                         [didShredLastSourceFile ? kfTr("migrate.shredSuccess") : ""]
                         + report.errors
-                        + lastPreviewWarnings
+                        + lastPreviewWarnings.prefix(8).map(MigrationSummaryDTO.warningMessage)
                     )
                         .filter { !$0.isEmpty }
-                        .prefix(8)
                         .joined(separator: "\n")
                     VStack(alignment: .leading, spacing: 10) {
                         DesignCallout(
@@ -176,6 +173,7 @@ struct MacMigrationCenterDetailView: View {
                             message: details,
                             tone: tone
                         )
+                        MigrationWarningDetails(remaining: lastPreviewWarnings.dropFirst(8))
                         if canShredLastSourceFile && !didShredLastSourceFile {
                             Button(role: .destructive) {
                                 showShredConfirmAlert = true
@@ -397,19 +395,17 @@ struct MacMigrationCenterDetailView: View {
                     if prev.summary.skippedCount > 0 {
                         statPill(kfTr("migrate.previewSkipped", ["count": "\(prev.summary.skippedCount)"]))
                     }
-                    if prev.summary.droppedCredentialCount > 0 {
-                        statPill("⚠ \(prev.summary.droppedCredentialCount)")
-                    }
                 }
                 .lineLimit(1)
 
                 if !prev.summary.warnings.isEmpty {
                     DesignCallout(
                         icon: "exclamationmark.triangle.fill",
-                        title: "⚠ \(prev.summary.warnings.count)",
-                        message: prev.summary.warnings.prefix(6).joined(separator: "\n"),
+                        title: kfTr("migrate.previewWarnings"),
+                        message: prev.summary.warnings.prefix(6).map(MigrationSummaryDTO.warningMessage).joined(separator: "\n"),
                         tone: .pending
                     )
+                    MigrationWarningDetails(remaining: prev.summary.warnings.dropFirst(6))
                 }
 
                 // Sample Items Scrollable Preview
@@ -417,7 +413,7 @@ struct MacMigrationCenterDetailView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(prev.items.prefix(60).enumerated()), id: \.offset) { _, it in
                             HStack(spacing: 10) {
-                                Text(it.title)
+                                Text(it.previewTitle)
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(Indigo21.ink)
                                     .lineLimit(1)
@@ -466,7 +462,6 @@ struct MacMigrationCenterDetailView: View {
                         .foregroundStyle(Indigo21.ink)
                     Picker("", selection: $dedupPolicy) {
                         Text(kfTr("migrate.dedupSkip")).tag(MigrationDedupPolicy.skip)
-                        Text(kfTr("migrate.dedupOverwrite")).tag(MigrationDedupPolicy.overwrite)
                         Text(kfTr("migrate.dedupKeepBoth")).tag(MigrationDedupPolicy.keepBoth)
                     }
                     .labelsHidden()
@@ -901,19 +896,17 @@ struct MacMigrationCenterDetailView: View {
             selection.didCommit(token: commitToken, in: vault)
             isCommitting = false
             isBusy = false
-            if report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0 {
+            if report.failedCount > 0 && report.importedCount == 0 && report.skippedCount == 0 {
                 onToast(kfTr("migrate.commitFailed", ["failed": "\(report.failedCount)"]))
             } else if report.failedCount > 0 || report.refreshFailed {
                 onToast(kfTr(report.refreshFailed ? "migrate.commitRefreshFailed" : "migrate.commitPartial", [
                     "imported": "\(report.importedCount)",
-                    "updated": "\(report.updatedCount)",
                     "skipped": "\(report.skippedCount)",
                     "failed": "\(report.failedCount)",
                 ]))
             } else {
                 onToast(kfTr("migrate.commitSuccess", [
                     "imported": "\(report.importedCount)",
-                    "updated": "\(report.updatedCount)",
                     "skipped": "\(report.skippedCount)",
                 ]))
             }

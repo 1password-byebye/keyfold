@@ -24,7 +24,12 @@ pub use providers::cxf::{
     ResolvedDevDatabase, ResolvedDevEndpoint, infer_db_engine_from_url, resolve_dev_database,
     resolve_dev_endpoint, resolve_dev_jump_host,
 };
-pub use providers::urls::url_has_embedded_userinfo;
+pub use providers::database::{
+    DatabaseAddressEdit, DatabaseFields, EndpointEditor, can_save_unbound_endpoint, database_cli_environment,
+    displaced_database_address, preserve_unbound_database_fields,
+    resolve_dev_database_with_port,
+};
+pub use providers::urls::{ServerAddressEdit, SshConnection, resolve_ssh_connection, url_has_embedded_userinfo};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
@@ -176,12 +181,30 @@ pub struct MigratedDevMeta {
     pub ssh_public_key: String,
     pub jump_host: String,
     pub db_engine: String,
+    /// Literal database name, including spaces and percent signs.
     pub database_name: String,
     pub ssl_mode: String,
     pub note_format: String,
 }
 
 impl MigratedDevMeta {
+    /// A note format alone is a display default, not imported content.
+    fn has_content(&self) -> bool {
+        !self.host.trim().is_empty()
+            || !self.port.trim().is_empty()
+            || !self.jump_host.trim().is_empty()
+            || !self.db_engine.trim().is_empty()
+            || !self.database_name.is_empty()
+            || !self.ssl_mode.trim().is_empty()
+            || !self.provider.trim().is_empty()
+            || !self.endpoint.trim().is_empty()
+            || !self.expires_at.trim().is_empty()
+            || !self.env_prefix.trim().is_empty()
+            || !self.scope.trim().is_empty()
+            || !self.ssh_private_key.is_empty()
+            || !self.ssh_public_key.is_empty()
+    }
+
     pub fn to_json(&self) -> JsonValue {
         obj(vec![
             ("provider", jstr(&self.provider)),
@@ -209,6 +232,186 @@ impl MigratedDevMeta {
 /// (`F1117`/`F1123`).
 pub const PRIMARY_PROTECTED_USERNAME_FIELD_ID: &str = "6b657966-6f6c-4470-8075-7365726e6165";
 
+/// Plain template hosts have already been split into lines. A concealed
+/// list keeps the source text and needs its original grammar on every read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HostSyntax {
+    Lines,
+    OnePassword,
+}
+
+/// An unresolved declaration is still a group. Only its own fields may
+/// constrain its addresses, even after a field is renamed or moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ConnectionField {
+    ServerHost(HostSyntax),
+    DatabaseHost(HostSyntax),
+    ServerPort,
+    DatabasePort,
+    Engine,
+    Name,
+    JumpHost,
+    Optional,
+}
+
+impl ConnectionField {
+    /// Whitespace can be the entire name of a database. Hosts and connection
+    /// settings, on the other hand, use surrounding whitespace as formatting.
+    pub(crate) fn has_value(self, raw: &str) -> bool {
+        if self == Self::Name { !raw.is_empty() } else { !raw.trim().is_empty() }
+    }
+
+    pub(crate) fn is_host(self) -> bool {
+        matches!(self, Self::ServerHost(_) | Self::DatabaseHost(_))
+    }
+}
+
+/// Only an importer can assign a service role. The visible field label is
+/// editable and users can independently choose exactly the same label.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RetainedFieldRole {
+    #[default]
+    None,
+    Server,
+    Database,
+    // A host slot may use the explicit connection context. Standalone
+    // service addresses in the same item must stay independent.
+    ServerHost,
+    DatabaseHost,
+    Original,
+    // Only 1Password treats comma and semicolon as address separators.
+    // A protected list keeps its exact text in one field across exchanges.
+    OnePasswordServerList,
+    OnePasswordDatabaseList,
+    OnePasswordServerAlternatives,
+    OnePasswordDatabaseAlternatives,
+    // Protected jump hosts need source-specific validation on exchange.
+    // They do not identify the destination or supply connection settings.
+    JumpHost,
+    OnePasswordJumpList,
+    // An explicitly protected setting is compared with its own service,
+    // but never copied into display metadata.
+    Parameter(ConnectionField),
+    // Validation survives losing a slot. These source values can never
+    // supply a setting or become a candidate for the primary host.
+    Validated(ConnectionField),
+    // The group number links fields within one item. It has no meaning
+    // outside the item and is never compared across imports.
+    Unresolved(ConnectionField, u32),
+}
+
+impl RetainedFieldRole {
+    /// A label edit, move or value edit must keep every character of a
+    /// secret or a database name, including one consisting only of spaces.
+    pub fn preserves_whitespace(self, secret: bool) -> bool {
+        secret || matches!(self, Self::Parameter(ConnectionField::Name) | Self::Unresolved(ConnectionField::Name, _))
+    }
+
+    // Use the existing field UUID, keeping the version and variant intact.
+    const ROLES: [(Self, &'static str, &'static str); 19] = [
+        (Self::Server, "server", "6b667572-6c01-"),
+        (Self::Database, "database", "6b667572-6c02-"),
+        (Self::Original, "original", "6b667572-6c03-"),
+        (Self::OnePasswordServerList, "onePasswordServerList", "6b667572-6c04-"),
+        (Self::OnePasswordDatabaseList, "onePasswordDatabaseList", "6b667572-6c05-"),
+        (Self::ServerHost, "serverHost", "6b667572-6c06-"),
+        (Self::DatabaseHost, "databaseHost", "6b667572-6c07-"),
+        (Self::OnePasswordServerAlternatives, "onePasswordServerAlternatives", "6b667572-6c08-"),
+        (Self::OnePasswordDatabaseAlternatives, "onePasswordDatabaseAlternatives", "6b667572-6c09-"),
+        (Self::Parameter(ConnectionField::ServerPort), "serverPort", "6b667572-6c12-"),
+        (Self::Parameter(ConnectionField::DatabasePort), "databasePort", "6b667572-6c13-"),
+        (Self::Parameter(ConnectionField::Engine), "engine", "6b667572-6c14-"),
+        (Self::Parameter(ConnectionField::Name), "databaseName", "6b667572-6c15-"),
+        (Self::JumpHost, "jumpHost", "6b667572-6c16-"),
+        (Self::OnePasswordJumpList, "onePasswordJumpList", "6b667572-6c17-"),
+        (Self::Validated(ConnectionField::ServerHost(HostSyntax::Lines)), "originalServerHost", "6b667572-6c18-"),
+        (Self::Validated(ConnectionField::DatabaseHost(HostSyntax::Lines)), "originalDatabaseHost", "6b667572-6c19-"),
+        (Self::Validated(ConnectionField::ServerPort), "additionalServerPort", "6b667572-6c1a-"),
+        (Self::Validated(ConnectionField::DatabasePort), "additionalDatabasePort", "6b667572-6c1b-"),
+    ];
+
+    const GROUP_FIELDS: [(ConnectionField, &'static str, &'static str); 10] = [
+        (ConnectionField::ServerHost(HostSyntax::Lines), "serverHost", "6b667572-6c0a-"),
+        (ConnectionField::DatabaseHost(HostSyntax::Lines), "databaseHost", "6b667572-6c0b-"),
+        (ConnectionField::ServerHost(HostSyntax::OnePassword), "onePasswordServerList", "6b667572-6c1c-"),
+        (ConnectionField::DatabaseHost(HostSyntax::OnePassword), "onePasswordDatabaseList", "6b667572-6c1d-"),
+        (ConnectionField::ServerPort, "serverPort", "6b667572-6c0c-"),
+        (ConnectionField::DatabasePort, "databasePort", "6b667572-6c0d-"),
+        (ConnectionField::Engine, "engine", "6b667572-6c0e-"),
+        (ConnectionField::Name, "name", "6b667572-6c0f-"),
+        (ConnectionField::JumpHost, "jumpHost", "6b667572-6c10-"),
+        (ConnectionField::Optional, "optional", "6b667572-6c11-"),
+    ];
+
+    pub fn from_raw(raw: &str) -> Self {
+        if let Some((name, n)) = raw.split_once('-')
+            && let Ok(group @ 0..=0xff_ffff) = n.parse::<u32>()
+            && let Some(&(field, _, _)) = Self::GROUP_FIELDS.iter().find(|(_, key, _)| *key == name)
+        {
+            return Self::Unresolved(field, group);
+        }
+        Self::ROLES.iter().find(|(_, value, _)| *value == raw).map_or(Self::None, |r| r.0)
+    }
+
+    pub fn from_field_id(id: &str) -> Self {
+        if id.len() != 36 || !id.is_ascii() { return Self::None; }
+        let prefix = &id[..14];
+        if let Some(&(field, _, _)) = Self::GROUP_FIELDS.iter().find(|(_, _, p)| prefix.eq_ignore_ascii_case(p))
+            && let Ok(hi) = u32::from_str_radix(&id[15..18], 16)
+            && let Ok(lo) = u32::from_str_radix(&id[20..23], 16)
+        {
+            return Self::Unresolved(field, hi << 12 | lo);
+        }
+        Self::ROLES.iter().find(|(_, _, p)| prefix.eq_ignore_ascii_case(p)).map_or(Self::None, |r| r.0)
+    }
+
+    fn name(self) -> Option<String> {
+        if let Self::Unresolved(field, group) = self {
+            let (_, name, _) = Self::GROUP_FIELDS.iter().find(|r| r.0 == field)?;
+            return Some(format!("{name}-{group}"));
+        }
+        Self::ROLES.iter().find(|r| r.0 == self).map(|r| r.1.to_string())
+    }
+
+    /// File CXF and system exchange use the same item-local identifier.
+    /// The vault field UUID never leaves the vault as an exchange identifier.
+    pub fn exchange_field_id(self, index: usize, plain_text: bool) -> Option<String> {
+        // CXF encodes both URL and text as string. Preserve the editor's
+        // type separately from the connection role, even for identical values.
+        let kind = if plain_text { "text" } else { "url" };
+        Some(format!("keyfold.{kind}.{}.{index}", self.name()?))
+    }
+
+    fn from_exchange_field_id(id: &str) -> Option<(Self, bool)> {
+        let (kind, rest) = id.strip_prefix("keyfold.")?.split_once('.')?;
+        let (name, index) = rest.split_once('.')?;
+        if !matches!(kind, "url" | "text") || index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let role = Self::from_raw(name);
+        (role != Self::None).then_some((role, kind == "text"))
+    }
+
+    /// Mint the vault identity for a retained field, whether created
+    /// during import or when an edit displaces an existing address.
+    pub fn new_field_id(self) -> String {
+        let mut uuid = merge::new_id();
+        if let Self::Unresolved(field, group) = self
+            && let Some((_, _, prefix)) = Self::GROUP_FIELDS.iter().find(|r| r.0 == field)
+        {
+            // 24 bits cover every possible group in a 32 MiB document.
+            // The last 48 random bits and the variant's two free bits
+            // still distinguish fields, including repeats within a group.
+            uuid.replace_range(..prefix.len(), prefix);
+            uuid.replace_range(15..18, &format!("{:03x}", (group >> 12) & 0xfff));
+            uuid.replace_range(20..23, &format!("{:03x}", group & 0xfff));
+        } else if let Some((_, _, prefix)) = Self::ROLES.iter().find(|r| r.0 == self) {
+            uuid.replace_range(..prefix.len(), prefix);
+        }
+        uuid
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct MigratedExtraField {
     /// One of: `question`, `password`, `otp`, `text`, `url`, `email`, `tel`, `address`.
@@ -221,6 +424,8 @@ pub struct MigratedExtraField {
     /// when `username` itself is kept empty (`F1123`).
     #[zeroize(skip)]
     pub is_primary_username: bool,
+    #[zeroize(skip)]
+    pub retained_role: RetainedFieldRole,
 }
 
 impl MigratedExtraField {
@@ -234,6 +439,9 @@ impl MigratedExtraField {
         ];
         if self.is_primary_username {
             members.push(("isPrimaryUsername", JsonValue::Bool(true)));
+        }
+        if let Some(role) = self.retained_role.name() {
+            members.push(("retainedRole", jstr(role)));
         }
         obj(members)
     }
@@ -361,13 +569,9 @@ pub struct MigratedVaultItem {
     pub dev_meta: MigratedDevMeta,
     pub sections: Vec<MigratedFieldSection>,
     pub passkeys: Vec<MigratedPasskey>,
-    /// True when the original source item carried at least one Passkey (even if split onto a
-    /// companion DTO by RP), so `.overwrite` NEVER wipes an existing Login's password when
-    /// overwriting with a passwordless primary DTO from a passkey-bearing source item.
+    /// The original source carried a passkey, possibly placed on a companion item.
     pub source_had_passkeys: bool,
-    /// True when at least one credential of the source item was malformed or refused during
-    /// parsing; under `overwrite`, the merge engine refuses to overwrite an existing healthy
-    /// vault item with a damaged source item (`merge.damaged_source_item`).
+    /// One or more source credentials were malformed or refused during parsing.
     pub has_damaged_credentials: bool,
     /// A validated credential in this batch had conflicting private keys, including
     /// a copy that was removed because its metadata was inconsistent.
@@ -435,7 +639,6 @@ pub struct MigrationSummary {
     pub totp_count: usize,
     pub passkey_count: usize,
     pub skipped_count: usize,
-    pub dropped_credential_count: usize,
     pub vault_names: Vec<String>,
     /// Optional per-vault notes/subtitles preserved from CXF/CXP collections (`F490`).
     pub vault_notes: BTreeMap<String, String>,
@@ -450,23 +653,50 @@ pub struct MigrationSummary {
 }
 
 impl MigrationSummary {
+    /// Providers emit one configuration per OTP field and mirror the primary
+    /// one in totp_secret. Validate the final encoding before counting codes.
+    /// A long encoded issuer can make a valid input unusable for generation.
+    pub(crate) fn for_import(
+        items: &mut [MigratedVaultItem], skipped: usize, mut warnings: Vec<String>,
+    ) -> Self {
+        for item in items.iter_mut() {
+            let mut protected = false;
+            let mut replace_primary = false;
+            for field in item.sections.iter_mut().flat_map(|s| &mut s.fields) {
+                if field.field_type != "otp" || field.value.is_empty() {
+                    continue;
+                }
+                if merge::prepare_single_otp_import(&field.value).is_err() {
+                    field.field_type = "password".into();
+                    protected = true;
+                    replace_primary |= item.totp_secret == field.value;
+                }
+            }
+            if replace_primary {
+                item.totp_secret.zeroize();
+                if let Some(primary) = item.sections.iter().flat_map(|s| &s.fields)
+                    .find(|f| f.field_type == "otp" && !f.value.is_empty())
+                {
+                    item.totp_secret.clone_from(&primary.value);
+                }
+            }
+            if protected {
+                providers::InputIssue::InvalidOtp.warn(&item.title, &mut warnings);
+            }
+        }
+        Self::from_items(items, skipped, warnings)
+    }
+
     pub fn from_items(
         items: &[MigratedVaultItem],
         skipped_count: usize,
         warnings: Vec<String>,
     ) -> Self {
-        let dropped_credential_count = warnings
-            .iter()
-            .filter(|w| {
-                w.starts_with("invalid_passkey_skipped:")
-                    || w.starts_with("unsupported_credential_skipped:")
-                    || w.starts_with("dropped_credential:")
-            })
-            .count();
+        // One credential may produce many warnings. Item counts and
+        // conversion diagnostics are independent.
         let mut s = Self {
             total_items: items.len(),
             skipped_count,
-            dropped_credential_count,
             warnings,
             source_strictly_recognized: true,
             ..Self::default()
@@ -516,10 +746,6 @@ impl MigrationSummary {
             ("passkeyCount", JsonValue::Int(self.passkey_count as i64)),
             ("skippedCount", JsonValue::Int(self.skipped_count as i64)),
             (
-                "droppedCredentialCount",
-                JsonValue::Int(self.dropped_credential_count as i64),
-            ),
-            (
                 "vaultNames",
                 JsonValue::Array(self.vault_names.iter().map(jstr).collect()),
             ),
@@ -533,7 +759,7 @@ impl MigrationSummary {
             ),
             (
                 "warnings",
-                JsonValue::Array(self.warnings.iter().map(jstr).collect()),
+                JsonValue::Array(providers::preview_warnings(&self.warnings)),
             ),
             (
                 "sourceStrictlyRecognized",
@@ -695,6 +921,10 @@ fn validate_base32(raw: &str) -> Option<String> {
 }
 
 fn percent_decode(input: &str) -> String {
+    String::from_utf8_lossy(&percent_decode_bytes(input)).into_owned()
+}
+
+fn percent_decode_bytes(input: &str) -> Vec<u8> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -713,7 +943,7 @@ fn percent_decode(input: &str) -> String {
         }
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn hex_val(b: u8) -> Option<u8> {

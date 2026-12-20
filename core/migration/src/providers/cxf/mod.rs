@@ -17,6 +17,7 @@ mod apple_csv;
 mod audit;
 mod credentials;
 mod document;
+mod endpoints;
 mod export;
 mod fields;
 mod guards;
@@ -40,16 +41,14 @@ pub(super) use apple_csv::has_apple_csv_header;
 use apple_csv::parse_apple_passwords_csv;
 pub use document::parse_cxf_json;
 pub use fields::{is_structured_address_section, keep_address_text};
-pub(crate) use item::extract_host_and_port_from_url;
-pub use item::{
-    ResolvedDevDatabase, ResolvedDevEndpoint, infer_db_engine_from_url, resolve_dev_database,
-    resolve_dev_endpoint, resolve_dev_jump_host,
-};
+pub(crate) use item::{extract_host_and_port_from_url, parse_seed, service_endpoint};
+pub use super::database::{ResolvedDevDatabase, infer_db_engine_from_url, resolve_dev_database};
+pub use item::{ResolvedDevEndpoint, resolve_dev_endpoint, resolve_dev_jump_host};
 pub use export::{
     CxfExportVaultMeta, export_items_to_cxf_json, export_items_to_cxf_json_with_vault_notes,
     export_items_to_cxf_json_with_vaults, export_request_json_to_cxf,
 };
-pub(crate) use limits::{push_bounded_warning, truncate_warn_label};
+pub(crate) use limits::{prioritize_warning, push_bounded_warning, truncate_warn_label};
 pub use schema::{StructureReport, audit_cxf_structure};
 pub(crate) use otp::{fallback_otp_is_damaged, format_totp_value};
 

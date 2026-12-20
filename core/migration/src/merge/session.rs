@@ -3,7 +3,7 @@
 //!
 //! A platform starts a session with the items to commit and the user's choices. The session
 //! answers with one operation at a time (`load`, `checkpoint`, `createVault`, `saveItem`,
-//! `setFavorite`, `shredSource`); the platform performs it against its vault and passes the
+//! `setFavorite`); the platform performs it against its vault and passes the
 //! result to [`MergeSession::step`], which answers with the next operation, until `done` or
 //! `failed`. The platform never decides anything, and it is free to yield, show progress or
 //! cancel between two steps.
@@ -21,7 +21,6 @@ use crate::{MigratedVaultItem, MigrationError};
 
 use super::commit::{CommitOptions, CommitOutcome, commit_migration};
 use super::model::{LoginItem, StoreState, VaultRecord, incoming_item_from_json, text_map};
-use super::preview::{VaultChoice, duplicate_flags};
 use super::store::{
     CreateVaultRequest, ERR_STORE_UNREADABLE, MergeStore, SaveOutcome, SaveRequest, StoreError,
 };
@@ -53,7 +52,7 @@ fn scrub(value: &mut JsonValue) {
     }
 }
 
-fn encode(mut value: JsonValue) -> Text {
+pub(super) fn encode(mut value: JsonValue) -> Text {
     let text = Zeroizing::new(value.to_json_string());
     scrub(&mut value);
     text
@@ -61,10 +60,6 @@ fn encode(mut value: JsonValue) -> Text {
 
 fn count(n: usize) -> JsonValue {
     JsonValue::Int(i64::try_from(n).unwrap_or(i64::MAX))
-}
-
-fn optional(text: Option<&str>) -> JsonValue {
-    text.map(jstr).unwrap_or(JsonValue::Null)
 }
 
 /// A [`MergeStore`] whose every call is a message to the platform and a wait for its reply.
@@ -127,9 +122,7 @@ impl MergeStore for ChannelStore {
     fn save_item(&mut self, req: &SaveRequest) -> Result<SaveOutcome, StoreError> {
         let op = obj(vec![
             ("op", jstr("saveItem")),
-            ("purpose", jstr(req.purpose.as_str())),
-            ("existingId", optional(req.existing_id.as_deref())),
-            ("expectedRevision", optional(req.expected_revision.as_deref())),
+            ("purpose", jstr("create")),
             ("allowDuplicateUsername", JsonValue::Bool(req.allow_duplicate_username)),
             ("item", req.item.to_json()),
         ]);
@@ -201,7 +194,8 @@ fn parse_request(text: &str) -> Result<(Vec<MigratedVaultItem>, CommitOptions), 
                 .ok_or_else(|| malformed(key))
         };
         let opts = CommitOptions {
-            dedup_policy: choice("dedupPolicy", &["skip", "overwrite", "keep_both"])?,
+            dedup_policy: value.get_str("dedupPolicy").and_then(super::DedupPolicy::parse)
+                .ok_or_else(|| malformed("dedupPolicy"))?,
             vault_mode: choice("vaultMode", &["preserve", "single"])?,
             target_vault_id: value
                 .get_str("targetVaultId")
@@ -302,40 +296,18 @@ impl Drop for MergeSession {
     }
 }
 
-/// `{"existing":[stored items], "incoming":[items]}` -> `[true,false,...]`, one flag per
-/// incoming item: whether the vault already holds it. See [`duplicate_flags`].
+/// Preview and commit take the same complete vault snapshot.
 pub fn duplicate_flags_json(request_json: &str) -> Result<String, MigrationError> {
     let mut value = parse_json_checked(request_json).map_err(|_| malformed("duplicate_request"))?;
-    let flags = (|| {
-        let raw = value
-            .get("existing")
-            .and_then(JsonValue::as_array)
-            .ok_or_else(|| malformed("existing"))?;
-        let existing: Vec<LoginItem> = raw.iter().filter_map(LoginItem::from_json).collect();
-        if existing.len() != raw.len() {
-            return Err(malformed("existing"));
-        }
+    let flags = (|| -> Result<_, MigrationError> {
+        let state = value.get("state").and_then(StoreState::from_json).ok_or_else(|| malformed("state"))?;
         let incoming = incoming_items(value.get("incoming"))?;
-        // With a vault mode the answer follows the commit's placement; without one, identical
-        // items count wherever they are stored.
-        let Some(vault_mode) = value.get_str("vaultMode") else {
-            return Ok(duplicate_flags(&existing, &incoming, None));
-        };
-        if !matches!(vault_mode, "preserve" | "single") {
-            return Err(malformed("vaultMode"));
-        }
-        let raw_vaults = value.get("vaults").and_then(JsonValue::as_array).ok_or_else(|| malformed("vaults"))?;
-        let vaults: Vec<VaultRecord> = raw_vaults.iter().filter_map(VaultRecord::from_json).collect();
-        if vaults.len() != raw_vaults.len() {
-            return Err(malformed("vaults"));
-        }
-        let choice = VaultChoice {
-            vaults: &vaults,
-            default_vault_id: value.get_str("defaultVaultId").filter(|s| !s.trim().is_empty()),
-            vault_mode,
-            target_vault_id: value.get_str("targetVaultId").filter(|s| !s.trim().is_empty()),
-        };
-        Ok(duplicate_flags(&existing, &incoming, Some(&choice)))
+        let mode = value.get_str("vaultMode").filter(|m| matches!(*m, "preserve" | "single"))
+            .ok_or_else(|| malformed("vaultMode"))?;
+        let target = value.get_str("targetVaultId").filter(|s| !s.trim().is_empty());
+        let otp = value.get_str("otpFieldLabel").unwrap_or("One-time code");
+        let title = value.get_str("defaultItemTitle").unwrap_or("");
+        Ok(state.duplicate_flags(&incoming, mode, target, otp, title))
     })();
     scrub(&mut value);
     Ok(JsonValue::Array(flags?.into_iter().map(JsonValue::Bool).collect()).to_json_string())

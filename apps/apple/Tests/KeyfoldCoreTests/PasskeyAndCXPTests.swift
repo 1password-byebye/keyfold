@@ -4,6 +4,41 @@ import Foundation
 @testable import KeyfoldCore
 import Testing
 
+@Test func oversizedSystemExchangeFailsBeforeShowingAPreview() throws {
+    guard #available(iOS 26.0, macOS 26.0, *) else { return }
+    let account = ASImportableAccount(
+        id: Data([1]), userName: "test", email: "",
+        fullName: String(repeating: "x", count: RustMigrationCore.maxMigrationFileBytes),
+        collections: [], items: []
+    )
+    let data = ASExportedCredentialData(
+        accounts: [account], formatVersion: .v1, exporterRelyingPartyIdentifier: "app.keyfold",
+        exporterDisplayName: "Fixture", timestamp: Date()
+    )
+    do {
+        _ = try AppleCredentialExchangeBridge.convertToMigrationPreview(data)
+        Issue.record("An oversized system exchange must fail before preview")
+    } catch {
+        #expect(error.localizedDescription == kfTr("migrate.errInputTooLarge"))
+    }
+}
+
+@Test func retainedHostExchangeKeepsTheFieldType() throws {
+    let id = try #require(UUID(uuidString: "6B667572-6C02-4000-8000-000000000001"))
+    let host = ExtraField(id: id, type: .text, label: "Backup", value: "backup.example")
+    let address = ExtraField(id: id, type: .url, label: host.label, value: host.value)
+    let textID = try #require(RustMigrationCore.exchangeFieldID(host, index: 1))
+    let urlID = try #require(RustMigrationCore.exchangeFieldID(address, index: 1))
+    #expect(textID != urlID)
+    let location = "postgresql://db.example:5432/Orders"
+    let renamed = address.updating(label: "Other", value: location)
+    #expect(RustMigrationCore.acceptsURLEdit(for: renamed, value: location))
+    #expect(!RustMigrationCore.acceptsURLEdit(for: renamed, value: location + "?key=value"))
+    let custom = ExtraField(type: .url, label: "Database URL")
+    #expect(!RustMigrationCore.acceptsURLEdit(for: custom, value: location))
+    #expect(RustMigrationCore.acceptsURLEdit(for: custom, value: "https://example.com"))
+}
+
 @MainActor
 @Test func passkeyRegisterSignAutoFillIndexAndCXPImportRules() async throws {
     let tempDir = FileManager.default.temporaryDirectory
@@ -129,7 +164,6 @@ import Testing
 
     let report = vault.commitMigration(preview: preview, dedupPolicy: .skip, vaultMode: .preserveSourceVaults)
     #expect(report.importedCount == 1)
-    #expect(report.updatedCount == 0)
     #expect(report.failedCount == 0)
     let untouchedCF = try #require(vault.items.first(where: { $0.id == existingCloudflare.id }))
     #expect(untouchedCF.password == "OldPassword!123")
@@ -142,7 +176,6 @@ import Testing
     // The same file again under `.skip`: the passkey-only item is now the same item, so nothing is written.
     let reportAgain = vault.commitMigration(preview: preview, dedupPolicy: .skip, vaultMode: .preserveSourceVaults)
     #expect(reportAgain.importedCount == 0)
-    #expect(reportAgain.updatedCount == 0)
     #expect(reportAgain.skippedCount == 1)
     #expect(vault.items.filter { $0.domains == ["cloudflare.com"] }.count == 2)
 
@@ -189,7 +222,7 @@ import Testing
             vaults: vault.vaults,
             items: vault.rehydratedActiveItemsForExport()
         )
-        let converted = AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
+        let converted = try AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
         #expect(converted.summary.passkeyCount == 2)
         #expect(converted.summary.serverCount == 1)
         #expect(converted.summary.databaseCount == 1)
@@ -200,7 +233,7 @@ import Testing
     }
 
     // 7. Regression checks: PasskeySaveTarget.createNew, RP-scoped credentialId dedup,
-    //    a passkey-only item under .overwrite leaving the password login alone, no auto-shred when dropped credentials > 0,
+    //    a passkey-only item during import leaving the password login alone, no auto-shred when dropped credentials > 0,
     //    and lockCurrentSession clearing CXP preview + rotating unlockSessionID!
     let explicitNew = try vault.registerPasskey(
         rpID: "example.org",
@@ -223,7 +256,7 @@ import Testing
         summary: MigrationSummaryDTO(
             totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
             databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 2,
-            skippedCount: 0, droppedCredentialCount: 1, vaultNames: ["Personal"],
+            skippedCount: 0, vaultNames: ["Personal"],
             warnings: ["invalid_passkey_skipped:Broken:bad_der"]
         ),
         items: [
@@ -243,7 +276,7 @@ import Testing
             ),
         ]
     )
-    // Auto-shred MUST be blocked when droppedCredentialCount > 0!
+    // Importing the preview must leave the source file in place.
     let tempCxf = tempDir.appendingPathComponent("should-not-shred.cxf")
     try Data("{}".utf8).write(to: tempCxf)
     let crossRep = vault.commitMigration(
@@ -254,7 +287,7 @@ import Testing
     #expect(crossRep.importedCount == 2)
     #expect(FileManager.default.fileExists(atPath: tempCxf.path))
 
-    // A passkey-only login is its own item under `.overwrite` too: the password login of the same
+    // A passkey-only login is its own item during import too: the password login of the same
     // account keeps its password and its one-time code, and gets no passkey.
     let existingWithTotp = try vault.saveLoginItem(
         itemKind: .login,
@@ -269,7 +302,7 @@ import Testing
         ]
     )
     let ksPk = try RustCryptoCore.passkeyCreate(rpID: "keepsecret.example", userVerified: true)
-    let overwritePreview = MigrationPreviewDTO(
+    let passkeyImportPreview = MigrationPreviewDTO(
         providerId: "cxf",
         detectedFormat: "fido_cxf_v1",
         summary: MigrationSummaryDTO(
@@ -287,9 +320,8 @@ import Testing
             )
         ]
     )
-    let owRep = vault.commitMigration(preview: overwritePreview, dedupPolicy: .overwrite, vaultMode: .singleVault(existingWithTotp.vaultID))
-    #expect(owRep.importedCount == 1)
-    #expect(owRep.updatedCount == 0)
+    let passkeyImportReport = vault.commitMigration(preview: passkeyImportPreview, dedupPolicy: .skip, vaultMode: .singleVault(existingWithTotp.vaultID))
+    #expect(passkeyImportReport.importedCount == 1)
     let preserved = try #require(vault.items.first(where: { $0.id == existingWithTotp.id }))
     #expect(preserved.password == "KeepMyPassword!77")
     #expect(preserved.primaryOTPField?.value == "JBSWY3DPEHPK3PXP")
@@ -357,9 +389,8 @@ import Testing
         ]
     )
     let multiSkipRep = vault.commitMigration(preview: multiRpSkipPreview, dedupPolicy: .skip, vaultMode: .singleVault(existingWithTotp.vaultID))
-    #expect(multiSkipRep.skippedCount == 1)
-    #expect(multiSkipRep.updatedCount == 0)
-    #expect(multiSkipRep.importedCount == 0)
+    #expect(multiSkipRep.skippedCount == 0)
+    #expect(multiSkipRep.importedCount == 1)
     let afterMultiSkip = try #require(vault.items.first(where: { $0.id == existingWithTotp.id }))
     #expect(afterMultiSkip.domains == ["keepsecret.example"])
     #expect(afterMultiSkip.passkeys.isEmpty)
@@ -386,7 +417,7 @@ import Testing
     // 9. Round 3 regressions:
     //    (a) Invalid empty userHandle rejected;
     //    (b) A passkey-only login is never a duplicate of a password login, on a.co.ke or b.co.ke;
-    //    (c) Nothing of it (passkey, field, address) lands on that password login under `.overwrite`;
+    //    (c) Nothing of it (passkey, field, address) lands on that password login during import;
     //    (d) A skipped item keeps the source file, and `.skip` leaves the stored item entirely alone!
     #expect(throws: PasskeyVaultError.invalidUserHandle) {
         _ = try vault.registerPasskey(
@@ -419,7 +450,7 @@ import Testing
         )]
     )
     #expect(vault.migrationDuplicateCount(for: keBPreview) == 0)
-    let keBRep = vault.commitMigration(preview: keBPreview, dedupPolicy: .overwrite, vaultMode: .preserveSourceVaults)
+    let keBRep = vault.commitMigration(preview: keBPreview, dedupPolicy: .skip, vaultMode: .preserveSourceVaults)
     #expect(keBRep.importedCount == 1)
 
     let keAPreview = MigrationPreviewDTO(
@@ -441,9 +472,8 @@ import Testing
         )]
     )
     #expect(vault.migrationDuplicateCount(for: keAPreview) == 0)
-    let keARep = vault.commitMigration(preview: keAPreview, dedupPolicy: .overwrite, vaultMode: .singleVault(coKeA.vaultID))
+    let keARep = vault.commitMigration(preview: keAPreview, dedupPolicy: .skip, vaultMode: .singleVault(coKeA.vaultID))
     #expect(keARep.importedCount == 1)
-    #expect(keARep.updatedCount == 0)
     let untouchedKeA = try #require(vault.items.first(where: { $0.id == coKeA.id }))
     #expect(untouchedKeA.domains == ["a.co.ke"])
     #expect(untouchedKeA.passkeys.isEmpty)
@@ -463,7 +493,7 @@ import Testing
         summary: MigrationSummaryDTO(
             totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
             databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-            skippedCount: 0, droppedCredentialCount: 0, vaultNames: ["Personal"], warnings: [], sourceStrictlyRecognized: true
+            skippedCount: 0, vaultNames: ["Personal"], warnings: [], sourceStrictlyRecognized: true
         ),
         items: [MigratedVaultItemDTO(
             sourceId: "ke-a-new-pw", sourceVault: "Personal", sourceCategory: "Login",
@@ -477,9 +507,8 @@ import Testing
         preview: skipWithSecretPreview, dedupPolicy: .skip,
         vaultMode: .singleVault(coKeA.vaultID)
     )
-    #expect(skipSecRep.skippedCount == 1)
-    #expect(skipSecRep.updatedCount == 0)
-    #expect(skipSecRep.importedCount == 0)
+    #expect(skipSecRep.skippedCount == 0)
+    #expect(skipSecRep.importedCount == 1)
     #expect(FileManager.default.fileExists(atPath: skipSecretFile.path))
     let skippedKeA = try #require(vault.items.first(where: { $0.id == coKeA.id }))
     #expect(skippedKeA.password == "KenyaPassword!1")
@@ -575,7 +604,7 @@ import Testing
 
     // 11. Round 5 regressions:
     //     (a) registerPasskey's `created.privateKeyPkcs8` is empty/redacted (`F144`);
-    //     (b) Overwrite with new password scoped only to `narrow-a.example` does NOT widen to `narrow-b.example` (`F148`);
+    // A new password with a narrower scope keeps only its own sites.
     //     (c) Lock + re-unlock keeps vault.items redacted while still signing assertions (`F141`);
     //     (d) triggerConcurrentConflictDemo preserves passkey private keys across both branches (`F145`);
     //     (e) URL-less secureNote.password roundtrips through Apple CXP (`F153`).
@@ -606,9 +635,10 @@ import Testing
             passkeys: [PasskeyRecord(credentialId: narrowPk.credentialID.base64URLEncodedString(), rpId: "narrow-a.example", userHandle: "YQ", userName: "alice@narrow.example", privateKeyPkcs8: narrowPk.privateKeyPkcs8.base64URLEncodedString())]
         )]
     )
-    let narrowRep = vault.commitMigration(preview: narrowPreview, dedupPolicy: .overwrite, vaultMode: .singleVault(narrowOld.vaultID))
-    #expect(narrowRep.updatedCount == 1)
-    let narrowAfter = try #require(vault.items.first(where: { $0.id == narrowOld.id }))
+    let narrowRep = vault.commitMigration(preview: narrowPreview, dedupPolicy: .skip, vaultMode: .singleVault(narrowOld.vaultID))
+    #expect(narrowRep.importedCount == 1)
+    #expect(vault.items.first(where: { $0.id == narrowOld.id })?.password == narrowOld.password)
+    let narrowAfter = try #require(vault.items.first(where: { $0.id != narrowOld.id && $0.password == "NewNarrowPassword!2" }))
     #expect(narrowAfter.password == "NewNarrowPassword!2")
     #expect(narrowAfter.domains == ["narrow-a.example"])
     #expect(narrowAfter.passkeys.map(\.credentialId) == [narrowPk.credentialID.base64URLEncodedString()])
@@ -628,17 +658,17 @@ import Testing
             vaults: vault.vaults,
             items: [noteWithPw]
         )
-        let convNote = AppleCredentialExchangeBridge.convertToMigrationPreview(expNote)
+        let convNote = try AppleCredentialExchangeBridge.convertToMigrationPreview(expNote)
         let back = try #require(convNote.items.first(where: { $0.title == "Safe Combo" }))
         #expect(back.itemKind == "secureNote")
         #expect(back.password == "Safe-Combo-R5!")
     }
 
     // 12. Round 6 regressions:
-    //     (a) `F168`: Existing `[a, b]` + `b` passkey overwritten by new password for `[a]` keeps `["a"]`;
-    //     (b) `F169`: Non-passkey existing `a` + TOTP overwritten by `[a, b]` password keeps `["a"]`;
+    // A new password with a narrower scope keeps only its own sites.
+    // The original OTP keeps its initial site, even when a new password lists more sites.
     //     (c) `F172`: Skip-mode duplicate passkey with differing private key blocks auto-shred;
-    //     (d) `F176`: Overwrite compatible duplicate passkey without HMAC preserves existing HMAC;
+    // A passkey with different HMAC metadata is stored independently.
     //     (e) `F175` + `F187` + `R029`: Apple CXP thin Rust bridge roundtrips UV-only HMAC safely (no
     //         fabricated `credentialWithoutUV`), preserves un-issuered OTP account without synthesizing
     //         issuer from label or replacing with item username, and keeps SecureNote+TOTP as secureNote!
@@ -672,13 +702,14 @@ import Testing
             isFavorite: false, devMeta: DevCredentialMeta(), sections: [], passkeys: []
         )]
     )
-    let r6Rep168 = vault.commitMigration(preview: r6IncomingPwOnly, dedupPolicy: .overwrite, vaultMode: .singleVault(r6Existing.vaultID))
-    #expect(r6Rep168.updatedCount == 1)
-    let r6After168 = try #require(vault.items.first(where: { $0.id == r6Existing.id }))
+    let r6Rep168 = vault.commitMigration(preview: r6IncomingPwOnly, dedupPolicy: .skip, vaultMode: .singleVault(r6Existing.vaultID))
+    #expect(r6Rep168.importedCount == 1)
+    #expect(vault.items.first(where: { $0.id == r6Existing.id })?.password == r6Existing.password)
+    let r6After168 = try #require(vault.items.first(where: { $0.id != r6Existing.id && $0.password == "NewR6Password!2" }))
     #expect(r6After168.password == "NewR6Password!2")
     #expect(r6After168.domains == ["r6-a.example"])
 
-    // `F169`: Non-passkey existing Login with TOTP overwritten by `[r6-otp.example, evil.example]` password
+    // The original OTP keeps its initial site, even when a new password lists more sites.
     let r6OtpBase = try vault.saveLoginItem(
         itemKind: .login,
         title: "R6 NonPasskey OTP",
@@ -687,7 +718,7 @@ import Testing
         password: "OldOtpPassword!1",
         sections: [FieldSection(name: "", fields: [ExtraField(type: .otp, label: "TOTP", value: "JBSWY3DPEHPK3PXP")])]
     )
-    let r6OtpOverwrite = MigrationPreviewDTO(
+    let r6OtpImport = MigrationPreviewDTO(
         providerId: "cxf",
         detectedFormat: "fido_cxf_v1",
         summary: MigrationSummaryDTO(
@@ -702,12 +733,12 @@ import Testing
             isFavorite: false, devMeta: DevCredentialMeta(), sections: [], passkeys: []
         )]
     )
-    let r6Rep169 = vault.commitMigration(preview: r6OtpOverwrite, dedupPolicy: .overwrite, vaultMode: .singleVault(r6OtpBase.vaultID))
-    #expect(r6Rep169.updatedCount == 1)
+    let r6Rep169 = vault.commitMigration(preview: r6OtpImport, dedupPolicy: .skip, vaultMode: .singleVault(r6OtpBase.vaultID))
+    #expect(r6Rep169.importedCount == 1)
     let r6After169 = try #require(vault.items.first(where: { $0.id == r6OtpBase.id }))
     #expect(r6After169.domains == ["r6-otp.example"])
 
-    // `F176` & `F172`: Overwrite preserves existing HMAC on matching passkey; skip-mode privateKey mismatch blocks shred
+    // A passkey with different HMAC metadata is stored independently.
     let r6HmacPk1 = try RustCryptoCore.passkeyCreate(rpID: "r6-hmac.example", userVerified: true)
     let r6HmacPk2 = try RustCryptoCore.passkeyCreate(rpID: "r6-hmac.example", userVerified: true)
     let r6HmacCid = r6HmacPk1.credentialID.base64URLEncodedString()
@@ -742,9 +773,9 @@ import Testing
             )]
         )]
     )
-    let r6HmacNoExtRep = vault.commitMigration(preview: r6HmacNoExtPreview, dedupPolicy: .overwrite, vaultMode: .singleVault(r6HmacSaved.vaultID))
-    #expect(r6HmacNoExtRep.updatedCount == 1)
-    #expect(vault.items.filter { $0.title == "R6 HMAC Keep" }.count == 1)
+    let r6HmacNoExtRep = vault.commitMigration(preview: r6HmacNoExtPreview, dedupPolicy: .skip, vaultMode: .singleVault(r6HmacSaved.vaultID))
+    #expect(r6HmacNoExtRep.importedCount == 1)
+    #expect(vault.items.filter { $0.title == "R6 HMAC Keep" }.count == 2)
     let r6ExportCxf = try vault.exportVaultAsCxfData()
     let r6ExportStr = String(decoding: r6ExportCxf, as: UTF8.self)
     #expect(r6ExportStr.contains("AQIDBA") && r6ExportStr.contains("BQYHCA"))
@@ -774,7 +805,7 @@ import Testing
         vaultMode: .preserveSourceVaults
     )
     #expect(r6ConflictRep.failedCount == 1)
-    #expect(r6ConflictRep.importedCount == 0 && r6ConflictRep.updatedCount == 0)
+    #expect(r6ConflictRep.importedCount == 0)
     #expect(r6ConflictRep.errors.contains(where: { $0.contains(kfTr("migrate.errPasskeyConflict")) }))
     #expect(FileManager.default.fileExists(atPath: r6ConflictFile.path))
 
@@ -825,7 +856,7 @@ import Testing
             vaults: vault.vaults,
             items: [uvOnlyItem, noteWithPwAndOtp]
         )
-        let convR6 = AppleCredentialExchangeBridge.convertToMigrationPreview(expR6)
+        let convR6 = try AppleCredentialExchangeBridge.convertToMigrationPreview(expR6)
         let uvBack = try #require(convR6.items.first(where: { $0.title == "UV Only Passkey" }))
         #expect(uvBack.passkeys.first?.hmacSecret.isEmpty == true)
         // `F187`: Un-issuered `bob-only` OTP MUST keep `bob-only` account without injecting `Auth Label` or `alice`!
@@ -843,9 +874,9 @@ import Testing
         //     (b) `F198`: Passwordless SecureNote with TOTP roundtrips as `secureNote`;
         //     (c) `F205`: TOTP with explicit `issuer == username` preserves BOTH across CXP roundtrip;
         //     (d) `F191`: `registerPasskey` on password Login NEVER widens `domains`;
-        //     (e) `F196` + `F199`: Overwrite with NEW private key & empty HMAC does NOT inherit stale HMAC;
-        //     (f) `F200`: Compatible duplicate overwrite merges credWithUV/credWithoutUV field-wise;
-        //     (g) `F206` + `F207`: Section-scoped custom fields & whitespace-only secrets preserved on overwrite!
+        // A different private key for the same credential is rejected.
+        // A passkey with different HMAC metadata is stored independently.
+        // The existing sections and whitespace-only secrets remain untouched.
         #expect(AppleCredentialExchangeBridge.omittedHmacPasskeyCount(in: [uvOnlyItem]) == 1)
 
         let noteOtpOnly = LoginItem(
@@ -864,7 +895,7 @@ import Testing
         let expR7Note = AppleCredentialExchangeBridge.buildExportedCredentialData(
             profile: prof, vaults: vault.vaults, items: [noteOtpOnly]
         )
-        let convR7Note = AppleCredentialExchangeBridge.convertToMigrationPreview(expR7Note)
+        let convR7Note = try AppleCredentialExchangeBridge.convertToMigrationPreview(expR7Note)
         let backR7Note = try #require(convR7Note.items.first(where: { $0.title == "OTP Only Note R7" }))
         #expect(backR7Note.itemKind == "secureNote")
         #expect(backR7Note.totpSecret.contains("GitHub:github"))
@@ -912,7 +943,7 @@ import Testing
             passkeys: []
         )]
     )
-    _ = vault.commitMigration(preview: r7SecPreview, dedupPolicy: .overwrite, vaultMode: .singleVault(r7Base.vaultID))
+    _ = vault.commitMigration(preview: r7SecPreview, dedupPolicy: .skip, vaultMode: .singleVault(r7Base.vaultID))
     let r7AfterSec = try #require(vault.items.first(where: { $0.id == r7Base.id }))
     #expect(r7AfterSec.sections.contains(where: { $0.name == "Production" && $0.fields.contains(where: { $0.value == "prod-secret" }) }))
     #expect(r7AfterSec.sections.contains(where: { $0.name == "Test" && $0.fields.contains(where: { $0.label == "SpacePIN" && $0.value == "   " }) }))
@@ -936,7 +967,7 @@ import Testing
             )]
         )]
     )
-    _ = vault.commitMigration(preview: r7HmacUvOnly, dedupPolicy: .overwrite, vaultMode: .singleVault(r6HmacSaved.vaultID))
+    _ = vault.commitMigration(preview: r7HmacUvOnly, dedupPolicy: .skip, vaultMode: .singleVault(r6HmacSaved.vaultID))
     let r7AfterUv = try #require(vault.rehydratedActiveItemsForExport().first(where: { $0.id == r6HmacSaved.id }))
     #expect(r7AfterUv.passkeys.first?.hmacSecret == "AQIDBA:BQYHCA")
 
@@ -959,9 +990,9 @@ import Testing
         )]
     )
     // The same passkey with another private key does not replace the stored one, not even under
-    // "overwrite": the stored key and its HMAC secrets stay, and the item is reported as failed.
-    let r7NewKeyRep = vault.commitMigration(preview: r7NewKeyNoHmac, dedupPolicy: .overwrite, vaultMode: .singleVault(r6HmacSaved.vaultID))
-    #expect(r7NewKeyRep.failedCount == 1 && r7NewKeyRep.updatedCount == 0)
+    // "skip": the stored key and its HMAC secrets stay, and the item is reported as failed.
+    let r7NewKeyRep = vault.commitMigration(preview: r7NewKeyNoHmac, dedupPolicy: .skip, vaultMode: .singleVault(r6HmacSaved.vaultID))
+    #expect(r7NewKeyRep.failedCount == 1)
     let r7AfterNewKey = try #require(vault.rehydratedActiveItemsForExport().first(where: { $0.id == r6HmacSaved.id }))
     #expect(r7AfterNewKey.passkeys.first?.privateKeyPkcs8 == r6HmacKeyA)
     #expect(r7AfterNewKey.passkeys.first?.hmacSecret == "AQIDBA:BQYHCA")
@@ -994,7 +1025,7 @@ import Testing
         let expColon = AppleCredentialExchangeBridge.buildExportedCredentialData(
             profile: prof, vaults: vault.vaults, items: [colonOtpItem]
         )
-        let convColon = AppleCredentialExchangeBridge.convertToMigrationPreview(expColon)
+        let convColon = try AppleCredentialExchangeBridge.convertToMigrationPreview(expColon)
         let backColon = try #require(convColon.items.first(where: { $0.title == "Colon Issuer R8" }))
         #expect(backColon.totpSecret.contains("ACME%3ASSO:alice"))
         #expect(!backColon.totpSecret.contains("SSO%3Aalice"))
@@ -1031,7 +1062,7 @@ import Testing
     )
     let r8PrioRep = vault.commitMigration(preview: r8PrioPrev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID))
     #expect(r8PrioRep.importedCount == 1)
-    #expect(r8PrioRep.skippedCount == 0 && r8PrioRep.updatedCount == 0)
+    #expect(r8PrioRep.skippedCount == 0)
     let r8AAfter = try #require(vault.items.first(where: { $0.id == r8A.id }))
     #expect(r8AAfter.passkeys.isEmpty)
     let r8BAfter = try #require(vault.items.first(where: { $0.id == r8B.id }))
@@ -1050,7 +1081,7 @@ import Testing
         summary: MigrationSummaryDTO(
             totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
             databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-            skippedCount: 0, droppedCredentialCount: 0, vaultNames: ["Personal"], warnings: [], sourceStrictlyRecognized: true
+            skippedCount: 0, vaultNames: ["Personal"], warnings: [], sourceStrictlyRecognized: true
         ),
         items: [MigratedVaultItemDTO(
             sourceId: "r8-uh", sourceVault: "Personal", sourceCategory: "Passkey",
@@ -1061,7 +1092,7 @@ import Testing
         )]
     )
     let r8UhRep = vault.commitMigration(preview: r8UhPrev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID))
-    #expect(r8UhRep.skippedCount == 1)
+    #expect(r8UhRep.importedCount == 1)
     #expect(FileManager.default.fileExists(atPath: r8UhFile.path))
     #expect(vault.items.first(where: { $0.id == r8Reimported.id })?.passkeys.map(\.userHandle) == [r8BPk.userHandle])
 
@@ -1119,8 +1150,8 @@ import Testing
     do {
         let dirA = tempDir.appendingPathComponent("sync-r8-a", isDirectory: true)
         let dirB = tempDir.appendingPathComponent("sync-r8-b", isDirectory: true)
-        let devA = VaultController(storage: try EncryptedVaultStorage(rootDirectory: dirA))
-        let devB = VaultController(storage: try EncryptedVaultStorage(rootDirectory: dirB))
+        let devA = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirA))
+        let devB = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirB))
         let syncPw = "apple-r8-sync-pw-2026!"
         _ = try await devA.createIdentity(displayName: "R8A", glyph: .user, masterPassword: syncPw, requireBiometry: false)
         let (portB, _, _) = try await devB.startReceivingPairing(advertiseBonjour: false)
@@ -1195,14 +1226,14 @@ import Testing
         let expEnc = AppleCredentialExchangeBridge.buildExportedCredentialData(
             profile: prof, vaults: vault.vaults, items: [encColonOtp]
         )
-        let convEnc = AppleCredentialExchangeBridge.convertToMigrationPreview(expEnc)
+        let convEnc = try AppleCredentialExchangeBridge.convertToMigrationPreview(expEnc)
         let backEnc = try #require(convEnc.items.first(where: { $0.title == "Encoded Colon OTP R9" }))
         #expect(backEnc.totpSecret.contains("Issuer:alice"))
         #expect(!backEnc.totpSecret.contains("Issuer%3Aalice"))
     }
 
     //     (b) `F233`: Bob ALREADY owns passkey X; importing Alice's basic-auth + the same passkey X
-    //         with `.overwrite` MUST NOT overwrite Bob, and Alice is stored as she came, X included!
+    //         leaves Bob unchanged, and Alice is stored as she came, X included!
     let r9Bob = try vault.saveLoginItem(
         vaultID: r8A.vaultID, itemKind: .login, title: "R9 Bob Owns X",
         domains: ["r9-f233.example"], username: "bob", password: "BobOriginalPw!9"
@@ -1231,7 +1262,7 @@ import Testing
             passkeys: [r9BobPk]
         )]
     )
-    _ = vault.commitMigration(preview: r9MixedPrev, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID))
+    _ = vault.commitMigration(preview: r9MixedPrev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID))
     let r9BobAfter = try #require(vault.items.first(where: { $0.id == r9Bob.id }))
     #expect(r9BobAfter.username == "bob")
     #expect(r9BobAfter.password == "BobOriginalPw!9")
@@ -1319,9 +1350,7 @@ import Testing
     )
     #expect(FileManager.default.fileExists(atPath: r10ApiFile.path))
 
-    //     (c) `F257`: Overwriting Alice with explicit `[a.r10-f257.example, b.r10-f257.example]` + new
-    //         password + a `b.r10-f257.example` passkey named for Bob MUST keep BOTH explicit domains,
-    //         and the passkey stays on the item that brought it!
+    // The new record keeps both declared sites and its passkey. The original stays intact.
     let r10F257Alice = try vault.saveLoginItem(
         vaultID: r8A.vaultID, itemKind: .login, title: "R10 F257 Alice",
         domains: ["a.r10-f257.example"], username: "alice_f257", password: "OldPw"
@@ -1350,8 +1379,9 @@ import Testing
             passkeys: [r10BobPk]
         )]
     )
-    _ = vault.commitMigration(preview: r10F257Prev, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID))
-    let r10F257After = try #require(vault.items.first(where: { $0.id == r10F257Alice.id }))
+    _ = vault.commitMigration(preview: r10F257Prev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID))
+    #expect(vault.items.first(where: { $0.id == r10F257Alice.id })?.password == r10F257Alice.password)
+    let r10F257After = try #require(vault.items.first(where: { $0.id != r10F257Alice.id && $0.password == "NewPw257" }))
     #expect(r10F257After.domains.contains("a.r10-f257.example"))
     #expect(r10F257After.domains.contains("b.r10-f257.example"))
     #expect(r10F257After.password == "NewPw257")
@@ -1393,8 +1423,7 @@ import Testing
     #expect(r10F258Items.first(where: { $0.id == r10F258Owner.id })?.username == "alice_f258_renamed")
     #expect(r10F258Items.first(where: { $0.id != r10F258Owner.id })?.username == "alice_f258")
 
-    //     (e) `F265`: An overwrite in a vault other than the default one, with `isFavorite = true`,
-    //         toggles favorite on `saved.vaultID`!
+    // An imported star belongs to the new item in the chosen vault.
     let r10SecondVault = try vault.createVault(name: "R10 Favorite Vault", icon: .work, color: .teal)
     let r10FavItem = try vault.saveLoginItem(
         vaultID: r10SecondVault.id, itemKind: .login, title: "R10 CrossVault Fav",
@@ -1424,18 +1453,19 @@ import Testing
             passkeys: [r10FavPk]
         )]
     )
-    let r10FavRep = vault.commitMigration(preview: r10FavPrev, dedupPolicy: .overwrite, vaultMode: .singleVault(r10SecondVault.id))
-    #expect(r10FavRep.updatedCount == 1)
+    let r10FavRep = vault.commitMigration(preview: r10FavPrev, dedupPolicy: .skip, vaultMode: .singleVault(r10SecondVault.id))
+    #expect(r10FavRep.importedCount == 1)
     let r10FavAfter = try #require(vault.items.first(where: { $0.id == r10FavItem.id }))
     #expect(r10FavAfter.vaultID == r10SecondVault.id)
-    #expect(r10FavAfter.isFavorite == true)
+    #expect(!r10FavAfter.isFavorite)
+    #expect(vault.items.contains { $0.vaultID == r10SecondVault.id && $0.password == "Pw2" && $0.isFavorite })
 
     //     (f) `F266` (chunked `commitMigrationAsync` > 15 items shares persistent dedup index) & `F267` (whitespace password):
     let chunkedItems: [MigratedVaultItemDTO] = (0..<18).map { idx in
         MigratedVaultItemDTO(
             sourceId: "r10-chunk-\(idx)", sourceVault: "Personal", sourceCategory: "Login",
             itemKind: "login", title: "Chunk \(idx % 16)", domains: ["chunk-\(idx % 16).r10.example"],
-            username: "u\(idx % 16)", password: "pw-\(idx)", totpSecret: "", notes: "",
+            username: "u\(idx % 16)", password: "pw-\(idx % 16)", totpSecret: "", notes: "",
             isFavorite: false, devMeta: DevCredentialMeta(), sections: [], passkeys: []
         )
     }
@@ -1507,7 +1537,7 @@ import Testing
     r11ChunkItems.append(MigratedVaultItemDTO(
         sourceId: "r11-alice-late", sourceVault: "Personal", sourceCategory: "Login",
         itemKind: "login", title: "R11 F270 Target", domains: ["r11-f270.example"],
-        username: "alice_f270", password: "OverwriteAlicePw", totpSecret: "", notes: "",
+        username: "alice_f270", password: "ImportedAlicePw", totpSecret: "", notes: "",
         isFavorite: false, devMeta: DevCredentialMeta(), sections: [], passkeys: []
     ))
     let r11F270Prev = MigrationPreviewDTO(
@@ -1536,14 +1566,15 @@ import Testing
             return error
         }
     }
-    _ = await vault.commitMigrationAsync(preview: r11F270Prev, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID))
+    _ = await vault.commitMigrationAsync(preview: r11F270Prev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID))
     let r11F270Refusal = await concurrentMutator.value
     if case .importInProgress? = r11F270Refusal as? VaultActionError {} else {
         Issue.record("the edit during the import was not refused: \(String(describing: r11F270Refusal))")
     }
     let r11F270After = try #require(vault.items.first(where: { $0.id == r11F270Target.id }))
     #expect(r11F270After.username == "alice_f270")
-    #expect(r11F270After.password == "OverwriteAlicePw")
+    #expect(r11F270After.password == r11F270Target.password)
+    #expect(vault.items.contains { $0.username == "alice_f270" && $0.password == "ImportedAlicePw" })
 
     //     (c) `F278`: Apple CXP export preserves distinct colon-boundary & case TOTPs!
     if #available(iOS 26.4, macOS 26.4, *) {
@@ -1561,15 +1592,14 @@ import Testing
         let expTotp = AppleCredentialExchangeBridge.buildExportedCredentialData(
             profile: prof, vaults: vault.vaults, items: [totpMulti]
         )
-        let convTotp = AppleCredentialExchangeBridge.convertToMigrationPreview(expTotp)
+        let convTotp = try AppleCredentialExchangeBridge.convertToMigrationPreview(expTotp)
         let backTotp = try #require(convTotp.items.first(where: { $0.title == "CXP TOTP Boundary R11" }))
         let otpFields = backTotp.sections.flatMap(\.fields).filter { $0.type == "otp" }
         #expect(otpFields.count == 3)
     }
 
     // 17. Round 12 regressions (`F285`, `F286`, `F287`, `F288`, `F289`, `F290`, `F291`):
-    //     (a) `F285`: Overwrite with preserved TOTP intersects domains AND blocks auto-shred when
-    //         explicit incoming domain `b.r12-f285.example` is excluded!
+    // An imported password cannot widen the scope of an existing TOTP.
     let r12F285Base = try vault.saveLoginItem(
         vaultID: r8A.vaultID, itemKind: .login, title: "R12 F285 Overwrite",
         domains: ["a.r12-f285.example"], username: "alice_f285", password: "OldPw285",
@@ -1593,7 +1623,7 @@ import Testing
         )]
     )
     let r12F285Rep = vault.commitMigration(
-        preview: r12F285Prev, dedupPolicy: .overwrite,
+        preview: r12F285Prev, dedupPolicy: .skip,
         vaultMode: .singleVault(r8A.vaultID)
     )
     #expect(FileManager.default.fileExists(atPath: r12F285File.path))
@@ -1721,7 +1751,7 @@ import Testing
         let expR13 = AppleCredentialExchangeBridge.buildExportedCredentialData(
             profile: prof, vaults: vault.vaults, items: [r13Bookmark, r13OldPkItem]
         )
-        let convR13 = AppleCredentialExchangeBridge.convertToMigrationPreview(expR13)
+        let convR13 = try AppleCredentialExchangeBridge.convertToMigrationPreview(expR13)
         let backBm = try #require(convR13.items.first(where: { $0.title == "R13 CXP Bookmark" }))
         #expect(backBm.itemKind == "login")
         #expect(backBm.domains == ["bookmark-r13.example"])
@@ -1811,7 +1841,7 @@ import Testing
         let expR14 = AppleCredentialExchangeBridge.buildExportedCredentialData(
             profile: prof, vaults: vault.vaults, items: [r14MigTotpItem, r14TitleOnly, r14EnvNote]
         )
-        let convR14 = AppleCredentialExchangeBridge.convertToMigrationPreview(expR14)
+        let convR14 = try AppleCredentialExchangeBridge.convertToMigrationPreview(expR14)
         let backMig = try #require(convR14.items.first(where: { $0.title == "R14 Migration URI OTP" }))
         let backOtp = try #require(backMig.sections.flatMap(\.fields).first(where: { $0.type == "otp" }))
         #expect(backOtp.value.contains("JBSWY3DPEHPK3PXP"))
@@ -1865,7 +1895,7 @@ import Testing
         ]
     )
     let f327Rep = vault.commitMigration(preview: f327Prev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID))
-    #expect(f327Rep.skippedCount == 1 && f327Rep.importedCount == 1 && f327Rep.updatedCount == 0)
+    #expect(f327Rep.skippedCount == 0 && f327Rep.importedCount == 2)
     #expect(vault.items.first(where: { $0.id == f327Alice.id })?.passkeys.isEmpty == true)
     let f327Lower = try #require(vault.items.first(where: { $0.domains.contains("f327.example") && $0.username == "alice" }))
     #expect(f327Lower.password == "PwLower327")
@@ -1926,7 +1956,7 @@ import Testing
         let expR15 = AppleCredentialExchangeBridge.buildExportedCredentialData(
             profile: prof, vaults: vault.vaults, items: [r15OtpItem]
         )
-        let convR15 = AppleCredentialExchangeBridge.convertToMigrationPreview(expR15)
+        let convR15 = try AppleCredentialExchangeBridge.convertToMigrationPreview(expR15)
         let backR15 = try #require(convR15.items.first(where: { $0.title == "R15 Seven Digit OTP" }))
         // Must NOT be silently coerced into a 6-digit `totp` credential!
         #expect(backR15.totpSecret.isEmpty)
@@ -2061,7 +2091,7 @@ import Testing
         let expR16 = AppleCredentialExchangeBridge.buildExportedCredentialData(
             profile: prof, vaults: vault.vaults, items: [shortOtpItem, multiGaItem]
         )
-        let convR16 = AppleCredentialExchangeBridge.convertToMigrationPreview(expR16)
+        let convR16 = try AppleCredentialExchangeBridge.convertToMigrationPreview(expR16)
         let backShort = try #require(convR16.items.first(where: { $0.title == "R16 Short OTP" }))
         #expect(backShort.totpSecret.isEmpty)
         let hasShortConcealed = backShort.sections.flatMap(\.fields).contains(where: {
@@ -2344,7 +2374,7 @@ import Testing
         summary: MigrationSummaryDTO(
             totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
             databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-            skippedCount: 0, droppedCredentialCount: 0,
+            skippedCount: 0,
             vaultNames: ["Personal"], warnings: []
         ),
         items: [MigratedVaultItemDTO(
@@ -2394,7 +2424,7 @@ import Testing
         summary: MigrationSummaryDTO(
             totalItems: 4, loginCount: 4, apiCredentialCount: 0, serverCount: 0,
             databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 3,
-            skippedCount: 0, droppedCredentialCount: 0,
+            skippedCount: 0,
             vaultNames: ["Personal"], warnings: []
         ),
         items: [
@@ -2481,7 +2511,7 @@ import Testing
         summary: MigrationSummaryDTO(
             totalItems: 2, loginCount: 0, apiCredentialCount: 0, serverCount: 0,
             databaseCount: 2, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-            skippedCount: 0, droppedCredentialCount: 0,
+            skippedCount: 0,
             vaultNames: ["Personal"], warnings: []
         ),
         items: [
@@ -2500,14 +2530,14 @@ import Testing
         ]
     )
     let r18DbRep = vault.commitMigration(
-        preview: r18DbPreview, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID)
+        preview: r18DbPreview, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID)
     )
     #expect(r18DbRep.failedCount == 0)
     let r18Dbs = vault.items.filter { $0.itemKind == .database && $0.devMeta.host == "pg-r18.internal" }
     #expect(r18Dbs.count == 2)
 
     // 26. Round 19 regressions (`F394`/`F406`/`F408`):
-    //     (a) `F408`: Overwrite merge of unlabeled secret fields compares raw UTF-8 bytes so
+    // Two records preserve their exact UTF-8 field bytes, so
     //         canonically equivalent NFC (`\u{00E9}`) vs NFD (`e\u{0301}`) secrets BOTH survive!
     let f408Existing = try vault.saveLoginItem(
         vaultID: r8A.vaultID, itemKind: .login, title: "F408 Unicode Secret",
@@ -2521,7 +2551,7 @@ import Testing
         summary: MigrationSummaryDTO(
             totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
             databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-            skippedCount: 0, droppedCredentialCount: 0,
+            skippedCount: 0,
             vaultNames: ["Personal"], warnings: []
         ),
         items: [MigratedVaultItemDTO(
@@ -2536,13 +2566,15 @@ import Testing
         )]
     )
     let f408Rep = vault.commitMigration(
-        preview: f408Preview, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID)
+        preview: f408Preview, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID)
     )
     #expect(f408Rep.failedCount == 0)
     let f408After = try #require(vault.items.first(where: { $0.id == f408Existing.id }))
     let f408SecretBytes = f408After.sections.flatMap(\.fields).filter { $0.type == .password }.map { Array($0.value.utf8) }
     #expect(f408SecretBytes.contains(Array("\u{00E9}".utf8)))
-    #expect(f408SecretBytes.contains(Array("e\u{0301}".utf8)))
+    let f408New = try #require(vault.items.first { $0.id != f408Existing.id && $0.domains.contains("f408.example") })
+    #expect(f408New.sections.flatMap(\.fields).map { Array($0.value.utf8) }.contains(Array("e\u{0301}".utf8)))
+    #expect(f408SecretBytes.count == 1)
 
     //     (b) `F406` (structural Apple parity): Favoriting a newly migrated item MUST NOT flip
     //         an existing favorited sibling account on the same domain in the same vault!
@@ -2557,7 +2589,7 @@ import Testing
         summary: MigrationSummaryDTO(
             totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
             databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-            skippedCount: 0, droppedCredentialCount: 0,
+            skippedCount: 0,
             vaultNames: ["Personal"], warnings: []
         ),
         items: [MigratedVaultItemDTO(
@@ -2591,8 +2623,7 @@ import Testing
         #expect(OTPAuthParser.parseAllLossless(corruptUri) == nil)
     }
 
-    //     (b) `F411`: Same-file `overwrite` with two distinct passwords for the same account
-    //         clobbers the first password -> MUST block auto-shredding the source export file!
+    // Different passwords in one file are retained independently. The source stays on disk.
     do {
         let f411File = tempDir.appendingPathComponent("f411-overwrite-shred.cxf")
         let f411Data = Data("{\"f411\":true}".utf8)
@@ -2602,7 +2633,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: [], sourceStrictlyRecognized: true
             ),
             items: [
@@ -2622,7 +2653,7 @@ import Testing
         )
         let f411Rep = vault.commitMigration(
             preview: f411Preview,
-            dedupPolicy: .overwrite,
+            dedupPolicy: .skip,
             vaultMode: .singleVault(r8A.vaultID)
         )
         #expect(f411Rep.failedCount == 0)
@@ -2646,7 +2677,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["F413VaultA"], warnings: []
             ),
             items: [
@@ -2691,7 +2722,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["F413VaultA"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -2769,7 +2800,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 2,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["F426VaultA"], warnings: []
             ),
             items: [
@@ -2822,7 +2853,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -2861,7 +2892,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -2910,7 +2941,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 1, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -2939,7 +2970,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 0, apiCredentialCount: 1, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -2973,7 +3004,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 2,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [
@@ -3053,7 +3084,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [
@@ -3111,7 +3142,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -3154,7 +3185,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: [], sourceStrictlyRecognized: true
             ),
             items: [
@@ -3275,7 +3306,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: r23BatchItems.count, loginCount: r23BatchItems.count,
                 apiCredentialCount: 0, serverCount: 0, databaseCount: 0, secureNoteCount: 0,
-                totpCount: 0, passkeyCount: 30, skippedCount: 0, droppedCredentialCount: 0,
+                totpCount: 0, passkeyCount: 30, skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: r23BatchItems
@@ -3297,7 +3328,7 @@ import Testing
 
     // 26. Round 25 regressions (`F470`, `F473`, `F481`):
     //     (a) `F470`: Domainless mixed DTO (`username="alice470"`, `passkeys=[pk_bob(rp="f470-rp.example", userName="bob470")]`)
-    //         under `.overwrite` MUST NOT match/clobber existing `(f470-rp.example, alice470)` Login via Bob's RP!
+    //         during import MUST NOT match/clobber existing `(f470-rp.example, alice470)` Login via Bob's RP!
     do {
         let aliceOrig470 = try vault.saveLoginItem(
             existingID: nil,
@@ -3320,7 +3351,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -3333,7 +3364,7 @@ import Testing
         )
         #expect(vault.migrationDuplicateCount(for: f470Prev, vaultMode: .singleVault(r8A.vaultID)) == 0)
         let rep470 = vault.commitMigration(
-            preview: f470Prev, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID)
+            preview: f470Prev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID)
         )
         #expect(rep470.failedCount == 0)
         let liveAlice470 = try #require(vault.items.first(where: { $0.id == aliceOrig470.id }))
@@ -3376,7 +3407,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -3416,7 +3447,7 @@ import Testing
             vaults: vault.vaults,
             items: [vault.rehydratedActiveItemsForExport().first(where: { $0.id == f481Srv.id })!]
         )
-        let conv481 = AppleCredentialExchangeBridge.convertToMigrationPreview(exp481)
+        let conv481 = try AppleCredentialExchangeBridge.convertToMigrationPreview(exp481)
         let rt481 = try #require(conv481.items.first(where: { $0.title == "F481 SSH Server" }))
         #expect(rt481.devMeta.host == "srv481.internal")
         let allFields481: [MigratedExtraFieldDTO] = rt481.sections.flatMap(\.fields)
@@ -3457,7 +3488,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -3470,7 +3501,7 @@ import Testing
         )
         #expect(vault.migrationDuplicateCount(for: f483Prev, vaultMode: .singleVault(r8A.vaultID)) == 0)
         let rep483 = vault.commitMigration(
-            preview: f483Prev, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID)
+            preview: f483Prev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID)
         )
         #expect(rep483.failedCount == 0)
         let liveOrig483 = try #require(vault.items.first(where: { $0.id == aliceOrig483.id }))
@@ -3511,7 +3542,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["Personal"], warnings: []
             ),
             items: [MigratedVaultItemDTO(
@@ -3596,7 +3627,7 @@ import Testing
             vaults: [notedVault],
             items: [vault.rehydratedActiveItemsForExport().first(where: { $0.id == f497Item.id })!]
         )
-        let conv490 = AppleCredentialExchangeBridge.convertToMigrationPreview(exp490)
+        let conv490 = try AppleCredentialExchangeBridge.convertToMigrationPreview(exp490)
         #expect(conv490.summary.vaultNotes["NotedVault490Src"] == "Keyfold vault subtitle 490")
         #expect(conv490.redactedForUI().summary.vaultNotes.isEmpty)
         let rt497 = try #require(conv490.items.first(where: { $0.title == "F497 Dup Query OTP" }))
@@ -3613,7 +3644,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["NotedVault490Imported"],
                 vaultNotes: ["NotedVault490Imported": "Keyfold vault subtitle 490"],
                 warnings: []
@@ -3635,7 +3666,7 @@ import Testing
     //     primary-domain `groupKey` alignment, `.autoMatch` owner RP guard, existing-vault note
     //     shred guard & standard `.cxf` file export `vaultNotes` roundtrip):
     do {
-        // (1) Split-RP passkey item (`sourceHadPasskeys == true`) under `.overwrite` preserves password,
+        // (1) Split-RP passkey item (`sourceHadPasskeys == true`) during import preserves password,
         //     and the passkey-only half is stored as its own item, not on the password Login!
         let splitOrig27 = try vault.saveLoginItem(
             existingID: nil,
@@ -3658,7 +3689,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0, vaultNames: ["Personal"], warnings: []
+                skippedCount: 0, vaultNames: ["Personal"], warnings: []
             ),
             items: [
                 MigratedVaultItemDTO(
@@ -3677,10 +3708,10 @@ import Testing
                 ),
             ]
         )
-        let repSplit27 = vault.commitMigration(preview: splitPrev27, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID))
+        let repSplit27 = vault.commitMigration(preview: splitPrev27, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID))
         #expect(repSplit27.failedCount == 0)
         let liveSplit27 = try #require(vault.items.first(where: { $0.id == splitOrig27.id }))
-        #expect(repSplit27.updatedCount == 1 && repSplit27.importedCount == 1)
+        #expect(repSplit27.importedCount == 2)
         #expect(liveSplit27.password == "KeepSplitPw27!")
         #expect(liveSplit27.domains == ["a-r27.example", "b-r27.example"])
         #expect(liveSplit27.passkeys.isEmpty)
@@ -3718,7 +3749,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 2, loginCount: 2, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0, vaultNames: ["Personal"], warnings: []
+                skippedCount: 0, vaultNames: ["Personal"], warnings: []
             ),
             items: [
                 MigratedVaultItemDTO(
@@ -3738,7 +3769,7 @@ import Testing
             ]
         )
         #expect(vault.migrationDuplicateCount(for: cs27Prev, vaultMode: .singleVault(r8A.vaultID)) == 0)
-        _ = vault.commitMigration(preview: cs27Prev, dedupPolicy: .overwrite, vaultMode: .singleVault(r8A.vaultID))
+        _ = vault.commitMigration(preview: cs27Prev, dedupPolicy: .skip, vaultMode: .singleVault(r8A.vaultID))
         let liveUpper27 = try #require(vault.items.first(where: { $0.id == upperOrig27.id }))
         #expect(liveUpper27.password == "UpperOrigPw27!")
 
@@ -3807,7 +3838,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["ExistingVault27"],
                 vaultNotes: ["ExistingVault27": "Missing subtitle 27"],
                 warnings: []
@@ -3920,7 +3951,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0, vaultNames: [], warnings: []
+                skippedCount: 0, vaultNames: [], warnings: []
             ),
             items: [MigratedVaultItemDTO(
                 sourceId: "c29-0", sourceVault: "", sourceCategory: "Login",
@@ -3933,7 +3964,7 @@ import Testing
         _ = vault.commitMigration(preview: case29Prev, dedupPolicy: .skip, vaultMode: .singleVault(defVid27))
         #expect(vault.items.contains(where: { $0.username == "Alice_r29" }))
 
-        //     - `F533`: Overwriting an item with an unresolved sync conflict MUST block auto-shred!
+        // The existing sync conflict remains unresolved after import.
         vault.triggerConcurrentConflictDemo()
         let conflictedBranch29 = try #require(vault.conflicts.first?.branches.first)
         let cf29URL = tempDir.appendingPathComponent("conflict29.cxf")
@@ -3943,7 +3974,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0, vaultNames: [], warnings: []
+                skippedCount: 0, vaultNames: [], warnings: []
             ),
             items: [MigratedVaultItemDTO(
                 sourceId: "cf29-0", sourceVault: "", sourceCategory: "Login",
@@ -3953,7 +3984,7 @@ import Testing
             )]
         )
         let repCf29 = vault.commitMigration(
-            preview: cf29Prev, dedupPolicy: .overwrite, vaultMode: .singleVault(conflictedBranch29.vaultID)
+            preview: cf29Prev, dedupPolicy: .skip, vaultMode: .singleVault(conflictedBranch29.vaultID)
         )
         #expect(FileManager.default.fileExists(atPath: cf29URL.path))
 
@@ -3979,7 +4010,7 @@ import Testing
                 vaults: vault.vaults.filter { $0.id == defVid27 },
                 items: [multiOtpItem30]
             )
-            let conv30 = AppleCredentialExchangeBridge.convertToMigrationPreview(exp30)
+            let conv30 = try AppleCredentialExchangeBridge.convertToMigrationPreview(exp30)
             let rt30 = try #require(conv30.items.first(where: { $0.title == "R30 Multi URI OTP" }))
             let otpValues30 = ([rt30.totpSecret] + rt30.sections.flatMap(\.fields).filter { $0.type == "otp" }.map(\.value))
                 .filter { !$0.isEmpty }
@@ -4017,7 +4048,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 0,
-                skippedCount: 0, droppedCredentialCount: 0,
+                skippedCount: 0,
                 vaultNames: ["VaultHead30"],
                 vaultNotes: ["VaultHead30": "WinningVaultNote30"],
                 warnings: []
@@ -4059,7 +4090,7 @@ import Testing
             summary: MigrationSummaryDTO(
                 totalItems: 1, loginCount: 1, apiCredentialCount: 0, serverCount: 0,
                 databaseCount: 0, secureNoteCount: 0, totpCount: 0, passkeyCount: 1,
-                skippedCount: 0, droppedCredentialCount: 0, vaultNames: [], warnings: [], sourceStrictlyRecognized: true
+                skippedCount: 0, vaultNames: [], warnings: [], sourceStrictlyRecognized: true
             ),
             items: [MigratedVaultItemDTO(
                 sourceId: "cross31-0", sourceVault: "", sourceCategory: "Login",
@@ -4098,7 +4129,7 @@ import Testing
                 vaults: vault.vaults.filter { $0.id == defVid27 },
                 items: [secSubItem]
             )
-            let conv31 = AppleCredentialExchangeBridge.convertToMigrationPreview(exp31)
+            let conv31 = try AppleCredentialExchangeBridge.convertToMigrationPreview(exp31)
             let rt31 = try #require(conv31.items.first(where: { $0.title == "R31 Section Subtitle" }))
             let allSubFields = rt31.sections.flatMap { sec in
                 sec.fields.filter { $0.label.caseInsensitiveCompare("Subtitle") == .orderedSame }.map { (sec.name, $0.value) }
@@ -4152,7 +4183,7 @@ import Testing
                 vaults: vault.vaults.filter { $0.id == defVid27 },
                 items: [r34Item]
             )
-            let conv34 = AppleCredentialExchangeBridge.convertToMigrationPreview(exp34)
+            let conv34 = try AppleCredentialExchangeBridge.convertToMigrationPreview(exp34)
             let rt34 = try #require(conv34.items.first(where: { $0.title == "R34 MultiLine Space OTP" }))
             #expect(rt34.totpSecret.isEmpty)
             let fields34 = rt34.sections.flatMap { $0.fields }
@@ -4205,7 +4236,7 @@ import Testing
                 vaults: vault.vaults.filter { $0.id == defVid27 },
                 items: [urlCredItem]
             )
-            let conv46 = AppleCredentialExchangeBridge.convertToMigrationPreview(exp46)
+            let conv46 = try AppleCredentialExchangeBridge.convertToMigrationPreview(exp46)
             let rt46 = try #require(conv46.items.first(where: { $0.title == "R46 CXP URL Credentials" }))
             let fields46 = rt46.sections.flatMap { $0.fields }
             let hasProtectedAdminUrl46 = fields46.contains(where: { f in
@@ -4221,7 +4252,7 @@ import Testing
 
     // Lock + re-unlock MUST keep all published items redacted AND allow passkey signing (`F141`)!
     let beforeSession = vault.unlockSessionID
-    vault.setPendingCXPImportPreview(overwritePreview)
+    vault.setPendingCXPImportPreview(passkeyImportPreview)
     #expect(vault.pendingCXPImportPreview?.items.flatMap(\.passkeys).allSatisfy { $0.privateKeyPkcs8.isEmpty } == true)
     vault.pendingCXPImportToken = UUID()
     vault.lockCurrentSession()
@@ -4772,7 +4803,7 @@ import Testing
         vaults: vault.vaults,
         items: vault.rehydratedActiveItemsForExport()
     )
-    let converted = AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
+    let converted = try AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
     let rt = try #require(converted.items.first(where: { $0.title == "Ops Custom OTPs" }))
     let opsSec = try #require(rt.sections.first(where: { $0.name == "运维" }))
     let keptLabels = opsSec.fields.filter { $0.type == "text" && $0.label == "OTP Label" }.map(\.value)
@@ -4782,7 +4813,7 @@ import Testing
 }
 
 @MainActor
-@Test func manualPostImportShredAndDamagedSourceOverwriteProtection() async throws {
+@Test func manualPostImportShredAndIndependentPartialImport() async throws {
     let tempDir = FileManager.default.temporaryDirectory
         .appendingPathComponent("keyfold-a1-a3-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -4813,7 +4844,7 @@ import Testing
     #expect(vault.shredLastCommittedMigrationSourceFile(token: shredTok1) == false)
     #expect(FileManager.default.fileExists(atPath: f1.path))
 
-    // 2. A3: Damaged sibling credential refuses overwrite (`merge.damaged_source_item`) while keeping healthy item.
+    // A partial import leaves the original intact and can still be reviewed.
     let f2 = tempDir.appendingPathComponent("damaged.cxf")
     let cxf2 = Data(#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a2","items":[{"id":"i2","title":"Healthy Login","scope":{"urls":["https://a1.example"]},"credentials":[{"type":"basic-auth","username":"alice","password":"PartialPw!2"},{"type":"api-key","username":"bad-api-user","key":{"fieldType":"concealed-string","value":["corrupt"]}}]}]}]}"#.utf8)
     try cxf2.write(to: f2)
@@ -4821,12 +4852,10 @@ import Testing
     let p2 = try RustMigrationCore.parse(providerId: "cxf", filename: "damaged.cxf", data: v2.data)
     #expect(p2.items.first?.hasDamagedCredentials == true)
     let tok2 = vault.storeMigrationPreview(p2, sourceURL: f2, sourceSHA256: v2.sha256, sourceIdentity: v2.identity).token
-    let rep2 = await vault.commitStoredMigrationAsync(token: tok2, dedupPolicy: .overwrite)
-    #expect(rep2.updatedCount == 0)
-    #expect(rep2.failedCount == 1)
-    #expect(rep2.errors.contains(where: { $0.contains(kfTr("migrate.errDamagedSourceItem")) }))
-    let kept = try #require(vault.items.first(where: { $0.title == "Healthy Login" }))
-    #expect(kept.password == "HealthyPw!1")
+    let rep2 = await vault.commitStoredMigrationAsync(token: tok2, dedupPolicy: .skip)
+    #expect(rep2.failedCount == 0 && rep2.importedCount == 1)
+    let copies = vault.items.filter { $0.title == "Healthy Login" }
+    #expect(Set(copies.map(\.password)) == ["HealthyPw!1", "PartialPw!2"])
 
     // 3. `F863` + one-shot manual shred: stale `shredTok1` fails WITHOUT revoking `shredTok2`,
     //    then `shredTok2` deletes `f2` once and refuses a second invocation.
@@ -4993,7 +5022,7 @@ import Testing
             vaults: [defVault],
             items: [item]
         )
-        let conv = AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
+        let conv = try AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
         let rt = try #require(conv.items.first(where: { $0.title == "R54 Sections And Padded Reserved" }))
         #expect(rt.itemKind == "login", "Trimmed reserved section MUST NOT mutate Login into Server (`F909`)")
         let secA = try #require(rt.sections.first(where: { $0.name == "Section A" }))
@@ -5139,7 +5168,7 @@ import Testing
             vaults: [defVault],
             items: [addrItem]
         )
-        let conv = AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
+        let conv = try AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
         let rt = try #require(conv.items.first(where: { $0.title == "R57 Custom Addresses" }))
         let workSec = try #require(rt.sections.first(where: { $0.name == "Work" }))
         #expect(workSec.fields.contains(where: { $0.label == "Shipping Address" && $0.value.contains("123 Market St") }))
@@ -5298,7 +5327,7 @@ import Testing
         let expItem = try #require(exported.accounts.first?.items.first)
         #expect((expItem.created != nil) == (createdMs > 0))
         #expect((expItem.lastModified != nil) == (usedMs > 0))
-        let preview = AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
+        let preview = try AppleCredentialExchangeBridge.convertToMigrationPreview(exported)
         let rtPk = try #require(preview.items.first?.passkeys.first)
         #expect(rtPk.createdAtMs == createdMs)
         #expect(rtPk.lastUsedAtMs == usedMs)
@@ -5464,9 +5493,8 @@ import Testing
     """
     let vid = try #require(vault.defaultVault?.id)
     let preview = try RustMigrationCore.parse(providerId: "cxf", filename: "hidden.cxf", data: Data(cxf.utf8))
-    let report = await vault.commitMigrationAsync(preview: preview, dedupPolicy: .overwrite, vaultMode: .singleVault(vid))
+    let report = await vault.commitMigrationAsync(preview: preview, dedupPolicy: .skip, vaultMode: .singleVault(vid))
     #expect(report.importedCount == 2)
-    #expect(report.updatedCount == 0)
     #expect(vault.items.count == 2)
     #expect(vault.migrationDuplicateCount(for: preview, vaultMode: .singleVault(vid)) == 2)
 
@@ -5531,7 +5559,7 @@ import Testing
     ]}]}
     """
     let initialPreview = try RustMigrationCore.parse(providerId: "cxf", filename: "all.cxf", data: Data(cxf.utf8))
-    let r0 = await vault.commitMigrationAsync(preview: initialPreview, dedupPolicy: .overwrite, vaultMode: .singleVault(vid))
+    let r0 = await vault.commitMigrationAsync(preview: initialPreview, dedupPolicy: .skip, vaultMode: .singleVault(vid))
     #expect(r0.importedCount == 7)
     #expect(r0.failedCount == 0)
 
@@ -5541,7 +5569,7 @@ import Testing
         vaults: vault.vaults,
         items: vault.items
     )
-    let roundtrip = AppleCredentialExchangeBridge.convertToMigrationPreview(cxpData)
+    let roundtrip = try AppleCredentialExchangeBridge.convertToMigrationPreview(cxpData)
     #expect(roundtrip.items.count == 7)
     for item in roundtrip.items {
         #expect(item.username.isEmpty, "protected primary username must stay hidden for \(item.title)")
@@ -5551,17 +5579,15 @@ import Testing
     // Re-importing into existing vault must match all 7 items as duplicates (no collisions/orphans).
     #expect(vault.migrationDuplicateCount(for: roundtrip, vaultMode: .singleVault(vid)) == 7)
 
-    // Importing into a fresh vault under overwrite must preserve all 7 items (including both
-    // same-title Logins and both same-title Secure Notes without colliding/overwriting).
+    // A fresh vault receives all seven distinct items, even when their titles coincide.
     let freshVault = VaultController(
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vaultB"))
     )
     _ = try await freshVault.createIdentity(displayName: "R87Fresh", glyph: .user, masterPassword: "r87-master-password!")
     let freshVid = try #require(freshVault.defaultVault?.id)
-    let rFresh = await freshVault.commitMigrationAsync(preview: roundtrip, dedupPolicy: .overwrite, vaultMode: .singleVault(freshVid))
+    let rFresh = await freshVault.commitMigrationAsync(preview: roundtrip, dedupPolicy: .skip, vaultMode: .singleVault(freshVid))
     #expect(rFresh.importedCount == 7)
-    #expect(rFresh.updatedCount == 0)
     #expect(rFresh.failedCount == 0)
     #expect(freshVault.items.count == 7)
 }
@@ -5588,7 +5614,7 @@ import Testing
     ]}]}
     """
     let preview = try RustMigrationCore.parse(providerId: "cxf", filename: "hidden.cxf", data: Data(cxf.utf8))
-    let rep = await vault.commitMigrationAsync(preview: preview, dedupPolicy: .overwrite, vaultMode: .singleVault(vid))
+    let rep = await vault.commitMigrationAsync(preview: preview, dedupPolicy: .skip, vaultMode: .singleVault(vid))
     #expect(rep.importedCount == 1)
     let target = try #require(vault.items.first)
     #expect(target.username.isEmpty)
@@ -5608,8 +5634,8 @@ import Testing
     #expect(reg.item.username.isEmpty, "attaching a passkey must NOT expose or overwrite protected primary username")
     #expect(reg.item.protectedPrimaryUsernameField?.value == "alice-hidden")
     #expect(reg.item.passkeys.count == 1)
-    // Subsequent re-import of the same protected-username login must still match this item!
-    #expect(vault.migrationDuplicateCount(for: preview, vaultMode: .singleVault(vid)) == 1)
+    // The attached passkey is a change to the original content.
+    #expect(vault.migrationDuplicateCount(for: preview, vaultMode: .singleVault(vid)) == 0)
 }
 
 @MainActor
@@ -5634,7 +5660,7 @@ import Testing
     ]}]}
     """
     let preview = try RustMigrationCore.parse(providerId: "cxf", filename: "hidden.cxf", data: Data(cxf.utf8))
-    let rep = await vault.commitMigrationAsync(preview: preview, dedupPolicy: .overwrite, vaultMode: .singleVault(vid))
+    let rep = await vault.commitMigrationAsync(preview: preview, dedupPolicy: .skip, vaultMode: .singleVault(vid))
     #expect(rep.importedCount == 1)
 
     let stored = try #require(vault.items.first)
@@ -5662,9 +5688,8 @@ import Testing
     #expect(updated.protectedPrimaryUsernameField?.id == RustMigrationCore.primaryProtectedUsernameFieldID)
     #expect(updated.protectedPrimaryUsernameField?.label == "Custom Hidden Label")
 
-    // Re-importing the original hidden-username login must still match as duplicate (1),
-    // and an unnamed login with the same title/site must NOT match (0) (`F1133`).
-    #expect(vault.migrationDuplicateCount(for: preview, vaultMode: .singleVault(vid)) == 1)
+    // The label and layout changed. Neither input is identical to this record.
+    #expect(vault.migrationDuplicateCount(for: preview, vaultMode: .singleVault(vid)) == 0)
     let unnamedCxf = """
     {"version":{"major":1,"minor":0},"accounts":[{"id":"a","fullName":"Personal","items":[
       {"id":"p2","title":"Portal","scope":{"urls":["https://portal.example"]},"credentials":[
@@ -5756,7 +5781,7 @@ import Testing
     let cxpData = AppleCredentialExchangeBridge.buildExportedCredentialData(
         profile: profile, vaults: vault.vaults, items: vault.items
     )
-    let roundtrip = AppleCredentialExchangeBridge.convertToMigrationPreview(cxpData)
+    let roundtrip = try AppleCredentialExchangeBridge.convertToMigrationPreview(cxpData)
     #expect(roundtrip.items.count == 3)
     for (title, kind, domain) in [
         ("SSH Note", "secureNote", "docs.example.com"),
@@ -5778,7 +5803,7 @@ import Testing
     }
 }
 
-@Test func quickCopySnippetUsesCoreResolvedEndpointWithoutMutatingDisplayHost() {
+@Test func quickCopyUsesResolvedSSHAndOmitsDatabases() throws {
     let vid = UUID()
     let db = LoginItem(
         vaultID: vid,
@@ -5791,7 +5816,7 @@ import Testing
         revisionID: Data()
     )
     #expect(db.devMeta.host == "db.example:6432")
-    #expect(db.quickCopySnippet?.value == "postgresql://dba:secret@db.example:6432/orders")
+    #expect(db.quickCopySnippet == nil)
 
     let srv = LoginItem(
         vaultID: vid,
@@ -5806,6 +5831,15 @@ import Testing
     #expect(srv.devMeta.host == "srv.example:2222")
     #expect(srv.quickCopySnippet?.value == "ssh ops@srv.example -p 2222")
     #expect(srv.subtitleText == "ops@srv.example:2222")
+    var concealed = srv
+    concealed.devMeta = DevCredentialMeta(host: "srv.example")
+    concealed.sections = [FieldSection(fields: [
+        ExtraField(id: try #require(UUID(uuidString: "6b667572-6c12-4000-8000-000000000001")),
+                   type: .password, label: "Port", value: "2222")
+    ])]
+    #expect(concealed.quickCopySnippet?.value == "ssh ops@srv.example -p 2222")
+    #expect(concealed.quickCopySnippet?.hint == "ssh ops@srv.example -p ••••")
+    #expect(concealed.subtitleText == "ops@srv.example")
 
     let ipv6Db = LoginItem(
         vaultID: vid,
@@ -5817,12 +5851,12 @@ import Testing
         devMeta: DevCredentialMeta(host: "[2001:db8::1]:6432", port: "", dbEngine: "PostgreSQL", databaseName: "orders"),
         revisionID: Data()
     )
-    #expect(ipv6Db.quickCopySnippet?.value == "postgresql://dba:pw@[2001:db8::1]:6432/orders")
+    #expect(ipv6Db.quickCopySnippet == nil)
 
     // Editor formatting uses core-resolved endpoint so explicit port 22 is not overwritten with inline 2222 (`F1261`).
     let srvPort22 = DevCredentialMeta(host: "srv.example:2222", port: "22")
     #expect(srvPort22.formattedServerAddress == "srv.example")
-    let reapplied = srvPort22.applyingServerAddress(srvPort22.formattedServerAddress, currentUsername: "ops")
+    let reapplied = try srvPort22.applyingServerAddress(srvPort22.formattedServerAddress, currentUsername: "ops")
     #expect(reapplied.meta.port == "22")
     let dbInline = DevCredentialMeta(host: "db.example:6432", port: "", dbEngine: "PostgreSQL", databaseName: "orders")
     #expect(dbInline.formattedDatabaseAddress == "db.example:6432/orders")
@@ -5856,11 +5890,81 @@ import Testing
         devMeta: DevCredentialMeta(host: "mysql://db.example/orders", port: "", dbEngine: "", databaseName: ""),
         revisionID: Data()
     )
-    #expect(dsnDb.quickCopySnippet?.value == "mysql://dba:secret@db.example:3306/orders")
+    #expect(dsnDb.quickCopySnippet == nil)
     #expect(dsnDb.devMeta.formattedDatabaseAddress == "db.example/orders")
     #expect(dsnDb.subtitleText == "MySQL · db.example/orders")
     #expect(dsnDb.resolvedDevEndpoint.dbEngine == "MySQL")
     #expect(dsnDb.resolvedDevEndpoint.databaseName == "orders")
     #expect(dsnDb.resolvedDevEndpoint.defaultDbPort == "3306")
+    var other = dsnDb
+    other.devMeta = DevCredentialMeta(host: "db.example", dbEngine: "Oracle")
+    #expect(other.quickCopySnippet == nil)
+    #expect(other.devMeta.dbEngine == "Oracle")
+    var unknown = dsnDb
+    unknown.devMeta = DevCredentialMeta(host: "saaa")
+    #expect(unknown.quickCopySnippet == nil)
+    for raw in ["mysqlx://db.example/Orders", "mysqlx+srv://db.example/Orders",
+                "mongodb+srv://cluster.example/Analytics", "rediss://cache.example/2"] {
+        var special = dsnDb
+        special.devMeta = DevCredentialMeta(host: raw, port: raw.hasPrefix("mongodb+srv:") ? "27018" : "")
+        #expect(special.devMeta.formattedDatabaseAddress == raw)
+        #expect(special.quickCopySnippet == nil)
+        special.devMeta = try special.devMeta.applyingDatabaseAddress(raw, currentUsername: "dba", currentPassword: "secret").meta
+        #expect(special.quickCopySnippet == nil)
+        #expect(special.resolvedDevEndpoint.dbScheme == String(raw.prefix { $0 != ":" }))
+    }
 }
 #endif
+
+@MainActor
+@Test func systemCxpCarriesRetainedAddressesWithoutExposingStoredFieldIDs() async throws {
+    guard #available(iOS 26.4, macOS 26.4, *) else { return }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let vault = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dir))
+    _ = try await vault.createIdentity(displayName: "Exchange", glyph: .shield, masterPassword: "exchange-master-2026!")
+    let source = #"""
+    {"version":{"major":1,"minor":0},"accounts":[{"items":[{"title":"Orders",
+      "scope":{"urls":["mysql://prod.example/Orders","mysql://test.example/Orders"]},
+      "credentials":[{"type":"basic-auth","username":"dba","password":"pw"},
+        {"type":"custom-fields","id":"keyfold.meta.database","fields":[
+          {"fieldType":"string","label":"dbEngine","value":"PostgreSQL"}
+        ]}]}]}]}
+    """#
+    let preview = try RustMigrationCore.parse(providerId: "cxf", filename: "db.cxf", data: Data(source.utf8))
+    let report = vault.commitMigration(preview: preview, dedupPolicy: .skip)
+    #expect(report.importedCount == 1)
+    let item = try #require(vault.items.first { $0.title == "Orders" })
+    let data = AppleCredentialExchangeBridge.buildExportedCredentialData(
+        profile: try #require(vault.activeProfile), vaults: vault.vaults, items: [item]
+    )
+    let restored = try AppleCredentialExchangeBridge.convertToMigrationPreview(data)
+    let fields = restored.items.flatMap(\.sections).flatMap(\.fields)
+    let urls = fields.filter { $0.retainedRole == "database" }.map(\.value)
+    #expect(urls.sorted() == ["mysql://prod.example/Orders", "mysql://test.example/Orders"])
+    let exportedIDs = data.accounts.flatMap(\.items).flatMap(\.credentials).flatMap { credential -> [Data] in
+        if case let .customFields(group) = credential {
+            return group.fields.filter { urls.contains($0.value) }.compactMap(\.id)
+        }
+        return []
+    }
+    #expect(Set(exportedIDs).count == 2)
+    let stored = Set(item.sections.flatMap(\.fields).map { $0.id.uuidString.lowercased() })
+    #expect(exportedIDs.allSatisfy { !stored.contains(String(decoding: $0, as: UTF8.self).lowercased()) })
+
+    var moved = item
+    var parts = item.sections.flatMap(\.fields).filter { urls.contains($0.value) }
+    for i in parts.indices {
+        parts[i].type = .text
+        parts[i].label = i == 0 ? "State" : "Country"
+    }
+    parts.append(ExtraField(type: .text, label: "Country", value: "US"))
+    moved.sections = [FieldSection(name: "Address", fields: parts)]
+    let exchanged = AppleCredentialExchangeBridge.buildExportedCredentialData(
+        profile: try #require(vault.activeProfile), vaults: vault.vaults, items: [moved]
+    )
+    let fieldsAfter = try AppleCredentialExchangeBridge.convertToMigrationPreview(exchanged)
+        .items.flatMap(\.sections).flatMap(\.fields)
+    #expect(fieldsAfter.filter { $0.retainedRole == "database" }.map(\.value).sorted() == urls.sorted())
+    #expect(fieldsAfter.contains { $0.label == "Country" && $0.value == "US" })
+}

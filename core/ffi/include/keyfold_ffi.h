@@ -25,6 +25,8 @@ extern "C" {
 #define KF_ERR_PAIRING_CONSUMED    -12
 #define KF_ERR_INVALID_TOTP        -13
 #define KF_ERR_PRIMITIVE           -14
+#define KF_ERR_MIGRATION_TOO_MANY_ITEMS -15
+#define KF_ERR_MIGRATION_INPUT_TOO_LARGE -16
 #define KF_ERR_PANIC               -99
 
 /* History status codes */
@@ -299,6 +301,8 @@ int32_t keyfold_detect_password_file(
 int32_t keyfold_op_cli_record(
     const uint8_t *input_ptr, size_t input_len, size_t previous_bytes,
     KeyfoldBuffer *out_record);
+/* KF_ERR_MIGRATION_TOO_MANY_ITEMS is the item count limit. KF_ERR_MIGRATION_INPUT_TOO_LARGE
+ * covers byte limits, including data expanded during conversion. */
 int32_t keyfold_migration_parse(
     const uint8_t *provider_id_utf8,
     size_t provider_id_len,
@@ -349,9 +353,8 @@ int32_t keyfold_migration_shred_verified_file_with_identity(
  * Committing a migration preview. The core decides everything; the caller only performs the
  * operations it is handed against its own vault.
  *
- * An incoming item is the unit: it is stored as one new item, written over the stored item
- * that is the same item ("overwrite"), or left out ("skip"). It is never taken apart, and
- * nothing of it (a passkey, a note, a field, the favorite mark) is put on any other item. A
+ * Import only creates new items. "skip" omits exact duplicates in the destination
+ * vault. "keep_both" creates independent copies even when all content matches. A
  * login made of passkeys alone and a login with a password are two items, also for one
  * account on one site. An item that brings a passkey the identity already holds under another
  * private key is not stored at all and fails with "merge.passkey_conflict"; "holds" includes
@@ -360,14 +363,12 @@ int32_t keyfold_migration_shred_verified_file_with_identity(
  * even when metadata refusal removed one copy. Forward "rejectedPasskeyChecks" unchanged
  * in memory too. These (rpId, credentialId, keyDigest) checks let the engine compare
  * refused copies against stored keys without restoring them. Omit them from the UI.
- * An item with malformed or refused credentials ("hasDamagedCredentials":true) never
- * overwrites an existing healthy vault item and fails with "merge.damaged_source_item".
  *
  *   keyfold_merge_begin(request)        -> handle + first operation
  *   keyfold_merge_step(handle, reply)   -> next operation, until its "op" is "done" or "failed"
  *   keyfold_merge_free(handle)
  *
- * Request:  {"items":[...preview items...], "dedupPolicy":"skip"|"overwrite"|"keep_both",
+ * Request:  {"items":[...preview items...], "dedupPolicy":"skip"|"keep_both",
  *            "vaultMode":"preserve"|"single", "targetVaultId":string|null,
  *            "vaultNotes":{name:note},
  *            "defaultVaultName":string, "otpFieldLabel":string, "defaultItemTitle":string?}
@@ -381,7 +382,7 @@ int32_t keyfold_migration_shred_verified_file_with_identity(
  *                                                                "setAsidePasskeys":[..]}
  *   {"op":"checkpoint","done":n,"total":m}          -> "changed":bool
  *   {"op":"createVault","name","notes","iconKey","paletteIndex","markAsDefault"} -> "vault":{..}
- *   {"op":"saveItem","purpose","existingId","expectedRevision","allowDuplicateUsername","item":{..}}
+ *   {"op":"saveItem","purpose":"create","allowDuplicateUsername","item":{..}}
  *                                                   -> "item":{..}  or  "stale":true
  *   {"op":"setFavorite","itemId"}                   -> "item":{..}
  *
@@ -395,13 +396,10 @@ int32_t keyfold_migration_shred_verified_file_with_identity(
  *   expose an explicit user-triggered post-import shred action after the user reviews the
  *   commit report.
  *
- *   "saveItem": "item" is always the whole item to store. "purpose" is "create" (no
- *   "existingId"), or "replace" / "overwrite" (the item "existingId" gets this content).
- *   "allowDuplicateUsername" is always true: an import is never refused because another login
- *   of the same site has the same user name. When "existingId" is given, store the item
- *   only while that item still has "expectedRevision", checked in the same critical section
- *   as the write; otherwise answer "stale":true and store nothing. The core then reads the
- *   vault again, does not repeat the write, and reports that item as failed.
+ *   "saveItem" always inserts the supplied content under a fresh ID, with its own
+ *   favorite state. Never pass an existing record ID to the vault. "allowDuplicateUsername"
+ *   is always true. If a concurrent change invalidates the snapshot, reply "stale":true
+ *   without writing. Core reloads the vault and reports the insert as failed without retrying.
  *
  *   An import has the vault to itself. From keyfold_merge_begin until the terminal operation
  *   the platform refuses every other write to the vault (edits, other imports) and postpones
@@ -422,10 +420,10 @@ int32_t keyfold_migration_shred_verified_file_with_identity(
  * Items in "state" must carry passkey private keys. All buffers are freed with
  * keyfold_buffer_free, which wipes them.
  *
- * keyfold_merge_duplicate_flags answers, for a preview, which incoming items the vault already
- * holds: {"existing":[items], "incoming":[preview items]} -> [bool, ...]. Add "vaultMode",
- * "targetVaultId", "vaults":[..] and "defaultVaultId" (same shapes as above) to count an
- * identical item only in the vault the incoming one would land in, as the commit does.
+ * keyfold_merge_duplicate_flags takes {"state":<same as load, including setAsidePasskeys>,
+ * "incoming":[preview items], "vaultMode":"preserve" or "single", "targetVaultId":id or null,
+ * "otpFieldLabel":..., "defaultItemTitle":...} and returns one boolean per item.
+ * Only identical content at the selected destination or an eligible earlier row counts.
  */
 typedef struct KeyfoldMergeHandle KeyfoldMergeHandle;
 
@@ -457,6 +455,11 @@ bool keyfold_cxf_is_structured_address_section(
 bool keyfold_cxf_keep_address_text(
     const uint8_t *label_utf8, size_t label_len, bool structured, bool has_section
 );
+/* Item-local CXF identifier for a retained field. Pass plain_text for a text field.
+ * Ordinary fields return an empty buffer. Free with keyfold_buffer_free. */
+int32_t keyfold_cxf_exchange_field_id(
+    const uint8_t *field_id_utf8, size_t field_id_len, size_t index, bool plain_text, KeyfoldBuffer *out_id
+);
 bool keyfold_is_default_totp_label(
     const uint8_t *label_utf8,
     size_t label_len
@@ -474,23 +477,44 @@ int32_t keyfold_parse_single_otp_import(
 /* Stable UUID assigned by core to an item's protected primary username field.
  * Returned pointer refers to static NUL-terminated storage owned by the library; do NOT free. */
 const char *keyfold_primary_protected_username_field_id(void);
-/* Resolves the effective network endpoint (`host`, RFC 3986 `uriHost`, `port`,
- * single-line SSH `-J` `jumpHost`, and explicit-first Database `dbEngine`,
- * `databaseName`, `defaultDbPort`) from a Server or Database display host, explicit
- * port, optional jump host, and optional database engine/name.
- * JSON object freed with keyfold_buffer_free. */
-int32_t keyfold_resolve_dev_endpoint(
-    const uint8_t *host_utf8,
-    size_t host_len,
-    const uint8_t *port_utf8,
-    size_t port_len,
-    const uint8_t *jump_utf8,
-    size_t jump_len,
-    const uint8_t *db_engine_utf8,
-    size_t db_engine_len,
-    const uint8_t *db_name_utf8,
-    size_t db_name_len,
-    KeyfoldBuffer *out_json_utf8
+/* For database and server saves without a primary host. The last two flags describe the stored record. */
+bool keyfold_can_save_unbound_endpoint(bool import_write, bool same_kind, bool had_host);
+/* Custom field editing. Only submit the field identifier and type flag, never the value. */
+bool keyfold_field_preserves_whitespace(const uint8_t *field_id_utf8, size_t field_id_len, bool secret);
+/* Validate a URL being edited according to its original role. */
+bool keyfold_field_accepts_url_edit(const uint8_t *field_id_utf8, size_t field_id_len,
+                                    const uint8_t *url_utf8, size_t url_len);
+/* databaseName is always the literal value. Only dbUriPath is URI-encoded. */
+/* Authorized CLI only. Sensitive JSON request with host, port, dbEngine,
+ * databaseName, username, password, sslMode and fields: [{id,value}].
+ * Returns a sensitive JSON string map of DB_* and (if bound) DATABASE_URL.
+ * Do not use for display. Free output with keyfold_buffer_free. */
+int32_t keyfold_database_cli_environment(const uint8_t *request_utf8, size_t request_len,
+                                         KeyfoldBuffer *out_json_utf8);
+/* Sensitive JSON {host,port,jumpHost,username,fields:[{id,value}]}.
+ * Returns {host,port,displayPort,command,hint}. Show only displayPort and hint.
+ * An unbound server has no command. Free output with keyfold_buffer_free. */
+int32_t keyfold_resolve_ssh_connection(const uint8_t *request_utf8, size_t request_len,
+                                       KeyfoldBuffer *out_json_utf8);
+/* previous contains host, port, dbEngine and databaseName. fieldIds is the
+ * array of extra field IDs being saved. Send IDs only, never their values.
+ * {previous,fieldIds,serverAddress} returns host, port and username, or {} if invalid.
+ * {previous,fieldIds,address,dbEngine,sslMode} returns the parsed fields, sslMode,
+ * username and password, or {} for an invalid address (reject the edit).
+ * {previous,fieldIds:[],savedHost} returns {id,fieldType,label,value} to retain on a manual
+ * edit, or {} if there is none. Keep the returned id, which carries the field's role.
+ * Treat request and response as sensitive.
+ * Free output with keyfold_buffer_free. */
+int32_t keyfold_resolve_endpoint_edit(const uint8_t *request_utf8, size_t request_len,
+                                     KeyfoldBuffer *out_json_utf8);
+/* Display-only endpoint. Input JSON {host,port,jumpHost,dbEngine,databaseName,fieldIds:[]}
+ * includes field identifiers only, never protected values. Output JSON
+ * {host,uriHost,port,dbDisplayPort,serverPort,jumpHost,dbEngine,databaseName,dbUriPath,
+ * defaultDbPort,dbScheme,dbAuthority,dbHostPrefix}. dbDisplayPort includes invalid visible
+ * source text for inspection only. A concealed engine label stays empty even when
+ * the editor needs a protocol in dbHostPrefix. Free with keyfold_buffer_free. */
+int32_t keyfold_display_dev_endpoint(
+    const uint8_t *request_utf8, size_t request_len, KeyfoldBuffer *out_json_utf8
 );
 
 #ifdef __cplusplus

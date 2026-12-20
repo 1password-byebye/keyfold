@@ -414,8 +414,11 @@ fn parse_json<T: DeserializeOwned>(req: &HttpRequest) -> Result<T, HttpResponse>
 fn api_result<T: serde::Serialize>(res: Result<T, String>) -> HttpResponse {
     match res {
         Ok(data) => HttpResponse::json_val(200, "OK", &json!({ "ok": true, "data": data })),
-        // Refused because an import is running: the UI words this one itself, from the
-        // locale key, so the user reads it in their own language.
+        Err(err) if err == crate::vault::INVALID_DATABASE_ADDRESS || err == crate::vault::INVALID_SERVER_ADDRESS => HttpResponse::json_val(
+            400,
+            "Bad Request",
+            &json!({ "ok": false, "error": err, "errorKey": err }),
+        ),
         Err(err) if err == crate::vault::IMPORT_BUSY => HttpResponse::json_val(
             400,
             "Bad Request",
@@ -671,14 +674,9 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
         },
         ("POST", "/api/items/save") => match parse_json::<Value>(req) {
             Ok(raw) => {
-                let preserve_user = raw.as_object().is_some_and(|m| !m.contains_key("username"));
-                let preserve_pw = raw.as_object().is_some_and(|m| !m.contains_key("password"));
-                match serde_json::from_value::<SaveItemInput>(raw) {
+                match SaveItemInput::deserialize(&raw) {
                     Ok(input) => api_result(
-                        state
-                            .vault
-                            .save_item_preserving_omitted(input, preserve_user, preserve_pw)
-                            .map(|i| i.redacted_for_ui()),
+                        state.vault.save_item_from_editor(input, &raw).map(|i| i.redacted_for_ui()),
                     ),
                     Err(e) => HttpResponse::json_val(
                         400,
@@ -796,13 +794,25 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                 body.session_epoch,
                 body.copy_sequence,
                 body.account_id.as_deref(),
-                || platform_win::copy_sensitive_ephemeral(&body.secret, body.ttl_seconds, body.otp_window.as_ref()),
-            ).map(|outcome| json!({
-                "copied": outcome == Some(platform_win::ClipboardWrite::Native),
-                "expired": outcome == Some(platform_win::ClipboardWrite::Expired),
-                "superseded": outcome.is_none(),
-                "ttlSeconds": body.ttl_seconds,
-            }))),
+                |selected| {
+                    let command = if body.ssh_command {
+                        let item = selected.filter(|i| i.item_kind == VaultItemKind::Server).ok_or("item_not_found")?;
+                        Some(item.quick_copy_snippet().ok_or("missing_fields")?.value)
+                    } else { None };
+                    let outcome = platform_win::copy_sensitive_ephemeral(
+                        command.as_deref().unwrap_or(&body.secret), body.ttl_seconds, body.otp_window.as_ref(),
+                    )?;
+                    // Only the local non-Windows preview needs a browser fallback.
+                    let fallback = if cfg!(windows) { None } else { command };
+                    Ok(json!({
+                        "copied": outcome == platform_win::ClipboardWrite::Native,
+                        "expired": outcome == platform_win::ClipboardWrite::Expired,
+                        "superseded": false,
+                        "ttlSeconds": body.ttl_seconds,
+                        "sshCommand": fallback,
+                    }))
+                },
+            ).map(|outcome| outcome.unwrap_or_else(|| json!({ "superseded": true })))),
             Err(r) => r,
         },
         ("POST", "/api/generator") => match parse_json::<GenReq>(req) {
@@ -1068,8 +1078,16 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
         },
         ("POST", "/api/migration/preview-op-cli") => match parse_json::<MigrationSelection>(req) {
             Ok(selection) => api_result(selection.begin(&state.vault).and_then(|request| {
-                migration_bridge::preview_from_1password_cli_for_request(&state.vault, request)
+                migration_bridge::preview_from_1password_cli_for_request(
+                    &state.vault, request, selection.default_item_title.as_deref(),
+                )
             })),
+            Err(r) => r,
+        },
+        ("POST", "/api/migration/duplicate-flags") => match parse_json::<MigrationTargetReq>(req) {
+            Ok(body) => api_result(migration_bridge::duplicate_flags_for_target(
+                &state.vault, &body.preview_id, body.session_epoch, body.target_vault_id.as_deref(),
+            )),
             Err(r) => r,
         },
         ("POST", "/api/migration/clear-preview") => {
@@ -1355,6 +1373,8 @@ struct TotpBatchReq {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CopyReq {
+    #[serde(default)]
+    ssh_command: bool,
     secret: String,
     session_epoch: u64,
     copy_sequence: u64,
@@ -1521,7 +1541,7 @@ fn handle_migration_pick_and_preview(
         None => (None, None, None),
     };
     api_result(
-        migration_bridge::preview_from_bytes_with_request(
+        migration_bridge::preview_from_bytes_localized(
             &state.vault,
             &body.provider_id,
             fname,
@@ -1531,6 +1551,7 @@ fn handle_migration_pick_and_preview(
             shred_path,
             shred_sha,
             shred_id,
+            body.selection.default_item_title.as_deref(),
         )
         .map(|mut val| {
             if let Some(map) = val.as_object_mut() {
@@ -1581,7 +1602,7 @@ fn handle_migration_preview_file(
         Some(id) => (Some(local_path.to_string()), Some(file_sha256), Some(id)),
         None => (None, None, None),
     };
-    api_result(migration_bridge::preview_from_bytes_with_request(
+    api_result(migration_bridge::preview_from_bytes_localized(
         &state.vault,
         &body.provider_id,
         fname,
@@ -1591,12 +1612,14 @@ fn handle_migration_preview_file(
         shred_path,
         shred_sha,
         shred_id,
+        body.selection.default_item_title.as_deref(),
     ))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct MigrationSelection {
+    default_item_title: Option<String>,
     session_epoch: Option<u64>,
     replaces_preview_id: Option<String>,
     selection_id: Option<String>,
@@ -1664,6 +1687,14 @@ struct MigrationPreviewFileReq {
 
 fn default_onepassword_id() -> String {
     "onepassword".to_string()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrationTargetReq {
+    preview_id: String,
+    session_epoch: u64,
+    target_vault_id: Option<String>,
 }
 
 #[derive(Deserialize)]

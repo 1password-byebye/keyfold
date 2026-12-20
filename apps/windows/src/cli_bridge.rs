@@ -944,10 +944,12 @@ fn execute_vault_op(
                         .map(String::from)
                         .collect()
                 });
+            let item_kind = VaultItemKind::from_raw(req.get("itemKind").and_then(Value::as_str));
+            let dev_meta = DevCredentialMeta::from_string_map(&dm_map);
             let input = SaveItemInput {
                 vault_id: target_vault_id,
                 existing_id: None,
-                item_kind: VaultItemKind::from_raw(req.get("itemKind").and_then(Value::as_str)),
+                item_kind,
                 title: req.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
                 domain: req.get("domain").and_then(Value::as_str).unwrap_or("").to_string(),
                 domains: req_domains,
@@ -955,7 +957,7 @@ fn execute_vault_op(
                 password: req.get("password").and_then(Value::as_str).unwrap_or("").to_string(),
                 totp_secret: String::new(),
                 notes: req.get("notes").and_then(Value::as_str).unwrap_or("").to_string(),
-                dev_meta: DevCredentialMeta::from_string_map(&dm_map),
+                dev_meta,
                 sections: None,
             };
             let saved = vault
@@ -1243,6 +1245,8 @@ fn resolve_field_value(parsed: &CliSecretRef, item: &LoginItem) -> Result<String
         "env_prefix" | "envprefix" => Ok(item.dev_meta.env_prefix.clone()),
         "expires_at" | "expiresat" => Ok(item.dev_meta.expires_at.clone()),
         "scope" => Ok(item.dev_meta.scope.clone()),
+        "host" | "hostname" if item.item_kind == VaultItemKind::Database => Ok(item.display_connection().0.host),
+        "port" if item.item_kind == VaultItemKind::Database => Ok(item.display_connection().0.port),
         "host" | "hostname" => Ok(if item.dev_meta.host.is_empty() {
             item.primary_domain().to_string()
         } else {
@@ -1256,6 +1260,8 @@ fn resolve_field_value(parsed: &CliSecretRef, item: &LoginItem) -> Result<String
             Ok(item.dev_meta.ssh_public_key.clone())
         }
         "jump_host" | "jumphost" => Ok(item.dev_meta.jump_host.clone()),
+        "engine" | "db_engine" | "dbengine" if item.item_kind == VaultItemKind::Database => Ok(item.display_connection().1.db_engine),
+        "database" | "database_name" | "databasename" if item.item_kind == VaultItemKind::Database => Ok(item.display_connection().1.database_name),
         "engine" | "db_engine" | "dbengine" => Ok(item.dev_meta.db_engine.clone()),
         "database" | "database_name" | "databasename" => Ok(item.dev_meta.database_name.clone()),
         "ssl_mode" | "sslmode" => Ok(item.dev_meta.ssl_mode.clone()),
@@ -1303,64 +1309,19 @@ fn format_extra_field(field: &ExtraField) -> Result<String, CliRpcErr> {
     Ok(field.value.clone())
 }
 
+fn database_environment(item: &LoginItem) -> BTreeMap<String, String> {
+    let fields = item.sections.iter().flat_map(|s| &s.fields).map(|f| (f.id.as_str(), f.value.as_str()));
+    keyfold_migration::database_cli_environment(
+        item.dev_meta.database_fields(), fields, &item.username, &item.password, &item.dev_meta.ssl_mode,
+    )
+}
+
 fn build_database_dsn(item: &LoginItem) -> Result<String, CliRpcErr> {
-    if item.dev_meta.host.trim().is_empty() {
-        return Err(CliRpcErr::simple(
-            "field_not_found",
-            "Database item has no host configured",
-        ));
+    let missing = || CliRpcErr::simple("field_not_found", "Database item has no usable connection. Check the host and connection settings.");
+    if item.item_kind != VaultItemKind::Database {
+        return Err(missing());
     }
-    let ep = keyfold_migration::resolve_dev_endpoint(&item.dev_meta.host, &item.dev_meta.port);
-    let db_meta = keyfold_migration::resolve_dev_database(
-        &item.dev_meta.host,
-        &item.dev_meta.db_engine,
-        &item.dev_meta.database_name,
-    );
-    let host = ep.uri_host.as_str();
-    if host.is_empty() {
-        return Err(CliRpcErr::simple(
-            "field_not_found",
-            "Database item has no host configured",
-        ));
-    }
-    let eng = db_meta.db_engine.to_ascii_lowercase();
-    let port = ep.port.as_str();
-    let db = db_meta.database_name.as_str();
-    if eng.contains("redis") {
-        let p = if port.is_empty() { "6379" } else { port };
-        let auth = if item.password.is_empty() {
-            String::new()
-        } else {
-            format!(":{}@", item.password)
-        };
-        Ok(format!(
-            "redis://{auth}{host}:{p}/{}",
-            if db.is_empty() { "0" } else { db }
-        ))
-    } else if eng.contains("mongo") {
-        let p = if port.is_empty() { "27017" } else { port };
-        Ok(format!(
-            "mongodb://{}:{}@{host}:{p}/{db}",
-            item.username, item.password
-        ))
-    } else if eng.contains("mysql") || eng.contains("maria") {
-        let p = if port.is_empty() { "3306" } else { port };
-        Ok(format!(
-            "mysql://{}:{}@{host}:{p}/{db}",
-            item.username, item.password
-        ))
-    } else {
-        let p = if port.is_empty() { "5432" } else { port };
-        let ssl = if item.dev_meta.ssl_mode.is_empty() {
-            String::new()
-        } else {
-            format!("?sslmode={}", item.dev_meta.ssl_mode)
-        };
-        Ok(format!(
-            "postgresql://{}:{}@{host}:{p}/{db}{ssl}",
-            item.username, item.password
-        ))
-    }
+    database_environment(item).remove("DATABASE_URL").ok_or_else(missing)
 }
 
 fn build_item_env_map(item: &LoginItem) -> BTreeMap<String, String> {
@@ -1391,44 +1352,14 @@ fn build_item_env_map(item: &LoginItem) -> BTreeMap<String, String> {
                 env.insert(format!("{p}_ENDPOINT"), item.dev_meta.endpoint.clone());
             }
         }
-        VaultItemKind::Database => {
-            if let Ok(dsn) = build_database_dsn(item) {
-                env.insert("DATABASE_URL".into(), dsn);
-            }
-            let ep = keyfold_migration::resolve_dev_endpoint(&item.dev_meta.host, &item.dev_meta.port);
-            let db_meta = keyfold_migration::resolve_dev_database(
-                &item.dev_meta.host,
-                &item.dev_meta.db_engine,
-                &item.dev_meta.database_name,
-            );
-            if !ep.host.is_empty() {
-                env.insert("DB_HOST".into(), ep.host);
-            }
-            let effective_port = if !ep.port.is_empty() {
-                ep.port.as_str()
-            } else {
-                db_meta.default_port
-            };
-            if !effective_port.is_empty() {
-                env.insert("DB_PORT".into(), effective_port.to_string());
-            }
-            if !db_meta.database_name.is_empty() {
-                env.insert("DB_NAME".into(), db_meta.database_name);
-            }
-            if !item.username.is_empty() {
-                env.insert("DB_USER".into(), item.username.clone());
-            }
-            if !item.password.is_empty() {
-                env.insert("DB_PASSWORD".into(), item.password.clone());
-            }
-        }
+        VaultItemKind::Database => return database_environment(item),
         VaultItemKind::Server => {
             let raw_host = if item.dev_meta.host.is_empty() {
                 item.primary_domain()
             } else {
                 item.dev_meta.host.as_str()
             };
-            let ep = keyfold_migration::resolve_dev_endpoint(raw_host, &item.dev_meta.port);
+            let ep = item.ssh_connection(raw_host);
             if !ep.host.is_empty() {
                 env.insert("SSH_HOST".into(), ep.host);
             }
@@ -1560,27 +1491,31 @@ fn item_detail_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>, reveal
         sections_out.push(json!({ "name": sec.name, "fields": fields_out }));
     }
 
+    let connection = (item.item_kind == VaultItemKind::Database)
+        .then(|| item.display_connection());
     let mut dev_meta_val = json!({
         "provider": item.dev_meta.provider,
         "endpoint": item.dev_meta.endpoint,
         "envPrefix": item.dev_meta.env_prefix,
         "expiresAt": item.dev_meta.expires_at,
         "scope": item.dev_meta.scope,
-        "host": item.dev_meta.host,
-        "port": item.dev_meta.port,
+        "host": connection.as_ref().map_or(&item.dev_meta.host, |(ep, _)| &ep.host),
+        "port": connection.as_ref().map_or(&item.dev_meta.port, |(ep, _)| &ep.port),
         "sshPublicKey": item.dev_meta.ssh_public_key,
         "jumpHost": item.dev_meta.jump_host,
-        "dbEngine": item.dev_meta.db_engine,
-        "databaseName": item.dev_meta.database_name,
+        "dbEngine": connection.as_ref().map_or(&item.dev_meta.db_engine, |(_, db)| &db.db_engine),
+        "databaseName": connection.as_ref().map_or(&item.dev_meta.database_name, |(_, db)| &db.database_name),
         "sslMode": item.dev_meta.ssl_mode,
         "noteFormat": item.dev_meta.note_format,
         "hasSshPrivateKey": !item.dev_meta.ssh_private_key.is_empty(),
     });
-    if reveal
-        && !item.dev_meta.ssh_private_key.is_empty()
-        && let Some(obj) = dev_meta_val.as_object_mut()
-    {
-        obj.insert("sshPrivateKey".into(), json!(item.dev_meta.ssh_private_key));
+    if let Some(obj) = dev_meta_val.as_object_mut() {
+        if let Some((_, db)) = connection {
+            obj.insert("dbScheme".into(), json!(db.scheme));
+        }
+        if reveal && !item.dev_meta.ssh_private_key.is_empty() {
+            obj.insert("sshPrivateKey".into(), json!(item.dev_meta.ssh_private_key));
+        }
     }
 
     let pw = if item.password.is_empty() {
@@ -1671,6 +1606,29 @@ mod tests {
     use crate::models::DevCredentialMeta;
 
     #[test]
+    fn cli_create_preserves_literal_database_name_in_detail_and_environment() {
+        let dir = std::env::temp_dir().join(format!("kf-cli-db-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vc = VaultController::open(dir.clone(), Some("WinCLI".into()), None).unwrap();
+        vc.create_identity("CLI", crate::models::IdentityGlyph::User, "win-cli-test-pw-2026!").unwrap();
+        let scope = CliScope { allowed_vault_ids: None, allowed_item_ids: None };
+        let request = json!({
+            "itemKind": "database", "title": "LiteralDB", "username": "dbuser",
+            "devMeta": { "host": "db.example", "databaseName": "Sales%20Europe" }
+        });
+        execute_vault_op(&vc, "save_item", &request, &scope, "test").unwrap_or_else(|e| panic!("{}", e.code));
+        let detail = execute_vault_op(&vc, "item_get", &json!({"item": "LiteralDB"}), &scope, "test")
+            .unwrap_or_else(|e| panic!("{}", e.code));
+        let snapshot = vc.snapshot().unwrap();
+        let env = build_item_env_map(snapshot.items.iter().find(|item| item.title == "LiteralDB").unwrap());
+        drop(vc);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(env["DB_NAME"], "Sales%20Europe");
+        assert!(env["DATABASE_URL"].ends_with("/Sales%2520Europe"));
+        assert_eq!(detail["devMeta"]["databaseName"], env["DB_NAME"]);
+    }
+
+    #[test]
     fn cli_build_item_env_map_uses_core_resolved_db_and_ssh_endpoints() {
         let mut db_meta = DevCredentialMeta::default();
         db_meta.db_engine = "PostgreSQL".into();
@@ -1710,6 +1668,42 @@ mod tests {
         assert_eq!(db_env.get("DB_HOST").map(String::as_str), Some("db.example"), "DB_HOST must use core-resolved host (`F1272`)");
         assert_eq!(db_env.get("DB_PORT").map(String::as_str), Some("6432"), "DB_PORT must use core-resolved inline port (`F1272`)");
 
+        let mut hidden = db.clone();
+        hidden.dev_meta.host = "db.example".into();
+        hidden.dev_meta.database_name.clear();
+        hidden.sections = serde_json::from_value(json!([{"fields": [
+            {"id":"6b667572-6c13-4000-8000-000000000001", "type":"password", "value":"6432"},
+            {"id":"6b667572-6c15-4000-8000-000000000002", "type":"password", "value":"Orders"}
+        ]}])).unwrap();
+        let detail = item_detail_json(&hidden, &BTreeMap::new(), false);
+        assert_eq!(detail["devMeta"]["port"], "");
+        assert_eq!(detail["devMeta"]["databaseName"], "");
+        let expected = "postgresql://dba:secret@db.example:6432/Orders";
+        assert_eq!(build_database_dsn(&hidden).ok().as_deref(), Some(expected));
+        let env = build_item_env_map(&hidden);
+        assert_eq!(env["DATABASE_URL"], expected);
+        assert_eq!(env["DB_PORT"], "6432");
+        assert_eq!(env["DB_NAME"], "Orders");
+
+        hidden.dev_meta.host = "postgresql://a.example,b.example".into();
+        hidden.dev_meta.db_engine.clear();
+        hidden.sections[0].fields.push(serde_json::from_value(json!({
+            "id":"6b667572-6c14-4000-8000-000000000003", "type":"password", "value":"PostgreSQL"
+        })).unwrap());
+        let detail = item_detail_json(&hidden, &BTreeMap::new(), false);
+        assert_eq!(detail["devMeta"]["dbEngine"], "");
+        assert_eq!(detail["devMeta"]["dbScheme"], "postgresql");
+        assert_eq!(build_item_env_map(&hidden)["DATABASE_URL"], "postgresql://dba:secret@a.example,b.example/Orders");
+
+        hidden.dev_meta.host = "mssql://new.example".into();
+        hidden.dev_meta.port = "1433".into();
+        let detail = item_detail_json(&hidden, &BTreeMap::new(), false);
+        assert_eq!(detail["devMeta"]["dbScheme"], "mssql");
+        assert_eq!(detail["devMeta"]["dbEngine"], "");
+        let expected = "mssql://dba:secret@new.example:1433/Orders";
+        assert_eq!(build_item_env_map(&hidden)["DATABASE_URL"], expected);
+        assert_eq!(build_database_dsn(&hidden).ok().as_deref(), Some(expected));
+
         let mut srv_meta = DevCredentialMeta::default();
         srv_meta.host = "srv.example:2222".into();
         let srv = LoginItem {
@@ -1722,6 +1716,18 @@ mod tests {
         let srv_env = build_item_env_map(&srv);
         assert_eq!(srv_env.get("SSH_HOST").map(String::as_str), Some("srv.example"), "SSH_HOST must use core-resolved host (`F1272`)");
         assert_eq!(srv_env.get("SSH_PORT").map(String::as_str), Some("2222"), "SSH_PORT must use core-resolved inline port (`F1272`)");
+
+        let mut concealed = srv.clone();
+        concealed.dev_meta.host = "srv.example".into();
+        concealed.sections = serde_json::from_value(json!([{"fields": [
+            {"id":"6b667572-6c12-4000-8000-000000000001", "type":"password", "value":"2222"}
+        ]}])).unwrap();
+        let snippet = concealed.quick_copy_snippet().unwrap();
+        assert_eq!(snippet.value, "ssh ops@srv.example -p 2222");
+        assert!(!snippet.masked_hint.contains("2222"));
+        assert_eq!(build_item_env_map(&concealed)["SSH_PORT"], "2222");
+        let display = concealed.redacted_for_ui().resolved_endpoint.unwrap();
+        assert!(display.port.is_empty() && display.ssh_display_port.is_empty());
 
         // F1291: DSN host without explicit dbEngine/databaseName/port must use MySQL 3306 + orders.
         let mut dsn_meta = DevCredentialMeta::default();
@@ -1743,5 +1749,51 @@ mod tests {
         assert_eq!(dsn_env.get("DB_HOST").map(String::as_str), Some("db.example"));
         assert_eq!(dsn_env.get("DB_PORT").map(String::as_str), Some("3306"));
         assert_eq!(dsn_env.get("DB_NAME").map(String::as_str), Some("orders"));
+
+        let mut special = dsn_db;
+        special.dev_meta.host = "db.example".into();
+        special.dev_meta.db_engine = "Oracle".into();
+        special.dev_meta.port = "1521".into();
+        let detail = item_detail_json(&special, &BTreeMap::new(), false);
+        assert_eq!(detail["devMeta"]["dbEngine"], "Oracle");
+        assert_eq!(detail["devMeta"]["dbScheme"], "");
+        assert_eq!(build_database_dsn(&special).ok().as_deref(), Some("postgresql://dba:secret@db.example:1521/"));
+        special.dev_meta.host = "postgresql://db1.example:5432,db2.example:5433/Orders".into();
+        special.dev_meta.db_engine = "MySQL".into();
+        special.dev_meta.port.clear();
+        assert!(build_database_dsn(&special).is_err());
+        let conflicted = build_item_env_map(&special);
+        assert!(!conflicted.contains_key("DATABASE_URL") && !conflicted.contains_key("DB_HOST"));
+        special.dev_meta.db_engine.clear();
+        special.dev_meta.host = "mongodb+srv://cluster.example/Analytics".into();
+        special.dev_meta.port = "27018".into();
+        let srv_env = build_item_env_map(&special);
+        assert_eq!(srv_env["DATABASE_URL"], "mongodb+srv://dba:secret@cluster.example/Analytics");
+        assert!(!srv_env.contains_key("DB_PORT"));
+        let detail = item_detail_json(&special, &BTreeMap::new(), false);
+        assert_eq!(detail["devMeta"]["host"], srv_env["DB_HOST"]);
+        assert_eq!(detail["devMeta"]["port"], "");
+        assert_eq!(detail["devMeta"]["dbScheme"], "mongodb+srv");
+        let host_ref = CliSecretRef::parse("kf://test/item/host").unwrap();
+        assert_eq!(resolve_field_value(&host_ref, &special).ok().as_deref(), Some("cluster.example"));
+        let name_ref = CliSecretRef::parse("kf://test/item/database").unwrap();
+        let engine_ref = CliSecretRef::parse("kf://test/item/engine").unwrap();
+        assert_eq!(resolve_field_value(&name_ref, &special).ok().as_deref(), Some("Analytics"));
+        assert_eq!(resolve_field_value(&engine_ref, &special).ok().as_deref(), Some("MongoDB"));
+        special.dev_meta.host = "rediss://cache.example/2".into();
+        special.dev_meta.port.clear();
+        let redis_env = build_item_env_map(&special);
+        assert_eq!(redis_env["DATABASE_URL"], "rediss://:secret@cache.example:6379/2");
+        assert_eq!(redis_env["DB_PORT"], "6379");
+        assert_eq!(resolve_field_value(&host_ref, &special).ok().as_deref(), Some("cache.example"));
+        special.dev_meta.host = "rediss://cache.example:6380/2".into();
+        let detail = item_detail_json(&special, &BTreeMap::new(), false);
+        assert_eq!(detail["devMeta"]["host"], "cache.example");
+        assert_eq!(detail["devMeta"]["port"], "6380");
+        assert_eq!(detail["devMeta"]["dbScheme"], "rediss");
+        special.dev_meta.db_engine = "PostgreSQL".into();
+        special.dev_meta.host = "mongodb+srv://cluster.example/Orders".into();
+        special.dev_meta.port = "6432".into();
+        assert_eq!(build_item_env_map(&special)["DB_PORT"], "6432");
     }
 }

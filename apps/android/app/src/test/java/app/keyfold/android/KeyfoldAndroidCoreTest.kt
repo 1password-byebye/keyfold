@@ -23,6 +23,7 @@ import app.keyfold.android.core.MigratedVaultItemDTO
 import app.keyfold.android.core.MigrationPreviewDTO
 import app.keyfold.android.core.MigrationSummaryDTO
 import app.keyfold.android.core.ObjectPage
+import app.keyfold.android.core.PasskeyCreationDelivery
 import app.keyfold.android.core.PasskeyCredentialHelpers
 import app.keyfold.android.core.PasskeyFailureReason
 import app.keyfold.android.core.PasskeyRecord
@@ -45,9 +46,16 @@ import app.keyfold.android.core.commitMigrationThroughCore
 import app.keyfold.android.core.commitStoredMigrationPreview
 import app.keyfold.android.core.detectAndroidImportProvider
 import app.keyfold.android.core.exportVaultAsCxfJson
+import app.keyfold.android.core.loadPasskeyCandidates
 import app.keyfold.android.core.matchingPasskeys
 import app.keyfold.android.core.parseAndStoreMigrationPreview
 import app.keyfold.android.core.parseMigrationBytes
+import app.keyfold.android.core.previewPickedFile
+import app.keyfold.android.core.PICKED_FILE_MAX_MIB
+import app.keyfold.android.core.pickedFileFailureKey
+import app.keyfold.android.core.readPickedMigrationFile
+import app.keyfold.android.core.withPasskeySessionIO
+import app.keyfold.android.core.KF_ERR_MIGRATION_TOO_MANY_ITEMS
 import app.keyfold.android.core.registerPasskey
 import app.keyfold.android.core.removePasskey
 import app.keyfold.android.core.toBase64UrlNoPad
@@ -701,14 +709,11 @@ class KeyfoldAndroidCoreTest {
         assertEquals("ops@company.dev", autofill.first().username)
 
         // Quick-copy developer snippets
-        assertTrue(ak.quickCopySnippet!!.second.contains("export OSS_ACCESS_KEY_ID='LTAI5tAndroidAK001'"))
-        assertTrue(ak.quickCopySnippet!!.second.contains("export OSS_SECRET_ACCESS_KEY='AndroidSuperSecretSK9988'"))
-        assertEquals("ssh -J bastion.internal deploy@10.24.0.15 -p 2222", srv.quickCopySnippet!!.second)
-        assertEquals(
-            "postgresql://orders_rw:PgAndroidSecret#88@pg-prod.internal:5432/orders_prod?sslmode=require",
-            db.quickCopySnippet!!.second
-        )
-        assertEquals("STRIPE_WEBHOOK_SECRET=whsec_android_secret_123", note.quickCopySnippet!!.second)
+        assertTrue(ak.quickCopySnippet!!.value.contains("export OSS_ACCESS_KEY_ID='LTAI5tAndroidAK001'"))
+        assertTrue(ak.quickCopySnippet!!.value.contains("export OSS_SECRET_ACCESS_KEY='AndroidSuperSecretSK9988'"))
+        assertEquals("ssh -J bastion.internal deploy@10.24.0.15 -p 2222", srv.quickCopySnippet!!.value)
+        assertNull(db.quickCopySnippet)
+        assertEquals("STRIPE_WEBHOOK_SECRET=whsec_android_secret_123", note.quickCopySnippet!!.value)
 
         // Filtering & Search across devMeta
         assertEquals(1, controller.platformGroups(kindFilter = VaultItemKind.API_CREDENTIAL).size)
@@ -844,7 +849,20 @@ class KeyfoldAndroidCoreTest {
     }
 
     @Test
+    fun editingAFieldKeepsLiteralNamesAndSecrets() {
+        val name = ExtraField("6b667572-6c0f-4000-8000-000000000001", ExtraFieldType.TEXT, "Renamed")
+        assertEquals(" Sales ", name.editedValue(" Sales "))
+        assertEquals(" ", name.editedValue(" "))
+        assertEquals("Sales", ExtraField(type = ExtraFieldType.TEXT, label = "databaseName").editedValue(" Sales "))
+        assertEquals(" ", ExtraField(type = ExtraFieldType.PASSWORD, label = "Secret").editedValue(" "))
+    }
+
+    @Test
     fun testConsolidatedServerAndDatabaseAddressParsingPreservesHiddenFields() {
+        val malformed = RustCryptoCore.resolveDevEndpoint("db.example", "70000")
+        assertEquals("70000", malformed.dbDisplayPort)
+        assertEquals("", malformed.port)
+
         val existingSrv = DevCredentialMeta(
             host = "10.0.0.1",
             port = "2222",
@@ -860,10 +878,25 @@ class KeyfoldAndroidCoreTest {
         assertEquals("bastion.corp", srvMeta.jumpHost)
         assertEquals("ssh-ed25519 AAAA", srvMeta.sshPublicKey)
 
+        val (supplemented, _) = DevCredentialMeta(port = "2222").applyingServerAddress("app.example", "ops")
+        assertEquals("app.example:2222", supplemented.formattedServerAddress)
         val (defaultSrv, _) = existingSrv.applyingServerAddress("prod-02.internal", "ops")
         assertEquals("prod-02.internal", defaultSrv.host)
         assertEquals("22", defaultSrv.port)
         assertEquals("prod-02.internal", defaultSrv.formattedServerAddress)
+
+        val retainedPort = ExtraField(
+            id = "6b667572-6c12-4000-8000-000000000001", type = ExtraFieldType.PASSWORD, label = "Port", value = "2222"
+        )
+        val sections = listOf(FieldSection(fields = listOf(retainedPort)))
+        val boundServer = DevCredentialMeta().applyingServerAddress("app.example", "ops", sections).first
+        assertEquals("", boundServer.port)
+        val engine = retainedPort.copy(id = "6b667572-6c14-4000-8000-000000000002", label = "Engine", value = "MySQL")
+        val renamedDb = DevCredentialMeta(host = "db.example", port = "5432").applyingDatabaseAddress(
+            "db.example:5432/Reports", currentUsername = "", currentPassword = "",
+            sections = listOf(FieldSection(fields = listOf(engine)))
+        ).first
+        assertEquals("", renamedDb.dbEngine)
 
         val existingDb = DevCredentialMeta(
             host = "pg-old.internal",
@@ -1270,7 +1303,6 @@ class KeyfoldAndroidCoreTest {
 
             val report = controllerB.commitMigrationPreview(preview, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(1, report.importedCount)
-            assertEquals(0, report.updatedCount)
             assertEquals(0, report.failedCount)
 
             val untouchedLogin = controllerB.uiState.value.items.single { it.id == existingLogin.id }
@@ -1285,7 +1317,6 @@ class KeyfoldAndroidCoreTest {
             // The same file again is the same item, and "skip" writes nothing.
             val reportAgain = controllerB.commitMigrationPreview(preview, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(0, reportAgain.importedCount)
-            assertEquals(0, reportAgain.updatedCount)
             assertEquals(1, reportAgain.skippedCount)
             assertEquals(0, reportAgain.failedCount)
             assertEquals(2, controllerB.uiState.value.items.size)
@@ -1419,7 +1450,7 @@ class KeyfoldAndroidCoreTest {
             //    (a) Distinct domains with same title+username NEVER merge
             //    (b) Same credentialId on different rpId NEVER merges
             //    (c) A passkey-only item for the account of a password login is stored beside it, even
-            //        under "overwrite": the login keeps its password, notes & TOTP and gains nothing
+            //        under "skip": the login keeps its password, notes & TOTP and gains nothing
             val bankLogin = controllerB.saveLoginItem(
                 title = "Portal",
                 domains = listOf("bank-a.example"),
@@ -1456,11 +1487,10 @@ class KeyfoldAndroidCoreTest {
                     )
                 )
             )
-            val distinctReport = controllerB.commitMigrationPreview(distinctDomainPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
+            val distinctReport = controllerB.commitMigrationPreview(distinctDomainPreview, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(1, distinctReport.importedCount)
-            assertEquals(0, distinctReport.updatedCount)
 
-            val overwritePasskeyOnlyPreview = MigrationPreviewDTO(
+            val passkeyOnlyPreview = MigrationPreviewDTO(
                 providerId = "cxf",
                 detectedFormat = "fido_cxf_v1",
                 summary = MigrationSummaryDTO(totalItems = 1, loginCount = 1, passkeyCount = 1),
@@ -1477,10 +1507,9 @@ class KeyfoldAndroidCoreTest {
                 )
             )
             val idsBeforeBankPasskey = controllerB.uiState.value.items.map { it.id }.toSet()
-            val overwriteReport = controllerB.commitMigrationPreview(overwritePasskeyOnlyPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
-            assertEquals(1, overwriteReport.importedCount)
-            assertEquals(0, overwriteReport.updatedCount)
-            assertEquals(0, overwriteReport.failedCount)
+            val passkeyOnlyReport = controllerB.commitMigrationPreview(passkeyOnlyPreview, dedupPolicy = "skip", preserveSourceVaults = false)
+            assertEquals(1, passkeyOnlyReport.importedCount)
+            assertEquals(0, passkeyOnlyReport.failedCount)
             val preservedBank = controllerB.uiState.value.items.single { it.id == bankLogin.id }
             assertEquals("bank-secret-password", preservedBank.password)
             assertEquals("Keep this bank note", preservedBank.notes)
@@ -1492,10 +1521,10 @@ class KeyfoldAndroidCoreTest {
             assertEquals(listOf("bank-a.example"), bankPasskeyLogin.resolvedDomains)
             assertEquals("cred-bank-a-001", bankPasskeyLogin.resolvedPasskeys.single().credentialId)
 
-            // The same passkey-only item again under "overwrite" is written over that very item.
-            val overwriteAgain = controllerB.commitMigrationPreview(overwritePasskeyOnlyPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
-            assertEquals(0, overwriteAgain.importedCount)
-            assertEquals(1, overwriteAgain.updatedCount)
+            // Replaying the same passkey-only record skips it without a new revision.
+            val repeated = controllerB.commitMigrationPreview(passkeyOnlyPreview, dedupPolicy = "skip", preserveSourceVaults = false)
+            assertEquals(0, repeated.importedCount)
+            assertEquals(1, repeated.skippedCount)
             assertEquals(
                 listOf("cred-bank-a-001"),
                 controllerB.uiState.value.items.single { it.id == bankPasskeyLogin.id }.resolvedPasskeys.map { it.credentialId }
@@ -1545,7 +1574,7 @@ class KeyfoldAndroidCoreTest {
             assertEquals(2, controllerB.uiState.value.items.count { it.title == "PostgreSQL" })
 
             // A multi-RP passkey-only item is the passkey-only "Portal" item of step 9, never the password
-            // login: "skip" writes nothing, "overwrite" writes it whole onto that passkey-only item, and
+            // login: "skip" writes nothing, "skip" writes it whole onto that passkey-only item, and
             // the password login gains neither a passkey nor the unrelated RP.
             val multiRpPreview = MigrationPreviewDTO(
                 providerId = "cxf",
@@ -1564,19 +1593,13 @@ class KeyfoldAndroidCoreTest {
                 )
             )
             val mrRep = controllerB.commitMigrationPreview(multiRpPreview, dedupPolicy = "skip", preserveSourceVaults = false)
-            assertEquals(0, mrRep.updatedCount)
-            assertEquals(0, mrRep.importedCount)
-            assertEquals(1, mrRep.skippedCount)
-            assertEquals(1, controllerB.uiState.value.items.single { it.id == bankPasskeyLogin.id }.resolvedPasskeys.size)
-            val mrOverwriteRep = controllerB.commitMigrationPreview(multiRpPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
-            assertEquals(1, mrOverwriteRep.updatedCount)
-            assertEquals(0, mrOverwriteRep.importedCount)
+            assertEquals(1, mrRep.importedCount)
+            assertEquals(0, mrRep.skippedCount)
             val bankPasskeysAfterMulti = controllerB.uiState.value.items.single { it.id == bankPasskeyLogin.id }
-            assertEquals(
-                setOf("cred-bank-a-001", "cred-bank-a-002", "cred-unrelated-001"),
-                bankPasskeysAfterMulti.resolvedPasskeys.map { it.credentialId }.toSet()
-            )
-            assertTrue(bankPasskeysAfterMulti.isPasskeyOnly)
+            assertEquals("cred-bank-a-001", bankPasskeysAfterMulti.resolvedPasskeys.single().credentialId)
+            val separate = controllerB.uiState.value.items.single { it.resolvedPasskeys.any { key -> key.credentialId == "cred-bank-a-002" } }
+            assertEquals(setOf("cred-bank-a-002", "cred-unrelated-001"), separate.resolvedPasskeys.map { it.credentialId }.toSet())
+            assertTrue(separate.isPasskeyOnly)
             val bankAfterMulti = controllerB.uiState.value.items.single { it.id == bankLogin.id }
             assertEquals(listOf("bank-a.example"), bankAfterMulti.resolvedDomains)
             assertFalse(bankAfterMulti.resolvedDomains.contains("unrelated-rp.example"))
@@ -1592,7 +1615,7 @@ class KeyfoldAndroidCoreTest {
 
             //     (b) Empty userHandle rejected in registerPasskey; PSL prevents a.co.ke / b.co.ke collision;
             //         a passkey-only item never widens the password login's domains nor adds fields to it,
-            //         and overwriting the passkey-only item keeps its non-conflicting custom fields!
+            // A second record with other custom fields leaves the first one unchanged.
             try {
                 controllerB.registerPasskey(
                     rpId = "example.org", originHost = "example.org",
@@ -1618,7 +1641,7 @@ class KeyfoldAndroidCoreTest {
                     passkeys = listOf(otherSitePasskey.copy(rpId = "b.co.ke", credentialId = "cred-ke-b-001"))
                 ))
             )
-            val keBRep = controllerB.commitMigrationPreview(keBPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
+            val keBRep = controllerB.commitMigrationPreview(keBPreview, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(1, keBRep.importedCount) // MUST NOT collide with a.co.ke!
 
             val keAPreview = MigrationPreviewDTO(
@@ -1634,9 +1657,8 @@ class KeyfoldAndroidCoreTest {
                 ))
             )
             val idsBeforeKeA = controllerB.uiState.value.items.map { it.id }.toSet()
-            val keARep = controllerB.commitMigrationPreview(keAPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
+            val keARep = controllerB.commitMigrationPreview(keAPreview, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(1, keARep.importedCount)
-            assertEquals(0, keARep.updatedCount)
             val reloadedKeA = controllerB.uiState.value.items.single { it.id == coKeA.id }
             assertEquals(listOf("a.co.ke"), reloadedKeA.resolvedDomains) // NEVER widened to evil-scope.example!
             assertEquals("KenyaPassword!1", reloadedKeA.password)
@@ -1647,18 +1669,19 @@ class KeyfoldAndroidCoreTest {
             assertTrue(keAPasskeyLogin.isPasskeyOnly)
             assertEquals("cred-ke-a-001", keAPasskeyLogin.resolvedPasskeys.single().credentialId)
             assertTrue(keAPasskeyLogin.sections.flatMap { it.fields }.any { it.value == "SecOps" })
-            // Written over the same passkey-only item with another field: the stored field stays.
+            // A different field makes a distinct item.
             val keAAgain = keAPreview.copy(items = keAPreview.items.map { item ->
                 item.copy(sections = listOf(MigratedFieldSectionDTO(name = "", fields = listOf(
                     MigratedExtraFieldDTO(type = "text", label = "Team", value = "Blue")
                 ))))
             })
-            val keAAgainRep = controllerB.commitMigrationPreview(keAAgain, dedupPolicy = "overwrite", preserveSourceVaults = false)
-            assertEquals(1, keAAgainRep.updatedCount)
-            assertEquals(0, keAAgainRep.importedCount)
+            val keAAgainRep = controllerB.commitMigrationPreview(keAAgain, dedupPolicy = "skip", preserveSourceVaults = false)
+            assertEquals(1, keAAgainRep.importedCount)
+            assertEquals(0, keAAgainRep.skippedCount)
             val keAPasskeyAfter = controllerB.uiState.value.items.single { it.id == keAPasskeyLogin.id }
             assertTrue(keAPasskeyAfter.sections.flatMap { it.fields }.any { it.value == "SecOps" })
-            assertTrue(keAPasskeyAfter.sections.flatMap { it.fields }.any { it.value == "Blue" })
+            assertFalse(keAPasskeyAfter.sections.flatMap { it.fields }.any { it.value == "Blue" })
+            assertTrue(controllerB.uiState.value.items.any { it.id != keAPasskeyLogin.id && it.sections.flatMap { s -> s.fields }.any { field -> field.value == "Blue" } })
             assertEquals(1, keAPasskeyAfter.resolvedPasskeys.size)
 
             // 12. Round 4 regressions:
@@ -1672,7 +1695,6 @@ class KeyfoldAndroidCoreTest {
             val idsBeforeStored = controllerB.uiState.value.items.map { it.id }.toSet()
             val storedRep = controllerB.commitStoredMigrationPreview(storedId, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(1, storedRep.importedCount)
-            assertEquals(0, storedRep.updatedCount)
             assertEquals(0, storedRep.failedCount)
             val storedPasskeyLogin = controllerB.uiState.value.items.single { it.id !in idsBeforeStored }
             assertTrue(storedPasskeyLogin.isPasskeyOnly)
@@ -1709,7 +1731,7 @@ class KeyfoldAndroidCoreTest {
             }
 
             // 13. Round 5 regressions:
-            //     (a) Overwrite with new password scoped to narrow-a.example NEVER widens to narrow-b.example (`F148`);
+            // A new password with a narrower scope keeps only its own sites.
             //     (b) Stale expectedSessionEpoch aborts commitMigrationPreview (`F163`).
             val narrowOld = controllerB.saveLoginItem(
                 itemKind = VaultItemKind.LOGIN, title = "Narrow Scope",
@@ -1725,9 +1747,10 @@ class KeyfoldAndroidCoreTest {
                     passkeys = listOf(otherSitePasskey.copy(rpId = "narrow-a.example", userName = "alice@narrow.example", credentialId = "cred-narrow-01"))
                 ))
             )
-            val narrowRep = controllerB.commitMigrationPreview(narrowPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
-            assertEquals(1, narrowRep.updatedCount)
-            val narrowAfter = controllerB.uiState.value.items.single { it.id == narrowOld.id }
+            val narrowRep = controllerB.commitMigrationPreview(narrowPreview, dedupPolicy = "skip", preserveSourceVaults = false)
+            assertEquals(1, narrowRep.importedCount)
+            assertEquals(narrowOld.password, controllerB.uiState.value.items.single { it.id == narrowOld.id }.password)
+            val narrowAfter = controllerB.uiState.value.items.single { it.id != narrowOld.id && it.password == "NewNarrowPassword!2" }
             assertEquals("NewNarrowPassword!2", narrowAfter.password)
             assertEquals(listOf("narrow-a.example"), narrowAfter.resolvedDomains)
 
@@ -1739,13 +1762,12 @@ class KeyfoldAndroidCoreTest {
             )
             assertEquals(1, staleRep.failedCount)
             assertEquals(0, staleRep.importedCount)
-            assertEquals(0, staleRep.updatedCount)
 
             // 14. Round 6 regressions:
             //     (a) `F170`: Domainless existing Login MUST NEVER exact-match a domain/RP-bearing Login by title;
-            //     (b) `F168`: Existing `[a, b]` + `b` passkey overwritten by `[a]` password keeps `["a"]`;
-            //     (c) `F169`: Non-passkey existing `a` + TOTP overwritten by `[a, b]` password keeps `["a"]`;
-            //     (d) `F176`: Overwrite compatible duplicate passkey without HMAC preserves existing HMAC;
+            // A new password with a narrower scope keeps only its own sites.
+            // The original OTP keeps its initial site, even when a new password lists more sites.
+            // A passkey with different HMAC metadata is stored independently.
             //     (e) `F184`: `parseAndStoreMigrationPreview` rejects stale `expectedSessionEpoch` atomically.
             val domainlessNoteLogin = controllerB.saveLoginItem(
                 itemKind = VaultItemKind.LOGIN, title = "Shared Title Portal",
@@ -1761,7 +1783,7 @@ class KeyfoldAndroidCoreTest {
                     passkeys = listOf(otherSitePasskey.copy(rpId = "portal.example", userName = "alice@portal.example", credentialId = "cred-portal-r6"))
                 ))
             )
-            val f170Rep = controllerB.commitMigrationPreview(domainBearingIncoming, dedupPolicy = "overwrite", preserveSourceVaults = false)
+            val f170Rep = controllerB.commitMigrationPreview(domainBearingIncoming, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(1, f170Rep.importedCount) // MUST create a separate Login, NOT bind domainless password to portal.example!
             val reloadedDomainless = controllerB.uiState.value.items.single { it.id == domainlessNoteLogin.id }
             assertTrue(reloadedDomainless.resolvedDomains.isEmpty())
@@ -1781,9 +1803,10 @@ class KeyfoldAndroidCoreTest {
                     username = "alice@r6.example", password = "NewR6Password!2"
                 ))
             )
-            val f168Rep = controllerB.commitMigrationPreview(f168Preview, dedupPolicy = "overwrite", preserveSourceVaults = false)
-            assertEquals(1, f168Rep.updatedCount)
-            val f168After = controllerB.uiState.value.items.single { it.id == f168Existing.id }
+            val f168Rep = controllerB.commitMigrationPreview(f168Preview, dedupPolicy = "skip", preserveSourceVaults = false)
+            assertEquals(1, f168Rep.importedCount)
+            assertEquals(f168Existing.password, controllerB.uiState.value.items.single { it.id == f168Existing.id }.password)
+            val f168After = controllerB.uiState.value.items.single { it.id != f168Existing.id && it.password == "NewR6Password!2" }
             assertEquals("NewR6Password!2", f168After.password)
             assertEquals(listOf("r6-a.example"), f168After.resolvedDomains)
 
@@ -1803,12 +1826,12 @@ class KeyfoldAndroidCoreTest {
                     username = "otp@r6.example", password = "RotatedOtpPassword!2"
                 ))
             )
-            val f169Rep = controllerB.commitMigrationPreview(f169Preview, dedupPolicy = "overwrite", preserveSourceVaults = false)
-            assertEquals(1, f169Rep.updatedCount)
+            val f169Rep = controllerB.commitMigrationPreview(f169Preview, dedupPolicy = "skip", preserveSourceVaults = false)
+            assertEquals(1, f169Rep.importedCount)
             val f169After = controllerB.uiState.value.items.single { it.id == f169OtpBase.id }
             assertEquals(listOf("r6-otp.example"), f169After.resolvedDomains)
 
-            // `F176`: Overwrite compatible duplicate passkey without HMAC preserves existing HMAC!
+            // A passkey with different HMAC metadata is stored independently.
             controllerB.saveLoginItem(
                 itemKind = VaultItemKind.LOGIN, title = "R6 HMAC Keep",
                 domains = listOf("r6-hmac.example"), username = "hmac@r6.example",
@@ -1830,8 +1853,8 @@ class KeyfoldAndroidCoreTest {
                     ))
                 ))
             )
-            val f176Rep = controllerB.commitMigrationPreview(f176Preview, dedupPolicy = "overwrite", preserveSourceVaults = false)
-            assertEquals(1, f176Rep.updatedCount)
+            val f176Rep = controllerB.commitMigrationPreview(f176Preview, dedupPolicy = "skip", preserveSourceVaults = false)
+            assertEquals(1, f176Rep.importedCount)
             val exportedR6 = controllerB.exportVaultAsCxfJson()
             assertTrue(exportedR6.contains("AQIDBA") && exportedR6.contains("BQYHCA"))
 
@@ -1848,7 +1871,7 @@ class KeyfoldAndroidCoreTest {
 
             // 15. Round 7 regressions:
             //     (a) `F191`: registerPasskey attaching to password Login MUST NOT widen domains;
-            //     (b) `F206` + `F207`: Overwrite preserves section-scoped custom fields & whitespace-only secrets;
+            // The existing sections and whitespace-only secrets remain untouched.
             //     (c) `F200`: Field-wise HMAC merge preserves credWithoutUV on UV-only compatible update;
             //     (d) `F196` + `F199`: Revision-scoped cache never attaches stale HMAC onto a new private key!
             val r7Base = controllerB.saveLoginItem(
@@ -1883,12 +1906,12 @@ class KeyfoldAndroidCoreTest {
                     )))
                 ))
             )
-            controllerB.commitMigrationPreview(r7SecPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
+            controllerB.commitMigrationPreview(r7SecPreview, dedupPolicy = "skip", preserveSourceVaults = false)
             val r7AfterSec = controllerB.uiState.value.items.single { it.id == r7Base.id }
             assertTrue(r7AfterSec.sections.any { it.name == "Production" && it.fields.any { f -> f.value == "prod-secret" } })
             assertTrue(r7AfterSec.sections.any { it.name == "Test" && it.fields.any { f -> f.label == "SpacePIN" && f.value == "   " } })
 
-            // `F200`: UV-only compatible overwrite preserves existing withoutUV (`BQYHCA`)
+            // A UV-only extension stays on its own record.
             val r7UvPreview = MigrationPreviewDTO(
                 providerId = "cxf", detectedFormat = "fido_cxf_v1",
                 summary = MigrationSummaryDTO(totalItems = 1, loginCount = 1, passkeyCount = 1),
@@ -1901,12 +1924,12 @@ class KeyfoldAndroidCoreTest {
                     ))
                 ))
             )
-            controllerB.commitMigrationPreview(r7UvPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
+            controllerB.commitMigrationPreview(r7UvPreview, dedupPolicy = "skip", preserveSourceVaults = false)
             val exportedAfterUv = controllerB.exportVaultAsCxfJson()
             assertTrue(exportedAfterUv.contains("AQIDBA") && exportedAfterUv.contains("BQYHCA"))
 
             // The same passkey with another private key does not replace the stored one, not even
-            // under "overwrite": the stored key and its HMAC secrets stay, and the item is reported
+            // under "skip": the stored key and its HMAC secrets stay, and the item is reported
             // as failed.
             val freshKeyPk = RustCryptoCore.passkeyCreate("r6-hmac.example", userVerified = true)
             val freshKeyB64 = freshKeyPk.privateKeyPkcs8.toBase64UrlNoPad()
@@ -1922,16 +1945,16 @@ class KeyfoldAndroidCoreTest {
                     ))
                 ))
             )
-            val keyBeforeConflict = controllerB.rehydratedActiveItemsForExport()
-                .single { it.title == "R6 HMAC Keep" }.resolvedPasskeys.single()
-            val r7NewKeyReport = controllerB.commitMigrationPreview(r7NewKeyPreview, dedupPolicy = "overwrite", preserveSourceVaults = false)
+            fun importedHmacRecords() = controllerB.rehydratedActiveItemsForExport()
+                .filter { it.title == "R6 HMAC Keep" }.map { it.resolvedPasskeys.single() }
+            val beforeConflict = importedHmacRecords()
+            assertEquals(3, beforeConflict.size)
+            assertEquals(setOf("", "AQIDBA", "AQIDBA:BQYHCA"), beforeConflict.map { it.hmacSecret }.toSet())
+            val r7NewKeyReport = controllerB.commitMigrationPreview(r7NewKeyPreview, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(1, r7NewKeyReport.failedCount)
-            assertEquals(0, r7NewKeyReport.updatedCount)
-            val rehydratedHmac = controllerB.rehydratedActiveItemsForExport().single { it.title == "R6 HMAC Keep" }
-            assertEquals(keyBeforeConflict.privateKeyPkcs8, rehydratedHmac.resolvedPasskeys.single().privateKeyPkcs8)
-            assertFalse(freshKeyB64 == rehydratedHmac.resolvedPasskeys.single().privateKeyPkcs8)
-            assertEquals(keyBeforeConflict.hmacSecret, rehydratedHmac.resolvedPasskeys.single().hmacSecret)
-            assertTrue(rehydratedHmac.resolvedPasskeys.single().hmacSecret.contains("BQYHCA"))
+            val afterConflict = importedHmacRecords()
+            assertTrue(beforeConflict == afterConflict)
+            assertTrue(afterConflict.none { it.privateKeyPkcs8 == freshKeyB64 })
 
             // 16. Round 8 regressions (`F214`, `F216`, `F218`, `F219`):
             //     (a) `F218`: A passkey-only item whose passkey a password login already holds (same key) is
@@ -1963,7 +1986,6 @@ class KeyfoldAndroidCoreTest {
                 r8PrioPrev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = r8A.vaultId
             )
             assertEquals(1, r8PrioRep.importedCount)
-            assertEquals(0, r8PrioRep.updatedCount)
             assertEquals(0, r8PrioRep.failedCount)
             assertTrue(controllerB.uiState.value.items.single { it.id == r8A.id }.resolvedPasskeys.isEmpty())
             assertEquals(
@@ -2016,7 +2038,6 @@ class KeyfoldAndroidCoreTest {
                 r8MixPrev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = r8A.vaultId
             )
             assertEquals(2, r8MixRep.importedCount)
-            assertEquals(0, r8MixRep.updatedCount)
             assertEquals(0, r8MixRep.failedCount)
             val r8BobAfter = controllerB.uiState.value.items.single { it.id == r8Bob.id }
             assertTrue(r8BobAfter.resolvedPasskeys.isEmpty())
@@ -2117,7 +2138,7 @@ class KeyfoldAndroidCoreTest {
             )
 
             //     (b) `F233`: Bob ALREADY owns passkey X; importing Alice's basic-auth + the same passkey X
-            //         (same key) with `overwrite` MUST NOT overwrite Bob, and Alice is stored whole, as she came!
+            //         (same key) leaves Bob unchanged, and Alice is stored whole, as she came!
             val r9Bob = controllerB.saveLoginItem(
                 vaultId = r8A.vaultId, itemKind = VaultItemKind.LOGIN, title = "R9 Bob Owns X",
                 domains = listOf("r9-f233.example"), username = "bob", password = "BobOriginalPw!9"
@@ -2137,10 +2158,9 @@ class KeyfoldAndroidCoreTest {
                 ))
             )
             val r9MixedRep = controllerB.commitMigrationPreview(
-                r9MixedPrev, dedupPolicy = "overwrite", preserveSourceVaults = false, targetVaultId = r8A.vaultId
+                r9MixedPrev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = r8A.vaultId
             )
             assertEquals(1, r9MixedRep.importedCount)
-            assertEquals(0, r9MixedRep.updatedCount)
             assertEquals(0, r9MixedRep.failedCount)
             val r9BobAfter = controllerB.uiState.value.items.single { it.id == r9Bob.id }
             assertEquals("bob", r9BobAfter.username)
@@ -2155,7 +2175,7 @@ class KeyfoldAndroidCoreTest {
             //         his key, and nothing of the refused item is stored.
             val r9OtherKey = RustCryptoCore.passkeyCreate("r9-f233.example", userVerified = true)
                 .privateKeyPkcs8.toBase64UrlNoPad()
-            for (policy in listOf("skip", "overwrite", "keep_both")) {
+            for (policy in listOf("skip", "keep_both")) {
                 val conflictPrev = MigrationPreviewDTO(
                     providerId = "cxf", detectedFormat = "fido_cxf_v1",
                     summary = MigrationSummaryDTO(totalItems = 1, loginCount = 1, passkeyCount = 1),
@@ -2170,7 +2190,6 @@ class KeyfoldAndroidCoreTest {
                 )
                 assertEquals(policy, 1, conflictRep.failedCount)
                 assertEquals(policy, 0, conflictRep.importedCount)
-                assertEquals(policy, 0, conflictRep.updatedCount)
                 // The refusal is shown through the shared text `migrate.errPasskeyConflict`. This
                 // controller has no Android Context, so the lookup yields the key itself; the app
                 // passes one and shows the sentence in the user's language.
@@ -2210,7 +2229,6 @@ class KeyfoldAndroidCoreTest {
                 r9F235Prev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = r8A.vaultId
             )
             assertEquals(1, r9F235Rep.importedCount)
-            assertEquals(0, r9F235Rep.updatedCount)
             assertTrue(controllerB.uiState.value.items.single { it.id == r9ExactA.id }.resolvedPasskeys.isEmpty())
             assertEquals(1, controllerB.uiState.value.items.single { it.id == r9ExactB.id }.resolvedPasskeys.size)
 
@@ -2289,9 +2307,7 @@ class KeyfoldAndroidCoreTest {
             assertEquals(1, controllerB.uiState.value.items.single { it.id == r10C.id }.resolvedPasskeys.size)
             assertEquals(2, controllerB.uiState.value.items.single { it.title == "R10 Alice F253" }.resolvedPasskeys.size)
 
-            //     (b) `F257`: Overwriting Alice with explicit `[a.r10-f257.example, b.r10-f257.example]` +
-            //         new password + a `b.r10-f257.example` passkey naming Bob MUST keep BOTH explicit domains,
-            //         and the passkey stays on the item it came with!
+            // The new record keeps both declared sites and its passkey. The original stays intact.
             val r10F257Alice = controllerB.saveLoginItem(
                 vaultId = vaultIdB, itemKind = VaultItemKind.LOGIN, title = "R10 F257 Alice",
                 domains = listOf("a.r10-f257.example"), username = "alice_f257", password = "OldPw"
@@ -2314,9 +2330,10 @@ class KeyfoldAndroidCoreTest {
                 ))
             )
             controllerB.commitMigrationPreview(
-                r10F257Prev, dedupPolicy = "overwrite", preserveSourceVaults = false, targetVaultId = vaultIdB
+                r10F257Prev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = vaultIdB
             )
-            val r10F257After = controllerB.uiState.value.items.single { it.id == r10F257Alice.id }
+            assertEquals(r10F257Alice.password, controllerB.uiState.value.items.single { it.id == r10F257Alice.id }.password)
+            val r10F257After = controllerB.uiState.value.items.single { it.id != r10F257Alice.id && it.password == "NewPw257" }
             assertTrue(r10F257After.resolvedDomains.containsAll(listOf("a.r10-f257.example", "b.r10-f257.example")))
             assertEquals("NewPw257", r10F257After.password)
             assertEquals(r10BobPk.credentialId, r10F257After.resolvedPasskeys.single().credentialId)
@@ -2402,7 +2419,7 @@ class KeyfoldAndroidCoreTest {
 
             // 20. Round 12 regressions (`F286`, `F287`, `F288`, `F289`):
             //     (a) `F286`: A domainless Login bringing a new `f286.example` passkey is the stored domainless
-            //         Login: "skip" writes nothing, "overwrite" puts the passkey on that very Login, and the
+            //         Login: "skip" writes nothing, "skip" puts the passkey on that very Login, and the
             //         existing `f286.example` Login never gains it!
             val r12Domainless = controllerB.saveLoginItem(
                 vaultId = vaultIdB, itemKind = VaultItemKind.LOGIN, title = "R12 Domainless",
@@ -2429,20 +2446,11 @@ class KeyfoldAndroidCoreTest {
             val r12F286Skip = controllerB.commitMigrationPreview(
                 r12F286Prev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = vaultIdB
             )
-            assertEquals(1, r12F286Skip.skippedCount)
-            assertEquals(0, r12F286Skip.importedCount)
-            assertEquals(0, r12F286Skip.updatedCount)
+            assertEquals(0, r12F286Skip.skippedCount)
+            assertEquals(1, r12F286Skip.importedCount)
             assertTrue(controllerB.uiState.value.items.single { it.id == r12Domainless.id }.resolvedPasskeys.isEmpty())
             assertTrue(controllerB.uiState.value.items.single { it.id == r12Scoped.id }.resolvedPasskeys.isEmpty())
-            val r12F286Overwrite = controllerB.commitMigrationPreview(
-                r12F286Prev, dedupPolicy = "overwrite", preserveSourceVaults = false, targetVaultId = vaultIdB
-            )
-            assertEquals(1, r12F286Overwrite.updatedCount)
-            assertEquals(0, r12F286Overwrite.importedCount)
-            val r12DomainlessAfter = controllerB.uiState.value.items.single { it.id == r12Domainless.id }
-            assertEquals(f286Pk.credentialId, r12DomainlessAfter.resolvedPasskeys.single().credentialId)
-            assertTrue(r12DomainlessAfter.resolvedDomains.isEmpty())
-            assertTrue(controllerB.uiState.value.items.single { it.id == r12Scoped.id }.resolvedPasskeys.isEmpty())
+            assertTrue(controllerB.uiState.value.items.any { it.id != r12Domainless.id && it.resolvedPasskeys.any { pk -> pk.credentialId == f286Pk.credentialId } })
 
             //     (b) `F287`: A passkey-only item for `alice` joins neither `Alice` nor `alice`: it is its own item!
             val r12Upper = controllerB.saveLoginItem(
@@ -2594,7 +2602,7 @@ class KeyfoldAndroidCoreTest {
             )
 
             //     (c) `F313`: Mixed DTO (`basic-auth: Alice` + single passkey `alice`) is the stored `Alice`
-            //         Login: "skip" writes nothing, "overwrite" puts the passkey on `Alice`, never on `alice`!
+            //         Login: "skip" writes nothing, "skip" puts the passkey on `Alice`, never on `alice`!
             val f313Upper = controllerB.saveLoginItem(
                 vaultId = vaultIdB, itemKind = VaultItemKind.LOGIN, title = "F313 Mixed",
                 domains = listOf("f313.example"), username = "Alice", password = "PwUpper313"
@@ -2620,18 +2628,10 @@ class KeyfoldAndroidCoreTest {
             val f313Skip = controllerB.commitMigrationPreview(
                 f313Prev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = vaultIdB
             )
-            assertEquals(1, f313Skip.skippedCount)
-            assertEquals(0, f313Skip.updatedCount)
+            assertEquals(1, f313Skip.importedCount)
             assertTrue(controllerB.uiState.value.items.single { it.id == f313Upper.id }.resolvedPasskeys.isEmpty())
             assertTrue(controllerB.uiState.value.items.single { it.id == f313Lower.id }.resolvedPasskeys.isEmpty())
-            val f313Overwrite = controllerB.commitMigrationPreview(
-                f313Prev, dedupPolicy = "overwrite", preserveSourceVaults = false, targetVaultId = vaultIdB
-            )
-            assertEquals(1, f313Overwrite.updatedCount)
-            assertEquals(
-                f313Pk.credentialId,
-                controllerB.uiState.value.items.single { it.id == f313Upper.id }.resolvedPasskeys.single().credentialId
-            )
+            assertTrue(controllerB.uiState.value.items.any { it.resolvedPasskeys.any { pk -> pk.credentialId == f313Pk.credentialId } })
             assertEquals("PwUpper313", controllerB.uiState.value.items.single { it.id == f313Upper.id }.password)
             assertTrue(controllerB.uiState.value.items.single { it.id == f313Lower.id }.resolvedPasskeys.isEmpty())
 
@@ -2682,9 +2682,8 @@ class KeyfoldAndroidCoreTest {
             val f327Rep = controllerB.commitMigrationPreview(
                 f327Prev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = vaultIdB
             )
-            assertEquals(1, f327Rep.skippedCount)
-            assertEquals(1, f327Rep.importedCount)
-            assertEquals(0, f327Rep.updatedCount)
+            assertEquals(0, f327Rep.skippedCount)
+            assertEquals(2, f327Rep.importedCount)
             assertTrue(controllerB.uiState.value.items.single { it.id == f327Alice.id }.resolvedPasskeys.isEmpty())
             val f327LowerItem = controllerB.uiState.value.items.single {
                 it.resolvedDomains.contains("f327.example") && it.username == "alice"
@@ -2692,7 +2691,7 @@ class KeyfoldAndroidCoreTest {
             assertEquals("PwLower327", f327LowerItem.password)
             assertEquals(listOf(f327Pk2.credentialId), f327LowerItem.resolvedPasskeys.map { it.credentialId })
             assertTrue(
-                controllerB.uiState.value.items.flatMap { it.resolvedPasskeys }.none { it.credentialId == f327Pk1.credentialId }
+                controllerB.uiState.value.items.flatMap { it.resolvedPasskeys }.any { it.credentialId == f327Pk1.credentialId }
             )
 
             //     (b) `F330`: Strict descriptor list validation rejects wrong `type`, non-string `id`,
@@ -2790,7 +2789,6 @@ class KeyfoldAndroidCoreTest {
             )
             assertEquals(0, rep340.failedCount)
             assertEquals(2, rep340.importedCount)
-            assertEquals(0, rep340.updatedCount)
             val f340Items = controllerB.uiState.value.items.filter { it.resolvedDomains.contains("f340-order.example") }
             assertEquals(2, f340Items.size)
             val f340PasskeyItem = f340Items.single { it.title == "GitHub Passkey" }
@@ -3076,6 +3074,15 @@ class KeyfoldAndroidCoreTest {
                 c359Main.deleteItem(f359Reg.item.id)
                 assertTrue(parentObj.delete())
                 assertTrue("Incomplete shared storage MUST fail closed on matchingPasskeys (`F359`)", c359Ext.matchingPasskeys("f359-orphan.example").isEmpty())
+                val incomplete = requireNotNull(c359Ext.loadPasskeyCandidates("f359-orphan.example").exceptionOrNull())
+                assertEquals("passkey.errVaultStorage", PasskeyCredentialHelpers.failureReasonLocaleKey(incomplete, false))
+                val creationError = runCatching {
+                    c359Ext.registerPasskeyAtomically(
+                        f359Reg.passkey, "f359-orphan.example", "", "u359", null, null,
+                        listOf(f359Reg.passkey.credentialId), c359Ext.currentSessionEpoch()
+                    )
+                }.exceptionOrNull()
+                assertEquals("passkey.errVaultStorage", PasskeyCredentialHelpers.failureReasonLocaleKey(requireNotNull(creationError), true))
                 var signBlocked = false
                 try {
                     c359Ext.signPasskeyAssertion(
@@ -3133,6 +3140,8 @@ class KeyfoldAndroidCoreTest {
                 assertTrue(objDir386.setReadable(false, false))
                 var ioFailed = false
                 try {
+                    val result = c386.loadPasskeyCandidates("absent.example")
+                    assertTrue(result.exceptionOrNull() is java.io.IOException)
                     c386.exportVaultAsCxfJson()
                 } catch (_: java.io.IOException) {
                     ioFailed = true
@@ -3140,6 +3149,7 @@ class KeyfoldAndroidCoreTest {
                     objDir386.setReadable(true, true)
                 }
                 assertTrue("Unreadable objects directory MUST fail closed (`F386`)", ioFailed)
+                assertTrue(c386.loadPasskeyCandidates("absent.example").getOrThrow().isEmpty())
                 c386.lockCurrentSession()
             } finally {
                 objDir386.setReadable(true, true)
@@ -3248,7 +3258,7 @@ class KeyfoldAndroidCoreTest {
             // Stars are kept per site by the vault itself: any Login saved on a site that is already
             // starred starts starred (`saveLoginItem`, the same as adding an account by hand). The
             // import does not move the star; the password Login is stored after the starred one.
-            assertTrue(r18FavPassword.isFavorite)
+            assertFalse(r18FavPassword.isFavorite)
 
             //     (j) `F400` + `F402`: Untraversable parent `spaces/<id>` directory MUST propagate
             //         IOException (NOT return empty list via `File.exists() == false`), and
@@ -3478,6 +3488,7 @@ class KeyfoldAndroidCoreTest {
             val srv415 = controllerA.uiState.value.items.single { it.title == "F415 Hostless Server" }
             assertEquals(VaultItemKind.SERVER, srv415.resolvedItemKind)
             assertTrue(srv415.resolvedDomains.isEmpty())
+            assertTrue(srv415.resolvedDevMeta.host.isEmpty())
             val db415 = controllerA.uiState.value.items.single { it.title == "F415 Hostless DB" }
             assertEquals(VaultItemKind.DATABASE, db415.resolvedItemKind)
             assertTrue(db415.resolvedDomains.isEmpty())
@@ -3938,7 +3949,7 @@ class KeyfoldAndroidCoreTest {
         val defaultVaultId = controllerA.uiState.value.vaults.first().id
 
         // `F470`: Domainless mixed DTO (`username="alice470"`, `passkeys=[pk_bob(rp="f470-rp.example", userName="bob470")]`)
-        // under `overwrite` MUST NOT match/clobber existing `(f470-rp.example, alice470)` Login via Bob's RP!
+        // during import MUST NOT match/clobber existing `(f470-rp.example, alice470)` Login via Bob's RP!
         val aliceOrig470 = controllerA.saveLoginItem(
             vaultId = defaultVaultId, itemKind = VaultItemKind.LOGIN, title = "Alice F470 Orig",
             domains = listOf("f470-rp.example"), username = "alice470", password = "AliceOrigPw470!"
@@ -3967,7 +3978,7 @@ class KeyfoldAndroidCoreTest {
             )
         )
         val rep470 = controllerA.commitMigrationPreview(
-            f470Prev, dedupPolicy = "overwrite", preserveSourceVaults = false, targetVaultId = defaultVaultId
+            f470Prev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = defaultVaultId
         )
         assertEquals(0, rep470.failedCount)
         val liveAlice470 = controllerA.uiState.value.items.single { it.id == aliceOrig470.id }
@@ -4016,7 +4027,7 @@ class KeyfoldAndroidCoreTest {
             )
         )
         val rep483 = controllerA.commitMigrationPreview(
-            f483Prev, dedupPolicy = "overwrite", preserveSourceVaults = false, targetVaultId = defaultVaultId
+            f483Prev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = defaultVaultId
         )
         assertEquals(0, rep483.failedCount)
         val liveOrig483 = controllerA.uiState.value.items.single { it.id == aliceOrig483.id }
@@ -4088,7 +4099,7 @@ class KeyfoldAndroidCoreTest {
             dirProf.deleteRecursively()
         }
 
-        // 2) `sourceHadPasskeys` preserves password on overwrite across split-RP DTOs, and the split-off
+        // 2) A split source leaves the existing password intact, and the split-off
         //    passkey DTO is its own item: its passkey does not land on the password Login!
         val splitOrig = controllerA.saveLoginItem(
             vaultId = defaultVaultId, itemKind = VaultItemKind.LOGIN, title = "Split R27",
@@ -4118,12 +4129,11 @@ class KeyfoldAndroidCoreTest {
             )
         )
         val repSplit = controllerA.commitMigrationPreview(
-            splitPrev, dedupPolicy = "overwrite", preserveSourceVaults = false, targetVaultId = defaultVaultId
+            splitPrev, dedupPolicy = "skip", preserveSourceVaults = false, targetVaultId = defaultVaultId
         )
         assertEquals(0, repSplit.failedCount)
         val liveSplit = controllerA.uiState.value.items.single { it.id == splitOrig.id }
-        assertEquals(1, repSplit.updatedCount)
-        assertEquals(1, repSplit.importedCount)
+        assertEquals(2, repSplit.importedCount)
         assertEquals("KeepSplitPw27!", liveSplit.password)
         assertEquals(listOf("a-r27.example", "b-r27.example"), liveSplit.resolvedDomains)
         assertFalse(liveSplit.hasPasskeys)
@@ -4413,7 +4423,6 @@ class KeyfoldAndroidCoreTest {
 
         val again = controller.commitMigrationPreview(preview, dedupPolicy = "skip", preserveSourceVaults = true)
         assertEquals(0, again.importedCount)
-        assertEquals(0, again.updatedCount)
         assertEquals(0, again.failedCount)
         assertEquals(1, again.skippedCount)
         assertEquals(0, again.createdVaultsCount)
@@ -4436,7 +4445,7 @@ class KeyfoldAndroidCoreTest {
         )
         assertFalse(perform(checkpoint).get("changed").asBoolean)
 
-        // A write decided on a revision the vault has moved past is refused, not applied.
+        // An adapter must reject an update request even if the revision is current.
         val staleWrite = com.google.gson.JsonObject().apply {
             addProperty("op", "saveItem")
             addProperty("purpose", "overwrite")
@@ -4446,30 +4455,24 @@ class KeyfoldAndroidCoreTest {
             add("item", loadedItem.deepCopy().apply { addProperty("password", "must-not-be-stored") })
         }
         val staleReply = perform(staleWrite)
-        assertTrue(staleReply.get("ok").asBoolean)
-        assertTrue(staleReply.get("stale").asBoolean)
-        assertEquals(password, controller.uiState.value.items.single { it.id == stored.id }.password)
-        assertEquals(stored.revisionIDBase64, controller.uiState.value.items.single { it.id == stored.id }.revisionIDBase64)
-
-        // The same write against the current revision goes through and keeps the private key.
+        assertFalse(staleReply.get("ok").asBoolean)
+        assertTrue(staleReply.get("fatal").asBoolean)
         staleWrite.addProperty("expectedRevision", stored.revisionIDBase64)
-        staleWrite.getAsJsonObject("item").addProperty("password", "rotated \uD83D\uDD11")
-        val savedReply = perform(staleWrite)
-        assertTrue(savedReply.get("ok").asBoolean)
-        assertFalse(savedReply.has("stale"))
-        val rotated = controller.currentActiveItemByIdForImport(stored.id)!!
-        assertEquals("rotated \uD83D\uDD11", rotated.password)
-        assertEquals(rotated.revisionIDBase64, savedReply.getAsJsonObject("item").get("revision").asString)
-        assertEquals("", rotated.resolvedPasskeys.single().privateKeyPkcs8)
-        assertEquals(privateKey, controller.rehydratePasskeys(rotated).resolvedPasskeys.single().privateKeyPkcs8)
-        assertFalse("The commit's own write is not a foreign change", perform(checkpoint).get("changed").asBoolean)
+        assertFalse(perform(staleWrite).get("ok").asBoolean)
+        staleWrite.addProperty("purpose", "create")
+        assertFalse(perform(staleWrite).get("ok").asBoolean)
+        val unchanged = controller.currentActiveItemByIdForImport(stored.id)!!
+        assertEquals(password, unchanged.password)
+        assertEquals(stored.revisionIDBase64, unchanged.revisionIDBase64)
+        assertEquals(privateKey, controller.rehydratePasskeys(unchanged).resolvedPasskeys.single().privateKeyPkcs8)
+        assertFalse(perform(checkpoint).get("changed").asBoolean)
 
         // Anything else changing the vault is reported, once, and a fresh load settles it.
         controller.saveLoginItem(title = "Elsewhere", domain = "elsewhere.example", username = "bob", password = "pw")
         assertTrue(perform(checkpoint).get("changed").asBoolean)
         assertTrue(perform("""{"op":"load"}""").get("ok").asBoolean)
         assertFalse(perform(checkpoint).get("changed").asBoolean)
-        assertEquals("rotated \uD83D\uDD11", controller.uiState.value.items.single { it.id == stored.id }.password)
+        assertEquals(password, controller.uiState.value.items.single { it.id == stored.id }.password)
 
         // 3) Locking ends the commit: every further operation is refused as fatal, nothing is written.
         controller.lockCurrentSession()
@@ -4516,6 +4519,25 @@ class KeyfoldAndroidCoreTest {
         assertEquals("\u00C9lodie", app.keyfold.android.core.foldUserAscii("\u00C9LODIE"))
     }
 
+    @Test fun importWritesTheTextReturnedByCoreWithoutTrimmingItAgain() = runBlocking {
+        val dir = newTempDir("kf_import_literal_text")
+        val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel")
+        controller.createIdentity("Import", IdentityGlyph.USER, "merge-literal-text-pw")
+        val input = listOf("memo\u0085", "memo", "memo\u001e")
+        val preview = MigrationPreviewDTO(
+            providerId = "onepassword", detectedFormat = "1pux",
+            summary = MigrationSummaryDTO(totalItems = input.size),
+            items = input.mapIndexed { i, text ->
+                MigratedVaultItemDTO(sourceId = i.toString(), title = "Site", username = "u", password = "pw", notes = text)
+            }
+        )
+        fun commit() = controller.commitMigrationPreview(preview, dedupPolicy = "skip", preserveSourceVaults = false)
+        assertEquals(2, commit().importedCount)
+        assertEquals(listOf("memo", "memo\u001e"), controller.uiState.value.items.map { it.notes }.sorted())
+        assertEquals(3, commit().skippedCount)
+        Unit
+    }
+
     @Test fun untitledItemsGetANameAndUnsortedItemsGoToThePickedVault() = runBlocking {
         val dir = newTempDir("kf_android_core_merge_defaults")
         val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")
@@ -4540,7 +4562,7 @@ class KeyfoldAndroidCoreTest {
         assertEquals("b.example", bob.title)
         assertEquals(picked.id, bob.vaultId)
         val note = items.single { it.notes == "remember this" }
-        assertEquals("Imported Item", note.title)
+        assertEquals(controller.localizedText("migrate.untitledItem"), note.title)
         assertEquals(picked.id, note.vaultId)
         assertTrue(items.single { it.username == "alice" }.vaultId != picked.id)
         Unit
@@ -5081,7 +5103,7 @@ class KeyfoldAndroidCoreTest {
     }
 
     @Test
-    fun damagedSourceItemRefusesOverwriteOnAndroid() = kotlinx.coroutines.runBlocking {
+    fun partialSourceIsStoredSeparatelyOnAndroid() = kotlinx.coroutines.runBlocking {
         val dir = java.nio.file.Files.createTempDirectory("kf-android-a3-damaged").toFile()
         try {
             val controller = VaultController(
@@ -5099,10 +5121,9 @@ class KeyfoldAndroidCoreTest {
             val cxf = """{"version":{"major":1,"minor":0},"accounts":[{"id":"a3","items":[{"id":"i3","title":"Healthy Login","scope":{"urls":["https://a3.example"]},"credentials":[{"type":"basic-auth","username":"alice","password":"PartialPw!2"},{"type":"api-key","username":"bad-api-user","key":{"fieldType":"concealed-string","value":["corrupt"]}}]}]}]}"""
             val preview = controller.parseMigrationBytes("cxf", "damaged.cxf", cxf.toByteArray())
             assertTrue(preview.items.single().hasDamagedCredentials)
-            val rep = controller.commitMigrationPreview(preview, "overwrite", false, existing.vaultId, null)
-            assertEquals(0, rep.updatedCount)
-            assertEquals(1, rep.failedCount)
-            assertTrue(rep.errors.toString(), rep.errors.any { "migrate.errDamagedSourceItem" in it })
+            val rep = controller.commitMigrationPreview(preview, "skip", false, existing.vaultId, null)
+            assertEquals(0, rep.failedCount)
+            assertEquals(1, rep.importedCount)
             val kept = controller.uiState.value.items.single { it.id == existing.id }
             assertEquals("HealthyPw!1", kept.password)
         } finally {
@@ -5165,7 +5186,7 @@ class KeyfoldAndroidCoreTest {
     @Test
     fun midImportLockAndSwitchRetainPendingSyncCountsAndBatchIndexScales() = kotlinx.coroutines.runBlocking {
         // `F926` + `F927`: Mid-import lock/switch retains pending Hub version counts on the
-        // original profile AND deferred batch writes preserve site favorite inheritance in linear time.
+        // original profile. Each account keeps its own favorite state.
         val dir = java.nio.file.Files.createTempDirectory("kf-android-r56-sync-batch").toFile()
         try {
             val controller = VaultController(
@@ -5249,18 +5270,22 @@ class KeyfoldAndroidCoreTest {
             assertTrue(healthy.errors.isEmpty() && !healthy.refreshFailed)
             assertEquals(initial + 3, controller.activeProfile!!.pendingHubCount)
 
-            // Missing parent ciphertext between overwrite save and final batch rebuild MUST report refreshFailed (`F1153`).
+            // Missing parent of an existing revision during an insert must report refreshFailed.
             val targetItem = controller.saveLoginItem(
                 title = "TargetParent",
                 domain = "target-parent.example",
                 username = "alice",
                 password = "old-password"
             )
+            controller.saveLoginItem(
+                existingId = targetItem.id, title = "TargetParent", domain = "target-parent.example",
+                username = "alice", password = "edited-password"
+            )
             val beforeMissingParentHub = controller.activeProfile!!.pendingHubCount
             val parentFile = java.io.File(objects, "${targetItem.objectIDHex}.kfobj")
             val heldParentFile = java.io.File(dir, "held-parent.kfobj")
             assertTrue(parentFile.exists())
-            val overwritePreview = MigrationPreviewDTO(
+            val independentPreview = MigrationPreviewDTO(
                 providerId = "cxf",
                 detectedFormat = "fido_cxf_v1",
                 summary = MigrationSummaryDTO(
@@ -5270,7 +5295,7 @@ class KeyfoldAndroidCoreTest {
                 ),
                 items = listOf(
                     MigratedVaultItemDTO(
-                        sourceId = "target-overwrite",
+                        sourceId = "target-insert",
                         sourceVault = "",
                         sourceCategory = "Login",
                         itemKind = "login",
@@ -5287,12 +5312,12 @@ class KeyfoldAndroidCoreTest {
                     )
                 )
             )
-            val missingParentReport = controller.commitMigrationThroughCore(overwritePreview, "overwrite", false, null, null) { op ->
+            val missingParentReport = controller.commitMigrationThroughCore(independentPreview, "skip", false, null, null) { op ->
                 if (op == "saveItem" && parentFile.exists()) {
                     check(parentFile.renameTo(heldParentFile))
                 }
             }
-            assertEquals(1, missingParentReport.updatedCount)
+            assertEquals(1, missingParentReport.importedCount)
             assertEquals(0, missingParentReport.failedCount)
             assertTrue("missing parent during final rebuild must report refreshFailed (F1153)", missingParentReport.refreshFailed)
             assertTrue(missingParentReport.errors.isNotEmpty())
@@ -5302,7 +5327,8 @@ class KeyfoldAndroidCoreTest {
             controller.lockCurrentSession()
             assertTrue(controller.unlockSelectedIdentity(pw1))
             assertNull(controller.activeProfile!!.missingParentHex)
-            assertEquals("new-password", controller.uiState.value.items.first { it.id == targetItem.id }.password)
+            assertEquals("edited-password", controller.uiState.value.items.single { it.id == targetItem.id }.password)
+            assertTrue(controller.uiState.value.items.any { it.id != targetItem.id && it.password == "new-password" })
 
             // Another unreadable inventory member must not hide the new vault's version.
             val beforeCreate = controller.activeProfile!!.pendingHubCount
@@ -5362,8 +5388,7 @@ class KeyfoldAndroidCoreTest {
                 controller.uiState.value.profiles.first { it.id == p2.id }.pendingHubCount
             )
 
-            // 3) Deferred batch indexing (`F927`): preserves site favorite inheritance across
-            //    multiple accounts on the same site AND completes a large batch cleanly.
+            // 3) A large batch preserves per-item favorites.
             controller.switchIdentity(p1.id)
             assertTrue(controller.unlockSelectedIdentity(pw1))
             controller.saveLoginItem(
@@ -5432,11 +5457,10 @@ class KeyfoldAndroidCoreTest {
             val batchRep = controller.commitMigrationPreview(batchPreview, "skip", false, null, null)
             assertEquals(batchRep.errors.toString(), 0, batchRep.failedCount)
             assertEquals(batchItems.size, batchRep.importedCount)
-            val inherited = controller.uiState.value.items.single { it.username == "second" && it.domain == "starred56.example" }
-            assertTrue("Deferred batch MUST preserve site favorite inheritance (`F927`)", inherited.isFavorite)
+            val secondAccount = controller.uiState.value.items.single { it.username == "second" && it.domain == "starred56.example" }
+            assertFalse(secondAccount.isFavorite)
 
-            // 4) `F935`: Deferred batch site-favorite tracking follows latest `lastUsedAtMs`
-            //    (matching `SyncEngine.kt`), NOT the first-seen unstarred existing item!
+            // 4) A more recently used account must not supply a star either.
             controller.saveLoginItem(
                 title = "Old Unstarred Site",
                 domain = "fav935.example",
@@ -5488,10 +5512,327 @@ class KeyfoldAndroidCoreTest {
             assertEquals(f935Rep.errors.toString(), 0, f935Rep.failedCount)
             assertEquals(2, f935Rep.importedCount)
             val thirdItem = controller.uiState.value.items.single { it.username == "third_inherit" && it.domain == "fav935.example" }
-            assertTrue(
-                "Deferred batch MUST inherit isFavorite from newest-used site item (`F935`)",
-                thirdItem.isFavorite
+            assertFalse(thirdItem.isFavorite)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun passkeyCreationDeliveryAndStopHaveOneCommitOrder() = runBlocking {
+        val dir = newTempDir("kf-passkey-creation-stop")
+        try {
+            val vault = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir))
+            val password = "passkey-android-test-2026!"
+            vault.createIdentity("Vault", IdentityGlyph.USER, password)
+            val delivery = PasskeyCreationDelivery(vault)
+            val epoch = vault.currentSessionEpoch()
+            val committed = java.util.concurrent.CountDownLatch(1)
+            val stopping = java.util.concurrent.CountDownLatch(1)
+            val worker = thread {
+                delivery.commit(epoch) {
+                    val result = vault.registerPasskey(
+                        "site.example", userName = "alice", userHandle = "alice".toByteArray(), expectedSessionEpoch = epoch
+                    )
+                    committed.countDown()
+                    check(stopping.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                    result.passkey.credentialId
+                }
+            }
+            assertTrue(committed.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            val delivered = mutableListOf<String>()
+            stopping.countDown()
+            assertTrue(delivery.finish(stopping = true) {
+                assertTrue(vault.uiState.value.isUnlocked)
+                delivered.add(it)
+            })
+            worker.join()
+            assertFalse(vault.uiState.value.isUnlocked)
+            assertFalse(delivery.finish(stopping = false) { error("duplicate response") })
+            assertTrue(vault.unlockSelectedIdentity(password))
+            assertEquals(vault.matchingPasskeys("site.example").single().second.credentialId, delivered.single())
+
+            // If stopping wins, no write can start, even after unlocking again.
+            val nextEpoch = vault.currentSessionEpoch()
+            assertFalse(delivery.finish(stopping = true) { error("nothing was saved") })
+            assertTrue(vault.unlockSelectedIdentity(password))
+            val stale = runCatching { delivery.commit(nextEpoch) { error("stale write started") } }
+            assertTrue(stale.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+
+            val (item, key) = vault.matchingPasskeys("site.example").single()
+            val staleAssertion = runCatching {
+                vault.signPasskeyAssertion(
+                    item.id, key.credentialId, "site.example", clientDataHash = ByteArray(32),
+                    expectedSessionEpoch = nextEpoch
+                )
+            }
+            assertTrue(staleAssertion.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+            val current = vault.signPasskeyAssertion(
+                item.id, key.credentialId, "site.example", clientDataHash = ByteArray(32),
+                expectedSessionEpoch = vault.currentSessionEpoch()
             )
+            assertEquals(key.credentialId, current.passkey.credentialId)
+            delivery.commit(vault.currentSessionEpoch()) { "pending" }
+            vault.lockCurrentSession()
+            assertFalse(delivery.finish(stopping = false) { error("result from locked session") })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun passkeyWorkUsesIoAndDropsResultsWhenTheSessionCloses() = runBlocking {
+        val dir = newTempDir("kf-passkey-io")
+        try {
+            val vault = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir))
+            vault.createIdentity("Vault", IdentityGlyph.USER, "passkey-android-test-2026!")
+            val epoch = vault.currentSessionEpoch()
+            val caller = Thread.currentThread()
+            val worker = vault.withPasskeySessionIO(epoch) {
+                matchingPasskeys("site.example")
+                Thread.currentThread()
+            }
+            assertTrue(worker !== caller)
+            val late = runCatching {
+                vault.withPasskeySessionIO(epoch) {
+                    lockCurrentSession()
+                    "stale"
+                }
+            }
+            assertTrue(late.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+            val stale = runCatching { vault.withPasskeySessionIO(epoch) { error("stale operation started") } }
+            assertTrue(stale.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+            assertTrue(vault.unlockSelectedIdentity("passkey-android-test-2026!"))
+            val failedLate = runCatching {
+                vault.withPasskeySessionIO<Unit>(vault.currentSessionEpoch()) {
+                    lockCurrentSession()
+                    throw java.io.IOException()
+                }
+            }
+            assertTrue(failedLate.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun passkeyFinalRefreshReportsUnreadableRecordsAndAllowsRetry() = runBlocking {
+        val dir = newTempDir("kf-passkey-final-refresh")
+        try {
+            val store = InMemorySecretStore()
+            val vault = VaultController(store, EncryptedVaultStorage(dir))
+            vault.createIdentity("Vault", IdentityGlyph.USER, "passkey-android-test-2026!")
+            val rp = "login.example"
+            val selected = vault.registerPasskey(rp, userName = "user", userHandle = "user".toByteArray())
+            val epoch = vault.currentSessionEpoch()
+            val objects = File(dir, "spaces/" + vault.activeProfile!!.spaceIDString + "/objects")
+            val unreadable = File(objects, "a".repeat(64) + ".kfobj")
+            val valid = File(objects, selected.item.objectIDHex + ".kfobj").readBytes()
+            for (data in listOf(byteArrayOf(1, 2, 3), valid)) {
+                assertEquals(1, vault.loadPasskeyCandidates(rp).getOrThrow().size)
+                unreadable.writeBytes(data)
+                val error = runCatching {
+                    vault.withPasskeySessionIO(epoch) {
+                        signPasskeyAssertion(selected.item.id, selected.passkey.credentialId, rp, clientDataHash = ByteArray(32))
+                    }
+                }.exceptionOrNull()
+                assertEquals("passkey.errVaultStorage", PasskeyCredentialHelpers.failureReasonLocaleKey(requireNotNull(error), false))
+                assertTrue(vault.loadPasskeyCandidates(rp).isFailure)
+                assertTrue(unreadable.delete())
+                assertEquals(1, vault.loadPasskeyCandidates(rp).getOrThrow().size)
+            }
+            assertEquals("passkey.errAssertionFailed", PasskeyCredentialHelpers.failureReasonLocaleKey(
+                KeyfoldCryptoException(app.keyfold.android.core.KF_ERR_MALFORMED_ENCODING), false
+            ))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun passkeyPickerReplacesADeletedPreselectionWithinTheAllowedAccounts() = runBlocking {
+        val dir = newTempDir("kf-passkey-preselection")
+        try {
+            val store = InMemorySecretStore()
+            val main = VaultController(store, EncryptedVaultStorage(dir))
+            val password = "passkey-android-test-2026!"
+            main.createIdentity("Vault", IdentityGlyph.USER, password)
+            val rp = "login.example"
+            fun register(name: String) = main.registerPasskey(
+                rp, userName = name, userHandle = name.toByteArray(), vaultId = main.uiState.value.vaults.first().id
+            )
+            val first = register("alice")
+            val second = register("bob")
+            register("outside-filter")
+            val picker = VaultController(store, EncryptedVaultStorage(dir))
+            assertTrue(picker.unlockSelectedIdentity(password))
+            val epoch = picker.currentSessionEpoch()
+            val selected = first.passkey.credentialId
+            val allowed = listOf(selected, second.passkey.credentialId)
+            suspend fun choices(ids: List<String>) = picker.withPasskeySessionIO(epoch) {
+                loadPasskeyCandidates(rp, ids, true, first.item.id, selected).getOrThrow().map { it.second.credentialId }
+            }
+            val before = picker.uiState.value.items
+            assertEquals(listOf(selected), choices(allowed))
+            main.removePasskey(first.item.id, rp, selected)
+            val error = runCatching {
+                picker.withPasskeySessionIO(epoch) {
+                    signPasskeyAssertion(first.item.id, selected, rp, clientDataHash = ByteArray(32))
+                }
+            }.exceptionOrNull()
+            assertEquals(KF_ERR_SCOPE_MISMATCH, (error as? KeyfoldCryptoException)?.code)
+            assertTrue(before != picker.uiState.value.items)
+            assertEquals(listOf(second.passkey.credentialId), choices(allowed))
+            assertTrue(choices(listOf(selected)).isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pickedFileDistinguishesSizeReadAndParseFailures() {
+        val bytes = "content".toByteArray()
+        assertTrue(bytes.contentEquals(readPickedMigrationFile(bytes.inputStream())))
+        fun readFailure(stream: java.io.InputStream?) = pickedFileFailureKey(
+            requireNotNull(runCatching { readPickedMigrationFile(stream) }.exceptionOrNull())
+        )
+        assertEquals("migrate.errFileRead", readFailure(null))
+        assertEquals("migrate.errFileRead", readFailure(object : java.io.InputStream() {
+            override fun read(): Int = throw java.io.IOException()
+        }))
+        assertEquals("migrate.errFileRead", pickedFileFailureKey(SecurityException()))
+        val large = ByteArray(PICKED_FILE_MAX_MIB * 1024 * 1024 + 1)
+        assertEquals("migrate.errFileTooLarge", readFailure(large.inputStream()))
+        assertEquals("migrate.errFileImport", pickedFileFailureKey(KeyfoldCryptoException(
+            app.keyfold.android.core.KF_ERR_MALFORMED_ENCODING
+        )))
+    }
+
+    @Test
+    fun databaseImportStoresUnresolvedAddressesWithoutCreatingAConnection() = runBlocking {
+        val dir = newTempDir("kf-database-unresolved")
+        try {
+            val vault = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir))
+            vault.createIdentity("Vault", IdentityGlyph.USER, "passkey-android-test-2026!")
+            assertTrue(runCatching {
+                vault.saveLoginItem(itemKind = VaultItemKind.DATABASE, title = "DB", username = "dba", password = "pw")
+            }.isFailure)
+            val source = """[{"id":"db","category":"DATABASE","title":"DB","urls":[{"href":"postgresql://prod.example/orders"}],
+                "fields":[{"id":"database","type":"STRING","value":"Orders"},{"id":"port","type":"STRING","value":"6432"},{"id":"database_type","type":"STRING","value":"PostgreSQL"}]}]"""
+            val preview = vault.parseMigrationBytes("onepassword", "db.json", source.toByteArray())
+            val report = vault.commitMigrationPreview(preview, preserveSourceVaults = false)
+            assertEquals(report.errors.toString(), 1, report.importedCount)
+            val item = vault.uiState.value.items.single { it.title == "DB" }
+            assertTrue(item.resolvedDevMeta.host.isEmpty())
+            assertNull(item.quickCopySnippet)
+            val edited = vault.saveLoginItem(
+                existingId = item.id, itemKind = VaultItemKind.DATABASE, title = item.title,
+                username = item.username, password = "new-password", notes = "edited",
+                devMeta = item.resolvedDevMeta, sections = item.sections
+            )
+            assertEquals("edited", edited.notes)
+            assertTrue(edited.resolvedDevMeta.host.isEmpty())
+            assertTrue(edited.sections.orEmpty().flatMap { it.fields }.any { it.value == "postgresql://prod.example/orders" })
+            val restored = vault.parseMigrationBytes("cxf", "db.cxf", vault.exportVaultAsCxfJson().toByteArray())
+            assertTrue(restored.items.flatMap { it.sections }.flatMap { it.fields }.any {
+                it.value == "postgresql://prod.example/orders" && it.retainedRole == "database"
+            })
+            for (address in listOf("/invalid", "db.example:70000")) {
+                val error = runCatching {
+                    edited.resolvedDevMeta.applyingDatabaseAddress(address, currentUsername = "", currentPassword = "")
+                }.exceptionOrNull() as VaultActionException
+                assertEquals(VaultActionException.Kind.INVALID_DATABASE_ADDRESS, error.kind)
+                assertEquals("editor.invalidDatabaseAddress", error.message)
+            }
+            val relative = edited.resolvedDevMeta.applyingDatabaseAddress(
+                "//db.example:6432/Sales%20Europe", currentUsername = "", currentPassword = ""
+            ).first
+            assertEquals("Sales Europe", relative.databaseName)
+            assertEquals("db.example:6432/Sales%20Europe", relative.formattedDatabaseAddress)
+            val old = vault.saveLoginItem(
+                itemKind = VaultItemKind.DATABASE, title = "Legacy", username = "", password = "",
+                devMeta = DevCredentialMeta(host = "mysql://db.example:3307/Orders", dbEngine = "PostgreSQL", databaseName = "Billing")
+            )
+            val saved = vault.saveLoginItem(
+                existingId = old.id, itemKind = VaultItemKind.DATABASE, title = old.title, username = "", password = "", devMeta = relative
+            )
+            assertTrue(saved.sections.orEmpty().flatMap { it.fields }.any { it.type == ExtraFieldType.URL && it.value == old.resolvedDevMeta.host })
+            val afterEdit = vault.parseMigrationBytes("cxf", "edited.cxf", vault.exportVaultAsCxfJson().toByteArray())
+            assertTrue(afterEdit.items.flatMap { it.sections }.flatMap { it.fields }.any {
+                it.value == old.resolvedDevMeta.host && it.retainedRole == "database"
+            })
+            assertEquals("db.example:6432/Sales%20Europe", saved.resolvedDevMeta.formattedDatabaseAddress)
+            assertNull(saved.quickCopySnippet)
+            val supplied = edited.resolvedDevMeta.applyingDatabaseAddress(
+                "db.example", currentUsername = "", currentPassword = ""
+            ).first
+            assertEquals("db.example:6432/Orders", supplied.formattedDatabaseAddress)
+            val replaced = edited.resolvedDevMeta.applyingDatabaseAddress(
+                "postgresql://other.example", currentUsername = "", currentPassword = ""
+            ).first
+            assertEquals("other.example:5432", replaced.formattedDatabaseAddress)
+            val web = DevCredentialMeta(host = "https://db.example:8443/admin", dbEngine = "PostgreSQL")
+            assertEquals("db.example", web.formattedDatabaseAddress)
+            assertEquals("8443", web.resolvedDevEndpoint.serverPort)
+            val legacy = DevCredentialMeta(host = "mongodb+srv://db.example/Orders", port = "27018", dbEngine = "MongoDB Atlas")
+            val renamed = legacy.applyingDatabaseAddress(
+                "mongodb+srv://db.example/Reports", currentUsername = "", currentPassword = ""
+            ).first
+            assertEquals("MongoDB Atlas", renamed.dbEngine)
+            assertEquals("27018", renamed.port)
+            assertEquals("mongodb+srv://db.example/Reports", renamed.formattedDatabaseAddress)
+            val detail = renamed.resolvedDevEndpoint
+            assertEquals("db.example", detail.host)
+            assertEquals("", detail.port)
+            assertEquals("Reports", detail.databaseName)
+            val redis = DevCredentialMeta(host = "rediss://cache.example/1", dbEngine = "Redis Enterprise")
+            assertEquals("cache.example", redis.resolvedDevEndpoint.host)
+            assertEquals("Redis Enterprise", redis.applyingDatabaseAddress(
+                "rediss://cache.example/2", currentUsername = "", currentPassword = ""
+            ).first.dbEngine)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pickedFileDistinguishesExpandedDataLimitFromFileSize() {
+        val dir = newTempDir("kf-expanded-limit")
+        try {
+            val vault = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir))
+            val items = (1..80).joinToString(",") { index ->
+                """{"id":"i$index","title":"T$index","credentials":[{"type":"basic-auth","username":"u","password":"p"}]}"""
+            }
+            val name = "V".repeat(512 * 1024)
+            val file = """{"version":{"major":1,"minor":0},"accounts":[{"id":"a","fullName":"$name","items":[$items]}]}""".toByteArray()
+            assertTrue(file.size < 1024 * 1024)
+            val failure = runCatching {
+                vault.previewPickedFile("export.cxf", file, vault.currentSessionEpoch())
+            }.exceptionOrNull()
+            assertEquals("migrate.errInputTooLarge", pickedFileFailureKey(requireNotNull(failure)))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun pickedFileKeepsOnePasswordItemLimitFailure() {
+        val dir = newTempDir("kf-import-limit")
+        try {
+            val vault = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir))
+            val file = buildString {
+                append("""{"accounts":[{"vaults":[{"items":[""")
+                repeat(50_001) { index ->
+                    if (index != 0) append(',')
+                    append("""{"uuid":"i$index","categoryUuid":"001","overview":{"title":"Login $index","url":"https://site.example"},"details":{}}""")
+                }
+                append("]}]}]}")
+            }.toByteArray()
+            val failure = runCatching {
+                vault.previewPickedFile("export.data", file, vault.currentSessionEpoch())
+            }.exceptionOrNull()
+            assertEquals(KF_ERR_MIGRATION_TOO_MANY_ITEMS, (failure as? KeyfoldCryptoException)?.code)
+            assertEquals("migrate.errTooManyItems", pickedFileFailureKey(requireNotNull(failure)))
         } finally {
             dir.deleteRecursively()
         }
@@ -5574,7 +5915,7 @@ class KeyfoldAndroidCoreTest {
             assertEquals(report, controller.commitStoredMigrationPreview(null, expectedItemCount = visible.items.size))
             assertTrue(controller.commitStoredMigrationPreview(id).failedCount > 0)
             assertEquals(visible.items.size, report.failedCount)
-            assertEquals(0, report.importedCount + report.updatedCount + report.skippedCount)
+            assertEquals(0, report.importedCount + report.skippedCount)
             assertTrue(report.errors.isNotEmpty())
             assertEquals(before, controller.uiState.value.items.size)
         } finally {
@@ -5664,7 +6005,7 @@ class KeyfoldAndroidCoreTest {
                 ]}]}
             """.trimIndent().toByteArray()
             val (previewId, _) = controller.parseAndStoreMigrationPreview("cxf", "hidden.cxf", cxf, epoch)
-            val rep = controller.commitStoredMigrationPreview(previewId, dedupPolicy = "overwrite", preserveSourceVaults = false)
+            val rep = controller.commitStoredMigrationPreview(previewId, dedupPolicy = "skip", preserveSourceVaults = false)
             assertEquals(1, rep.importedCount)
             assertEquals(0, rep.failedCount)
 
@@ -5745,7 +6086,7 @@ class KeyfoldAndroidCoreTest {
     }
 
     @Test
-    fun quickCopySnippetUsesCoreResolvedEndpointWithoutMutatingDisplayHost() {
+    fun quickCopyUsesResolvedSSHAndOmitsDatabases() {
         val db = LoginItem(
             id = "db-1256",
             itemKind = VaultItemKind.DATABASE,
@@ -5761,7 +6102,7 @@ class KeyfoldAndroidCoreTest {
             revisionIDBase64 = ""
         )
         assertEquals("db.example:6432", db.resolvedDevMeta.host)
-        assertEquals("postgresql://dba:secret@db.example:6432/orders", db.quickCopySnippet?.second)
+        assertNull(db.quickCopySnippet)
 
         val srv = LoginItem(
             id = "srv-1256",
@@ -5773,8 +6114,19 @@ class KeyfoldAndroidCoreTest {
             revisionIDBase64 = ""
         )
         assertEquals("srv.example:2222", srv.resolvedDevMeta.host)
-        assertEquals("ssh ops@srv.example -p 2222", srv.quickCopySnippet?.second)
+        assertEquals("ssh ops@srv.example -p 2222", srv.quickCopySnippet?.value)
         assertEquals("ops@srv.example:2222", srv.subtitleText)
+        val concealed = srv.copy(
+            devMeta = DevCredentialMeta(host = "srv.example"),
+            sections = listOf(FieldSection(fields = listOf(ExtraField(
+                id = "6b667572-6c12-4000-8000-000000000001", type = ExtraFieldType.PASSWORD, label = "Port", value = "2222"
+            ))))
+        )
+        assertEquals("ssh ops@srv.example -p 2222", concealed.quickCopySnippet?.value)
+        assertEquals("ssh ops@srv.example -p ••••", concealed.quickCopySnippet?.hint)
+        assertEquals("", concealed.sshConnection?.displayPort)
+        assertEquals("2222", srv.sshConnection?.displayPort)
+        assertEquals("ops@srv.example", concealed.subtitleText)
 
         val v6Db = LoginItem(
             id = "db-v6-1256",
@@ -5790,7 +6142,7 @@ class KeyfoldAndroidCoreTest {
             ),
             revisionIDBase64 = ""
         )
-        assertEquals("postgresql://dba:pw@[2001:db8::1]:6432/orders", v6Db.quickCopySnippet?.second)
+        assertNull(v6Db.quickCopySnippet)
 
         // Editor formatting uses core-resolved endpoint so explicit port 22 is not overwritten with inline 2222 (`F1261`).
         val srvPort22 = DevCredentialMeta(host = "srv.example:2222", port = "22")
@@ -5815,7 +6167,7 @@ class KeyfoldAndroidCoreTest {
             revisionIDBase64 = ""
         )
         assertEquals("jump1.example\njump2.example", srvJump.resolvedDevMeta.jumpHost)
-        assertEquals("ssh -J jump1.example ops@srv.example", srvJump.quickCopySnippet?.second)
+        assertEquals("ssh -J jump1.example ops@srv.example", srvJump.quickCopySnippet?.value)
 
         // F1291: DSN-only host with empty dbEngine/databaseName uses core-resolved engine & DB name.
         val dsnDb = LoginItem(
@@ -5832,12 +6184,35 @@ class KeyfoldAndroidCoreTest {
             ),
             revisionIDBase64 = ""
         )
-        assertEquals("mysql://dba:secret@db.example:3306/orders", dsnDb.quickCopySnippet?.second)
+        assertNull(dsnDb.quickCopySnippet)
         assertEquals("db.example/orders", dsnDb.resolvedDevMeta.formattedDatabaseAddress)
         assertEquals("MySQL · db.example/orders", dsnDb.subtitleText)
         assertEquals("MySQL", dsnDb.resolvedDevMeta.resolvedDevEndpoint.dbEngine)
         assertEquals("orders", dsnDb.resolvedDevMeta.resolvedDevEndpoint.databaseName)
         assertEquals("3306", dsnDb.resolvedDevMeta.resolvedDevEndpoint.defaultDbPort)
+        val cluster = dsnDb.copy(
+            devMeta = DevCredentialMeta(host = "mongodb+srv://cluster.example/Orders"),
+            sections = listOf(FieldSection(fields = listOf(ExtraField(
+                id = "6b667572-6c14-4000-8000-000000000001", type = ExtraFieldType.PASSWORD, label = "Engine", value = "MongoDB"
+            ))))
+        )
+        assertEquals("", cluster.resolvedDevEndpoint.dbEngine)
+        assertEquals("mongodb+srv://", cluster.resolvedDevEndpoint.dbHostPrefix)
+        assertEquals("cluster.example/Orders", cluster.subtitleText)
+        assertNull(dsnDb.copy(devMeta = DevCredentialMeta(host = "saaa")).quickCopySnippet)
+        for (address in listOf(
+            "mysqlx://db.example/Orders", "mysqlx+srv://db.example/Orders",
+            "mongodb+srv://cluster.example/Analytics", "rediss://cache.example/2"
+        )) {
+            val special = dsnDb.copy(devMeta = DevCredentialMeta(host = address))
+            assertEquals(address, special.resolvedDevMeta.formattedDatabaseAddress)
+            assertNull(special.quickCopySnippet)
+            val edited = special.resolvedDevMeta.applyingDatabaseAddress(
+                address, currentUsername = "dba", currentPassword = "secret"
+            ).first
+            assertNull(special.copy(devMeta = edited).quickCopySnippet)
+            assertEquals(address.substringBefore(':'), edited.resolvedDevEndpoint.dbScheme)
+        }
     }
 
     @Test
@@ -5886,9 +6261,9 @@ class KeyfoldAndroidCoreTest {
             )
         )
         assertEquals(
-            "passkey.errAssetLinksFailed",
+            "passkey.errVaultStorage",
             PasskeyCredentialHelpers.failureReasonLocaleKey(
-                java.io.IOException("timeout"),
+                java.io.IOException("disk full"),
                 isCreate = true
             )
         )

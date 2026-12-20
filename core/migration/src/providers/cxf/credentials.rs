@@ -1,5 +1,7 @@
 //! Per-credential-type handlers: each `absorb_*` reads one entry of a CXF item's `credentials[]` into the shared `ItemDraft`.
 
+use crate::ConnectionField;
+use crate::providers::{InputIssue, ItemNotices};
 use crate::MigratedDevMeta;
 use crate::MigratedExtraField;
 use crate::MigratedFieldSection;
@@ -8,10 +10,10 @@ use crate::base64url_decode_flexible;
 use crate::json::JsonValue;
 use std::collections::BTreeSet;
 use super::audit::{audit_known_cred_payload, canonical_cxf_cred_type, is_empty_json_value, preserve_unconsumed_member_value};
-use super::fields::{editable_explicitly_concealed, editable_needs_protection, editable_text, extract_editable_str, extract_optional_i64_strict, extract_optional_str_strict, extract_plain_or_protected_aliases, extract_plain_or_protected_editable, extract_ssh_private_key, malformed_editable_metadata, malformed_editable_value, malformed_text_member, map_cxf_field_type, unwrap_cxf_credential};
+use super::fields::{editable_explicitly_concealed, editable_has_content, editable_needs_protection, editable_text, extract_editable_str, extract_optional_i64_strict, extract_optional_str_strict, extract_plain_or_protected_aliases, extract_plain_or_protected_editable, extract_ssh_private_key, malformed_editable_metadata, malformed_editable_value, malformed_text_member, map_cxf_field_type, unwrap_cxf_credential};
 use super::guards::{custom_fields_section_looks_like_passkey, key_looks_like_private_key_name, known_non_passkey_cred_carries_passkey_private_key, looks_like_passkey_or_private_key_cred, string_contains_binary_private_key_der, string_contains_jwk_private_key, value_contains_private_key_material};
 use crate::providers::urls::{
-    address_lines, parse_strict_port, shown_endpoint, shown_jump_host, shown_location,
+    address_lines, parse_strict_port, shown_endpoint,
     shown_structured_host_lines, shown_structured_jump_host_lines, url_has_embedded_userinfo,
 };
 use super::limits::{push_bounded_warning, truncate_warn_label};
@@ -101,15 +103,20 @@ impl PasskeyObservations {
 
 #[derive(Default)]
 pub(super) struct ItemDraft {
+    /// Only publish a retention notice when both the credential and
+    /// its owning item make it into the preview.
+    pub(super) retained_values: Vec<&'static str>,
+    /// Keep each reason once, then attach the final preview title.
+    pub(super) refusals: BTreeSet<InputIssue>,
+    /// Partial omissions and stored values that need review.
+    pub(super) notices: ItemNotices,
     pub(super) basic_auth_entries: Vec<BasicAuthEntry>,
     pub(super) placeholder_basic_auth_urls: Vec<String>,
     /// Values a field gave for a host that say more than a host. Only the part that may be
     /// shown was put in the host; these are kept whole when the item is put together.
-    pub(super) host_urls: Vec<String>,
-    /// Additional sanitized addresses from multi-line Server/Database `host` and `jumpHost` fields (`F1263`/`F1271`).
-    pub(super) extra_server_hosts: Vec<String>,
+    pub(super) host_urls: crate::providers::urls::StructuredUrls,
+    /// Additional sanitized addresses from multi-line Server `jumpHost` fields (`F1263`/`F1271`).
     pub(super) extra_server_jump_hosts: Vec<String>,
-    pub(super) extra_db_hosts: Vec<String>,
     /// The addresses already in `placeholder_basic_auth_urls`.
     pub(super) seen_placeholder_urls: BTreeSet<String>,
     pub(super) generated_passwords: Vec<String>,
@@ -122,6 +129,7 @@ pub(super) struct ItemDraft {
     pub(super) note_protected_username_field: Option<MigratedExtraField>,
     pub(super) note_secret_password: String,
     pub(super) note_meta_fields: Vec<MigratedExtraField>,
+    pub(super) connections: Vec<DeclaredConnection>,
     pub(super) server_meta_fields: Vec<MigratedExtraField>,
     pub(super) db_meta_fields: Vec<MigratedExtraField>,
     pub(super) api_meta_fields: Vec<MigratedExtraField>,
@@ -146,13 +154,26 @@ pub(super) struct ItemDraft {
     pub(super) has_note_only: bool,
     pub(super) has_note_marker: bool,
     pub(super) saw_any_passkey_cred: bool,
-    /// Set whenever any credential in this source item was malformed or refused during parsing.
-    /// Propagated to `MigratedVaultItem::has_damaged_credentials` so `overwrite` never replaces
-    /// an existing healthy vault item with a damaged source item.
+    /// Both kinds of damage mark the item incomplete. Only primary or unattributed
+    /// damage can affect the primary account's use of placeholder addresses.
     pub(super) item_had_damaged_cred: bool,
-    pub(super) has_declared_scope: bool,
+    pub(super) additional_account_damage: bool,
+    // A partially accepted endpoint group cannot authorize a placeholder.
+    // Refused groups contribute no values. Unrelated damage leaves the group intact.
+    pub(super) damaged_database_meta: bool,
+    // A rejected database group can restrict ambiguous site scope, but
+    // contributes no fields, connection, or item-kind marker.
+    pub(super) rejected_database_group: bool,
+    pub(super) rejected_server_group: bool,
+    pub(super) damaged_server_meta: bool,
+    // A readable URL or concealed host occupies the declared slot without
+    // ever becoming a connection candidate.
+    pub(super) retained_server_host: bool,
+    pub(super) retained_database_host: bool,
+    /// Item scope (including application-only scope) or the first real
+    /// account's URLs. Placeholder and secondary accounts cannot set it.
+    pub(super) primary_has_explicit_scope: bool,
     pub(super) raw_urls: Vec<String>,
-    pub(super) primary_cred_had_malformed_urls: bool,
     /// What is left of the document-wide expansion budget when this item starts.
     pub(super) expansion_remaining: usize,
     /// Bytes charged by this item's handlers; `convert_cxf_item` adds them to the document total.
@@ -162,6 +183,50 @@ pub(super) struct ItemDraft {
 }
 
 impl ItemDraft {
+    fn retained(&mut self, reason: &'static str) {
+        // A fixed set of alias kinds, at most one notice per kind and item.
+        if !self.retained_values.contains(&reason) {
+            self.retained_values.push(reason);
+        }
+    }
+
+    fn omitted_credential_value(&mut self, raw: Option<&JsonValue>) {
+        if editable_has_content(raw) {
+            self.notices.add(InputIssue::UnreadableCredential);
+        }
+    }
+
+    /// A readable alias is routed by its owner. A nonempty value that
+    /// cannot be read counts as an omission only if the credential survives.
+    fn credential_alias(&mut self, raw: Option<&JsonValue>, damaged: &mut bool) -> Option<String> {
+        if malformed_editable_value(raw) {
+            *damaged = true;
+            self.omitted_credential_value(raw);
+            return None;
+        }
+        let value = extract_editable_str(raw);
+        (!value.is_empty()).then_some(value)
+    }
+
+    fn record_damage(&mut self, additional_account: bool) {
+        if additional_account {
+            self.additional_account_damage = true;
+        } else {
+            self.item_had_damaged_cred = true;
+        }
+    }
+
+    // Refusal discards the whole credential. A readable account name or
+    // password still tells us it wasn't an item-level URL placeholder.
+    fn record_refusal(&mut self, kind: &str, payload: &JsonValue) {
+        let additional_account = kind == "basic-auth" && !self.basic_auth_entries.is_empty()
+            && ["username", "userName", "password"].iter().any(|key| {
+                let value = extract_editable_str(payload.get(key));
+                if *key == "password" { !value.is_empty() } else { !value.trim().is_empty() }
+            });
+        self.record_damage(additional_account);
+    }
+
     /// Reuse only the canonical encoding already verified for this exact passkey
     /// in this source item. The digest locates a candidate, equality decides.
     pub(super) fn has_verified_key(&self, rp: &str, id: &str, raw: &str) -> bool {
@@ -189,7 +254,7 @@ impl ItemDraft {
 }
 
 /// The structured slot a Server / Database / API metadata label fills, aliases folded together.
-/// Server and Database both fill `host` and `port`: those two slots are shared between them.
+/// Slot names apply within their own metadata group.
 pub(super) fn struct_meta_slot(label_low: &str) -> Option<&'static str> {
     Some(match label_low {
         "host" => "host",
@@ -203,6 +268,11 @@ pub(super) fn struct_meta_slot(label_low: &str) -> Option<&'static str> {
         "scope" => "scope",
         _ => return None,
     })
+}
+
+fn address_issue(slot: Option<&str>) -> crate::providers::InputIssue {
+    use crate::providers::InputIssue;
+    if slot == Some("jumphost") { InputIssue::JumpHost } else { InputIssue::Host }
 }
 
 /// The most text one generated OTP entry can take from the outer issuer and user name. The
@@ -228,6 +298,7 @@ fn split_cached_hmac_pair(hmac: &str, colon: Option<usize>) -> (&str, &str) {
 /// Read-only per-item context shared by the credential handlers.
 pub(super) struct ItemCx<'a> {
     pub(super) warn_title: &'a str,
+    pub(super) keyfold_export: bool,
 }
 
 /// Inspect the original credential, including the wrapper itself and its siblings.
@@ -265,19 +336,109 @@ pub(super) fn observe_passkey_slots(
     }
 }
 
-/// Unwraps, audits and dispatches one entry of `item.credentials[]` to its type handler.
-pub(super) fn absorb_credential(
+// A tagged group is identified by its binary ID even after renaming.
+// Labels are eligible only without an ID. In particular, keyfold.user
+// never promotes ordinary user fields to a connection or an account.
+#[derive(Clone, Copy, Default)]
+struct MetadataGroup {
+    kind: Option<&'static str>,
+    tagged: bool,
+    declared_connection: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum DeferredGroup { TaggedServer, NamedDatabase, NamedServer, Label }
+
+impl MetadataGroup {
+    fn read(payload: &JsonValue) -> Self {
+        const GROUPS: &[(&str, &str, Option<&str>)] = &[
+            ("keyfold.meta.database", "Keyfold Database", Some("database")),
+            ("keyfold.meta.server", "Keyfold Server", Some("server")),
+            ("keyfold.meta.api", "Keyfold API", None),
+            ("keyfold.meta.note", "Keyfold Secure Note", None),
+        ];
+        let raw = payload.get_str("id").unwrap_or("");
+        let decoded = base64url_decode_flexible(raw).and_then(|b| String::from_utf8(b).ok());
+        let id = decoded.as_deref().unwrap_or(raw);
+        let label = payload.get_str("label").unwrap_or("").trim();
+        let tagged = !id.is_empty();
+        let Some(&(_, name, endpoint)) = GROUPS.iter().find(|(key, name, _)| {
+            if tagged { *key == id } else { *name == label }
+        }) else { return Self::default() };
+        let declared_connection = endpoint.is_some_and(|kind| tagged || declares_connection(payload, kind));
+        Self { kind: Some(name), tagged, declared_connection }
+    }
+
+    // Match the final item classifier. Try tagged databases first, then
+    // tagged servers, then explicit itemKind values before bare labels.
+    fn deferred(self) -> Option<DeferredGroup> {
+        match self.kind? {
+            "Keyfold Server" if self.tagged => Some(DeferredGroup::TaggedServer),
+            "Keyfold Database" if !self.tagged && self.declared_connection => Some(DeferredGroup::NamedDatabase),
+            "Keyfold Server" if self.declared_connection => Some(DeferredGroup::NamedServer),
+            "Keyfold Server" | "Keyfold Database" if !self.tagged => Some(DeferredGroup::Label),
+            _ => None,
+        }
+    }
+}
+
+/// Keep the original order within each priority. Only an accepted
+/// declaration can claim the connection, so a refusal never reserves it.
+pub(super) fn absorb_credentials(
     d: &mut ItemDraft,
     cx: &ItemCx<'_>,
-    cred: &JsonValue,
+    credentials: &[JsonValue],
     warnings: &mut Vec<String>,
+) -> Result<(), crate::MigrationError> {
+    let mut deferred = Vec::new();
+    for cred in credentials {
+        absorb_credential(d, cx, cred, warnings, Some(&mut deferred));
+        if d.expansion_overflow {
+            return Err(crate::MigrationError::InputTooLarge);
+        }
+    }
+    deferred.sort_by_key(|(priority, _)| *priority);
+    for (_, cred) in deferred {
+        absorb_credential(d, cx, cred, warnings, None);
+        if d.expansion_overflow {
+            return Err(crate::MigrationError::InputTooLarge);
+        }
+    }
+    finish_connections(d);
+    Ok(())
+}
+
+/// Only a successful credential can claim to have retained its aliases.
+fn absorb_credential<'a>(
+    d: &mut ItemDraft,
+    cx: &ItemCx<'_>,
+    cred: &'a JsonValue,
+    warnings: &mut Vec<String>,
+    deferred: Option<&mut Vec<(DeferredGroup, &'a JsonValue)>>,
 ) {
+    let retained_before = d.retained_values.len();
+    let notices_before = d.notices.reasons.len();
+    if let Err(reason) = try_absorb_credential(d, cx, cred, warnings, deferred) {
+        d.retained_values.truncate(retained_before);
+        d.notices.reasons.truncate(notices_before);
+        d.refusals.insert(reason);
+    }
+}
+
+/// Unwraps, audits and dispatches one entry of `item.credentials[]` to its type handler.
+fn try_absorb_credential<'a>(
+    d: &mut ItemDraft,
+    cx: &ItemCx<'_>,
+    cred: &'a JsonValue,
+    warnings: &mut Vec<String>,
+    deferred: Option<&mut Vec<(DeferredGroup, &'a JsonValue)>>,
+) -> Result<(), InputIssue> {
     let warn_title = cx.warn_title;
     let Some((cred_type, payload, wrapper_extras)) = unwrap_cxf_credential(cred) else {
         // Even when a credential wrapper fails to unwrap (e.g. malformed Swift-encoded
         // `{"passkey":{"_0":null}}` `F549`, or a type-less passkey object carrying
         // `credentialId`/`rpId`/`userHandle`/`key` `F563`), detect passkey payloads so
-        // `source_had_passkeys` stays true and `.overwrite` NEVER wipes existing passwords!
+        // the preview reports them even if conversion fails.
         observe_passkey_slots(d, cred, None, warn_title, warnings);
         d.saw_any_passkey_cred |= looks_like_passkey_or_private_key_cred(cred, "");
         d.item_had_damaged_cred = true;
@@ -285,13 +446,18 @@ pub(super) fn absorb_credential(
             warnings,
             format!("unsupported_credential_skipped:{warn_title}:malformed_credential"),
         );
-        return;
+        return Err(InputIssue::RejectedCredential);
     };
     // Canonicalize ALL CXF credential type aliases ONCE before BOTH secret auditing AND
     // conversion (`F610`) so aliases like `basicAuthentication`/`generatedPassword`/
     // `sshKey`/`apiKey`/`customFields` can NEVER bypass auditing!
     let cred_type_canon = canonical_cxf_cred_type(&cred_type);
     let cred_type_str = cred_type_canon.as_ref();
+    let group = if cred_type_str == "custom-fields" { MetadataGroup::read(payload) } else { MetadataGroup::default() };
+    if let Some(deferred) = deferred && let Some(priority) = group.deferred() {
+        deferred.push((priority, cred));
+        return Ok(());
+    }
     observe_passkey_slots(d, cred, (cred_type_str == "passkey").then_some(payload), warn_title, warnings);
     // Block Passkey private keys mislabeled as non-Passkey known credentials (e.g.
     // `type: "api-key"` carrying `rpId`/`credentialId`/`userHandle` + PKCS#8 `key`, `F622`)
@@ -300,14 +466,14 @@ pub(super) fn absorb_credential(
     // refused whole, and leaves no field behind.
     if known_non_passkey_cred_carries_passkey_private_key(payload, wrapper_extras, cred_type_str) {
         d.saw_any_passkey_cred = true;
-        d.item_had_damaged_cred = true;
+        d.record_refusal(cred_type_str, payload);
         push_bounded_warning(
             warnings,
             format!(
                 "unsupported_credential_skipped:{warn_title}:unrecognized_passkey_payload"
             ),
         );
-        return;
+        return Err(InputIssue::RejectedPasskey);
     }
     // For unrecognized credential types wrapped in Swift Codable `{"unknown": {"_0": ..., ...}}`,
     // check the ENTIRE wrapper object BEFORE keeping any sibling member (`F810`): private key
@@ -345,7 +511,7 @@ pub(super) fn absorb_credential(
                 "unsupported_credential_skipped:{warn_title}:unrecognized_passkey_payload"
             ),
         );
-        return;
+        return Err(InputIssue::RejectedPasskey);
     }
     // Validate a passkey before auditing its fields. Refused copies contribute only
     // to conflict detection, never to the output fields or account placement.
@@ -354,7 +520,7 @@ pub(super) fn absorb_credential(
             Ok(idx) => Some(idx),
             Err(()) => {
                 d.item_had_damaged_cred = true;
-                return;
+                return Err(InputIssue::RejectedPasskey);
             }
         }
     } else {
@@ -420,29 +586,36 @@ pub(super) fn absorb_credential(
     }
     let accepted = match cred_type_str {
         "passkey" => Ok(()),
-        "basic-auth" => absorb_basic_auth(d, cx, payload, warnings),
+        "basic-auth" => absorb_basic_auth(d, cx, payload, warnings)
+            .map_err(|()| InputIssue::MalformedBasicAuth),
         "totp" => absorb_totp(d, cx, payload, &mut staging_fields, warnings),
-        "generated-password" => absorb_generated_password(d, cx, payload, warnings),
-        "ssh-key" => absorb_ssh_key(d, cx, payload, warnings),
-        "api-key" => absorb_api_key(d, cx, payload, warnings),
-        "note" => absorb_note(d, cx, payload, warnings),
-        "custom-fields" => absorb_custom_fields(d, cx, payload, warnings),
-        "address" => absorb_address(d, cx, payload, warnings),
-        "wifi" => absorb_wifi(d, cx, payload, warnings),
-        _ => absorb_unknown(d, cx, payload, &cred_type, cred_type_str, warnings),
+        "generated-password" => absorb_generated_password(d, cx, payload, warnings)
+            .map_err(|()| InputIssue::RejectedCredential),
+        "ssh-key" => absorb_ssh_key(d, cx, payload, warnings)
+            .map_err(|()| InputIssue::RejectedCredential),
+        "api-key" => absorb_api_key(d, cx, payload, warnings)
+            .map_err(|()| InputIssue::MalformedApiKey),
+        "note" => absorb_note(d, cx, payload, warnings)
+            .map_err(|()| InputIssue::RejectedCredential),
+        "custom-fields" => absorb_custom_fields(d, cx, payload, group, warnings)
+            .map_err(|()| InputIssue::RejectedCredential),
+        "address" => absorb_address(d, cx, payload, warnings)
+            .map_err(|()| InputIssue::RejectedCredential),
+        "wifi" => absorb_wifi(d, cx, payload, warnings)
+            .map_err(|()| InputIssue::RejectedCredential),
+        _ => absorb_unknown(d, cx, payload, &cred_type, cred_type_str, warnings)
+            .map_err(|()| InputIssue::UnsupportedType),
     };
-    if accepted.is_err() {
-        // Refused atomically: `staging_fields` is dropped and no draft state was mutated.
-        d.item_had_damaged_cred = true;
-        return;
+    if let Err(reason) = accepted {
+        // No fields from a refused credential enter the item.
+        d.record_refusal(cred_type_str, payload);
+        return Err(reason);
     }
+    let accepted_account = cred_type_str == "basic-auth" && d.basic_auth_entries.len() > accounts_before;
     if audit_had_unpreserved {
-        d.item_had_damaged_cred = true;
+        d.record_damage(accepted_account && accounts_before > 0);
     }
-    if cred_type_str == "basic-auth"
-        && d.basic_auth_entries.len() > accounts_before
-        && let Some(account) = d.basic_auth_entries.last_mut()
-    {
+    if accepted_account && let Some(account) = d.basic_auth_entries.last_mut() {
         staging_fields.append(&mut account.own_fields);
         account.own_fields = staging_fields;
     } else if let Some(pk_idx) = accepted_passkey_idx
@@ -452,6 +625,7 @@ pub(super) fn absorb_credential(
     } else if !staging_fields.is_empty() {
         d.ungrouped_fields.extend(staging_fields);
     }
+    Ok(())
 }
 
 /// Validates one `passkey` credential and merges it into the draft (deduplicated by credential ID + RP),
@@ -465,8 +639,7 @@ fn absorb_passkey(
 ) -> Result<usize, ()> {
     let warn_title = cx.warn_title;
     // Record source-item Passkey presence BEFORE cryptographic validation (`F516`)
-    // so an unsupported/rejected key (e.g. Ed25519) still marks `source_had_passkeys`
-    // and prevents `.overwrite` from clearing an existing Login's password.
+    // so even a rejected credential is represented in the source metadata.
     d.saw_any_passkey_cred = true;
     let key = validate_passkey_key(payload, d).map_err(|reason| {
         push_bounded_warning(warnings, format!("invalid_passkey_skipped:{warn_title}:{reason}"));
@@ -591,6 +764,7 @@ struct AccountNames {
 /// A protected name can identify an account within the item but is never promoted
 /// to the visible username. A placeholder cannot hide a later real name.
 fn account_names(
+    d: &mut ItemDraft,
     payload: &JsonValue,
     source: AccountSource,
     warn_title: &str,
@@ -604,15 +778,7 @@ fn account_names(
     let mut aliases: Vec<(String, bool)> = Vec::new();
     for key in ["username", "userName"] {
         let raw = payload.get(key);
-        if malformed_editable_value(raw) {
-            damaged = true;
-            push_bounded_warning(warnings, format!("unsupported_credential_skipped:{warn_title}:{malformed}"));
-            continue;
-        }
-        let value = extract_editable_str(raw);
-        if value.is_empty() {
-            continue;
-        }
+        let Some(value) = d.credential_alias(raw, &mut damaged) else { continue };
         let concealed = editable_needs_protection(raw);
         if let Some(existing) = aliases.iter_mut().find(|(v, _)| v.trim() == value.trim()) {
             // The same persisted username stays protected in either alias order.
@@ -623,11 +789,14 @@ fn account_names(
             aliases.push((value, concealed));
         }
     }
+    if damaged {
+        push_bounded_warning(warnings, format!("unsupported_credential_skipped:{warn_title}:{malformed}"));
+    }
     let mut real = aliases.iter().map(|(v, _)| v.trim()).filter(|s| !s.is_empty());
     let first = real.next().unwrap_or_default();
     if real.any(|name| name != first) {
         damaged = true;
-        push_bounded_warning(warnings, format!("dropped_credential:{warn_title}:{conflict}"));
+        d.retained(conflict);
     }
     let mut identity = first.to_string();
     let mut visible = String::new();
@@ -666,6 +835,7 @@ fn account_names(
             region: String::new(),
             postal: String::new(),
             is_primary_username: is_primary_protected,
+            ..Default::default()
         });
     }
     if !visible.trim().is_empty() {
@@ -699,7 +869,7 @@ fn absorb_basic_auth(
             ),
         );
     }
-    let names = account_names(payload, AccountSource::BasicAuth, warn_title, warnings);
+    let names = account_names(d, payload, AccountSource::BasicAuth, warn_title, warnings);
     let has_real_username = !names.identity.is_empty();
     let had_malformed_cred_field = cred_had_malformed_urls || names.damaged;
     let p = extract_editable_str(p_raw);
@@ -709,9 +879,6 @@ fn absorb_basic_auth(
     {
         // Corrupted `basic-auth`: refuse atomically without leaking fields (`A3`/`B2`).
         return Err(());
-    }
-    if had_malformed_cred_field {
-        d.item_had_damaged_cred = true;
     }
     // Distinguish a legitimate empty `basic-auth` placeholder (used only to keep untagged
     // bookmark Logins as `login`) from an actual credential carrying a non-empty username or
@@ -723,9 +890,11 @@ fn absorb_basic_auth(
     // A credential with a user name or a password is an account, also when its only user
     // name is a protected one (which is kept as a field and not as the account's name).
     if has_real_username || !p.is_empty() {
-        if d.basic_auth_entries.is_empty() && cred_had_malformed_urls {
-            d.has_declared_scope = true;
-            d.primary_cred_had_malformed_urls = true;
+        if had_malformed_cred_field {
+            d.record_damage(!d.basic_auth_entries.is_empty());
+        }
+        if d.basic_auth_entries.is_empty() {
+            d.primary_has_explicit_scope |= cred_had_malformed_urls || !cred_urls.is_empty();
         }
         d.basic_auth_entries.push(BasicAuthEntry {
             identity: names.identity,
@@ -739,9 +908,6 @@ fn absorb_basic_auth(
         // Not an account: what it carries belongs to the item.
         // Preserve URL-only `basic-auth` placeholder scope WITHOUT letting it
         // occupy slot 0 and demote a later real username/password credential (`F475`).
-        if !cred_urls.is_empty() {
-            d.has_declared_scope = true;
-        }
         for cu in cred_urls {
             if d.seen_placeholder_urls.insert(cu.clone()) {
                 d.placeholder_basic_auth_urls.push(cu);
@@ -769,7 +935,7 @@ fn keep_unused_otp_identity(
                 value: value.to_string(),
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             });
         }
     }
@@ -790,36 +956,31 @@ fn absorb_totp(
     payload: &JsonValue,
     fields: &mut Vec<MigratedExtraField>,
     warnings: &mut Vec<String>,
-) -> Result<(), ()> {
+) -> Result<(), InputIssue> {
     let warn_title = cx.warn_title;
     if malformed_editable_value(payload.get("secret")) {
-        push_bounded_warning(
-            warnings,
-            format!("unsupported_credential_skipped:{warn_title}:malformed_totp"),
-        );
+        return Err(InputIssue::RejectedOtp);
     }
     let raw_secret = extract_editable_str(payload.get("secret"));
     let trimmed_secret = raw_secret.trim();
     if trimmed_secret.is_empty() {
-        // Without a seed there is no code to import; refuse atomically (`F811`).
-        let carries_text = |name: &str| payload.get_str(name).is_some_and(|s| !s.trim().is_empty());
-        if carries_text("issuer") || carries_text("username") || carries_text("userName") {
-            push_bounded_warning(
-                warnings,
-                format!("unsupported_credential_skipped:{warn_title}:totp_without_secret"),
-            );
-        }
-        return Err(());
+        return Err(InputIssue::TotpWithoutSecret);
     }
     let alg_opt = extract_optional_str_strict(payload.get("algorithm"));
     let digits_opt = extract_optional_i64_strict(payload.get("digits"));
     let period_opt = extract_optional_i64_strict(payload.get("period"));
     let issuer_opt = extract_optional_str_strict(payload.get("issuer"));
-    let user_a_opt = extract_optional_str_strict(payload.get("username"));
-    let user_b_opt = extract_optional_str_strict(payload.get("userName"));
+    let [user_a_opt, user_b_opt] = ["username", "userName"].map(|key| {
+        let raw = payload.get(key);
+        let name = extract_optional_str_strict(raw);
+        if name.is_err() {
+            d.omitted_credential_value(raw);
+        }
+        name
+    });
     // Distinguish omitted TOTP identity members from explicitly provided malformed ones (`F886`),
     // e.g. `username: ["bob"]` or conflicting `username` vs `userName`, so damaged identity
-    // always sets `item_had_damaged_cred` and blocks `overwrite` from clobbering healthy logins.
+    // always sets the incomplete-item flag.
     if issuer_opt.is_err() || user_a_opt.is_err() || user_b_opt.is_err() {
         d.item_had_damaged_cred = true;
         push_bounded_warning(
@@ -833,10 +994,7 @@ fn absorb_totp(
         d.item_had_damaged_cred = true;
         // totp_outer_user selects the first nonblank name. Keep the other on this item.
         keep_unused_otp_identity(fields, "", true, b, false);
-        push_bounded_warning(
-            warnings,
-            format!("dropped_credential:{warn_title}:conflicting_totp_username"),
-        );
+        d.retained("conflicting_totp_username");
     }
     let issuer = payload
         .get_str("issuer")
@@ -871,12 +1029,6 @@ fn absorb_totp(
         // preserve raw secret as concealed field (`F350`), flag damaged credential, and still
         // keep unambiguous single-URI account attribution (`F879`).
         d.item_had_damaged_cred = true;
-        push_bounded_warning(
-            warnings,
-            format!(
-                "unsupported_credential_skipped:{warn_title}:malformed_totp_params"
-            ),
-        );
         let uri_id = extract_single_otp_uri_identity(trimmed_secret);
         let eff_user = if !otp_user.is_empty() {
             otp_user
@@ -888,14 +1040,7 @@ fn absorb_totp(
         } else {
             uri_id.as_ref().and_then(|(iss, _)| iss.as_deref()).unwrap_or("")
         };
-        fields.push(MigratedExtraField {
-            field_type: "password".to_string(),
-            label: make_totp_label(eff_issuer, eff_user),
-            value: trimmed_secret.to_string(),
-            region: String::new(),
-            postal: String::new(),
-            is_primary_username: false,
-        });
+        fields.push(d.notices.protected_otp(make_totp_label(eff_issuer, eff_user), trimmed_secret.to_string(), InputIssue::PartialOtp));
         return Ok(());
     }
     let explicit_alg = alg_opt.unwrap_or(None);
@@ -918,6 +1063,9 @@ fn absorb_totp(
         let has_outer_override = explicit_alg.is_some()
             || explicit_digits.is_some()
             || explicit_period.is_some();
+        // Preserve outer parameters even when parsing fails. Only a
+        // comparison of two readable settings can establish a conflict.
+        let mut settings_conflict = false;
         let lossless_matching_list = if !has_outer_override {
             keyfold_crypto::parse_otp_inputs_lossless(trimmed_secret).ok()
         } else if secret_low.contains("otpauth-migration://") {
@@ -925,7 +1073,7 @@ fn absorb_totp(
             // either order, `F889`/`F917`) paired with outer CXF parameters, distinguish agreeing
             // outer parameters (valid lossless conversion) from true conflicts!
             keyfold_crypto::parse_otp_inputs_lossless(trimmed_secret).ok().filter(|list| {
-                list.iter().all(|parsed| {
+                let agree = list.iter().all(|parsed| {
                     let parsed_alg = match parsed.algorithm {
                         keyfold_crypto::TotpAlgorithm::Sha1 => "SHA1",
                         keyfold_crypto::TotpAlgorithm::Sha256 => "SHA256",
@@ -933,7 +1081,9 @@ fn absorb_totp(
                     explicit_alg.as_deref().is_none_or(|oa| norm_alg_id(oa) == parsed_alg)
                         && explicit_digits.is_none_or(|od| od == i64::from(parsed.digits))
                         && explicit_period.is_none_or(|op| op == parsed.period as i64)
-                })
+                });
+                settings_conflict = !agree;
+                agree
             })
         } else {
             None
@@ -1004,7 +1154,7 @@ fn absorb_totp(
                         value: stored_val,
                         region: String::new(),
                         postal: String::new(),
-                        is_primary_username: false,
+                        ..Default::default()
                     });
                 }
             }
@@ -1048,18 +1198,9 @@ fn absorb_totp(
                 all_single_totp.then_some(parts)
             };
             if let Some(uri_list) = uri_candidates {
-                let norm_alg_id = |s: &str| -> String {
-                    match s.trim().to_ascii_lowercase().as_str() {
-                        "" | "sha1" | "sha-1" => "SHA1".to_string(),
-                        "sha256" | "sha-256" => "SHA256".to_string(),
-                        "sha512" | "sha-512" => "SHA512".to_string(),
-                        other => other.to_ascii_uppercase(),
-                    }
-                };
                 #[allow(clippy::type_complexity)]
                 let mut merged_results: Vec<(bool, String, String, String, String, String)> =
                     Vec::with_capacity(uri_list.len());
-                let mut merge_conflict = false;
                 let mut all_parsed_ok = true;
                 let is_multi_uri = uri_list.len() > 1;
                 let (mut outer_issuer_used, mut outer_user_used) = (!is_multi_uri, !is_multi_uri);
@@ -1100,12 +1241,12 @@ fn absorb_totp(
                         (Some(up), Some(op)) => up != op,
                         _ => false,
                     };
-                    if alg_conflict
-                        || digits_conflict
-                        || period_conflict
-                        || uri_parts.malformed_param
-                    {
-                        merge_conflict = true;
+                    if uri_parts.malformed_param {
+                        all_parsed_ok = false;
+                        break;
+                    }
+                    if alg_conflict || digits_conflict || period_conflict {
+                        settings_conflict = true;
                         break;
                     }
                     let eff_alg = explicit_alg
@@ -1211,42 +1352,7 @@ fn absorb_totp(
                         break;
                     }
                 }
-                if merge_conflict {
-                    d.item_had_damaged_cred = true;
-                    push_bounded_warning(
-                        warnings,
-                        format!(
-                            "unsupported_credential_skipped:{warn_title}:conflicting_totp_params"
-                        ),
-                    );
-                    let outer_desc = format!(
-                        "{trimmed_secret} [outer alg={}, digits={}, period={}]",
-                        explicit_alg.as_deref().unwrap_or(""),
-                        explicit_digits.map(|d| d.to_string()).unwrap_or_default(),
-                        explicit_period.map(|p| p.to_string()).unwrap_or_default()
-                    );
-                    let uri_id = extract_single_otp_uri_identity(trimmed_secret);
-                    let eff_user = if !otp_user.is_empty() {
-                        otp_user
-                    } else {
-                        uri_id.as_ref().and_then(|(_, acc)| acc.as_deref()).unwrap_or("")
-                    };
-                    let eff_issuer = if !issuer.is_empty() {
-                        issuer
-                    } else {
-                        uri_id.as_ref().and_then(|(iss, _)| iss.as_deref()).unwrap_or("")
-                    };
-                    fields.push(MigratedExtraField {
-                        field_type: "password".to_string(),
-                        label: make_totp_label(eff_issuer, eff_user),
-                        value: outer_desc,
-                        region: String::new(),
-                        postal: String::new(),
-                        is_primary_username: false,
-                    });
-                    return Ok(());
-                }
-                if all_parsed_ok && !merged_results.is_empty() {
+                if all_parsed_ok && !settings_conflict && !merged_results.is_empty() {
                     for (is_otp, val, label, eff_user, unused_emb_issuer, unused_emb_user) in merged_results {
                         keep_unused_otp_identity(
                             fields,
@@ -1269,18 +1375,11 @@ fn absorb_totp(
                                     value: val,
                                     region: String::new(),
                                     postal: String::new(),
-                                    is_primary_username: false,
+                                    ..Default::default()
                                 });
                             }
                         } else {
-                            fields.push(MigratedExtraField {
-                                field_type: "password".to_string(),
-                                label,
-                                value: val,
-                                region: String::new(),
-                                postal: String::new(),
-                                is_primary_username: false,
-                            });
+                            fields.push(d.notices.protected_otp(label, val, InputIssue::InvalidOtp));
                         }
                     }
                     keep_unused_otp_identity(fields, issuer, outer_issuer_used, otp_user, outer_user_used);
@@ -1311,32 +1410,16 @@ fn absorb_totp(
             } else {
                 explicit_period.is_none_or(|op| op == parts.period.unwrap_or(30))
             };
-            alg_ok && digits_ok && period_ok
+            settings_conflict = !(alg_ok && digits_ok && period_ok);
+            !settings_conflict
         });
-        let complete_unsupported = complete_parts.is_some();
-        let outer_conflict = has_outer_override && !complete_unsupported;
-        if !complete_unsupported {
+        if complete_parts.is_none() {
             d.item_had_damaged_cred = true;
         }
-        if outer_conflict {
-            push_bounded_warning(
-                warnings,
-                format!(
-                    "unsupported_credential_skipped:{warn_title}:conflicting_totp_params"
-                ),
-            );
-        } else if !complete_unsupported {
-            push_bounded_warning(
-                warnings,
-                format!(
-                    "unsupported_credential_skipped:{warn_title}:unparsed_totp_uri"
-                ),
-            );
-        }
         // Unconvertible OTP URI (e.g. SHA512, 7-digit, HOTP, or damaged/seedless URI):
-        // preserve the exact original URI (plus any conflicting outer overrides) as a
-        // protected concealed field (`F348`/`F350`/`F368`/`F906`).
-        let preserved_val = if outer_conflict {
+        // preserve the original URI and any external parameters not
+        // accounted for by a complete URI in one protected field.
+        let preserved_val = if has_outer_override && complete_parts.is_none() {
             format!(
                 "{trimmed_secret} [outer alg={}, digits={}, period={}]",
                 explicit_alg.as_deref().unwrap_or(""),
@@ -1371,14 +1454,8 @@ fn absorb_totp(
                 .map(str::trim)
                 .unwrap_or("")
         };
-        fields.push(MigratedExtraField {
-            field_type: "password".to_string(),
-            label: make_totp_label(eff_issuer, eff_user),
-            value: preserved_val,
-            region: String::new(),
-            postal: String::new(),
-            is_primary_username: false,
-        });
+        let issue = if settings_conflict { InputIssue::ConflictingOtp } else { InputIssue::InvalidOtp };
+        fields.push(d.notices.protected_otp(make_totp_label(eff_issuer, eff_user), preserved_val, issue));
         return Ok(());
     }
 
@@ -1416,7 +1493,7 @@ fn absorb_totp(
                     value: stored_val,
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 });
             }
             Ok(())
@@ -1438,14 +1515,7 @@ fn absorb_totp(
                 issuer,
                 otp_user,
             );
-            fields.push(MigratedExtraField {
-                field_type: "password".to_string(),
-                label: make_totp_label(issuer, otp_user),
-                value: preserved_uri,
-                region: String::new(),
-                postal: String::new(),
-                is_primary_username: false,
-            });
+            fields.push(d.notices.protected_otp(make_totp_label(issuer, otp_user), preserved_uri, InputIssue::InvalidOtp));
             Ok(())
         } else {
             push_bounded_warning(
@@ -1455,14 +1525,14 @@ fn absorb_totp(
                     truncate_warn_label(&alg_low)
                 ),
             );
-            Err(())
+            Err(InputIssue::RejectedOtp)
         }
     } else {
         push_bounded_warning(
             warnings,
             format!("unsupported_credential_skipped:{warn_title}:invalid_totp"),
         );
-        Err(())
+        Err(InputIssue::RejectedOtp)
     }
 }
 
@@ -1472,7 +1542,7 @@ enum PasswordSource {
 }
 
 /// One credential may spell its password in several ways. Preserve distinct
-/// values as secrets, but only an unambiguous choice may replace a stored item.
+/// values as secrets and ask the user to check which one to use.
 fn password_aliases(
     d: &mut ItemDraft,
     source: PasswordSource,
@@ -1491,13 +1561,8 @@ fn password_aliases(
     let mut passwords = Vec::new();
     let mut damaged = false;
     for key in keys {
-        let raw = payload.get(key);
-        if malformed_editable_value(raw) {
-            damaged = true;
-            continue;
-        }
-        let value = extract_editable_str(raw);
-        if !value.is_empty() && !passwords.contains(&value) {
+        let Some(value) = d.credential_alias(payload.get(key), &mut damaged) else { continue };
+        if !passwords.contains(&value) {
             passwords.push(value);
         }
     }
@@ -1509,11 +1574,7 @@ fn password_aliases(
     }
     if passwords.len() > 1 {
         damaged = true;
-        let prefix = match source {
-            PasswordSource::Generated => "dropped_credential",
-            PasswordSource::Wifi => "unsupported_credential_skipped",
-        };
-        push_bounded_warning(warnings, format!("{prefix}:{warn_title}:{conflict}"));
+        d.retained(conflict);
     }
     d.item_had_damaged_cred |= damaged;
     Ok(passwords)
@@ -1599,7 +1660,7 @@ fn absorb_ssh_key(
         &["comment", "keyComment"],
         "SSH Comment (Protected)",
         "SSH Comment (Alias)",
-        "conflicting_ssh_comment",
+        || d.retained("conflicting_ssh_comment"),
         "malformed_ssh_key",
         warn_title,
         &mut ssh_fields,
@@ -1693,7 +1754,7 @@ fn absorb_api_key(
         had_malformed = true;
     }
     let key_val = extract_editable_str(key_raw);
-    let names = account_names(payload, AccountSource::ApiKey, warn_title, warnings);
+    let names = account_names(d, payload, AccountSource::ApiKey, warn_title, warnings);
     had_malformed |= names.damaged;
     let user_val = names.visible;
     api_fields.extend(names.fields);
@@ -1702,7 +1763,7 @@ fn absorb_api_key(
         &["keyType", "provider", "apiType"],
         "API Provider (Protected)",
         "API Provider (Alias)",
-        "conflicting_api_provider",
+        || d.retained("conflicting_api_provider"),
         "malformed_api_key",
         warn_title,
         &mut api_fields,
@@ -1719,7 +1780,7 @@ fn absorb_api_key(
                 value: extracted,
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             });
             String::new()
         } else {
@@ -1752,7 +1813,7 @@ fn absorb_api_key(
         d.item_had_damaged_cred = true;
     }
     d.has_api_key = true;
-    d.host_urls.extend(api_host_urls);
+    d.host_urls.auxiliary.extend(api_host_urls);
     if has_any_api_data {
         d.api_key_entries.push(ApiKeyEntry {
             username: user_val,
@@ -1806,49 +1867,221 @@ fn absorb_note(
     Ok(())
 }
 
+fn custom_field_types(f: &JsonValue) -> (Option<&str>, Option<&str>, &str) {
+    let raw_val = f.get("value");
+    // A field is concealed when it says so itself or when the value it wraps
+    // says so (`{"value": {"fieldType": "concealed-string", "value": "1234"}}`).
+    // Likewise, when the outer field omits `fieldType` or leaves it as generic
+    // `"string"`, inherit an inner `fieldType` such as `"url"` (`F795`).
+    let outer_ftype = f.get_str("fieldType").map(str::trim).filter(|s| !s.is_empty());
+    let inner_ftype = raw_val
+        .and_then(|v| v.get_str("fieldType"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let raw_ftype = if editable_explicitly_concealed(Some(f))
+        || editable_explicitly_concealed(raw_val)
+    {
+        "concealed-string"
+    } else {
+        match outer_ftype {
+            Some(ft) if !ft.eq_ignore_ascii_case("string") => ft,
+            _ => inner_ftype.or(outer_ftype).unwrap_or("string"),
+        }
+    };
+    (outer_ftype, inner_ftype, raw_ftype)
+}
+
+// Check the same editable value and field type that the converter consumes.
+// A concealed, malformed or mismatched itemKind never promotes a named group.
+fn declares_connection(payload: &JsonValue, kind: &str) -> bool {
+    payload.get("fields").and_then(JsonValue::as_array).is_some_and(|fields| fields.iter().any(|f| {
+        f.get_str("label").is_some_and(|s| s.trim().eq_ignore_ascii_case("itemKind"))
+            && !malformed_editable_metadata(f)
+            && !f.get("value").is_some_and(malformed_editable_metadata)
+            && custom_field_types(f).2.eq_ignore_ascii_case("string")
+            && matches!(editable_text(f.get("value")), Ok(Some(s)) if s.eq_ignore_ascii_case(kind))
+    }))
+}
+
+// Keep the source groups separate until every declaration has been
+// validated. Only the highest-priority group has staged structured fields.
+pub(super) struct DeclaredConnection {
+    source: MetadataGroup,
+    name: String,
+    fields: Vec<MigratedExtraField>,
+    originals: crate::providers::urls::StructuredUrls,
+    host: bool,
+    parameters: bool,
+}
+
+impl DeclaredConnection {
+    fn ambiguous(groups: &[Self], d: &ItemDraft) -> bool {
+        let [first, _, ..] = groups else { return false };
+        // Equal declarations cannot resolve an active host by input order.
+        // Lower-priority standalone hosts remain ordinary alternatives.
+        let (peers, alternatives) = groups.split_at(groups.partition_point(|g| {
+            first.source.tagged == g.source.tagged && first.source.kind == g.source.kind
+        }));
+        // A complete host can be supplied separately by the item scope.
+        // The declarations compete before any scope URL is considered.
+        if peers.len() > 1 && peers.iter().any(|g| g.host || g.parameters) {
+            return true;
+        }
+        // Scan the declared scope once. A second configuration of the
+        // same kind can share the first host. A different service needs
+        // an address of its own. A bare backup alone is never a conflict.
+        use super::endpoints::{AddressRole, EndpointAddress};
+        let primary = d.basic_auth_entries.first().map_or(&[][..], |a| a.urls.as_slice());
+        let primary_urls = primary.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        // An explicit service isolates every accepted passkey. Account
+        // claims must still be resolved over the whole candidate scope.
+        let isolated_rps = d.passkeys.iter().filter(|g| !g.refused)
+            .map(|g| g.record.rp_id.as_str()).collect::<BTreeSet<_>>();
+        let placeholders = (!d.primary_has_explicit_scope).then_some(&d.placeholder_basic_auth_urls).into_iter().flatten();
+        let scope = d.raw_urls.iter().chain(primary).chain(placeholders).map(|url| (url.as_str(), AddressRole::Scope));
+        let addresses = EndpointAddress::assign(scope, |url| primary_urls.contains(url), &isolated_rps);
+        let server = addresses.iter().any(EndpointAddress::supports_server);
+        let database = addresses.iter().any(|a| a.supports_database(false));
+        let database_with_engine = addresses.iter().any(|a| a.supports_database(true));
+        alternatives.iter().any(|g| {
+            let in_scope = if g.source.kind != Some("Keyfold Database") {
+                server
+            } else if g.fields.iter().any(|f| struct_meta_slot(&f.label.to_ascii_lowercase()) == Some("dbengine")) {
+                database_with_engine
+            } else {
+                database
+            };
+            g.parameters && (g.host || first.source.kind == g.source.kind || in_scope)
+        })
+    }
+}
+
+fn finish_connections(d: &mut ItemDraft) {
+    use crate::RetainedFieldRole;
+    let mut connections = std::mem::take(&mut d.connections);
+    // Protected parameters can be in the original declaration or in
+    // user sections after a vault export. They all constrain the active
+    // connection. Conflicting values cannot resolve to a missing setting.
+    let retained = d.sections.iter().flat_map(|s| &s.fields).chain(&d.ungrouped_fields);
+    let declared = connections.iter().flat_map(|g| &g.fields);
+    let conflicts = !crate::providers::database::ConnectionSettings::parameters(
+        declared.chain(retained).map(|f| (f.retained_role, f.value.as_str())),
+    ).unambiguous();
+    if conflicts {
+        for field in d.sections.iter_mut().flat_map(|s| &mut s.fields).chain(&mut d.ungrouped_fields) {
+            if let RetainedFieldRole::Parameter(slot) = field.retained_role {
+                field.retained_role = RetainedFieldRole::Unresolved(slot, 0);
+            }
+        }
+    }
+    let ambiguous = conflicts || DeclaredConnection::ambiguous(&connections, d);
+    if ambiguous && let Some(primary) = connections.first_mut() {
+        // Return the staged fields to their own source section. Neither
+        // a management website nor a placeholder may elect a host later.
+        let mut fields = std::mem::take(if d.has_explicit_database_marker {
+            &mut d.db_meta_fields
+        } else {
+            &mut d.server_meta_fields
+        });
+        fields.append(&mut primary.fields);
+        primary.fields = fields;
+    }
+    for (index, mut group) in connections.into_iter().enumerate() {
+        if ambiguous {
+            let index = index as u32;
+            for field in &mut group.fields {
+                if let Some(slot) = connection_field(group.source.kind, &field.label.to_ascii_lowercase()) {
+                    field.retained_role = RetainedFieldRole::Unresolved(slot, index);
+                }
+            }
+            group.originals.preserve_group(index, &mut group.fields, &mut d.notices);
+            group.fields.retain(|f| !f.value.is_empty());
+        } else {
+            d.host_urls.append(group.originals);
+        }
+        if group.fields.is_empty() { continue; }
+        if group.name.is_empty() && !ambiguous {
+            d.ungrouped_fields.extend(group.fields);
+        } else {
+            let name = if group.name.is_empty() { group.source.kind.unwrap_or_default().into() } else { group.name };
+            d.sections.push(MigratedFieldSection { name, fields: group.fields });
+        }
+    }
+    // Field roles survive vault writes, group renames and CXF exchange.
+    let unresolved = d.sections.iter().flat_map(|s| &s.fields).chain(&d.ungrouped_fields).any(|f| {
+        matches!(f.retained_role, RetainedFieldRole::Unresolved(..))
+    });
+    if ambiguous || unresolved {
+        d.item_had_damaged_cred = true;
+        d.retained_database_host |= d.db_meta_fields.iter().all(|f| !f.label.eq_ignore_ascii_case("host"));
+        d.retained_server_host |= d.server_meta_fields.iter().all(|f| !f.label.eq_ignore_ascii_case("host"));
+        d.notices.multiple_connections = true;
+    }
+    // No parameter is copied into the active connection before this point.
+    for field in d.db_meta_fields.iter().chain(&d.server_meta_fields) {
+        match struct_meta_slot(&field.label.to_ascii_lowercase()) {
+            Some("dbengine") => d.dev_meta.db_engine.clone_from(&field.value),
+            Some("databasename") => d.dev_meta.database_name.clone_from(&field.value),
+            Some("sslmode") => d.dev_meta.ssl_mode.clone_from(&field.value),
+            Some("sshpublickey") => d.dev_meta.ssh_public_key.clone_from(&field.value),
+            Some("jumphost") => {
+                let mut lines = address_lines(&field.value);
+                d.dev_meta.jump_host = lines.next().unwrap_or_default().to_string();
+                d.extra_server_jump_hosts.extend(lines.map(str::to_string));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The same schema controls which parameters can fill connection slots
+/// and which ones identify an independent declaration. Optional settings
+/// are real parameters even when their omission isn't a malformed input.
+fn connection_field(kind: Option<&str>, label: &str) -> Option<ConnectionField> {
+    use ConnectionField::*;
+    Some(match (kind?, struct_meta_slot(label)?) {
+        ("Keyfold Server", "host") => ServerHost(crate::HostSyntax::Lines),
+        ("Keyfold Database", "host") => DatabaseHost(crate::HostSyntax::Lines),
+        ("Keyfold Server", "port") => ServerPort,
+        ("Keyfold Database", "port") => DatabasePort,
+        ("Keyfold Database", "dbengine") => Engine,
+        ("Keyfold Database", "databasename") => Name,
+        ("Keyfold Server", "jumphost") => JumpHost,
+        ("Keyfold Server", "sshpublickey") | ("Keyfold Database", "sslmode") => Optional,
+        _ => return None,
+    })
+}
+
 /// Collects one `custom-fields` credential, including Keyfold metadata groups written by the exporter.
 fn absorb_custom_fields(
     d: &mut ItemDraft,
     cx: &ItemCx<'_>,
     payload: &JsonValue,
+    group: MetadataGroup,
     warnings: &mut Vec<String>,
 ) -> Result<(), ()> {
     let warn_title = cx.warn_title;
     let sec_name = payload.get_str("label").unwrap_or("").trim().to_string();
-    let raw_group_id = payload.get_str("id").unwrap_or("");
-    let decoded_group_id = base64url_decode_flexible(raw_group_id)
-        .and_then(|b| String::from_utf8(b).ok())
-        .unwrap_or_else(|| raw_group_id.to_string());
-    let group_id = decoded_group_id.as_str();
-    let is_user_tagged = group_id == "keyfold.user";
-    // Resolve Keyfold metadata groups by explicit binary ID FIRST (`F457`) so
-    // translated/edited section labels (e.g. `"数据库"`) never drop non-Login kind
-    // isolation; retain legacy English label matching ONLY when `id` is empty.
-    let meta_kind: Option<&'static str> = if is_user_tagged {
-        None
-    } else {
-        match group_id {
-            "keyfold.meta.server" => Some("Keyfold Server"),
-            "keyfold.meta.database" => Some("Keyfold Database"),
-            "keyfold.meta.api" => Some("Keyfold API"),
-            "keyfold.meta.note" => Some("Keyfold Secure Note"),
-            "" => match sec_name.as_str() {
-                "Keyfold Server" => Some("Keyfold Server"),
-                "Keyfold Database" => Some("Keyfold Database"),
-                "Keyfold API" => Some("Keyfold API"),
-                "Keyfold Secure Note" => Some("Keyfold Secure Note"),
-                _ => None,
-            },
-            _ => None,
-        }
+    let MetadataGroup { kind: meta_kind, tagged: is_explicit_meta_group, declared_connection } = group;
+    // Web scope can prevent inference, but is never a second connection.
+    // An accepted declaration reserves both kinds of connection as a unit.
+    let is_endpoint = matches!(meta_kind, Some("Keyfold Server" | "Keyfold Database"));
+    let already_declared = is_endpoint && (d.has_explicit_server_marker || d.has_explicit_database_marker);
+    let infer_from_label = meta_kind.is_some() && d.raw_urls.is_empty();
+    // A validated itemKind is an explicit declaration, not a label
+    // heuristic. Web scope prevents inferring a type from a label alone.
+    let structured = (is_explicit_meta_group || declared_connection || infer_from_label) && !already_declared;
+    // Slot precedence only governs assignment. A second explicit declaration
+    // still has to pass validation, even when the first group owns every slot.
+    let validate_connection = structured || declared_connection;
+    // A reserved label still requires host redaction on ordinary fields,
+    // but only the group eligible to supply metadata can damage a connection.
+    let connection_group = meta_kind.filter(|_| structured);
+    let reject_group = |draft: &mut ItemDraft| {
+        draft.rejected_database_group |= connection_group == Some("Keyfold Database");
+        draft.rejected_server_group |= connection_group == Some("Keyfold Server");
+        Err(())
     };
-    let is_explicit_meta_group = matches!(
-        group_id,
-        "keyfold.meta.server"
-            | "keyfold.meta.database"
-            | "keyfold.meta.api"
-            | "keyfold.meta.note"
-    );
     // Block passkey-shaped `custom-fields` sections BEFORE applying group metadata
     // markers (`F799`), refusing atomically so wrapper fields are dropped cleanly!
     if let Some(JsonValue::Array(fields)) = payload.get("fields")
@@ -1861,13 +2094,16 @@ fn absorb_custom_fields(
                 "unsupported_credential_skipped:{warn_title}:unrecognized_passkey_payload"
             ),
         );
-        return Err(());
+        return reject_group(d);
     }
     let malformed_group = malformed_text_member(payload, "label") || malformed_text_member(payload, "id");
     if malformed_group {
         push_bounded_warning(warnings, format!("unsupported_credential_skipped:{warn_title}:malformed_custom_group"));
     }
     let mut remaining_fields = Vec::new();
+    let mut originals = crate::providers::urls::StructuredUrls::default();
+    let mut has_host = false;
+    let mut has_parameters = false;
     let mut had_malformed_field = malformed_group;
     let mut consumed_any = false;
     let fields_non_empty;
@@ -1893,40 +2129,12 @@ fn absorb_custom_fields(
                 let malformed_routing = malformed_editable_metadata(f)
                     || raw_val.is_some_and(malformed_editable_metadata);
                 had_malformed_field |= malformed_routing;
-                // A field is concealed when it says so itself or when the value it wraps
-                // says so (`{"value": {"fieldType": "concealed-string", "value": "1234"}}`).
-                // Likewise, when the outer field omits `fieldType` or leaves it as generic
-                // `"string"`, inherit an inner `fieldType` such as `"url"` (`F795`).
-                let outer_ftype = f.get_str("fieldType").map(str::trim).filter(|s| !s.is_empty());
-                let inner_ftype = raw_val
-                    .and_then(|v| v.get_str("fieldType"))
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                let raw_ftype = if malformed_group
-                    || editable_explicitly_concealed(Some(f))
-                    || editable_explicitly_concealed(raw_val)
-                {
-                    "concealed-string"
-                } else {
-                    match outer_ftype {
-                        Some(ft) if !ft.eq_ignore_ascii_case("string") => ft,
-                        _ => inner_ftype.or(outer_ftype).unwrap_or("string"),
-                    }
-                };
-                if malformed_editable_value(raw_val) {
-                    had_malformed_field = true;
-                    push_bounded_warning(
-                        warnings,
-                        format!(
-                            "unsupported_credential_skipped:{warn_title}:malformed_custom_field"
-                        ),
-                    );
-                    continue;
-                }
+                let (outer_ftype, inner_ftype, field_type) = custom_field_types(f);
+                let raw_ftype = if malformed_group { "concealed-string" } else { field_type };
                 let is_note_primary_password = !malformed_group
                     && !malformed_routing
                     && matches!(meta_kind, Some("Keyfold Secure Note"))
-                    && (is_explicit_meta_group || (group_id.is_empty() && d.raw_urls.is_empty()))
+                    && structured
                     && label_low == "password"
                     && (raw_ftype.eq_ignore_ascii_case("concealed-string")
                         || raw_ftype.eq_ignore_ascii_case("string"));
@@ -1935,33 +2143,56 @@ fn absorb_custom_fields(
                     && matches!(meta_kind, Some("Keyfold Secure Note"))
                     && label_low == "username"
                     && ((is_explicit_meta_group && raw_ftype.eq_ignore_ascii_case("concealed-string"))
-                        || ((is_explicit_meta_group
-                            || (group_id.is_empty() && d.raw_urls.is_empty()))
-                            && raw_ftype.eq_ignore_ascii_case("string")));
+                        || (structured && raw_ftype.eq_ignore_ascii_case("string")));
+                if malformed_editable_value(raw_val) {
+                    had_malformed_field = true;
+                    // Malformed labels force concealment for display. Only
+                    // declared field types or a known role identify credentials.
+                    if editable_has_content(raw_val) {
+                        let types = [outer_ftype, inner_ftype].map(|ty| ty.map(|v| map_cxf_field_type(v, "")));
+                        if types.contains(&Some("password")) || is_note_primary_password || is_note_primary_username {
+                            d.refusals.insert(InputIssue::RejectedCredential);
+                        } else if types.contains(&Some("otp")) {
+                            d.refusals.insert(InputIssue::RejectedOtp);
+                        }
+                    }
+                    push_bounded_warning(
+                        warnings,
+                        format!(
+                            "unsupported_credential_skipped:{warn_title}:malformed_custom_field"
+                        ),
+                    );
+                    continue;
+                }
                 let is_explicit_totp = raw_ftype.eq_ignore_ascii_case("totp");
                 let is_server_ssh_public_key = !malformed_group
                     && !malformed_routing
                     && matches!(meta_kind, Some("Keyfold Server"))
                     && matches!(label_low.as_str(), "sshpublickey" | "ssh public key")
                     && raw_ftype.eq_ignore_ascii_case("string")
-                    && (is_explicit_meta_group || (group_id.is_empty() && d.raw_urls.is_empty()));
+                    && validate_connection;
                 // Explicitly declared Server / Database identity-bearing fields (`host`, `port`,
-                // `jumpHost`, `databaseName`) with `value: null` or omitted `value` must mark
-                // damaged regardless of `fieldType` (`string`, `url`, `concealed-string`, ...)
-                // so `scope.urls` backfill cannot overwrite a healthy record (`F1239`/`F1253`).
-                let is_struct_meta_endpoint = !malformed_group
-                    && !malformed_routing
-                    && (is_explicit_meta_group || (group_id.is_empty() && d.raw_urls.is_empty()))
-                    && match meta_kind {
-                        Some("Keyfold Server") => {
-                            matches!(label_low.as_str(), "host" | "port" | "jumphost" | "jump host")
-                        }
-                        Some("Keyfold Database") => matches!(
-                            label_low.as_str(),
-                            "host" | "port" | "databasename" | "database"
-                        ),
-                        _ => false,
-                    };
+                // `jumpHost`, `databaseName`, `dbEngine`) with `value: null` or omitted `value` must mark
+                // damaged regardless of the reported field type.
+                let connection_field = if !malformed_group && !malformed_routing && validate_connection {
+                    connection_field(meta_kind, &label_low)
+                } else {
+                    None
+                };
+                use crate::RetainedFieldRole;
+                let (exchanged_role, exchanged_text) = if cx.keyfold_export && !malformed_group && !malformed_routing {
+                    f.get_str("id").and_then(base64url_decode_flexible)
+                        .and_then(|id| String::from_utf8(id).ok())
+                        .and_then(|id| RetainedFieldRole::from_exchange_field_id(&id))
+                } else {
+                    None
+                }.unwrap_or_default();
+                // Exchanged fields keep their validation slot across
+                // renames, without filling visible metadata by label.
+                let restored = exchanged_role.validation_slot();
+                let validation_slot = connection_field.or(restored);
+                let is_struct_meta_endpoint = connection_field.is_some_and(|f| f != ConnectionField::Optional);
+                let val = extract_editable_str(raw_val);
                 let missing_or_null_val = matches!(raw_val, None | Some(JsonValue::Null))
                     || raw_val
                         .and_then(JsonValue::as_object)
@@ -1970,8 +2201,8 @@ fn absorb_custom_fields(
                     || is_note_primary_username
                     || is_explicit_totp
                     || is_server_ssh_public_key
-                    || is_struct_meta_endpoint)
-                    && missing_or_null_val
+                    || validation_slot.is_some_and(|slot| slot != ConnectionField::Optional))
+                    && (missing_or_null_val || (restored.is_some() && val.is_empty()))
                 {
                     had_malformed_field = true;
                     push_bounded_warning(
@@ -1992,8 +2223,9 @@ fn absorb_custom_fields(
                     );
                     continue;
                 }
-                let val = extract_editable_str(raw_val);
-                if val.is_empty() {
+                // An empty connection slot is absent even when concealed.
+                // Passwords and literal database names retain their whitespace.
+                if val.is_empty() || validation_slot.is_some_and(|slot| !slot.has_value(&val)) {
                     continue;
                 }
                 // Defense-in-depth (`F576`/`F591`/`F609`): UNCONDITIONALLY block
@@ -2013,275 +2245,81 @@ fn absorb_custom_fields(
                     continue;
                 }
                 let mut consumed = false;
+                if declared_connection {
+                    match connection_field {
+                        Some(slot) if slot.is_host() => {
+                            has_host = true;
+                            has_parameters |= super::endpoints::has_connection_settings(slot, &val);
+                        }
+                        Some(_) => has_parameters = true,
+                        None => {}
+                    }
+                }
                 // Keyfold-exported Server/Database/API metadata ALWAYS uses `fieldType: "string"`
                 // and `id: "keyfold.meta.*"` (with backward-compat for untagged domainless exports),
                 // so user custom d.sections with reserved names or concealed secrets are NEVER
                 // swallowed or downgraded (`F234`).
-                // A structured slot holds one value. A second field for the same slot stays an
-                // ordinary field of its section instead of replacing the first one. The slot
-                // is looked up in every group, because Server and Database share the address
-                // and the port: a Server `host` must not replace a Database `host` either.
-                let slot_already_filled = matches!(
-                    meta_kind,
-                    Some("Keyfold Server" | "Keyfold Database" | "Keyfold API")
-                ) && struct_meta_slot(&label_low).is_some_and(|slot| {
-                    [&d.server_meta_fields, &d.db_meta_fields, &d.api_meta_fields]
-                        .into_iter()
-                        .flatten()
-                        .any(|f| struct_meta_slot(&f.label.to_ascii_lowercase()) == Some(slot))
+                // Only an earlier value in this group can occupy its slot. A
+                // server port and a database port describe different services.
+                let group_fields: &[MigratedExtraField] = match meta_kind {
+                    Some("Keyfold Server") => &d.server_meta_fields,
+                    Some("Keyfold Database") => &d.db_meta_fields,
+                    Some("Keyfold API") => &d.api_meta_fields,
+                    _ => &[],
+                };
+                let slot_already_filled = struct_meta_slot(&label_low).is_some_and(|slot| {
+                    match (meta_kind, slot) {
+                        (Some("Keyfold Server"), "host") if d.retained_server_host => true,
+                        (Some("Keyfold Database"), "host") if d.retained_database_host => true,
+                        _ => group_fields.iter().any(|f| struct_meta_slot(&f.label.to_ascii_lowercase()) == Some(slot)),
+                    }
                 });
                 // Explicitly declared standalone `port` on Server / Database metadata that fails
                 // strict port syntax (`1..=65535`) must mark damaged while preserving the raw
-                // value (`F1286`), preventing silent fallback to default port 22/5432 on overwrite.
-                if is_struct_meta_endpoint
-                    && label_low == "port"
-                    && !slot_already_filled
-                    && !val.trim().is_empty()
+                // value, preventing silent fallback to a default port.
+                if matches!(validation_slot, Some(ConnectionField::ServerPort | ConnectionField::DatabasePort))
+                    && (restored.is_some() || declared_connection || !slot_already_filled)
+                    && (restored.is_some() || !val.trim().is_empty())
                     && parse_strict_port(val.trim()).is_none()
                 {
                     had_malformed_field = true;
-                    push_bounded_warning(
-                        warnings,
-                        format!(
-                            "unsupported_credential_skipped:{warn_title}:malformed_custom_field"
-                        ),
-                    );
+                    d.notices.add(InputIssue::Port);
                 }
                 let allow_struct_meta = raw_ftype.eq_ignore_ascii_case("string")
                     && !slot_already_filled
-                    && (is_explicit_meta_group
-                        || (group_id.is_empty() && d.raw_urls.is_empty()));
+                    && structured;
                 if let Some(mk) = meta_kind.filter(|_| !malformed_group && !malformed_routing) {
                     match (mk, label_low.as_str()) {
-                        ("Keyfold Server", "itemkind")
-                            if allow_struct_meta && val.eq_ignore_ascii_case("server") =>
+                        ("Keyfold Server" | "Keyfold Database", _)
+                            if allow_struct_meta && (connection_field.is_some()
+                                || (declared_connection && label_low == "itemkind"
+                                    && ((mk == "Keyfold Server" && val.eq_ignore_ascii_case("server"))
+                                        || (mk == "Keyfold Database" && val.eq_ignore_ascii_case("database"))))) =>
                         {
-                            d.has_server_meta = true;
-                            d.has_explicit_server_marker = true;
-                            consumed = true;
-                        }
-                        ("Keyfold Server", "host") if allow_struct_meta => {
-                            // Shown in the clear: only the part of each line that may be, checking
-                            // every non-blank line individually so a valid first line cannot mask a
-                            // broken second line (`F1233`/`F1237`/`F1241`).
-                            let (host, had_hostless_line) =
-                                shown_structured_host_lines(&val, &mut d.host_urls, shown_location);
-                            if had_hostless_line {
-                                had_malformed_field = true;
-                                push_bounded_warning(
-                                    warnings,
-                                    format!("unsupported_credential_skipped:{warn_title}:invalid_url_scope"),
-                                );
-                            }
-                            let mut host_lines = address_lines(&host);
-                            let primary_host = host_lines.next().unwrap_or("").to_string();
-                            for extra in host_lines {
-                                d.extra_server_hosts.push(extra.to_string());
-                            }
-                            d.dev_meta.host = primary_host;
-                            d.server_meta_fields.push(MigratedExtraField {
-                                field_type: "text".to_string(),
-                                label: raw_label.clone(),
-                                value: host,
-                                region: String::new(),
-                                postal: String::new(),
-                                is_primary_username: false,
-                            });
-                            d.has_server_meta = true;
-                            if is_explicit_meta_group {
-                                d.has_explicit_server_marker = true;
-                            }
-                            consumed = true;
-                        }
-                        ("Keyfold Server", "port") if allow_struct_meta => {
-                            d.dev_meta.port = val.clone();
-                            d.server_meta_fields.push(MigratedExtraField {
-                                field_type: "text".to_string(),
-                                label: raw_label.clone(),
-                                value: val.clone(),
-                                region: String::new(),
-                                postal: String::new(),
-                                is_primary_username: false,
-                            });
-                            d.has_server_meta = true;
-                            if is_explicit_meta_group {
-                                d.has_explicit_server_marker = true;
-                            }
-                            consumed = true;
-                        }
-                        ("Keyfold Server", "jumphost" | "jump host") if allow_struct_meta => {
-                            // Shown in the clear, and put into the command to copy: the
-                            // host and the user to reach it as, without a password, handling
-                            // comma-separated multi-hop OpenSSH chains hop-by-hop (`F1292`).
-                            let (jump_host, had_hostless_line) =
-                                shown_structured_jump_host_lines(&val, &mut d.host_urls);
-                            if had_hostless_line {
-                                had_malformed_field = true;
-                                push_bounded_warning(
-                                    warnings,
-                                    format!("unsupported_credential_skipped:{warn_title}:invalid_url_scope"),
-                                );
-                            }
-                            let mut jump_lines = address_lines(&jump_host);
-                            let primary_jump = jump_lines.next().unwrap_or("").to_string();
-                            for extra in jump_lines {
-                                d.extra_server_jump_hosts.push(extra.to_string());
-                            }
-                            d.dev_meta.jump_host = primary_jump;
-                            d.server_meta_fields.push(MigratedExtraField {
-                                field_type: "text".to_string(),
-                                label: raw_label.clone(),
-                                value: jump_host,
-                                region: String::new(),
-                                postal: String::new(),
-                                is_primary_username: false,
-                            });
-                            d.has_server_meta = true;
-                            if is_explicit_meta_group {
-                                d.has_explicit_server_marker = true;
-                            }
-                            consumed = true;
-                        }
-                        ("Keyfold Server", "sshpublickey" | "ssh public key")
-                            if allow_struct_meta =>
-                        {
-                            // Require literal non-blank text for SSH public keys in server
-                            // metadata (`F1184`), matching `absorb_ssh_key`'s `editable_text` check.
-                            match editable_text(raw_val) {
-                                Ok(Some(pub_str)) if !pub_str.trim().is_empty() => {
-                                    if d.dev_meta.ssh_public_key.is_empty() {
-                                        d.dev_meta.ssh_public_key = pub_str.to_string();
-                                    }
-                                    d.server_meta_fields.push(MigratedExtraField {
-                                        field_type: "text".to_string(),
-                                        label: raw_label.clone(),
-                                        value: pub_str.to_string(),
-                                        region: String::new(),
-                                        postal: String::new(),
-                                        is_primary_username: false,
-                                    });
-                                    d.has_server_meta = true;
-                                    if is_explicit_meta_group {
-                                        d.has_explicit_server_marker = true;
-                                    }
-                                    consumed = true;
+                            let database = mk == "Keyfold Database";
+                            let slot = struct_meta_slot(&label_low);
+                            let (shown, damaged) = match slot {
+                                Some("host") => {
+                                    let hosts = if database { &mut originals.database_hosts }
+                                        else { &mut originals.server_hosts };
+                                    shown_structured_host_lines(&val, hosts)
                                 }
-                                _ => {
-                                    had_malformed_field = true;
-                                    push_bounded_warning(
-                                        warnings,
-                                        format!(
-                                            "unsupported_credential_skipped:{warn_title}:malformed_ssh_key"
-                                        ),
-                                    );
-                                    consumed = true;
-                                }
-                            }
-                        }
-                        ("Keyfold Database", "itemkind")
-                            if allow_struct_meta && val.eq_ignore_ascii_case("database") =>
-                        {
-                            d.has_database_meta = true;
-                            d.has_explicit_database_marker = true;
-                            consumed = true;
-                        }
-                        ("Keyfold Database", "host") if allow_struct_meta => {
-                            // Shown in the clear: only the part of each line that may be (`F1241`).
-                            let (host, had_hostless_line) =
-                                shown_structured_host_lines(&val, &mut d.host_urls, shown_location);
-                            if had_hostless_line {
+                                Some("jumphost") => shown_structured_jump_host_lines(&val, &mut originals.jump_hosts),
+                                _ => (val.clone(), false),
+                            };
+                            if damaged {
                                 had_malformed_field = true;
-                                push_bounded_warning(
-                                    warnings,
-                                    format!("unsupported_credential_skipped:{warn_title}:invalid_url_scope"),
-                                );
+                                d.notices.add(address_issue(slot));
                             }
-                            let mut host_lines = address_lines(&host);
-                            let primary_host = host_lines.next().unwrap_or("").to_string();
-                            for extra in host_lines {
-                                d.extra_db_hosts.push(extra.to_string());
-                            }
-                            d.dev_meta.host = primary_host;
-                            d.db_meta_fields.push(MigratedExtraField {
+                            let fields = if database { &mut d.db_meta_fields } else { &mut d.server_meta_fields };
+                            fields.push(MigratedExtraField {
                                 field_type: "text".to_string(),
                                 label: raw_label.clone(),
-                                value: host,
+                                value: shown,
                                 region: String::new(),
                                 postal: String::new(),
-                                is_primary_username: false,
+                                ..Default::default()
                             });
-                            d.has_database_meta = true;
-                            if is_explicit_meta_group {
-                                d.has_explicit_database_marker = true;
-                            }
-                            consumed = true;
-                        }
-                        ("Keyfold Database", "port") if allow_struct_meta => {
-                            d.dev_meta.port = val.clone();
-                            d.db_meta_fields.push(MigratedExtraField {
-                                field_type: "text".to_string(),
-                                label: raw_label.clone(),
-                                value: val.clone(),
-                                region: String::new(),
-                                postal: String::new(),
-                                is_primary_username: false,
-                            });
-                            d.has_database_meta = true;
-                            if is_explicit_meta_group {
-                                d.has_explicit_database_marker = true;
-                            }
-                            consumed = true;
-                        }
-                        ("Keyfold Database", "dbengine" | "engine" | "database engine")
-                            if allow_struct_meta =>
-                        {
-                            d.dev_meta.db_engine = val.clone();
-                            d.db_meta_fields.push(MigratedExtraField {
-                                field_type: "text".to_string(),
-                                label: raw_label.clone(),
-                                value: val.clone(),
-                                region: String::new(),
-                                postal: String::new(),
-                                is_primary_username: false,
-                            });
-                            d.has_database_meta = true;
-                            if is_explicit_meta_group {
-                                d.has_explicit_database_marker = true;
-                            }
-                            consumed = true;
-                        }
-                        ("Keyfold Database", "databasename" | "database")
-                            if allow_struct_meta =>
-                        {
-                            d.dev_meta.database_name = val.clone();
-                            d.db_meta_fields.push(MigratedExtraField {
-                                field_type: "text".to_string(),
-                                label: raw_label.clone(),
-                                value: val.clone(),
-                                region: String::new(),
-                                postal: String::new(),
-                                is_primary_username: false,
-                            });
-                            d.has_database_meta = true;
-                            if is_explicit_meta_group {
-                                d.has_explicit_database_marker = true;
-                            }
-                            consumed = true;
-                        }
-                        ("Keyfold Database", "sslmode" | "ssl mode") if allow_struct_meta => {
-                            d.dev_meta.ssl_mode = val.clone();
-                            d.db_meta_fields.push(MigratedExtraField {
-                                field_type: "text".to_string(),
-                                label: raw_label.clone(),
-                                value: val.clone(),
-                                region: String::new(),
-                                postal: String::new(),
-                                is_primary_username: false,
-                            });
-                            d.has_database_meta = true;
-                            if is_explicit_meta_group {
-                                d.has_explicit_database_marker = true;
-                            }
                             consumed = true;
                         }
                         ("Keyfold API", "envprefix" | "env prefix") if allow_struct_meta => {
@@ -2292,7 +2330,7 @@ fn absorb_custom_fields(
                                 value: val.clone(),
                                 region: String::new(),
                                 postal: String::new(),
-                                is_primary_username: false,
+                                ..Default::default()
                             });
                             d.has_api_key = true;
                             consumed = true;
@@ -2305,16 +2343,12 @@ fn absorb_custom_fields(
                                 value: val.clone(),
                                 region: String::new(),
                                 postal: String::new(),
-                                is_primary_username: false,
+                                ..Default::default()
                             });
                             d.has_api_key = true;
                             consumed = true;
                         }
-                        ("Keyfold Secure Note", "password")
-                            if (is_explicit_meta_group
-                                || (group_id.is_empty() && d.raw_urls.is_empty()))
-                                && (raw_ftype.eq_ignore_ascii_case("concealed-string")
-                                    || raw_ftype.eq_ignore_ascii_case("string")) =>
+                        ("Keyfold Secure Note", "password") if is_note_primary_password =>
                         {
                             if d.note_secret_password.is_empty() {
                                 d.note_secret_password = val.clone();
@@ -2334,7 +2368,7 @@ fn absorb_custom_fields(
                                     value: val.clone(),
                                     region: String::new(),
                                     postal: String::new(),
-                                    is_primary_username: false,
+                                    ..Default::default()
                                 });
                                 d.has_note_only = true;
                                 d.has_note_marker = true;
@@ -2356,7 +2390,7 @@ fn absorb_custom_fields(
                                     value: val.clone(),
                                     region: String::new(),
                                     postal: String::new(),
-                                    is_primary_username: false,
+                                    ..Default::default()
                                 });
                                 d.has_note_only = true;
                                 d.has_note_marker = true;
@@ -2382,7 +2416,7 @@ fn absorb_custom_fields(
                                     value: val.clone(),
                                     region: String::new(),
                                     postal: String::new(),
-                                    is_primary_username: false,
+                                    ..Default::default()
                                 });
                                 d.has_note_only = true;
                                 d.has_note_marker = true;
@@ -2398,7 +2432,7 @@ fn absorb_custom_fields(
                                 value: val.clone(),
                                 region: String::new(),
                                 postal: String::new(),
-                                is_primary_username: false,
+                                ..Default::default()
                             });
                             d.has_note_only = true;
                             d.has_note_marker = true;
@@ -2414,7 +2448,7 @@ fn absorb_custom_fields(
                                 value: val.clone(),
                                 region: String::new(),
                                 postal: String::new(),
-                                is_primary_username: false,
+                                ..Default::default()
                             });
                             d.has_note_only = true;
                             d.has_note_marker = true;
@@ -2438,16 +2472,77 @@ fn absorb_custom_fields(
                     } else {
                         raw_ftype
                     };
-                    let ftype = map_cxf_field_type(effective_ftype, &raw_label);
+                    // keyfold.user suppresses inference from the section name.
+                    // A field's explicit role travels with it across sections.
+                    let service_host = declared_connection && is_struct_meta_endpoint && label_low == "host"
+                        && (effective_ftype.eq_ignore_ascii_case("string")
+                            || matches!(map_cxf_field_type(effective_ftype, &raw_label), "url" | "password"));
+                    let declared_host = structured && service_host && !slot_already_filled;
+                    let retained_role = if declared_host {
+                        // An explicitly declared but non-bindable host still
+                        // identifies the service. Never fill a connection
+                        // from a concealed field or a similarly named group.
+                        match meta_kind {
+                            Some("Keyfold Server") => {
+                                d.retained_server_host = true;
+                                RetainedFieldRole::ServerHost
+                            }
+                            Some("Keyfold Database") => {
+                                d.retained_database_host = true;
+                                RetainedFieldRole::DatabaseHost
+                            }
+                            _ => RetainedFieldRole::None,
+                        }
+                    } else if service_host {
+                        // A host excluded by group precedence or by an earlier
+                        // field still declares a service, without owning a slot.
+                        match meta_kind {
+                            Some("Keyfold Server") => RetainedFieldRole::Server,
+                            Some("Keyfold Database") => RetainedFieldRole::Database,
+                            _ => RetainedFieldRole::None,
+                        }
+                    // A visible field can take precedence when applying
+                    // settings. It cannot revoke another field's role
+                    // or exclude it from the declaration's validation.
+                    } else if structured && declared_connection
+                        && matches!(map_cxf_field_type(effective_ftype, ""), "password")
+                        && let Some(slot @ (ConnectionField::ServerPort | ConnectionField::DatabasePort
+                            | ConnectionField::Engine | ConnectionField::Name | ConnectionField::JumpHost)) = connection_field
+                    {
+                        match slot {
+                            ConnectionField::JumpHost => RetainedFieldRole::JumpHost,
+                            _ => RetainedFieldRole::Parameter(slot),
+                        }
+                    } else if declared_connection
+                        && let Some(port @ (ConnectionField::ServerPort | ConnectionField::DatabasePort)) = connection_field
+                    {
+                        RetainedFieldRole::Validated(port)
+                    } else {
+                        exchanged_role
+                    }.at_address(&val);
+                    let service_location = matches!(retained_role, RetainedFieldRole::Server | RetainedFieldRole::Database
+                        | RetainedFieldRole::ServerHost | RetainedFieldRole::DatabaseHost)
+                        || matches!(retained_role, RetainedFieldRole::Unresolved(slot, _) if slot.is_host());
+                    let ftype = match retained_role {
+                        // A secondary plain host still has its original text
+                        // field plus a separately protected source URL.
+                        _ if service_host && !declared_host && effective_ftype.eq_ignore_ascii_case("string") => "text",
+                        RetainedFieldRole::None => map_cxf_field_type(effective_ftype, &raw_label),
+                        // An explicit connection parameter already has a
+                        // role. Its editable label cannot turn it into a
+                        // question or change its level of protection.
+                        RetainedFieldRole::Parameter(_) => "password",
+                        // A service role identifies ownership, not a web URL.
+                        // Preserve plain hosts across both grouped and spare fields.
+                        _ if service_location && exchanged_text && effective_ftype.eq_ignore_ascii_case("string") => "text",
+                        RetainedFieldRole::Unresolved(field, _) | RetainedFieldRole::Validated(field)
+                            if !field.is_host() => map_cxf_field_type(effective_ftype, ""),
+                        _ if service_location && (effective_ftype.eq_ignore_ascii_case("string")
+                                || effective_ftype.eq_ignore_ascii_case("url")) => "url",
+                        _ => "password",
+                    };
                     if ftype == "otp" {
-                        if push_custom_otp_field(
-                            d,
-                            &raw_label,
-                            val,
-                            &mut remaining_fields,
-                            warn_title,
-                            warnings,
-                        ) {
+                        if push_custom_otp_field(d, &raw_label, val, &mut remaining_fields) {
                             had_malformed_field = true;
                         }
                         if d.expansion_overflow {
@@ -2459,7 +2554,7 @@ fn absorb_custom_fields(
                         } else {
                             raw_label
                         };
-                        let declares_url = ftype == "url"
+                        let declares_url = ftype == "url" || restored.is_some_and(ConnectionField::is_host)
                             || outer_ftype.is_some_and(|ft| ft.eq_ignore_ascii_case("url"))
                             || inner_ftype.is_some_and(|ft| ft.eq_ignore_ascii_case("url"));
                         let safe_ftype = if declares_url && url_has_embedded_userinfo(&val) {
@@ -2473,39 +2568,41 @@ fn absorb_custom_fields(
                         // and queries for EVERY plaintext type (`text`, `url`, `email`, `tel`, ...).
                         let in_host_group = matches!(meta_kind, Some("Keyfold Server" | "Keyfold Database"));
                         let is_protected_field = matches!(safe_ftype, "password" | "question");
-                        let host_show_fn: Option<fn(&str, &mut Vec<String>) -> String> =
-                            if in_host_group {
-                                match struct_meta_slot(&label_low) {
-                                    Some("host") => Some(shown_location),
-                                    Some("jumphost") => Some(shown_jump_host),
-                                    _ => None,
-                                }
-                            } else {
-                                None
-                            };
-                        let (val, had_hostless_line) = match host_show_fn {
-                            Some(show_one) if !is_protected_field => {
-                                shown_structured_host_lines(&val, &mut d.host_urls, show_one)
-                            }
-                            Some(show_one) => {
-                                // Keep protected URL/concealed host values verbatim inside the
-                                // protected field, while still validating every line for hostless
-                                // damage so broken sources cannot overwrite healthy items (`F1248`).
-                                let mut discard_noted = Vec::new();
-                                let (_, bad) =
-                                    shown_structured_host_lines(&val, &mut discard_noted, show_one);
+                        let slot = if restored == Some(ConnectionField::JumpHost) {
+                            Some("jumphost")
+                        } else {
+                            in_host_group.then(|| struct_meta_slot(&label_low)).flatten()
+                        };
+                        // Protected values stay intact. Use the same validation as for the
+                        // primary slot without adding a second copy to URL Credentials.
+                        let mut discard = Vec::new();
+                        let noted = match (is_protected_field, service_host, meta_kind) {
+                            (true, _, _) => &mut discard,
+                            _ if slot == Some("jumphost") => &mut originals.jump_hosts,
+                            (_, true, Some("Keyfold Server")) => &mut originals.server_hosts,
+                            (_, true, Some("Keyfold Database")) => &mut originals.database_hosts,
+                            _ => &mut originals.auxiliary,
+                        };
+                        let (val, had_hostless_line) = match slot {
+                            Some("jumphost") if exchanged_role == RetainedFieldRole::OnePasswordJumpList => {
+                                let bad = crate::providers::onepassword::invalid_jump_list(&val);
                                 (val, bad)
                             }
-                            None => (val, false),
+                            Some("host" | "jumphost") => {
+                                let (shown, bad) = if slot == Some("jumphost") {
+                                    shown_structured_jump_host_lines(&val, noted)
+                                } else {
+                                    shown_structured_host_lines(&val, noted)
+                                };
+                                (if is_protected_field { val } else { shown }, bad)
+                            }
+                            _ => (val, false),
                         };
-                        if had_hostless_line {
+                        let invalid_restored_host = restored.is_some_and(ConnectionField::is_host)
+                            && exchanged_role.locations(&val).any(|(_, address)| !crate::providers::urls::has_shown_host(address));
+                        if had_hostless_line || invalid_restored_host {
                             had_malformed_field = true;
-                            push_bounded_warning(
-                                warnings,
-                                format!(
-                                    "unsupported_credential_skipped:{warn_title}:invalid_url_scope"
-                                ),
-                            );
+                            d.notices.add(address_issue(slot));
                         }
                         remaining_fields.push(MigratedExtraField {
                             field_type: safe_ftype.to_string(),
@@ -2513,7 +2610,8 @@ fn absorb_custom_fields(
                             value: val,
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            retained_role,
+                            ..Default::default()
                         });
                     }
                 }
@@ -2526,38 +2624,45 @@ fn absorb_custom_fields(
                     "unsupported_credential_skipped:{warn_title}:malformed_custom_fields"
                 ),
             );
-            return Err(());
+            return reject_group(d);
         }
     }
     // Refuse atomically when every field in a non-empty `fields` array failed to parse (`F836`),
     // dropping wrapper sibling fields AND setting no explicit item-kind markers (`F834`).
     if fields_non_empty && !consumed_any && remaining_fields.is_empty() && had_malformed_field {
-        return Err(());
+        return reject_group(d);
     }
     if had_malformed_field {
         d.item_had_damaged_cred = true;
+        d.damaged_database_meta |= connection_group == Some("Keyfold Database");
+        d.damaged_server_meta |= connection_group == Some("Keyfold Server");
     }
-    match group_id {
-        "keyfold.meta.server" => {
-            d.has_server_meta = true;
-            d.has_explicit_server_marker = true;
+    // Commit group ownership once, after the entire group was accepted.
+    // A later declaration can neither fill a missing slot nor replace one.
+    if structured {
+        match meta_kind {
+            Some("Keyfold Server") if declared_connection || !d.server_meta_fields.is_empty() => {
+                d.has_server_meta = true;
+                d.has_explicit_server_marker |= declared_connection;
+            }
+            Some("Keyfold Database") if declared_connection || !d.db_meta_fields.is_empty() => {
+                d.has_database_meta = true;
+                d.has_explicit_database_marker |= declared_connection;
+            }
+            Some("Keyfold API") if is_explicit_meta_group => d.has_explicit_api_marker = true,
+            Some("Keyfold Secure Note") if is_explicit_meta_group => d.has_note_marker = true,
+            _ => {}
         }
-        "keyfold.meta.database" => {
-            d.has_database_meta = true;
-            d.has_explicit_database_marker = true;
-        }
-        "keyfold.meta.api" => {
-            d.has_explicit_api_marker = true;
-        }
-        "keyfold.meta.note" => {
-            d.has_note_marker = true;
-        }
-        _ => {}
     }
-    if !remaining_fields.is_empty() {
+    if declared_connection {
+        d.connections.push(DeclaredConnection {
+            source: group, name: sec_name, fields: remaining_fields, originals, host: has_host, parameters: has_parameters,
+        });
+    } else {
+        d.host_urls.append(originals);
         if sec_name.is_empty() {
             d.ungrouped_fields.extend(remaining_fields);
-        } else {
+        } else if !remaining_fields.is_empty() {
             d.sections.push(MigratedFieldSection {
                 name: sec_name,
                 fields: remaining_fields,
@@ -2636,7 +2741,7 @@ fn absorb_address(
         &["tel", "telephone"],
         "Phone (Protected)",
         "Phone (Alias)",
-        "conflicting_address_phone",
+        || d.retained("conflicting_address_phone"),
         "malformed_address",
         warn_title,
         &mut addr_fields,
@@ -2650,7 +2755,7 @@ fn absorb_address(
             value: street,
             region: city,
             postal,
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     if !territory.is_empty() {
@@ -2660,7 +2765,7 @@ fn absorb_address(
             value: territory,
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     if !country.is_empty() {
@@ -2670,7 +2775,7 @@ fn absorb_address(
             value: country,
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     if !phone.is_empty() {
@@ -2680,7 +2785,7 @@ fn absorb_address(
             value: phone,
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     ordered_addr_fields.extend(addr_fields);
@@ -2765,7 +2870,7 @@ fn absorb_wifi(
             value: ssid,
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     for (idx, secret) in wifi_secrets.into_iter().enumerate() {
@@ -2779,7 +2884,7 @@ fn absorb_wifi(
             value: secret,
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     if !sec_type.is_empty() {
@@ -2789,7 +2894,7 @@ fn absorb_wifi(
             value: sec_type,
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     if !hidden.is_empty() {
@@ -2799,15 +2904,14 @@ fn absorb_wifi(
             value: hidden,
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     Ok(())
 }
 
-/// Skips an unrecognized third-party CXF credential type cleanly with a warning (still
-/// intercepting passkey / private-key material and marking the source item damaged so `overwrite`
-/// never clobbers healthy vault records, `B3`).
+/// Warn and mark the source incomplete for unknown credential types.
+/// Keep passkey material out of ordinary fields.
 fn absorb_unknown(
     d: &mut ItemDraft,
     cx: &ItemCx<'_>,
@@ -2846,8 +2950,6 @@ pub(super) fn push_custom_otp_field(
     raw_label: &str,
     val: String,
     out: &mut Vec<MigratedExtraField>,
-    warn_title: &str,
-    warnings: &mut Vec<String>,
 ) -> bool {
     let trimmed_label = raw_label.trim();
     let has_custom_otp_label = !trimmed_label.is_empty()
@@ -2901,7 +3003,7 @@ pub(super) fn push_custom_otp_field(
                 value: stored,
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             });
         }
         // Preserve a non-generic custom field label once when every expanded
@@ -2914,24 +3016,13 @@ pub(super) fn push_custom_otp_field(
                 value: base_label,
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             });
         }
         false
     } else {
         let is_damaged = super::otp::fallback_otp_is_damaged(&val);
-        out.push(MigratedExtraField {
-            field_type: "password".to_string(),
-            label: base_label,
-            value: val,
-            region: String::new(),
-            postal: String::new(),
-            is_primary_username: false,
-        });
-        push_bounded_warning(
-            warnings,
-            format!("unsupported_credential_skipped:{warn_title}:invalid_totp"),
-        );
+        out.push(d.notices.protected_otp(base_label, val, InputIssue::InvalidOtp));
         is_damaged
     }
 }

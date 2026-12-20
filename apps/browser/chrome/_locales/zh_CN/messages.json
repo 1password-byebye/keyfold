@@ -56,6 +56,9 @@
   "app_copy": {
     "message": "复制"
   },
+  "app_copyFailed": {
+    "message": "无法复制到剪贴板，请重试。"
+  },
   "app_delete": {
     "message": "删除"
   },
@@ -97,6 +100,9 @@
   },
   "app_remove": {
     "message": "移除"
+  },
+  "app_retry": {
+    "message": "重试"
   },
   "app_save": {
     "message": "保存"
@@ -812,9 +818,6 @@
   "dev_provider": {
     "message": "云厂商 / 服务商"
   },
-  "dev_quickCopyDb": {
-    "message": "复制数据库连接串"
-  },
   "dev_quickCopyExport": {
     "message": "复制 export 环境变量命令"
   },
@@ -854,6 +857,9 @@
   "editor_addDomain": {
     "message": "添加更多域名"
   },
+  "editor_addressUpgrade": {
+    "message": "请更新 Keyfold 桌面端后再保存此地址。"
+  },
   "editor_autoNameHint": {
     "message": "已根据域名自动识别平台名称，可随时修改"
   },
@@ -866,8 +872,14 @@
   "editor_domainsOptionalHint": {
     "message": "可填写多个域名（如 apple.com、icloud.com），自动匹配同站点子域名；留空也可保存。"
   },
+  "editor_invalidDatabaseAddress": {
+    "message": "数据库地址或端口无效。请检查主机名和端口号。"
+  },
   "editor_invalidDomain": {
     "message": "请输入有效域名或网址（不支持伪装域名），留空也可保存"
+  },
+  "editor_invalidServerAddress": {
+    "message": "服务器地址或端口无效。请检查主机名和端口号。"
   },
   "editor_itemName": {
     "message": "条目名称"
@@ -1006,6 +1018,9 @@
   },
   "field_fieldName": {
     "message": "字段名称"
+  },
+  "field_invalidURL": {
+    "message": "请输入 HTTP(S) 网址或服务地址。服务地址不能包含账号、密码、查询参数或片段。"
   },
   "field_moveDown": {
     "message": "下移字段"
@@ -1356,16 +1371,19 @@
     "message": "导入失败：共 {failed} 条记录未能保存，请检查下方错误详情。"
   },
   "migrate_commitPartial": {
-    "message": "部分完成：新增 {imported} 条、更新 {updated} 条、跳过 {skipped} 条，另有 {failed} 条保存失败。"
+    "message": "部分完成：新增 {imported} 条、跳过 {skipped} 条，另有 {failed} 条保存失败。"
   },
   "migrate_commitRefreshFailed": {
-    "message": "新增 {imported} 条、更新 {updated} 条、跳过 {skipped} 条、失败 {failed} 条。保险库刷新失败，请保留原文件，重新解锁后核对。"
+    "message": "新增 {imported} 条、跳过 {skipped} 条、失败 {failed} 条。保险库刷新失败，请保留原文件，重新解锁后核对。"
   },
   "migrate_commitSuccess": {
-    "message": "✓ 迁移完成！新增 {imported} 条、更新 {updated} 条、跳过重复 {skipped} 条。"
+    "message": "✓ 迁移完成！新增 {imported} 条、跳过重复 {skipped} 条。"
   },
   "migrate_committing": {
     "message": "正在加密保存记录…"
+  },
+  "migrate_credentialSkipped": {
+    "message": "部分凭据未能导入。请保留原文件并核对以下提示。"
   },
   "migrate_cxpImportSub": {
     "message": "在 1Password、Apple 密码或 Google 密码管理器中选择「导出 → Keyfold」，即可零明文落盘导入通行密钥与密码。"
@@ -1374,16 +1392,13 @@
     "message": "从其他密码管理器直接导入（CXP）"
   },
   "migrate_dedupKeepBoth": {
-    "message": "全部保留为新条目"
+    "message": "全部导入，允许重复"
   },
   "migrate_dedupLabel": {
     "message": "重复条目处理策略"
   },
-  "migrate_dedupOverwrite": {
-    "message": "用新数据覆盖同名同账号"
-  },
   "migrate_dedupSkip": {
-    "message": "跳过已存在条目（推荐）"
+    "message": "跳过完全相同的记录（推荐）"
   },
   "migrate_dropAppleTitle": {
     "message": "拖放 .cxf / .csv 文件到此处，或点击选择"
@@ -1397,8 +1412,23 @@
   "migrate_dropTitle": {
     "message": "拖放 .1pux / .csv 文件到此处，或点击选择"
   },
-  "migrate_errDamagedSourceItem": {
-    "message": "导入文件中这条记录包含损坏的凭据，为防止破坏现有数据，已保留保险库里的原记录未覆盖"
+  "migrate_emptyPasswordConflict": {
+    "message": "“{title}”有一处密码为空，另一处有值。请核对保存的密码。"
+  },
+  "migrate_errCxpImport": {
+    "message": "无法读取其他应用传来的数据，本次未导入任何记录。请重新导出后再试。"
+  },
+  "migrate_errFileImport": {
+    "message": "无法导入此文件，请检查文件格式和内容。"
+  },
+  "migrate_errFileRead": {
+    "message": "无法读取所选文件，请检查访问权限后重新选择。"
+  },
+  "migrate_errFileTooLarge": {
+    "message": "文件过大，请选择不超过 {maxMiB} MiB 的文件。"
+  },
+  "migrate_errInputTooLarge": {
+    "message": "单次导入的数据量过大，请分批导出后重试。"
   },
   "migrate_errPasskeyConflict": {
     "message": "保险库（含已存档和最近删除）里已有同一个通行密钥但私钥不同，已保留原有的，这一条未导入"
@@ -1417,6 +1447,9 @@
   },
   "migrate_errTitle": {
     "message": "迁移出错"
+  },
+  "migrate_errTooManyItems": {
+    "message": "文件中的条目数超过导入上限。请分批导出后再试。"
   },
   "migrate_exportCxfBtn": {
     "message": "导出为 FIDO CXF（含通行密钥）"
@@ -1442,6 +1475,12 @@
   "migrate_exportCxfWarnTitle": {
     "message": "导出未加密的明文 .cxf 文件？"
   },
+  "migrate_fileImportSub": {
+    "message": "选择 .cxf、.1pux、.csv 或 .json 导出文件。文件可能包含明文凭据，请妥善保管，核对导入结果后再删除。"
+  },
+  "migrate_fileImportTitle": {
+    "message": "从文件导入"
+  },
   "migrate_guideStep1": {
     "message": "1. 打开 1Password 8 桌面端，点击菜单「文件 → 导出 → 选择保险库」。"
   },
@@ -1464,13 +1503,19 @@
     "message": "含通行密钥（Passkey）共 {count} 枚"
   },
   "migrate_previewSkipped": {
-    "message": "已自动跳过 {count} 条回收站/空条目"
+    "message": "读取来源时跳过了 {count} 条记录"
   },
   "migrate_previewTitle": {
     "message": "迁移预览与分类核对"
   },
   "migrate_previewTotp": {
     "message": "含动态验证码的记录有 {count} 条"
+  },
+  "migrate_previewWarnings": {
+    "message": "请核对以下内容"
+  },
+  "migrate_protectedURL": {
+    "message": "“{title}”的网址含有登录信息，完整网址已存入受保护字段。"
   },
   "migrate_provider_apple": {
     "message": "Apple 密码 (Passwords)"
@@ -1507,6 +1552,165 @@
   },
   "migrate_provider_onepasswordDesc": {
     "message": "支持 .1pux 和 .csv 文件。也可以通过 1Password CLI 直接导入。"
+  },
+  "migrate_reviewConnections": {
+    "message": "“{title}”的连接设置有冲突。原字段已保留，请手动确认主连接。"
+  },
+  "migrate_reviewField_conflicting_address_phone": {
+    "message": "电话号码"
+  },
+  "migrate_reviewField_conflicting_api_provider": {
+    "message": "API 服务商"
+  },
+  "migrate_reviewField_conflicting_api_username": {
+    "message": "API 用户名"
+  },
+  "migrate_reviewField_conflicting_basic_auth_username": {
+    "message": "登录用户名"
+  },
+  "migrate_reviewField_conflicting_generated_password": {
+    "message": "生成的密码"
+  },
+  "migrate_reviewField_conflicting_primary_notes": {
+    "message": "备注"
+  },
+  "migrate_reviewField_conflicting_primary_password": {
+    "message": "密码"
+  },
+  "migrate_reviewField_conflicting_primary_username": {
+    "message": "用户名"
+  },
+  "migrate_reviewField_conflicting_ssh_comment": {
+    "message": "SSH 密钥备注"
+  },
+  "migrate_reviewField_conflicting_totp_username": {
+    "message": "验证码账号"
+  },
+  "migrate_reviewField_conflicting_wifi_secret": {
+    "message": "Wi-Fi 密码"
+  },
+  "migrate_reviewField_duplicate_password_column": {
+    "message": "CSV 密码列"
+  },
+  "migrate_reviewField_duplicate_scalar_column": {
+    "message": "重复 CSV 列"
+  },
+  "migrate_reviewInput_account_credentials": {
+    "message": "“{title}”中有凭据直接放在账号下，未归入任何记录，已跳过这些凭据。"
+  },
+  "migrate_reviewInput_additional_column": {
+    "message": "“{title}”有主列为空，重复列中的内容已保存在受保护的附加字段中。"
+  },
+  "migrate_reviewInput_additional_password": {
+    "message": "“{title}”的主密码为空，其他密码列的内容已保存在受保护的附加字段中。"
+  },
+  "migrate_reviewInput_android_app_scope": {
+    "message": "“{title}”的 Android 应用关联未导入。"
+  },
+  "migrate_reviewInput_conflicting_totp_params": {
+    "message": "“{title}”中的验证码设置互相冲突，原始内容已保存在受保护字段中。"
+  },
+  "migrate_reviewInput_document_credentials": {
+    "message": "CXF 文件最外层有未归入记录的凭据，已跳过这些凭据。"
+  },
+  "migrate_reviewInput_empty_item": {
+    "message": "“{title}”没有可导入的内容，已跳过这条记录。"
+  },
+  "migrate_reviewInput_host": {
+    "message": "“{title}”的主机地址格式有误，请对照原文件核对。"
+  },
+  "migrate_reviewInput_invalid_csv_quote": {
+    "message": "CSV 第 {title} 条数据或表头的引号有误，请核对各列内容。"
+  },
+  "migrate_reviewInput_invalid_totp": {
+    "message": "Keyfold 无法用“{title}”的这份设置生成验证码，相关内容已保存在受保护字段中。"
+  },
+  "migrate_reviewInput_invalid_url_scope": {
+    "message": "“{title}”中有网址无法识别为有效站点，请核对原网址。"
+  },
+  "migrate_reviewInput_jump_host": {
+    "message": "“{title}”的跳板机地址格式有误，请核对每一跳的地址。"
+  },
+  "migrate_reviewInput_malformed_account_items": {
+    "message": "“{title}”的记录列表格式有误，请核对源文件中的记录和凭据。"
+  },
+  "migrate_reviewInput_malformed_api_key": {
+    "message": "“{title}”中的 API 密钥信息格式有误，已跳过该凭据。"
+  },
+  "migrate_reviewInput_malformed_basic_auth": {
+    "message": "“{title}”中的登录信息格式有误，已跳过这组登录信息。"
+  },
+  "migrate_reviewInput_malformed_credential": {
+    "message": "“{title}”有字段缺失或格式有误，请对照原文件核对。"
+  },
+  "migrate_reviewInput_malformed_credentials_container": {
+    "message": "“{title}”的凭据列表格式有误，请核对原文件。"
+  },
+  "migrate_reviewInput_missing_password_column": {
+    "message": "CSV 缺少密码列，请核对第 {title} 条数据的密码。"
+  },
+  "migrate_reviewInput_more_warnings": {
+    "message": "提醒较多，部分提醒未显示。请保留原文件核对。"
+  },
+  "migrate_reviewInput_multiple_collection_membership": {
+    "message": "有记录属于多个集合，导入时仅保留一个来源库，未保留与“{title}”的关联。"
+  },
+  "migrate_reviewInput_partial_totp": {
+    "message": "“{title}”的验证码原始密钥或链接已保存在受保护字段中。单独提供的算法、位数和周期未导入，请保留原文件核对。"
+  },
+  "migrate_reviewInput_passkey_conflict": {
+    "message": "“{title}”的同一通行密钥有不同的私钥，相关记录无法导入。"
+  },
+  "migrate_reviewInput_password_history_not_migrated": {
+    "message": "未导入 1Password 的历史密码，包括“{title}”的历史密码。需要查看旧密码时请保留原文件。"
+  },
+  "migrate_reviewInput_port": {
+    "message": "“{title}”的端口无效，请对照原文件核对。"
+  },
+  "migrate_reviewInput_rejected_credential": {
+    "message": "“{title}”中有凭据缺少必要内容或格式有误，已跳过该凭据。"
+  },
+  "migrate_reviewInput_rejected_passkey": {
+    "message": "“{title}”中的通行密钥信息无效或不一致，已跳过该凭据。"
+  },
+  "migrate_reviewInput_rejected_totp": {
+    "message": "“{title}”中的验证码密钥或设置无效，已跳过这个验证码。"
+  },
+  "migrate_reviewInput_source_details": {
+    "message": "有些来源字段无法识别或格式有误，请对照原文件核对。"
+  },
+  "migrate_reviewInput_totp_without_secret": {
+    "message": "“{title}”中的验证码缺少密钥，已跳过这个验证码。"
+  },
+  "migrate_reviewInput_truncated_csv_row": {
+    "message": "CSV 第 {title} 条数据不完整，部分字段可能缺失。请对照原文件核对。"
+  },
+  "migrate_reviewInput_unexpected_csv_data": {
+    "message": "CSV 第 {title} 条数据有值没有对应的列名，请核对原文件。"
+  },
+  "migrate_reviewInput_unknown_csv_column": {
+    "message": "CSV 第 {title} 条数据有无法识别的列，该列内容未导入。"
+  },
+  "migrate_reviewInput_unreadable_credential": {
+    "message": "“{title}”中的部分凭据无法读取，未能导入。请对照原文件核对。"
+  },
+  "migrate_reviewInput_unreadable_item": {
+    "message": "“{title}”的内容无法读取，整条记录未导入。请核对原文件。"
+  },
+  "migrate_reviewInput_unresolved_collection_link": {
+    "message": "无法确认“{title}”中部分记录的归属，相关集合关联未导入。"
+  },
+  "migrate_reviewInput_unsupported_type": {
+    "message": "“{title}”中有不支持的凭据类型，已跳过该凭据。"
+  },
+  "migrate_reviewValues": {
+    "message": "“{title}”的{field}有多个值。请核对主字段和附加字段。"
+  },
+  "migrate_showFewerWarnings": {
+    "message": "收起提醒"
+  },
+  "migrate_showMoreWarnings": {
+    "message": "更多提醒"
   },
   "migrate_shredConfirmAction": {
     "message": "确认粉碎"
@@ -1804,6 +2008,9 @@
   },
   "passkey_errVaultLocked": {
     "message": "保险库已锁定，请先解锁后再试。"
+  },
+  "passkey_errVaultStorage": {
+    "message": "无法读写本地保险库，请检查存储权限和可用空间。"
   },
   "passkey_excludedAutoFillSub": {
     "message": "当前保险库中已存在此网站匹配的通行密钥（网站已排除重复注册）。"

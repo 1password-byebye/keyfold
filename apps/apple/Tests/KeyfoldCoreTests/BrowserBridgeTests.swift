@@ -44,6 +44,7 @@ private final class TestGrants: BrowserGrantStore {
     #expect(throws: BrowserError.duplicate) { try vault.browserRequest(update) }
     // Multi-vault support over BrowserBridge
     let status = try vault.browserRequest(["op": "status"])
+    #expect(status["supportsEndpointAddressEdit"] as? Bool == true)
     let initialVaults = try #require(status["vaults"] as? [BrowserJSON])
     #expect(initialVaults.count == 1)
     let createdResp = try vault.browserRequest(["op": "create_vault", "name": "Work", "icon": "work", "color": "emerald"])
@@ -117,12 +118,46 @@ private final class TestGrants: BrowserGrantStore {
     let dbDetail = try vault.browserRequest([
         "op": "get_credentials", "itemId": inlineDb.id.uuidString, "purpose": "detail"
     ])
+    #expect(BrowserError.responseCode(for: VaultActionError.invalidDatabaseAddress) == "editor.invalidDatabaseAddress")
+    #expect(BrowserError.responseCode(for: VaultActionError.invalidServerAddress) == "editor.invalidServerAddress")
+    _ = try vault.browserRequest([
+        "op": "save_item", "itemKind": "server", "title": "Server address",
+        "devMeta": ["port": "2222", "serverEditorAddress": "ssh://ops@app.example"]
+    ])
+    let server = try #require(vault.items.first { $0.title == "Server address" })
+    #expect(server.username == "ops" && server.devMeta.host == "app.example" && server.devMeta.port == "2222")
     let dbMeta = dbDetail["devMeta"] as? BrowserJSON
     let dbEp = dbDetail["resolvedEndpoint"] as? BrowserJSON
     #expect(dbMeta?.string("host") == "db.example:6432")
     #expect(dbEp?.string("host") == "db.example")
     #expect(dbEp?.string("uriHost") == "db.example")
     #expect(dbEp?.string("port") == "6432")
+
+    for bad in ["data:abc@db.example", "alice:pw@//db.example/Orders"] {
+        #expect(throws: VaultActionError.invalidDatabaseAddress) {
+            try vault.browserRequest([
+                "op": "save_item", "itemKind": "database", "title": "Invalid address",
+                "devMeta": ["dbEditorAddress": bad]
+            ])
+        }
+    }
+    _ = try vault.browserRequest([
+        "op": "save_item", "itemKind": "database", "title": "Address with account",
+        "devMeta": ["dbEditorAddress": "postgresql://admin:P%40ss@db.example:5432/Orders?sslmode=require"]
+    ])
+    let importedDb = try #require(vault.items.first { $0.title == "Address with account" })
+    #expect(importedDb.username == "admin" && importedDb.password == "P@ss")
+    #expect(importedDb.devMeta.host == "db.example" && importedDb.devMeta.sslMode == "require")
+
+    _ = try vault.browserRequest([
+        "op": "save_item", "existingId": inlineDb.id.uuidString,
+        "itemKind": "database", "title": "Edited DB", "username": "dba", "password": "secret",
+        "devMeta": ["host": "cluster.example", "dbEngine": "MongoDB", "databaseName": "Orders",
+                    "dbEditorAddress": "mongodb+srv://other:pw@cluster.example/Orders"]
+    ])
+    let edited = try #require(vault.items.first { $0.id == inlineDb.id })
+    #expect(edited.devMeta.port.isEmpty)
+    #expect(edited.quickCopySnippet == nil)
 
     #expect(throws: BrowserError.unknown_op) { try vault.browserRequest(["op": "unlock"]) }
     vault.lockCurrentSession()

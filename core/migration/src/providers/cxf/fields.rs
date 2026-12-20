@@ -35,15 +35,15 @@ pub(super) fn unwrap_cxf_credential(
 }
 
 /// Inspects ALL compatible CXF field aliases (skipping `null` and empty strings), preserves
-/// explicitly concealed values as protected `password` fields, and emits `dropped_credential:`
-/// warnings if distinct non-empty aliases conflict (`F389`).
+/// explicitly concealed values as protected `password` fields, and asks for review if
+/// distinct non-empty aliases conflict (`F389`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn extract_plain_or_protected_aliases(
     payload: &JsonValue,
     keys: &[&str],
     protected_label: &str,
     alias_label: &str,
-    conflict_warning_tag: &str,
+    on_conflict: impl FnOnce(),
     malformed_warning_tag: &str,
     title: &str,
     ungrouped_fields: &mut Vec<MigratedExtraField>,
@@ -72,10 +72,7 @@ pub(super) fn extract_plain_or_protected_aliases(
         }
     }
     if distinct.len() > 1 {
-        push_bounded_warning(
-            warnings,
-            format!("dropped_credential:{warn_title}:{conflict_warning_tag}"),
-        );
+        on_conflict();
     }
     let mut primary = String::new();
     for (idx, (val, concealed)) in distinct.into_iter().enumerate() {
@@ -92,7 +89,7 @@ pub(super) fn extract_plain_or_protected_aliases(
                 value: val,
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             });
         }
     }
@@ -147,7 +144,7 @@ pub(super) fn extract_plain_or_protected_editable(
             value: extracted,
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
         return String::new();
     }
@@ -343,20 +340,25 @@ pub(super) fn encode_cxf_binary_id(raw: &str) -> String {
     base64url_encode(&digest[..16])
 }
 
+// Only the value member of an editable object is field content. Both
+// conversion and omission reporting use this same candidate.
+fn editable_candidate(raw: &JsonValue) -> Option<&JsonValue> {
+    match raw {
+        JsonValue::Object(map) => map.get("value"),
+        _ => Some(raw),
+    }
+}
+
 /// Absence and null are optional. An explicit editable object wrapper MUST carry a
 /// non-null scalar in `value` (including `""` for deliberate clear); `{"value": null}`
 /// or a container is malformed (`F1135`).
 fn editable_scalar(val: Option<&JsonValue>) -> Result<Option<&JsonValue>, ()> {
     match val {
         None | Some(JsonValue::Null) => Ok(None),
-        Some(JsonValue::Object(map)) => match map.get("value") {
-            Some(v @ (JsonValue::Int(_) | JsonValue::Bool(_) | JsonValue::String(_))) => {
-                Ok(Some(v))
-            }
+        Some(raw) => match editable_candidate(raw) {
+            Some(v @ (JsonValue::Int(_) | JsonValue::Bool(_) | JsonValue::String(_))) => Ok(Some(v)),
             _ => Err(()),
         },
-        Some(v @ (JsonValue::Int(_) | JsonValue::Bool(_) | JsonValue::String(_))) => Ok(Some(v)),
-        Some(_) => Err(()),
     }
 }
 
@@ -372,6 +374,12 @@ pub(super) fn editable_text(val: Option<&JsonValue>) -> Result<Option<&str>, ()>
 
 pub(super) fn extract_editable_str(val: Option<&JsonValue>) -> String {
     editable_scalar(val).ok().flatten().and_then(JsonValue::exact_scalar_string).unwrap_or_default()
+}
+
+/// An editable field carries its candidate inside one value wrapper.
+/// Empty content may be malformed without losing a credential.
+pub(super) fn editable_has_content(raw: Option<&JsonValue>) -> bool {
+    raw.and_then(editable_candidate).is_some_and(|v| !crate::json::is_empty_json_value(v))
 }
 
 pub(super) fn malformed_editable_value(val: Option<&JsonValue>) -> bool {

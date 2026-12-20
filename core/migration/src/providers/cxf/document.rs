@@ -2,6 +2,7 @@
 //! checks for conflicting keys and the expansion budget.
 
 use crate::MAX_MIGRATION_ITEMS;
+use crate::providers::InputIssue;
 use crate::MigrationError;
 use crate::MigrationPreview;
 use crate::MigrationSourceId;
@@ -35,7 +36,12 @@ impl BatchPasskeys {
         }
     }
 
-    fn observe_skipped_credentials(&mut self, credentials: &JsonValue, warnings: &mut Vec<String>) {
+    fn observe_skipped_credentials(
+        &mut self, credentials: &JsonValue, issue: InputIssue, title: &str, warnings: &mut Vec<String>,
+    ) {
+        if !super::audit::is_empty_json_value(credentials) {
+            super::limits::note_rejected_credential(warnings, issue, title);
+        }
         let mut draft = ItemDraft::default();
         observe_passkey_slots(&mut draft, credentials, None, "item", warnings);
         for (id, keys) in draft.passkey_index {
@@ -54,7 +60,7 @@ impl BatchPasskeys {
             return;
         }
         if let Some(credentials) = raw.get("credentials") {
-            self.observe_skipped_credentials(credentials, warnings);
+            self.observe_skipped_credentials(credentials, InputIssue::MalformedItems, raw.get_str("title").unwrap_or_default().trim(), warnings);
         }
         if let Some(items) = raw.get("items") {
             self.observe_skipped_items(items, warnings);
@@ -69,6 +75,7 @@ impl BatchPasskeys {
             return;
         }
         for (rp, _) in &self.conflicts {
+            InputIssue::PasskeyConflict.warn(rp, warnings);
             push_bounded_warning(warnings, format!(
                 "dropped_credential:{}:conflicting_passkey_private_key", truncate_warn_label(rp)
             ));
@@ -116,7 +123,7 @@ struct CollectionMeta {
 
 /// Index the existing targets before following links, including forward
 /// references. A malformed link may identify more than one possible target.
-/// Only these targets lose overwrite eligibility. Borrow the IDs and store
+/// Only the affected targets are marked incomplete. Borrow the IDs and store
 /// damage once per item, regardless of the number of broken references.
 #[derive(Default)]
 struct CollectionTargets<'a> {
@@ -152,7 +159,7 @@ fn visit_records<'a>(record: &'a JsonValue, visit: &mut impl FnMut(&'a JsonValue
 }
 
 // Only a scalar id establishes identity. Keep the same candidate strings
-// on both sides of a malformed association for overwrite protection.
+// on both sides of a malformed association for damage reporting.
 fn target_ids(record: &JsonValue) -> Vec<&str> {
     if record.as_array().is_none() {
         return link_ids(record, &["id"], &mut false);
@@ -344,7 +351,7 @@ pub fn parse_cxf_json(
     let mut warnings = Vec::new();
     // Collect conflict evidence from any stray top-level credential/item containers (`F1154`).
     if let Some(extra_creds) = root.get("credentials") {
-        batch_passkeys.observe_skipped_credentials(extra_creds, &mut warnings);
+        batch_passkeys.observe_skipped_credentials(extra_creds, InputIssue::DocumentCredentials, "", &mut warnings);
     }
     if let Some(extra_items) = root.get("items") {
         batch_passkeys.observe_skipped_items(extra_items, &mut warnings);
@@ -634,13 +641,7 @@ pub fn parse_cxf_json(
         let key = (target_acc_idx, target_item.as_str());
         if !targets.can_bind(key.0, key.1) {
             if reported_unresolved_links.insert((meta_idx, target_acc_idx, target_item)) {
-                push_bounded_warning(
-                    &mut warnings,
-                    format!(
-                        "unsupported_credential_skipped:{}:unresolved_collection_link",
-                        truncate_warn_label(col_title)
-                    ),
-                );
+                InputIssue::UnresolvedCollection.warn(col_title, &mut warnings);
             }
         } else if let Some(&primary_meta_idx) = item_to_collection.get(&key)
             && meta_identity_group
@@ -649,13 +650,7 @@ pub fn parse_cxf_json(
                 .is_some_and(|(primary_gid, cur_gid)| primary_gid != cur_gid)
             && reported_multi_collections.insert((meta_idx, target_acc_idx, target_item))
         {
-            push_bounded_warning(
-                &mut warnings,
-                format!(
-                    "unsupported_credential_skipped:{}:multiple_collection_membership",
-                    truncate_warn_label(col_title)
-                ),
-            );
+            InputIssue::MultipleCollections.warn(col_title, &mut warnings);
         }
     }
 
@@ -691,7 +686,7 @@ pub fn parse_cxf_json(
         // Even when `items` is a valid array, inspect any misplaced sibling `credentials` or
         // nested `accounts` on the account object strictly for batch passkey conflict evidence (`F1154`).
         if let Some(extra_creds) = acc.get("credentials") {
-            batch_passkeys.observe_skipped_credentials(extra_creds, &mut warnings);
+            batch_passkeys.observe_skipped_credentials(extra_creds, InputIssue::AccountCredentials, default_vault_name, &mut warnings);
         }
         if let Some(extra_accounts) = acc.get("accounts") {
             batch_passkeys.observe_skipped_items(extra_accounts, &mut warnings);
@@ -739,11 +734,8 @@ pub fn parse_cxf_json(
             )?;
             if converted.is_empty() {
                 skipped += 1;
-                let title = raw.get_str("title").unwrap_or("(untitled)");
-                push_bounded_warning(
-                    &mut warnings,
-                    format!("skipped_empty_cxf_item:{}", truncate_warn_label(title)),
-                );
+                let title = raw.get_str("title").unwrap_or_default().trim();
+                InputIssue::EmptyItem.warn(title, &mut warnings);
             } else {
                 for mut c in converted {
                     c.has_damaged_credentials |= damaged_vault || damaged_link;
@@ -758,7 +750,7 @@ pub fn parse_cxf_json(
 
     batch_passkeys.apply(&mut items, &mut warnings);
 
-    let mut summary = MigrationSummary::from_items(&items, skipped, warnings);
+    let mut summary = MigrationSummary::for_import(&mut items, skipped, warnings);
     summary.vault_notes = vault_notes;
     // The strict structure report is a preview diagnostic, independent of lenient conversion.
     let structure = audit_cxf_structure(root);
@@ -934,6 +926,7 @@ fn collect_cxf_collection_items<'a>(
             );
         }
         let (entries, malformed_container) = collection_entries(col.get("items"));
+        let mut unbound = malformed_container;
         if malformed_container {
             push_bounded_warning(
                 warnings,
@@ -943,6 +936,7 @@ fn collect_cxf_collection_items<'a>(
         for entry in entries {
             if let Some(nested) = entry.as_array() {
                 targets.mark_unbound_links(current_acc_idx, nested);
+                unbound = true;
                 push_bounded_warning(
                     warnings,
                     format!("unsupported_credential_skipped:{col_label}:malformed_collection_item"),
@@ -952,6 +946,7 @@ fn collect_cxf_collection_items<'a>(
             let (ids, accounts, malformed) = collection_reference(entry);
             let (Some(meta_idx), [id], false) = (col_meta_idx, ids.as_slice(), malformed || malformed_container) else {
                 targets.mark(current_acc_idx, &accounts, &ids);
+                unbound = true;
                 if !malformed_container {
                     push_bounded_warning(
                         warnings,
@@ -966,10 +961,11 @@ fn collect_cxf_collection_items<'a>(
                     Some(AccountTarget::Unique(slot)) => slot,
                     ambiguous_or_missing => {
                         targets.mark(current_acc_idx, &accounts, &ids);
+                        unbound = true;
                         let reason = match ambiguous_or_missing {
                             Some(AccountTarget::Duplicate) => "ambiguous_duplicate_account_ref",
                             Some(AccountTarget::Malformed) => "malformed_collection_account",
-                            _ => "unresolved_collection_link",
+                            _ => continue,
                         };
                         push_bounded_warning(warnings, format!("unsupported_credential_skipped:{col_label}:{reason}"));
                         continue;
@@ -982,6 +978,7 @@ fn collect_cxf_collection_items<'a>(
                 out.entry(key).or_insert(meta_idx);
             } else {
                 if !out.contains_key(&key) {
+                    unbound = true;
                     targets.mark(current_acc_idx, &accounts, &ids);
                 }
                 if !*links_capped {
@@ -989,6 +986,9 @@ fn collect_cxf_collection_items<'a>(
                     push_bounded_warning(warnings, format!("unsupported_credential_skipped:{col_label}:too_many_collection_links"));
                 }
             }
+        }
+        if unbound {
+            InputIssue::UnresolvedCollection.warn(&col_label, warnings);
         }
         // Only the preferred spelling binds items. Still inspect the other
         // branch for recognizable targets before discarding its associations.

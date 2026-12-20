@@ -282,10 +282,10 @@ fn test_multi_identity_5_kinds_8_fields_zero_plaintext_and_autofill_isolation() 
         srv.quick_copy_snippet().unwrap().value,
         "ssh -J bastion.internal deploy@10.24.0.15 -p 2222"
     );
-    assert_eq!(
-        db.quick_copy_snippet().unwrap().value,
-        "postgresql://orders_rw:WinPgSecret#88@pg-prod.internal:5432/orders_prod?sslmode=require"
-    );
+    assert!(db.quick_copy_snippet().is_none());
+    assert_eq!(db.dev_meta.host, "pg-prod.internal");
+    assert_eq!(db.dev_meta.database_name, "orders_prod");
+    assert_eq!(db.dev_meta.ssl_mode, "require");
     assert_eq!(
         note.quick_copy_snippet().unwrap().value,
         "STRIPE_WEBHOOK_SECRET=whsec_win_secret_123"
@@ -391,7 +391,7 @@ fn test_only_identifying_fields_are_required_when_saving_items() {
 }
 
 #[test]
-fn test_migration_replace_is_refused_once_the_item_has_a_newer_revision() {
+fn test_import_cannot_name_an_existing_item() {
     let dir = TempVaultDir::new("kf-win-stale-replace");
     let vc = VaultController::open(dir.path().to_path_buf(), Some("Surface Pro 11".into()), None)
         .unwrap();
@@ -412,33 +412,17 @@ fn test_migration_replace_is_refused_once_the_item_has_a_newer_revision() {
         sections: None,
     };
     let first = vc.save_item(note(None, "first")).unwrap();
-    // The note is edited elsewhere after an import decided to replace `first`.
+    // Even a valid existing ID must be refused by the import adapter.
     let edited = vc.save_item(note(Some(first.id.clone()), "edited elsewhere")).unwrap();
     assert_ne!(first.revision_id_base64, edited.revision_id_base64);
 
-    let stale = vc.save_item_with_passkeys_for_migration_session(
-        note(Some(first.id.clone()), "from the import"),
-        None,
-        None,
-        false,
-        Some(&first.revision_id_base64),
+    let attempt = vc.create_item_for_migration_session(
+        note(Some(first.id.clone()), "from the import"), None, None, true, false,
     );
-    assert_eq!(stale.err().as_deref(), Some(keyfold_windows::vault::STALE_ITEM_REVISION));
+    assert!(attempt.is_err());
     let stored = vc.snapshot().unwrap().items.into_iter().find(|i| i.id == first.id).unwrap();
     assert_eq!(stored.notes, "edited elsewhere");
     assert_eq!(stored.revision_id_base64, edited.revision_id_base64);
-
-    // Decided on the current revision, the same replacement goes through.
-    let replaced = vc
-        .save_item_with_passkeys_for_migration_session(
-            note(Some(first.id.clone()), "from the import"),
-            None,
-            None,
-            false,
-            Some(&edited.revision_id_base64),
-        )
-        .unwrap();
-    assert_eq!(replaced.notes, "from the import");
 }
 
 #[test]
@@ -784,6 +768,7 @@ fn test_extension_installer_requires_ui_auth_unlock_and_a_known_browser() {
         "activeConnections": 1, "lastSasCode":"123 456", "locked":false, "pending":null,
         "sessionEpoch":vault.active_unlocked_session_epoch().unwrap(),
         "isImportInProgress":false, "importGeneration":0,
+        "contentGeneration":vault.snapshot().unwrap().content_generation,
     }));
 }
 
@@ -1051,6 +1036,23 @@ fn test_hardened_desktop_ui_server_bootstrap_csrf_and_api_roundtrip() {
     assert_eq!(clear_for(6).status, 200);
     assert_eq!(choose(5)["ok"], false);
     assert_eq!(commit(hidden["data"]["previewId"].as_str().unwrap())["ok"], false);
+
+    // The active UI language belongs to the selection. Preview, retargeting
+    // and saving the same untitled record must all see the very same title.
+    let untitled = temp.path().join("untitled.cxf");
+    let fixture = json!({"accounts":[{"items":[{"credentials":[{"type":"generated-password","value":"fixture"}]}]}]});
+    fs::write(&untitled, fixture.to_string()).unwrap();
+    for expected_duplicate in [false, true] {
+        let view = preview(json!({"providerId":"cxf", "localPath":untitled, "defaultItemTitle":"Untitled Item"}));
+        let data = &view["data"];
+        assert_eq!(data["items"][0]["title"], "Untitled Item");
+        let id = data["previewId"].as_str().unwrap();
+        let home = vc.snapshot().unwrap().default_vault_id.unwrap();
+        let flags = keyfold_windows::migration_bridge::duplicate_flags_for_target(&vc, id, epoch, Some(&home)).unwrap();
+        assert_eq!(flags, [expected_duplicate]);
+        assert_eq!(commit(id)["ok"], true);
+        assert_eq!(vc.snapshot().unwrap().items.iter().filter(|it| it.title == "Untitled Item").count(), 1);
+    }
 
     // A delayed or not-yet-valid code cannot be copied, even on the preview path.
     for (seq, window) in [json!({"start": 0, "end": 1}), json!({"start": 8_000_000_000_000_u64, "end": 8_000_000_060_000_u64})].into_iter().enumerate() {
@@ -1345,12 +1347,12 @@ fn test_live_chrome_native_host_to_windows_desktop_kfnm1_encrypted_pipe_bridge()
     let (only_key, _, _) = desktop.register_passkey(
         "capture.example", "capture.example", "Site", "alice", "Alice", "YQ", None,
     ).unwrap();
-    let login = desktop.save_item_with_passkeys_for_migration_session(SaveItemInput {
+    let login = desktop.create_item_for_migration_session(SaveItemInput {
         vault_id: None, existing_id: None, item_kind: VaultItemKind::Login,
         title: "Site".into(), domain: "capture.example".into(), domains: None,
         username: "alice".into(), password: "original".into(), totp_secret: String::new(),
         notes: String::new(), dev_meta: DevCredentialMeta::default(), sections: None,
-    }, None, None, true, None).unwrap();
+    }, None, None, true, false).unwrap();
     desktop.set_default_account(&only_key.id, "capture.example").unwrap();
     assert_eq!(desktop.accounts_for_domain("capture.example")[0].id, only_key.id);
     let mut capture = |pw: &str| call_chrome(json!({
@@ -1523,7 +1525,6 @@ Prod Env,,,\"\",,false,ops,STRIPE_KEY=sk_1p_secret_777,Secure Note\n";
     )
     .unwrap();
     assert_eq!(report.imported_count, 3);
-    assert_eq!(report.updated_count, 0);
     assert_eq!(report.skipped_count, 0);
     assert!(!report.can_shred_source_file);
     assert!(tmp_export.exists(), "Commit MUST NOT auto-shred source file (A1)");
@@ -1544,14 +1545,14 @@ Prod Env,,,\"\",,false,ops,STRIPE_KEY=sk_1p_secret_777,Secure Note\n";
         }
     }
 
-    // 5. Re-importing same items with `skip` skips all 3 duplicates; `overwrite` updates all 3
+    // 5. Re-importing identical content skips all three. An unsupported policy is refused.
     let skip_rep = keyfold_windows::migration_bridge::commit_migrated_items(&vault, items.clone(), "skip", "single", None).unwrap();
     assert_eq!(skip_rep.imported_count, 0);
     assert_eq!(skip_rep.skipped_count, 3);
 
-    let overwrite_rep = keyfold_windows::migration_bridge::commit_migrated_items(&vault, items, "overwrite", "single", None).unwrap();
-    assert_eq!(overwrite_rep.imported_count, 0);
-    assert_eq!(overwrite_rep.updated_count, 3);
+    assert!(keyfold_windows::migration_bridge::commit_migrated_items(
+        &vault, items, "overwrite", "single", None
+    ).is_err());
 
     // 6. Lock & re-unlock verifies migrated records decrypt cleanly from Rust KFR1 .kfobj!
     vault.lock_current_session();
@@ -2892,7 +2893,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         .is_err()
     );
 
-    // 5. A passkey-only login is an item of its own: imported with `overwrite`, it is stored
+    // 5. A passkey-only login is an item of its own: on import it is stored
     //    beside the password login of the same account, which stays exactly as it was.
     let existing_pw = vc
         .save_item(SaveItemInput {
@@ -2926,12 +2927,12 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc,
         bob_pid,
         bob_epoch,
-        "overwrite",
+        "skip",
         "preserve",
         None,
     )
     .unwrap();
-    assert_eq!((rep.imported_count, rep.updated_count, rep.failed_count), (1, 0, 0));
+    assert_eq!((rep.imported_count, rep.failed_count), (1, 0));
     let after_bob = vc.snapshot().unwrap().items;
     let kept_bob = after_bob.iter().find(|i| i.id == existing_pw.id).unwrap();
     assert_eq!(kept_bob.password, "KeepMyWinPassword!88");
@@ -3005,13 +3006,13 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc,
         multi_prev["previewId"].as_str().unwrap(),
         multi_prev["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         "preserve",
         None,
     )
     .unwrap();
     // Two items come out of the file (one per RP); neither is the stored password login.
-    assert_eq!((multi_rep.imported_count, multi_rep.updated_count, multi_rep.failed_count), (2, 0, 0));
+    assert_eq!((multi_rep.imported_count, multi_rep.failed_count), (2, 0));
     let after_multi = vc.snapshot().unwrap().items;
     let kept_bank = after_multi.iter().find(|i| i.id == bank_pw.id).unwrap();
     assert_eq!(kept_bank.password, "BankSecretPassword!1");
@@ -3083,7 +3084,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc,
         coke_b_prev["previewId"].as_str().unwrap(),
         coke_b_prev["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         "preserve",
         None,
     )
@@ -3105,12 +3106,12 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc,
         coke_a_prev["previewId"].as_str().unwrap(),
         coke_a_prev["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         "preserve",
         None,
     )
     .unwrap();
-    assert_eq!((coke_a_rep.imported_count, coke_a_rep.updated_count, coke_a_rep.failed_count), (1, 0, 0));
+    assert_eq!((coke_a_rep.imported_count, coke_a_rep.failed_count), (1, 0));
     assert!(!coke_a_rep.can_shred_source_file); // Non-file preview MUST NOT allow shredding!
     assert!(unrelated_file.exists());
     let after_coke_a = vc.snapshot().unwrap().items;
@@ -3238,7 +3239,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
 
     // 8b. Round 5 regressions:
     //     (a) Safe CXF export leaves ZERO sibling `.tmp` files behind (`F142`);
-    //     (b) Overwrite with new password scoped to `a.com` NEVER widens onto old `b.net` (`F148`);
+    // A new password with a narrower scope keeps only its own sites.
     //     (c) OTP normalization preserves per-OTP `Issuer:Account` (`F158`);
     //     (d) Browser passkey operations reject stale session epochs (`F162`).
     let tmp_leftovers: Vec<_> = std::fs::read_dir(outside_dir.path())
@@ -3310,20 +3311,19 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc,
         narrow_prev["previewId"].as_str().unwrap(),
         narrow_prev["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         // The same item is only looked for in the vault the incoming one lands in.
         "single",
         Some(&multi_dom_old.vault_id),
     )
     .unwrap();
-    assert_eq!((narrow_rep.updated_count, narrow_rep.imported_count), (1, 0));
-    let narrowed = vc
-        .snapshot()
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|i| i.id == multi_dom_old.id)
-        .unwrap();
+    assert_eq!(narrow_rep.imported_count, 1);
+    let narrow_items = vc.snapshot().unwrap().items;
+    let original = narrow_items.iter().find(|i| i.id == multi_dom_old.id).unwrap();
+    assert_eq!(original.password, "OldPassword!1");
+    assert_eq!(original.domains, multi_dom_old.domains);
+    assert!(original.passkeys.is_empty());
+    let narrowed = narrow_items.iter().find(|i| i.password == "NewNarrowPassword!2").unwrap();
     assert_eq!(narrowed.password, "NewNarrowPassword!2");
     assert_eq!(narrowed.domains, vec!["narrow-a.example".to_string()]);
     assert_eq!(narrowed.passkeys.len(), 1);
@@ -3348,8 +3348,8 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     // 8c. Round 6 regressions:
     //     (a) `F185`: Sibling subdomains (`foo.sib.example` vs `bar.sib.example`) allow same username;
     //     (b) `F186`: Default SHA1/6/30 OTP with explicit account preserves account name;
-    //     (c) `F169`: Non-passkey overwrite preserving existing TOTP never widens TOTP onto extra domains;
-    //     (d) `F176`: Overwrite with compatible passkey & empty HMAC preserves existing HMAC secret;
+    // The original OTP keeps its initial site, even when a new password lists more sites.
+    // A passkey with different HMAC metadata is stored independently.
     //     (e) `F172`: Skip-mode duplicate passkey with differing private key blocks source-file auto-shred;
     //     (f) `F178`: `is_path_inside_dir` catches relative/traversal paths inside vault directory.
     let sib_foo = vc
@@ -3398,8 +3398,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         "Default SHA1/6/30 OTP with explicit account MUST preserve account (`F186`), got {sib_otp}"
     );
 
-    // `F169`: Non-passkey existing Login with TOTP overwritten by `[foo.sib.example, evil.example]`
-    // password-only item MUST NOT widen existing TOTP onto `evil.example`!
+    // The original OTP keeps its initial site, even when a new password lists more sites.
     let r6_otp_cxf = r#"{"version":{"major":1,"minor":0},"exporterName":"Test","timestamp":1765901111,"accounts":[{"id":"a","collections":[],"items":[{"id":"o1","title":"Sibling Foo","scope":{"urls":["https://foo.sib.example","https://evil.example"]},"credentials":[{"type":"basic-auth","username":{"value":"shared-user"},"password":{"value":"RotatedFoo!3"}}]}]}]}"#;
     let r6_otp_prev = keyfold_windows::migration_bridge::preview_from_bytes_with_session(
         &vc,
@@ -3415,12 +3414,12 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc,
         r6_otp_prev["previewId"].as_str().unwrap(),
         r6_otp_prev["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         "single",
         Some(&sib_foo.vault_id),
     )
     .unwrap();
-    assert_eq!(r6_otp_rep.updated_count, 1);
+    assert_eq!(r6_otp_rep.imported_count, 1);
     let sib_foo_after = vc
         .snapshot()
         .unwrap()
@@ -3428,14 +3427,14 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         .into_iter()
         .find(|i| i.id == sib_foo.id)
         .unwrap();
-    assert_eq!(sib_foo_after.password, "RotatedFoo!3");
+    assert_eq!(sib_foo_after.password, "FooPassword!1");
     assert_eq!(
         sib_foo_after.domains,
         vec!["foo.sib.example".to_string()],
-        "Preserved existing TOTP on non-passkey overwrite MUST NOT widen onto evil.example (`F169`)"
+        "Preserved existing TOTP on import MUST NOT widen onto evil.example (`F169`)"
     );
 
-    // `F176` & `F172`: Overwrite preserves existing HMAC on matching passkey; skip-mode key conflict blocks shred.
+    // A passkey with different HMAC metadata is stored independently.
     let hmac_pk = keyfold_crypto::create_passkey_credential("hmac-r6.example", true).unwrap();
     let hmac_pk_other = keyfold_crypto::create_passkey_credential("hmac-r6.example", true).unwrap();
     let hmac_cid = keyfold_migration::base64url_encode(&hmac_pk.credential_id);
@@ -3452,7 +3451,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     ).unwrap();
     assert_eq!(h_rep1.imported_count, 1);
 
-    // Overwrite same passkey WITHOUT hmac -> MUST preserve `AQIDBA:BQYHCA` (`F176`)!
+    // Import a second record without HMAC metadata.
     let hmac_cxf_no_ext = format!(
         r#"{{"version":{{"major":1,"minor":0}},"exporterName":"Test","timestamp":1765901201,"accounts":[{{"id":"a","collections":[],"items":[{{"id":"h1","title":"HMAC Keep","scope":{{"urls":["https://hmac-r6.example"]}},"credentials":[{{"type":"passkey","credentialId":"{hmac_cid}","rpId":"hmac-r6.example","userName":"hmac@r6.example","userHandle":"YQ","key":"{hmac_key_a}"}}]}}]}}]}}"#
     );
@@ -3460,11 +3459,14 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc, "cxf", "h2.cxf", hmac_cxf_no_ext.as_bytes(), Some(epoch_now), None, None,
     ).unwrap();
     let h_rep2 = keyfold_windows::migration_bridge::commit_stored_preview(
-        &vc, h_prev2["previewId"].as_str().unwrap(), h_prev2["sessionEpoch"].as_u64(), "overwrite", "preserve", None,
+        &vc, h_prev2["previewId"].as_str().unwrap(), h_prev2["sessionEpoch"].as_u64(), "skip", "preserve", None,
     ).unwrap();
-    assert_eq!(h_rep2.updated_count, 1);
-    let h_after = vc.snapshot().unwrap().items.into_iter().find(|i| i.title == "HMAC Keep").unwrap();
-    assert_eq!(h_after.passkeys[0].hmac_secret, "AQIDBA:BQYHCA");
+    assert_eq!(h_rep2.imported_count, 1);
+    let mut secrets: Vec<_> = vc.snapshot().unwrap().items.into_iter()
+        .filter(|item| item.title == "HMAC Keep")
+        .map(|item| item.passkeys[0].hmac_secret.clone()).collect();
+    secrets.sort();
+    assert_eq!(secrets, ["", "AQIDBA:BQYHCA"]);
 
     // Skip-mode duplicate (rpId, credentialId) with DIFFERENT private key MUST block auto-shred (`F172`)!
     let conflict_file = outside_dir.path().join("r6-key-conflict.cxf");
@@ -3509,8 +3511,8 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     //     (a) `F190`: PowerShell Base64 UTF-8 path decoder handles non-ASCII Windows paths;
     //     (b) `F191`: Registering a passkey on a password Login NEVER widens password autofill domains;
     //     (d) `F197`: Direct commit without previewId rejects items carrying passkeys;
-    //     (e) `F200`: Compatible duplicate passkey overwrite merges credWithUV/credWithoutUV field-wise;
-    //     (f) `F206`/`F207`: Overwrite preserves custom field sections independently AND whitespace-only secrets!
+    // A passkey with different HMAC metadata is stored independently.
+    // The existing sections and whitespace-only secrets remain untouched.
     let utf8_win_path = Base64::encode_string(r"C:\Users\测试用户\keyfold-export.cxf".as_bytes());
     let decoded_win = keyfold_windows::platform_win::decode_ps_base64_utf8_path(utf8_win_path.as_bytes()).unwrap();
     assert_eq!(decoded_win.unwrap().to_str().unwrap(), r"C:\Users\测试用户\keyfold-export.cxf");
@@ -3584,27 +3586,27 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         "Registering passkey on password Login MUST NOT widen domains (`F191`)"
     );
 
-    // `F206` + `F207`: Updating ONLY Test/Token via overwrite MUST preserve Production/Token AND whitespace SpacePIN!
+    // The existing sections and whitespace-only secrets remain untouched.
     let sec_cxf = r#"{"version":{"major":1,"minor":0},"exporterName":"Test","timestamp":1765902100,"accounts":[{"id":"a","collections":[],"items":[{"id":"s1","title":"F191 Base","scope":{"urls":["https://a-r7.example"]},"credentials":[{"type":"basic-auth","username":{"value":"f191@example.com"},"password":{"value":"StrictScopePw!2"}},{"type":"custom-fields","label":"Test","fields":[{"label":"Token","fieldType":"concealed-string","value":"new-test-token"}]}]}]}]}"#;
     let sec_prev = keyfold_windows::migration_bridge::preview_from_bytes_with_session(
         &vc, "cxf", "sec.cxf", sec_cxf.as_bytes(), Some(epoch_now), None, None,
     ).unwrap();
     let sec_rep = keyfold_windows::migration_bridge::commit_stored_preview(
         &vc, sec_prev["previewId"].as_str().unwrap(), sec_prev["sessionEpoch"].as_u64(),
-        "overwrite", "single", Some(&f191_base.vault_id),
+        "skip", "single", Some(&f191_base.vault_id),
     ).unwrap();
-    assert_eq!(sec_rep.updated_count, 1);
+    assert_eq!(sec_rep.imported_count, 1);
     let f191_after = vc.snapshot().unwrap().items.into_iter().find(|i| i.id == f191_base.id).unwrap();
     assert!(
         f191_after.sections.iter().any(|s| s.name == "Production" && s.fields.iter().any(|f| f.value == "prod-secret-token")),
-        "Production/Token MUST survive Test/Token overwrite (`F206`)"
+        "Production/Token MUST survive importing another token (`F206`)"
     );
     assert!(
         f191_after.sections.iter().any(|s| s.name == "Test" && s.fields.iter().any(|f| f.label == "SpacePIN" && f.value == "   ")),
-        "Whitespace-only secret MUST survive overwrite (`F207`)"
+        "Whitespace-only secret MUST survive import (`F207`)"
     );
 
-    // `F200`: Overwrite compatible passkey with UV-only HMAC (`AQIDBA`) preserves existing withoutUV (`BQYHCA`)!
+    // A UV-only extension stays on its own record.
     let hmac_cxf_uv_only = format!(
         r#"{{"version":{{"major":1,"minor":0}},"exporterName":"Test","timestamp":1765902200,"accounts":[{{"id":"a","collections":[],"items":[{{"id":"h1","title":"HMAC Keep","scope":{{"urls":["https://hmac-r6.example"]}},"credentials":[{{"type":"passkey","credentialId":"{hmac_cid}","rpId":"hmac-r6.example","userName":"hmac@r6.example","userHandle":"YQ","key":"{hmac_key_a}","fido2Extensions":{{"hmacCredentials":{{"algorithm":"sha-256","credWithUV":"AQIDBA"}}}}}}]}}]}}]}}"#
     );
@@ -3613,11 +3615,14 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     ).unwrap();
     let h_rep_uv = keyfold_windows::migration_bridge::commit_stored_preview(
         &vc, h_prev_uv["previewId"].as_str().unwrap(), h_prev_uv["sessionEpoch"].as_u64(),
-        "overwrite", "preserve", None,
+        "skip", "preserve", None,
     ).unwrap();
-    assert_eq!(h_rep_uv.updated_count, 1);
-    let h_after_uv = vc.snapshot().unwrap().items.into_iter().find(|i| i.title == "HMAC Keep").unwrap();
-    assert_eq!(h_after_uv.passkeys[0].hmac_secret, "AQIDBA:BQYHCA");
+    assert_eq!(h_rep_uv.imported_count, 1);
+    let mut secrets: Vec<_> = vc.snapshot().unwrap().items.into_iter()
+        .filter(|item| item.title == "HMAC Keep")
+        .map(|item| item.passkeys[0].hmac_secret.clone()).collect();
+    secrets.sort();
+    assert_eq!(secrets, ["", "AQIDBA", "AQIDBA:BQYHCA"]);
 
     // `F197`: Direct commit without previewId MUST reject passkey-bearing items!
     let direct_pk_err = keyfold_windows::migration_bridge::commit_migrated_items_with_guard(
@@ -3641,7 +3646,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
             has_passkey_conflict: false,
             rejected_passkey_checks: Vec::new(),
         }],
-        "overwrite",
+        "skip",
         "single",
         None,
         Some(epoch_now),
@@ -3757,7 +3762,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         Some(&r8_a.vault_id),
     )
     .unwrap();
-    assert_eq!((uh_rep.skipped_count, uh_rep.imported_count), (1, 0));
+    assert_eq!((uh_rep.skipped_count, uh_rep.imported_count), (0, 1));
     assert!(
         uh_file.exists(),
         "Commit MUST NOT auto-shred source file (`F220`)"
@@ -3960,7 +3965,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
 
     // 8f. Round 9 regressions (`F233` [P1], `F235` [P2]):
     //     (a) `F233`: Bob ALREADY holds passkey X; importing Alice's basic-auth + Bob's passkey X
-    //         in `overwrite` MUST NOT overwrite Bob's Login; Alice's Login is created as the file has it
+    //         leaves Bob's login unchanged. Alice's Login is created as the file has it
     //         (the same key is no conflict, so her item keeps its copy of X)!
     let r9_bob = vc
         .save_item(SaveItemInput {
@@ -3999,7 +4004,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     .unwrap();
     let _r9_rep = keyfold_windows::migration_bridge::commit_stored_preview(
         &vc, r9_prev["previewId"].as_str().unwrap(), r9_prev["sessionEpoch"].as_u64(),
-        "overwrite", "single", Some(&r8_a.vault_id),
+        "skip", "single", Some(&r8_a.vault_id),
     )
     .unwrap();
     let r9_snap = vc.snapshot().unwrap();
@@ -4223,8 +4228,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     .unwrap();
     assert!(r10_shred_path.exists(), "Commit MUST NOT auto-shred source file (`F256`)");
 
-    //     (c) `F257`: Overwriting Alice with explicit `[a.r10-f257.example, b.r10-f257.example]` + new
-    //         password + a `b.r10-f257.example` passkey named for Bob MUST keep BOTH explicit domains!
+    // The new record keeps both declared sites and its passkey. The original stays intact.
     let r10_f257_alice = vc
         .save_item(SaveItemInput {
             existing_id: None,
@@ -4254,7 +4258,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     .unwrap();
     let _r10_f257_rep = keyfold_windows::migration_bridge::commit_stored_preview(
         &vc, r10_f257_prev["previewId"].as_str().unwrap(), r10_f257_prev["sessionEpoch"].as_u64(),
-        "overwrite", "single", Some(&r8_a.vault_id),
+        "skip", "single", Some(&r8_a.vault_id),
     )
     .unwrap();
     let r10_f257_alice_after = vc
@@ -4262,12 +4266,12 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         .unwrap()
         .items
         .into_iter()
-        .find(|i| i.id == r10_f257_alice.id)
+        .find(|i| i.id != r10_f257_alice.id && i.password == "NewPw257")
         .unwrap();
     assert!(
         r10_f257_alice_after.domains.iter().any(|d| d == "a.r10-f257.example")
             && r10_f257_alice_after.domains.iter().any(|d| d == "b.r10-f257.example"),
-        "Explicit URLs on password overwrite MUST NOT be stripped (`F257`): {:?}",
+        "Explicit URLs on password import MUST NOT be stripped (`F257`): {:?}",
         r10_f257_alice_after.domains
     );
     assert_eq!(r10_f257_alice_after.password, "NewPw257");
@@ -4478,7 +4482,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc,
         r12_f285_prev["previewId"].as_str().unwrap(),
         r12_f285_prev["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         "single",
         Some(&r8_a.vault_id),
     )
@@ -4539,9 +4543,9 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         "skip", "single", Some(&r8_a.vault_id),
     )
     .unwrap();
-    assert_eq!((rep_f286.skipped_count, rep_f286.imported_count, rep_f286.updated_count), (1, 0, 0));
+    assert_eq!((rep_f286.skipped_count, rep_f286.imported_count), (0, 1));
     let snap_f286 = vc.snapshot().unwrap();
-    assert!(passkey_holders(&snap_f286.items, &f286_cid).is_empty(), "`skip` writes nothing (`F286`)");
+    assert_eq!(passkey_holders(&snap_f286.items, &f286_cid).len(), 1);
     assert!(snap_f286.items.iter().find(|i| i.id == r12_domainless.id).unwrap().passkeys.is_empty());
     assert_eq!(snap_f286.items.iter().find(|i| i.id == r12_scoped.id).unwrap().password, "ScopedPw");
 
@@ -4601,7 +4605,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     assert!(f287_holders[0].is_passkey_only());
     assert_eq!((f287_holders[0].title.as_str(), f287_holders[0].username.as_str()), ("Third Title Case", "alice"));
 
-    //     (d) `F288`: Per-component HMAC overwrite (`AQIDBA:CQoLDA` + incoming `BQYHCA` -> `BQYHCA:CQoLDA`)!
+    // A passkey with different HMAC metadata is stored independently.
     let f288_pk_raw = keyfold_crypto::create_passkey_credential("hmac-r12.example", true).unwrap();
     let f288_cid = keyfold_migration::base64url_encode(&f288_pk_raw.credential_id);
     let f288_key = keyfold_migration::base64url_encode(f288_pk_raw.private_key_pkcs8.as_der());
@@ -4614,9 +4618,12 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     let p288_1 = keyfold_windows::migration_bridge::preview_from_bytes_with_session(&vc, "cxf", "h1.cxf", r12_f288_cxf1.as_bytes(), Some(epoch_now), None, None).unwrap();
     let _ = keyfold_windows::migration_bridge::commit_stored_preview(&vc, p288_1["previewId"].as_str().unwrap(), p288_1["sessionEpoch"].as_u64(), "skip", "single", Some(&r8_a.vault_id)).unwrap();
     let p288_2 = keyfold_windows::migration_bridge::preview_from_bytes_with_session(&vc, "cxf", "h2.cxf", r12_f288_cxf2.as_bytes(), Some(epoch_now), None, None).unwrap();
-    let _ = keyfold_windows::migration_bridge::commit_stored_preview(&vc, p288_2["previewId"].as_str().unwrap(), p288_2["sessionEpoch"].as_u64(), "overwrite", "single", Some(&r8_a.vault_id)).unwrap();
-    let f288_item = vc.snapshot().unwrap().items.into_iter().find(|i| i.title == "HMAC R12").unwrap();
-    assert_eq!(f288_item.passkeys[0].hmac_secret, "BQYHCA:CQoLDA", "Non-conflicting non-UV half MUST be preserved (`F288`)");
+    let _ = keyfold_windows::migration_bridge::commit_stored_preview(&vc, p288_2["previewId"].as_str().unwrap(), p288_2["sessionEpoch"].as_u64(), "skip", "single", Some(&r8_a.vault_id)).unwrap();
+    let mut secrets: Vec<_> = vc.snapshot().unwrap().items.into_iter()
+        .filter(|item| item.title == "HMAC R12")
+        .map(|item| item.passkeys[0].hmac_secret.clone()).collect();
+    secrets.sort();
+    assert_eq!(secrets, ["AQIDBA:CQoLDA", "BQYHCA"]);
 
     //     (e) `F289`: Ordinary Apple CSV row with ONLY title + URL MUST persist instead of being dropped!
     let r12_csv_only_url = "Title,URL,Username,Password,Notes,OTPAuth\nBookmarkOnly,https://f289-only.example,,,,\n";
@@ -4716,7 +4723,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
 
     //     (b) `F302`: An item with Alice's user name, no password, explicit
     //         `[a-f302.example, b-f302.example]` + a `b-f302.example` passkey named for Bob is a passkey
-    //         item, not Alice's password Login: `overwrite` stores it beside that Login, whose scope
+    //         item, not Alice's password Login: import stores it beside that Login, whose scope
     //         stays `a-f302.example`. The file stays: it has members the importer does not recognise!
     let r13_f302_alice = vc
         .save_item(SaveItemInput {
@@ -4757,14 +4764,14 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         &vc,
         p302["previewId"].as_str().unwrap(),
         p302["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         "single",
         Some(&r8_a.vault_id),
     )
     .unwrap();
     let snap_f302 = vc.snapshot().unwrap();
     let alice_after_f302 = snap_f302.items.iter().find(|i| i.id == r13_f302_alice.id).unwrap();
-    assert_eq!((rep302.imported_count, rep302.updated_count, rep302.failed_count), (1, 0, 0));
+    assert_eq!((rep302.imported_count, rep302.failed_count), (1, 0));
     assert_eq!(
         alice_after_f302.domains,
         vec!["a-f302.example".to_string()],
@@ -4858,11 +4865,11 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         "skip", "single", Some(&r8_a.vault_id),
     )
     .unwrap();
-    assert_eq!((rep313.skipped_count, rep313.imported_count, rep313.updated_count), (1, 0, 0));
+    assert_eq!((rep313.skipped_count, rep313.imported_count), (0, 1));
     let snap_f313 = vc.snapshot().unwrap();
     assert!(snap_f313.items.iter().find(|i| i.id == f313_upper.id).unwrap().passkeys.is_empty(), "`F313`");
     assert!(snap_f313.items.iter().find(|i| i.id == f313_lower.id).unwrap().passkeys.is_empty(), "`F313`");
-    assert!(passkey_holders(&snap_f313.items, &f313_cid).is_empty(), "`skip` writes nothing (`F313`)");
+    assert_eq!(passkey_holders(&snap_f313.items, &f313_cid).len(), 1);
 
     //     (c) `F315`: A passkey item for another user of that RP, with an extra explicit site, is
     //         stored as its own item with that site; no stored Login of the RP is touched!
@@ -4897,9 +4904,10 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     assert!(r14_f315_file.exists());
     let snap_f315 = vc.snapshot().unwrap();
     let f315_holders = passkey_holders(&snap_f315.items, &f313_cid);
-    assert_eq!(f315_holders.len(), 1);
-    assert_eq!((f315_holders[0].title.as_str(), f315_holders[0].username.as_str()), ("Extra Site Dup PK", "other_user"));
-    assert!(f315_holders[0].domains.iter().any(|d| d == "extra-portal.f313.example"));
+    assert_eq!(f315_holders.len(), 2);
+    let extra_site = f315_holders.iter().find(|i| i.title == "Extra Site Dup PK").unwrap();
+    assert_eq!(extra_site.username, "other_user");
+    assert!(extra_site.domains.iter().any(|d| d == "extra-portal.f313.example"));
     assert!(snap_f315.items.iter().find(|i| i.id == f313_lower.id).unwrap().passkeys.is_empty());
 
     //     (d) `F323`: Lightweight `matching_passkeys` returns public candidates directly!
@@ -4944,7 +4952,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         "skip", "single", Some(&r8_a.vault_id),
     )
     .unwrap();
-    assert_eq!((rep327.skipped_count, rep327.imported_count, rep327.failed_count), (1, 1, 0));
+    assert_eq!((rep327.skipped_count, rep327.imported_count, rep327.failed_count), (0, 2, 0));
     let snap_f327 = vc.snapshot().unwrap();
     assert!(
         snap_f327.items.iter().find(|i| i.id == f327_alice.id).unwrap().passkeys.is_empty(),
@@ -4958,7 +4966,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     assert_eq!(f327_lower.password, "PwLower327", "`alice`'s password MUST be stored (`F327`)");
     assert_eq!(f327_lower.passkeys.len(), 1, "Lowercase `alice` holds the passkey of its own item (`F327`)");
     assert_eq!(f327_lower.passkeys[0].credential_id, f327_cid2);
-    assert!(passkey_holders(&snap_f327.items, &f327_cid1).is_empty(), "`skip` writes nothing (`F327`)");
+    assert_eq!(passkey_holders(&snap_f327.items, &f327_cid1).len(), 1);
 
     //     (b) `F335`: Same-host Databases with distinct `databaseName` MUST stay separate items!
     let r15_f335_cxf = r#"{"version":{"major":1,"minor":0},"exporterName":"Test","timestamp":1765909102,"accounts":[{"id":"a","collections":[],"items":[{"id":"db1","title":"Postgres","credentials":[{"type":"basic-auth","username":{"value":"postgres"},"password":{"value":"DevPw"}},{"type":"custom-fields","label":"Keyfold Database","fields":[{"id":"1","fieldType":"string","label":"host","value":"db.r15.internal"},{"id":"2","fieldType":"string","label":"port","value":"5432"},{"id":"3","fieldType":"string","label":"databaseName","value":"dev"}]}]},{"id":"db2","title":"Postgres","credentials":[{"type":"basic-auth","username":{"value":"postgres"},"password":{"value":"ProdPw"}},{"type":"custom-fields","label":"Keyfold Database","fields":[{"id":"1","fieldType":"string","label":"host","value":"db.r15.internal"},{"id":"2","fieldType":"string","label":"port","value":"5432"},{"id":"3","fieldType":"string","label":"databaseName","value":"prod"}]}]}]}]}"#;
@@ -5436,6 +5444,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
                             region: String::new(),
                             postal: String::new(),
                             is_primary_username: false,
+                            retained_role: String::new(),
                         }],
                     }],
                     passkeys: vec![
@@ -5577,8 +5586,8 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         assert!(fav_pk.is_favorite, "Favorite star on pure passkey MUST survive the import (`F391`)");
         let fav_pw = fav_items.iter().find(|i| !i.is_passkey_only()).unwrap();
         assert_eq!((fav_pw.password.as_str(), fav_pw.passkeys.len()), ("FavSecret!18", 0));
-        // On Windows the star belongs to the site: an account saved on a starred site starts starred.
-        assert!(fav_pw.is_favorite);
+        // The imported star belongs only to the passkey record.
+        assert!(!fav_pw.is_favorite);
     }
 
     //    (d) `F384`: Pipe characters in Database `database_name` and `username` MUST NOT collide!
@@ -5638,7 +5647,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
                     rejected_passkey_checks: Vec::new(),
                 },
             ],
-            "overwrite",
+            "skip",
             "preserve_source_vaults",
             None,
         )
@@ -5769,8 +5778,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     }
 
     // 11. Round 20 regressions (`F411`/`F412`/`F413`/`F414`/`F415`):
-    //     (a) `F411`: Same-file `overwrite` with two distinct passwords for the same account
-    //         clobbers the first password -> MUST block auto-shredding the source export file!
+    // Different passwords in one file are retained independently. The source stays on disk.
     {
         let f411_path = dir.path().join("f411-overwrite-shred.cxf");
         let f411_json = r#"{
@@ -5815,7 +5823,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
             &vc,
             prev["previewId"].as_str().unwrap(),
             Some(ep),
-            "overwrite",
+            "skip",
             "preserve",
             None,
         )
@@ -6481,8 +6489,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         assert!(f428_path.exists());
         let _ = std::fs::remove_file(&f428_path);
 
-        // `F429`: Overwriting two API Credentials with same title & secret key but DIFFERENT
-        // Access Key ID (`username`) clobbers the first Access Key ID -> MUST block auto-shred!
+        // Different access key IDs remain separate even if the secret is identical.
         let f429_path = dir.path().join("f429-ak-shred.cxf");
         let f429_json = r#"{
           "version": {"major": 1, "minor": 0},
@@ -6969,7 +6976,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         let pk455_cid = keyfold_migration::base64url_encode(&pk455.credential_id);
         let pk455_key = keyfold_migration::base64url_encode(pk455.private_key_pkcs8.as_der());
         let bob455 = vc
-            .save_item_with_passkeys_for_migration_session(
+            .create_item_for_migration_session(
                 SaveItemInput {
                     existing_id: None,
                     vault_id: Some(r8_a.vault_id.clone()),
@@ -7000,7 +7007,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
                 }]),
                 None,
                 false,
-                None,
+                false,
             )
             .unwrap();
         let f455_cxf = format!(
@@ -7208,7 +7215,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
 
     // 12g. Round 25 regressions (`F470`, `F473`):
     //      (a) `F470`: Domainless mixed DTO (`username="alice470"`, `password="AliceNew470!"`,
-    //          `passkeys=[pk_bob(rp="f470-rp.example", userName="bob470")]`) under `overwrite` MUST
+    //          `passkeys=[pk_bob(rp="f470-rp.example", userName="bob470")]`) during import MUST
     //          NOT match/clobber an existing `(f470-rp.example, alice470)` Login via Bob's RP!
     {
         let alice_ex470 = vc
@@ -7257,7 +7264,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         ).unwrap();
         assert_eq!(prev470["summary"]["duplicateCount"].as_u64(), Some(0), "Bob's passkey RP MUST NOT mark Alice's domainless DTO as duplicate (`F470`)");
         let rep470 = keyfold_windows::migration_bridge::commit_stored_preview(
-            &vc, prev470["previewId"].as_str().unwrap(), Some(ep470), "overwrite", "single", Some(&r8_a.vault_id),
+            &vc, prev470["previewId"].as_str().unwrap(), Some(ep470), "skip", "single", Some(&r8_a.vault_id),
         ).unwrap();
         assert_eq!(rep470.failed_count, 0);
         let snap470 = vc.snapshot().unwrap();
@@ -7274,7 +7281,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         let pk473 = keyfold_crypto::create_passkey_credential("f473-pkuser.example", true).unwrap();
         let pk473_cid = keyfold_migration::base64url_encode(&pk473.credential_id);
         let pk473_key = keyfold_migration::base64url_encode(pk473.private_key_pkcs8.as_der());
-        vc.save_item_with_passkeys_for_migration_session(
+        vc.create_item_for_migration_session(
             SaveItemInput {
                 existing_id: None,
                 vault_id: Some(r8_a.vault_id.clone()),
@@ -7305,7 +7312,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
             }]),
             None,
             false,
-            None,
+            false,
         )
         .unwrap();
         let f473_path = dir.path().join("f473-shred.cxf");
@@ -7358,7 +7365,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         let bob483_cid = keyfold_migration::base64url_encode(&bob483_pk.credential_id);
         let bob483_key = keyfold_migration::base64url_encode(bob483_pk.private_key_pkcs8.as_der());
         let alice483_orig = vc
-            .save_item_with_passkeys_for_migration_session(
+            .create_item_for_migration_session(
                 SaveItemInput {
                     existing_id: None,
                     vault_id: Some(r8_a.vault_id.clone()),
@@ -7389,7 +7396,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
                 }]),
                 None,
                 false,
-                None,
+                false,
             )
             .unwrap();
         let alice483_new_pk = keyfold_crypto::create_passkey_credential("f483.example", true).unwrap();
@@ -7423,7 +7430,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         ).unwrap();
         assert_eq!(prev483["summary"]["duplicateCount"].as_u64(), Some(0), "Bob's existing passkey RP MUST NOT match Alice's new Login (`F483`)");
         let rep483 = keyfold_windows::migration_bridge::commit_stored_preview(
-            &vc, prev483["previewId"].as_str().unwrap(), Some(ep483), "overwrite", "single", Some(&r8_a.vault_id),
+            &vc, prev483["previewId"].as_str().unwrap(), Some(ep483), "skip", "single", Some(&r8_a.vault_id),
         ).unwrap();
         assert_eq!(rep483.failed_count, 0);
         let snap483 = vc.snapshot().unwrap();
@@ -7438,7 +7445,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         let pk489 = keyfold_crypto::create_passkey_credential("f489-disp.example", true).unwrap();
         let pk489_cid = keyfold_migration::base64url_encode(&pk489.credential_id);
         let pk489_key = keyfold_migration::base64url_encode(pk489.private_key_pkcs8.as_der());
-        vc.save_item_with_passkeys_for_migration_session(
+        vc.create_item_for_migration_session(
             SaveItemInput {
                 existing_id: None,
                 vault_id: Some(r8_a.vault_id.clone()),
@@ -7469,7 +7476,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
             }]),
             None,
             false,
-            None,
+            false,
         )
         .unwrap();
         let f489_path = dir.path().join("f489-shred.cxf");
@@ -7555,7 +7562,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
     //      standard `.cxf` export `collection.subtitle` roundtrip):
     {
         // (1) Split-RP passkey item (`a-r27.example` passwordless + `b-r27.example` passkey) under
-        //     `overwrite` MUST preserve existing Alice password on `[a-r27.example, b-r27.example]`;
+        //     import preserves existing Alice password on `[a-r27.example, b-r27.example]`;
         //     the `b-r27.example` passkey is stored as its own item!
         let split_orig = vc
             .save_item(SaveItemInput {
@@ -7584,9 +7591,9 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
             &vc, "cxf", "split27.cxf", split_cxf.as_bytes(), Some(ep27), None, None,
         ).unwrap();
         let rep27 = keyfold_windows::migration_bridge::commit_stored_preview(
-            &vc, prev27["previewId"].as_str().unwrap(), Some(ep27), "overwrite", "single", Some(&r8_a.vault_id),
+            &vc, prev27["previewId"].as_str().unwrap(), Some(ep27), "skip", "single", Some(&r8_a.vault_id),
         ).unwrap();
-        assert_eq!((rep27.failed_count, rep27.updated_count, rep27.imported_count), (0, 1, 1));
+        assert_eq!((rep27.failed_count, rep27.imported_count), (0, 2));
         let snap27 = vc.snapshot().unwrap();
         let live_split = snap27.items.iter().find(|i| i.id == split_orig.id).unwrap();
         assert_eq!(live_split.password, "KeepSplitPw27!", "Split-RP passkey source item MUST NOT wipe existing password on overwrite (`R27`)");
@@ -7603,7 +7610,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         let low_cid = keyfold_migration::base64url_encode(&low_pk.credential_id);
         let low_key = keyfold_migration::base64url_encode(low_pk.private_key_pkcs8.as_der());
         let upper_orig = vc
-            .save_item_with_passkeys_for_migration_session(
+            .create_item_for_migration_session(
                 SaveItemInput {
                     existing_id: None,
                     vault_id: Some(r8_a.vault_id.clone()),
@@ -7634,7 +7641,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
                 }]),
                 None,
                 false,
-                None,
+                false,
             )
             .unwrap();
         let new_up_pk = keyfold_crypto::create_passkey_credential("cs27.example", true).unwrap();
@@ -7648,7 +7655,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         ).unwrap();
         assert_eq!(prev_cs27["summary"]["duplicateCount"].as_u64(), Some(0));
         let _ = keyfold_windows::migration_bridge::commit_stored_preview(
-            &vc, prev_cs27["previewId"].as_str().unwrap(), Some(ep27), "overwrite", "single", Some(&r8_a.vault_id),
+            &vc, prev_cs27["previewId"].as_str().unwrap(), Some(ep27), "skip", "single", Some(&r8_a.vault_id),
         ).unwrap();
         let live_upper = vc.snapshot().unwrap().items.into_iter().find(|i| i.id == upper_orig.id).unwrap();
         assert_eq!(live_upper.password, "UpperOrigPw27!", "Case-sensitive batch MUST NOT match Upper Login via lowercase passkey RP (`R27`)");
@@ -7656,7 +7663,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         // (3) Auto-registration MUST NOT infer RP from Bob's passkey on Alice's domainless Login!
         let bob_reg_pk = keyfold_crypto::create_passkey_credential("reg27.example", true).unwrap();
         let alice_reg_orig = vc
-            .save_item_with_passkeys_for_migration_session(
+            .create_item_for_migration_session(
                 SaveItemInput {
                     existing_id: None,
                     vault_id: Some(r8_a.vault_id.clone()),
@@ -7687,7 +7694,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
                 }]),
                 None,
                 false,
-                None,
+                false,
             )
             .unwrap();
         let (reg27_item, _, _) = vc
@@ -7848,8 +7855,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         let lower29 = snap_c29.items.iter().find(|i| i.id == existing_lower29.id).unwrap();
         assert_eq!((lower29.password.as_str(), lower29.passkeys.len()), ("LowerPw29!", 0));
 
-        //     - `F533`: Overwriting an item that still carries an unresolved sync conflict MUST
-        //       block auto-shred so selecting the other conflict branch cannot lose imported secrets!
+        // An unresolved sync conflict cannot cause an incoming item to be skipped.
         let _ = vc.trigger_concurrent_conflict_demo();
         let conflicted_target = vc
             .snapshot()
@@ -7871,7 +7877,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
             Some(conflict29_path.to_string_lossy().into_owned()), Some(sha_cf29),
         ).unwrap();
         let _rep_cf29 = keyfold_windows::migration_bridge::commit_stored_preview(
-            &vc, prev_cf29["previewId"].as_str().unwrap(), Some(ep27), "overwrite", "single", Some(&conflicted_target.vault_id),
+            &vc, prev_cf29["previewId"].as_str().unwrap(), Some(ep27), "skip", "single", Some(&conflicted_target.vault_id),
         ).unwrap();
         assert!(conflict29_path.exists());
         let _ = std::fs::remove_file(&conflict29_path);
@@ -8150,6 +8156,74 @@ fn exclusive_import_preview(vc: &VaultController, entries: &[(&str, &str)]) -> (
         preview["previewId"].as_str().unwrap().to_string(),
         preview["sessionEpoch"].as_u64().unwrap(),
     )
+}
+
+#[test]
+fn mixed_cxf_login_keeps_its_metadata_when_saved_and_reimported() {
+    use keyfold_windows::migration_bridge::{commit_stored_preview, preview_from_bytes};
+
+    let dir = TempVaultDir::new("kf-win-mixed-login");
+    let vc = VaultController::open(dir.path().to_path_buf(), None, None).unwrap();
+    vc.create_identity("Import", IdentityGlyph::User, EXCLUSIVE_IMPORT_PW).unwrap();
+    let mut cxf: Value = serde_json::from_str(&exclusive_import_cxf(&[("", "Example"), ("", "Example")])).unwrap();
+    for item in cxf["accounts"][0]["items"].as_array_mut().unwrap() {
+        item["credentials"].as_array_mut().unwrap().push(json!({
+            "type": "api-key", "provider": "Fixture", "key": "example-api"
+        }));
+    }
+    let file = cxf.to_string();
+    for (added, skipped) in [(1, 1), (0, 2)] {
+        let preview = preview_from_bytes(&vc, "cxf", "mixed.cxf", file.as_bytes()).unwrap();
+        assert_eq!(preview["summary"]["duplicateCount"], skipped);
+        let report = commit_stored_preview(
+            &vc, preview["previewId"].as_str().unwrap(), preview["sessionEpoch"].as_u64(), "skip", "preserve", None,
+        ).unwrap();
+        assert_eq!((report.imported_count, report.skipped_count, report.failed_count), (added, skipped, 0));
+        let items = vc.snapshot().unwrap().items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].item_kind, VaultItemKind::Login);
+        assert_eq!(items[0].dev_meta.provider, "Fixture");
+    }
+    let saved = vc.snapshot().unwrap().items.remove(0);
+    let mut edit = exclusive_import_login(Some(saved.id), "Renamed", "example.example", "changed");
+    edit.sections = Some(saved.sections);
+    assert_eq!(vc.save_item(edit).unwrap().dev_meta.provider, "Fixture");
+}
+
+#[test]
+fn changing_import_target_rechecks_duplicates_without_consuming_the_preview() {
+    use keyfold_windows::migration_bridge::{commit_stored_preview, duplicate_flags_for_target, preview_from_bytes};
+    let dir = TempVaultDir::new("kf-win-import-target");
+    let vc = VaultController::open(dir.path().to_path_buf(), None, None).unwrap();
+    vc.create_identity("Import", IdentityGlyph::User, "win-master-pw-1!").unwrap();
+    let home = vc.snapshot().unwrap().default_vault_id.unwrap();
+    let work = vc.create_vault("Work", VaultIcon::Work, VaultColor::Indigo, "", false).unwrap();
+    let entries = [("Work", "Example")];
+    let (id, epoch) = exclusive_import_preview(&vc, &entries);
+    assert_eq!(commit_stored_preview(&vc, &id, Some(epoch), "skip", "single", Some(&home)).unwrap().imported_count, 1);
+
+    let cxf = exclusive_import_cxf(&entries);
+    let preview = preview_from_bytes(&vc, "cxf", "test.cxf", cxf.as_bytes()).unwrap();
+    let id = preview["previewId"].as_str().unwrap();
+    assert_eq!(preview["summary"]["duplicateCount"], 0);
+    assert_eq!(duplicate_flags_for_target(&vc, id, epoch, Some(&home)).unwrap(), [true]);
+    assert_eq!(duplicate_flags_for_target(&vc, id, epoch, Some(&work.id)).unwrap(), [false]);
+    let snapshot = vc.snapshot().unwrap();
+    assert_eq!(preview["contentGeneration"], snapshot.content_generation);
+    // A second window changes the destination while the first preview remains open.
+    let item_id = &snapshot.items[0].id;
+    vc.move_item(item_id, &work.id).unwrap();
+    let refreshed = vc.snapshot().unwrap();
+    assert_ne!(snapshot.content_generation, refreshed.content_generation);
+    assert_eq!(vc.browser_connection_status().unwrap()["contentGeneration"], refreshed.content_generation);
+    assert_eq!(json!(refreshed.redacted_for_ui())["contentGeneration"], refreshed.content_generation);
+    assert_eq!(duplicate_flags_for_target(&vc, id, epoch, None).unwrap(), [true]);
+    assert_eq!(duplicate_flags_for_target(&vc, id, epoch, Some(&home)).unwrap(), [false]);
+    vc.move_item(item_id, &home).unwrap();
+    assert_eq!(duplicate_flags_for_target(&vc, id, epoch, None).unwrap(), [false]);
+    assert!(duplicate_flags_for_target(&vc, id, epoch + 1, Some(&home)).is_err());
+    assert_eq!(commit_stored_preview(&vc, id, Some(epoch), "skip", "preserve", None).unwrap().imported_count, 1);
+    assert!(duplicate_flags_for_target(&vc, id, epoch, Some(&home)).is_err());
 }
 
 /// The stored items that hold the passkey with this credential id.
@@ -8569,7 +8643,7 @@ fn test_import_asked_for_during_a_sync_run_starts_after_it() {
 }
 
 #[test]
-fn test_an_import_may_overwrite_a_login_beside_another_of_the_same_account() {
+fn test_an_import_creates_an_independent_login_beside_another_of_the_same_account() {
     let dir = TempVaultDir::new("kf-win-import-twin");
     let vc = VaultController::open(dir.path().to_path_buf(), Some("Import Desk".into()), None).unwrap();
     vc.create_identity("同账号两条", IdentityGlyph::User, EXCLUSIVE_IMPORT_PW).unwrap();
@@ -8578,30 +8652,25 @@ fn test_an_import_may_overwrite_a_login_beside_another_of_the_same_account() {
     // One account as an import leaves it: a login with the password, and beside it a second
     // login of the same site and user name (the passkey-only one, in practice).
     let password_login = vc.save_item(exclusive_import_login(None, "Twin", "twin.example", "old-pw")).unwrap();
-    vc.save_item_with_passkeys_for_migration_session(
+    let starred = vc.create_item_for_migration_session(
         exclusive_import_login(None, "Twin", "twin.example", ""),
         None,
         Some(epoch),
         true,
-        None,
+        true,
     )
     .unwrap();
+    assert!(starred.is_favorite);
 
-    // Overwriting the password login with content that changes its sites: an edit by hand
-    // is refused because of the twin, an import is not.
-    let overwrite = |allow_duplicate_username: bool| {
-        vc.update_item_atomically_for_session(&password_login.id, Some(epoch), allow_duplicate_username, |stored| {
-            let mut next = stored.clone();
-            next.password = "new-pw".into();
-            next.domains = vec!["twin.example".into(), "login.twin.example".into()];
-            Ok(next)
-        })
-    };
-    assert!(overwrite(false).is_err(), "the same-user-name rule still holds for edits by hand");
-    let saved = overwrite(true).unwrap();
-    assert_eq!(saved.password, "new-pw");
-    assert_eq!(saved.domains, ["twin.example", "login.twin.example"]);
-    assert_eq!(vc.snapshot().unwrap().items.len(), 2);
+    let fresh = vc.create_item_for_migration_session(
+        exclusive_import_login(None, "Twin", "twin.example", "new-pw"), None, Some(epoch), true, false,
+    ).unwrap();
+    assert_ne!(fresh.id, password_login.id);
+    assert!(!fresh.is_favorite);
+    assert!(vc.save_item(exclusive_import_login(None, "Twin", "twin.example", "manual")).is_err());
+    let snapshot = vc.snapshot().unwrap();
+    assert_eq!(snapshot.items.len(), 3);
+    assert_eq!(snapshot.items.iter().find(|i| i.id == password_login.id).unwrap().password, "old-pw");
 }
 
 #[test]
@@ -8624,37 +8693,31 @@ fn test_import_does_not_store_a_passkey_the_archive_or_the_trash_holds_under_ano
         .unwrap();
     assert_ne!(held.private_key_pkcs8, other.private_key_pkcs8);
 
-    let import = |key: &str| {
-        let cxf = json!({
-            "version": { "major": 1, "minor": 0 },
-            "exporterRpId": "com.test",
-            "exporterDisplayName": "Test",
-            "timestamp": 1_765_960_000,
-            "accounts": [{ "id": "acct", "collections": [], "items": [{
-                "id": "incoming",
-                "title": "Incoming",
-                "scope": { "urls": ["https://aside.example"] },
-                "credentials": [{
-                    "type": "passkey", "credentialId": held.credential_id, "rpId": "aside.example",
-                    "username": "holder", "userHandle": "aG9sZGVy", "key": key,
-                }],
-            }] }],
-        })
-        .to_string();
+    let incoming = |id: &str| json!({
+        "id": id, "title": "Incoming",
+        "scope": { "urls": ["https://aside.example"] },
+        "credentials": [{
+            "type": "passkey", "credentialId": held.credential_id, "rpId": "aside.example",
+            "username": "holder", "userHandle": "aG9sZGVy", "key": other.private_key_pkcs8,
+        }],
+    });
+    let cxf = json!({
+        "version": { "major": 1, "minor": 0 },
+        "exporterRpId": "com.test", "exporterDisplayName": "Test", "timestamp": 1_765_960_000,
+        "accounts": [{ "id": "acct", "collections": [], "items": [incoming("first"), incoming("second")] }],
+    }).to_string();
+    let home = vc.snapshot().unwrap().default_vault_id.unwrap();
+    let import = |second_is_duplicate: bool| {
         let preview = mig::preview_from_bytes(&vc, "cxf", "import.cxf", cxf.as_bytes()).unwrap();
-        mig::commit_stored_preview(
-            &vc,
-            preview["previewId"].as_str().unwrap(),
-            preview["sessionEpoch"].as_u64(),
-            "keep_both",
-            "single",
-            None,
-        )
-        .unwrap()
+        let id = preview["previewId"].as_str().unwrap();
+        assert_eq!(preview["summary"]["duplicateCount"], usize::from(second_is_duplicate));
+        let flags = mig::duplicate_flags_for_target(&vc, id, epoch, Some(&home)).unwrap();
+        assert_eq!(flags, [false, second_is_duplicate]);
+        mig::commit_stored_preview(&vc, id, Some(epoch), "keep_both", "single", None).unwrap()
     };
     let refused = |report: &mig::MigrationCommitReport| {
         report.imported_count == 0
-            && report.failed_count == 1
+            && report.failed_count == 2
             && report.errors.iter().any(|e| e.contains("merge.passkey_conflict"))
     };
     let holders = |vc: &VaultController| passkey_holders(&vc.snapshot().unwrap().items, &held.credential_id).len();
@@ -8662,7 +8725,7 @@ fn test_import_does_not_store_a_passkey_the_archive_or_the_trash_holds_under_ano
     // Archived: the passkey is no longer among the active items, and is still held.
     vc.archive_item(&holder.id).unwrap();
     assert_eq!(vc.set_aside_passkeys_for_session(epoch).unwrap().len(), 1);
-    assert!(refused(&import(&other.private_key_pkcs8)), "an archived passkey MUST still count");
+    assert!(refused(&import(false)), "an archived passkey MUST still count");
     assert_eq!(holders(&vc), 0);
 
     // In the trash, from where it can be restored: the same.
@@ -8670,15 +8733,15 @@ fn test_import_does_not_store_a_passkey_the_archive_or_the_trash_holds_under_ano
     assert!(vc.set_aside_passkeys_for_session(epoch).unwrap().is_empty());
     vc.delete_item(&holder.id).unwrap();
     assert_eq!(vc.set_aside_passkeys_for_session(epoch).unwrap().len(), 1);
-    assert!(refused(&import(&other.private_key_pkcs8)), "a passkey in the trash MUST still count");
+    assert!(refused(&import(false)), "a passkey in the trash MUST still count");
     assert_eq!(holders(&vc), 0);
 
-    // Deleted for good: nothing holds it any more, and the incoming one is stored.
+    // Once permanently deleted, the same two rows become eligible. "Keep both" saves both.
     vc.permanently_delete_item(&holder.id).unwrap();
     assert!(vc.set_aside_passkeys_for_session(epoch).unwrap().is_empty());
-    let report = import(&other.private_key_pkcs8);
-    assert_eq!((report.imported_count, report.failed_count), (1, 0), "{:?}", report.errors);
-    assert_eq!(holders(&vc), 1);
+    let report = import(true);
+    assert_eq!((report.imported_count, report.failed_count), (2, 0), "{:?}", report.errors);
+    assert_eq!(holders(&vc), 2);
 }
 
 #[test]
@@ -8825,7 +8888,7 @@ fn test_lock_and_identity_switch_still_abort_an_import() {
 }
 
 #[test]
-fn test_manual_post_import_shred_and_damaged_source_overwrite_protection() {
+fn test_manual_post_import_shred_and_independent_partial_import() {
     use keyfold_windows::migration_bridge as mig;
 
     let dir = TempVaultDir::new("kf-win-manual-shred-a1-a3");
@@ -8935,19 +8998,13 @@ fn test_manual_post_import_shred_and_damaged_source_overwrite_protection() {
         &vc,
         prev2["previewId"].as_str().unwrap(),
         Some(epoch2),
-        "overwrite",
+        "skip",
         "single",
         None,
     )
     .unwrap();
-    assert_eq!((rep2.updated_count, rep2.failed_count), (0, 1));
-    assert!(
-        rep2.errors.iter().any(|e| e.contains(keyfold_migration::merge::ERR_DAMAGED_SOURCE_ITEM)),
-        "Damaged item overwrite MUST report merge.damaged_source_item: {:?}",
-        rep2.errors
-    );
-    let kept = vc.snapshot().unwrap().items.into_iter().find(|i| i.title == "Healthy Login").unwrap();
-    assert_eq!(kept.password, "HealthyPw!1", "Existing healthy vault item MUST NOT be overwritten by damaged source (A3)");
+    assert_eq!((rep2.imported_count, rep2.failed_count), (1, 0));
+    assert!(vc.snapshot().unwrap().items.iter().any(|i| i.title == "Healthy Login" && i.password == "HealthyPw!1"));
 
     // 3. `F863` + explicit one-shot manual shred:
     //    Confirming an older report's `shredToken` MUST be refused WITHOUT deleting `f2` or
@@ -9191,7 +9248,7 @@ fn test_passkey_attach_preserves_protected_primary_username() {
         &vc,
         preview["previewId"].as_str().unwrap(),
         preview["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         "single",
         None,
     )
@@ -9267,7 +9324,7 @@ fn test_windows_secure_note_http_edit_preserves_omitted_password_and_exposes_sen
         &vc,
         preview["previewId"].as_str().unwrap(),
         preview["sessionEpoch"].as_u64(),
-        "overwrite",
+        "skip",
         "single",
         None,
     )
@@ -9303,4 +9360,108 @@ fn test_windows_secure_note_http_edit_preserves_omitted_password_and_exposes_sen
         updated.password, "keep-imported-note-pw",
         "omitting password in HTTP secure-note edit must preserve imported password (`F1138`)"
     );
+}
+
+#[test]
+fn database_import_can_store_a_missing_host_without_enabling_a_connection() {
+    use keyfold_windows::migration_bridge as mig;
+    let dir = TempVaultDir::new("kf-win-import-db-host");
+    let vc = VaultController::open(dir.path().to_path_buf(), Some("Import Desk".into()), None).unwrap();
+    vc.create_identity("DB", IdentityGlyph::User, EXCLUSIVE_IMPORT_PW).unwrap();
+    let mut manual = exclusive_import_login(None, "DB", "", "pw");
+    manual.item_kind = VaultItemKind::Database;
+    assert!(vc.save_item(manual).is_err());
+    let source = br#"[{"id":"db","category":"DATABASE","title":"DB","urls":[{"href":"postgresql://prod.example/orders"}],
+        "fields":[{"id":"database","type":"STRING","value":"Orders"},{"id":"port","type":"STRING","value":"6432"},{"id":"database_type","type":"STRING","value":"PostgreSQL"}]}]"#;
+    let preview = mig::preview_from_bytes(&vc, "onepassword", "db.json", source).unwrap();
+    let report = mig::commit_stored_preview(
+        &vc, preview["previewId"].as_str().unwrap(), preview["sessionEpoch"].as_u64(), "skip", "single", None,
+    ).unwrap();
+    assert_eq!(report.imported_count, 1);
+    let items = vc.snapshot().unwrap().items;
+    assert!(items[0].dev_meta.host.is_empty());
+    assert!(items[0].quick_copy_snippet().is_none());
+    let mut edit = exclusive_import_login(Some(items[0].id.clone()), "DB", "", "new-password");
+    edit.item_kind = VaultItemKind::Database;
+    edit.dev_meta = items[0].dev_meta.clone();
+    edit.sections = Some(items[0].sections.clone());
+    edit.notes = "edited".into();
+    let saved = vc.save_item(edit).unwrap();
+    assert_eq!(saved.notes, "edited");
+    assert!(saved.dev_meta.host.is_empty());
+    assert!(saved.sections.iter().flat_map(|s| &s.fields).any(|f| f.value == "postgresql://prod.example/orders"));
+    let cxf = vc.export_vault_as_cxf().unwrap();
+    let restored = keyfold_migration::MigrationRegistry::default().parse_for_provider("cxf", "db.cxf", cxf.as_bytes()).unwrap();
+    assert!(restored.items[0].sections.iter().flat_map(|s| &s.fields).any(|f| {
+        f.value == "postgresql://prod.example/orders" && f.retained_role == keyfold_migration::RetainedFieldRole::Database
+    }));
+    let mut bound = exclusive_import_login(Some(saved.id.clone()), "DB", "", "new-password");
+    bound.item_kind = VaultItemKind::Database;
+    bound.dev_meta.host = "db.example".into();
+    bound.dev_meta.db_engine = "PostgreSQL".into();
+    let invalid = serde_json::json!({"devMeta":{"dbEditorAddress":"/invalid"}});
+    assert_eq!(vc.save_item_from_editor(bound.clone(), &invalid).unwrap_err(), "editor.invalidDatabaseAddress");
+    assert_eq!(vc.snapshot().unwrap().items[0].dev_meta.database_name, "Orders");
+    let request = serde_json::json!({"devMeta":{"dbEditorAddress":"//db.example"}});
+    let saved = vc.save_item_from_editor(bound, &request).unwrap();
+    assert_eq!(saved.dev_meta.port, "6432");
+    assert_eq!(saved.dev_meta.database_name, "Orders");
+    let mut legacy = exclusive_import_login(None, "Legacy", "", "");
+    legacy.item_kind = VaultItemKind::Database;
+    legacy.dev_meta.host = "mysql://db.example:3307/Orders".into();
+    legacy.dev_meta.db_engine = "PostgreSQL".into();
+    legacy.dev_meta.database_name = "Billing".into();
+    let previous = vc.save_item(legacy.clone()).unwrap();
+    legacy.existing_id = Some(previous.id);
+    let req = serde_json::json!({"devMeta":{"dbEditorAddress":"//db.example:6432/Sales%20Europe"}});
+    let edited = vc.save_item_from_editor(legacy, &req).unwrap();
+    assert_eq!(edited.dev_meta.database_name, "Sales Europe");
+    assert_eq!(edited.dev_meta.host, "db.example");
+    assert_eq!(edited.dev_meta.port, "6432");
+    assert!(edited.quick_copy_snippet().is_none());
+    let backup = edited.sections.iter().flat_map(|s| &s.fields).find(|f| f.value == "mysql://db.example:3307/Orders").unwrap();
+    assert_eq!(keyfold_migration::RetainedFieldRole::from_field_id(&backup.id), keyfold_migration::RetainedFieldRole::Database);
+}
+
+#[test]
+fn editor_validates_the_full_database_address_before_using_credentials() {
+    let dir = TempVaultDir::new("kf-win-raw-address");
+    let vc = VaultController::open(dir.path().to_path_buf(), Some("Editor".into()), None).unwrap();
+    vc.create_identity("DB", IdentityGlyph::User, EXCLUSIVE_IMPORT_PW).unwrap();
+    let mut input = exclusive_import_login(None, "Database", "", "");
+    input.item_kind = VaultItemKind::Database;
+    input.username.clear();
+    for bad in ["data:abc@db.example", "alice:pw@//db.example/Orders"] {
+        let req = serde_json::json!({"devMeta":{"dbEditorAddress":bad}});
+        assert_eq!(vc.save_item_from_editor(input.clone(), &req).unwrap_err(), "editor.invalidDatabaseAddress");
+    }
+    assert!(vc.snapshot().unwrap().items.is_empty());
+    let req = serde_json::json!({"devMeta":{"dbEditorAddress":"jdbc:postgresql://admin:P%40ss@db.example:5432/Orders?sslmode=require"}});
+    let saved = vc.save_item_from_editor(input.clone(), &req).unwrap();
+    assert_eq!((saved.username.as_str(), saved.password.as_str()), ("admin", "P@ss"));
+    assert_eq!((saved.dev_meta.host.as_str(), saved.dev_meta.ssl_mode.as_str()), ("db.example", "require"));
+    input.existing_id = Some(saved.id);
+    input.username = "typed".into();
+    input.password = "typed-pw".into();
+    let edited = vc.save_item_from_editor(input, &req).unwrap();
+    assert_eq!((edited.username.as_str(), edited.password.as_str()), ("typed", "typed-pw"));
+
+    let mut hidden = exclusive_import_login(None, "Concealed", "", "");
+    hidden.item_kind = VaultItemKind::Database;
+    hidden.dev_meta.host = "db.example".into();
+    hidden.sections = Some(serde_json::from_value(serde_json::json!([
+        {"fields":[]},
+        {"name":"Connection","fields":[
+            {"id":"6b667572-6c14-4000-8000-000000000001","type":"password","value":"PostgreSQL"},
+            {"id":"6b667572-6c13-4000-8000-000000000002","type":"password","value":"6432"}
+        ]}
+    ])).unwrap());
+    let saved = vc.save_item(hidden.clone()).unwrap();
+    hidden.existing_id = Some(saved.id);
+    hidden.sections = None;
+    let change = serde_json::json!({"devMeta":{"dbEditorAddress":"postgresql://db.example/Reports"}});
+    let updated = vc.save_item_from_editor(hidden, &change).unwrap();
+    assert_eq!(updated.sections, saved.sections);
+    assert!(updated.dev_meta.port.is_empty());
+    assert_eq!(updated.dev_meta.database_name, "Reports");
 }

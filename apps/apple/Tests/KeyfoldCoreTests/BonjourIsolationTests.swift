@@ -76,9 +76,14 @@ func localBonjourCrowdAndEndpointReplacement() async throws {
             && a.recognizedPeers(browser.discoveredPeers).count == 1
     }
     let first = try #require(a.recognizedPeers(browser.discoveredPeers).first?.endpoint)
-    _ = try a.saveLoginItem(title: "One", domain: "one.test", username: "user", password: "fixture")
+    let login = try a.saveLoginItem(title: "One", domain: "one.test", username: "user", password: "fixture")
     let initial = try await a.syncWithLANPeer(endpoint: first)
-    try #require(initial.checkpointVerified && initial.uploadedCount == 1)
+    try #require(initial.checkpointVerified)
+    // The first sync transfers the default vault and its first login.
+    try #require(initial.uploadedCount == 2)
+    let vault = try #require(a.defaultVault)
+    #expect(b.vaults.map(\.id) == [vault.id])
+    #expect(b.items.map(\.id) == [login.id])
     DNSServiceRefDeallocate(registration)
     b.stopLANServer()
     try await waitFor { a.recognizedPeers(browser.discoveredPeers).isEmpty }

@@ -665,9 +665,11 @@ impl DevCredentialMeta {
         put("sshPublicKey", &self.ssh_public_key);
         put("jumpHost", &self.jump_host);
         put("dbEngine", &self.db_engine);
-        put("databaseName", &self.database_name);
         put("sslMode", &self.ssl_mode);
         put("noteFormat", &self.note_format);
+        if !self.database_name.is_empty() {
+            out.insert("databaseName".into(), self.database_name.clone());
+        }
         out
     }
 
@@ -774,6 +776,12 @@ impl PasskeyRecord {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedEndpointDTO {
+    #[serde(default)]
+    pub ssh_hint: String,
+    #[serde(default)]
+    pub ssh_display_port: String,
+    #[serde(default)]
+    pub db_display_port: String,
     pub host: String,
     pub uri_host: String,
     pub port: String,
@@ -785,6 +793,14 @@ pub struct ResolvedEndpointDTO {
     pub database_name: String,
     #[serde(default)]
     pub default_db_port: String,
+    #[serde(default)]
+    pub db_scheme: String,
+    #[serde(default)]
+    pub db_authority: String,
+    #[serde(default)]
+    pub db_uri_path: String,
+    #[serde(default)]
+    pub db_host_prefix: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -867,29 +883,48 @@ impl LoginItem {
     pub fn redacted_for_ui(&self) -> Self {
         let mut copy = self.clone();
         copy.passkeys = self.passkeys.iter().map(PasskeyRecord::redacted_for_ui).collect();
-        copy.resolved_endpoint = if matches!(self.item_kind, VaultItemKind::Server | VaultItemKind::Database)
-            && !self.dev_meta.host.trim().is_empty()
-        {
-            let ep = keyfold_migration::resolve_dev_endpoint(&self.dev_meta.host, &self.dev_meta.port);
-            let jump_host = keyfold_migration::resolve_dev_jump_host(&self.dev_meta.jump_host);
-            let db = keyfold_migration::resolve_dev_database(
-                &self.dev_meta.host,
-                &self.dev_meta.db_engine,
-                &self.dev_meta.database_name,
-            );
-            Some(ResolvedEndpointDTO {
-                host: ep.host,
-                uri_host: ep.uri_host,
-                port: ep.port,
-                jump_host,
-                db_engine: db.db_engine,
-                database_name: db.database_name,
-                default_db_port: db.default_port.to_string(),
-            })
-        } else {
-            None
-        };
+        copy.resolved_endpoint = self.display_endpoint();
         copy
+    }
+
+    pub(crate) fn display_connection(&self) -> (keyfold_migration::ResolvedDevEndpoint, keyfold_migration::ResolvedDevDatabase) {
+        let m = &self.dev_meta;
+        let ids = self.sections.iter().flat_map(|s| &s.fields).map(|f| f.id.as_str());
+        let db = keyfold_migration::EndpointEditor::from_field_ids(ids).display_database(m.database_fields());
+        let ep = if self.item_kind == VaultItemKind::Server {
+            keyfold_migration::resolve_dev_endpoint(&m.host, &m.port)
+        } else {
+            db.endpoint(&m.host, &m.port)
+        };
+        (ep, db)
+    }
+
+    pub(crate) fn display_endpoint(&self) -> Option<ResolvedEndpointDTO> {
+        let (ssh_hint, ssh_display_port) = match self.item_kind {
+            VaultItemKind::Server => {
+                let ssh = self.ssh_connection(&self.dev_meta.host);
+                (ssh.hint, ssh.display_port)
+            }
+            VaultItemKind::Database => (String::new(), String::new()),
+            _ => return None,
+        };
+        let (ep, db) = self.display_connection();
+        Some(ResolvedEndpointDTO {
+            ssh_hint,
+            ssh_display_port,
+            db_display_port: ep.display_port(&self.dev_meta.port).to_owned(),
+            db_scheme: db.scheme.to_string(),
+            db_authority: db.authority(&ep),
+            db_uri_path: db.uri_path(),
+            db_host_prefix: db.host_prefix().to_string(),
+            host: ep.host,
+            uri_host: ep.uri_host,
+            port: ep.port,
+            jump_host: keyfold_migration::resolve_dev_jump_host(&self.dev_meta.jump_host),
+            db_engine: db.db_engine,
+            database_name: db.database_name,
+            default_db_port: db.default_port.to_string(),
+        })
     }
 
     pub fn has_passkeys(&self) -> bool {
@@ -1030,8 +1065,7 @@ impl LoginItem {
                 }
             }
             VaultItemKind::Database => {
-                let ep = keyfold_migration::resolve_dev_endpoint(&m.host, &m.port);
-                let db = keyfold_migration::resolve_dev_database(&m.host, &m.db_engine, &m.database_name);
+                let (ep, db) = self.display_connection();
                 let eng = db.db_engine.trim();
                 let host = if ep.host.is_empty() { m.host.trim() } else { ep.host.as_str() };
                 let target = if db.database_name.is_empty() {
@@ -1056,10 +1090,15 @@ impl LoginItem {
         }
     }
 
+    pub(crate) fn ssh_connection(&self, host: &str) -> keyfold_migration::SshConnection {
+        let fields = self.sections.iter().flat_map(|s| &s.fields).map(|f| (f.id.as_str(), f.value.as_str()));
+        keyfold_migration::resolve_ssh_connection(host, &self.dev_meta.port, &self.dev_meta.jump_host, &self.username, fields)
+    }
+
     pub fn quick_copy_snippet(&self) -> Option<QuickCopySnippet> {
         let m = &self.dev_meta;
         match self.item_kind {
-            VaultItemKind::Login => None,
+            VaultItemKind::Login | VaultItemKind::Database => None,
             VaultItemKind::ApiCredential => {
                 let p = {
                     let t = m.env_prefix.trim().to_ascii_uppercase();
@@ -1089,98 +1128,12 @@ impl LoginItem {
                 }
             }
             VaultItemKind::Server => {
-                if m.host.trim().is_empty() {
-                    return None;
-                }
-                let ep = keyfold_migration::resolve_dev_endpoint(&m.host, &m.port);
-                let host = ep.host.as_str();
-                if host.is_empty() {
-                    return None;
-                }
-                let user = if self.username.trim().is_empty() {
-                    "root"
-                } else {
-                    self.username.trim()
-                };
-                let port = ep.port.as_str();
-                let port_arg = if !port.is_empty() && port != "22" {
-                    format!(" -p {port}")
-                } else {
-                    String::new()
-                };
-                let jump = keyfold_migration::resolve_dev_jump_host(&m.jump_host);
-                let jump_arg = if !jump.is_empty() {
-                    format!(" -J {jump}")
-                } else {
-                    String::new()
-                };
-                let cmd = format!("ssh{jump_arg} {user}@{host}{port_arg}");
-                Some(QuickCopySnippet {
+                let ssh = self.ssh_connection(&m.host);
+                (!ssh.command.is_empty()).then(|| QuickCopySnippet {
                     label: "复制 SSH 连接命令".to_string(),
-                    masked_hint: cmd.clone(),
-                    value: cmd,
+                    masked_hint: ssh.hint,
+                    value: ssh.command,
                 })
-            }
-            VaultItemKind::Database => {
-                if m.host.trim().is_empty() {
-                    return None;
-                }
-                let ep = keyfold_migration::resolve_dev_endpoint(&m.host, &m.port);
-                let db_meta = keyfold_migration::resolve_dev_database(&m.host, &m.db_engine, &m.database_name);
-                let host = ep.uri_host.as_str();
-                if host.is_empty() {
-                    return None;
-                }
-                let eng = db_meta.db_engine.to_ascii_lowercase();
-                let port = ep.port.as_str();
-                let db = db_meta.database_name.as_str();
-                if eng.contains("redis") {
-                    let p = if port.is_empty() { "6379" } else { port };
-                    let auth = if self.password.is_empty() {
-                        String::new()
-                    } else {
-                        format!(":{}@", self.password)
-                    };
-                    let masked_auth = if self.password.is_empty() { "" } else { ":••••@" };
-                    let db_num = if db.is_empty() { "0" } else { db };
-                    Some(QuickCopySnippet {
-                        label: "复制 Redis DSN".to_string(),
-                        masked_hint: format!("redis://{masked_auth}{host}:{p}/{db_num}"),
-                        value: format!("redis://{auth}{host}:{p}/{db_num}"),
-                    })
-                } else if eng.contains("mongo") {
-                    let p = if port.is_empty() { "27017" } else { port };
-                    Some(QuickCopySnippet {
-                        label: "复制 MongoDB URI".to_string(),
-                        masked_hint: format!("mongodb://{}:••••@{host}:{p}/{db}", self.username),
-                        value: format!("mongodb://{}:{}@{host}:{p}/{db}", self.username, self.password),
-                    })
-                } else if eng.contains("mysql") || eng.contains("maria") {
-                    let p = if port.is_empty() { "3306" } else { port };
-                    Some(QuickCopySnippet {
-                        label: "复制 MySQL DSN".to_string(),
-                        masked_hint: format!("mysql://{}:••••@{host}:{p}/{db}", self.username),
-                        value: format!("mysql://{}:{}@{host}:{p}/{db}", self.username, self.password),
-                    })
-                } else {
-                    let p = if port.is_empty() { "5432" } else { port };
-                    let ssl = if m.ssl_mode.trim().is_empty() {
-                        String::new()
-                    } else {
-                        format!("?sslmode={}", m.ssl_mode.trim())
-                    };
-                    Some(QuickCopySnippet {
-                        label: "复制 PostgreSQL DSN".to_string(),
-                        masked_hint: format!(
-                            "postgresql://{}:••••@{host}:{p}/{db}{ssl}",
-                            self.username
-                        ),
-                        value: format!(
-                            "postgresql://{}:{}@{host}:{p}/{db}{ssl}",
-                            self.username, self.password
-                        ),
-                    })
-                }
             }
             VaultItemKind::SecureNote => {
                 if self.notes.is_empty() {
@@ -1374,15 +1327,15 @@ mod tests {
             head_revision_ids: Vec::new(),
             resolved_endpoint: None,
         };
-        assert_eq!(
-            db_item.quick_copy_snippet().unwrap().value,
-            "postgresql://dba:pw@db.example:6432/orders"
-        );
+        assert!(db_item.quick_copy_snippet().is_none());
         let ui_db = db_item.redacted_for_ui();
         assert_eq!(ui_db.dev_meta.host, "db.example:6432");
         assert_eq!(
             ui_db.resolved_endpoint,
             Some(ResolvedEndpointDTO {
+                ssh_hint: String::new(),
+                ssh_display_port: String::new(),
+                db_display_port: "6432".into(),
                 host: "db.example".into(),
                 uri_host: "db.example".into(),
                 port: "6432".into(),
@@ -1390,8 +1343,36 @@ mod tests {
                 db_engine: "PostgreSQL".into(),
                 database_name: "orders".into(),
                 default_db_port: "5432".into(),
+                db_scheme: "postgresql".into(),
+                db_authority: "db.example:6432".into(),
+                db_uri_path: "orders".into(),
+                db_host_prefix: String::new(),
             })
         );
+
+        let mut malformed = db_item.clone();
+        malformed.dev_meta.host = "db.example".into();
+        malformed.dev_meta.port = "70000".into();
+        let shown = malformed.redacted_for_ui().resolved_endpoint.unwrap();
+        assert_eq!(shown.db_display_port, "70000");
+        assert!(shown.port.is_empty());
+
+        let mut unbound = db_item.clone();
+        unbound.dev_meta.host.clear();
+        unbound.dev_meta.database_name = "Sales%20Europe".into();
+        assert_eq!(unbound.redacted_for_ui().resolved_endpoint.unwrap().database_name, "Sales%20Europe");
+        assert!(unbound.quick_copy_snippet().is_none());
+
+        let mut cluster = db_item.clone();
+        cluster.dev_meta = DevCredentialMeta { host: "mongodb+srv://cluster.example/Orders".into(), ..Default::default() };
+        assert_eq!(cluster.display_endpoint().unwrap().db_engine, "MongoDB");
+        cluster.sections = serde_json::from_value(serde_json::json!([{"fields": [{
+            "id": "6b667572-6c14-4000-8000-000000000001", "type": "password", "value": "MongoDB"
+        }]}])).unwrap();
+        let shown = cluster.redacted_for_ui().resolved_endpoint.unwrap();
+        assert!(shown.db_engine.is_empty());
+        assert_eq!(shown.db_host_prefix, "mongodb+srv://");
+        assert_eq!(cluster.subtitle_text(), "cluster.example/Orders");
 
         let mut srv_item = db_item;
         srv_item.item_kind = VaultItemKind::Server;
@@ -1408,7 +1389,7 @@ mod tests {
     }
 
     #[test]
-    fn f1291_database_quick_copy_uses_dsn_engine_and_name_when_fields_empty() {
+    fn database_quick_copy_is_absent_with_or_without_an_engine() {
         let mut dsn_meta = DevCredentialMeta::default();
         dsn_meta.host = "mysql://db.example/orders".into();
         let dsn_item = LoginItem {
@@ -1440,10 +1421,11 @@ mod tests {
             head_revision_ids: Vec::new(),
             resolved_endpoint: None,
         };
-        assert_eq!(
-            dsn_item.quick_copy_snippet().unwrap().value,
-            "mysql://dba:pw@db.example:3306/orders",
-            "Database quick_copy_snippet must derive MySQL engine, default port 3306, and DB name from DSN host (`F1291`)"
-        );
+        assert!(dsn_item.quick_copy_snippet().is_none());
+        let mut db = dsn_item;
+        for host in ["saaa", "mysqlx://db.example/orders", "mysqlx+srv://db.example/orders"] {
+            db.dev_meta.host = host.into();
+            assert!(db.quick_copy_snippet().is_none());
+        }
     }
 }

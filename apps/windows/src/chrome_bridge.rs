@@ -501,6 +501,11 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
             }
             let detail = expected.is_none() && req["purpose"] == "detail";
             let otp_only = expected.is_none() && req["purpose"] == "otp";
+            if expected.is_none() && req["purpose"] == "ssh" {
+                if item.item_kind != VaultItemKind::Server { return Err("missing_fields".into()); }
+                let snippet = item.quick_copy_snippet().ok_or("missing_fields")?;
+                return Ok(json!({ "sshCommand": snippet.value }));
+            }
             if expected.is_none() && !detail && !otp_only {
                 return Err("missing_purpose".into());
             }
@@ -510,31 +515,6 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     .is_some_and(|fields| fields.iter().any(|f| f == name))
             };
             let mut result = if detail {
-                let resolved_endpoint = matches!(
-                    item.item_kind,
-                    VaultItemKind::Server | VaultItemKind::Database
-                )
-                .then(|| {
-                    let ep = keyfold_migration::resolve_dev_endpoint(
-                        &item.dev_meta.host,
-                        &item.dev_meta.port,
-                    );
-                    let jump_host = keyfold_migration::resolve_dev_jump_host(&item.dev_meta.jump_host);
-                    let db = keyfold_migration::resolve_dev_database(
-                        &item.dev_meta.host,
-                        &item.dev_meta.db_engine,
-                        &item.dev_meta.database_name,
-                    );
-                    json!({
-                        "host": ep.host,
-                        "uriHost": ep.uri_host,
-                        "port": ep.port,
-                        "jumpHost": jump_host,
-                        "dbEngine": db.db_engine,
-                        "databaseName": db.database_name,
-                        "defaultDbPort": db.default_port,
-                    })
-                });
                 let mut detail_obj = json!({
                     "id": item.id,
                     "vaultId": item.vault_id,
@@ -549,8 +529,8 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                     "hasTotp": item.primary_totp_secret().is_some(),
                     "hasProtectedPrimaryUsername": item.has_protected_primary_username()
                 });
-                if let (Some(obj), Some(ep)) = (detail_obj.as_object_mut(), resolved_endpoint) {
-                    obj.insert("resolvedEndpoint".into(), ep);
+                if let (Some(obj), Some(ep)) = (detail_obj.as_object_mut(), item.display_endpoint()) {
+                    obj.insert("resolvedEndpoint".into(), json!(ep));
                 }
                 detail_obj
             } else {
@@ -773,7 +753,7 @@ fn dispatch_authorized(vault: &VaultController, req: &Value, op: &str) -> Result
                 dev_meta: DevCredentialMeta::from_string_map(&dm_map),
                 sections: Some(sections),
             };
-            vault.save_item(input).map(|saved| {
+            vault.save_item_from_editor(input, req).map(|saved| {
                 json!({
                     "saved": true,
                     "item": {
@@ -1049,7 +1029,7 @@ mod tests {
             assert_eq!(err, "domain_mismatch_blocked", "must reject {bad}");
         }
 
-        // Verify persisted origin survives lock/reopen and CXF export + overwrite re-import.
+        // Verify persisted origin survives lock/reopen and CXF export and re-import.
         vc.lock_current_session();
         vc.unlock_selected_identity(None, pw).unwrap();
         let snap = vc.snapshot().unwrap();
@@ -1062,12 +1042,12 @@ mod tests {
         let preview = crate::migration_bridge::preview_from_bytes(&vc, "cxf", "rt.cxf", cxf.as_bytes()).unwrap();
         let preview_id = preview["previewId"].as_str().unwrap().to_string();
         let epoch = preview["sessionEpoch"].as_u64().unwrap();
-        let rep = crate::migration_bridge::commit_stored_preview(&vc, &preview_id, Some(epoch), "overwrite", "preserve", None).unwrap();
-        assert_eq!(rep.updated_count, 2);
+        let rep = crate::migration_bridge::commit_stored_preview(&vc, &preview_id, Some(epoch), "skip", "preserve", None).unwrap();
+        assert_eq!(rep.imported_count + rep.skipped_count, 2);
         let after = vc.snapshot().unwrap();
-        let alice_after = after.items.iter().find(|i| i.username == "alice").unwrap();
+        let alice_after = after.items.iter().find(|i| i.id == alice.id).unwrap();
         assert_eq!(alice_after.passkeys[0].origin, "https://login.example.com:8443");
-        let dev_after = after.items.iter().find(|i| i.username == "dev").unwrap();
+        let dev_after = after.items.iter().find(|i| i.id == dev.id).unwrap();
         assert_eq!(dev_after.passkeys[0].origin, "http://localhost:3000");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1079,6 +1059,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let vc = VaultController::open(dir.clone(), Some("WinEp".into()), None).unwrap();
         vc.create_identity("EpTest", IdentityGlyph::User, "win-ep-test-pw-2026!").unwrap();
+        assert_eq!(vc.browser_status().unwrap()["supportsEndpointAddressEdit"], true);
 
         let db = dispatch_authorized(
             &vc,
@@ -1135,6 +1116,50 @@ mod tests {
         assert_eq!(dsn_detail["resolvedEndpoint"]["databaseName"], "orders");
         assert_eq!(dsn_detail["resolvedEndpoint"]["defaultDbPort"], "3306");
 
+        dispatch_authorized(
+            &vc,
+            &json!({
+                "itemKind": "database", "existingId": dsn_db["item"]["id"], "title": "Cluster",
+                "username": "dba", "password": "secret",
+                "devMeta": {"host":"cluster.example", "port":"", "dbEngine":"MongoDB",
+                            "dbEditorAddress":"mongodb+srv://cluster.example/Orders"}
+            }),
+            "save_item",
+        ).unwrap();
+        let edited = dispatch_authorized(
+            &vc, &json!({"itemId": dsn_db["item"]["id"], "purpose": "detail"}), "get_credentials"
+        ).unwrap();
+        assert_eq!(edited["resolvedEndpoint"]["dbScheme"], "mongodb+srv");
+        assert_eq!(edited["resolvedEndpoint"]["dbAuthority"], "cluster.example");
+        assert_eq!(edited["resolvedEndpoint"]["port"], "");
+        assert!(edited["devMeta"].get("dbEditorAddress").is_none());
+
+        let legacy = dispatch_authorized(
+            &vc, &json!({
+                "itemKind":"database", "title":"Legacy SRV", "username":"dba", "password":"secret",
+                "devMeta":{"host":"mongodb+srv://cluster.example/Orders", "port":"27018", "dbEngine":"MongoDB Atlas"}
+            }), "save_item"
+        ).unwrap();
+        let id = &legacy["item"]["id"];
+        for (address, engine, name, expected, port) in [
+            ("mongodb+srv://cluster.example", "MongoDB", "Reports", "MongoDB Atlas", "27018"),
+            ("postgresql://cluster.example", "MongoDB Atlas", "Analytics", "PostgreSQL", "5432"),
+        ] {
+            dispatch_authorized(&vc, &json!({
+                "itemKind":"database", "title":"Legacy SRV", "existingId":id,
+                "devMeta":{"dbEngine":engine, "dbEditorAddress":format!("{address}/{name}")}
+            }), "save_item").unwrap();
+            let detail = dispatch_authorized(
+                &vc, &json!({"itemId":id, "purpose":"detail"}), "get_credentials"
+            ).unwrap();
+            assert_eq!(detail["devMeta"]["dbEngine"], expected);
+            assert_eq!(detail["devMeta"]["port"], port);
+            assert_eq!(detail["devMeta"]["databaseName"], name);
+            if expected == "MongoDB Atlas" {
+                assert_eq!(detail["resolvedEndpoint"]["dbAuthority"], "cluster.example");
+            }
+        }
+
         let srv = dispatch_authorized(
             &vc,
             &json!({
@@ -1159,6 +1184,23 @@ mod tests {
         assert_eq!(srv_detail["devMeta"]["host"], "srv.example:2222");
         assert_eq!(srv_detail["resolvedEndpoint"]["host"], "srv.example");
         assert_eq!(srv_detail["resolvedEndpoint"]["port"], "22");
+        assert_eq!(srv_detail["resolvedEndpoint"]["sshDisplayPort"], "22");
+        assert_eq!(srv_detail["resolvedEndpoint"]["sshHint"], "ssh ops@srv.example");
+        assert!(srv_detail.get("sshCommand").is_none());
+        let ssh = dispatch_authorized(&vc, &json!({"itemId": srv_id, "purpose": "ssh"}), "get_credentials").unwrap();
+        assert_eq!(ssh, json!({"sshCommand": "ssh ops@srv.example"}));
+
+        let edit = dispatch_authorized(&vc, &json!({
+            "itemKind":"server", "title":"Server address",
+            "devMeta":{"port":"2222", "serverEditorAddress":"ssh://ops@app.example"}
+        }), "save_item").unwrap();
+        let edited = dispatch_authorized(&vc, &json!({
+            "itemId":edit["item"]["id"], "purpose":"detail"
+        }), "get_credentials").unwrap();
+        assert_eq!(edited["username"], "ops");
+        assert_eq!(edited["devMeta"]["host"], "app.example");
+        assert_eq!(edited["devMeta"]["port"], "2222");
+        assert!(edited["devMeta"].get("serverEditorAddress").is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

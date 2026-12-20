@@ -1294,7 +1294,7 @@ fun AccountDetailScreen(
             )
         }
 
-        // Structured Developer Metadata & One-Click Quick Copy (AK/SSH/DB/Note)
+        // Structured Developer Metadata & One-Click Quick Copy (AK/SSH/Note)
         if (kind != VaultItemKind.LOGIN) {
             DevMetadataDetailCard(
                 item = item,
@@ -1586,55 +1586,14 @@ private fun DevMetadataDetailCard(
     val m = item.resolvedDevMeta
     var revealSshKey by remember(item.id) { mutableStateOf(false) }
 
-    val snippet = item.quickCopySnippet
-    val maskedHint = when (kind) {
-        VaultItemKind.API_CREDENTIAL -> {
-            val p = m.envPrefix.trim().uppercase().ifEmpty { "API" }
-            if (item.username.isBlank()) "export ${p}_API_KEY='••••••'" else "export ${p}_ACCESS_KEY_ID / SECRET_ACCESS_KEY"
-        }
-        VaultItemKind.SERVER -> {
-            val ep = m.resolvedDevEndpoint
-            val u = item.username.ifBlank { "root" }
-            val pArg = if (ep.port.isNotEmpty() && ep.port != "22") " -p ${ep.port}" else ""
-            val jArg = if (ep.jumpHost.isNotEmpty()) " -J ${ep.jumpHost}" else ""
-            "ssh$jArg $u@${ep.host}$pArg"
-        }
-        VaultItemKind.DATABASE -> {
-            val ep = m.resolvedDevEndpoint
-            val eng = ep.dbEngine.ifBlank { "postgresql" }.lowercase()
-            val scheme = when {
-                eng.contains("redis") -> "redis"
-                eng.contains("mongo") -> "mongodb"
-                eng.contains("mysql") || eng.contains("maria") -> "mysql"
-                else -> "postgresql"
-            }
-            val auth = if (scheme == "redis") {
-                if (item.password.isBlank()) "" else ":••••••@"
-            } else {
-                when {
-                    item.username.isBlank() -> ""
-                    item.password.isBlank() -> "${item.username}@"
-                    else -> "${item.username}:••••••@"
-                }
-            }
-            val defaultPort = when (scheme) {
-                "redis" -> "6379"
-                "mongodb" -> "27017"
-                "mysql" -> "3306"
-                else -> "5432"
-            }
-            val p = ep.port.ifEmpty { defaultPort }
-            val db = if (scheme == "redis" && ep.databaseName.isEmpty()) "0" else ep.databaseName
-            "$scheme://$auth${ep.uriHost}:$p/$db"
-        }
-        VaultItemKind.SECURE_NOTE -> "加密正文（点击安全复制到 45 秒临时剪贴板）"
-        VaultItemKind.LOGIN -> ""
-    }
+    val ssh = remember(item) { item.sshConnection }
+    val snippet = remember(item) { if (ssh != null) ssh.snippet else item.quickCopySnippet }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (snippet != null) {
+            val label = kfTr(snippet.labelKey)
             Surface(
-                onClick = { onCopy(snippet.first, snippet.second) },
+                onClick = { onCopy(label, snippet.value) },
                 shape = RoundedCornerShape(20.dp),
                 color = palette.tint,
                 border = BorderStroke(1.dp, palette.brand.copy(alpha = 0.25f))
@@ -1647,9 +1606,9 @@ private fun DevMetadataDetailCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(snippet.first, color = palette.brand, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        Text(label, color = palette.brand, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            maskedHint,
+                            snippet.hint,
                             color = palette.sub,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
@@ -1664,8 +1623,8 @@ private fun DevMetadataDetailCard(
         }
 
         val rows = buildList<Triple<String, String, Boolean>> {
-            fun add(label: String, value: String, mono: Boolean = false) {
-                val clean = value.trim()
+            fun add(label: String, value: String, mono: Boolean = false, preserveSpaces: Boolean = false) {
+                val clean = if (preserveSpaces) value else value.trim()
                 if (clean.isNotEmpty()) add(Triple(label, clean, mono))
             }
             when (kind) {
@@ -1679,15 +1638,16 @@ private fun DevMetadataDetailCard(
                 }
                 VaultItemKind.SERVER -> {
                     add("主机地址 (Host / IP)", m.host, true)
-                    add("端口 (Port)", m.port.ifBlank { "22" }, true)
+                    add("端口 (Port)", ssh?.displayPort.orEmpty(), true)
                     add("跳板机 (JumpHost)", m.jumpHost, true)
                     add("SSH 公钥", m.sshPublicKey, true)
                 }
                 VaultItemKind.DATABASE -> {
-                    add("数据库引擎", m.dbEngine)
-                    add("主机地址", m.host, true)
-                    add("端口", m.port, true)
-                    add("数据库名", m.databaseName, true)
+                    val ep = item.resolvedDevEndpoint
+                    add("数据库引擎", ep.dbEngine)
+                    add("主机地址", ep.host, true)
+                    add("端口", ep.dbDisplayPort, true)
+                    add("数据库名", ep.databaseName, true, preserveSpaces = true)
                     add("SSL 模式", m.sslMode, true)
                 }
                 VaultItemKind.SECURE_NOTE -> {

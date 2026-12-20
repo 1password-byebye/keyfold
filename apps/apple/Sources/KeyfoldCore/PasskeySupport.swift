@@ -574,8 +574,8 @@ public enum AppleCredentialExchangeBridge {
     public static func importFromSystemToken(_ token: UUID) async throws -> MigrationPreviewDTO {
         let manager = ASCredentialImportManager()
         let exported = try await manager.importCredentials(token: token)
-        return await Task.detached(priority: .userInitiated) {
-            convertToMigrationPreview(exported)
+        return try await Task.detached(priority: .userInitiated) {
+            try convertToMigrationPreview(exported)
         }.value
     }
 
@@ -604,7 +604,7 @@ public enum AppleCredentialExchangeBridge {
     /// Converts Apple's `ASExportedCredentialData` into Keyfold's uniform `MigrationPreviewDTO`
     /// by delegating directly to the single-source Rust FIDO CXF v1 parser (`keyfold-migration`)
     /// and `keyfold-crypto` validation, eliminating Swift/Rust CXF parser drift (`R029`).
-    public static func convertToMigrationPreview(_ data: ASExportedCredentialData) -> MigrationPreviewDTO {
+    public static func convertToMigrationPreview(_ data: ASExportedCredentialData) throws -> MigrationPreviewDTO {
         let exporterLabel = data.exporterDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let sourceId = exporterLabel.lowercased().contains("1password") ? "onepassword" : "cxf"
         let encoder = JSONEncoder()
@@ -626,26 +626,7 @@ public enum AppleCredentialExchangeBridge {
                 items: parsed.items
             )
         } catch {
-            let summary = MigrationSummaryDTO(
-                totalItems: 0,
-                loginCount: 0,
-                apiCredentialCount: 0,
-                serverCount: 0,
-                databaseCount: 0,
-                secureNoteCount: 0,
-                totpCount: 0,
-                passkeyCount: 0,
-                skippedCount: 0,
-                droppedCredentialCount: 1,
-                vaultNames: [],
-                warnings: ["dropped_credential:apple_cxp:\(error.localizedDescription)"]
-            )
-            return MigrationPreviewDTO(
-                providerId: sourceId,
-                detectedFormat: "apple_cxp_v1",
-                summary: summary,
-                items: []
-            )
+            throw MigrationBridgeError.exchangeFailure(error)
         }
     }
 
@@ -962,6 +943,7 @@ public enum AppleCredentialExchangeBridge {
                     }
                 }
             }
+            var fieldIndex = 0
             for (secIndex, sec) in item.sections.enumerated() {
                 var extraFields: [ASImportableEditableField] =
                     (unconvertibleOtpFieldsBySection[secIndex] ?? [])
@@ -970,8 +952,9 @@ public enum AppleCredentialExchangeBridge {
                 let addrCount = sec.fields.filter { $0.type == .address }.count
                 let isStructuredAddrSec = RustCryptoCore.isStructuredAddressSection(
                     sec.name, count: addrCount, hasParts: addrCount == 0 && sec.fields.contains {
-                        ($0.type == .text && ($0.label == "State" || $0.label == "Country"))
-                            || ($0.type == .tel && $0.label == "Phone")
+                        (($0.type == .text && ($0.label == "State" || $0.label == "Country"))
+                            || ($0.type == .tel && $0.label == "Phone"))
+                            && RustMigrationCore.exchangeFieldID($0, index: fieldIndex) == nil
                     }
                 )
                 var addrStreet = ""
@@ -995,7 +978,9 @@ public enum AppleCredentialExchangeBridge {
                             ))
                         }
                     }
-                    if isStructuredAddrSec {
+                    // An exchange ID takes precedence over a user-edited address label.
+                    let fieldID = RustMigrationCore.exchangeFieldID(f, index: fieldIndex)
+                    if isStructuredAddrSec && fieldID == nil {
                         if f.type == .address {
                             addrStreet = f.value
                             addrCity = f.region
@@ -1045,7 +1030,8 @@ public enum AppleCredentialExchangeBridge {
                         (f.type.isSecret || isProtectedUrl)
                         ? .concealedString
                         : (f.type == .email ? .email : .string)
-                    extraFields.append(ASImportableEditableField(id: nil, fieldType: ftype, value: f.value, label: f.label))
+                    fieldIndex += 1
+                    extraFields.append(ASImportableEditableField(id: fieldID, fieldType: ftype, value: f.value, label: f.label))
                 }
                 if isStructuredAddrSec
                     && (!addrStreet.isEmpty || !addrCity.isEmpty || !addrTerritory.isEmpty

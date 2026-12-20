@@ -816,7 +816,7 @@ fn cxf_spec_edge_cases_isolation_totp_params_server_db_ssh_and_dropped_counts() 
     let preview = reg.parse_for_provider("cxf", "spec.cxf", cxf.as_bytes()).unwrap();
     // B2: mixed `i-mix` (api-key + basic-auth + passkey) splits its passkey into a standalone Passkey Login -> 5 items.
     assert_eq!(preview.summary.total_items, 5);
-    assert_eq!(preview.summary.dropped_credential_count, 1);
+    assert!(preview.summary.warnings.iter().any(|w| w.starts_with("invalid_passkey_skipped:Example Mixed:")));
 
     // 1. Mixed item: basic-auth username wins; api-key does NOT replace password; passkey splits cleanly (`B2`).
     let mix = preview.items.iter().find(|i| i.source_id == "i-mix").unwrap();
@@ -929,7 +929,7 @@ fn apple_csv_second_password_column_made_of_spaces_is_reported() {
     let spare = parse("Title,URL,Username,Password,Password\nSite,https://example.com,alice,current,\"   \"\n");
     assert_eq!(spare.items[0].password, "current");
     assert!(
-        spare.summary.warnings.iter().any(|w| w.contains("unrecognized_csv_column:password")),
+        spare.summary.warnings.iter().any(|w| w == "retained_values:duplicate_password_column:Site"),
         "{:?}",
         spare.summary.warnings
     );
@@ -1002,7 +1002,7 @@ List,\"https://a.example, b.example\",alice,pw\n";
         [("password", "URL Credentials", "https://alice:token@example.com/login")]
     );
     assert!(
-        preview.summary.warnings.iter().any(|w| w == "unsupported_credential_skipped:Userinfo:url_embedded_userinfo"),
+        preview.summary.warnings.iter().any(|w| w == "url_embedded_userinfo:Userinfo"),
         "{:?}",
         preview.summary.warnings
     );
@@ -1034,7 +1034,7 @@ List,\"https://a.example, b.example\",alice,pw\n";
             ("password", "Original URL", "https://example.org/sso?ticket=t1,other.example"),
         ]
     );
-    assert!(preview.summary.warnings.iter().any(|w| w.ends_with(":url_embedded_userinfo")));
+    assert!(preview.summary.warnings.iter().any(|w| w.starts_with("url_embedded_userinfo:")));
 }
 
 #[test]
@@ -1110,7 +1110,7 @@ fn what_an_address_says_besides_its_site_stays_protected_and_with_its_own_login(
 fn every_address_a_source_gives_is_kept_before_it_is_read() {
     let reg = MigrationRegistry::default();
     let has_userinfo_warning =
-        |preview: &MigrationPreview| preview.summary.warnings.iter().any(|w| w.ends_with(":url_embedded_userinfo"));
+        |preview: &MigrationPreview| preview.summary.warnings.iter().any(|w| w.starts_with("url_embedded_userinfo:"));
 
     // 1Password, structured: two addresses in one value, the password in the second.
     let op = r#"{"id":"x1","title":"Cli","category":"LOGIN","urls":[
@@ -1199,7 +1199,7 @@ fn what_belongs_to_one_account_of_an_item_goes_with_that_account() {
         "{:?}",
         fields_of(&preview.items[0])
     );
-    assert!(preview.summary.warnings.iter().any(|w| w.ends_with(":url_embedded_userinfo")));
+    assert!(preview.summary.warnings.iter().any(|w| w.starts_with("url_embedded_userinfo:")));
 
     // A one-time code whose URI names one account while the credential names another: the
     // credential's names are used, and the URI's are kept beside them.
@@ -1313,7 +1313,7 @@ fn what_a_field_says_is_shown_only_as_far_as_it_may_be() {
         "{fields:?}"
     );
     assert!(fields.iter().all(|(kind, _, value)| *kind == "password" || !value.contains("secret")), "{fields:?}");
-    assert!(preview.summary.warnings.iter().any(|w| w.ends_with(":url_embedded_userinfo")));
+    assert!(preview.summary.warnings.iter().any(|w| w.starts_with("url_embedded_userinfo:")));
 
     // A field whose value says of itself that it is concealed is stored protected.
     let doc = cxf(
@@ -1538,7 +1538,7 @@ fn a_credential_keeps_nothing_it_must_not_and_leaves_nothing_when_refused() {
         value: value.into(),
         region: String::new(),
         postal: String::new(),
-        is_primary_username: false,
+        ..Default::default()
     };
     item.sections = vec![MigratedFieldSection {
         name: String::new(),
@@ -1592,8 +1592,8 @@ BadOtp,https://bad.example,bob,pw2,Invalid OTP,not-a-valid-otp\n";
     let parsed_bank = keyfold_crypto::parse_otp_input(&preview.items[1].totp_secret).unwrap();
     assert_eq!(parsed_bank.digits, 8);
     assert_eq!(parsed_bank.period, 60);
-    // Invalid OTPAuth warns & increments dropped_credential_count
-    assert_eq!(preview.summary.dropped_credential_count, 1);
+    // The invalid OTP is retained with a warning.
+    assert!(preview.summary.warnings.iter().any(|w| w.starts_with("review_input:invalid_totp:")));
 }
 
 #[test]
@@ -1646,8 +1646,9 @@ fn cxf_r2_mixed_passkey_ssh_multi_basic_hmac_pair_binary_ids_and_issuer_encoding
 
     let reg = MigrationRegistry::default();
     let preview = reg.parse_for_provider("cxf", "r2.cxf", cxf.as_bytes()).unwrap();
-    // largeBlob warning + non-UTF-8 SSH private key warning -> 2 dropped credentials
-    assert_eq!(preview.summary.dropped_credential_count, 2);
+    // An extension warning and a refused key are distinct diagnostics.
+    assert!(preview.summary.warnings.iter().any(|w| w.contains("passkey_large_blob")));
+    assert!(preview.summary.warnings.iter().any(|w| w.contains("ssh_private_key")));
 
     let mixed = preview.items.iter().find(|i| i.title == "Mixed Passkey And SSH").unwrap();
     // B2: Mixed SSH + Passkey splits the passkey into a standalone Passkey Login while keeping
@@ -1799,7 +1800,7 @@ fn cxf_r3_passkey_rp_isolation_multi_api_ssh_totp_validation_and_server_pubkey()
     let preview = reg.parse_for_provider("cxf", "r3.cxf", cxf.as_bytes()).unwrap();
     // 6 source items + 1 isolated b.example passkey item = 7 items; short TOTP dropped = 1
     assert_eq!(preview.summary.total_items, 7);
-    assert_eq!(preview.summary.dropped_credential_count, 1);
+    assert!(preview.summary.warnings.iter().any(|w| w.ends_with(":invalid_totp")));
 
     // F085: Password item only has a.example passkey & login.a.example/a.example domains (NEVER b.example!)
     let item_a = preview.items.iter().find(|i| i.password == "PwA!123").unwrap();
@@ -1953,8 +1954,8 @@ fn cxf_r4_totp_isolation_multi_user_passkey_hybrid_ssh_api_meta_fields_and_user_
 
     let reg = MigrationRegistry::default();
     let preview = reg.parse_for_provider("cxf", "r4.cxf", cxf.as_bytes()).unwrap();
-    // F138: 65-byte userHandle rejected -> dropped_credential_count == 1
-    assert_eq!(preview.summary.dropped_credential_count, 1);
+    // F138: the oversized user handle rejects the credential.
+    assert!(preview.summary.warnings.iter().any(|w| w.starts_with("invalid_passkey_skipped:")));
 
     // F120: Multi-user passkey bundle split into 2 isolated items (alice + bob)
     let alice_pk = preview.items.iter().find(|i| i.username == "alice@app.example").unwrap();
@@ -2177,7 +2178,6 @@ fn cxf_r5_scope_rejection_single_url_multi_user_notes_ssh_login_note_password_de
     assert_eq!(dup_item.passkeys[0].hmac_secret, hmac_b64);
     assert_eq!(dup_item.passkeys[0].credential_id, dup_item.passkeys[1].credential_id);
     assert_ne!(dup_item.passkeys[0].private_key_pkcs8, dup_item.passkeys[1].private_key_pkcs8);
-    assert!(preview.summary.dropped_credential_count >= 1);
     assert!(preview.summary.warnings.iter().any(|w| w.contains("duplicate_passkey_key_conflict")));
 
     // F160: Nested subcollection under untitled parent maps item to "NestedOps"!
@@ -2381,8 +2381,7 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
     assert!(prev.items.iter().any(|i| i.username == "carol" && i.passkeys.len() == 1));
 
     // F203 + F204 + B3: Unknown credential type `item-reference` is skipped cleanly with warning & damaged flag;
-    // invalid HMAC also increments dropped_credential_count!
-    assert!(prev.summary.dropped_credential_count >= 2);
+    assert_eq!(prev.summary.warnings[0], "credential_not_imported");
     assert!(prev.summary.warnings.iter().any(|w| w.ends_with(":item-reference")));
     assert!(prev.summary.warnings.iter().any(|w| w.contains("invalid_hmac_secret")));
 
@@ -2420,8 +2419,8 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
             sections: vec![MigratedFieldSection {
                 name: String::new(),
                 fields: vec![
-                    MigratedExtraField { field_type: "url".to_string(), label: "Site".to_string(), value: "https://x.test".to_string(), region: String::new(), postal: String::new(), is_primary_username: false },
-                    MigratedExtraField { field_type: "tel".to_string(), label: "Phone".to_string(), value: "555-0100".to_string(), region: String::new(), postal: String::new(), is_primary_username: false },
+                    MigratedExtraField { field_type: "url".to_string(), label: "Site".to_string(), value: "https://x.test".to_string(), region: String::new(), postal: String::new(), ..Default::default() },
+                    MigratedExtraField { field_type: "tel".to_string(), label: "Phone".to_string(), value: "555-0100".to_string(), region: String::new(), postal: String::new(), ..Default::default() },
                 ],
             }],
             passkeys: vec![MigratedPasskey {
@@ -2575,7 +2574,7 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
                 value: "SecondSecretInCustomGroup!".to_string(),
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             }],
         }],
         passkeys: Vec::new(),
@@ -2650,7 +2649,7 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
     let prev_r8 = reg.parse_for_provider("cxf", "r8.cxf", r8_cxf.as_bytes()).unwrap();
     assert!(prev_r8.summary.warnings.iter().any(|w| w.contains("duplicate_passkey_user_handle_conflict")));
     assert!(prev_r8.summary.warnings.iter().any(|w| w.contains("android_app_scope")));
-    assert!(prev_r8.summary.dropped_credential_count >= 2);
+    assert_eq!(prev_r8.summary.warnings[0], "credential_not_imported");
 
     let f225_item = prev_r8.items.iter().find(|i| i.title == "R8 Mixed").unwrap();
     let f225_fields: Vec<&MigratedExtraField> = f225_item.sections.iter().flat_map(|s| &s.fields).collect();
@@ -2697,7 +2696,7 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
                 value: "HiddenHostSecret!9".to_string(),
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             }],
         }],
         passkeys: Vec::new(),
@@ -2765,7 +2764,7 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
         base64url_encode(pk_a.private_key_pkcs8.as_der()),
     );
     let prev_r9 = reg.parse_for_provider("cxf", "r9.cxf", r9_cxf.as_bytes()).unwrap();
-    assert_eq!(prev_r9.summary.dropped_credential_count, 0, "Compatible HMAC parts MUST merge without conflict warning (`F238`)");
+    assert!(prev_r9.summary.warnings.is_empty(), "Compatible HMAC parts must merge without a warning (F238)");
     let f238_item = prev_r9.items.iter().find(|i| i.title == "R9 Complementary HMAC").unwrap();
     assert_eq!(f238_item.passkeys[0].hmac_secret, "AQIDBA:BQYHCA");
     let f245_item = prev_r9.items.iter().find(|i| i.title == "R9 Multi API").unwrap();
@@ -2852,13 +2851,13 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
     assert!(prev_r10.summary.warnings.iter().any(|w| w.contains("malformed_account_items")));
     assert!(prev_r10.summary.warnings.iter().any(|w| w.contains("malformed_credential")));
     assert!(prev_r10.summary.warnings.iter().any(|w| w.contains("invalid_url_scope")));
-    assert!(prev_r10.summary.dropped_credential_count >= 3);
+    assert_eq!(prev_r10.summary.warnings[0], "credential_not_imported");
 
     // `F259` for Apple CSV: rejected Punycode URL emits `invalid_url_scope` warning!
     let csv_puny = "Title,URL,Username,Password,Notes,OTPAuth\nBadHost,https://xn--githb-9ua.com,alice,pw,,\n";
     let prev_csv_r10 = reg.parse_for_provider("apple_passwords", "apple.csv", csv_puny.as_bytes()).unwrap();
     assert!(prev_csv_r10.summary.warnings.iter().any(|w| w.contains("invalid_url_scope")));
-    assert!(prev_csv_r10.summary.dropped_credential_count >= 1);
+    assert!(!prev_csv_r10.summary.warnings.iter().any(|w| w == "credential_not_imported"));
 
     // Round 11 core regressions (`F269`, `F271`, `F274`, `F278`):
     // (a) `F269`: Server without `dev_meta.host` (only domain or neither) MUST stay `server` after CXF roundtrip!
@@ -2926,7 +2925,7 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
                     value: "otpauth://totp/ACME:SSO%3Aalice?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SHA1&digits=6&period=30".to_string(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 },
                 MigratedExtraField {
                     field_type: "otp".to_string(),
@@ -2934,7 +2933,7 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
                     value: "otpauth://totp/ACME:SSO%3AAlice?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SHA1&digits=6&period=30".to_string(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 },
             ],
         }],
@@ -3000,7 +2999,6 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
         "Unparseable nested custom field value MUST emit warning (`F271`): {:?}",
         prev_r11_bad.summary.warnings
     );
-    assert!(prev_r11_bad.summary.dropped_credential_count >= 2);
 
     // Round 12 core regressions (`F280`, `F282`, `F283`, `F284`, `F288`, `F293`):
     let r12_pk = keyfold_crypto::create_passkey_credential("r12-hmac.example", true).unwrap();
@@ -3662,7 +3660,7 @@ fn cxf_r7_domainless_hybrid_attached_user_order_independent_nested_hmac_totp_api
                     value: "otpauth://totp/Corp:u?secret=JBSWY3DPEHPK3PXP&algorithm=SHA512&digits=8&period=30".to_string(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 }],
             }],
             passkeys: vec![],
@@ -3885,7 +3883,7 @@ fn cxf_r16_concealed_note_genpw_aliases_batch_pk_conflict_hmac_alg_totp_uri_and_
     assert!(str_it.totp_secret.contains("algorithm=SHA256") && str_it.totp_secret.contains("digits=8") && str_it.totp_secret.contains("period=60"));
     let bad_it = preview.items.iter().find(|i| i.title == "Bad String Digits").unwrap();
     assert!(bad_it.totp_secret.is_empty());
-    assert!(preview.summary.warnings.iter().any(|w| w.contains("malformed_totp_params")));
+    assert!(preview.summary.warnings.iter().any(|w| w == "review_input:partial_totp:Bad String Digits"));
 
     // F351: Multi-account `otpauth-migration://` exports ALL TOTP entries (never dropping account #2!)
     fn build_mig_entry(secret: &[u8], name: &str, issuer: &str, otp_type: u8) -> Vec<u8> {
@@ -3946,7 +3944,7 @@ fn cxf_r16_concealed_note_genpw_aliases_batch_pk_conflict_hmac_alg_totp_uri_and_
                     value: two_uri,
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 }],
             }],
             passkeys: vec![],
@@ -3976,7 +3974,7 @@ fn cxf_r16_concealed_note_genpw_aliases_batch_pk_conflict_hmac_alg_totp_uri_and_
                     value: hotp_uri.clone(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 }],
             }],
             passkeys: vec![],
@@ -6187,7 +6185,7 @@ fn round31_passkey_leak_guard_totp_lossless_b64_padding_and_cxf_id_conflicts() {
             .any(|f| f.field_type == "password" && f.value.contains("algorithm=SHA256&digits=8")),
         "Prefixed TOTP URI must be preserved in protected field (`F566`)"
     );
-    assert!(prev.summary.warnings.iter().any(|w| w.contains("unparsed_totp_uri")), "F566 must warn");
+    assert!(prev.summary.warnings.iter().any(|w| w.starts_with("review_input:invalid_totp:")), "F566 must warn");
     assert!(prev.items.iter().all(|i| i.source_id != "it-f567"), "Interior-padded credentialId passkey must be rejected (`F567`)");
     assert!(prev.summary.warnings.iter().any(|w| w.contains("malformed_collection_item")), "F568 must warn");
     assert!(prev.summary.warnings.iter().any(|w| w.contains("duplicate_account_id_conflict")), "F569 must warn on dup account ID");
@@ -6499,6 +6497,9 @@ fn round33_meta_pk_guard_placeholder_userinfo_extra_editable_tab_totp_dup_ref_an
     assert!(prev.summary.warnings.iter().any(|w| w.contains("extra_editable_field_member")));
     assert!(prev.summary.warnings.iter().any(|w| w.contains("url_embedded_userinfo")));
     assert!(prev.summary.warnings.iter().any(|w| w.contains("ambiguous_duplicate_account_ref")));
+    let summary = prev.summary.to_json();
+    assert!(summary.get("warnings").unwrap().as_array().unwrap().iter()
+        .any(|w| w.as_str().is_some_and(|v| v.starts_with("review_input:unresolved_collection_link:"))));
 }
 
 #[test]
@@ -6725,6 +6726,8 @@ SpacePw,https://space34.example,bob,\"   \",\"otpauth://totp/Bank:bob?secret=JBS
         .parse_for_provider("cxf", "warn34.cxf", warn_cxf.as_bytes())
         .unwrap();
     assert_eq!(warn_prev.summary.warnings.len(), 2049, "Warnings MUST be capped at MAX_CXF_WARNINGS + sentinel (`F616`)");
+    assert_eq!(warn_prev.summary.warnings[0], "credential_not_imported");
+    assert_eq!(warn_prev.summary.warnings.iter().filter(|w| *w == "credential_not_imported").count(), 1);
     assert_eq!(
         warn_prev.summary.warnings.last().map(String::as_str),
         Some("warnings_truncated:additional_migration_warnings_omitted")
@@ -7836,7 +7839,7 @@ fn r48_concealed_jump_pw_malformed_refusal_multi_totp_attribution_labels_and_unn
     assert_eq!(api48.dev_meta.endpoint, "https://api48.example/v1?region=eu");
     assert!(api48.sections.iter().flat_map(|s| &s.fields).any(|f| f.field_type == "password" && f.value == "https://alice:apiSecret48@api48.example/v1?region=eu"));
     assert!(
-        prev.summary.warnings.iter().any(|w| w.contains("API Userinfo Warning:url_embedded_userinfo")),
+        prev.summary.warnings.iter().any(|w| w == "url_embedded_userinfo:API Userinfo Warning"),
         "CXF api-key userinfo URL MUST emit shred-blocking warning (`F824`): {:?}",
         prev.summary.warnings
     );
@@ -8144,7 +8147,7 @@ fn r49_malformed_secret_refusal_db_type_fallback_passkey_display_export_labels_a
                     value: "JBSWY3DPEHPK3PXP".to_string(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 },
                 MigratedExtraField {
                     field_type: "otp".to_string(),
@@ -8152,7 +8155,7 @@ fn r49_malformed_secret_refusal_db_type_fallback_passkey_display_export_labels_a
                     value: "JBSWY3DPEHPK3PXP".to_string(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 },
             ],
         }],
@@ -9235,7 +9238,7 @@ fn r54_exclusive_scope_hmac_backfill_split_damage_nested_concealed_hotp_note_pw_
                 value: "10.0.0.1".to_string(),
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             }],
         }],
         passkeys: Vec::new(),
@@ -9903,7 +9906,7 @@ fn r57_b1_b2_b3_and_small_fixes() {
                     value: "123 Market St".to_string(),
                     region: "San Francisco".to_string(),
                     postal: "94105".to_string(),
-                    is_primary_username: false,
+                    ..Default::default()
                 },
                 MigratedExtraField {
                     field_type: "address".to_string(),
@@ -9911,7 +9914,7 @@ fn r57_b1_b2_b3_and_small_fixes() {
                     value: "456 Broadway".to_string(),
                     region: "New York".to_string(),
                     postal: "10013".to_string(),
-                    is_primary_username: false,
+                    ..Default::default()
                 },
             ],
         }],
@@ -10064,7 +10067,7 @@ fn structured_address_keeps_its_custom_label_on_roundtrip() {
         item.sections.push(MigratedFieldSection { name: name.into(), fields: vec![MigratedExtraField {
             field_type: "address".into(), label: "Billing".into(), value: "Market".into(),
             region: "SF".into(), postal: "94105".into(),
-            is_primary_username: false,
+            ..Default::default()
         }] });
         let wire = providers::cxf::export_items_to_cxf_json("Keyfold", &[item], 1_765_970_000);
         assert!(providers::cxf::audit_cxf_structure(&json::parse_json(&wire).unwrap()).is_strict());
@@ -10234,4 +10237,11 @@ fn one_readable_username_alias_can_contradict_but_not_repair_a_copy() {
             assert!(!fields_of(row).iter().any(|(_, _, v)| *v == "only-on-bad"));
         }
     }
+}
+
+#[test]
+fn round125_oversized_1pux_export_reports_a_capacity_limit() {
+    let archive = build_deflated_zip("export.data", &[3, 0], crate::zip_inflate::MAX_INFLATED_BYTES + 1);
+    let error = MigrationRegistry::default().parse_for_provider("onepassword", "large.1pux", &archive).unwrap_err();
+    assert_eq!(error, MigrationError::InputTooLarge);
 }

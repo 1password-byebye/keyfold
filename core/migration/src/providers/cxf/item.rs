@@ -10,14 +10,16 @@ use crate::MigrationError;
 use crate::domain::{normalize_domain_input, passkey_autofill_domain};
 use crate::domain::suggest_platform_name;
 use crate::json::JsonValue;
+use crate::providers::{InputIssue, ItemNotices};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use super::credentials::{
-    ApiKeyEntry, BasicAuthEntry, ItemCx, ItemDraft, SshKeyEntry, absorb_credential, observe_passkey_slots, struct_meta_slot,
+    ApiKeyEntry, BasicAuthEntry, ItemCx, ItemDraft, SshKeyEntry, absorb_credentials, observe_passkey_slots, struct_meta_slot,
 };
 use super::fields::{malformed_text_member, parse_cxf_timestamp_ms};
 use super::guards::looks_like_passkey_or_private_key_cred;
-use crate::providers::urls::{WholeUrls, address_lines, extract_url_path_trimmed, url_has_embedded_userinfo};
+use super::endpoints::{AddressRole, keep_endpoint_addresses};
+use crate::providers::urls::{WholeUrls, address_lines, url_has_embedded_userinfo};
 use super::limits::{
     MAX_CXF_EXPANDED_METADATA_BYTES, charge_cxf_metadata_budget, push_bounded_warning,
     truncate_warn_label,
@@ -38,6 +40,7 @@ pub(super) fn convert_cxf_item(
     let damaged_label = malformed_text_member(raw, "title") || malformed_text_member(raw, "subtitle");
     let label = |key: &str| raw.get_str(key).unwrap_or("").trim().to_string();
     let mut title = label("title");
+    let declared_title = !title.is_empty();
     let subtitle = label("subtitle");
     let warn_title = truncate_warn_label(&title);
     if damaged_label {
@@ -68,26 +71,22 @@ pub(super) fn convert_cxf_item(
         }
     }
 
-    let ItemScope { declared: has_declared_scope, urls: raw_urls, damaged } =
-        read_item_scope(raw, &warn_title, warnings);
-    let item_level_declared_scope = has_declared_scope;
+    let mut notices = ItemNotices::default();
+    let ItemScope { declared: primary_has_explicit_scope, urls: raw_urls, damaged } =
+        read_item_scope(raw, &warn_title, warnings, &mut notices);
 
     let mut d = ItemDraft {
+        notices,
         item_had_damaged_cred: damaged || damaged_label,
-        has_declared_scope,
+        primary_has_explicit_scope,
         raw_urls,
         expansion_remaining: MAX_CXF_EXPANDED_METADATA_BYTES.saturating_sub(*expanded_metadata_bytes),
         ..ItemDraft::default()
     };
-    let cx = ItemCx { warn_title: &warn_title };
+    let cx = ItemCx { warn_title: &warn_title, keyfold_export };
     match raw.get("credentials") {
         Some(JsonValue::Array(creds)) => {
-            for cred in creds {
-                absorb_credential(&mut d, &cx, cred, warnings);
-                if d.expansion_overflow {
-                    return Err(MigrationError::InputTooLarge);
-                }
-            }
+            absorb_credentials(&mut d, &cx, creds, warnings)?;
             charge_cxf_metadata_budget(d.expanded_bytes, expanded_metadata_bytes)?;
         }
         Some(JsonValue::Null) | None => {
@@ -103,12 +102,12 @@ pub(super) fn convert_cxf_item(
             observe_passkey_slots(&mut d, malformed, None, &warn_title, warnings);
             d.saw_any_passkey_cred |= looks_like_passkey_or_private_key_cred(malformed, "");
             d.item_had_damaged_cred = true;
-            push_bounded_warning(
-                warnings,
-                format!(
-                    "unsupported_credential_skipped:{warn_title}:malformed_credentials_container"
-                ),
-            );
+            let issue = InputIssue::MalformedCredentials;
+            if super::audit::is_empty_json_value(malformed) {
+                d.notices.add(issue);
+            } else {
+                d.refusals.insert(issue);
+            }
         }
     }
     // CXF times belong to the source item. Use them only for a single
@@ -120,8 +119,11 @@ pub(super) fn convert_cxf_item(
         group.record.last_used_at_ms = modified_ms;
     }
     let ItemDraft {
+        retained_values,
+        refusals,
+        mut notices,
         mut basic_auth_entries,
-        placeholder_basic_auth_urls,
+        mut placeholder_basic_auth_urls,
         generated_passwords,
         mut api_key_entries,
         ssh_key_entries,
@@ -132,6 +134,7 @@ pub(super) fn convert_cxf_item(
         note_protected_username_field,
         note_secret_password,
         mut note_meta_fields,
+        connections: _,
         server_meta_fields,
         db_meta_fields,
         api_meta_fields,
@@ -155,18 +158,28 @@ pub(super) fn convert_cxf_item(
         has_note_marker,
         saw_any_passkey_cred,
         mut item_had_damaged_cred,
-        mut has_declared_scope,
+        additional_account_damage,
+        damaged_database_meta,
+        rejected_database_group,
+        rejected_server_group,
+        damaged_server_meta,
+        retained_server_host,
+        retained_database_host,
+        primary_has_explicit_scope,
         mut raw_urls,
-        primary_cred_had_malformed_urls,
         expansion_remaining: _,
         expanded_bytes: _,
         expansion_overflow: _,
         seen_placeholder_urls: _,
         host_urls,
-        extra_server_hosts,
         extra_server_jump_hosts,
-        extra_db_hosts,
     } = d;
+    let report_issues = |notices: ItemNotices, title: &str, warnings: &mut Vec<String>| {
+        for reason in refusals {
+            super::limits::note_rejected_credential(warnings, reason, title);
+        }
+        notices.report(title, warnings);
+    };
     // Credentials may have added addresses of their own since the set was started.
     let mut seen_raw_urls: BTreeSet<String> = raw_urls.iter().cloned().collect();
 
@@ -189,21 +202,17 @@ pub(super) fn convert_cxf_item(
     //   into `raw_urls`.
     // - Any additional `basic-auth` credentials stay on the primary item as protected fields (their
     //   URLs are preserved as non-autofill URL fields and NEVER widen primary autofill `domains`).
-    let mut first_cred_declared_urls = false;
-    let mut first_cred_domains_low: BTreeSet<String> = BTreeSet::new();
+    let mut primary_urls = BTreeSet::new();
+    let has_declared_scope = primary_has_explicit_scope || !placeholder_basic_auth_urls.is_empty();
     let basic_primary_start = ungrouped_fields.len();
     let (basic_username, mut basic_password) =
         if let Some(first) = basic_auth_entries.first_mut() {
             ungrouped_fields.append(&mut first.own_fields);
-            first_cred_declared_urls = !first.urls.is_empty();
-            for u_str in &first.urls {
-                has_declared_scope = true;
+            for u_str in std::mem::take(&mut first.urls) {
                 if seen_raw_urls.insert(u_str.clone()) {
                     raw_urls.push(u_str.clone());
                 }
-                if let Ok(host) = normalize_domain_input(u_str) {
-                    first_cred_domains_low.insert(host.to_ascii_lowercase());
-                }
+                primary_urls.insert(u_str);
             }
             (first.username.clone(), first.password.clone())
         } else {
@@ -212,20 +221,96 @@ pub(super) fn convert_cxf_item(
     let basic_primary_range = basic_primary_start..ungrouped_fields.len();
     // Every address below is read for its host alone; what else it says is kept by this.
     let mut whole_urls = WholeUrls::default();
-    // A value a field gave for a host: the host shows only what may be shown of it.
-    for value in &host_urls {
-        whole_urls.keep(value, &mut ungrouped_fields, &warn_title, warnings);
-    }
-    let primary_has_explicit_scope = first_cred_declared_urls
-        || primary_cred_had_malformed_urls
-        || item_level_declared_scope
-        || !raw_urls.is_empty();
-    if !primary_has_explicit_scope {
-        for u_str in &placeholder_basic_auth_urls {
-            if seen_raw_urls.insert(u_str.clone()) {
-                raw_urls.push(u_str.clone());
+    // Decide which credential owns the basic account before considering any
+    // URL. A separate API/SSH key cannot turn a database password into a web
+    // login. A legacy group alone cannot take a standalone key or a note.
+    let other_kind = has_explicit_server_marker || has_explicit_api_marker || has_note_marker
+        || has_api_key || has_ssh_key;
+    // Resolve explicit kinds first. A host in a label-only section is
+    // evidence for inference, never a reason to override a declared server.
+    // Accepted groups can own the primary account with only parameters.
+    // Whether an address can supply a host is a separate decision.
+    let owns_account = |fields: &[MigratedExtraField]| {
+        !other_kind || has_basic_auth_cred
+            || fields.iter().any(|f| f.label.eq_ignore_ascii_case("host") && !f.value.trim().is_empty())
+    };
+    let database_endpoint = has_explicit_database_marker
+        || (!has_explicit_server_marker && has_database_meta && owns_account(&db_meta_fields));
+    let owns_server = !database_endpoint
+        && (has_explicit_server_marker || (has_server_meta && owns_account(&server_meta_fields)));
+    let mut retained_host_slot = if database_endpoint { retained_database_host } else { retained_server_host };
+    let auxiliary_urls = host_urls.keep_primary(
+        database_endpoint, &mut whole_urls, &mut ungrouped_fields, &mut notices,
+    );
+    // Resolve the owning group before using its host and port as constraints.
+    // Keep the other group's original fields for restoration below.
+    let endpoint_addresses = has_ssh_key || has_server_meta || database_endpoint;
+    let mut host_alternatives = Vec::new();
+    if endpoint_addresses {
+        let fields = if database_endpoint { &db_meta_fields } else { &server_meta_fields };
+        for field in fields {
+            match struct_meta_slot(&field.label.to_ascii_lowercase()) {
+                Some("host") => {
+                    let lines = address_lines(&field.value);
+                    let (hosts, databases) = if database_endpoint {
+                        (lines.collect::<Vec<_>>(), Vec::new())
+                    } else {
+                        crate::providers::database::split_server_addresses(lines)
+                    };
+                    retained_host_slot |= whole_urls.show_server_databases(
+                        &databases, !hosts.is_empty(), &mut ungrouped_fields,
+                    );
+                    let mut hosts = hosts.into_iter();
+                    dev_meta.host = hosts.next().unwrap_or_default().to_string();
+                    host_alternatives.extend(hosts);
+                }
+                Some("port") => dev_meta.port = field.value.clone(),
+                _ => {}
             }
         }
+    }
+    // Classify database services before selecting SSH hosts, filling ports
+    // or assigning sites. An SSH endpoint can never represent a database
+    // DSN, even on the same host and port. Rejected groups cannot set kind.
+    if !database_endpoint && !retained_host_slot
+        && (has_server_meta || has_ssh_key || has_database_meta || rejected_database_group || rejected_server_group)
+    {
+        let group_engine = (has_database_meta && !owns_server).then_some(dev_meta.db_engine.as_str());
+        let mut retain_scope = |url: &String| {
+            let label = if crate::providers::database::is_database_address(url, group_engine, rejected_database_group && !owns_server) {
+                "Database URL"
+            } else if rejected_server_group && !has_server_meta && !has_ssh_key
+                && extract_host_and_port_from_url(url).is_some()
+                && crate::RetainedFieldRole::supplemental_service("server", url).and_then(crate::RetainedFieldRole::service_label) == Some("Server URL")
+            {
+                "Server URL"
+            } else {
+                return true;
+            };
+            whole_urls.keep(url, &mut ungrouped_fields, &mut notices);
+            whole_urls.show(url, label, &mut ungrouped_fields);
+            false
+        };
+        raw_urls.retain(&mut retain_scope);
+        placeholder_basic_auth_urls.retain(retain_scope);
+    }
+    // Each source has just one role. Send only declared scope to site
+    // matching and passkey assignment. Preserve other locations separately.
+    let intact_endpoint = if database_endpoint {
+        !damaged_database_meta
+    } else {
+        (has_server_meta || has_ssh_key) && !damaged_server_meta
+    };
+    let placeholder_role = AddressRole::for_placeholder(
+        primary_has_explicit_scope || retained_host_slot, item_had_damaged_cred, intact_endpoint,
+        database_endpoint || has_explicit_server_marker,
+    );
+    item_had_damaged_cred |= additional_account_damage;
+    if placeholder_role == AddressRole::Scope {
+        // Only coalesce claims with the same role. An identical address
+        // may also identify a service after the login site splits out.
+        placeholder_basic_auth_urls.retain(|url| !seen_raw_urls.contains(url));
+        raw_urls.append(&mut placeholder_basic_auth_urls);
     }
 
     // Extract each structured URL individually (never splitting on `,`/`;` inside URL paths, `F147`);
@@ -233,52 +318,48 @@ pub(super) fn convert_cxf_item(
     // Server & Database endpoints are not falsely flagged as damaged (`F1260`).
     let mut explicit_domains: Vec<String> = Vec::new();
     let mut seen_explicit_domains: BTreeSet<String> = BTreeSet::new();
+    // Resolve ownership by source address before reducing to domains. A
+    // retained DSN must not claim a distinct web URL sharing its host.
+    let mut first_cred_domains_low = BTreeSet::new();
     let mut raw_url_sites: Vec<Option<String>> = Vec::with_capacity(raw_urls.len());
-    let mut non_site_raw_urls: Vec<String> = Vec::new();
     for raw_url in &raw_urls {
         let site = normalize_domain_input(raw_url).ok();
-        raw_url_sites.push(site.as_ref().map(|host| host.to_ascii_lowercase()));
-        if let Some(host) = site {
-            if seen_explicit_domains.insert(host.clone()) {
-                explicit_domains.push(host);
-            }
-        } else {
-            non_site_raw_urls.push(raw_url.clone());
+        let normalized = site.as_ref().map(|host| host.to_ascii_lowercase());
+        if primary_urls.contains(raw_url.as_str()) && let Some(host) = &normalized {
+            first_cred_domains_low.insert(host.clone());
+        }
+        raw_url_sites.push(normalized);
+        if let Some(host) = site && seen_explicit_domains.insert(host.clone()) {
+            explicit_domains.push(host);
         }
     }
     let explicit_domains_low: BTreeSet<String> =
         explicit_domains.iter().map(|d| d.to_ascii_lowercase()).collect();
 
-    // Retain any extra `basic-auth` credentials after the primary as protected fields on this
-    // item without splitting or mutating the primary item's autofill domain scope (`B2`).
+    // A credential owns its fields and its originals. A shared URL may belong
+    // to more than one account, so deduplicate only within that account.
     for (idx, extra) in basic_auth_entries.iter_mut().skip(1).enumerate() {
-        let num = idx + 2;
-        for field in &mut extra.own_fields {
+        let name = format!("Additional Login {}", idx + 2);
+        let mut fields = std::mem::take(&mut extra.own_fields);
+        for field in &mut fields {
             field.field_type = "password".to_string();
             // Secondary login accounts NEVER own the item's primary protected username (`F1123`).
             field.is_primary_username = false;
         }
-        ungrouped_fields.append(&mut extra.own_fields);
         if !extra.username.is_empty() {
-            ungrouped_fields.push(extra_field(
-                "password",
-                format!("Additional Login {num} Username"),
-                extra.username.clone(),
-            ));
+            fields.push(extra_field("password", format!("{name} Username"), extra.username.clone()));
         }
         if !extra.password.is_empty() {
-            ungrouped_fields.push(extra_field(
-                "password",
-                format!("Additional Login {num} Password"),
-                extra.password.clone(),
-            ));
+            fields.push(extra_field("password", format!("{name} Password"), extra.password.clone()));
         }
-        let url_label = format!("Additional Login {num} URL");
-        for raw_url in &extra.urls {
-            item_had_damaged_cred |= whole_urls.keep_additional_login_location(
-                raw_url, &url_label, &mut ungrouped_fields, &warn_title, warnings,
+        let mut originals = WholeUrls::default();
+        let url_label = format!("{name} URL");
+        for raw in &extra.urls {
+            item_had_damaged_cred |= originals.keep_additional_login_location(
+                raw, &url_label, &mut fields, &mut notices,
             );
         }
+        sections.push(MigratedFieldSection { name, fields });
     }
     // Where the item's own share of what its addresses say goes among its fields.
     let url_fields_at = ungrouped_fields.len();
@@ -302,7 +383,7 @@ pub(super) fn convert_cxf_item(
                 value: gp,
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             });
         }
     }
@@ -433,8 +514,7 @@ pub(super) fn convert_cxf_item(
         &attached_passkeys,
         &isolated_passkeys,
         &mut whole_urls,
-        &warn_title,
-        warnings,
+        &mut notices,
     );
     ungrouped_fields.splice(url_fields_at..url_fields_at, own_url_fields);
     ungrouped_fields.extend(attached_passkey_fields);
@@ -515,19 +595,27 @@ pub(super) fn convert_cxf_item(
     // A host can determine the primary kind (notably SSH -> Server). Use the same
     // ownership check for the first endpoint and any additional endpoints.
     let mut covered_explicit_domains = BTreeSet::new();
-    let mut endpoint_outcome = EndpointOutcome::default();
-    if has_ssh_key || has_server_meta || has_database_meta {
-        endpoint_outcome = keep_endpoint_addresses(
-            if has_database_meta { "database" } else { "server" },
+    let mut ownership = super::endpoints::EndpointOwnership::default();
+    if endpoint_addresses {
+        ownership = keep_endpoint_addresses(
+            keyfold_export,
+            if database_endpoint { "database" } else { "server" },
+            retained_host_slot,
+            &mut sections,
             &raw_urls,
-            &first_cred_domains_low,
+            placeholder_basic_auth_urls.iter().map(|url| (url.as_str(), placeholder_role))
+                .chain(host_alternatives.into_iter().map(|url| (url, AddressRole::HostAlternative))),
+            &primary_urls,
             &mut dev_meta,
             &mut whole_urls,
             &mut ungrouped_fields,
             &isolated_passkeys,
             &mut covered_explicit_domains,
         );
-        if dev_meta.host.trim().is_empty() && isolated_passkeys.is_empty() && !primary_domain.is_empty() {
+        // A bare domain is not a second chance to bind a rejected DSN.
+        if !retained_host_slot && !ownership.saw_endpoint && dev_meta.host.trim().is_empty()
+            && isolated_passkeys.is_empty() && !primary_domain.is_empty()
+        {
             dev_meta.host = primary_domain.clone();
             covered_explicit_domains.insert(primary_domain.to_ascii_lowercase());
         }
@@ -536,12 +624,7 @@ pub(super) fn convert_cxf_item(
     // Only treat the primary item as a Login credential when it actually carries real
     // `basic-auth` credentials, retained `attached_passkeys`, or an empty `basic-auth` placeholder
     // WITHOUT any explicit non-Login kind marker (`F393`/`F441`).
-    let has_explicit_non_login_kind = has_explicit_database_marker
-        || has_explicit_server_marker
-        || has_explicit_api_marker
-        || has_note_marker
-        || has_api_key
-        || has_ssh_key;
+    let has_explicit_non_login_kind = has_explicit_database_marker || other_kind;
     let has_login_cred = has_basic_auth_cred
         || !attached_passkeys.is_empty()
         || (has_basic_auth_marker && !has_explicit_non_login_kind);
@@ -597,7 +680,8 @@ pub(super) fn convert_cxf_item(
             resolved_user,
             basic_password,
         )
-    } else if has_explicit_database_marker || (has_database_meta && !dev_meta.host.trim().is_empty()) {
+    } else if database_endpoint {
+        // Rejecting a connection cannot turn database credentials into a web login.
         // Preserve any attached SSH key on an explicit Database item inside protected custom fields
         // (`F476`) so Database type isolation stays intact while CXF/CXP roundtrip never drops it.
         if has_ssh_key {
@@ -607,7 +691,7 @@ pub(super) fn convert_cxf_item(
             append_primary_api_fields(&mut ungrouped_fields, &api_username, &api_secret, &dev_meta);
         }
         ("Database", "database", basic_username, basic_password)
-    } else if has_explicit_server_marker || ((has_server_meta || has_ssh_key) && !dev_meta.host.trim().is_empty()) {
+    } else if owns_server || ((has_server_meta || has_ssh_key) && !dev_meta.host.trim().is_empty()) {
         if has_api_key {
             append_primary_api_fields(&mut ungrouped_fields, &api_username, &api_secret, &dev_meta);
         }
@@ -688,6 +772,7 @@ pub(super) fn convert_cxf_item(
     } else if !isolated_passkeys.is_empty() {
         ("", "", String::new(), String::new())
     } else {
+        report_issues(notices, &warn_title, warnings);
         return Ok(Vec::new());
     };
 
@@ -732,87 +817,32 @@ pub(super) fn convert_cxf_item(
         }
     }
 
-    // Server and Database share the address and port slots, and the first group to name
-    // one fills it. When the item turns out to be the other kind, clear the foreign slot
-    // (along with any port derived from matching that foreign host) BEFORE building final
-    // `saved_endpoints`, and preserve any suppressed scope URLs that are no longer expressed
-    // by `(dev_meta.host, dev_meta.port)` (`F1230`).
-    let other_kind_fields = match item_kind {
-        "database" => Some(&server_meta_fields),
-        "server" => Some(&db_meta_fields),
-        _ => None,
-    };
-    let mut cleared_other_kind_host = false;
-    let mut cleared_other_kind_port = false;
-    if let Some(fields) = other_kind_fields {
-        let fills = |slot: &str| {
-            fields.iter().any(|f| struct_meta_slot(&f.label.to_ascii_lowercase()) == Some(slot))
-        };
-        if fills("host") {
-            dev_meta.host.clear();
-            cleared_other_kind_host = true;
-            if endpoint_outcome.derived_port {
-                dev_meta.port.clear();
-                cleared_other_kind_port = true;
-            }
-        }
-        if fills("port") {
-            dev_meta.port.clear();
-            cleared_other_kind_port = true;
-        }
-    }
-    if (cleared_other_kind_host || cleared_other_kind_port)
-        && matches!(item_kind, "server" | "database")
-    {
-        let url_label = if item_kind == "database" { "Database URL" } else { "Server URL" };
-        for raw_url in &endpoint_outcome.suppressed_primary_urls {
-            let needs_preserve = cleared_other_kind_host
-                || extract_host_and_port_from_url(raw_url)
-                    .is_some_and(|(_, port)| port.is_some());
-            if needs_preserve && !url_has_embedded_userinfo(raw_url) {
-                whole_urls.show(raw_url, url_label, &mut ungrouped_fields);
-            }
-        }
-    }
-
-    // Now that `item_kind` is finalized, report scope URLs that failed site normalization,
-    // exempting valid intranet single-label & IPv6 endpoints on Server/Database items (`F1260`).
-    let allow_endpoint_scope_hosts = matches!(item_kind, "server" | "database");
-    for raw_url in &non_site_raw_urls {
-        if allow_endpoint_scope_hosts && extract_host_and_port_from_url(raw_url).is_some() {
-            continue;
-        }
+    // Validation covers every address, independently of whether it was
+    // promoted, retained or bound. An endpoint may also be an intranet
+    // name or IPv6 literal, even if its password ended up on a Login.
+    let placeholder_sites: Vec<_> = placeholder_basic_auth_urls.iter().map(|u| normalize_domain_input(u).ok()).collect();
+    // On exchange a rejected scope address can survive only as a
+    // protected original. Validate it by the same rule as a fresh URL.
+    let originals = sections.iter().flat_map(|s| &s.fields).chain(&ungrouped_fields)
+        .filter(|field| field.retained_role == crate::RetainedFieldRole::Original)
+        .map(|field| &field.value)
+        .filter(|value| normalize_domain_input(value).is_err());
+    let mut non_sites = raw_urls.iter().zip(&raw_url_sites)
+        .filter_map(|(u, site)| site.is_none().then_some(u))
+        .chain(placeholder_basic_auth_urls.iter().zip(&placeholder_sites)
+            .filter_map(|(u, site)| site.is_none().then_some(u)))
+        .chain(originals);
+    // A raw URL and its protected original describe the same scope.
+    // Report the reason once per item, including on original-only reimport.
+    if non_sites.any(|url| !endpoint_addresses || extract_host_and_port_from_url(url).is_none()) {
         item_had_damaged_cred = true;
-        push_bounded_warning(
-            warnings,
-            format!("unsupported_credential_skipped:{warn_title}:invalid_url_scope"),
-        );
+        notices.add(InputIssue::InvalidUrl);
     }
 
-    // Preserve secondary addresses from multi-line structured `host` / `jumpHost` fields as
-    // `Server URL` / `Additional Jump Host` / `Database URL` without leaving newlines inside
-    // `dev_meta.host` or `dev_meta.jump_host` (`F1263`/`F1271`).
-    match item_kind {
-        "server" => {
-            for extra in &extra_server_hosts {
-                whole_urls.show(extra, "Server URL", &mut ungrouped_fields);
-            }
-            let mut seen_jumps: BTreeSet<String> = BTreeSet::new();
-            if !dev_meta.jump_host.is_empty() {
-                seen_jumps.insert(dev_meta.jump_host.clone());
-            }
-            for extra in &extra_server_jump_hosts {
-                if !extra.is_empty() && seen_jumps.insert(extra.clone()) {
-                    ungrouped_fields.push(extra_field("text", "Additional Jump Host", extra.clone()));
-                }
-            }
-        }
-        "database" => {
-            for extra in &extra_db_hosts {
-                whole_urls.show(extra, "Database URL", &mut ungrouped_fields);
-            }
-        }
-        _ => {}
+    if item_kind == "server" {
+        crate::providers::urls::append_jump_alternatives(
+            &dev_meta.jump_host, &extra_server_jump_hosts, &mut ungrouped_fields,
+        );
     }
 
     // Preserve explicit-port URLs (from `raw_urls` and placeholder `basic-auth`) that cannot be
@@ -875,48 +905,37 @@ pub(super) fn convert_cxf_item(
             }
         }
         if !placeholder_basic_auth_urls.is_empty() {
-            let mut existing_primary_hosts: BTreeSet<String> = if first_cred_declared_urls {
+            let mut existing_primary_hosts: BTreeSet<String> = if !primary_urls.is_empty() {
                 first_cred_domains_low.clone()
             } else {
-                raw_urls
-                    .iter()
-                    .filter_map(|u| normalize_domain_input(u).ok())
-                    .map(|host| host.to_ascii_lowercase())
-                    .collect()
+                explicit_domains_low.clone()
             };
-            for u_str in &placeholder_basic_auth_urls {
-                whole_urls.keep(u_str, &mut ungrouped_fields, &warn_title, warnings);
-                match normalize_domain_input(u_str) {
-                    Ok(host) => {
-                        let host_low = host.to_ascii_lowercase();
-                        let port_opt = extract_host_and_port_from_url(u_str).and_then(|(_, p)| p);
-                        let already_covered = match port_opt {
-                            Some(ref p) => saved_endpoints.contains(&(host_low.clone(), p.clone())),
-                            None => existing_primary_hosts.contains(&host_low),
-                        };
-                        if !already_covered && !url_has_embedded_userinfo(u_str) {
-                            whole_urls.show(u_str, "Additional URL", &mut ungrouped_fields);
-                            existing_primary_hosts.insert(host_low.clone());
-                            if let Some(p) = port_opt {
-                                saved_endpoints.insert((host_low, p));
-                            }
-                        }
+            for (u_str, site) in placeholder_basic_auth_urls.iter().zip(placeholder_sites) {
+                // The endpoint pass has already bound or retained these
+                // locations. WholeUrls still keeps protected originals.
+                whole_urls.keep(u_str, &mut ungrouped_fields, &mut notices);
+                if endpoint_addresses {
+                    continue;
+                }
+                let Some(host) = site else { continue };
+                let port_opt = extract_host_and_port_from_url(u_str).and_then(|(_, p)| p);
+                let already_covered = match &port_opt {
+                    Some(p) => saved_endpoints.contains(&(host.clone(), p.clone())),
+                    None => existing_primary_hosts.contains(&host),
+                };
+                if !already_covered && !url_has_embedded_userinfo(u_str) {
+                    whole_urls.show(u_str, "Additional URL", &mut ungrouped_fields);
+                    existing_primary_hosts.insert(host.clone());
+                    if let Some(p) = port_opt {
+                        saved_endpoints.insert((host, p));
                     }
-                    Err(_)
-                        if primary_has_explicit_scope
-                            && !(allow_endpoint_scope_hosts
-                                && extract_host_and_port_from_url(u_str).is_some()) =>
-                    {
-                        item_had_damaged_cred = true;
-                        push_bounded_warning(
-                            warnings,
-                            format!("unsupported_credential_skipped:{warn_title}:invalid_url_scope"),
-                        );
-                    }
-                    Err(_) => {}
                 }
             }
         }
+    }
+
+    for value in auxiliary_urls {
+        whole_urls.keep_auxiliary(&value, &mut ungrouped_fields, &mut notices);
     }
 
     if item_kind == "secureNote" && dev_meta.note_format.is_empty() {
@@ -953,9 +972,10 @@ pub(super) fn convert_cxf_item(
 
     let mut subtitle_used_as_title = false;
     if title.is_empty() && !item_kind.is_empty() {
-        title = if !primary_domain.is_empty() {
-            suggest_platform_name(&primary_domain, false, false)
-                .unwrap_or_else(|| primary_domain.clone())
+        title = if (!primary_domain.is_empty() || !dev_meta.host.is_empty())
+            && let Some(site) = crate::providers::urls::site_title(item_kind, &dev_meta.host, &primary_domain, &ungrouped_fields)
+        {
+            site
         } else if !subtitle.is_empty() {
             subtitle_used_as_title = true;
             subtitle.clone()
@@ -963,10 +983,24 @@ pub(super) fn convert_cxf_item(
             username.clone()
         } else if !dev_meta.host.trim().is_empty() {
             dev_meta.host.clone()
+        } else if let Some(host) = crate::providers::urls::retained_service_host(&ungrouped_fields) {
+            host
+        } else if item_had_damaged_cred && !matches!(item_kind, "server" | "database")
+            && let Some(host) = crate::providers::urls::stable_shown_host(
+                raw_urls.iter().chain(&placeholder_basic_auth_urls).map(String::as_str),
+            )
+        {
+            // A retained address can label an untitled account without
+            // becoming its primary connection or autofill site.
+            host
         } else if let Some(first_pk) = attached_passkeys.first().or_else(|| isolated_passkeys.first()) {
             first_pk.rp_id.clone()
         } else {
-            return Ok(Vec::new());
+            // A missing label says nothing about the content below.
+            // Preview and commit share the destination's default title.
+            crate::providers::urls::protected_endpoint_title(
+                item_kind, ungrouped_fields.iter().chain(sections.iter().flat_map(|s| &s.fields)),
+            ).unwrap_or_default()
         };
     }
 
@@ -1013,7 +1047,7 @@ pub(super) fn convert_cxf_item(
                 value: totp_secret.clone(),
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             },
         );
     }
@@ -1032,20 +1066,10 @@ pub(super) fn convert_cxf_item(
             || !username.is_empty()
             || !totp_secret.is_empty()
             || !notes.is_empty()
-            || !dev_meta.host.trim().is_empty()
-            || !dev_meta.port.trim().is_empty()
-            || !dev_meta.jump_host.trim().is_empty()
-            || !dev_meta.db_engine.trim().is_empty()
-            || !dev_meta.database_name.trim().is_empty()
-            || !dev_meta.ssl_mode.trim().is_empty()
-            || !dev_meta.provider.trim().is_empty()
-            || !dev_meta.endpoint.trim().is_empty()
-            || !dev_meta.expires_at.trim().is_empty()
-            || !dev_meta.env_prefix.trim().is_empty()
-            || !dev_meta.scope.trim().is_empty()
-            || !dev_meta.ssh_private_key.is_empty()
-            || !dev_meta.ssh_public_key.is_empty()
+            || dev_meta.has_content()
             || all_sections.iter().any(|s| !s.fields.is_empty())
+            || (declared_title && ((item_kind == "server" && has_explicit_server_marker)
+                || (item_kind == "database" && has_explicit_database_marker)))
             || (((item_kind == "login" && has_login_cred)
                 || (item_kind == "apiCredential" && (has_api_key || has_explicit_api_marker)))
                 && (!domains.is_empty() || !title.trim().is_empty())));
@@ -1063,6 +1087,9 @@ pub(super) fn convert_cxf_item(
     };
 
     if has_primary_content {
+        for reason in retained_values {
+            crate::providers::warn_retained_values(&title, reason, warnings);
+        }
         if current_item_count.saturating_add(out.len()) >= MAX_MIGRATION_ITEMS {
             return Err(MigrationError::TooManyItems);
         }
@@ -1116,8 +1143,8 @@ pub(super) fn convert_cxf_item(
         &primary_attached_rps,
         orphan_title,
         &declared_explicit_domains,
-        &raw_urls,
-        &raw_url_sites,
+        raw_urls.iter().zip(&raw_url_sites).enumerate()
+            .filter_map(|(index, url)| (!ownership.service_urls.contains(&index)).then_some(url)),
         passkey_login_fields,
         &mut out,
         &mut covered_explicit_domains,
@@ -1134,6 +1161,7 @@ pub(super) fn convert_cxf_item(
         );
     }
 
+    report_issues(notices, out.first().map_or(&warn_title, |item| &item.title), warnings);
     Ok(out)
 }
 
@@ -1178,7 +1206,9 @@ pub(super) fn read_scope_urls(
     (urls, damaged)
 }
 
-fn read_item_scope(raw: &JsonValue, warn_title: &str, warnings: &mut Vec<String>) -> ItemScope {
+fn read_item_scope(
+    raw: &JsonValue, warn_title: &str, warnings: &mut Vec<String>, notices: &mut ItemNotices,
+) -> ItemScope {
     let Some(scope) = raw.get("scope").filter(|v| !matches!(v, JsonValue::Null)) else {
         return ItemScope { declared: false, damaged: false, urls: Vec::new() };
     };
@@ -1197,7 +1227,7 @@ fn read_item_scope(raw: &JsonValue, warn_title: &str, warnings: &mut Vec<String>
         }
     };
     if apps_declared {
-        push_bounded_warning(warnings, format!("unsupported_credential_skipped:{warn_title}:android_app_scope"));
+        notices.add(InputIssue::AndroidAppScope);
     }
     ItemScope { declared: damaged || apps_declared || !urls.is_empty(), damaged, urls }
 }
@@ -1263,7 +1293,7 @@ fn fold_api_and_ssh_keys(
                 value: entry.key.clone(),
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             });
         } else if !entry.provider.is_empty() {
             ungrouped_fields.push(extra_field("text", format!("API Key {num} Provider"), entry.provider.clone()));
@@ -1348,136 +1378,6 @@ fn fold_api_and_ssh_keys(
         }
     }
     (api_username, api_secret, api_primary_range)
-}
-
-/// A Server or Database item is not filled in on web sites, so its addresses are not its
-/// sites: the first fills the host (and port) when the item has none, and any other that no
-/// split-off login covers is shown in a field of its own. Each address dealt with is noted
-#[derive(Default)]
-struct EndpointOutcome {
-    derived_port: bool,
-    suppressed_primary_urls: Vec<String>,
-}
-
-/// in `covered`.
-#[allow(clippy::too_many_arguments)]
-fn keep_endpoint_addresses(
-    item_kind: &str,
-    raw_urls: &[String],
-    first_cred_domains_low: &BTreeSet<String>,
-    dev_meta: &mut MigratedDevMeta,
-    whole_urls: &mut WholeUrls,
-    ungrouped_fields: &mut Vec<MigratedExtraField>,
-    isolated_passkeys: &[MigratedPasskey],
-    covered_explicit_domains: &mut BTreeSet<String>,
-) -> EndpointOutcome {
-    let mut outcome = EndpointOutcome::default();
-    let iso_pk_rps_owned: BTreeSet<String> = isolated_passkeys
-        .iter()
-        .map(|pk| pk.rp_id.trim().trim_end_matches('.').to_ascii_lowercase())
-        .filter(|rp| !rp.is_empty())
-        .collect();
-    let iso_pk_rps: BTreeSet<&str> = iso_pk_rps_owned.iter().map(String::as_str).collect();
-    let split_domain_covered = |norm_low: &str| -> bool {
-        let mut matched = false;
-        for_each_wanted_rp_of_site(norm_low, &iso_pk_rps, |_| matched = true);
-        matched
-    };
-    let url_field_label = if item_kind == "database" {
-        "Database URL"
-    } else {
-        "Server URL"
-    };
-    // Parse the structured display value once. It can itself be a URL or
-    // host:port; ownership uses the host, without rewriting the display field.
-    let (mut endpoint_host, inline_port) = extract_host_and_port_from_url(&dev_meta.host)
-        .unwrap_or_else(|| (dev_meta.host.trim().to_ascii_lowercase(), None));
-    let mut primary_db_path = if item_kind == "database" {
-        if !dev_meta.database_name.trim().is_empty() {
-            dev_meta.database_name.trim().to_string()
-        } else {
-            extract_url_path_trimmed(&dev_meta.host)
-        }
-    } else {
-        String::new()
-    };
-    for raw_url in raw_urls {
-        if let Some((host, port_opt)) = extract_host_and_port_from_url(raw_url) {
-            let norm_host = normalize_domain_input(raw_url)
-                .or_else(|_| normalize_domain_input(&host))
-                .unwrap_or_else(|_| host.clone());
-            let norm_low = norm_host.trim().trim_end_matches('.').to_ascii_lowercase();
-            // A split passkey can take the site, but cannot represent a server's
-            // port. An explicitly matching endpoint still belongs to the server.
-            let matches_host = endpoint_host.eq_ignore_ascii_case(&host)
-                || endpoint_host.eq_ignore_ascii_case(&norm_host);
-            if !matches_host && !first_cred_domains_low.contains(&norm_low) && split_domain_covered(&norm_low) {
-                // A split passkey login only holds the bare domain and cannot express an explicit
-                // port (`F1208`). Preserve the port-bearing address via `WholeUrls::show` without
-                // changing `dev_meta.host` or widening autofill `domains`.
-                if port_opt.is_some() && !url_has_embedded_userinfo(raw_url) {
-                    whole_urls.show(raw_url, url_field_label, ungrouped_fields);
-                }
-                continue;
-            }
-            if matches_host || dev_meta.host.trim().is_empty() {
-                let url_path = if item_kind == "database" {
-                    extract_url_path_trimmed(raw_url)
-                } else {
-                    String::new()
-                };
-                if !matches_host {
-                    endpoint_host = host.clone();
-                    dev_meta.host = host;
-                    // When backfilling a Database primary host from `scope.urls`, retain any
-                    // case-sensitive DB name and recognized scheme engine without overwriting
-                    // explicit fields (`F1288`).
-                    if item_kind == "database" {
-                        if dev_meta.database_name.trim().is_empty() && !url_path.is_empty() {
-                            dev_meta.database_name = url_path.clone();
-                            primary_db_path = url_path.clone();
-                        }
-                        if dev_meta.db_engine.trim().is_empty()
-                            && let Some(eng) = infer_db_engine_from_url(raw_url)
-                        {
-                            dev_meta.db_engine = eng.to_string();
-                        }
-                    }
-                }
-                let path_conflicts =
-                    item_kind == "database" && !url_path.is_empty() && url_path != primary_db_path;
-                let mut port_conflicts = false;
-                if !path_conflicts
-                    && let Some(p) = port_opt
-                {
-                    let declared = dev_meta.port.trim();
-                    let current = if declared.is_empty() { inline_port.as_deref() } else { Some(declared) };
-                    if let Some(existing) = current {
-                        port_conflicts = existing != p;
-                    } else {
-                        dev_meta.port = p;
-                        outcome.derived_port = true;
-                    }
-                }
-                // Preserve additional same-host different-port (`F488`) or different-DB-path
-                // (`F1289`) endpoints in non-autofill URL custom fields. They are shown in the
-                // clear, so they hold where the address points; the rest of it was kept whole above (`F612`).
-                if port_conflicts || path_conflicts {
-                    whole_urls.show(raw_url, url_field_label, ungrouped_fields);
-                } else {
-                    outcome.suppressed_primary_urls.push(raw_url.clone());
-                }
-                covered_explicit_domains.insert(norm_low);
-            } else {
-                whole_urls.show(raw_url, url_field_label, ungrouped_fields);
-                covered_explicit_domains.insert(norm_low);
-            }
-        }
-    }
-    if !endpoint_host.is_empty() {
-        covered_explicit_domains.insert(endpoint_host.to_ascii_lowercase());
-    }
-    outcome
 }
 
 /// Account grouping key for an isolated passkey: `(rp_id_low, exact_trimmed_user_name)` (`F300`).
@@ -1741,8 +1641,7 @@ fn hand_out_item_addresses(
     attached_passkeys: &[MigratedPasskey],
     isolated_passkeys: &[MigratedPasskey],
     whole_urls: &mut WholeUrls,
-    warn_title: &str,
-    warnings: &mut Vec<String>,
+    notices: &mut ItemNotices,
 ) -> (Vec<MigratedExtraField>, PasskeyAccountFields) {
     let staying_rps: BTreeSet<String> =
         attached_passkeys.iter().map(|pk| pk.rp_id.to_ascii_lowercase()).collect();
@@ -1786,10 +1685,10 @@ fn hand_out_item_addresses(
                 if let (Some(urls), Some(fields)) =
                     (pk_account_urls.get_mut(idx), pk_account_fields.get_mut(idx))
                 {
-                    urls.keep(raw_url, fields, warn_title, warnings);
+                    urls.keep(raw_url, fields, notices);
                 }
             }
-            None => whole_urls.keep(raw_url, &mut own_url_fields, warn_title, warnings),
+            None => whole_urls.keep(raw_url, &mut own_url_fields, notices),
         }
     }
     let mut passkey_login_fields = PasskeyAccountFields::new();
@@ -1813,14 +1712,13 @@ struct Emitting<'a> {
 
 /// Each account of passkeys alone becomes a login, with the addresses it was handed.
 #[allow(clippy::too_many_arguments)]
-fn emit_passkey_accounts(
+fn emit_passkey_accounts<'a>(
     e: &Emitting,
     isolated_passkeys: Vec<MigratedPasskey>,
     primary_attached_rps: &[String],
     orphan_title: &str,
     declared_explicit_domains: &[String],
-    raw_urls: &[String],
-    raw_url_sites: &[Option<String>],
+    login_urls: impl Iterator<Item = (&'a String, &'a Option<String>)>,
     mut passkey_login_fields: PasskeyAccountFields,
     out: &mut Vec<MigratedVaultItem>,
     covered_explicit_domains: &mut BTreeSet<String>,
@@ -1853,7 +1751,7 @@ fn emit_passkey_accounts(
         .copied()
         .chain(primary_attached_rps.iter().map(String::as_str))
         .collect();
-    if !by_rp_user.is_empty() && (!declared_explicit_domains.is_empty() || !raw_urls.is_empty()) {
+    if !by_rp_user.is_empty() {
         let mut seen_domains: BTreeSet<String> = BTreeSet::new();
         for (idx, d) in declared_explicit_domains.iter().enumerate() {
             let d_low = d.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -1868,7 +1766,7 @@ fn emit_passkey_accounts(
         // RP once so every split passkey account preserves its explicit port without widening
         // autofill domains or scanning quadratically.
         let mut seen_host_port: BTreeSet<(&str, String)> = BTreeSet::new();
-        for (u_str, site_opt) in raw_urls.iter().zip(raw_url_sites) {
+        for (u_str, site_opt) in login_urls {
             if WholeUrls::says_more(u_str) || url_has_embedded_userinfo(u_str) {
                 continue;
             }
@@ -2023,7 +1921,7 @@ fn extra_field(field_type: &str, label: impl Into<String>, value: impl Into<Stri
         value: value.into(),
         region: String::new(),
         postal: String::new(),
-        is_primary_username: false,
+        ..Default::default()
     }
 }
 
@@ -2042,7 +1940,7 @@ fn push_ssh_key_fields(fields: &mut Vec<MigratedExtraField>, dev_meta: &Migrated
 ///
 /// Checks `wanted.contains(suffix)` BEFORE running PSL validation and allocates nothing for
 /// suffixes nobody asked for.
-fn for_each_wanted_rp_of_site<'a>(
+pub(super) fn for_each_wanted_rp_of_site<'a>(
     site_low: &'a str,
     wanted: &BTreeSet<&str>,
     mut on_match: impl FnMut(&'a str),
@@ -2152,6 +2050,18 @@ impl SiteTakers {
 /// Extracts `(host, optional_port)` from a scope URL or `host:port` string for non-autofill
 /// Server / Database host backfill (`F477`).
 pub(crate) fn extract_host_and_port_from_url(raw: &str) -> Option<(String, Option<String>)> {
+    parse_endpoint(raw, crate::domain::validate_normalized_host)
+}
+
+// Only the service editor and resolution of existing service metadata use
+// this policy. File import and password scopes keep their own restrictions.
+pub(crate) fn service_endpoint(raw: &str) -> Option<(String, Option<String>)> {
+    parse_endpoint(raw, crate::domain::validate_ascii_hostname)
+}
+
+type HostValidator = fn(&str) -> Result<(), &'static str>;
+
+fn parse_endpoint(raw: &str, validate: HostValidator) -> Option<(String, Option<String>)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return None;
@@ -2159,7 +2069,7 @@ pub(crate) fn extract_host_and_port_from_url(raw: &str) -> Option<(String, Optio
     // Use the same authority boundary as `normalize_domain_input` and URL preservation:
     // reject whitespace/backslashes in the authority, not in the path/query/fragment (`F1206`).
     let (prefix, authority, _) = crate::providers::urls::split_url_authority(trimmed);
-    if let Some(scheme) = prefix.strip_suffix("://")
+    if let Some(scheme) = prefix.strip_suffix("://").map(crate::providers::database::driver_name)
         && (!scheme.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
             || !scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
             || crate::domain::is_rejected_non_host_scheme(scheme))
@@ -2183,9 +2093,49 @@ pub(crate) fn extract_host_and_port_from_url(raw: &str) -> Option<(String, Optio
         .map(|(_, h)| h)
         .unwrap_or(authority)
         .trim();
-    if host_port.is_empty() {
+    if !host_port.contains(',') {
+        return parse_single_host_port(host_port, validate);
+    }
+    if !crate::providers::database::accepts_seed_list(prefix) || authority.matches('@').count() > 1 {
         return None;
     }
+    let mut seeds = String::with_capacity(host_port.len());
+    for seed in host_port.split(',') {
+        let (host, port) = parse_seed_with(seed, validate)?;
+        if !seeds.is_empty() {
+            seeds.push(',');
+        }
+        if host.contains(':') {
+            seeds.push('[');
+            seeds.push_str(&host);
+            seeds.push(']');
+        } else {
+            seeds.push_str(&host);
+        }
+        if let Some(port) = port {
+            seeds.push(':');
+            seeds.push_str(&port);
+        }
+    }
+    Some((seeds, None))
+}
+
+// 1Password uses commas both between URLs and inside supported seed
+// lists. Use the same node grammar when identifying those boundaries.
+pub(crate) fn parse_seed(seed: &str) -> Option<(String, Option<String>)> {
+    parse_seed_with(seed, crate::domain::validate_normalized_host)
+}
+
+fn parse_seed_with(seed: &str, validate: HostValidator) -> Option<(String, Option<String>)> {
+    if seed.contains(['@', '\\']) || seed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let (host, port) = parse_single_host_port(seed, validate)?;
+    if host.contains(':') && !seed.starts_with('[') { return None; }
+    Some((host, port))
+}
+
+fn parse_single_host_port(host_port: &str, validate: HostValidator) -> Option<(String, Option<String>)> {
     let parse_strict_port = crate::providers::urls::parse_strict_port;
     let (host_raw, is_bracketed, port_opt) = if let Some(bracketed) = host_port.strip_prefix('[') {
         let (ipv6, rest) = bracketed.split_once(']')?;
@@ -2223,7 +2173,8 @@ pub(crate) fn extract_host_and_port_from_url(raw: &str) -> Option<(String, Optio
     if host_clean.is_empty() || host_clean.len() > 253 || host_clean.contains([':', '[', ']']) {
         return None;
     }
-    if let Ok(norm) = normalize_domain_input(host_clean) {
+    let norm = host_clean.to_ascii_lowercase();
+    if validate(&norm).is_ok() {
         return Some((norm, port_opt));
     }
     // Allow internal single-label ASCII hostnames (e.g. `pg-primary:5432`).
@@ -2234,7 +2185,7 @@ pub(crate) fn extract_host_and_port_from_url(raw: &str) -> Option<(String, Optio
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-');
     if is_single_label_internal {
-        Some((host_clean.to_ascii_lowercase(), port_opt))
+        Some((norm, port_opt))
     } else {
         None
     }
@@ -2243,7 +2194,7 @@ pub(crate) fn extract_host_and_port_from_url(raw: &str) -> Option<(String, Optio
 /// Resolved network endpoint extracted from a Server or Database item's display `host`
 /// and explicit `port` (`F1255`/`F1256`).
 ///
-/// Explicit `raw_port` always takes precedence over any inline port in `raw_host`.
+/// Explicit `raw_port` takes precedence over any inline port in `raw_host`.
 /// `host` holds the bare host (for SSH commands and dedup), while `uri_host` brackets
 /// IPv6 literals for RFC 3986 database connection URIs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -2251,6 +2202,14 @@ pub struct ResolvedDevEndpoint {
     pub host: String,
     pub uri_host: String,
     pub port: String,
+}
+
+impl ResolvedDevEndpoint {
+    /// Keep a malformed, visible source port available for inspection.
+    /// This text is never an input to a command, editor address or DSN.
+    pub fn display_port<'a>(&'a self, public_port: &'a str) -> &'a str {
+        crate::providers::urls::invalid_port(public_port).unwrap_or(&self.port)
+    }
 }
 
 /// Resolves the effective network endpoint from a Server/Database display `host` and
@@ -2265,7 +2224,7 @@ pub fn resolve_dev_endpoint(raw_host: &str, raw_port: &str) -> ResolvedDevEndpoi
         .next()
         .unwrap_or("");
     let normalized_explicit_port = crate::providers::urls::parse_strict_port(raw_port.trim());
-    let (host, port) = if let Some((h, inline_port)) = extract_host_and_port_from_url(primary_host) {
+    let (host, port) = if let Some((h, inline_port)) = service_endpoint(primary_host) {
         let p = normalized_explicit_port.unwrap_or_else(|| inline_port.unwrap_or_default());
         (h, p)
     } else {
@@ -2283,81 +2242,6 @@ pub fn resolve_dev_endpoint(raw_host: &str, raw_port: &str) -> ResolvedDevEndpoi
         host,
         uri_host,
         port,
-    }
-}
-
-/// Canonical Keyfold database engine name inferred from a valid DSN URL scheme (`F1288`/`F1291`),
-/// or `None` when the URL has no recognized database scheme.
-pub fn infer_db_engine_from_url(raw_host: &str) -> Option<&'static str> {
-    let primary = crate::providers::urls::address_lines(raw_host)
-        .next()
-        .unwrap_or("");
-    if primary.is_empty() || extract_host_and_port_from_url(primary).is_none() {
-        return None;
-    }
-    let (prefix, _, _) = crate::providers::urls::split_url_authority(primary);
-    let scheme = prefix
-        .strip_suffix("://")
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if scheme.contains("redis") {
-        Some("Redis")
-    } else if scheme.contains("mongo") {
-        Some("MongoDB")
-    } else if scheme.contains("mysql") || scheme.contains("mariadb") {
-        Some("MySQL")
-    } else if scheme.contains("postgres") || scheme == "pg" {
-        Some("PostgreSQL")
-    } else {
-        None
-    }
-}
-
-/// Effective database engine, case-sensitive database name, and known-engine default port
-/// resolved with explicit fields taking precedence over DSN scheme/path in `raw_host`
-/// (`F1275`/`F1276`/`F1291`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ResolvedDevDatabase {
-    pub db_engine: String,
-    pub database_name: String,
-    pub default_port: &'static str,
-}
-
-pub fn resolve_dev_database(
-    raw_host: &str,
-    raw_db_engine: &str,
-    raw_db_name: &str,
-) -> ResolvedDevDatabase {
-    let explicit_engine = raw_db_engine.trim();
-    let db_engine = if !explicit_engine.is_empty() {
-        explicit_engine.to_string()
-    } else {
-        infer_db_engine_from_url(raw_host)
-            .unwrap_or("")
-            .to_string()
-    };
-    let explicit_db = raw_db_name.trim();
-    let database_name = if !explicit_db.is_empty() {
-        explicit_db.to_string()
-    } else {
-        extract_url_path_trimmed(raw_host)
-    };
-    let eng_low = db_engine.to_ascii_lowercase();
-    let default_port = if eng_low.contains("redis") {
-        "6379"
-    } else if eng_low.contains("mongo") {
-        "27017"
-    } else if eng_low.contains("mysql") || eng_low.contains("mariadb") {
-        "3306"
-    } else if eng_low.contains("postgres") || eng_low == "pg" {
-        "5432"
-    } else {
-        ""
-    };
-    ResolvedDevDatabase {
-        db_engine,
-        database_name,
-        default_port,
     }
 }
 
@@ -2397,14 +2281,12 @@ pub fn resolve_dev_jump_host(raw_jump_host: &str) -> String {
     if primary.is_empty() {
         return String::new();
     }
-    if let Some(parts) = crate::providers::urls::split_valid_jump_hops(primary) {
-        let resolved: Option<Vec<String>> =
-            parts.into_iter().map(resolve_single_jump_hop).collect();
-        if let Some(hops) = resolved {
-            return hops.join(",");
-        }
-    }
-    resolve_single_jump_hop(primary).unwrap_or_else(|| primary.to_string())
+    crate::providers::urls::jump_hops(primary)
+        .into_iter()
+        .map(resolve_single_jump_hop)
+        .collect::<Option<Vec<_>>>()
+        .map(|hops| hops.join(","))
+        .unwrap_or_default()
 }
 
 /// Appends all non-empty primary API credential metadata into ungrouped custom fields when an item
@@ -2426,7 +2308,7 @@ pub(super) fn append_primary_api_fields(
             value: api_secret.to_string(),
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
     if !api_username.is_empty() {
@@ -2565,8 +2447,8 @@ mod tests {
             let preview = import(&item).expect("preview");
             let it = preview.items.first().expect("item");
             assert_eq!(it.item_kind, "database");
-            // The database address is the database group's own, or nothing: never the server's.
-            assert_eq!(it.dev_meta.host, if database_first { "db.example" } else { "" });
+            // The database group owns the connection in either order.
+            assert_eq!(it.dev_meta.host, "db.example");
             let dump = format!("{:?}", it.to_json());
             assert!(dump.contains("db.example"), "database first: {database_first}: {dump}");
             assert!(dump.contains("jump.example"), "database first: {database_first}: {dump}");
@@ -2776,7 +2658,7 @@ mod tests {
     }
 
     #[test]
-    fn a_totp_credential_without_a_seed_says_what_it_leaves_behind() {
+    fn a_totp_credential_without_a_seed_reports_the_reason_even_without_an_issuer() {
         let item = |extra: &str| {
             format!(
                 r#"{{"id":"aQ","title":"T","credentials":[
@@ -2786,10 +2668,10 @@ mod tests {
         };
         let warned = |doc: &str| {
             let preview = import(doc).expect("preview");
-            preview.summary.warnings.iter().any(|w| w.ends_with(":totp_without_secret"))
+            preview.summary.warnings.iter().any(|w| w == "review_input:totp_without_secret:T")
         };
         assert!(warned(&item(r#","issuer":"Corp","username":"recovery""#)));
-        assert!(!warned(&item("")));
+        assert!(warned(&item("")));
     }
 
     #[test]

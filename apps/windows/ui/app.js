@@ -8,12 +8,40 @@ const t = (key, params) => (window.KeyfoldI18n ? window.KeyfoldI18n.t(key, param
 // The migration core names its own refusals by code. Each code has a text in every UI language.
 const MERGE_ERROR_KEYS = {
   'merge.passkey_conflict': 'migrate.errPasskeyConflict',
-  'merge.damaged_source_item': 'migrate.errDamagedSourceItem',
   'merge.target_changed': 'migrate.errTargetChanged',
   'merge.target_missing': 'migrate.errTargetMissing',
   'merge.store_unreadable': 'migrate.errStoreUnreadable',
   'merge.session_closed': 'migrate.errSessionClosed'
 };
+function migrationWarningMessage(warning) {
+  if (warning === 'credential_not_imported') return t('migrate.credentialSkipped');
+  const separator = warning.indexOf(':');
+  if (separator < 0) return warning;
+  const title = warning.slice(separator + 1) || t('migrate.untitledItem');
+  const kind = warning.slice(0, separator);
+  switch (kind) {
+    case 'empty_password_conflict': return t('migrate.emptyPasswordConflict', { title });
+    case 'multiple_connections': return t('migrate.reviewConnections', { title });
+    case 'url_embedded_userinfo': return t('migrate.protectedURL', { title });
+    case 'review_input':
+    case 'retained_values': {
+      const split = title.indexOf(':');
+      if (split < 0) return warning;
+      const reason = title.slice(0, split);
+      const name = title.slice(split + 1) || t('migrate.untitledItem');
+      if (kind === 'review_input') return t('migrate.reviewInput.' + reason, { title: name });
+      return t('migrate.reviewValues', { field: t('migrate.reviewField.' + reason), title: name });
+    }
+    default: return warning;
+  }
+}
+function migrationWarningsHtml(warnings) {
+  const line = (warning) => `<div>• ${esc(migrationWarningMessage(warning))}</div>`;
+  const summary = warnings.slice(0, 8).map(line).join('');
+  if (warnings.length <= 8) return summary;
+  return summary + `<details><summary style="cursor:pointer">${esc(t('migrate.showMoreWarnings'))}</summary>
+    <div style="max-height:220px;overflow:auto">${warnings.slice(8).map(line).join('')}</div></details>`;
+}
 function localizeMergeError(message) {
   return Object.entries(MERGE_ERROR_KEYS).reduce(
     (text, [code, key]) => text.split(code).join(t(key)),
@@ -178,26 +206,35 @@ function beginSensitiveCopy() {
 }
 
 async function copySensitive(secret, label, accountId = null, {
-  stillValid = beginSensitiveCopy(), otpWindow, sessionEpoch = state?.sessionEpoch
+  stillValid = beginSensitiveCopy(), otpWindow, sessionEpoch = state?.sessionEpoch, sshCommand = false
 } = {}) {
-  if (!stillValid()) return;
+  const current = () => stillValid() && state?.isUnlocked && state.sessionEpoch === sessionEpoch;
+  if (!current()) return;
   let nativeCopied = false;
   try {
     const response = await api('/api/clipboard/copy', {
-      secret, ttlSeconds: 45, accountId, otpWindow, sessionEpoch, copySequence: copySensitiveSeq
+      secret, ttlSeconds: 45, accountId, otpWindow, sessionEpoch, copySequence: copySensitiveSeq, sshCommand
     });
     if (response?.expired || response?.superseded) return;
     nativeCopied = response?.copied === true;
+    if (sshCommand) secret = response?.sshCommand;
   } catch {}
   // Re-verify session/expiry/superseding copy before touching fallback clipboard (`F939`),
   // and skip redundant WebView clipboard writes when the native ephemeral clipboard succeeded.
-  if (!stillValid()) return;
+  if (!current()) return;
   if (!nativeCopied) {
+    if (sshCommand && !secret) {
+      showToast(t('app.copyFailed'));
+      return;
+    }
     try {
       await navigator.clipboard.writeText(secret);
-    } catch { return; }
+    } catch {
+      if (current()) showToast(t('app.copyFailed'));
+      return;
+    }
   }
-  if (stillValid()) {
+  if (current()) {
     showToast(t(nativeCopied ? 'app.copiedEphemeral' : 'app.copied', { label, seconds: 45 }));
   }
 }
@@ -244,44 +281,8 @@ function computeQuickCopy(acc) {
     }
     if (acc.password) return { label: t('dev.quickCopyExport'), hint: `export ${p}_API_KEY='••••••'`, value: `export ${p}_API_KEY='${acc.password}'` };
   }
-  if (kind === 'server' && m.host) {
-    const ep = acc.resolvedEndpoint || {};
-    const host = (ep.host || m.host || '').trim();
-    if (!host) return null;
-    const port = (ep.port !== undefined ? ep.port : (m.port || '')).trim();
-    const user = acc.username || 'root';
-    const pArg = port && port !== '22' ? ` -p ${port}` : '';
-    const jump = String(ep.jumpHost !== undefined ? ep.jumpHost : (m.jumpHost || '')).trim();
-    const jArg = jump ? ` -J ${jump}` : '';
-    const cmd = `ssh${jArg} ${user}@${host}${pArg}`;
-    return { label: t('dev.quickCopySsh'), hint: cmd, value: cmd };
-  }
-  if (kind === 'database' && m.host) {
-    const ep = acc.resolvedEndpoint || {};
-    const host = (ep.uriHost || ep.host || m.host || '').trim();
-    if (!host) return null;
-    const port = (ep.port !== undefined ? ep.port : (m.port || '')).trim();
-    // Credentials are optional: leave them out of the URL instead of printing `:@`.
-    const dbAuth = (masked) => (acc.username
-      ? `${acc.username}${acc.password ? `:${masked ? '••••' : acc.password}` : ''}@`
-      : '');
-    const eng = (ep.dbEngine || m.dbEngine || 'PostgreSQL').toLowerCase();
-    const db = (ep.databaseName !== undefined ? ep.databaseName : (m.databaseName || '')).trim();
-    if (eng.includes('redis')) {
-      const p = port || '6379';
-      return { label: t('dev.quickCopyDb'), hint: `redis://${acc.password ? ':••••@' : ''}${host}:${p}/${db || '0'}`, value: `redis://${acc.password ? `:${acc.password}@` : ''}${host}:${p}/${db || '0'}` };
-    }
-    if (eng.includes('mongo')) {
-      const p = port || '27017';
-      return { label: t('dev.quickCopyDb'), hint: `mongodb://${dbAuth(true)}${host}:${p}/${db}`, value: `mongodb://${dbAuth(false)}${host}:${p}/${db}` };
-    }
-    if (eng.includes('mysql') || eng.includes('maria')) {
-      const p = port || '3306';
-      return { label: t('dev.quickCopyDb'), hint: `mysql://${dbAuth(true)}${host}:${p}/${db}`, value: `mysql://${dbAuth(false)}${host}:${p}/${db}` };
-    }
-    const p = port || '5432';
-    const ssl = m.sslMode ? `?sslmode=${m.sslMode}` : '';
-    return { label: t('dev.quickCopyDb'), hint: `postgresql://${dbAuth(true)}${host}:${p}/${db}${ssl}`, value: `postgresql://${dbAuth(false)}${host}:${p}/${db}${ssl}` };
+  if (kind === 'server' && acc.resolvedEndpoint?.sshHint) {
+    return { label: t('dev.quickCopySsh'), hint: acc.resolvedEndpoint.sshHint, sshCommand: true };
   }
   if (kind === 'secureNote' && acc.notes) {
     return { label: t('dev.quickCopyNote'), hint: `${(m.noteFormat || 'TEXT').toUpperCase()} · ${acc.notes.length}`, value: acc.notes };
@@ -670,8 +671,8 @@ function renderDetailColumn() {
   const showPw = Boolean(acc.password);
 
   const metaRows = [];
-  const addMeta = (label, val, mono = false) => {
-    const clean = String(val || '').trim();
+  const addMeta = (label, val, mono = false, preserveSpaces = false) => {
+    const clean = preserveSpaces ? String(val || '') : String(val || '').trim();
     if (clean) metaRows.push({ label, val: clean, mono });
   };
   if (kind === 'apiCredential') {
@@ -683,14 +684,15 @@ function renderDetailColumn() {
     addMeta('关联控制台域名', itemDomains(acc).join(', '), true);
   } else if (kind === 'server') {
     addMeta('主机地址 (Host / IP)', m.host, true);
-    addMeta('端口 (Port)', m.port || '22', true);
+    addMeta('端口 (Port)', acc.resolvedEndpoint?.sshDisplayPort, true);
     addMeta('跳板机 (JumpHost)', m.jumpHost, true);
     addMeta('SSH 公钥', m.sshPublicKey, true);
   } else if (kind === 'database') {
-    addMeta('数据库引擎', m.dbEngine);
-    addMeta('主机地址', m.host, true);
-    addMeta('端口', m.port, true);
-    addMeta('数据库名', m.databaseName, true);
+    const ep = acc.resolvedEndpoint ?? m;
+    addMeta('数据库引擎', ep.dbEngine);
+    addMeta('主机地址', ep.host, true);
+    addMeta('端口', ep.dbDisplayPort ?? ep.port, true);
+    addMeta('数据库名', ep.databaseName, true, true);
     addMeta('SSL 模式', m.sslMode, true);
   } else if (kind === 'secureNote') {
     addMeta('内容格式', (m.noteFormat || 'TEXT').toUpperCase(), true);
@@ -991,7 +993,8 @@ function renderDetailColumn() {
     });
   });
   $('btnRevealPw')?.addEventListener('click', () => { revealPassword = !revealPassword; renderDetailColumn(); });
-  $('btnQuickCopy')?.addEventListener('click', () => copySensitive(snippet.value, snippet.label, acc.id));
+  if (snippet) $('btnQuickCopy')?.addEventListener('click', () =>
+    copySensitive(snippet.value ?? '', snippet.label, acc.id, { sshCommand: snippet.sshCommand }));
   $('btnRevealSsh')?.addEventListener('click', () => { revealSshKey = !revealSshKey; renderDetailColumn(); });
   $('btnCopySsh')?.addEventListener('click', () => copySensitive(m.sshPrivateKey, 'SSH 私钥 PEM', acc.id));
   $('btnCopyNote')?.addEventListener('click', () => copySensitive(acc.notes, '加密正文', acc.id));
@@ -1392,7 +1395,7 @@ function filterLifecycleItems(list) {
       doms.some((d) => d.toLowerCase().includes(q)) ||
       String(m.provider || '').toLowerCase().includes(q) ||
       String(m.host || '').toLowerCase().includes(q) ||
-      String(m.databaseName || '').toLowerCase().includes(q)
+      String(it.resolvedEndpoint?.databaseName ?? m.databaseName ?? '').toLowerCase().includes(q)
     );
   });
 }
@@ -1912,7 +1915,9 @@ async function updateConnection() {
       return;
     }
     // Refresh even if the entire import took place while this window was hidden.
-    if (state.isImportInProgress || status.importGeneration !== state.importGeneration) {
+    const previewChanged = nav === 'migration' && migrationState.preview &&
+      status.contentGeneration !== state.contentGeneration;
+    if (state.isImportInProgress || status.importGeneration !== state.importGeneration || previewChanged) {
       await refreshAll();
       return;
     }
@@ -2726,6 +2731,13 @@ function openCreateIdentityModal() {
         groups: receipt.emergencyKitGroups,
         createdAtMs: Date.now()
       }));
+      // Creating the identity starts a new unlocked session. Retire
+      // old copy requests before exposing the new receipt's actions.
+      await refreshAll();
+      if (!state?.isUnlocked || state.sessionEpoch !== receipt.sessionEpoch) {
+        closeModal();
+        return;
+      }
       showModal(t('auth.emergencyKitTitle'), `
         <p style="font-size:13px;color:var(--sub);margin:0 0 12px">${esc(t('auth.emergencyKitSub'))}</p>
         <div class="kit-grid">${receipt.emergencyKitGroups.map((g, i) => `<div class="kit-cell"><span>#${String(i + 1).padStart(2, '0')}</span><strong>${esc(g)}</strong></div>`).join('')}</div>
@@ -2770,39 +2782,6 @@ function openCreateIdentityModal() {
   });
 }
 
-function defaultDbPort(engine) {
-  const lower = String(engine || '').trim().toLowerCase();
-  if (lower.includes('mysql') || lower.includes('maria')) return '3306';
-  if (lower.includes('redis')) return '6379';
-  if (lower.includes('mongo')) return '27017';
-  return '5432';
-}
-
-function splitHostPort(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return { host: '', port: '' };
-  if (trimmed.startsWith('[')) {
-    const closeIdx = trimmed.indexOf(']');
-    if (closeIdx > 0) {
-      const h = trimmed.slice(1, closeIdx);
-      const after = trimmed.slice(closeIdx + 1);
-      if (after.startsWith(':')) {
-        const p = after.slice(1);
-        if (/^\d{1,5}$/.test(p)) return { host: h, port: p };
-      }
-      return { host: h, port: '' };
-    }
-  }
-  const colons = trimmed.split(':').length - 1;
-  if (colons === 1) {
-    const idx = trimmed.lastIndexOf(':');
-    const h = trimmed.slice(0, idx).trim();
-    const p = trimmed.slice(idx + 1).trim();
-    if (/^\d{1,5}$/.test(p)) return { host: h, port: p };
-  }
-  return { host: trimmed, port: '' };
-}
-
 function formatServerAddress(meta = {}, resolvedEndpoint = null) {
   if (resolvedEndpoint) {
     const h = String(resolvedEndpoint.host || '').trim();
@@ -2819,36 +2798,17 @@ function formatServerAddress(meta = {}, resolvedEndpoint = null) {
   return h.includes(':') && !h.startsWith('[') ? `[${h}]:${p}` : `${h}:${p}`;
 }
 
-function applyServerAddress(baseMeta, raw, currentUsername) {
-  let resolvedUser = String(currentUsername || '').trim();
-  let s = String(raw || '').trim();
-  if (s.toLowerCase().startsWith('ssh://')) s = s.slice(6);
-  const slashIdx = s.indexOf('/');
-  if (slashIdx >= 0) s = s.slice(0, slashIdx);
-  const atIdx = s.lastIndexOf('@');
-  if (atIdx >= 0) {
-    const u = s.slice(0, atIdx).trim();
-    if (!resolvedUser && u) resolvedUser = u;
-    s = s.slice(atIdx + 1);
-  }
-  const { host, port } = splitHostPort(s);
-  return {
-    meta: { ...baseMeta, host, port: host ? (port || '22') : '' },
-    username: resolvedUser
-  };
-}
-
 function formatDatabaseAddress(meta = {}, resolvedEndpoint = null) {
   const db = String(
     resolvedEndpoint && resolvedEndpoint.databaseName !== undefined
-      ? resolvedEndpoint.databaseName
+      ? (resolvedEndpoint.dbUriPath ?? resolvedEndpoint.databaseName)
       : (meta.databaseName || '')
   ).trim();
   if (resolvedEndpoint) {
     const uriHost = String(resolvedEndpoint.uriHost || resolvedEndpoint.host || '').trim();
     if (!uriHost) return '';
     const p = String(resolvedEndpoint.port || '').trim();
-    const hostPart = p ? `${uriHost}:${p}` : uriHost;
+    const hostPart = (resolvedEndpoint.dbHostPrefix || '') + (p ? `${uriHost}:${p}` : uriHost);
     return db ? `${hostPart}/${db}` : hostPart;
   }
   const h = String(meta.host || '').trim();
@@ -2858,80 +2818,8 @@ function formatDatabaseAddress(meta = {}, resolvedEndpoint = null) {
   return db ? `${hostPart}/${db}` : hostPart;
 }
 
-function safePercentDecode(s) {
-  try { return decodeURIComponent(s); } catch { return s; }
-}
-
-function applyDatabaseAddress(baseMeta, raw, selectedEngine, currentUsername, currentPassword) {
-  const meta = { ...baseMeta };
-  let engine = String(selectedEngine || '').trim() || String(meta.dbEngine || '').trim();
-  let resolvedUser = String(currentUsername || '').trim();
-  let resolvedPass = String(currentPassword || '');
-  let s = String(raw || '').trim();
-
-  const schemeIdx = s.indexOf('://');
-  if (schemeIdx >= 0) {
-    const scheme = s.slice(0, schemeIdx).toLowerCase();
-    if (scheme.startsWith('postgres')) engine = 'PostgreSQL';
-    else if (scheme.startsWith('mysql') || scheme.startsWith('maria')) engine = 'MySQL';
-    else if (scheme.startsWith('redis')) {
-      engine = 'Redis';
-      if (scheme === 'rediss' && !meta.sslMode) meta.sslMode = 'require';
-    } else if (scheme.startsWith('mongo')) engine = 'MongoDB';
-    s = s.slice(schemeIdx + 3);
-  }
-
-  const qIdx = s.indexOf('?');
-  if (qIdx >= 0) {
-    const query = s.slice(qIdx + 1);
-    s = s.slice(0, qIdx);
-    for (const pair of query.split('&')) {
-      const eq = pair.indexOf('=');
-      if (eq <= 0) continue;
-      const k = pair.slice(0, eq).toLowerCase();
-      const v = safePercentDecode(pair.slice(eq + 1));
-      if (k === 'sslmode' && v) meta.sslMode = v;
-      else if ((k === 'ssl' || k === 'tls') && (v.toLowerCase() === 'true' || v === '1') && !meta.sslMode) {
-        meta.sslMode = 'require';
-      }
-    }
-  }
-
-  let dbName = '';
-  const slashIdx = s.indexOf('/');
-  if (slashIdx >= 0) {
-    dbName = s.slice(slashIdx + 1).trim().replace(/^\/+|\/+$/g, '');
-    s = s.slice(0, slashIdx);
-  }
-
-  const atIdx = s.lastIndexOf('@');
-  if (atIdx >= 0) {
-    const userInfo = s.slice(0, atIdx);
-    s = s.slice(atIdx + 1);
-    const colonIdx = userInfo.indexOf(':');
-    if (colonIdx >= 0) {
-      const u = safePercentDecode(userInfo.slice(0, colonIdx));
-      const pw = safePercentDecode(userInfo.slice(colonIdx + 1));
-      if (!resolvedUser && u) resolvedUser = u;
-      if (!resolvedPass && pw) resolvedPass = pw;
-    } else {
-      const u = safePercentDecode(userInfo);
-      if (!resolvedUser && u) resolvedUser = u;
-    }
-  }
-
-  const { host, port } = splitHostPort(s);
-  if (!engine) {
-    if (port === '3306') engine = 'MySQL';
-    else if (port === '6379') engine = 'Redis';
-    else if (port === '27017') engine = 'MongoDB';
-    else if (port === '5432') engine = 'PostgreSQL';
-  }
-  meta.dbEngine = engine;
-  meta.host = host;
-  meta.port = !host ? '' : (port || (engine ? defaultDbPort(engine) : ''));
-  meta.databaseName = dbName;
-  return { meta, username: resolvedUser, password: resolvedPass };
+function databaseEditorMeta(baseMeta = {}, raw = '') {
+  return { ...baseMeta, dbEditorAddress: raw };
 }
 
 function openVaultEditorModal(existingVault = null) {
@@ -3123,11 +3011,65 @@ function openVaultManagerModal() {
   }));
 }
 
+// A single-line input strips pasted line breaks before the input event.
+// Keep free text editable as lines even when the initial value is short.
+function itemTextControl(attributes) {
+  return `<textarea ${attributes} rows="1" data-item-text autocomplete="off" spellcheck="false"></textarea>`;
+}
+
+// A textarea exposes LF regardless of the original line endings. Splice
+// just the changed range into the raw value. Undo can restore the complete
+// initial text even after every character has been removed.
+function editedItemText(original, text, previous, selection, caret) {
+  if (!original?.includes('\r')) return text;
+  if (text === original || text === original.replace(/\r\n?/g, '\n')) return original;
+  const before = previous.replace(/\r\n?/g, '\n');
+  if (text === before) return previous;
+  // Equal lines can have different separators. Neither unchanged run
+  // may cross the selected range, even when the visible text repeats.
+  const leftLimit = selection ? Math.min(selection.start, caret) : before.length;
+  let start = 0, end = before.length, nextEnd = text.length;
+  while (start < leftLimit && start < end && before[start] === text[start]) start++;
+  const rightLimit = Math.max(start, selection?.end ?? 0);
+  while (end > rightLimit && nextEnd > start && before[end - 1] === text[nextEnd - 1]) {
+    end--;
+    nextEnd--;
+  }
+  // Offsets after CRLF differ by one code unit per such separator.
+  let rawStart = start, rawEnd = end;
+  for (let i = 0; i < rawEnd; i++) {
+    if (previous[i] !== '\r' || previous[i + 1] !== '\n') continue;
+    if (i < rawStart) rawStart++;
+    rawEnd++;
+  }
+  return previous.slice(0, rawStart) + text.slice(start, nextEnd) + previous.slice(rawEnd);
+}
+
+// Track native edits in order, including for fields only read on save.
+// Programmatic fills (e.g. the generator) do not dispatch input events.
+function trackItemText(input, initial, onEdit) {
+  const original = initial ?? '';
+  let raw = original;
+  if (!input) return () => raw;
+  let selection;
+  input.addEventListener('beforeinput', (event) => {
+    selection = event.inputType?.startsWith('history') ? undefined
+      : { start: input.selectionStart, end: input.selectionEnd };
+  });
+  input.addEventListener('input', (event) => {
+    if (input.readOnly) return;
+    raw = editedItemText(original, event.target.value, raw, selection, input.selectionStart);
+    selection = undefined;
+    onEdit?.(raw);
+  });
+  return () => editedItemText(original, input.value, raw);
+}
+
 function openItemEditorModal(existing, prefill = {}) {
   const isEdit = Boolean(existing);
   let kind = existing?.itemKind || prefill.itemKind || (nav.startsWith('kind:') ? nav.slice(5) : 'login');
   const m = existing?.devMeta || {};
-  let customSections = structuredClone(existing?.sections?.length ? existing.sections : [{ id: crypto.randomUUID(), name: '', fields: [] }]);
+  const customSections = structuredClone(existing?.sections?.length ? existing.sections : [{ id: crypto.randomUUID(), name: '', fields: [] }]);
   let selectedVaultId = existing?.vaultId || prefill.vaultId || activeVaultFilterId() || defaultVaultId();
   const initDomains = existing ? itemDomains(existing) : (Array.isArray(prefill.domains) ? prefill.domains : (prefill.domain ? [prefill.domain] : []));
   let domainInputs = initDomains.length ? [...initDomains] : [''];
@@ -3179,10 +3121,10 @@ function openItemEditorModal(existing, prefill = {}) {
         </label>
         <div class="row-gap" style="align-items:center">
           <div id="edLogoPreview" style="flex:none">${renderLogo(domainInputs.filter(Boolean), titleValue, 36, 'login')}</div>
-          <input id="edTitle" class="input" placeholder="${esc(km.titleHint)}" value="${esc(titleValue)}" />
+          ${itemTextControl(`id="edTitle" class="input" placeholder="${esc(km.titleHint)}"`)}
         </div>` : `
         <label class="field-label">${esc(t('editor.itemName'))}</label>
-        <input id="edTitle" class="input" placeholder="${esc(km.titleHint)}" value="${esc(titleValue)}" />`}
+        ${itemTextControl(`id="edTitle" class="input" placeholder="${esc(km.titleHint)}"`)}`}
 
       ${kind === 'server' ? `
         <label class="field-label">${esc(t('dev.serverAddress'))}</label>
@@ -3194,11 +3136,11 @@ function openItemEditorModal(existing, prefill = {}) {
 
       ${kind !== 'secureNote' ? `
         <label class="field-label">${esc(km.userLabel)}</label>
-        <input id="edUser" class="input ${kind !== 'login' ? 'mono' : ''}" placeholder="${kind === 'apiCredential' ? esc(t('dev.apiKeyOptionalHint')) : ''}" value="${esc(existing?.username || '')}" />
+        ${itemTextControl(`id="edUser" class="input ${kind !== 'login' ? 'mono' : ''}" placeholder="${kind === 'apiCredential' ? esc(t('dev.apiKeyOptionalHint')) : ''}"`)}
 
         <label class="field-label">${esc(km.pwLabel)}</label>
         <div class="row-gap">
-          <input id="edPw" class="input mono" value="${esc(existing?.password || '')}" />
+          ${itemTextControl('id="edPw" class="input mono"')}
           <button id="btnEdGen" type="button" class="btn secondary" style="flex:none">${ico('dice')}${esc(t('app.generate'))}</button>
           <button id="btnEdPhrase" type="button" class="btn secondary" style="flex:none">${ico('dice')}${esc(t('gen.passphrase'))}</button>
         </div>` : ''}
@@ -3233,10 +3175,22 @@ function openItemEditorModal(existing, prefill = {}) {
         </div>` : ''}
 
       <label class="field-label">${kind === 'secureNote' ? esc(t('dev.noteBody')) : esc(t('dev.notes'))}</label>
-      <textarea id="edNotes" class="input ${kind === 'secureNote' ? 'mono' : ''}" rows="${kind === 'secureNote' ? 6 : 2}">${esc(existing?.notes || '')}</textarea>
+      <textarea id="edNotes" class="input ${kind === 'secureNote' ? 'mono' : ''}" rows="${kind === 'secureNote' ? 6 : 2}"></textarea>
       <p id="edErr" class="err-text"></p>
       <button id="btnEdSave" class="btn primary lg" style="margin-top:6px">${esc(t('win.saveEncrypted'))}</button>
     `);
+
+    $('edTitle').value = titleValue;
+    $('edNotes').value = existing?.notes ?? '';
+    if (kind !== 'secureNote') {
+      $('edUser').value = existing?.username ?? '';
+      $('edPw').value = existing?.password ?? '';
+    }
+
+    const readTitle = trackItemText($('edTitle'), titleValue);
+    const readNotes = trackItemText($('edNotes'), existing?.notes);
+    const readUser = trackItemText($('edUser'), existing?.username);
+    const readPassword = trackItemText($('edPw'), existing?.password);
 
     const refreshLogoAndSuggest = async () => {
       if (kind !== 'login') return;
@@ -3335,20 +3289,44 @@ function sectionsHaveProtectedPrimaryUsername(sections) {
   );
 }
 
-    const applyOtpImportResult = (res, targetIdx = null) => {
-      const fields = customSections[0].fields;
-      const idx = targetIdx !== null ? targetIdx : fields.findIndex((f) => f.type === 'otp');
-      if (idx >= 0 && fields[idx]) {
-        fields[idx].value = res.secret;
-        if (!fields[idx].label) fields[idx].label = '动态验证码';
-      } else {
-        fields.push({ id: crypto.randomUUID(), type: 'otp', label: '动态验证码', value: res.secret, region: '', postal: '' });
+    const otpTargets = new WeakMap();
+    const pendingImports = new WeakMap();
+    const editorEpoch = state?.sessionEpoch;
+    let editorOpen = true;
+
+    // Clipboard buttons, files and pasted images all capture their destination
+    // before decoding. A late result must never fall back to another field.
+    const importOtp = async (read, row) => {
+      const fields = row?.fields ?? customSections[0].fields;
+      const field = row?.field ?? fields.find((f) => f.type === 'otp');
+      const prior = field?.value;
+      const key = field ?? fields;
+      const request = {};
+      pendingImports.set(key, request);
+      const current = () => editorOpen && state?.isUnlocked && state.sessionEpoch === editorEpoch &&
+        pendingImports.get(key) === request &&
+        (field ? fields.includes(field) && field.value === prior : !fields.some((f) => f.type === 'otp'));
+      let res;
+      try {
+        res = await read();
+      } catch (err) {
+        if (!current()) return;
+        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
+        showToast(err.message);
+        return;
       }
-      if ($('edTitle') && !$('edTitle').value.trim() && res.issuer) {
+      if (!current()) return;
+      if (field) {
+        field.value = res.secret;
+        if (!field.label) field.label = t('otp.labelDefault');
+      } else {
+        fields.push({ id: crypto.randomUUID(), type: 'otp', label: t('otp.labelDefault'), value: res.secret, region: '', postal: '' });
+      }
+      if (!row && $('edTitle') && !$('edTitle').value.trim() && res.issuer) {
         $('edTitle').value = res.issuer;
       }
       if (
-        $('edUser') &&
+        !row && $('edUser') &&
         !$('edUser').value.trim() &&
         !sectionsHaveProtectedPrimaryUsername(customSections) &&
         res.account
@@ -3371,70 +3349,91 @@ function sectionsHaveProtectedPrimaryUsername(sections) {
     const renderCustomFields = () => {
       const wrap = $('customFieldsWrap');
       if (!wrap) return;
-      const fields = customSections[0].fields;
-      if (!fields.length) {
-        wrap.innerHTML = '<span style="font-size:12px;color:var(--sub)">可以在上方粘贴验证码密钥，或在右上角添加更多信息。</span>';
-        return;
-      }
-      wrap.innerHTML = fields.map((f, idx) => `
-        <div class="row-gap" style="background:var(--card);padding:8px;border-radius:10px;border:1px solid var(--line)">
-          <input class="input" style="width:115px;flex:none" data-cf-lbl="${idx}" placeholder="字段名" value="${esc(f.label)}" />
-          <input class="input mono" data-cf-val="${idx}" placeholder="${f.type === 'otp' ? 'Base32 密钥或 otpauth:// 链接' : '字段内容'}" value="${esc(f.value)}" />
-          ${f.type === 'otp' ? `<button type="button" class="btn secondary sm" style="flex:none" data-cf-otp-clip="${idx}" title="读取剪贴板文字或二维码截图">${ico('clipboard')}</button>` : ''}
-          <button type="button" class="ghost-icon" data-cf-del="${idx}" aria-label="${esc(t('app.delete'))}">${ico('xmark')}</button>
-        </div>`).join('');
-      wrap.querySelectorAll('[data-cf-lbl]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfLbl)].label = e.target.value; }));
-      wrap.querySelectorAll('[data-cf-val]').forEach((i) => i.addEventListener('input', (e) => { fields[Number(i.dataset.cfVal)].value = e.target.value; }));
-      wrap.querySelectorAll('[data-cf-otp-clip]').forEach((b) => b.addEventListener('click', async () => {
-        try {
-          const res = await readOtpFromSystemOrBrowserClipboard();
-          applyOtpImportResult(res, Number(b.dataset.cfOtpClip));
-        } catch (e) { showToast(e.message); }
+      // Display every section in order. Each row edits the original field
+      // in its owning section, including when an earlier row is removed.
+      const rows = [];
+      const secretTypes = new Set(getFieldTypes().filter((type) => type.secret).map((type) => type.id));
+      wrap.innerHTML = customSections.map(({ name, fields }) => {
+        if (!fields?.length) return '';
+        const heading = name ? `<strong class="field-label">${esc(name)}</strong>` : '';
+        return heading + fields.map((field) => {
+          const secret = secretTypes.has(field.type);
+          const idx = rows.push({ fields, field, secret }) - 1;
+          const otp = field.type === 'otp';
+          return `
+            <div class="row-gap" style="background:var(--card);padding:8px;border-radius:10px;border:1px solid var(--line)">
+              ${itemTextControl(`class="input" style="width:115px;flex:none" data-cf-lbl="${idx}" placeholder="字段名"`)}
+              ${itemTextControl(`class="input mono" data-cf-val="${idx}" placeholder="${otp ? 'Base32 密钥或 otpauth:// 链接' : '字段内容'}"`)}
+              ${secret ? `<button type="button" class="btn secondary sm" data-cf-reveal="${idx}">${esc(t(field.value ? 'app.show' : 'app.edit'))}</button>` : ''}
+              ${otp ? `<button type="button" class="btn secondary sm" style="flex:none" data-cf-otp-clip="${idx}" title="${esc(t('otp.readClipboard'))}">${ico('clipboard')}</button>` : ''}
+              <button type="button" class="ghost-icon" data-cf-del="${idx}" aria-label="${esc(t('app.delete'))}">${ico('xmark')}</button>
+            </div>`;
+        }).join('');
+      }).join('') || '<span style="font-size:12px;color:var(--sub)">可以在上方粘贴验证码密钥，或在右上角添加更多信息。</span>';
+      wrap.querySelectorAll('[data-cf-lbl]').forEach((input) => {
+        const row = rows[input.dataset.cfLbl];
+        const { field } = row;
+        if (field.type === 'otp') otpTargets.set(input, row);
+        input.value = field.label ?? '';
+        trackItemText(input, field.label, (label) => { field.label = label; });
+      });
+      // A textarea has no password mode. Keep concealed text out of the
+      // control until the user chooses to show it, including after a redraw.
+      const values = wrap.querySelectorAll('[data-cf-val]');
+      const displayValue = (index, concealed) => {
+        const input = values[index];
+        input.readOnly = concealed;
+        const value = rows[index].field.value ?? '';
+        input.value = concealed && value ? '••••••••' : value;
+      };
+      values.forEach((input, index) => {
+        const { field, secret } = rows[index];
+        if (field.type === 'otp') otpTargets.set(input, rows[index]);
+        displayValue(index, secret);
+        trackItemText(input, field.value, (value) => { field.value = value; });
+      });
+      wrap.querySelectorAll('[data-cf-reveal]').forEach((button) => button.addEventListener('click', () => {
+        const index = button.dataset.cfReveal;
+        const show = values[index].readOnly;
+        displayValue(index, !show);
+        button.textContent = t(show ? 'app.hide' : rows[index].field.value ? 'app.show' : 'app.edit');
+        if (show) values[index].focus();
       }));
-      wrap.querySelectorAll('[data-cf-del]').forEach((b) => b.addEventListener('click', () => { fields.splice(Number(b.dataset.cfDel), 1); renderCustomFields(); }));
+      wrap.querySelectorAll('[data-cf-otp-clip]').forEach((button) => {
+        const row = rows[button.dataset.cfOtpClip];
+        otpTargets.set(button, row);
+        button.addEventListener('click', () => importOtp(readOtpFromSystemOrBrowserClipboard, row));
+      });
+      wrap.querySelectorAll('[data-cf-del]').forEach((button) => button.addEventListener('click', () => {
+        const { fields, field } = rows[button.dataset.cfDel];
+        const index = fields.indexOf(field);
+        if (index !== -1) fields.splice(index, 1);
+        renderCustomFields();
+      }));
     };
     renderCustomFields();
 
-    $('btnOtpFromClipboard')?.addEventListener('click', async () => {
-      try {
-        const res = await readOtpFromSystemOrBrowserClipboard();
-        applyOtpImportResult(res);
-      } catch (e) {
-        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span style="color:var(--danger)">${esc(e.message)}</span>`;
-        showToast(e.message);
-      }
-    });
+    $('btnOtpFromClipboard')?.addEventListener('click', () => importOtp(readOtpFromSystemOrBrowserClipboard));
     $('btnOtpFromFile')?.addEventListener('click', () => $('otpFileInput')?.click());
-    $('otpFileInput')?.addEventListener('change', async (e) => {
+    $('otpFileInput')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      try {
-        const res = await decodeOtpFromImageBlob(file, 'image');
-        applyOtpImportResult(res);
-      } catch (err) {
-        if ($('otpImportHint')) $('otpImportHint').innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
-        showToast(err.message);
-      } finally {
-        e.target.value = '';
-      }
+      e.target.value = '';
+      return importOtp(() => decodeOtpFromImageBlob(file, 'image'));
     });
 
-    const onModalPaste = async (e) => {
+    const onModalPaste = (e) => {
       const items = Array.from(e.clipboardData?.items || []);
-      const imgItem = items.find((it) => it.type.startsWith('image/'));
-      if (!imgItem) return;
-      const blob = imgItem.getAsFile();
+      const blob = items.find((it) => it.type.startsWith('image/'))?.getAsFile();
       if (!blob) return;
       e.preventDefault();
-      try {
-        const res = await decodeOtpFromImageBlob(blob, 'clipboard_image');
-        applyOtpImportResult(res);
-      } catch (err) {
-        showToast(err.message);
-      }
+      return importOtp(() => decodeOtpFromImageBlob(blob, 'clipboard_image'), otpTargets.get(e.target));
     };
     document.addEventListener('paste', onModalPaste);
-    modalCleanup = () => document.removeEventListener('paste', onModalPaste);
+    modalCleanup = () => {
+      editorOpen = false;
+      document.removeEventListener('paste', onModalPaste);
+    };
 
     document.querySelectorAll('#edKindBar .chip').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.ek; renderForm(); }));
     $('edVault')?.addEventListener('change', (e) => { selectedVaultId = e.target.value; });
@@ -3454,8 +3453,6 @@ function sectionsHaveProtectedPrimaryUsername(sections) {
     });
     $('btnEdSave').addEventListener('click', async () => {
       $('edErr').textContent = '';
-      let resolvedUser = $('edUser')?.value?.trim() ?? (existing?.username || '');
-      let resolvedPass = $('edPw')?.value ?? (existing?.password || '');
       let devMeta = {
         provider: m.provider || '',
         endpoint: m.endpoint || '',
@@ -3477,23 +3474,12 @@ function sectionsHaveProtectedPrimaryUsername(sections) {
       } else if (kind === 'server') {
         const rawSrv = $('edSrvAddr')?.value || '';
         if (!isEdit || rawSrv.trim() !== initialServerAddr.trim()) {
-          const parsed = applyServerAddress(devMeta, rawSrv, resolvedUser);
-          devMeta = parsed.meta;
-          resolvedUser = parsed.username;
+          devMeta.serverEditorAddress = rawSrv;
         }
       } else if (kind === 'database') {
         const rawDb = $('edDbAddr')?.value || '';
         if (!isEdit || rawDb.trim() !== initialDatabaseAddr.trim()) {
-          const parsed = applyDatabaseAddress(
-            devMeta,
-            rawDb,
-            existing?.resolvedEndpoint?.dbEngine || m.dbEngine || '',
-            resolvedUser,
-            resolvedPass
-          );
-          devMeta = parsed.meta;
-          resolvedUser = parsed.username;
-          resolvedPass = parsed.password;
+          devMeta = databaseEditorMeta(devMeta, rawDb);
         }
       } else if (kind === 'secureNote') {
         devMeta.noteFormat = devMeta.noteFormat || 'text';
@@ -3504,12 +3490,12 @@ function sectionsHaveProtectedPrimaryUsername(sections) {
           existingId: existing?.id || null,
           vaultId: $('edVault')?.value || selectedVaultId || null,
           itemKind: kind,
-          title: $('edTitle').value.trim(),
+          title: readTitle().trim(),
           domain: savedDomains[0] || '',
           domains: savedDomains,
-          username: resolvedUser,
-          password: resolvedPass,
-          notes: $('edNotes').value.trim(),
+          username: $('edUser') ? readUser().trim() : readUser(),
+          password: readPassword(),
+          notes: readNotes().trim(),
           devMeta,
           // A field left unnamed takes the name of its type.
           sections: customSections.map((sec) => ({
@@ -3746,12 +3732,12 @@ function retireMigrationSelection() {
 
 function migrationCommitMessage(report) {
   const counts = {
-    imported: report.importedCount, updated: report.updatedCount,
+    imported: report.importedCount,
     skipped: report.skippedCount, failed: report.failedCount
   };
   if (report.refreshFailed) return t('migrate.commitRefreshFailed', counts);
   if (!counts.failed) return t('migrate.commitSuccess', counts);
-  return t(counts.imported || counts.updated || counts.skipped
+  return t(counts.imported || counts.skipped
     ? 'migrate.commitPartial' : 'migrate.commitFailed', counts);
 }
 
@@ -3771,6 +3757,31 @@ async function renderMigrationCenter(det) {
   const selected = migrationState.selectedProvider || 'onepassword';
   const isAvailable = (providers.find((p) => p.id === selected)?.status || 'available') === 'available';
   const prev = migrationState.preview;
+  const single = migrationState.vaultMode === 'single';
+  const targetVaultId = migrationState.targetVaultId || defaultVaultId();
+  // A duplicate badge belongs to one preview, destination and vault snapshot.
+  // Source-vault flags from the original preview expire along with that snapshot.
+  const destination = single ? targetVaultId : null;
+  const generation = state.contentGeneration;
+  if (prev && !single && prev.contentGeneration === generation) {
+    prev.duplicateView = null;
+  } else if (prev && (prev.duplicateView?.id !== destination || prev.duplicateView.generation !== generation)) {
+    const target = { id: destination, generation, flags: [] };
+    prev.duplicateView = target;
+    api('/api/migration/duplicate-flags', {
+      previewId: prev.previewId, sessionEpoch: prev.sessionEpoch, targetVaultId: destination
+    }).then(flags => {
+      if (migrationState.preview !== prev || prev.duplicateView !== target || !state?.isUnlocked ||
+          lastSessionEpoch !== prev.sessionEpoch || state.contentGeneration !== generation || !Array.isArray(flags)) return;
+      target.flags = flags;
+      if (nav !== 'migration') return;
+      det.querySelectorAll('[data-mig-duplicate]').forEach(badge => {
+        badge.hidden = !flags[badge.dataset.migDuplicate];
+      });
+    }).catch(() => {
+      if (prev.duplicateView === target) prev.duplicateView = null;
+    });
+  }
 
   det.innerHTML = `
     <div style="max-width:860px;display:flex;flex-direction:column;gap:16px">
@@ -3876,23 +3887,22 @@ async function renderMigrationCenter(det) {
             <span class="pill ico-label" style="gap:5px">${ico('docText')}${esc(t('kind.secureNoteShort'))}: ${prev.summary.secureNoteCount}</span>
             <span class="pill ok ico-label" style="gap:5px">${ico('timer')}${esc(t('migrate.previewTotp', { count: prev.summary.totpCount }))}</span>
             ${prev.summary.skippedCount > 0 ? `<span class="pill">${esc(t('migrate.previewSkipped', { count: prev.summary.skippedCount }))}</span>` : ''}
-            ${(prev.summary.droppedCredentialCount || 0) > 0 ? `<span class="pill" style="color:var(--danger);border-color:var(--danger)">⚠ ${esc(String(prev.summary.droppedCredentialCount))}</span>` : ''}
           </div>
           ${(prev.summary.warnings || []).length > 0 ? `
             <div class="callout warn" style="font-size:12px;line-height:1.5">
-              ${(prev.summary.warnings || []).slice(0, 8).map((w) => `<div>• ${esc(w)}</div>`).join('')}
+              ${migrationWarningsHtml(prev.summary.warnings)}
             </div>` : ''}
 
           <div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px">
-            ${(prev.items || []).slice(0, 60).map((it) => `
+            ${(prev.items || []).slice(0, 60).map((it, index) => `
               <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);gap:10px;font-size:12.5px">
                 <div style="min-width:0;flex:1">
-                  <strong>${esc(it.title)}</strong>
+                  <strong>${esc(it.title || t('migrate.untitledItem'))}</strong>
                   <span style="color:var(--sub);margin-left:8px">${esc(itemDomains(it).join(', ') || it.devMeta?.host || it.username || '')}</span>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;flex:none">
                   ${it.totpSecret ? `<span class="pill ok">${esc(t('otp.code'))}</span>` : ''}
-                  ${it.isDuplicate ? '<span class="pill">DUP</span>' : ''}
+                  <span class="pill" data-mig-duplicate="${index}" ${(prev.duplicateView ? prev.duplicateView.flags[index] : it.isDuplicate) ? '' : 'hidden'}>DUP</span>
                   <span class="pill">${esc(kindMeta(it.itemKind).short)}</span>
                 </div>
               </div>
@@ -3903,7 +3913,6 @@ async function renderMigrationCenter(det) {
             <label style="font-size:13px;font-weight:600">${esc(t('migrate.dedupLabel'))}:</label>
             <select id="migDedupSelect" class="input" style="max-width:260px">
               <option value="skip" ${migrationState.dedupPolicy === 'skip' ? 'selected' : ''}>${esc(t('migrate.dedupSkip'))}</option>
-              <option value="overwrite" ${migrationState.dedupPolicy === 'overwrite' ? 'selected' : ''}>${esc(t('migrate.dedupOverwrite'))}</option>
               <option value="keep_both" ${migrationState.dedupPolicy === 'keep_both' ? 'selected' : ''}>${esc(t('migrate.dedupKeepBoth'))}</option>
             </select>
           </div>
@@ -3940,7 +3949,7 @@ async function renderMigrationCenter(det) {
         <div class="callout ${migrationState.lastReport.refreshFailed || migrationState.lastReport.failedCount > 0 ? 'warn' : 'ok'}">
           <strong>${esc(migrationCommitMessage(migrationState.lastReport))}</strong>
           ${(migrationState.lastReport.errors || []).length > 0 ? `<div style="margin-top:6px;font-size:12px">${migrationState.lastReport.errors.map((e) => `<div>• ${esc(e)}</div>`).join('')}</div>` : ''}
-          ${(migrationState.lastReport.warnings || []).length > 0 ? `<div style="margin-top:6px;font-size:12px">${migrationState.lastReport.warnings.slice(0, 8).map((w) => `<div>• ${esc(w)}</div>`).join('')}</div>` : ''}
+          ${(migrationState.lastReport.warnings || []).length > 0 ? `<div style="margin-top:6px;font-size:12px">${migrationWarningsHtml(migrationState.lastReport.warnings)}</div>` : ''}
           ${migrationState.lastReport.shreddedSourceFile ? `<div style="margin-top:8px;font-size:12.5px">✓ ${esc(t('migrate.shredSuccess'))}</div>` : (migrationState.lastReport.canShredSourceFile && migrationState.lastReport.shredToken ? `<div style="margin-top:10px"><button id="btnMigShredSource" class="btn danger sm" ${migrationState.shredding ? 'disabled' : ''}>${esc(t('migrate.shredManualBtn'))}</button></div>` : '')}
         </div>
       ` : ''}
@@ -3973,7 +3982,7 @@ async function renderMigrationCenter(det) {
     // One id per document, shared by the picker, local path and op requests.
     migrationState.selectionId ??= crypto.randomUUID();
     const selection = { sessionEpoch: reqEpoch, selectionId: migrationState.selectionId, selectionSeq: reqSeq,
-      replacesPreviewId: migrationState.preview?.previewId ?? null };
+      defaultItemTitle: t('migrate.untitledItem'), replacesPreviewId: migrationState.preview?.previewId ?? null };
     migrationState.preview = null;
     migrationState.localPath = '';
     if (migrationState.lastReport) migrationState.lastReport.canShredSourceFile = false;
@@ -4030,6 +4039,7 @@ async function renderMigrationCenter(det) {
     pickNativeMigrationFile();
   });
 
+  $('migLocalPath')?.addEventListener('input', e => { migrationState.localPath = e.target.value; });
   $('btnMigReadLocalPath')?.addEventListener('click', async () => {
     if (migrationState.busy || migrationState.shredding) return;
     const lp = ($('migLocalPath')?.value || '').trim();
@@ -4084,6 +4094,7 @@ async function renderMigrationCenter(det) {
   });
   $('migTargetVaultSelect')?.addEventListener('change', (e) => {
     migrationState.targetVaultId = e.target.value;
+    renderMigrationCenter(det);
   });
   $('btnMigShredSource')?.addEventListener('click', () => {
     const targetReport = migrationState.lastReport;

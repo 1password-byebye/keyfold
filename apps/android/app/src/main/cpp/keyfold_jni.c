@@ -1190,55 +1190,58 @@ Java_app_keyfold_android_core_KeyfoldNative_primaryProtectedUsernameFieldId(
     return (*env)->NewStringUTF(env, id);
 }
 
-JNIEXPORT jbyteArray JNICALL
-Java_app_keyfold_android_core_KeyfoldNative_resolveDevEndpoint(
-    JNIEnv *env,
-    jclass clazz,
-    jbyteArray hostArr,
-    jbyteArray portArr,
-    jbyteArray jumpArr,
-    jbyteArray dbEngineArr,
-    jbyteArray dbNameArr
+JNIEXPORT jboolean JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_canSaveUnboundEndpoint(
+    JNIEnv *env, jclass clazz, jboolean importWrite, jboolean sameKind, jboolean hadHost
+) {
+    (void)env;
+    (void)clazz;
+    return keyfold_can_save_unbound_endpoint(importWrite, sameKind, hadHost) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_fieldPreservesWhitespace(
+    JNIEnv *env, jclass clazz, jbyteArray fieldId, jboolean secret
 ) {
     (void)clazz;
-    if (!hostArr || !portArr || !jumpArr || !dbEngineArr || !dbNameArr) {
-        throw_crypto_error(env, KF_ERR_NULL_POINTER);
-        return NULL;
-    }
-    jsize hLen = (*env)->GetArrayLength(env, hostArr);
-    jsize pLen = (*env)->GetArrayLength(env, portArr);
-    jsize jLen = (*env)->GetArrayLength(env, jumpArr);
-    jsize eLen = (*env)->GetArrayLength(env, dbEngineArr);
-    jsize dLen = (*env)->GetArrayLength(env, dbNameArr);
-    jbyte *hPtr = (*env)->GetByteArrayElements(env, hostArr, NULL);
-    jbyte *pPtr = (*env)->GetByteArrayElements(env, portArr, NULL);
-    jbyte *jPtr = (*env)->GetByteArrayElements(env, jumpArr, NULL);
-    jbyte *ePtr = (*env)->GetByteArrayElements(env, dbEngineArr, NULL);
-    jbyte *dPtr = (*env)->GetByteArrayElements(env, dbNameArr, NULL);
-    if (!hPtr || !pPtr || !jPtr || !ePtr || !dPtr) {
-        if (hPtr) (*env)->ReleaseByteArrayElements(env, hostArr, hPtr, JNI_ABORT);
-        if (pPtr) (*env)->ReleaseByteArrayElements(env, portArr, pPtr, JNI_ABORT);
-        if (jPtr) (*env)->ReleaseByteArrayElements(env, jumpArr, jPtr, JNI_ABORT);
-        if (ePtr) (*env)->ReleaseByteArrayElements(env, dbEngineArr, ePtr, JNI_ABORT);
-        if (dPtr) (*env)->ReleaseByteArrayElements(env, dbNameArr, dPtr, JNI_ABORT);
-        throw_crypto_error(env, KF_ERR_PRIMITIVE);
-        return NULL;
-    }
+    if (!fieldId) return JNI_TRUE;
+    jsize len = (*env)->GetArrayLength(env, fieldId);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, fieldId, NULL);
+    if (!bytes) return JNI_TRUE;
+    bool keep = keyfold_field_preserves_whitespace((const uint8_t *)bytes, (size_t)len, secret);
+    (*env)->ReleaseByteArrayElements(env, fieldId, bytes, JNI_ABORT);
+    return keep ? JNI_TRUE : JNI_FALSE;
+}
 
+static jbyteArray endpoint_json(
+    JNIEnv *env, jbyteArray request,
+    int32_t (*resolve)(const uint8_t *, size_t, KeyfoldBuffer *)
+) {
+    if (!request) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return NULL; }
+    jsize len = (*env)->GetArrayLength(env, request);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, request, NULL);
+    if (!bytes) { throw_crypto_error(env, KF_ERR_PRIMITIVE); return NULL; }
     KeyfoldBuffer out = {NULL, 0, 0};
-    int32_t rc = keyfold_resolve_dev_endpoint(
-        (const uint8_t *)hPtr, (size_t)hLen,
-        (const uint8_t *)pPtr, (size_t)pLen,
-        (const uint8_t *)jPtr, (size_t)jLen,
-        (const uint8_t *)ePtr, (size_t)eLen,
-        (const uint8_t *)dPtr, (size_t)dLen,
-        &out
-    );
-    (*env)->ReleaseByteArrayElements(env, hostArr, hPtr, JNI_ABORT);
-    (*env)->ReleaseByteArrayElements(env, portArr, pPtr, JNI_ABORT);
-    (*env)->ReleaseByteArrayElements(env, jumpArr, jPtr, JNI_ABORT);
-    (*env)->ReleaseByteArrayElements(env, dbEngineArr, ePtr, JNI_ABORT);
-    (*env)->ReleaseByteArrayElements(env, dbNameArr, dPtr, JNI_ABORT);
+    int32_t rc = resolve((const uint8_t *)bytes, (size_t)len, &out);
+    (*env)->ReleaseByteArrayElements(env, request, bytes, JNI_ABORT);
     if (rc != KF_OK) { keyfold_buffer_free(out); throw_crypto_error(env, rc); return NULL; }
     return buffer_to_jbytearray_and_free(env, out);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_resolveEndpointEdit(JNIEnv *env, jclass clazz, jbyteArray request) {
+    (void)clazz;
+    return endpoint_json(env, request, keyfold_resolve_endpoint_edit);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_resolveSshConnection(JNIEnv *env, jclass clazz, jbyteArray request) {
+    (void)clazz;
+    return endpoint_json(env, request, keyfold_resolve_ssh_connection);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_displayDevEndpoint(JNIEnv *env, jclass clazz, jbyteArray request) {
+    (void)clazz;
+    return endpoint_json(env, request, keyfold_display_dev_endpoint);
 }

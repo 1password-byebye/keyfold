@@ -45,6 +45,18 @@ async function makeProfile(tunnel) {
   return { clientId, key };
 }
 
+// Keep capabilities on the authorized connection. A newly opened tunnel
+// may lead to a different desktop version, so never replay a write on it.
+export async function callConnectedDesktop(link, op, params) {
+  if (!link?.authorized || !link.tunnel.connected) throw new Error('vault_locked');
+  const editsAddress = (params?.itemKind === 'database' && Object.hasOwn(params.devMeta ?? {}, 'dbEditorAddress')) ||
+    (params?.itemKind === 'server' && Object.hasOwn(params.devMeta ?? {}, 'serverEditorAddress'));
+  if (op === 'save_item' && editsAddress && !link.supportsEndpointAddressEdit) {
+    throw new Error('editor.addressUpgrade');
+  }
+  return link.tunnel.call(op, params);
+}
+
 export class DesktopLink {
   #link;
   #queue = Promise.resolve();
@@ -141,6 +153,7 @@ export class DesktopLink {
         try {
           const status = await tunnel.call('status');
           if (status.desktopBridge === true && status.locked === false) {
+            this.#link.supportsEndpointAddressEdit = status.supportsEndpointAddressEdit === true;
             return { ...status, state: 'ready' };
           }
         } catch (err) {
@@ -190,6 +203,7 @@ export class DesktopLink {
       }
       const status = await tunnel.call('status');
       if (status.desktopBridge !== true || status.locked !== false) return { locked: true, state: 'locked' };
+      this.#link.supportsEndpointAddressEdit = status.supportsEndpointAddressEdit === true;
       this.#link.authorized = true;
       this.#retryAt = 0;
       return { ...status, state: 'ready' };
@@ -205,9 +219,6 @@ export class DesktopLink {
 
   async call(op, params) {
     await this.#queue;
-    const link = this.#link;
-    if (!link?.authorized || !link.tunnel.connected) throw new Error('vault_locked');
-    // Do not transparently replay a write or a secret on a new connection.
-    return link.tunnel.call(op, params);
+    return callConnectedDesktop(this.#link, op, params);
   }
 }

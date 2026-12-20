@@ -169,7 +169,6 @@ pub struct StoreState {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MigrationCommitReport {
     pub imported_count: usize,
-    pub updated_count: usize,
     pub skipped_count: usize,
     pub failed_count: usize,
     pub created_vaults_count: usize,
@@ -409,9 +408,9 @@ impl StoreState {
     /// told the engine which passkeys the identity holds.
     pub fn from_json(v: &JsonValue) -> Option<Self> {
         v.as_object()?;
-        let raw_vaults = list(v, "vaults");
+        let raw_vaults = v.get("vaults")?.as_array()?;
         let vaults: Vec<VaultRecord> = raw_vaults.iter().filter_map(VaultRecord::from_json).collect();
-        let raw_items = list(v, "items");
+        let raw_items = v.get("items")?.as_array()?;
         let items: Vec<LoginItem> = raw_items.iter().filter_map(LoginItem::from_json).collect();
         let raw_set_aside = v.get("setAsidePasskeys")?.as_array()?;
         let set_aside_passkeys: Vec<PasskeyRecord> = raw_set_aside.iter().filter_map(passkey_from_json).collect();
@@ -439,7 +438,6 @@ impl MigrationCommitReport {
         let count = |n: usize| JsonValue::Int(i64::try_from(n).unwrap_or(i64::MAX));
         obj(vec![
             ("importedCount", count(self.imported_count)),
-            ("updatedCount", count(self.updated_count)),
             ("skippedCount", count(self.skipped_count)),
             ("failedCount", count(self.failed_count)),
             ("createdVaultsCount", count(self.created_vaults_count)),
@@ -474,6 +472,7 @@ pub fn incoming_item_from_json(v: &JsonValue) -> Option<MigratedVaultItem> {
                     region: text(f, "region"),
                     postal: text(f, "postal"),
                     is_primary_username: flag(f, "isPrimaryUsername"),
+                    retained_role: crate::RetainedFieldRole::from_raw(&text(f, "retainedRole")),
                 })
                 .collect(),
         })

@@ -59,13 +59,11 @@ pub struct MatchedPasskeyCandidate {
     pub last_used_at_ms: i64,
 }
 
-/// Error text of a write refused because the stored item is no longer the revision the caller
-/// decided on. Never shown: the migration adapter turns it into a "decide again" answer.
-pub const STALE_ITEM_REVISION: &str = "\u{0}stale-target";
-
 /// Error text of anything refused because a migration import is being committed into the
 /// vault. The desktop UI shows the `migrate.busy` text of the user's language in its place.
 pub const IMPORT_BUSY: &str = "正在导入，请等导入完成后再操作";
+pub const INVALID_SERVER_ADDRESS: &str = "editor.invalidServerAddress";
+pub const INVALID_DATABASE_ADDRESS: &str = "editor.invalidDatabaseAddress";
 
 /// How often a thread waiting at the import gate looks again without being woken. Locking
 /// or switching identity ends an import's claim without notifying anyone.
@@ -144,6 +142,42 @@ pub struct SaveItemInput {
     pub sections: Option<Vec<FieldSection>>,
 }
 
+/// Transient input from either desktop editor, never stored with the item.
+#[derive(Default)]
+struct EditorFields<'a> {
+    preserve_user: bool,
+    preserve_password: bool,
+    server_address: Option<&'a str>,
+    database_address: Option<&'a str>,
+}
+
+impl DevCredentialMeta {
+    pub(crate) fn database_fields(&self) -> keyfold_migration::DatabaseFields<&str> {
+        keyfold_migration::DatabaseFields {
+            host: &self.host,
+            port: &self.port,
+            db_engine: &self.db_engine,
+            database_name: &self.database_name,
+        }
+    }
+
+    fn apply_database_address(
+        &mut self, editor: &keyfold_migration::EndpointEditor, address: &str, previous: Option<&Self>,
+    ) -> Result<(String, String), String> {
+        let parsed = editor.parse_database_address(
+            previous.map(Self::database_fields).unwrap_or_default(),
+            address, &self.db_engine, &self.ssl_mode,
+        ).ok_or_else(|| INVALID_DATABASE_ADDRESS.to_string())?;
+        let edited = parsed.fields;
+        self.host = edited.host;
+        self.port = edited.port;
+        self.db_engine = edited.db_engine;
+        self.database_name = edited.database_name;
+        self.ssl_mode = parsed.ssl_mode;
+        Ok((parsed.username, parsed.password))
+    }
+}
+
 /// Shared wire format for a single code and each result of a batch.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -187,7 +221,6 @@ pub struct VaultSnapshot {
     pub primary_protected_username_field_id: String,
     /// Monotonic in-memory content generation bumped whenever `items` or `vaults` is replaced
     /// (`F845`), allowing migration checkpoints to avoid O(N^2) re-hashing when nothing changed.
-    #[serde(skip)]
     pub content_generation: u64,
     pub is_syncing: bool,
     pub vaults: Vec<VaultRecord>,
@@ -294,6 +327,28 @@ struct VaultState {
 }
 
 impl VaultState {
+    fn preview_position(&mut self, preview_id: &str, expected_epoch: Option<u64>) -> Result<usize, String> {
+        if self.active_root_key.is_none() {
+            self.reset_preview_session();
+            return Err("保险库已锁定，迁移预览已失效，请重新导入文件".to_string());
+        }
+        let cur_epoch = self.session_epoch;
+        let cur_profile = self.selected_profile_id.as_deref().unwrap_or("");
+        if let Some(exp) = expected_epoch
+            && exp != cur_epoch
+        {
+            return Err("会话已切换或重新锁定，请重新预览迁移文件".to_string());
+        }
+        let Some(pos) = self.pending_migration_previews.iter().position(|p| {
+            p.preview_id == preview_id
+                && p.session_epoch == cur_epoch
+                && p.profile_id == cur_profile
+        }) else {
+            return Err("迁移预览已失效或属于其他身份，请重新选择文件".to_string());
+        };
+        Ok(pos)
+    }
+
     fn current_import(&self) -> Option<ImportHold> {
         self.import_hold.filter(|hold| hold.session_epoch == self.session_epoch)
     }
@@ -666,6 +721,7 @@ impl VaultController {
             "sessionToken": st.session_epoch.to_string(),
             "identityName": active_profile_from(&st).map(|p| &p.display_name),
             "itemCount": st.items.len(), "desktopBridge": true,
+            "supportsEndpointAddressEdit": true,
             "desktopDeviceName": self.device_name,
             "defaultVaultId": default_vault_id,
             "vaults": vaults,
@@ -681,6 +737,7 @@ impl VaultController {
             "sessionEpoch": st.session_epoch,
             "isImportInProgress": st.current_import().is_some(),
             "importGeneration": st.import_generation,
+            "contentGeneration": st.content_generation,
             "pending": st.browser_access.prompt(),
         }))
     }
@@ -1359,30 +1416,22 @@ impl VaultController {
         Ok((preview_id, epoch))
     }
 
+    /// Obtain a read-only projection without consuming the preview or its source handle.
+    pub(crate) fn read_migration_preview<T>(
+        &self, preview_id: &str, epoch: u64, read: impl FnOnce(&StoredMigrationPreview) -> T,
+    ) -> Result<T, String> {
+        let mut st = self.lock_state()?;
+        let pos = st.preview_position(preview_id, Some(epoch))?;
+        st.pending_migration_previews.get(pos).map(read).ok_or_else(|| "迁移预览已失效".to_string())
+    }
+
     pub fn take_migration_preview(
         &self,
         preview_id: &str,
         expected_epoch: Option<u64>,
     ) -> Result<StoredMigrationPreview, String> {
         let mut st = self.lock_state()?;
-        if st.active_root_key.is_none() {
-            st.reset_preview_session();
-            return Err("保险库已锁定，迁移预览已失效，请重新导入文件".to_string());
-        }
-        let cur_epoch = st.session_epoch;
-        let cur_profile = st.selected_profile_id.as_deref().unwrap_or("");
-        if let Some(exp) = expected_epoch
-            && exp != cur_epoch
-        {
-            return Err("会话已切换或重新锁定，请重新预览迁移文件".to_string());
-        }
-        let Some(pos) = st.pending_migration_previews.iter().position(|p| {
-            p.preview_id == preview_id
-                && p.session_epoch == cur_epoch
-                && p.profile_id == cur_profile
-        }) else {
-            return Err("迁移预览已失效或属于其他身份，请重新选择文件".to_string());
-        };
+        let pos = st.preview_position(preview_id, expected_epoch)?;
         st.last_committed_migration_source = None;
         Ok(st.pending_migration_previews.remove(pos))
     }
@@ -2876,19 +2925,18 @@ impl VaultController {
         session_epoch: u64,
         sequence: u64,
         account_id: Option<&str>,
-        copy: impl FnOnce() -> Result<T, String>,
+        copy: impl FnOnce(Option<&LoginItem>) -> Result<T, String>,
     ) -> Result<Option<T>, String> {
         let mut st = self.lock_state()?;
         if st.active_root_key.is_none() || st.session_epoch != session_epoch || sequence <= st.last_copy_sequence {
             return Ok(None);
         }
         st.last_copy_sequence = sequence;
-        if let Some(id) = account_id
-            && let Some(item) = st.items.iter_mut().find(|i| i.id == id)
-        {
+        let mut selected = account_id.and_then(|id| st.items.iter_mut().find(|i| i.id == id));
+        if let Some(item) = &mut selected {
             item.last_used_at_ms = now_unix_ms();
         }
-        let result = copy();
+        let result = copy(selected.as_deref());
         drop(st);
         result.map(Some)
     }
@@ -2907,6 +2955,25 @@ impl VaultController {
         self.save_item_with_passkeys(input, None)
     }
 
+    /// Apply edits against the stored record read by the save operation.
+    pub fn save_item_from_editor(
+        &self,
+        input: SaveItemInput,
+        request: &serde_json::Value,
+    ) -> Result<LoginItem, String> {
+        let fields = EditorFields {
+            preserve_user: request.get("username").is_none(),
+            preserve_password: request.get("password").is_none(),
+            server_address: request.get("devMeta")
+                .and_then(|meta| meta.get("serverEditorAddress"))
+                .and_then(serde_json::Value::as_str),
+            database_address: request.get("devMeta")
+                .and_then(|meta| meta.get("dbEditorAddress"))
+                .and_then(serde_json::Value::as_str),
+        };
+        self.save_item_with_passkeys_impl(input, None, None, false, None, fields)
+    }
+
     /// HTTP editor save entry point preserving omitted `username`/`password` on existing
     /// `SecureNote` records whose editor does not render those inputs (`F1138`).
     pub fn save_item_preserving_omitted(
@@ -2921,7 +2988,11 @@ impl VaultController {
             None,
             false,
             None,
-            (preserve_omitted_username, preserve_omitted_password),
+            EditorFields {
+                preserve_user: preserve_omitted_username,
+                preserve_password: preserve_omitted_password,
+                ..EditorFields::default()
+            },
         )
     }
 
@@ -2945,31 +3016,29 @@ impl VaultController {
             expected_session_epoch,
             false,
             None,
-            (false, false),
+            EditorFields::default(),
         )
     }
 
-    /// Migration-scoped save entry point supporting `keep_both` duplicate-username imports
-    /// without altering the Login's username or passkey user metadata (`F414`).
-    ///
-    /// `expected_revision` is the revision of `input.existing_id` the caller decided on. The
-    /// item is replaced only while it still has that revision, checked again inside the lock
-    /// that writes; otherwise the call fails with `STALE_ITEM_REVISION` and stores nothing.
-    pub fn save_item_with_passkeys_for_migration_session(
+    /// The import adapter can only insert, never edit an existing item.
+    pub fn create_item_for_migration_session(
         &self,
         input: SaveItemInput,
         passkeys_override: Option<Vec<PasskeyRecord>>,
         expected_session_epoch: Option<u64>,
         allow_duplicate_username: bool,
-        expected_revision: Option<&str>,
+        favorite: bool,
     ) -> Result<LoginItem, String> {
+        if input.existing_id.is_some() {
+            return Err("merge.target_changed".into());
+        }
         self.save_item_with_passkeys_impl(
             input,
             passkeys_override,
             expected_session_epoch,
             allow_duplicate_username,
-            expected_revision,
-            (false, false),
+            Some(favorite),
+            EditorFields::default(),
         )
     }
 
@@ -3089,17 +3158,17 @@ impl VaultController {
 
     fn save_item_with_passkeys_impl(
         &self,
-        input: SaveItemInput,
+        mut input: SaveItemInput,
         passkeys_override: Option<Vec<PasskeyRecord>>,
         expected_session_epoch: Option<u64>,
         allow_duplicate_username: bool,
-        expected_revision: Option<&str>,
-        preserve_omitted_credentials: (bool, bool),
+        imported_favorite: Option<bool>,
+        editor: EditorFields<'_>,
     ) -> Result<LoginItem, String> {
         // Bind the entire read-modify-write sequence to the exact unlocked session epoch captured
         // when reading the original item (`F395`), preventing passkeys copied from identity A from
         // ever being sealed under identity B if a concurrent request switches identities.
-        let (effective_epoch, default_or_created_vault_id) = {
+        let (effective_epoch, default_or_created_vault_id, import_write) = {
             let st = self.lock_state()?;
             if st.active_root_key.is_none() {
                 return Err("保险库已锁定，请先解锁".to_string());
@@ -3114,7 +3183,7 @@ impl VaultController {
                 .find(|v| v.is_default)
                 .or_else(|| st.vaults.first())
                 .map(|v| v.id.clone());
-            (epoch, vid)
+            (epoch, vid, st.current_import().is_some() && !import_excludes_caller(&st))
         };
         let fallback_vault_id = match default_or_created_vault_id {
             Some(id) => id,
@@ -3157,7 +3226,11 @@ impl VaultController {
             }
         };
         let primary_domain = clean_domains.first().cloned().unwrap_or_default();
-        let target_group_key = if input.item_kind == VaultItemKind::Login && !primary_domain.is_empty() {
+        // Only a username check or favorite inheritance needs the site's accounts.
+        let needs_site_accounts = !allow_duplicate_username || imported_favorite.is_none();
+        let target_group_key = if needs_site_accounts
+            && input.item_kind == VaultItemKind::Login && !primary_domain.is_empty()
+        {
             Some(keyfold_migration::domain::registrable_domain(&primary_domain))
         } else {
             None
@@ -3178,11 +3251,6 @@ impl VaultController {
                 .existing_id
                 .as_deref()
                 .and_then(|id| st.items.iter().find(|i| i.id == id).cloned());
-            if expected_revision.is_some()
-                && old.as_ref().map(|o| o.revision_id_base64.as_str()) != expected_revision
-            {
-                return Err(STALE_ITEM_REVISION.to_string());
-            }
             let resolved_vid = if let Some(explicit) = input.vault_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 if !st.vaults.iter().any(|v| v.id == explicit) {
                     return Err("请选择有效的目标保险库".to_string());
@@ -3203,9 +3271,47 @@ impl VaultController {
             (profile, resolved_vid, site_in_vault, old)
         };
 
-        let (preserve_omitted_user, preserve_omitted_pw) = preserve_omitted_credentials;
+        // A partial edit must inspect and keep the same set of fields,
+        // including parameters in sections other than the first.
+        if input.sections.is_none() && input.totp_secret.trim().is_empty()
+            && matches!(input.item_kind, VaultItemKind::Server | VaultItemKind::Database)
+        {
+            input.sections = old_item.as_ref().map(|old| old.sections.clone());
+        }
+        let endpoint_editor = || {
+            let ids = input.sections.iter().flatten().flat_map(|s| &s.fields).map(|f| f.id.as_str());
+            keyfold_migration::EndpointEditor::from_field_ids(ids)
+        };
+        if input.item_kind == VaultItemKind::Server
+            && let Some(address) = editor.server_address
+        {
+            let previous = old_item.as_ref()
+                .filter(|old| old.item_kind == VaultItemKind::Server)
+                .map_or(&input.dev_meta, |old| &old.dev_meta);
+            let parsed = endpoint_editor().parse_server_address(&previous.host, &previous.port, address)
+                .ok_or_else(|| INVALID_SERVER_ADDRESS.to_string())?;
+            input.dev_meta.host = parsed.host;
+            input.dev_meta.port = parsed.port;
+            if input.username.trim().is_empty() {
+                input.username = parsed.username;
+            }
+        }
+        if input.item_kind == VaultItemKind::Database
+            && let Some(address) = editor.database_address
+        {
+            let previous = old_item.as_ref()
+                .filter(|old| old.item_kind == VaultItemKind::Database)
+                .map(|old| &old.dev_meta);
+            let (user, password) = input.dev_meta.apply_database_address(&endpoint_editor(), address, previous)?;
+            if input.username.trim().is_empty() {
+                input.username = user;
+            }
+            if input.password.is_empty() {
+                input.password = password;
+            }
+        }
         let clean_user = if input.item_kind == VaultItemKind::SecureNote
-            && preserve_omitted_user
+            && editor.preserve_user
             && let Some(ref old) = old_item
         {
             old.username.trim().to_string()
@@ -3213,7 +3319,7 @@ impl VaultController {
             input.username.trim().to_string()
         };
         let resolved_password = if input.item_kind == VaultItemKind::SecureNote
-            && preserve_omitted_pw
+            && editor.preserve_password
             && let Some(ref old) = old_item
         {
             old.password.clone()
@@ -3261,14 +3367,17 @@ impl VaultController {
                 }
             }
             VaultItemKind::ApiCredential => {}
-            VaultItemKind::Server => {
-                if input.dev_meta.host.trim().is_empty() && primary_domain.is_empty() {
-                    return Err("请填写服务器主机地址或 IP".to_string());
-                }
-            }
-            VaultItemKind::Database => {
-                if input.dev_meta.host.trim().is_empty() {
-                    return Err("请填写数据库主机地址".to_string());
+            VaultItemKind::Server | VaultItemKind::Database => {
+                let server = input.item_kind == VaultItemKind::Server;
+                if input.dev_meta.host.trim().is_empty()
+                    && (!server || primary_domain.is_empty())
+                    && !keyfold_migration::can_save_unbound_endpoint(
+                        import_write,
+                        old_item.as_ref().is_some_and(|old| old.item_kind == input.item_kind),
+                        old_item.as_ref().is_some_and(|old| !old.dev_meta.host.trim().is_empty()),
+                    )
+                {
+                    return Err(if server { "请填写服务器主机地址或 IP" } else { "请填写数据库主机地址" }.to_string());
                 }
             }
             VaultItemKind::SecureNote => {
@@ -3310,6 +3419,22 @@ impl VaultController {
                 }]
             }
         };
+        if !import_write && input.item_kind == VaultItemKind::Database
+            && let Some(old) = old_item.as_ref().filter(|i| i.item_kind == VaultItemKind::Database)
+            && let Some(mut retained) = keyfold_migration::displaced_database_address(
+                old.dev_meta.database_fields(), &input.dev_meta.host,
+            )
+        {
+            let field = ExtraField {
+                id: retained.retained_role.new_field_id(),
+                field_type: if retained.field_type == "url" { ExtraFieldType::Url } else { ExtraFieldType::Password },
+                label: std::mem::take(&mut retained.label),
+                value: std::mem::take(&mut retained.value),
+                region: String::new(),
+                postal: String::new(),
+            };
+            sections.push(FieldSection { id: Uuid::new_v4().to_string(), name: String::new(), fields: vec![field] });
+        }
         // Normalize OTP fields while preserving non-default parameters and expanding multi-account
         // `otpauth-migration://` URIs losslessly (`F369`).
         let stored_otps = stored_otp_values(old_item.as_ref());
@@ -3335,14 +3460,18 @@ impl VaultController {
             username: clean_user,
             password: resolved_password,
             notes: input.notes.trim().to_string(),
-            dev_meta: if input.item_kind == VaultItemKind::Login {
-                DevCredentialMeta::default()
+            // A mixed login can carry imported API or SSH metadata. The login editor
+            // has no controls for it, so subsequent edits keep the stored values.
+            dev_meta: if input.item_kind == VaultItemKind::Login && !import_write {
+                old_item.as_ref().filter(|old| old.item_kind == VaultItemKind::Login)
+                    .map(|old| old.dev_meta.clone()).unwrap_or_default()
             } else {
                 input.dev_meta
             },
             is_favorite: old_item
                 .as_ref()
                 .map(|o| o.is_favorite)
+                .or(imported_favorite)
                 .or_else(|| existing_site.first().map(|a| a.is_favorite))
                 .unwrap_or(false),
             sections,
@@ -3368,18 +3497,6 @@ impl VaultController {
         };
 
         let mut st = self.lock_state()?;
-        // The item was read under an earlier lock. A caller that named the revision it decided
-        // on gets it checked once more here, in the lock that writes.
-        if expected_revision.is_some()
-            && st
-                .items
-                .iter()
-                .find(|i| i.id == item.id)
-                .map(|i| i.revision_id_base64.as_str())
-                != expected_revision
-        {
-            return Err(STALE_ITEM_REVISION.to_string());
-        }
         self.persist_sealed_update_locked(
             &mut st,
             item,
@@ -4134,6 +4251,7 @@ impl VaultController {
                                 value: f.value.clone(),
                                 region: f.region.clone(),
                                 postal: f.postal.clone(),
+                                retained_role: keyfold_migration::RetainedFieldRole::from_field_id(&f.id),
                                 is_primary_username: f.id.eq_ignore_ascii_case(
                                     keyfold_migration::PRIMARY_PROTECTED_USERNAME_FIELD_ID,
                                 ),
@@ -6469,7 +6587,7 @@ mod tests {
                 fs::create_dir(&old).unwrap();
             }
             let report = commit_stored_preview(&vault, preview["previewId"].as_str().unwrap(),
-                Some(epoch), "overwrite", mode, target.as_deref());
+                Some(epoch), "skip", mode, target.as_deref());
             if fail_read {
                 fs::remove_dir(&old).unwrap();
                 fs::rename(&original, &old).unwrap();

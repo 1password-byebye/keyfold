@@ -30,6 +30,7 @@ extension VaultController {
             return [
                 "locked": false,
                 "desktopBridge": true,
+                "supportsEndpointAddressEdit": true,
                 "activeIdentityId": profile.id.uuidString,
                 "sessionToken": unlockSessionID.uuidString,
                 "identityName": profile.displayName,
@@ -114,7 +115,17 @@ extension VaultController {
                 reqDomains = old.domains
             }
             let metaData = try JSONSerialization.data(withJSONObject: request["devMeta"] as? [String: String] ?? [:])
-            let meta = try JSONDecoder().decode(DevCredentialMeta.self, from: metaData)
+            var meta = try JSONDecoder().decode(DevCredentialMeta.self, from: metaData)
+            var resolvedUser = (request["username"] as? String) ?? (kind == .secureNote ? old?.username ?? "" : "")
+            var resolvedPass = (request["password"] as? String) ?? (kind == .secureNote ? old?.password ?? "" : "")
+            if kind == .database, let address = (request["devMeta"] as? [String: String])?["dbEditorAddress"] {
+                var previous = (old?.itemKind == .database ? old?.devMeta : nil) ?? meta
+                previous.sslMode = meta.sslMode
+                (meta, resolvedUser, resolvedPass) = try previous.applyingDatabaseAddress(
+                    address, selectedEngine: meta.dbEngine, currentUsername: resolvedUser, currentPassword: resolvedPass,
+                    sections: old?.sections ?? []
+                )
+            }
             var sections = old?.sections ?? []
             let otp = request.string("totpSecret")
             if !otp.isEmpty {
@@ -127,8 +138,13 @@ extension VaultController {
                 }
             }
             let targetVaultID = UUID(uuidString: request.string("vaultId")) ?? old?.vaultID
-            let resolvedUser = (request["username"] as? String) ?? (kind == .secureNote ? old?.username ?? "" : "")
-            let resolvedPass = (request["password"] as? String) ?? (kind == .secureNote ? old?.password ?? "" : "")
+            if kind == .server, let address = (request["devMeta"] as? [String: String])?["serverEditorAddress"] {
+                let previous = (old?.itemKind == .server ? old?.devMeta : nil) ?? meta
+                let parsed = try previous.applyingServerAddress(address, currentUsername: resolvedUser, sections: sections)
+                meta.host = parsed.meta.host
+                meta.port = parsed.meta.port
+                resolvedUser = parsed.username
+            }
             let saved = try saveLoginItem(existingID: old?.id, vaultID: targetVaultID, itemKind: kind, title: request.string("title"),
                 domains: reqDomains, username: resolvedUser, password: resolvedPass,
                 notes: request["notes"] as? String ?? old?.notes ?? "", devMeta: meta, sections: sections)
@@ -294,6 +310,9 @@ private extension LoginItem {
         let codeOnly = expected == nil && request.string("purpose") == "otp"
         if let expected {
             guard itemKind == .login, !expected.isEmpty, matchesDomain(expected) else { throw BrowserError.domain_mismatch_blocked }
+        } else if request.string("purpose") == "ssh" {
+            guard itemKind == .server, let snippet = quickCopySnippet else { throw BrowserError.missing_fields }
+            return ["sshCommand": snippet.value]
         } else if !detail && !codeOnly {
             throw BrowserError.missing_purpose
         }
@@ -305,14 +324,22 @@ private extension LoginItem {
             result["devMeta"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(devMeta))
             if itemKind == .server || itemKind == .database {
                 let ep = resolvedDevEndpoint
+                let ssh = sshConnection
                 result["resolvedEndpoint"] = [
                     "host": ep.host,
                     "uriHost": ep.uriHost,
-                    "port": ep.port,
+                    "port": itemKind == .server ? ep.serverPort : ep.port,
                     "jumpHost": ep.jumpHost,
+                    "sshHint": ssh?.hint ?? "",
+                    "sshDisplayPort": ssh?.displayPort ?? "",
+                    "dbDisplayPort": ep.dbDisplayPort,
                     "dbEngine": ep.dbEngine,
                     "databaseName": ep.databaseName,
+                    "dbUriPath": ep.dbUriPath,
                     "defaultDbPort": ep.defaultDbPort,
+                    "dbScheme": ep.dbScheme,
+                    "dbAuthority": ep.dbAuthority,
+                    "dbHostPrefix": ep.dbHostPrefix,
                 ]
             }
         }

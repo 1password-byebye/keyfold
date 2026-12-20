@@ -20,9 +20,6 @@ private const val DEFAULT_VAULT_NAME = "Personal"
 /** Label of the field that holds an imported item's own one-time code. */
 private const val OTP_FIELD_LABEL = "OTP"
 
-/** Name of an imported item that has neither a title nor an address. */
-private const val DEFAULT_ITEM_TITLE = "Imported Item"
-
 private const val MAX_REPORTED_ERRORS = 10
 
 private const val VAULT_LOCKED = "Vault is locked"
@@ -37,7 +34,6 @@ private const val ERR_TARGET_CHANGED = "merge.target_changed"
 private const val ERR_STORE_UNREADABLE = "merge.store_unreadable"
 private const val ERR_SESSION_CLOSED = "merge.session_closed"
 private const val ERR_PASSKEY_CONFLICT = "merge.passkey_conflict"
-private const val ERR_DAMAGED_SOURCE_ITEM = "merge.damaged_source_item"
 
 /** HTML escaping is off so the text sent to the core is plain JSON; nulls are left out. */
 private val mergeGson: Gson = GsonBuilder().disableHtmlEscaping().create()
@@ -49,7 +45,6 @@ private val MERGE_ERROR_KEYS = listOf(
     ERR_STORE_UNREADABLE to "migrate.errStoreUnreadable",
     ERR_SESSION_CLOSED to "migrate.errSessionClosed",
     ERR_PASSKEY_CONFLICT to "migrate.errPasskeyConflict",
-    ERR_DAMAGED_SOURCE_ITEM to "migrate.errDamagedSourceItem",
 )
 
 /** The core's refusal codes in the user's language. `text` looks a shared key up. */
@@ -381,8 +376,9 @@ internal class VaultMergeStore(
     }
 
     private fun saveItem(op: JsonObject): JsonObject {
-        val existingId = op.text("existingId")
-        val expectedRevision = op.text("expectedRevision")
+        if (op.text("purpose") != "create" || op.text("existingId") != null || op.text("expectedRevision") != null) {
+            return refused(fatal = true, ERR_STORE_UNREADABLE)
+        }
         val content = try {
             ItemContent(op.child("item") ?: return refused(fatal = false, ERR_STORE_UNREADABLE))
         } catch (_: Throwable) {
@@ -390,19 +386,15 @@ internal class VaultMergeStore(
             return refused(fatal = false, ERR_STORE_UNREADABLE)
         }
         // `saveLoginItem` does not take the controller monitor for its whole run. Holding it here
-        // keeps the revision check and the write one step, as the engine's contract requires.
+        // keeps the session check and insert in the same critical section.
         return synchronized(controller) {
             // Checked first: after a lock the vault is empty, which must not read as "item gone".
             if (sessionGone() != null) return refused(fatal = true, WRITES_ABORTED)
             val beforeGen = controller.currentItemsGenerationForImport()
-            val stored = existingId?.let { id -> controller.currentActiveItemByIdForImport(id) }
-            if (existingId != null && (stored == null || stored.revisionIDBase64 != expectedRevision)) {
-                return accepted { addProperty("stale", true) }
-            }
             val saved = try {
                 controller.saveLoginItem(
-                    existingId = stored?.id,
-                    vaultId = content.vaultId ?: stored?.vaultId,
+                    existingId = null,
+                    vaultId = content.vaultId ?: return refused(fatal = true, ERR_STORE_UNREADABLE),
                     itemKind = content.kind,
                     title = content.title,
                     domains = content.domains,
@@ -412,12 +404,10 @@ internal class VaultMergeStore(
                     devMeta = content.devMeta,
                     sections = content.sections,
                     passkeys = if (content.kind == VaultItemKind.LOGIN) content.passkeys else emptyList(),
-                    // A star is only ever added; without one the vault keeps or derives its own.
-                    isFavoriteOverride = if (content.isFavorite) true else null,
+                    isFavoriteOverride = content.isFavorite,
                     deferRefresh = true,
                     expectedSessionEpoch = sessionEpoch,
                     mergeExistingPasskeys = false,
-                    expectedBaseRevisionBase64 = stored?.revisionIDBase64,
                     skipPreSync = true,
                     allowDuplicateUsername = op.flag("allowDuplicateUsername"),
                     importToken = importToken
@@ -428,7 +418,7 @@ internal class VaultMergeStore(
                 }
                 throw e
             }
-            recordOwnWrite(beforeGen, stored, saved)
+            recordOwnWrite(beforeGen, null, saved)
             accepted { add("item", itemJson(saved)) }
         }
     }
@@ -489,7 +479,7 @@ internal fun VaultController.commitMigrationThroughCore(
     expectedSessionEpoch: Long?,
     afterOperation: ((String) -> Unit)? = null
 ): MigrationCommitReport {
-    fun nothingWritten(reason: String) = MigrationCommitReport(0, 0, 0, preview.items.size, 0, listOf(reason))
+    fun nothingWritten(reason: String) = MigrationCommitReport(0, 0, preview.items.size, 0, listOf(reason))
 
     if (!uiState.value.isUnlocked) return nothingWritten(VAULT_LOCKED)
     if (expectedSessionEpoch != null && currentSessionEpoch() != expectedSessionEpoch) {
@@ -540,7 +530,7 @@ private fun VaultController.driveMergeEngine(
         add("vaultNotes", mergeGson.toJsonTree(summary.safeVaultNotes))
         addProperty("defaultVaultName", DEFAULT_VAULT_NAME)
         addProperty("otpFieldLabel", OTP_FIELD_LABEL)
-        addProperty("defaultItemTitle", DEFAULT_ITEM_TITLE)
+        addProperty("defaultItemTitle", localizedText("migrate.untitledItem"))
     }
 
     val store = VaultMergeStore(controller = this, sessionEpoch = lockedSessionEpoch, importToken = importToken)
@@ -608,7 +598,6 @@ private fun VaultController.driveMergeEngine(
     }
     return MigrationCommitReport(
         importedCount = counted("importedCount"),
-        updatedCount = counted("updatedCount"),
         skippedCount = counted("skippedCount"),
         failedCount = failed,
         createdVaultsCount = counted("createdVaultsCount"),

@@ -56,6 +56,9 @@
   "app_copy": {
     "message": "複製"
   },
+  "app_copyFailed": {
+    "message": "無法複製到剪貼簿，請重試。"
+  },
   "app_delete": {
     "message": "刪除"
   },
@@ -97,6 +100,9 @@
   },
   "app_remove": {
     "message": "移除"
+  },
+  "app_retry": {
+    "message": "重試"
   },
   "app_save": {
     "message": "儲存"
@@ -812,9 +818,6 @@
   "dev_provider": {
     "message": "雲端服務商 / 平台"
   },
-  "dev_quickCopyDb": {
-    "message": "複製資料庫連線字串"
-  },
   "dev_quickCopyExport": {
     "message": "複製 export 環境變數指令"
   },
@@ -854,6 +857,9 @@
   "editor_addDomain": {
     "message": "新增更多網域"
   },
+  "editor_addressUpgrade": {
+    "message": "請更新 Keyfold 桌面版後再儲存此位址。"
+  },
   "editor_autoNameHint": {
     "message": "已依網域自動辨識平台名稱，可隨時修改"
   },
@@ -866,8 +872,14 @@
   "editor_domainsOptionalHint": {
     "message": "可填寫多個網域（如 apple.com、icloud.com），自動比對同網站子網域；留空亦可儲存。"
   },
+  "editor_invalidDatabaseAddress": {
+    "message": "資料庫位址或連接埠無效。請檢查主機名稱和連接埠號碼。"
+  },
   "editor_invalidDomain": {
     "message": "請輸入有效網域或網址（不支援偽裝網域），留空亦可儲存"
+  },
+  "editor_invalidServerAddress": {
+    "message": "伺服器位址或連接埠無效。請檢查主機名稱和連接埠號碼。"
   },
   "editor_itemName": {
     "message": "項目名稱"
@@ -1006,6 +1018,9 @@
   },
   "field_fieldName": {
     "message": "欄位名稱"
+  },
+  "field_invalidURL": {
+    "message": "請輸入 HTTP(S) 網址或服務位址。服務位址不能包含帳號、密碼、查詢參數或片段。"
   },
   "field_moveDown": {
     "message": "下移欄位"
@@ -1356,16 +1371,19 @@
     "message": "匯入失敗：共 {failed} 筆記錄未能儲存，請檢查下方錯誤詳情。"
   },
   "migrate_commitPartial": {
-    "message": "部分完成：新增 {imported} 筆、更新 {updated} 筆、略過 {skipped} 筆，另有 {failed} 筆儲存失敗。"
+    "message": "部分完成：新增 {imported} 筆、略過 {skipped} 筆，另有 {failed} 筆儲存失敗。"
   },
   "migrate_commitRefreshFailed": {
-    "message": "新增 {imported} 筆、更新 {updated} 筆、略過 {skipped} 筆、失敗 {failed} 筆。保險庫重新整理失敗，請保留原始檔案，重新解鎖後確認。"
+    "message": "新增 {imported} 筆、略過 {skipped} 筆、失敗 {failed} 筆。保險庫重新整理失敗，請保留原始檔案，重新解鎖後確認。"
   },
   "migrate_commitSuccess": {
-    "message": "✓ 遷移完成！新增 {imported} 筆、更新 {updated} 筆、略過重複 {skipped} 筆。"
+    "message": "✓ 遷移完成！新增 {imported} 筆、略過重複 {skipped} 筆。"
   },
   "migrate_committing": {
     "message": "正在加密儲存記錄…"
+  },
+  "migrate_credentialSkipped": {
+    "message": "部分憑證未能匯入。請保留原始檔並核對以下提示。"
   },
   "migrate_cxpImportSub": {
     "message": "在 1Password、Apple 密碼或 Google 密碼管理器選擇「匯出 → Keyfold」，即可零明文落碟匯入通行密鑰與密碼。"
@@ -1374,16 +1392,13 @@
     "message": "從其他密碼管理器直接匯入（CXP）"
   },
   "migrate_dedupKeepBoth": {
-    "message": "全部保留為新項目"
+    "message": "全部匯入，允許重複"
   },
   "migrate_dedupLabel": {
     "message": "重複項目處理策略"
   },
-  "migrate_dedupOverwrite": {
-    "message": "用新資料覆蓋同名同帳號"
-  },
   "migrate_dedupSkip": {
-    "message": "略過已存在項目（推薦）"
+    "message": "略過完全相同的記錄（建議）"
   },
   "migrate_dropAppleTitle": {
     "message": "拖放 .cxf / .csv 檔案到此處，或點擊選擇"
@@ -1397,8 +1412,23 @@
   "migrate_dropTitle": {
     "message": "拖放 .1pux / .csv 檔案到此處，或點擊選擇"
   },
-  "migrate_errDamagedSourceItem": {
-    "message": "匯入檔案中這筆記錄包含損壞的憑證，為避免破壞現有資料，已保留保險庫中原記錄未覆寫"
+  "migrate_emptyPasswordConflict": {
+    "message": "「{title}」有一處密碼為空，另一處有值。請核對已儲存的密碼。"
+  },
+  "migrate_errCxpImport": {
+    "message": "無法讀取其他 App 傳來的資料，這次未匯入任何記錄。請重新匯出後再試。"
+  },
+  "migrate_errFileImport": {
+    "message": "無法匯入此檔案，請檢查檔案格式與內容。"
+  },
+  "migrate_errFileRead": {
+    "message": "無法讀取所選檔案，請檢查存取權限後重新選擇。"
+  },
+  "migrate_errFileTooLarge": {
+    "message": "檔案過大，請選擇不超過 {maxMiB} MiB 的檔案。"
+  },
+  "migrate_errInputTooLarge": {
+    "message": "單次匯入的資料量過大，請分批匯出後重試。"
   },
   "migrate_errPasskeyConflict": {
     "message": "保險庫（含已封存和最近刪除）裡已有同一個通行密鑰但私鑰不同，已保留原有的，這一筆未匯入"
@@ -1417,6 +1447,9 @@
   },
   "migrate_errTitle": {
     "message": "遷移出錯"
+  },
+  "migrate_errTooManyItems": {
+    "message": "檔案中的項目數超過匯入上限。請分批匯出後再試。"
   },
   "migrate_exportCxfBtn": {
     "message": "匯出為 FIDO CXF（含通行密鑰）"
@@ -1442,6 +1475,12 @@
   "migrate_exportCxfWarnTitle": {
     "message": "匯出未加密的明文 .cxf 檔案？"
   },
+  "migrate_fileImportSub": {
+    "message": "選擇 .cxf、.1pux、.csv 或 .json 匯出檔。檔案可能包含明文憑證，請妥善保管，確認匯入結果後再刪除。"
+  },
+  "migrate_fileImportTitle": {
+    "message": "從檔案匯入"
+  },
   "migrate_guideStep1": {
     "message": "1. 開啟 1Password 8 桌面端，點擊選單「檔案 → 匯出 → 選擇保險庫」。"
   },
@@ -1464,13 +1503,19 @@
     "message": "含通行密鑰（Passkey）共 {count} 枚"
   },
   "migrate_previewSkipped": {
-    "message": "已自動略過 {count} 筆垃圾桶/空項目"
+    "message": "讀取來源時略過了 {count} 筆記錄"
   },
   "migrate_previewTitle": {
     "message": "遷移預覽與分類核對"
   },
   "migrate_previewTotp": {
     "message": "含動態驗證碼的記錄有 {count} 筆"
+  },
+  "migrate_previewWarnings": {
+    "message": "請核對以下內容"
+  },
+  "migrate_protectedURL": {
+    "message": "「{title}」的網址含有登入資訊，完整網址已儲存至受保護的欄位。"
   },
   "migrate_provider_apple": {
     "message": "Apple 密碼 (Passwords)"
@@ -1507,6 +1552,165 @@
   },
   "migrate_provider_onepasswordDesc": {
     "message": "支援 .1pux 和 .csv 檔案。也可以透過 1Password CLI 直接匯入。"
+  },
+  "migrate_reviewConnections": {
+    "message": "「{title}」的連線設定互相衝突。原始欄位已保留，請手動確認主要連線。"
+  },
+  "migrate_reviewField_conflicting_address_phone": {
+    "message": "電話號碼"
+  },
+  "migrate_reviewField_conflicting_api_provider": {
+    "message": "API 服務商"
+  },
+  "migrate_reviewField_conflicting_api_username": {
+    "message": "API 使用者名稱"
+  },
+  "migrate_reviewField_conflicting_basic_auth_username": {
+    "message": "登入使用者名稱"
+  },
+  "migrate_reviewField_conflicting_generated_password": {
+    "message": "產生的密碼"
+  },
+  "migrate_reviewField_conflicting_primary_notes": {
+    "message": "備註"
+  },
+  "migrate_reviewField_conflicting_primary_password": {
+    "message": "密碼"
+  },
+  "migrate_reviewField_conflicting_primary_username": {
+    "message": "使用者名稱"
+  },
+  "migrate_reviewField_conflicting_ssh_comment": {
+    "message": "SSH 金鑰備註"
+  },
+  "migrate_reviewField_conflicting_totp_username": {
+    "message": "驗證碼帳號"
+  },
+  "migrate_reviewField_conflicting_wifi_secret": {
+    "message": "Wi-Fi 密碼"
+  },
+  "migrate_reviewField_duplicate_password_column": {
+    "message": "CSV 密碼欄"
+  },
+  "migrate_reviewField_duplicate_scalar_column": {
+    "message": "重複的 CSV 欄"
+  },
+  "migrate_reviewInput_account_credentials": {
+    "message": "「{title}」中有憑證直接放在帳號下，未歸入任何記錄，已略過這些憑證。"
+  },
+  "migrate_reviewInput_additional_column": {
+    "message": "「{title}」有主要欄位為空，重複欄位中的內容已儲存在受保護的附加欄位中。"
+  },
+  "migrate_reviewInput_additional_password": {
+    "message": "「{title}」的主密碼為空，其他密碼欄的內容已儲存在受保護的附加欄位中。"
+  },
+  "migrate_reviewInput_android_app_scope": {
+    "message": "「{title}」的 Android 應用程式關聯未匯入。"
+  },
+  "migrate_reviewInput_conflicting_totp_params": {
+    "message": "「{title}」中的驗證碼設定互相衝突，原始內容已儲存在受保護的欄位中。"
+  },
+  "migrate_reviewInput_document_credentials": {
+    "message": "CXF 檔案最外層有未歸入記錄的憑證，已略過這些憑證。"
+  },
+  "migrate_reviewInput_empty_item": {
+    "message": "「{title}」沒有可匯入的內容，已略過這筆記錄。"
+  },
+  "migrate_reviewInput_host": {
+    "message": "「{title}」的主機位址格式有誤，請對照原始檔核對。"
+  },
+  "migrate_reviewInput_invalid_csv_quote": {
+    "message": "CSV 第 {title} 筆資料或標題列的引號有誤，請核對各欄內容。"
+  },
+  "migrate_reviewInput_invalid_totp": {
+    "message": "Keyfold 無法使用「{title}」的這組設定產生驗證碼，相關內容已儲存在受保護的欄位中。"
+  },
+  "migrate_reviewInput_invalid_url_scope": {
+    "message": "「{title}」中有網址無法辨識為有效網站，請核對原始網址。"
+  },
+  "migrate_reviewInput_jump_host": {
+    "message": "「{title}」的跳板機位址格式有誤，請核對每一跳的位址。"
+  },
+  "migrate_reviewInput_malformed_account_items": {
+    "message": "「{title}」的記錄清單格式有誤，請核對原始檔中的記錄和憑證。"
+  },
+  "migrate_reviewInput_malformed_api_key": {
+    "message": "「{title}」中的 API 金鑰資訊格式有誤，已略過該憑證。"
+  },
+  "migrate_reviewInput_malformed_basic_auth": {
+    "message": "「{title}」中的登入資訊格式有誤，已略過這組登入資訊。"
+  },
+  "migrate_reviewInput_malformed_credential": {
+    "message": "「{title}」有欄位遺漏或格式有誤，請對照原始檔核對。"
+  },
+  "migrate_reviewInput_malformed_credentials_container": {
+    "message": "「{title}」的憑證清單格式有誤，請核對原始檔。"
+  },
+  "migrate_reviewInput_missing_password_column": {
+    "message": "CSV 缺少密碼欄，請核對第 {title} 筆資料的密碼。"
+  },
+  "migrate_reviewInput_more_warnings": {
+    "message": "提醒較多，部分提醒未顯示。請保留原始檔核對。"
+  },
+  "migrate_reviewInput_multiple_collection_membership": {
+    "message": "有記錄屬於多個集合，匯入時僅保留一個來源庫，未保留與「{title}」的關聯。"
+  },
+  "migrate_reviewInput_partial_totp": {
+    "message": "「{title}」的驗證碼原始金鑰或連結已儲存在受保護的欄位中。另行提供的演算法、位數和週期未匯入，請保留原始檔核對。"
+  },
+  "migrate_reviewInput_passkey_conflict": {
+    "message": "「{title}」的同一通行密鑰有不同的私密金鑰，相關記錄無法匯入。"
+  },
+  "migrate_reviewInput_password_history_not_migrated": {
+    "message": "未匯入 1Password 的歷史密碼，包括「{title}」的歷史密碼。如需查看舊密碼，請保留原始檔。"
+  },
+  "migrate_reviewInput_port": {
+    "message": "「{title}」的連接埠無效，請對照原始檔核對。"
+  },
+  "migrate_reviewInput_rejected_credential": {
+    "message": "「{title}」中有憑證缺少必要內容或格式有誤，已略過該憑證。"
+  },
+  "migrate_reviewInput_rejected_passkey": {
+    "message": "「{title}」中的通行密鑰資訊無效或不一致，已略過該憑證。"
+  },
+  "migrate_reviewInput_rejected_totp": {
+    "message": "「{title}」中的驗證碼金鑰或設定無效，已略過這個驗證碼。"
+  },
+  "migrate_reviewInput_source_details": {
+    "message": "有些來源欄位無法辨識或格式有誤，請對照原始檔核對。"
+  },
+  "migrate_reviewInput_totp_without_secret": {
+    "message": "「{title}」中的驗證碼缺少金鑰，已略過這個驗證碼。"
+  },
+  "migrate_reviewInput_truncated_csv_row": {
+    "message": "CSV 第 {title} 筆資料不完整，部分欄位可能缺漏。請對照原始檔核對。"
+  },
+  "migrate_reviewInput_unexpected_csv_data": {
+    "message": "CSV 第 {title} 筆資料有值沒有對應的欄名，請核對原始檔。"
+  },
+  "migrate_reviewInput_unknown_csv_column": {
+    "message": "CSV 第 {title} 筆資料有無法辨識的欄，該欄內容未匯入。"
+  },
+  "migrate_reviewInput_unreadable_credential": {
+    "message": "「{title}」中的部分憑證無法讀取，未能匯入。請對照原始檔核對。"
+  },
+  "migrate_reviewInput_unreadable_item": {
+    "message": "無法讀取「{title}」的內容，整筆記錄未匯入。請核對原始檔。"
+  },
+  "migrate_reviewInput_unresolved_collection_link": {
+    "message": "無法確認「{title}」中部分記錄的歸屬，相關集合關聯未匯入。"
+  },
+  "migrate_reviewInput_unsupported_type": {
+    "message": "「{title}」中有不支援的憑證類型，已略過該憑證。"
+  },
+  "migrate_reviewValues": {
+    "message": "「{title}」的{field}有多個值。請核對主要欄位和附加欄位。"
+  },
+  "migrate_showFewerWarnings": {
+    "message": "收合提醒"
+  },
+  "migrate_showMoreWarnings": {
+    "message": "更多提醒"
   },
   "migrate_shredConfirmAction": {
     "message": "確認粉碎"
@@ -1804,6 +2008,9 @@
   },
   "passkey_errVaultLocked": {
     "message": "保險庫已鎖定，請先解鎖後再試。"
+  },
+  "passkey_errVaultStorage": {
+    "message": "無法讀寫本機保險庫，請檢查儲存權限與可用空間。"
   },
   "passkey_excludedAutoFillSub": {
     "message": "目前保險庫中已存在此網站相符的通行金鑰（網站已排除重複註冊）。"

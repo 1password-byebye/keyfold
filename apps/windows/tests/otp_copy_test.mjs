@@ -14,9 +14,14 @@ function detail(options = {}) {
     if (!nodes.has(id)) nodes.set(id, {
       addEventListener(name, listener) { this[name] = listener; },
       classList: { toggle() {}, add() {}, remove() {} },
-      getAttribute() { return id === 'otherAccount' ? 'b' : 'secondary'; },
+      getAttribute() {
+        if (id === 'copyHost') return '1';
+        if (id === 'copyDbName') return '3';
+        return id === 'otherAccount' ? 'b' : 'secondary';
+      },
       querySelectorAll(selector) {
         if (selector === '[data-acc-id]') return [element('otherAccount')];
+        if (selector === '[data-copy-meta]' && options.database) return [element('copyHost'), element('copyDbName')];
         if (selector === '[data-copy-field]') return [element('secondary')];
         if (selector === '[data-reveal-field]') return [element('reveal')];
         return [];
@@ -61,6 +66,8 @@ function detail(options = {}) {
     performance: { timeOrigin: options.timeOrigin, now: () => ui.elapsed },
     setInterval() {}, setTimeout(fn) { ui.tick = fn; return 1; }, clearTimeout() {}, ui,
   });
+  if (options.database) ui.accounts = [{ id: 'db', title: 'DB', itemKind: 'database', ...options.database }];
+  if (options.server) ui.accounts = [{ id: 'srv', title: 'Server', itemKind: 'server', ...options.server }];
   ui.run(source);
   ui.run(`api = (path, body) => ui.send(path, body);
     state = { isUnlocked: true, sessionEpoch: 1 };
@@ -68,6 +75,120 @@ function detail(options = {}) {
     renderDetailColumn();`);
   return ui;
 }
+
+test('a new identity can copy its own emergency kit before acknowledging it', async () => {
+  for (const previous of ['welcome', 'locked', 'unlocked', 'switched', 'relocked']) {
+    const ui = detail();
+    const requests = [];
+    ui.send = async (path, body) => {
+      switch (path) {
+        case '/api/identities/create':
+          return { sessionEpoch: 2, emergencyKitString: 'new-kit', emergencyKitGroups: ['new', 'kit'] };
+        case '/api/identities/emergency-kit':
+          return { profileName: 'New', emergencyKitString: 'new-kit' };
+        case '/api/state':
+          return { sessionEpoch: previous === 'switched' ? 3 : 2, isUnlocked: previous !== 'relocked',
+            profiles: [{id: 'new'}], lastCopySequence: 20 };
+        case '/api/items/groups': return [];
+        case '/api/clipboard/copy': requests.push(body); return {copied: true};
+        default: throw Error(path);
+      }
+    };
+    ui.run(`state = {isUnlocked: ${previous === 'unlocked'}, profiles: ${previous === 'welcome' ? '[]' : '[{}]'}, sessionEpoch: 1};
+      lastSessionEpoch = 1;
+      render = () => {};
+      openCreateIdentityModal();
+      $('ciName').value = 'New';
+      $('ciPw').value = $('ciPw2').value = 'synthetic-test-value';`);
+    await ui.click('btnCiSubmit');
+    if (previous === 'switched' || previous === 'relocked') {
+      assert.doesNotMatch(ui.run("$('modalBody').innerHTML"), /new-kit/);
+      assert.equal(requests.length, 0);
+      continue;
+    }
+    await ui.click('btnKitCopySec');
+    await flush();
+    assert.equal(requests.length, 1, previous);
+    assert.equal(requests[0].sessionEpoch, 2);
+    assert.equal(requests[0].secret, 'new-kit');
+    assert.ok(requests[0].copySequence > 20);
+    ui.run('state.sessionEpoch = 3');
+    await ui.click('btnKitCopySec');
+    await flush();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(ui.fallback, []);
+  }
+});
+
+test('server detail passes the item ID to the native clipboard and displays only the hint', async () => {
+  const ui = detail({ server: {
+    devMeta: { host: 'srv.example' },
+    resolvedEndpoint: { host: 'srv.example', port: '', sshDisplayPort: '', sshHint: 'ssh ops@srv.example -p ••••' },
+  } });
+  assert.match(ui.run("document.getElementById('detailColumn').innerHTML"), /ssh ops@srv.example -p ••••/);
+  assert.doesNotMatch(ui.run("document.getElementById('detailColumn').innerHTML"), /端口 \(Port\)/);
+  const requests = [];
+  ui.send = async (path, body) => { requests.push({path, body}); return {copied: true}; };
+  await ui.click('btnQuickCopy');
+  assert.equal(requests[0].path, '/api/clipboard/copy');
+  assert.equal(requests[0].body.accountId, 'srv');
+  assert.equal(requests[0].body.sshCommand, true);
+  assert.equal(requests[0].body.secret, '');
+  assert.deepEqual(ui.fallback, []);
+});
+
+test('SSH copy reports clipboard failures only for the current unlocked request', async () => {
+  for (const action of ['current', 'newer', 'locked', 'changed', 'superseded']) {
+    const ui = detail({ server: {
+      devMeta: { host: 'srv.example' },
+      resolvedEndpoint: { host: 'srv.example', sshHint: 'ssh ops@srv.example' },
+    } });
+    const gate = Promise.withResolvers();
+    ui.send = () => gate.promise;
+    const first = ui.click('btnQuickCopy');
+    if (action === 'newer') ui.run('beginSensitiveCopy()');
+    if (action === 'locked') ui.run('state.isUnlocked = false');
+    if (action === 'changed') ui.run('state.sessionEpoch++');
+    if (action === 'superseded') gate.resolve({ superseded: true });
+    else gate.reject(Error('clipboard unavailable'));
+    await first;
+    assert.equal(ui.run("document.getElementById('toast').textContent || ''"),
+      action === 'current' ? 'app.copyFailed' : '', action);
+    assert.deepEqual(ui.fallback, []);
+  }
+});
+
+test('database detail offers field copies without a generated connection string', async () => {
+  const ui = detail({ database: {
+    devMeta: { host: 'rediss://cache.example', dbEngine: 'Redis', port: '6380', databaseName: '2' },
+    resolvedEndpoint: { host: 'cache.example', dbEngine: 'Redis', port: '6380', databaseName: '2',
+      dbScheme: 'rediss', dbAuthority: 'cache.example:6380' },
+  } });
+  assert.doesNotMatch(ui.run("document.getElementById('detailColumn').innerHTML"), /btnQuickCopy|quick-copy-banner/);
+  await ui.click('copyHost');
+  await flush();
+  assert.deepEqual(ui.native, ['cache.example']);
+});
+
+test('copying a database name preserves space characters returned by core', async () => {
+  const ui = detail({ database: {
+    devMeta: { host: 'db.example', dbEngine: 'PostgreSQL', port: '6432', databaseName: '%20Orders%20' },
+    resolvedEndpoint: { host: 'db.example', dbEngine: 'PostgreSQL', port: '6432', databaseName: ' Orders ',
+      dbScheme: 'postgresql', dbAuthority: 'db.example:6432', dbUriPath: '%20Orders%20' },
+  } });
+  await ui.click('copyDbName');
+  await flush();
+  assert.deepEqual(ui.native, [' Orders ']);
+});
+
+test('archive and recently deleted search use the displayed database name', () => {
+  const ui = detail({ database: {
+    devMeta: { host: 'db.example', databaseName: 'Sales%2520Europe' },
+    resolvedEndpoint: { host: 'db.example', databaseName: 'Sales%20Europe' },
+  } });
+  assert.match(ui.run('lifecycleSubtitle(ui.accounts[0])'), /Sales%20Europe/);
+  assert.equal(ui.run("searchText = 'Sales%20Europe'; filterLifecycleItems(ui.accounts).length"), 1);
+});
 
 test('before period start and at expiry both copy paths fetch the current period', async () => {
   const ui = detail();
@@ -430,7 +551,7 @@ test('quick-importing OTP preserves empty visible username when protected primar
   assert.equal(unnamedUserAfterOtp, 'otp-alias@example.com');
 });
 
-test('computeQuickCopy uses core-resolved endpoint without duplicating ports on inline-port hosts (F1256)', () => {
+test('Quick copy uses the resolved SSH endpoint and omits databases', () => {
   const stubEl = () => ({ addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [], querySelector: () => null, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, style: {} });
   const context = vm.createContext({
     console, URL, Map, Set, Date, Promise, structuredClone,
@@ -455,7 +576,7 @@ test('computeQuickCopy uses core-resolved endpoint without duplicating ports on 
     const srvSnap = computeQuickCopy({
       itemKind: 'server', username: 'ops', password: '',
       devMeta: { host: 'srv.example:2222', port: '', jumpHost: '' },
-      resolvedEndpoint: { host: 'srv.example', uriHost: 'srv.example', port: '2222' },
+      resolvedEndpoint: { host: 'srv.example', uriHost: 'srv.example', port: '2222', sshHint: 'ssh ops@srv.example -p 2222' },
     });
     const v6Snap = computeQuickCopy({
       itemKind: 'database', username: 'dba', password: 'pw',
@@ -464,9 +585,10 @@ test('computeQuickCopy uses core-resolved endpoint without duplicating ports on 
     });
     ({ dbSnap, srvSnap, v6Snap });
   `, context);
-  assert.equal(dbSnap.value, 'postgresql://dba:secret@db.example:6432/orders');
-  assert.equal(srvSnap.value, 'ssh ops@srv.example -p 2222');
-  assert.equal(v6Snap.value, 'postgresql://dba:pw@[2001:db8::1]:6432/orders');
+  assert.equal(dbSnap, null);
+  assert.equal(srvSnap.hint, 'ssh ops@srv.example -p 2222');
+  assert.equal(srvSnap.value, undefined);
+  assert.equal(v6Snap, null);
 });
 
 test('secondary OTP buttons and copyOtp failure toasts follow active non-Chinese locale (F1257)', async () => {
@@ -644,22 +766,44 @@ test('computeQuickCopy uses core-resolved jumpHost without newlines (F1271)', ()
   const snap = vm.runInContext(`computeQuickCopy({
     itemKind: 'server', username: 'ops', password: '',
     devMeta: { host: 'srv.example', port: '22', jumpHost: 'jump1.example\\njump2.example' },
-    resolvedEndpoint: { host: 'srv.example', uriHost: 'srv.example', port: '22', jumpHost: 'jump1.example' },
+    resolvedEndpoint: { host: 'srv.example', uriHost: 'srv.example', port: '22', jumpHost: 'jump1.example', sshHint: 'ssh -J jump1.example ops@srv.example' },
   })`, context);
-  assert.equal(snap.value, 'ssh -J jump1.example ops@srv.example');
+  assert.equal(snap.hint, 'ssh -J jump1.example ops@srv.example');
 
-  // F1291: Database quick copy and editor address use core-resolved dbEngine and databaseName.
+  // The editor keeps the resolved address even though databases have no quick copy.
   const dbSnap = vm.runInContext(`computeQuickCopy({
     itemKind: 'database', username: 'dba', password: 'pw',
     devMeta: { host: 'mysql://db.example/orders', port: '', dbEngine: '', databaseName: '' },
     resolvedEndpoint: { host: 'db.example', uriHost: 'db.example', port: '', dbEngine: 'MySQL', databaseName: 'orders', defaultDbPort: '3306' },
   })`, context);
-  assert.equal(dbSnap.value, 'mysql://dba:pw@db.example:3306/orders');
+  assert.equal(dbSnap, null);
   const dbAddr = vm.runInContext(`formatDatabaseAddress(
     { host: 'mysql://db.example/orders', port: '', dbEngine: '', databaseName: '' },
     { host: 'db.example', uriHost: 'db.example', port: '', dbEngine: 'MySQL', databaseName: 'orders', defaultDbPort: '3306' }
   )`, context);
   assert.equal(dbAddr, 'db.example/orders');
+  const srv = vm.runInContext(`computeQuickCopy({
+    itemKind: 'database', username: 'dba', password: 'pw',
+    devMeta: { host: 'mongodb+srv://cluster.example' },
+    resolvedEndpoint: { host: 'cluster.example', dbEngine: 'MongoDB', databaseName: 'Orders', dbScheme: 'mongodb+srv', dbAuthority: 'cluster.example' }
+  })`, context);
+  assert.equal(srv, null);
+  assert.equal(context.computeQuickCopy({ itemKind: 'database', devMeta: { host: 'saaa' } }), null);
+  const edited = vm.runInContext(`databaseEditorMeta(
+    { host: 'db.example', port: '27017' }, 'mongodb+srv://cluster.example/Orders'
+  )`, context);
+  assert.equal(edited.dbEditorAddress, 'mongodb+srv://cluster.example/Orders');
+  assert.equal(edited.dbEngine, undefined);
+  const relative = vm.runInContext("databaseEditorMeta({}, '//u:pw@db.example:6432/Sales%20Europe?a=b#x')", context);
+  assert.equal(relative.dbEditorAddress, '//u:pw@db.example:6432/Sales%20Europe?a=b#x');
+  for (const raw of ['data:abc@db.example', 'alice:pw@//db.example/Orders']) {
+    const input = vm.runInContext("databaseEditorMeta({}, '" + raw + "')", context);
+    assert.equal(input.dbEditorAddress, raw);
+  }
+  const supplemented = vm.runInContext("databaseEditorMeta({host: '', port: '6432', databaseName: 'Orders', dbEngine: 'PostgreSQL'}, 'db.example')", context);
+  assert.equal(supplemented.dbEditorAddress, 'db.example');
+  assert.equal(supplemented.port, '6432');
+  assert.equal(supplemented.databaseName, 'Orders');
 });
 
 test('CXF export target path placeholder follows active non-Chinese locale (F1274)', async () => {

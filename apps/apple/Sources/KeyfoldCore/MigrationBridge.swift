@@ -23,6 +23,7 @@ public struct MigratedExtraFieldDTO: Codable, Sendable, Equatable {
     public let region: String
     public let postal: String
     public let isPrimaryUsername: Bool?
+    public let retainedRole: String?
 
     public init(
         type: String,
@@ -30,7 +31,8 @@ public struct MigratedExtraFieldDTO: Codable, Sendable, Equatable {
         value: String,
         region: String = "",
         postal: String = "",
-        isPrimaryUsername: Bool? = nil
+        isPrimaryUsername: Bool? = nil,
+        retainedRole: String? = nil
     ) {
         self.type = type
         self.label = label
@@ -38,6 +40,7 @@ public struct MigratedExtraFieldDTO: Codable, Sendable, Equatable {
         self.region = region
         self.postal = postal
         self.isPrimaryUsername = isPrimaryUsername
+        self.retainedRole = retainedRole
     }
 }
 
@@ -58,6 +61,8 @@ public struct RejectedPasskeyCheckDTO: Codable, Sendable, Equatable {
 }
 
 public struct MigratedVaultItemDTO: Identifiable, Codable, Sendable, Equatable {
+    public var previewTitle: String { title.isEmpty ? kfTr("migrate.untitledItem") : title }
+
     public var id: String { "\(sourceId)-\(title)-\(username)" }
     public let sourceId: String
     public let sourceVault: String
@@ -143,6 +148,28 @@ public struct MigratedVaultItemDTO: Identifiable, Codable, Sendable, Equatable {
 }
 
 public struct MigrationSummaryDTO: Codable, Sendable, Equatable {
+    public static func warningMessage(_ warning: String) -> String {
+        if warning == "credential_not_imported" { return kfTr("migrate.credentialSkipped") }
+        guard let separator = warning.firstIndex(of: ":") else { return warning }
+        let details = warning[warning.index(after: separator)...]
+        let key: String
+        let kind = warning[..<separator]
+        switch kind {
+        case "empty_password_conflict": key = "migrate.emptyPasswordConflict"
+        case "multiple_connections": key = "migrate.reviewConnections"
+        case "url_embedded_userinfo": key = "migrate.protectedURL"
+        case "review_input", "retained_values":
+            guard let split = details.firstIndex(of: ":") else { return warning }
+            let reason = String(details[..<split])
+            let name = details[details.index(after: split)...]
+            let title = name.isEmpty ? kfTr("migrate.untitledItem") : String(name)
+            if kind == "review_input" { return kfTr("migrate.reviewInput." + reason, ["title": title]) }
+            return kfTr("migrate.reviewValues", ["field": kfTr("migrate.reviewField." + reason), "title": title])
+        default: return warning
+        }
+        return kfTr(key, ["title": details.isEmpty ? kfTr("migrate.untitledItem") : String(details)])
+    }
+
     public let totalItems: Int
     public let loginCount: Int
     public let apiCredentialCount: Int
@@ -152,7 +179,6 @@ public struct MigrationSummaryDTO: Codable, Sendable, Equatable {
     public let totpCount: Int
     public let passkeyCount: Int
     public let skippedCount: Int
-    public let droppedCredentialCount: Int
     public let vaultNames: [String]
     public let vaultNotes: [String: String]
     public let warnings: [String]
@@ -171,7 +197,6 @@ public struct MigrationSummaryDTO: Codable, Sendable, Equatable {
         totpCount: Int,
         passkeyCount: Int = 0,
         skippedCount: Int,
-        droppedCredentialCount: Int = 0,
         vaultNames: [String],
         vaultNotes: [String: String] = [:],
         warnings: [String],
@@ -186,7 +211,6 @@ public struct MigrationSummaryDTO: Codable, Sendable, Equatable {
         self.totpCount = totpCount
         self.passkeyCount = passkeyCount
         self.skippedCount = skippedCount
-        self.droppedCredentialCount = droppedCredentialCount
         self.vaultNames = vaultNames
         self.vaultNotes = vaultNotes
         self.warnings = warnings
@@ -204,16 +228,9 @@ public struct MigrationSummaryDTO: Codable, Sendable, Equatable {
         self.totpCount = (try? c.decode(Int.self, forKey: .totpCount)) ?? 0
         self.passkeyCount = (try? c.decode(Int.self, forKey: .passkeyCount)) ?? 0
         self.skippedCount = (try? c.decode(Int.self, forKey: .skippedCount)) ?? 0
-        let decodedWarnings = (try? c.decode([String].self, forKey: .warnings)) ?? []
-        self.droppedCredentialCount = (try? c.decode(Int.self, forKey: .droppedCredentialCount))
-            ?? decodedWarnings.filter {
-                $0.hasPrefix("invalid_passkey_skipped:")
-                    || $0.hasPrefix("unsupported_credential_skipped:")
-                    || $0.hasPrefix("dropped_credential:")
-            }.count
         self.vaultNames = (try? c.decode([String].self, forKey: .vaultNames)) ?? []
         self.vaultNotes = (try? c.decode([String: String].self, forKey: .vaultNotes)) ?? [:]
-        self.warnings = decodedWarnings
+        self.warnings = (try? c.decode([String].self, forKey: .warnings)) ?? []
         self.sourceStrictlyRecognized =
             (try? c.decode(Bool.self, forKey: .sourceStrictlyRecognized)) ?? false
     }
@@ -278,7 +295,6 @@ public struct MigrationPreviewDTO: Codable, Sendable, Equatable {
             totpCount: summary.totpCount,
             passkeyCount: summary.passkeyCount,
             skippedCount: summary.skippedCount,
-            droppedCredentialCount: summary.droppedCredentialCount,
             vaultNames: summary.vaultNames,
             vaultNotes: [:],
             warnings: summary.warnings,
@@ -295,7 +311,6 @@ public struct MigrationPreviewDTO: Codable, Sendable, Equatable {
 
 public enum MigrationDedupPolicy: String, CaseIterable, Identifiable, Sendable {
     case skip
-    case overwrite
     case keepBoth = "keep_both"
 
     public var id: String { rawValue }
@@ -380,7 +395,6 @@ public struct MigrationPreviewSelection {
 
 public struct MigrationCommitReport: Sendable, Equatable {
     public let importedCount: Int
-    public let updatedCount: Int
     public let skippedCount: Int
     public let failedCount: Int
     public let createdVaultsCount: Int
@@ -395,7 +409,6 @@ public struct MigrationCommitReport: Sendable, Equatable {
 
     public init(
         importedCount: Int,
-        updatedCount: Int,
         skippedCount: Int,
         failedCount: Int,
         createdVaultsCount: Int,
@@ -405,7 +418,6 @@ public struct MigrationCommitReport: Sendable, Equatable {
         errors: [String]
     ) {
         self.importedCount = importedCount
-        self.updatedCount = updatedCount
         self.skippedCount = skippedCount
         self.failedCount = failedCount
         self.createdVaultsCount = createdVaultsCount
@@ -423,8 +435,22 @@ public enum MigrationBridgeError: Error, LocalizedError, Sendable {
     case cliExecutionFailed(String)
     case fileTooLarge(Int)
 
+    // System exchange has no file to select again and no preview on failure.
+    static func exchangeFailure(_ error: Error) -> Self {
+        switch error as? MigrationBridgeError {
+        case .fileTooLarge, .ffiError(KF_ERR_MIGRATION_INPUT_TOO_LARGE), .ffiError(KF_ERR_MIGRATION_TOO_MANY_ITEMS):
+            return .ffiError(KF_ERR_MIGRATION_INPUT_TOO_LARGE)
+        default:
+            return .decodingFailed(kfTr("migrate.errCxpImport"))
+        }
+    }
+
     public var errorDescription: String? {
         switch self {
+        case .ffiError(KF_ERR_MIGRATION_INPUT_TOO_LARGE):
+            return kfTr("migrate.errInputTooLarge")
+        case .ffiError(KF_ERR_MIGRATION_TOO_MANY_ITEMS):
+            return kfTr("migrate.errTooManyItems")
         case let .ffiError(code):
             return "Rust migration parser error (\(code))"
         case let .decodingFailed(msg):
@@ -717,16 +743,127 @@ public enum RustMigrationCore {
         return uuid
     }()
 
-    /// Core-resolved network endpoint for Server / Database quick-copy, CLI, and editor paths
+    static func canSaveUnboundEndpoint(importWrite: Bool, kind: VaultItemKind, previous: LoginItem?) -> Bool {
+        keyfold_can_save_unbound_endpoint(
+            importWrite, previous?.itemKind == kind,
+            previous?.devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        )
+    }
+
+    static func preservesWhitespace(_ field: ExtraField) -> Bool {
+        Data(field.id.uuidString.utf8).withUnsafeBytes {
+            keyfold_field_preserves_whitespace($0.bindMemory(to: UInt8.self).baseAddress, $0.count, field.type.isSecret)
+        }
+    }
+
+    public static func acceptsURLEdit(for field: ExtraField, value: String) -> Bool {
+        Data(field.id.uuidString.utf8).withUnsafeBytes { id in
+            Data(value.utf8).withUnsafeBytes { url in
+                keyfold_field_accepts_url_edit(id.bindMemory(to: UInt8.self).baseAddress, id.count,
+                                               url.bindMemory(to: UInt8.self).baseAddress, url.count)
+            }
+        }
+    }
+
+    static func exchangeFieldID(_ field: ExtraField, index: Int) -> Data? {
+        var buf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        defer { keyfold_buffer_free(buf) }
+        let rc = Data(field.id.uuidString.utf8).withUnsafeBytes {
+            keyfold_cxf_exchange_field_id($0.bindMemory(to: UInt8.self).baseAddress, $0.count, index, field.type == .text, &buf)
+        }
+        guard rc == KF_OK, buf.len > 0, let bytes = buf.ptr else { return nil }
+        return Data(bytes: bytes, count: buf.len)
+    }
+
+    struct SSHConnection: Decodable {
+        let host: String
+        let port: String
+        let displayPort: String
+        let command: String
+        let hint: String
+    }
+
+    static func sshConnection(_ item: LoginItem, host: String) throws -> SSHConnection {
+        let request: [String: Any] = [
+            "host": host, "port": item.devMeta.port, "jumpHost": item.devMeta.jumpHost,
+            "username": item.username,
+            "fields": item.sections.flatMap(\.fields).map { ["id": $0.id.uuidString, "value": $0.value] }
+        ]
+        let data = try JSONSerialization.data(withJSONObject: request)
+        var buf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        defer { keyfold_buffer_free(buf) }
+        let rc = data.withUnsafeBytes {
+            keyfold_resolve_ssh_connection($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &buf)
+        }
+        guard rc == KF_OK, let bytes = buf.ptr else { throw MigrationBridgeError.ffiError(rc) }
+        return try JSONDecoder().decode(SSHConnection.self, from: Data(bytes: bytes, count: buf.len))
+    }
+
+    #if os(macOS)
+    /// Explicit CLI requests only. The result contains protected parameters.
+    static func databaseCLIEnvironment(_ item: LoginItem) throws -> [String: String] {
+        let meta = item.devMeta
+        let request: [String: Any] = [
+            "host": meta.host, "port": meta.port, "dbEngine": meta.dbEngine,
+            "databaseName": meta.databaseName, "sslMode": meta.sslMode,
+            "username": item.username, "password": item.password,
+            "fields": item.sections.flatMap(\.fields).map { ["id": $0.id.uuidString, "value": $0.value] }
+        ]
+        let data = try JSONSerialization.data(withJSONObject: request)
+        var buf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        defer { keyfold_buffer_free(buf) }
+        let rc = data.withUnsafeBytes {
+            keyfold_database_cli_environment($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &buf)
+        }
+        guard rc == KF_OK, let bytes = buf.ptr else { throw MigrationBridgeError.ffiError(rc) }
+        return try JSONDecoder().decode([String: String].self, from: Data(bytes: bytes, count: buf.len))
+    }
+    #endif
+
+    static func endpointEdit(
+        previous: DevCredentialMeta, sections: [FieldSection] = [], input: [String: String]
+    ) throws -> [String: String] {
+        var request: [String: Any] = input
+        request["fieldIds"] = sections.flatMap(\.fields).map { $0.id.uuidString }
+        request["previous"] = [
+            "host": previous.host, "port": previous.port,
+            "dbEngine": previous.dbEngine, "databaseName": previous.databaseName
+        ]
+        let data = try JSONSerialization.data(withJSONObject: request)
+        var buf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        defer { keyfold_buffer_free(buf) }
+        let rc = data.withUnsafeBytes {
+            keyfold_resolve_endpoint_edit($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &buf)
+        }
+        guard rc == KF_OK, let bytes = buf.ptr else { throw VaultActionError.missingHost }
+        return try JSONDecoder().decode([String: String].self, from: Data(bytes: bytes, count: buf.len))
+    }
+
+    static func displacedDatabaseAddress(previous: DevCredentialMeta, savedHost: String) throws -> ExtraField? {
+        let field = try endpointEdit(previous: previous, input: ["savedHost": savedHost])
+        if field.isEmpty { return nil }
+        guard let id = field["id"].flatMap(UUID.init(uuidString:)),
+              let type = field["fieldType"].flatMap(ExtraFieldType.init(rawValue:)),
+              let label = field["label"], let value = field["value"] else { throw VaultActionError.missingHost }
+        return ExtraField(id: id, type: type, label: label, value: value)
+    }
+
+    /// Core-resolved network endpoint for SSH commands, CLI, and editor paths
     /// (`F1256`/`F1271`/`F1291`).
     public struct ResolvedDevEndpoint: Sendable, Equatable, Decodable {
         public let host: String
         public let uriHost: String
         public let port: String
+        public let dbDisplayPort: String
+        public let serverPort: String
         public let jumpHost: String
         public let dbEngine: String
         public let databaseName: String
         public let defaultDbPort: String
+        public let dbScheme: String
+        public let dbUriPath: String
+        public let dbAuthority: String
+        public let dbHostPrefix: String
     }
 
     public static func resolveDevEndpoint(
@@ -734,63 +871,35 @@ public enum RustMigrationCore {
         port: String,
         jumpHost: String = "",
         dbEngine: String = "",
-        databaseName: String = ""
+        databaseName: String = "",
+        sections: [FieldSection] = []
     ) -> ResolvedDevEndpoint {
-        let hostBytes = Array(host.utf8)
-        let portBytes = Array(port.utf8)
-        let jumpBytes = Array(jumpHost.utf8)
-        let engineBytes = Array(dbEngine.utf8)
-        let dbNameBytes = Array(databaseName.utf8)
-        var outBuf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
-        let rc: Int32 = hostBytes.withUnsafeBufferPointer { hPtr in
-            portBytes.withUnsafeBufferPointer { pPtr in
-                jumpBytes.withUnsafeBufferPointer { jPtr in
-                    engineBytes.withUnsafeBufferPointer { ePtr in
-                        dbNameBytes.withUnsafeBufferPointer { dPtr in
-                            keyfold_resolve_dev_endpoint(
-                                hPtr.baseAddress,
-                                hPtr.count,
-                                pPtr.baseAddress,
-                                pPtr.count,
-                                jPtr.baseAddress,
-                                jPtr.count,
-                                ePtr.baseAddress,
-                                ePtr.count,
-                                dPtr.baseAddress,
-                                dPtr.count,
-                                &outBuf
-                            )
-                        }
-                    }
-                }
+        let request: [String: Any] = [
+            "host": host, "port": port, "jumpHost": jumpHost, "dbEngine": dbEngine,
+            "databaseName": databaseName, "fieldIds": sections.flatMap(\.fields).map { $0.id.uuidString }
+        ]
+        var buf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        defer { keyfold_buffer_free(buf) }
+        if let data = try? JSONSerialization.data(withJSONObject: request) {
+            let rc = data.withUnsafeBytes {
+                keyfold_display_dev_endpoint($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &buf)
             }
-        }
-        guard rc == KF_OK else {
-            let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-            return ResolvedDevEndpoint(
-                host: trimmedHost,
-                uriHost: trimmedHost,
-                port: port.trimmingCharacters(in: .whitespacesAndNewlines),
-                jumpHost: jumpHost.trimmingCharacters(in: .whitespacesAndNewlines),
-                dbEngine: dbEngine.trimmingCharacters(in: .whitespacesAndNewlines),
-                databaseName: databaseName.trimmingCharacters(in: .whitespacesAndNewlines),
-                defaultDbPort: ""
-            )
-        }
-        defer { keyfold_buffer_free(outBuf) }
-        let jsonData = outBuf.ptr != nil ? Data(bytes: outBuf.ptr, count: outBuf.len) : Data()
-        if let decoded = try? JSONDecoder().decode(ResolvedDevEndpoint.self, from: jsonData) {
-            return decoded
+            if rc == KF_OK, let bytes = buf.ptr,
+               let decoded = try? JSONDecoder().decode(ResolvedDevEndpoint.self, from: Data(bytes: bytes, count: buf.len)) {
+                return decoded
+            }
         }
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         return ResolvedDevEndpoint(
             host: trimmedHost,
             uriHost: trimmedHost,
             port: port.trimmingCharacters(in: .whitespacesAndNewlines),
+            dbDisplayPort: port.trimmingCharacters(in: .whitespacesAndNewlines),
+            serverPort: port.trimmingCharacters(in: .whitespacesAndNewlines),
             jumpHost: jumpHost.trimmingCharacters(in: .whitespacesAndNewlines),
             dbEngine: dbEngine.trimmingCharacters(in: .whitespacesAndNewlines),
-            databaseName: databaseName.trimmingCharacters(in: .whitespacesAndNewlines),
-            defaultDbPort: ""
+            databaseName: databaseName,
+            defaultDbPort: "", dbScheme: "", dbUriPath: databaseName, dbAuthority: "", dbHostPrefix: ""
         )
     }
 }
@@ -1010,7 +1119,6 @@ private struct MergeWireState: Encodable {
 
 private struct MergeWireReport: Decodable {
     let importedCount: Int
-    let updatedCount: Int
     let skippedCount: Int
     let failedCount: Int
     let createdVaultsCount: Int
@@ -1029,12 +1137,12 @@ private struct MergeCommitRequest: Encodable {
 }
 
 private struct MergeDuplicateRequest: Encodable {
-    let existing: [MergeWireItem]
+    let state: MergeWireState
     let incoming: [MigratedVaultItemDTO]
     let vaultMode: String
     let targetVaultId: String?
-    let vaults: [MergeWireVault]
-    let defaultVaultId: String?
+    let otpFieldLabel = kfTr("otp.labelDefault")
+    let defaultItemTitle = kfTr("migrate.untitledItem")
 }
 
 /// One message from the core: an operation to perform, or the terminal `done` / `failed`.
@@ -1140,16 +1248,12 @@ public extension VaultController {
         vaultMode: MigrationVaultMode = .preserveSourceVaults
     ) -> Int {
         let (mode, targetVaultID) = Self.mergeVaultMode(vaultMode)
-        let conflicted = Set(conflicts.map(\.id))
         let request = MergeDuplicateRequest(
-            existing: items
-                .filter { !$0.isDeleted && !$0.isArchived }
-                .map { Self.mergeWireItem($0, inConflict: conflicted.contains($0.id) || $0.headRevisionIDs.count > 1) },
+            state: mergeWireState(active: items.filter { !$0.isDeleted && !$0.isArchived },
+                                  conflicted: Set(conflicts.map(\.id))),
             incoming: preview.items,
             vaultMode: mode,
-            targetVaultId: targetVaultID,
-            vaults: vaults.map(Self.mergeWireVault),
-            defaultVaultId: defaultVault?.id.uuidString
+            targetVaultId: targetVaultID
         )
         guard var requestJSON = try? JSONEncoder().encode(request) else { return 0 }
         defer { requestJSON.resetBytes(in: 0..<requestJSON.count) }
@@ -1352,7 +1456,7 @@ public extension VaultController {
 
     private static func mergeRefusal(totalItems: Int, message: String) -> MigrationCommitReport {
         MigrationCommitReport(
-            importedCount: 0, updatedCount: 0, skippedCount: 0, failedCount: totalItems,
+            importedCount: 0, skippedCount: 0, failedCount: totalItems,
             createdVaultsCount: 0, canShredSourceFile: false, errors: [message]
         )
     }
@@ -1455,7 +1559,6 @@ public extension VaultController {
         }
         return MigrationCommitReport(
             importedCount: report?.importedCount ?? 0,
-            updatedCount: report?.updatedCount ?? 0,
             skippedCount: report?.skippedCount ?? 0,
             failedCount: failedCount,
             createdVaultsCount: report?.createdVaultsCount ?? 0,
@@ -1473,7 +1576,6 @@ public extension VaultController {
             .replacingOccurrences(of: "merge.target_changed", with: kfTr("migrate.errTargetChanged"))
             .replacingOccurrences(of: "merge.target_missing", with: kfTr("migrate.errTargetMissing"))
             .replacingOccurrences(of: "merge.passkey_conflict", with: kfTr("migrate.errPasskeyConflict"))
-            .replacingOccurrences(of: "merge.damaged_source_item", with: kfTr("migrate.errDamagedSourceItem"))
             .replacingOccurrences(of: "merge.store_unreadable", with: kfTr("migrate.errStoreUnreadable"))
             .replacingOccurrences(of: "merge.session_closed", with: kfTr("migrate.errSessionClosed"))
     }
@@ -1534,7 +1636,11 @@ public extension VaultController {
         state.knownItemsDigest = Self.mergeItemsDigest(active)
         state.knownSetAsideRevisions = setAsideRevisionsForMerge
         state.conflictedItemIDs = conflicted
-        return MergeReply(state: MergeWireState(
+        return MergeReply(state: mergeWireState(active: active, conflicted: conflicted))
+    }
+
+    private func mergeWireState(active: [LoginItem], conflicted: Set<UUID>) -> MergeWireState {
+        MergeWireState(
             vaults: vaults.map(Self.mergeWireVault),
             defaultVaultId: defaultVault?.id.uuidString,
             items: active.map { item in
@@ -1544,7 +1650,7 @@ public extension VaultController {
                 )
             },
             setAsidePasskeys: setAsidePasskeysForMerge()
-        ))
+        )
     }
 
     private func mergeCreateVault(_ operation: MergeOperation, _ state: inout MergeAdapterState) -> MergeReply {
@@ -1595,23 +1701,16 @@ public extension VaultController {
         if foreignWriteAbsorbed || itemsStateGeneration != state.knownGeneration {
             return MergeReply(stale: true)
         }
-        var stored: LoginItem?
-        if let rawID = operation.existingId {
-            // The decision was made on a revision; anything else is decided again by the core.
-            guard let id = UUID(uuidString: rawID),
-                  let live = items.first(where: { $0.id == id && !$0.isDeleted && !$0.isArchived }),
-                  live.revisionID.base64EncodedString() == operation.expectedRevision else {
-                return MergeReply(stale: true)
-            }
-            stored = live
+        guard operation.purpose == "create", operation.existingId == nil, operation.expectedRevision == nil else {
+            return .failure("merge.store_unreadable", fatal: true)
         }
-        guard let vaultID = UUID(uuidString: content.vaultId) ?? stored?.vaultID else {
+        guard let vaultID = UUID(uuidString: content.vaultId) else {
             return .failure(VaultActionError.invalidTargetVault.localizedDescription, fatal: false)
         }
         let kind = VaultItemKind(rawValue: content.itemKind) ?? .login
         do {
             let saved = try saveLoginItem(
-                existingID: stored?.id,
+                existingID: nil,
                 vaultID: vaultID,
                 itemKind: kind,
                 title: content.title,
@@ -1623,10 +1722,10 @@ public extension VaultController {
                 sections: content.sections.map(Self.fieldSection),
                 passkeys: kind == .login ? content.passkeys : nil,
                 deferRefresh: true,
-                expectedBaseRevisionID: stored?.revisionID,
+                importedFavorite: content.isFavorite,
                 allowDuplicateUsername: operation.allowDuplicateUsername ?? false
             )
-            return mergeWritten(saved, replacing: stored, &state)
+            return mergeWritten(saved, replacing: nil, &state)
         } catch {
             return mergeFailure(error.localizedDescription, state)
         }

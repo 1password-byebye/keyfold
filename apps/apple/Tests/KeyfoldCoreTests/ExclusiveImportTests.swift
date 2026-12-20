@@ -161,6 +161,9 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
     let existing = try vault.saveLoginItem(
         title: "Target", domain: "target.example", username: "alice", password: "old-password"
     )
+    _ = try vault.saveLoginItem(
+        existingID: existing.id, title: "Target", domain: "target.example", username: "alice", password: "edited-password"
+    )
     let profile = try #require(vault.activeProfile)
     let beforeHub = profile.pendingHubCount
     let objectsDir = dir.appendingPathComponent("vault/spaces/\(profile.spaceIDString)/objects")
@@ -177,14 +180,14 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
         parsed, sourceURL: srcURL, sourceSHA256: verified.sha256, sourceIdentity: verified.identity
     ).token
 
-    // Remove the parent ciphertext right after the overwrite write, before final batch reconstruction (`F1152`).
-    let observer = vault.$items.first { $0.contains { $0.id == existing.id && $0.password == "new-password" } }.sink { _ in
+    // Remove a real parent revision during the insert, before final reconstruction.
+    let observer = vault.$items.first { $0.contains { $0.id != existing.id && $0.password == "new-password" } }.sink { _ in
         try? FileManager.default.moveItem(at: parentObj, to: heldParent)
     }
-    let result = await vault.commitStoredMigrationAsync(token: token, dedupPolicy: .overwrite, vaultMode: .singleVault(existing.vaultID))
+    let result = await vault.commitStoredMigrationAsync(token: token, dedupPolicy: .skip, vaultMode: .singleVault(existing.vaultID))
     observer.cancel()
 
-    #expect(result.updatedCount == 1)
+    #expect(result.importedCount == 1)
     #expect(result.failedCount == 0)
     #expect(result.refreshFailed, "missing parent during final rebuild must report refreshFailed (`F1152`)")
     #expect(!result.errors.isEmpty)
@@ -193,13 +196,14 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
     #expect(vault.activeProfile?.pendingHubCount == beforeHub + 1)
     #expect(vault.activeProfile?.missingParentHex != nil)
 
-    // Restoring the parent object and unlocking recovers the complete overwritten state cleanly.
+    // Restoring the parent object recovers both independent records.
     try FileManager.default.moveItem(at: heldParent, to: parentObj)
     vault.lockCurrentSession()
     let unlocked = await vault.unlockSelectedIdentity(masterPassword: pw)
     #expect(unlocked)
     #expect(vault.activeProfile?.missingParentHex == nil)
-    #expect(vault.items.first(where: { $0.id == existing.id })?.password == "new-password")
+    #expect(vault.items.first(where: { $0.id == existing.id })?.password == "edited-password")
+    #expect(vault.items.contains { $0.id != existing.id && $0.password == "new-password" })
 }
 
 @MainActor
@@ -311,7 +315,7 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
     _ = vault.takeStoredMigrationPreview(token: consumed.token)
     let stale = await vault.commitStoredMigrationAsync(token: consumed.token, expectedItemCount: consumed.redactedPreview.items.count)
     #expect(stale.failedCount == 3)
-    #expect(stale.importedCount == 0 && stale.updatedCount == 0 && !stale.canShredSourceFile)
+    #expect(stale.importedCount == 0 && !stale.canShredSourceFile)
     // The vault holds what it held before and what the import wrote, nothing else.
     #expect(Set(vault.items.map(\.title)) == Set(["Before"] + (0..<total).map { "Exclusive \($0)" }))
     #expect(vault.items.count == total + 1)
@@ -518,7 +522,7 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
     let extensionVault = VaultController(keychain: keychain, storage: try EncryptedVaultStorage(rootDirectory: tempDir))
     #expect(await extensionVault.unlockSelectedIdentity(masterPassword: password))
 
-    // Forty new logins, then one that overwrites "Before".
+    // Forty new logins and one with the same account as "Before".
     let total = 40
     let fresh = importPreview(total, prefix: "Beside")
     let preview = MigrationPreviewDTO(
@@ -530,7 +534,7 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
             isFavorite: false, devMeta: DevCredentialMeta(), sections: [], passkeys: []
         )]
     )
-    let commit = Task { @MainActor in await vault.commitMigrationAsync(preview: preview, dedupPolicy: .overwrite) }
+    let commit = Task { @MainActor in await vault.commitMigrationAsync(preview: preview, dedupPolicy: .skip) }
 
     var registered: String?
     let extensionWrite = Task { @MainActor in
@@ -548,15 +552,15 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
     await extensionWrite.value
     let credentialID = try #require(registered)
     #expect(report.failedCount == 0, "\(report.errors)")
-    #expect(report.importedCount == total)
-    #expect(report.updatedCount == 1)
+    #expect(report.importedCount == total + 1)
 
     let after = try #require(vault.items.first(where: { $0.id == before.id }))
-    #expect(after.password == "pw-import")
+    #expect(after.password == "pw-before")
+    #expect(vault.items.contains { $0.id != before.id && $0.password == "pw-import" && $0.passkeys.isEmpty })
     #expect(after.passkeys.map(\.credentialId) == [credentialID])
     #expect(after.headRevisionIDs.count <= 1)
     #expect(vault.conflicts.allSatisfy { $0.id != before.id })
-    #expect(vault.items.count == total + 1)
+    #expect(vault.items.count == total + 2)
 }
 
 @MainActor
@@ -928,7 +932,7 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
 }
 
 @MainActor
-@Test func importedLoginsInheritTheLatestStarUnlessTheSiteHasADefault() async throws {
+@Test func importedLoginsKeepTheirOwnStarsRegardlessOfTheSiteDefault() async throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -953,13 +957,17 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
                 )
             }
         )
-        let report = await vault.commitMigrationAsync(preview: batch, dedupPolicy: .overwrite)
-        #expect(report.updatedCount == 1 && report.importedCount == 1 && report.failedCount == 0)
+        let report = await vault.commitMigrationAsync(preview: batch, dedupPolicy: .skip)
+        #expect(report.importedCount == 2 && report.failedCount == 0)
         vault.lockCurrentSession()
         #expect(await vault.unlockSelectedIdentity(masterPassword: "import-exclusive-2026!"))
         let accounts = vault.accounts(forGroupKey: domain)
-        #expect(accounts.first(where: { $0.username == "B" })?.isFavorite == true)
-        #expect(accounts.first(where: { $0.username == "C" })?.isFavorite == !useDefault)
+        #expect(accounts.first(where: { $0.username == "B" && $0.password == "original" })?.isFavorite == false)
+        #expect(accounts.first(where: { $0.username == "B" && $0.password == "imported" })?.isFavorite == true)
+        #expect(accounts.first(where: { $0.username == "C" })?.isFavorite == false)
+        #expect(throws: VaultActionError.duplicateUsername) {
+            try vault.saveLoginItem(title: "Site", domain: domain, username: "B", password: "manual")
+        }
     }
 }
 
@@ -990,4 +998,209 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
     #expect(vault.storedMigrationPreview(token: own) == nil)
     #expect(vault.storedMigrationPreview(token: other) != nil)
     #expect(vault.takeCommittedMigrationSource(expectedToken: receipt) != nil)
+}
+
+#if os(macOS)
+@MainActor
+@Test func sshPortIsUsedOnlyByTheCommandAndEnvironment() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kf-ssh-port-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let vault = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dir))
+    _ = try await vault.createIdentity(displayName: "Fixture", glyph: .shield, masterPassword: "fixture-hidden-port-2026!")
+    let port = ExtraField(id: try #require(UUID(uuidString: "6b667572-6c12-4000-8000-000000000001")),
+                          type: .password, label: "Port", value: "2222")
+    let item = try vault.saveLoginItem(
+        itemKind: .server, title: "Server", domains: [], username: "ops", password: "",
+        devMeta: DevCredentialMeta(host: "app.example"), sections: [FieldSection(fields: [port])]
+    )
+    let read = { (purpose: String) in
+        try vault.browserRequest(["op": "get_credentials", "itemId": item.id.uuidString, "purpose": purpose])
+    }
+    let detail = try read("detail")
+    let ep = try #require(detail["resolvedEndpoint"] as? BrowserJSON)
+    #expect(ep["port"] as? String == "")
+    #expect(ep["sshHint"] as? String == "ssh ops@app.example -p ••••")
+    #expect(ep["sshDisplayPort"] as? String == "")
+    #expect(item.serverDisplayPort.isEmpty)
+    #expect(detail["sshCommand"] == nil)
+    let copy = try read("ssh")
+    #expect(copy.count == 1)
+    #expect(copy["sshCommand"] as? String == "ssh ops@app.example -p 2222")
+    #expect(vault.cliBuildItemEnvMap(item: item)["SSH_PORT"] == "2222")
+}
+
+@MainActor
+@Test func cliUsesConcealedDatabaseParametersWithoutPublishingThem() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kf-db-cli-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let vault = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dir))
+    _ = try await vault.createIdentity(displayName: "Fixture", glyph: .shield, masterPassword: "fixture-hidden-db-2026!")
+    let source: [String: Any] = [
+        "id": "db", "category": "DATABASE", "title": "Orders",
+        "urls": [["href": "postgresql://db.example:6432/Orders"]],
+        "fields": [
+            ["id": "database_type", "type": "CONCEALED", "value": "PostgreSQL"],
+            ["id": "hostname", "type": "STRING", "value": "db.example"],
+            ["id": "port", "type": "CONCEALED", "value": "06432"],
+            ["id": "port", "type": "CONCEALED", "value": "6432"],
+            ["id": "database", "type": "CONCEALED", "value": "Orders"]
+        ]
+    ]
+    let data = try JSONSerialization.data(withJSONObject: [source])
+    let preview = try RustMigrationCore.parse(providerId: "onepassword", filename: "db.json", data: data)
+    let report = vault.commitMigration(preview: preview, dedupPolicy: .skip)
+    try #require(report.importedCount == 1)
+    let item = try #require(vault.items.first { $0.title == "Orders" })
+    #expect(item.quickCopySnippet == nil)
+    #expect(item.devMeta.formattedDatabaseAddress == "db.example")
+    var cluster = item
+    cluster.devMeta.host = "postgresql://a.example,b.example"
+    #expect(cluster.resolvedDevEndpoint.dbEngine.isEmpty)
+    #expect(cluster.resolvedDevEndpoint.dbHostPrefix == "postgresql://")
+    #expect(cluster.subtitleText == "a.example,b.example")
+    let clusterMeta = try #require(vault.cliItemDetailJSON(cluster, reveal: false)["devMeta"] as? BrowserJSON)
+    #expect(clusterMeta["dbEngine"] as? String == "")
+    #expect(clusterMeta["dbScheme"] as? String == "postgresql")
+    #expect(try vault.cliBuildDatabaseDSN(item: cluster) == "postgresql://a.example,b.example/Orders")
+    let detail = try #require(vault.cliItemDetailJSON(item, reveal: false)["devMeta"] as? BrowserJSON)
+    #expect(detail["port"] as? String == "")
+    #expect(detail["databaseName"] as? String == "")
+    let env = vault.cliBuildItemEnvMap(item: item)
+    #expect(env["DB_PORT"] == "6432")
+    #expect(env["DB_NAME"] == "Orders")
+    #expect(env["DATABASE_URL"] == "postgresql://db.example:6432/Orders")
+    #expect(try vault.cliBuildDatabaseDSN(item: item) == env["DATABASE_URL"])
+    var sections = item.sections
+    let section = try #require(sections.firstIndex { $0.fields.contains { $0.value == "06432" } })
+    let index = try #require(sections[section].fields.firstIndex { $0.value == "06432" })
+    let port = sections[section].fields[index]
+    func updatePort(_ value: String) throws -> LoginItem {
+        sections[section].fields[index] = port.updating(label: port.label, value: value)
+        return try vault.saveLoginItem(
+            existingID: item.id, itemKind: .database, title: item.title, domains: [],
+            username: item.username, password: item.password, devMeta: item.devMeta, sections: sections
+        )
+    }
+    let conflicting = try updatePort("7432")
+    #expect((try? vault.cliBuildDatabaseDSN(item: conflicting)) == nil)
+    #expect(vault.cliBuildItemEnvMap(item: conflicting)["DATABASE_URL"] == nil)
+    let restored = try updatePort("06432")
+    #expect(try vault.cliBuildDatabaseDSN(item: restored) == env["DATABASE_URL"])
+
+    func edit(_ address: String) throws -> LoginItem {
+        _ = try vault.browserRequest([
+            "op": "save_item", "existingId": item.id.uuidString, "itemKind": "database", "title": item.title,
+            "username": item.username, "password": item.password,
+            "devMeta": ["dbEditorAddress": address]
+        ])
+        return try #require(vault.items.first { $0.id == item.id })
+    }
+    let edited = try edit("postgresql://db.example/Reports")
+    #expect(edited.devMeta.formattedDatabaseAddress == "db.example/Reports")
+    #expect(try vault.cliBuildDatabaseDSN(item: edited) == "postgresql://db.example:6432/Reports")
+    let address = "mssql://new.example:1433/Sales%20Europe"
+    let switched = try edit(address)
+    #expect(switched.devMeta.formattedDatabaseAddress == address)
+    #expect(switched.resolvedDevEndpoint.dbEngine.isEmpty)
+    #expect(try vault.cliBuildDatabaseDSN(item: switched) == address)
+    #expect(vault.cliBuildItemEnvMap(item: switched)["DATABASE_URL"] == address)
+}
+#endif
+
+@MainActor
+@Test func databaseImportPreservesAnUnresolvedHostWithoutInventingAConnection() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kf-db-missing-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let vault = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dir))
+    _ = try await vault.createIdentity(displayName: "Fixture", glyph: .shield, masterPassword: "fixture-missing-db-2026!")
+    #expect(throws: (any Error).self) {
+        try vault.saveLoginItem(itemKind: .database, title: "DB", domains: [], username: "dba", password: "pw")
+    }
+    let source = #"""
+    [{"id":"db","category":"DATABASE","title":"DB","urls":[{"href":"postgresql://prod.example/orders"}],
+      "fields":[{"id":"database","type":"STRING","value":"Orders"},{"id":"port","type":"STRING","value":"6432"},{"id":"database_type","type":"STRING","value":"PostgreSQL"}]}]
+    """#
+    let preview = try RustMigrationCore.parse(providerId: "onepassword", filename: "db.json", data: Data(source.utf8))
+    let report = vault.commitMigration(preview: preview, dedupPolicy: .skip)
+    #expect(report.importedCount == 1, "\(report.errors)")
+    var item = try #require(vault.items.first { $0.title == "DB" })
+    #expect(item.devMeta.host.isEmpty)
+    #expect(item.quickCopySnippet == nil)
+    item = try vault.saveLoginItem(
+        existingID: item.id, itemKind: .database, title: item.title, domains: [], username: item.username,
+        password: "new-password", notes: "edited", devMeta: item.devMeta, sections: item.sections
+    )
+    #expect(item.notes == "edited" && item.devMeta.host.isEmpty)
+    #expect(item.sections.flatMap { $0.fields }.contains { $0.value == "postgresql://prod.example/orders" })
+    let exported = try vault.exportVaultAsCxfData()
+    let restored = try RustMigrationCore.parse(providerId: "cxf", filename: "db.cxf", data: exported)
+    #expect(restored.items.flatMap { $0.sections }.flatMap { $0.fields }.contains {
+        $0.value == "postgresql://prod.example/orders" && $0.retainedRole == "database"
+    })
+    #expect(throws: VaultActionError.invalidDatabaseAddress) {
+        try item.devMeta.applyingDatabaseAddress("/invalid", currentUsername: "", currentPassword: "")
+    }
+    let relative = try item.devMeta.applyingDatabaseAddress("//db.example:6432/Sales%20Europe", currentUsername: "", currentPassword: "").meta
+    #expect(relative.host == "db.example" && relative.databaseName == "Sales Europe")
+    #expect(relative.formattedDatabaseAddress == "db.example:6432/Sales%20Europe")
+    let old = try vault.saveLoginItem(
+        itemKind: .database, title: "Legacy", domains: [], username: "", password: "",
+        devMeta: DevCredentialMeta(host: "mysql://db.example:3307/Orders", dbEngine: "PostgreSQL", databaseName: "Billing")
+    )
+    let saved = try vault.saveLoginItem(
+        existingID: old.id, itemKind: .database, title: old.title, domains: [], username: "", password: "", devMeta: relative
+    )
+    let backup = try #require(saved.sections.flatMap { $0.fields }.first { $0.value == old.devMeta.host })
+    #expect(backup.type == .url)
+    #expect(RustMigrationCore.acceptsURLEdit(for: backup, value: "mysql://backup.example:3307/Orders"))
+    #expect(saved.devMeta.formattedDatabaseAddress == "db.example:6432/Sales%20Europe")
+    #expect(saved.quickCopySnippet == nil)
+    let supplied = try item.devMeta.applyingDatabaseAddress("db.example", currentUsername: "", currentPassword: "").meta
+    #expect(supplied.formattedDatabaseAddress == "db.example:6432/Orders")
+    let replaced = try item.devMeta.applyingDatabaseAddress("postgresql://other.example", currentUsername: "", currentPassword: "").meta
+    #expect(replaced.formattedDatabaseAddress == "other.example:5432")
+    let web = DevCredentialMeta(host: "https://db.example:8443/admin", dbEngine: "PostgreSQL")
+    #expect(web.formattedDatabaseAddress == "db.example")
+    #expect(web.resolvedDevEndpoint.serverPort == "8443")
+    let legacy = DevCredentialMeta(host: "mongodb+srv://db.example/Orders", port: "27018", dbEngine: "MongoDB Atlas")
+    let renamed = try legacy.applyingDatabaseAddress(
+        "mongodb+srv://db.example/Reports", currentUsername: "", currentPassword: ""
+    ).meta
+    #expect(renamed.dbEngine == "MongoDB Atlas")
+    #expect(renamed.port == "27018")
+    #expect(renamed.formattedDatabaseAddress == "mongodb+srv://db.example/Reports")
+    let redis = DevCredentialMeta(host: "rediss://cache.example/1", dbEngine: "Redis Enterprise")
+    #expect(try redis.applyingDatabaseAddress("rediss://cache.example/2", currentUsername: "", currentPassword: "").meta.dbEngine == "Redis Enterprise")
+    #if os(macOS)
+    #expect(vault.cliBuildItemEnvMap(item: item)["DATABASE_URL"] == nil)
+    _ = try vault.browserRequest([
+        "op": "save_item", "existingId": item.id.uuidString, "itemKind": "database", "title": item.title,
+        "username": item.username, "password": item.password,
+        "devMeta": ["host": "db.example", "dbEngine": "PostgreSQL", "dbEditorAddress": "db.example"]
+    ])
+    let bound = try #require(vault.items.first { $0.id == item.id })
+    #expect(bound.devMeta.formattedDatabaseAddress == "db.example:6432/Orders")
+    let ref = try CLISecretRef.parse("kf://test/DB/host")
+    item.devMeta = DevCredentialMeta(host: "rediss://cache.example", port: "6380", dbEngine: "Redis")
+    #expect(try vault.cliResolveFieldValue(ref: ref, item: item) == "cache.example")
+    item.devMeta = DevCredentialMeta(host: "mongodb+srv://cluster.example", port: "6432", dbEngine: "PostgreSQL")
+    #expect(vault.cliBuildItemEnvMap(item: item)["DB_PORT"] == "6432")
+    let srv = #"""
+    [{"id":"srv","category":"DATABASE","title":"SRV","fields":[
+      {"id":"hostname","type":"STRING","value":"mongodb+srv://srv.example/Orders"},
+      {"id":"port","type":"STRING","value":"27018"}]}]
+    """#
+    let srvPreview = try RustMigrationCore.parse(providerId: "onepassword", filename: "db.json", data: Data(srv.utf8))
+    _ = vault.commitMigration(preview: srvPreview, dedupPolicy: .skip)
+    let imported = try #require(vault.items.first { $0.title == "SRV" })
+    let portRef = try CLISecretRef.parse("kf://test/SRV/Additional%20Database%20Port")
+    #expect(try vault.cliResolveFieldValue(ref: portRef, item: imported) == "27018")
+    let nameRef = try CLISecretRef.parse("kf://test/SRV/database")
+    let engineRef = try CLISecretRef.parse("kf://test/SRV/engine")
+    #expect(try vault.cliResolveFieldValue(ref: nameRef, item: imported) == "Orders")
+    #expect(try vault.cliResolveFieldValue(ref: engineRef, item: imported) == "MongoDB")
+    #expect(imported.resolvedDevEndpoint.host == "srv.example")
+    #expect(imported.resolvedDevEndpoint.port.isEmpty)
+    #expect(vault.cliBuildItemEnvMap(item: imported)["DB_PORT"] == nil)
+    #endif
 }

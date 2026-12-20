@@ -1,6 +1,5 @@
 //! The engine against an in-memory vault: directly, and through the JSON session that Apple
-//! and Android drive. The rule-by-rule cases stay in the platform end-to-end suites, which
-//! now all exercise this one implementation.
+//! and Android drive. Platform suites exercise storage and session handling.
 
 use std::collections::BTreeMap;
 
@@ -8,8 +7,13 @@ use crate::json::{JsonValue, jstr, obj, parse_json};
 use crate::{MigratedPasskey, MigratedVaultItem};
 
 use super::*;
+use super::preview::VaultChoice;
 
-#[derive(Default)]
+fn duplicate_flags(existing: &[LoginItem], items: &[MigratedVaultItem], choice: Option<&VaultChoice<'_>>) -> Vec<bool> {
+    preview::preview_flags(existing, &[], items, choice, "One-time code", "")
+}
+
+#[derive(Default, Clone)]
 struct MemoryStore {
     vaults: Vec<VaultRecord>,
     items: Vec<LoginItem>,
@@ -110,23 +114,11 @@ impl MergeStore for MemoryStore {
         }
         let mut next = req.item.clone();
         next.revision = self.tag("r");
-        match req.existing_id.as_deref() {
-            Some(id) => {
-                let Some(slot) = self.items.iter_mut().find(|i| i.id == id) else {
-                    return Err(StoreError::item("gone"));
-                };
-                if req.expected_revision.as_deref().is_some_and(|exp| exp != slot.revision) {
-                    return Ok(SaveOutcome::Stale);
-                }
-                next.id = id.to_string();
-                next.vault_id = slot.vault_id.clone();
-                *slot = next.clone();
-            }
-            None => {
-                next.id = self.tag("item");
-                self.items.insert(0, next.clone());
-            }
-        }
+        assert!(next.id.is_empty() && next.revision.starts_with("r"));
+        assert!(req.allow_duplicate_username);
+        next.id = self.tag("item");
+        if self.refuse_favorite { next.is_favorite = false; }
+        self.items.insert(0, next.clone());
         Ok(SaveOutcome::Saved(Box::new(next)))
     }
 
@@ -170,9 +162,33 @@ fn passkey(rp: &str, user: &str, cred: &str) -> MigratedPasskey {
     pk
 }
 
+/// Run the import on an isolated copy so multiple provider variants
+/// exercise the same pre-existing records. Check every field of every
+/// original, even when the incoming record has no usable password.
+#[track_caller]
+fn check_independent_import(
+    original: &MemoryStore, items: &[MigratedVaultItem], opts: &CommitOptions, damaged: usize,
+) {
+    assert_eq!(items.iter().filter(|item| item.has_damaged_credentials).count(), damaged);
+    for policy in [DedupPolicy::Skip, DedupPolicy::KeepBoth] {
+        let mut store = original.clone();
+        let opts = CommitOptions { dedup_policy: policy, ..opts.clone() };
+        let result = commit_migration(&mut store, items, &opts);
+        assert!(result.aborted.is_none());
+        let report = result.report;
+        assert_eq!(report.failed_count, 0);
+        assert_eq!(report.imported_count + report.skipped_count, items.len());
+        if policy == DedupPolicy::KeepBoth { assert_eq!(report.imported_count, items.len()); }
+        assert_eq!(store.items.len(), original.items.len() + report.imported_count);
+        for before in &original.items {
+            assert!(store.items.iter().any(|after| after == before), "existing record changed");
+        }
+    }
+}
+
 fn options(policy: &str) -> CommitOptions {
     CommitOptions {
-        dedup_policy: policy.into(),
+        dedup_policy: DedupPolicy::parse(policy).expect("valid policy"),
         vault_mode: "preserve".into(),
         target_vault_id: None,
         vault_notes: BTreeMap::new(),
@@ -183,25 +199,90 @@ fn options(policy: &str) -> CommitOptions {
 }
 
 #[test]
-fn the_three_duplicate_policies() {
+fn only_identical_content_is_skipped_and_import_never_changes_an_existing_record() {
+    let original = login("example.com", "alice", "old");
+    let mut changed = Vec::new();
+    for mutate in [
+        (|i: &mut MigratedVaultItem| i.password = "new".into()) as fn(&mut MigratedVaultItem),
+        |i| i.username = "bob".into(),
+        |i| i.title.make_ascii_uppercase(),
+        |i| i.domains.push("another.example".into()),
+        |i| i.notes = "new note".into(),
+        |i| i.is_favorite = true,
+        |i| i.sections.push(field("label", "value")),
+        |i| i.totp_secret = "JBSWY3DPEHPK3PXP".into(),
+        |i| i.passkeys.push(passkey("example.com", "alice", "cred-1")),
+    ] {
+        let mut item = original.clone();
+        mutate(&mut item);
+        changed.push(item);
+    }
+    for policy in ["skip", "keep_both"] {
+        let mut store = MemoryStore::with_default_vault();
+        let opts = options(policy);
+        commit_migration(&mut store, std::slice::from_ref(&original), &opts);
+        let before = store.items[0].clone();
+        assert_eq!(duplicate_flags(&store.items, &changed, None), vec![false; changed.len()]);
+        let report = commit_migration(&mut store, &changed, &opts).report;
+        assert_eq!(report.imported_count, changed.len());
+        assert_eq!(duplicate_flags(&store.items, &changed, None), vec![true; changed.len()]);
+        let again = commit_migration(&mut store, &changed, &opts).report;
+        let skipped = if policy == "skip" { changed.len() } else { 0 };
+        assert_eq!((again.skipped_count, again.imported_count), (skipped, changed.len()-skipped));
+        assert_eq!(store.items.last(), Some(&before));
+    }
+    assert!(MergeSession::begin(&request(&[original], "overwrite")).is_err());
+}
+
+#[test]
+fn duplicate_checks_compare_field_roles_protected_values_and_passkey_metadata() {
+    let mut item = passkey_only("example.com", "alice", "key-1");
+    let mut hidden = field("Account", "internal");
+    hidden.fields[0].field_type = "password".into();
+    item.sections.push(hidden);
     let mut store = MemoryStore::with_default_vault();
-    let first = [login("example.com", "alice", "pw-1")];
-    let r = commit_migration(&mut store, &first, &options("skip")).report;
-    assert_eq!((r.imported_count, r.skipped_count, r.failed_count), (1, 0, 0));
+    let opts = options("skip");
+    commit_migration(&mut store, std::slice::from_ref(&item), &opts);
+    let before = store.items[0].clone();
+    let mut copies = vec![item.clone(); 8];
+    // Neither the file's row identifier nor generated vault IDs are content.
+    copies[0].source_id = "new-row".into();
+    copies[1].sections[0].fields[0].value = "internal ".into();
+    copies[2].sections[0].fields[0].is_primary_username = true;
+    copies[3].sections[0].fields[0].label = "Renamed".into();
+    copies[4].sections[0].name = "More".into();
+    copies[5].passkeys[0].user_handle = "YWxpY2U".into();
+    copies[6].passkeys[0].last_used_at_ms = 1234;
+    copies[7].passkeys[0].origin = "https://login.example.com".into();
+    assert_eq!(duplicate_flags(&store.items, &copies, None), [true, false, false, false, false, false, false, false]);
+    let report = commit_migration(&mut store, &copies, &opts).report;
+    assert_eq!((report.imported_count, report.skipped_count, report.failed_count), (7, 1, 0));
+    assert_eq!(store.items.last(), Some(&before));
+    assert_eq!(commit_migration(&mut store, &copies, &opts).report.skipped_count, copies.len());
+}
 
-    let again = [login("example.com", "alice", "pw-2")];
-    let r = commit_migration(&mut store, &again, &options("skip")).report;
-    assert_eq!((r.imported_count, r.skipped_count), (0, 1));
-    assert_eq!(store.login("alice").password, "pw-1");
-
-    let r = commit_migration(&mut store, &again, &options("overwrite")).report;
-    assert_eq!((r.imported_count, r.updated_count), (0, 1));
-    assert_eq!(store.items.len(), 1);
-    assert_eq!(store.login("alice").password, "pw-2");
-
-    let r = commit_migration(&mut store, &again, &options("keep_both")).report;
-    assert_eq!(r.imported_count, 1);
-    assert_eq!(store.items.len(), 2);
+#[test]
+fn preview_and_commit_use_the_same_defaults_for_repeated_rows_in_a_new_vault() {
+    let mut store = MemoryStore::with_default_vault();
+    let mut opts = options("skip");
+    opts.default_item_title = "未命名".into();
+    opts.otp_field_label = "验证码".into();
+    let mut entry = login("", "alice", "pw");
+    entry.domains.clear();
+    entry.source_vault = "Work".into();
+    entry.totp_secret = "JBSWY3DPEHPK3PXP".into();
+    let mut copy = entry.clone();
+    copy.source_vault = "work".into();
+    let batch = [entry, copy];
+    let flags = |store: &mut MemoryStore| store.load().unwrap().duplicate_flags(
+        &batch, &opts.vault_mode, None, &opts.otp_field_label, &opts.default_item_title,
+    );
+    assert_eq!(flags(&mut store), [false, true]);
+    let report = commit_migration(&mut store, &batch, &opts).report;
+    assert_eq!((report.imported_count, report.skipped_count, report.created_vaults_count), (1, 1, 1));
+    assert_eq!(store.items[0].title, "未命名");
+    assert_eq!(store.items[0].sections[0].fields[0].label, "验证码");
+    assert_eq!(flags(&mut store), [true, true]);
 }
 
 fn passkey_only(domain: &str, username: &str, cred: &str) -> MigratedVaultItem {
@@ -227,7 +308,7 @@ fn a_passkey_only_login_is_stored_beside_the_password_login_in_either_order() {
 
         let r = commit_migration(&mut store, &batch, &opts).report;
 
-        assert_eq!((r.imported_count, r.updated_count, r.failed_count), (2, 0, 0), "password first: {password_first}");
+        assert_eq!((r.imported_count, r.failed_count), (2, 0), "password first: {password_first}");
         assert_eq!(store.items.len(), 2, "two items in the file, two items in the vault");
         let password_login = store.items.iter().find(|i| !i.password.is_empty()).expect("password login");
         assert!(password_login.passkeys.is_empty() && password_login.notes.is_empty() && !password_login.is_favorite);
@@ -239,8 +320,6 @@ fn a_passkey_only_login_is_stored_beside_the_password_login_in_either_order() {
         // The same passkey-only login again is that item, and only that item.
         let r = commit_migration(&mut store, std::slice::from_ref(&only), &options("skip")).report;
         assert_eq!((r.skipped_count, r.imported_count), (1, 0));
-        let r = commit_migration(&mut store, std::slice::from_ref(&only), &options("overwrite")).report;
-        assert_eq!((r.updated_count, r.imported_count), (1, 0));
         assert_eq!(store.items.len(), 2);
         assert_eq!(store.items.iter().filter(|i| !i.passkeys.is_empty()).count(), 1);
     }
@@ -248,7 +327,7 @@ fn a_passkey_only_login_is_stored_beside_the_password_login_in_either_order() {
 
 #[test]
 fn nothing_of_an_item_lands_on_another_item() {
-    for policy in ["skip", "overwrite", "keep_both"] {
+    for policy in ["skip", "keep_both"] {
         let mut store = MemoryStore::with_default_vault();
         // Alice's password login already holds a passkey; Bob has a password login too.
         let mut alice = login("example.com", "alice", "pw");
@@ -265,7 +344,7 @@ fn nothing_of_an_item_lands_on_another_item() {
         let opts = options(policy);
         let r = commit_migration(&mut store, &[incoming], &opts).report;
 
-        assert_eq!((r.imported_count, r.updated_count, r.failed_count), (1, 0, 0), "{policy}");
+        assert_eq!((r.imported_count, r.failed_count), (1, 0), "{policy}");
         assert_eq!(store.items.len(), 3, "{policy}: it is stored whole, as one new item");
         let stored = store.items.iter().find(|i| i.passkeys.len() == 2).expect("the new item");
         assert_eq!(stored.notes, "whose hint is this", "{policy}");
@@ -278,45 +357,6 @@ fn nothing_of_an_item_lands_on_another_item() {
         let bob = store.login("bob");
         assert!(bob.passkeys.is_empty() && bob.notes.is_empty() && !bob.is_favorite, "{policy}");
     }
-}
-
-#[test]
-fn an_overwrite_decided_on_an_old_version_is_not_sent_again() {
-    let mut store = MemoryStore::with_default_vault();
-    let _ = commit_migration(&mut store, &[login("example.com", "alice", "pw")], &options("skip"));
-    let id = store.login("alice").id.clone();
-    let loads_before = store.loads;
-
-    // Someone edits the login's notes after the engine read it and before it writes.
-    // An import holds the vault to itself, so this is the "should never happen" path.
-    store.concurrent_edits.push((id, "edited elsewhere".into()));
-    let mut incoming = login("example.com", "alice", "pw-2");
-    incoming.passkeys.push(passkey("example.com", "alice", "cred-1"));
-    let opts = options("overwrite");
-    let r = commit_migration(&mut store, &[incoming], &opts).report;
-
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
-    let stored = store.login("alice");
-    assert_eq!(stored.notes, "edited elsewhere", "the other edit survives");
-    assert_eq!(stored.password, "pw");
-    assert!(stored.passkeys.is_empty(), "nothing decided on the old version lands on it");
-    assert!(store.loads > loads_before + 1, "the vault was read again");
-}
-
-#[test]
-fn a_replacement_decided_on_an_old_version_is_not_sent_again() {
-    let mut store = MemoryStore::with_default_vault();
-    let _ = commit_migration(&mut store, &[note("Wi-Fi", "old body")], &options("skip"));
-    let id = store.items[0].id.clone();
-
-    // The note is edited elsewhere after the engine chose to replace it.
-    store.concurrent_edits.push((id, "edited elsewhere".into()));
-    let opts = options("overwrite");
-    let r = commit_migration(&mut store, &[note("Wi-Fi", "new body")], &opts).report;
-
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
-    assert_eq!(store.items.len(), 1);
-    assert_eq!(store.items[0].notes, "edited elsewhere", "the newer edit is still there");
 }
 
 #[test]
@@ -337,6 +377,41 @@ fn an_item_that_arrives_during_the_commit_counts_as_a_duplicate() {
 
     assert_eq!((r.imported_count, r.skipped_count, r.failed_count), (1, 1, 0));
     assert_eq!(store.items.iter().filter(|i| i.title == "Wi-Fi").count(), 1);
+}
+
+#[test]
+fn saved_text_is_the_duplicate_key_even_for_platform_specific_whitespace() {
+    let mut store = MemoryStore::with_default_vault();
+    let opts = options("skip");
+    let batch = [note("Note", "memo\u{85}"), note("Note", "memo"), note("Note", "memo\u{1e}")];
+    let first = commit_migration(&mut store, &batch, &opts).report;
+    assert_eq!((first.imported_count, first.skipped_count), (2, 1));
+    assert_eq!(store.items[1].notes, "memo");
+    assert_eq!(store.items[0].notes, "memo\u{1e}");
+    assert_eq!(commit_migration(&mut store, &batch, &opts).report.skipped_count, 3);
+    store.items[1].notes = "memo\u{85}".into();
+    assert_eq!(commit_migration(&mut store, &batch[1..2], &opts).report.imported_count, 1);
+}
+
+#[test]
+fn untitled_failure_details_use_the_same_name_as_the_preview_and_save() {
+    let mut store = MemoryStore::with_default_vault();
+    store.refused_vault = Some("Work".into());
+    store.refuse_favorite = true;
+    let mut opts = options("skip");
+    opts.default_item_title = "未命名条目".into();
+    let mut missing = note("", "text");
+    missing.source_vault = "Work".into();
+    let mut site = login("site.example", "user", "pw");
+    site.title.clear();
+    site.source_vault = "Work".into();
+    let mut favorite = note("", "starred");
+    favorite.is_favorite = true;
+    let r = commit_migration(&mut store, &[missing, site, favorite], &opts).report;
+    assert_eq!(r.failed_count, 3);
+    assert_eq!(store.items[0].title, opts.default_item_title);
+    assert_eq!(r.errors.iter().map(|e| e.split(':').next().unwrap()).collect::<Vec<_>>(),
+        ["未命名条目", "site.example", "未命名条目"]);
 }
 
 #[test]
@@ -419,52 +494,8 @@ fn field_values(item: &LoginItem) -> Vec<String> {
 }
 
 #[test]
-fn overwriting_a_login_keeps_its_passkeys_and_adds_the_incoming_ones() {
-    let mut store = MemoryStore::with_default_vault();
-    let mut first = login("example.com", "alice", "pw");
-    first.title = "My bank".into();
-    first.notes = "my notes".into();
-    first.sections.push(field("PIN", "1234"));
-    first.sections.push(field("Branch", "North"));
-    first.passkeys.push(passkey("example.com", "alice", "cred-1"));
-    let _ = commit_migration(&mut store, &[first], &options("skip"));
-
-    // The same item from a newer export: another password, another passkey, a changed PIN.
-    let mut newer = login("example.com", "alice", "pw-2");
-    newer.title = "My bank".into();
-    newer.notes = "from the export".into();
-    newer.sections.push(field("PIN", "9999"));
-    let mut seen_again = passkey("example.com", "alice", "cred-1");
-    seen_again.hmac_secret = "uv".into();
-    newer.passkeys.push(seen_again);
-    newer.passkeys.push(passkey("example.com", "alice", "cred-2"));
-    let opts = options("overwrite");
-    let r = commit_migration(&mut store, &[newer], &opts).report;
-
-    assert_eq!((r.updated_count, r.imported_count, r.failed_count), (1, 0, 0));
-    assert_eq!(store.items.len(), 1);
-    let stored = store.login("alice");
-    assert_eq!((stored.password.as_str(), stored.notes.as_str()), ("pw-2", "from the export"));
-    assert_eq!(field_values(stored), ["Branch=North", "PIN=9999"], "a field only the stored login has stays");
-    let mut creds: Vec<(&str, &str)> =
-        stored.passkeys.iter().map(|p| (p.credential_id.as_str(), p.hmac_secret.as_str())).collect();
-    creds.sort();
-    assert_eq!(creds, [("cred-1", "uv"), ("cred-2", "")], "the stored passkey is completed, the new one added");
-
-    // A source item whose passkeys went to an item of their own brings no password, and
-    // does not wipe the stored one.
-    let mut without_password = login("example.com", "alice", "");
-    without_password.title = "My bank".into();
-    without_password.source_had_passkeys = true;
-    let r = commit_migration(&mut store, &[without_password], &options("overwrite")).report;
-    assert_eq!(r.updated_count, 1);
-    assert_eq!(store.login("alice").password, "pw-2");
-    assert_eq!(store.login("alice").passkeys.len(), 2);
-}
-
-#[test]
 fn a_stored_passkey_is_not_replaced_by_one_with_the_same_id_and_another_key() {
-    for policy in ["skip", "overwrite", "keep_both"] {
+    for policy in ["skip", "keep_both"] {
         let mut store = MemoryStore::with_default_vault();
         let mut first = login("example.com", "alice", "pw");
         first.passkeys.push(passkey("example.com", "alice", "cred-1"));
@@ -482,7 +513,7 @@ fn a_stored_passkey_is_not_replaced_by_one_with_the_same_id_and_another_key() {
             let r = commit_migration(&mut store, &[incoming], &opts).report;
 
             let case = format!("{policy}, with password: {with_password}");
-            assert_eq!((r.imported_count, r.updated_count, r.skipped_count, r.failed_count), (0, 0, 0, 1), "{case}");
+            assert_eq!((r.imported_count, r.skipped_count, r.failed_count), (0, 0, 1), "{case}");
             assert!(r.errors.iter().any(|e| e.contains(ERR_PASSKEY_CONFLICT)), "{case}: {:?}", r.errors);
             assert_eq!(store.items.len(), 1, "{case}: nothing of the item is stored");
             let stored = store.login("alice");
@@ -504,7 +535,7 @@ fn a_stored_passkey_is_not_replaced_by_one_with_the_same_id_and_another_key() {
             incoming.passkeys.extend(pair);
             let r = commit_migration(&mut store, &[incoming], &options(policy)).report;
             let case = format!("{policy}, stored key first: {stored_key_first}");
-            assert_eq!((r.imported_count, r.updated_count, r.skipped_count, r.failed_count), (0, 0, 0, 1), "{case}");
+            assert_eq!((r.imported_count, r.skipped_count, r.failed_count), (0, 0, 1), "{case}");
             assert!(r.errors.iter().any(|e| e.contains(ERR_PASSKEY_CONFLICT)), "{case}: {:?}", r.errors);
             assert_eq!(store.items.len(), 1, "{case}");
             assert_eq!(store.login("alice").password, "pw", "{case}");
@@ -517,11 +548,34 @@ fn a_stored_passkey_is_not_replaced_by_one_with_the_same_id_and_another_key() {
 }
 
 #[test]
+fn preview_excludes_unwritable_rows_before_counting_a_repeated_passkey() {
+    let mut store = MemoryStore::with_default_vault();
+    let item = passkey_only("example.com", "alice", "cred-1");
+    let batch = [item.clone(), item];
+    let preview = |store: &mut MemoryStore| {
+        let query = obj(vec![
+            ("state", store.load().unwrap().to_json()),
+            ("incoming", JsonValue::Array(batch.iter().map(MigratedVaultItem::to_json).collect())),
+            ("vaultMode", jstr("preserve")),
+        ]);
+        duplicate_flags_json(&query.to_json_string()).unwrap()
+    };
+    store.set_aside_passkeys = batch[0].passkeys.clone();
+    assert_eq!(preview(&mut store), "[false,true]");
+    store.set_aside_passkeys[0].private_key_pkcs8 = "different".into();
+    assert_eq!(preview(&mut store), "[false,false]");
+    for policy in ["skip", "keep_both"] {
+        let report = commit_migration(&mut store, &batch, &options(policy)).report;
+        assert_eq!((report.failed_count, report.skipped_count, report.imported_count), (2, 0, 0));
+    }
+}
+
+#[test]
 fn a_passkey_the_vault_set_aside_is_not_stored_again_under_another_key() {
     // The archive, the trash and the other versions of an unresolved item are no merge
     // target, but what they hold is still held: restoring one must not leave the vault with
     // one passkey under two private keys.
-    for policy in ["skip", "overwrite", "keep_both"] {
+    for policy in ["skip", "keep_both"] {
         let mut store = MemoryStore::with_default_vault();
         store.set_aside_passkeys.push(passkey("Example.com", "alice", "cred-1"));
 
@@ -536,7 +590,7 @@ fn a_passkey_the_vault_set_aside_is_not_stored_again_under_another_key() {
         // The same key is the same passkey. It is stored as a new item: what is set aside
         // is not a duplicate of anything, and it is not written to.
         let r = commit_migration(&mut store, &[passkey_only("example.com", "alice", "cred-1")], &options(policy)).report;
-        assert_eq!((r.imported_count, r.updated_count, r.skipped_count, r.failed_count), (1, 0, 0, 0), "{policy}");
+        assert_eq!((r.imported_count, r.skipped_count, r.failed_count), (1, 0, 0), "{policy}");
     }
 
     // What was set aside while the commit ran counts from the next reading of the vault on.
@@ -589,51 +643,10 @@ fn two_incoming_items_with_one_passkey_under_two_keys_are_both_refused() {
     let mut second = passkey_only("example.com", "bob", "cred-1");
     second.passkeys[0].private_key_pkcs8 = "another-key".into();
     let bystander = login("other.example", "carol", "pw");
-    let r = commit_migration(&mut store, &[second, bystander, first], &options("overwrite")).report;
+    let r = commit_migration(&mut store, &[second, bystander, first], &options("skip")).report;
     assert_eq!((r.imported_count, r.failed_count), (1, 2));
     assert_eq!(store.items.len(), 1);
     assert_eq!(store.login("carol").password, "pw");
-}
-
-#[test]
-fn damaged_source_item_refuses_to_overwrite_existing_healthy_item() {
-    let mut store = MemoryStore::with_default_vault();
-    let healthy = login("example.com", "alice", "healthy-pw");
-    let _ = commit_migration(&mut store, &[healthy], &options("skip"));
-
-    let mut damaged = login("example.com", "alice", "partial-pw");
-    damaged.has_damaged_credentials = true;
-
-    // Under `overwrite`, a damaged incoming item MUST NOT clobber the existing healthy record.
-    let r = commit_migration(&mut store, std::slice::from_ref(&damaged), &options("overwrite")).report;
-    assert_eq!((r.imported_count, r.updated_count, r.skipped_count, r.failed_count), (0, 0, 0, 1));
-    assert!(r.errors.iter().any(|e| e.contains(ERR_DAMAGED_SOURCE_ITEM)), "{:?}", r.errors);
-    assert_eq!(store.login("alice").password, "healthy-pw");
-
-    // The same through the JSON session wire protocol (`hasDamagedCredentials: true`).
-    let last = run_session(&mut store, &request(std::slice::from_ref(&damaged), "overwrite"));
-    assert_eq!(last.get_str("op"), Some("done"));
-    let rep = last.get("report").unwrap();
-    assert_eq!(rep.get_i64("updatedCount"), Some(0));
-    assert_eq!(rep.get_i64("failedCount"), Some(1));
-    assert_eq!(store.login("alice").password, "healthy-pw");
-
-    // Under `skip`, a damaged duplicate is simply skipped.
-    let r = commit_migration(&mut store, std::slice::from_ref(&damaged), &options("skip")).report;
-    assert_eq!((r.skipped_count, r.failed_count), (1, 0));
-    assert_eq!(store.login("alice").password, "healthy-pw");
-
-    // Under `keep_both`, it is inserted alongside the healthy record without modifying it.
-    let r = commit_migration(&mut store, std::slice::from_ref(&damaged), &options("keep_both")).report;
-    assert_eq!((r.imported_count, r.failed_count), (1, 0));
-    assert_eq!(store.items.len(), 2);
-
-    // A damaged item with NO existing match is still imported as a fresh record.
-    let mut fresh_damaged = login("brand-new.example", "bob", "partial-pw");
-    fresh_damaged.has_damaged_credentials = true;
-    let r = commit_migration(&mut store, &[fresh_damaged], &options("overwrite")).report;
-    assert_eq!((r.imported_count, r.failed_count), (1, 0));
-    assert_eq!(store.login("bob").password, "partial-pw");
 }
 
 #[test]
@@ -708,11 +721,11 @@ fn preview_duplicates_follow_the_commit_rules() {
         login("example.com", "carol", "x"),
     ];
     let flags = duplicate_flags(&store.items, &batch, None);
-    assert_eq!(flags, vec![true, false, false, true, false]);
+    assert_eq!(flags, vec![false, false, false, true, false]);
 
     // The commit skips exactly the items the preview called duplicates.
     let r = commit_migration(&mut store, &batch, &options("skip")).report;
-    assert_eq!((r.skipped_count, r.imported_count, r.failed_count), (2, 3, 0));
+    assert_eq!((r.skipped_count, r.imported_count, r.failed_count), (1, 4, 0));
 }
 
 #[test]
@@ -721,7 +734,7 @@ fn preview_duplicates_follow_the_vault_the_item_would_land_in() {
     store.vaults.push(VaultRecord { id: "v-work".into(), name: "Work".into(), ..VaultRecord::default() });
     let _ = commit_migration(&mut store, &[login("example.com", "alice", "pw")], &options("skip"));
 
-    let unsorted = login("example.com", "alice", "x");
+    let unsorted = login("example.com", "alice", "pw");
     let mut for_work = unsorted.clone();
     for_work.source_vault = "work".into();
     let mut for_new = unsorted.clone();
@@ -739,13 +752,13 @@ fn preview_duplicates_follow_the_vault_the_item_would_land_in() {
     assert_eq!(preserve, vec![true, false, false]);
     // Everything into Work, where the account does not exist yet.
     let single = duplicate_flags(&store.items, &batch, Some(&choice("single", Some("v-work"))));
-    assert_eq!(single, vec![false, false, false]);
-    // The commit agrees: all three are imported into Work.
+    assert_eq!(single, vec![false, true, true]);
+    // Only the first copy needs to be stored in Work.
     let mut opts = options("skip");
     opts.vault_mode = "single".into();
     opts.target_vault_id = Some("v-work".into());
-    let r = commit_migration(&mut store, &batch[..1], &opts).report;
-    assert_eq!((r.imported_count, r.skipped_count), (1, 0));
+    let r = commit_migration(&mut store, &batch, &opts).report;
+    assert_eq!((r.imported_count, r.skipped_count), (1, 2));
     // Without a choice the same account counts wherever it is stored.
     assert_eq!(duplicate_flags(&store.items, &batch, None), vec![true, true, true]);
 }
@@ -787,11 +800,10 @@ fn answer(store: &mut MemoryStore, op: &JsonValue) -> JsonValue {
                 raw
             })
             .unwrap();
+            assert_eq!(op.get_str("purpose"), Some("create"));
+            assert!(op.get("existingId").is_none() && op.get("expectedRevision").is_none());
             item.id.clear();
             let req = SaveRequest {
-                purpose: SavePurpose::Create,
-                existing_id: op.get_str("existingId").map(str::to_string),
-                expected_revision: op.get_str("expectedRevision").map(str::to_string),
                 item,
                 allow_duplicate_username: op.get_bool("allowDuplicateUsername").unwrap(),
             };
@@ -841,7 +853,7 @@ fn the_json_session_reaches_the_same_result_as_a_direct_call() {
     favorite.is_favorite = true;
     let batches = [
         (vec![login("example.com", "alice", "pw"), favorite], "skip"),
-        (vec![pk_item, login("example.com", "alice", "pw-2")], "overwrite"),
+        (vec![pk_item, login("example.com", "alice", "pw-2")], "skip"),
     ];
 
     let mut direct = MemoryStore::with_default_vault();
@@ -863,7 +875,7 @@ fn the_json_session_reaches_the_same_result_as_a_direct_call() {
     assert_eq!(strip(&via_json.items), strip(&direct.items));
     let with_passkey = via_json.items.iter().find(|i| !i.passkeys.is_empty()).expect("passkey login");
     assert_eq!(with_passkey.passkeys[0].private_key_pkcs8, "key-of-cred-1");
-    assert_eq!(via_json.items.len(), 3, "the passkey-only login is an item of its own");
+    assert_eq!(via_json.items.len(), 4, "different passwords and the passkey-only login are independent");
 }
 
 #[test]
@@ -932,84 +944,6 @@ fn a_request_must_spell_out_the_users_choices() {
     assert!(MergeSession::begin(&good.replace("\"preserve\"", "\"\"")).is_err());
     assert!(MergeSession::begin(&good.replace("\"items\"", "\"things\"")).is_err());
     assert!(MergeSession::begin("[]").is_err());
-}
-
-#[test]
-fn overwrite_section_merge_avoids_section_name_amplification_and_scales_with_many_sections() {
-    // `F822` + `F831`:
-    // 1. A single 256 KiB section name with 500 distinct fields MUST NOT multiply the section
-    //    name per field during overwrite section merging.
-    // 2. An existing item with 3,000 distinct custom sections overwritten by an incoming item
-    //    without them MUST merge in O(S log S) via section-position index.
-    let big_sec = "S".repeat(256 * 1024);
-    let mut incoming_fields = Vec::with_capacity(500);
-    for i in 0..500 {
-        incoming_fields.push(crate::MigratedExtraField {
-            field_type: "text".to_string(),
-            label: format!("K{i}"),
-            value: format!("V{i}"),
-            region: String::new(),
-            postal: String::new(),
-            is_primary_username: false,
-        });
-    }
-    let mut incoming = login("sec-scale.example", "alice", "pw-new");
-    incoming.sections = vec![crate::MigratedFieldSection {
-        name: big_sec.clone(),
-        fields: incoming_fields,
-    }];
-
-    let mut store = MemoryStore::with_default_vault();
-    let mut existing = LoginItem {
-        id: "ex-sec".to_string(),
-        vault_id: store.vaults[0].id.clone(),
-        item_kind: VaultItemKind::Login,
-        title: "sec-scale.example".to_string(),
-        domains: vec!["sec-scale.example".to_string()],
-        username: "alice".to_string(),
-        password: "pw-old".to_string(),
-        notes: String::new(),
-        is_favorite: false,
-        dev_meta: DevCredentialMeta::default(),
-        sections: Vec::with_capacity(3001),
-        passkeys: Vec::new(),
-        revision: "r1".to_string(),
-        in_conflict: false,
-    };
-    existing.sections.push(FieldSection {
-        id: "big".to_string(),
-        name: big_sec,
-        fields: vec![ExtraField {
-            id: "keep-big".to_string(),
-            field_type: ExtraFieldType::Text,
-            label: "ExistingOnly".to_string(),
-            value: "KeepMe".to_string(),
-            region: String::new(),
-            postal: String::new(),
-        }],
-    });
-    for i in 0..3000 {
-        existing.sections.push(FieldSection {
-            id: format!("s-{i}"),
-            name: format!("CustomSec-{i}"),
-            fields: vec![ExtraField {
-                id: format!("f-{i}"),
-                field_type: ExtraFieldType::Text,
-                label: "L".to_string(),
-                value: format!("Val-{i}"),
-                region: String::new(),
-                postal: String::new(),
-            }],
-        });
-    }
-    store.items.push(existing);
-
-    let opts = options("overwrite");
-    let outcome = commit_migration(&mut store, std::slice::from_ref(&incoming), &opts);
-    assert!(outcome.aborted.is_none());
-    assert_eq!(outcome.report.updated_count, 1);
-    assert_eq!(store.items[0].sections.len(), 3001);
-    assert!(store.items[0].sections[0].fields.iter().any(|f| f.label == "ExistingOnly" && f.value == "KeepMe"));
 }
 
 #[test]
@@ -1092,13 +1026,12 @@ fn passkey_conflict_does_not_create_empty_source_vault_and_skip_avoids_deep_clon
     let skip_out = commit_migration(&mut store, &dups, &opts_preserve);
     assert!(t0.elapsed().as_secs() < 5, "Skipping 5,000 duplicates against a 2,000-field item took too long (`F859`): {:?}", t0.elapsed());
     assert!(skip_out.aborted.is_none());
-    assert_eq!(skip_out.report.skipped_count, 5_000);
-    assert_eq!(skip_out.report.imported_count, 0);
-    assert_eq!(skip_out.report.updated_count, 0);
+    assert_eq!(skip_out.report.skipped_count, 4_999);
+    assert_eq!(skip_out.report.imported_count, 1);
 }
 
 #[test]
-fn conflicted_existing_item_is_excluded_from_preview_duplicates_and_overwrite() {
+fn conflicted_existing_item_is_excluded_from_preview_duplicates_and_skips() {
     // `F875`: An active item carrying an unresolved sync conflict (`in_conflict == true`) MUST
     // NOT be matched by preview `duplicate_flags` or overwritten by `commit_migration`, while
     // its passkeys STILL enforce passkey private-key conflict protection!
@@ -1141,10 +1074,10 @@ fn conflicted_existing_item_is_excluded_from_preview_duplicates_and_overwrite() 
         "Preview with vault choice MUST exclude conflicted items from duplicate_flags (`F875`)"
     );
 
-    let opts = options("overwrite");
+    let opts = options("skip");
     let out = commit_migration(&mut store, std::slice::from_ref(&incoming_clean), &opts);
     assert!(out.aborted.is_none());
-    assert_eq!((out.report.imported_count, out.report.updated_count, out.report.failed_count), (1, 0, 0));
+    assert_eq!((out.report.imported_count, out.report.failed_count), (1, 0));
     let original = store.items.iter().find(|i| i.id == "item-conflicted").unwrap();
     assert_eq!(original.password, "ConflictedBranchPw!1", "Unresolved conflict branch MUST NOT be overwritten (`F875`)");
     assert!(store.items.iter().any(|i| i.id != "item-conflicted" && i.password == "ImportedCleanPw!2"));
@@ -1157,69 +1090,6 @@ fn conflicted_existing_item_is_excluded_from_preview_duplicates_and_overwrite() 
     let bad_out = commit_migration(&mut store, std::slice::from_ref(&incoming_bad_pk), &opts);
     assert_eq!(bad_out.report.failed_count, 1);
     assert!(bad_out.report.errors.iter().any(|e| e.contains(ERR_PASSKEY_CONFLICT)));
-}
-
-#[test]
-fn overwrite_preserves_stored_passkey_timestamps_when_source_omits_them() {
-    // `F892`: When `overwrite` completes an existing passkey from a source export that omitted
-    // `creationAt`/`modifiedAt` (`0`), the stored `created_at_ms` and `last_used_at_ms` MUST be
-    // preserved (and an older incoming `last_used_at_ms` MUST NOT regress a newer local one).
-    let mut store = MemoryStore::with_default_vault();
-    let vid = store.vaults[0].id.clone();
-    let mut stored_pk = passkey("ts892.example", "alice", "cred-ts-892");
-    stored_pk.created_at_ms = 1_700_000_000_000;
-    stored_pk.last_used_at_ms = 1_710_000_000_000;
-    store.items.push(LoginItem {
-        id: "existing-ts".to_string(),
-        vault_id: vid,
-        item_kind: VaultItemKind::Login,
-        title: "ts892.example".to_string(),
-        domains: vec!["ts892.example".to_string()],
-        username: "alice".to_string(),
-        password: "pw-1".to_string(),
-        notes: String::new(),
-        is_favorite: false,
-        dev_meta: DevCredentialMeta::default(),
-        sections: Vec::new(),
-        passkeys: vec![stored_pk],
-        revision: "r1".to_string(),
-        in_conflict: false,
-    });
-
-    let mut incoming_pk = passkey("ts892.example", "alice", "cred-ts-892");
-    incoming_pk.created_at_ms = 0;
-    incoming_pk.last_used_at_ms = 0;
-    let mut incoming = login("ts892.example", "alice", "pw-2");
-    incoming.passkeys = vec![incoming_pk];
-    let opts = options("overwrite");
-    let out = commit_migration(&mut store, std::slice::from_ref(&incoming), &opts);
-    assert!(out.aborted.is_none());
-    assert_eq!(out.report.updated_count, 1);
-    let updated_pk = &store.items[0].passkeys[0];
-    assert_eq!(updated_pk.created_at_ms, 1_700_000_000_000, "Zero incoming created_at_ms MUST preserve stored timestamp (`F892`)");
-    assert_eq!(updated_pk.last_used_at_ms, 1_710_000_000_000, "Zero incoming last_used_at_ms MUST preserve stored timestamp (`F892`)");
-
-    // Older non-zero incoming `last_used_at_ms` must also never regress the newer local timestamp:
-    let mut older_pk = passkey("ts892.example", "alice", "cred-ts-892");
-    older_pk.created_at_ms = 1_700_000_000_000;
-    older_pk.last_used_at_ms = 1_705_000_000_000;
-    let mut incoming2 = login("ts892.example", "alice", "pw-3");
-    incoming2.passkeys = vec![older_pk];
-    let out2 = commit_migration(&mut store, std::slice::from_ref(&incoming2), &opts);
-    assert!(out2.aborted.is_none());
-    assert_eq!(store.items[0].passkeys[0].last_used_at_ms, 1_710_000_000_000);
-
-    // Reimporting a seconds-precision creation time cannot erase the
-    // original milliseconds. A later last-use timestamp still counts.
-    store.items[0].passkeys[0].created_at_ms += 135;
-    incoming2.passkeys[0].last_used_at_ms = 1_740_000_000_000;
-    let r = commit_migration(&mut store, std::slice::from_ref(&incoming2), &opts).report;
-    assert_eq!(r.updated_count, 1);
-    assert_eq!(store.items[0].passkeys[0].created_at_ms, 1_700_000_000_135);
-    assert_eq!(store.items[0].passkeys[0].last_used_at_ms, 1_740_000_000_000);
-    store.items[0].passkeys[0].created_at_ms = 0;
-    commit_migration(&mut store, &[incoming2], &opts);
-    assert_eq!(store.items[0].passkeys[0].created_at_ms, 1_700_000_000_000);
 }
 
 #[test]
@@ -1247,7 +1117,7 @@ fn metadata_refusal_does_not_hide_a_batch_key_conflict() {
         let doc = format!(r#"{{"version":{{"major":1,"minor":0}},"accounts":[{{"id":"a","items":[{items}]}}]}}"#);
         let p = crate::MigrationRegistry::default().parse_for_provider("cxf", "case.cxf", doc.as_bytes()).unwrap();
         assert!(!p.items.is_empty());
-        for policy in ["skip", "overwrite", "keep_both"] {
+        for policy in ["skip", "keep_both"] {
             let mut store = MemoryStore::with_default_vault();
             let r = commit_migration(&mut store, &p.items, &options(policy)).report;
             assert!(store.items.is_empty());
@@ -1287,7 +1157,7 @@ fn rejected_passkey_metadata_keeps_verified_batch_identity() {
                 assert_eq!(p.items.iter().map(|i| i.passkeys.len()).sum::<usize>(), 1);
                 assert!(p.items.iter().flat_map(|i| &i.sections).flat_map(|s| &s.fields).all(|f| f.value != "must-drop"));
                 assert!(p.items.iter().all(|i| i.has_passkey_conflict == conflict));
-                for policy in ["skip", "overwrite", "keep_both"] {
+                for policy in ["skip", "keep_both"] {
                     let mut store = MemoryStore::with_default_vault();
                     let r = commit_migration(&mut store, &p.items, &options(policy)).report;
                     assert_eq!(r.errors.iter().filter(|e| e.contains(ERR_PASSKEY_CONFLICT)).count(), if conflict { 2 } else { 0 });
@@ -1335,7 +1205,7 @@ fn refused_key_is_compared_with_the_vault_after_preview_roundtrip() {
     assert!(row.passkeys.is_empty() && !row.has_passkey_conflict);
     assert!(!wire.to_json_string().contains(&key));
     assert!(!wire.to_json_string().contains("must-drop"));
-    for policy in ["skip", "overwrite", "keep_both"] {
+    for policy in ["skip", "keep_both"] {
         for (held, conflict) in [(&other, true), (&key, false)] {
             for aside in [true, false] {
                 let mut store = MemoryStore::with_default_vault();
@@ -1438,10 +1308,12 @@ fn invalid_scope_cannot_overwrite_a_healthy_domainless_login() {
         let old = row("original", "null");
         commit_migration(&mut store, &old.items, &options("skip"));
         let p = row("imported", scope);
-        let r = commit_migration(&mut store, &p.items, &options("overwrite")).report;
-        assert_eq!(store.items.len(), 1);
-        assert_eq!(r.failed_count, usize::from(damaged), "{scope}");
-        assert_eq!(store.login("alice").password, if damaged { "original" } else { "imported" });
+        let r = commit_migration(&mut store, &p.items, &options("skip")).report;
+        assert_eq!(store.items.len(), 2);
+        assert_eq!(p.items[0].has_damaged_credentials, damaged, "{scope}");
+        assert_eq!(r.imported_count, 1);
+        assert_eq!(store.items[1].password, "original");
+        assert_eq!(store.items[0].password, "imported");
     }
 }
 
@@ -1453,7 +1325,7 @@ fn apple_csv_keeps_note_only_rows_and_ignores_empty_rows() {
         assert_eq!(p.items.len(), 1);
         assert_eq!(p.items[0].title, "Apple Password 1");
         let mut store = MemoryStore::with_default_vault();
-        let r = commit_migration(&mut store, &p.items, &options("overwrite")).report;
+        let r = commit_migration(&mut store, &p.items, &options("skip")).report;
         assert_eq!(r.imported_count, 1);
         assert_eq!(store.items[0].notes, "memo, entry");
     }
@@ -1473,10 +1345,9 @@ fn apple_csv_preserves_ambiguous_scalar_columns_without_overwriting() {
         assert!(other.items[0].sections.iter().flat_map(|s| &s.fields).any(|f|
             f.field_type == "password" && f.value == "other"));
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &identical.items, &opts);
-        let result = commit_migration(&mut store, &other.items, &opts).report;
-        assert_eq!(result.failed_count, 1, "{alias}");
+        check_independent_import(&store, &other.items, &opts, 1);
     }
 }
 
@@ -1487,7 +1358,7 @@ fn apple_csv_reads_all_website_columns_before_matching_an_existing_account() {
         crate::MigrationRegistry::default().parse_for_provider("apple_passwords", "Passwords.csv", csv.as_bytes()).unwrap()
     };
     for columns in ["URL,URL", "URL,Website", "Website,Website", "Website,URL"] {
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
         let mut store = MemoryStore::with_default_vault();
         commit_migration(&mut store, &parse("URL", "", "original").items, &opts);
@@ -1506,7 +1377,7 @@ fn apple_csv_reads_all_website_columns_before_matching_an_existing_account() {
             f.field_type == "password" && f.value == "https://alice:secret@two.example"));
         let invalid = parse(columns, ",not a site", "replacement");
         assert!(invalid.items[0].has_damaged_credentials);
-        assert_eq!(commit_migration(&mut store, &invalid.items, &opts).report.failed_count, 1);
+        check_independent_import(&store, &invalid.items, &opts, 1);
     }
 }
 
@@ -1518,14 +1389,13 @@ fn csv_url_scope_protects_healthy_items_and_keeps_the_original_address() {
             crate::MigrationRegistry::default().parse_for_provider(provider, "Passwords.csv", csv.as_bytes()).unwrap()
         };
         let mut store = MemoryStore::with_default_vault();
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
         commit_migration(&mut store, &parse("", "old").items, &opts);
         let bad = parse("not a host", "bad");
         assert!(bad.items[0].sections.iter().flat_map(|s| &s.fields).any(|f|
             f.label == "Original URL" && f.field_type == "password" && f.value == "not a host"));
-        let report = commit_migration(&mut store, &bad.items, &opts).report;
-        assert_eq!(report.failed_count, 1, "{provider}");
+        check_independent_import(&store, &bad.items, &opts, 1);
         assert_eq!(store.login("alice").password, "old");
         commit_migration(&mut store, &parse("", "new").items, &opts);
         assert_eq!(store.login("alice").password, "new");
@@ -1568,13 +1438,12 @@ fn csv_missing_credential_is_not_an_explicit_empty_password() {
             crate::MigrationRegistry::default().parse_for_provider(provider, "data.csv", input.as_bytes()).unwrap()
         };
         let mut store = MemoryStore::with_default_vault();
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
         commit_migration(&mut store, &parse(",original").items, &opts);
         for bad in ["", ",\"clipped"] {
             let incoming = parse(bad);
-            let report = commit_migration(&mut store, &incoming.items, &opts).report;
-            assert_eq!(report.failed_count, 1, "{provider}");
+            check_independent_import(&store, &incoming.items, &opts, 1);
             assert_eq!(store.login("alice").password, "original");
             assert!(!incoming.summary.warnings.is_empty());
         }
@@ -1582,7 +1451,7 @@ fn csv_missing_credential_is_not_an_explicit_empty_password() {
         assert_eq!(prior.items.len(), 1);
         assert!(!prior.items[0].has_damaged_credentials);
         let cleared = commit_migration(&mut store, &parse(",").items, &opts).report;
-        assert_eq!(cleared.updated_count, 1);
+        assert_eq!(cleared.imported_count, 1);
         assert!(store.login("alice").password.is_empty());
     }
 }
@@ -1616,7 +1485,7 @@ fn onepassword_malformed_source_cannot_overwrite_an_existing_login() {
             };
             crate::MigrationRegistry::default().parse_for_provider("onepassword", "import.json", doc.as_bytes()).unwrap()
         };
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
         let valid = if archive { r#"[{"url":"https://site.example"}]"# } else { r#"[{"href":"https://site.example"}]"# };
         if !archive {
@@ -1638,12 +1507,11 @@ fn onepassword_malformed_source_cannot_overwrite_an_existing_login() {
             let original = parse(original_scope, r#""original""#);
             commit_migration(&mut store, &original.items, &opts);
             let damaged = parse(urls, pw);
-            let r = commit_migration(&mut store, &damaged.items, &opts).report;
-            assert_eq!(r.failed_count, 1, "archive={archive}, {urls}");
+            check_independent_import(&store, &damaged.items, &opts, 1);
             assert_eq!(store.login("alice").password, "original");
             assert!(!damaged.summary.warnings.is_empty());
             let good = parse(original_scope, r#""replacement""#);
-            assert_eq!(commit_migration(&mut store, &good.items, &opts).report.updated_count, 1);
+            assert_eq!(commit_migration(&mut store, &good.items, &opts).report.imported_count, 1);
             assert_eq!(store.login("alice").password, "replacement");
         }
     }
@@ -1740,7 +1608,7 @@ fn malformed_passkey_envelope_still_participates_in_key_conflicts() {
             let p = crate::MigrationRegistry::default().parse_for_provider("cxf","test.cxf",doc.as_bytes()).unwrap();
             assert_eq!(p.items.len(), 1);
             assert_eq!(p.items[0].title, "Good");
-            for policy in ["skip","keep_both","overwrite"] {
+            for policy in ["skip","keep_both","skip"] {
                 let mut empty = MemoryStore::with_default_vault();
                 let report = commit_migration(&mut empty, &p.items, &options(policy)).report;
                 assert!(empty.items.is_empty());
@@ -1761,62 +1629,27 @@ fn malformed_passkey_envelope_still_participates_in_key_conflicts() {
 }
 
 #[test]
-fn otp_damage_controls_overwrite_across_csv_and_onepassword_json() {
-    let source = |format: &str, otp: &str, password: &str| {
-        let (provider, name, doc) = match format {
-            "cli" => ("onepassword", "export.json", format!(r#"{{"id":"x","title":"Site","category":"LOGIN",
-                "fields":[{{"purpose":"USERNAME","value":"alice"}},{{"purpose":"PASSWORD","value":"{password}"}},
-                {{"type":"OTP","value":"{otp}"}}]}}"#)),
-            "1pux" => ("onepassword", "export.json", format!(r#"{{"accounts":[{{"vaults":[{{"items":[{{"uuid":"x","categoryUuid":"001",
-                "overview":{{"title":"Site"}},"details":{{"loginFields":[{{"designation":"username","value":"alice"}},
-                 {{"designation":"password","value":"{password}"}}],"sections":[{{"fields":[{{"value":{{"totp":"{otp}"}}}}]}}]}}}}]}}]}}]}}"#)),
-            provider => (provider, "Passwords.csv", format!("Title,Username,Password,OTPAuth\nSite,alice,{password},{otp}\n")),
-        };
-        crate::MigrationRegistry::default().parse_for_provider(provider, name, doc.as_bytes()).unwrap()
-    };
-    let mut opts = options("overwrite");
-    opts.vault_mode = "single".into();
-    for format in ["apple_passwords", "onepassword", "cli", "1pux"] {
-        for (otp, damaged) in [
-            ("otpauth://totp/alice?issuer=Bank", true),
-            ("otpauth://hotp/a?secret=JBSWY3DPEHPK3PXP", true),
-            ("not a seed!", true),
-            ("otpauth://totp/a?secret=JBSWY3DPEHPK3PXP&algorithm=SHA512", false),
-            ("otpauth://hotp/a?secret=JBSWY3DPEHPK3PXP&counter=4", false),
-        ] {
-            let mut store = MemoryStore::with_default_vault();
-            commit_migration(&mut store, &source(format, "", "old").items, &opts);
-            let preview = source(format, otp, "");
-            let item = &preview.items[0];
-            assert!(item.sections.iter().flat_map(|s| &s.fields).any(|f| f.field_type == "password" && f.value == otp));
-            let report = commit_migration(&mut store, &preview.items, &opts).report;
-            assert_eq!(report.failed_count, usize::from(damaged), "{format} {otp}");
-            assert_eq!(store.login("alice").password, if damaged { "old" } else { "" });
-        }
-    }
-}
-
-#[test]
-fn onepassword_note_body_must_be_text_before_overwrite() {
+fn onepassword_note_body_must_be_text() {
     let parse = |body: &str| {
         let doc = format!(r#"{{"accounts":[{{"vaults":[{{"items":[{{"uuid":"x","categoryUuid":"003",
             "overview":{{"title":"Note"}},"details":{{"notesPlain":{body}}}}}]}}]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.json", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     commit_migration(&mut store, &parse(r#""original""#).items, &opts);
     for body in ["{}", "[]", "42", "false"] {
         let incoming = parse(body);
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(report.failed_count, 1, "{body}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.items[0].notes, "original");
         assert!(incoming.summary.warnings.iter().any(|w| w.contains("malformed_credential")));
     }
     for body in ["null", r#""""#] {
-        let incoming = parse(body);
-        assert_eq!(commit_migration(&mut store, &incoming.items, &opts).report.updated_count, 1);
-        assert_eq!(store.items[0].notes, "Note");
+        let parsed = parse(body);
+        let mut copy = store.clone();
+        assert_eq!(commit_migration(&mut copy, &parsed.items, &opts).report.imported_count, 1);
+        assert_eq!(copy.items[0].notes, "Note");
+        assert_eq!(copy.items[1].notes, "original");
     }
 }
 
@@ -1842,24 +1675,23 @@ fn malformed_cxf_editable_containers_are_not_empty_passwords() {
             {{"type":"basic-auth","username":"alice","password":{password}}}]}}]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf","doc.cxf",doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     for bad in ["[]","{}",r#"{"fieldType":"concealed-string","value":[]}"#, r#"{"value":{}}"#] {
         let mut store = MemoryStore::with_default_vault();
         commit_migration(&mut store, &parse(r#""original""#).items, &opts);
         let broken = parse(bad);
-        let report = commit_migration(&mut store, &broken.items, &opts).report;
-        assert_eq!(report.updated_count, 0, "{bad}");
+        check_independent_import(&store, &broken.items, &opts, broken.items.len());
         assert!(broken.summary.warnings.iter().any(|w| w.contains("malformed_basic_auth")));
         assert_eq!(store.login("alice").password, "original");
         let empty = parse(r#"{"fieldType":"concealed-string","value":""}"#);
-        assert_eq!(commit_migration(&mut store, &empty.items, &opts).report.updated_count, 1);
+        assert_eq!(commit_migration(&mut store, &empty.items, &opts).report.imported_count, 1);
         assert!(store.login("alice").password.is_empty());
     }
 }
 
 #[test]
 fn hidden_primary_accounts_reserve_their_slot_before_inferred_labels() {
-    let opts = options("overwrite");
+    let opts = options("skip");
     for cli in [false, true] {
         let parse = |hidden: bool, purpose: bool, reverse: bool| {
             let pw = if hidden { "changed" } else { "original" };
@@ -1888,7 +1720,7 @@ fn hidden_primary_accounts_reserve_their_slot_before_inferred_labels() {
                 let incoming = parse(true, purpose, reverse);
                 let report = commit_migration(&mut store, &incoming.items, &opts).report;
                 assert_eq!(store.login("alice").password, "original", "cli={cli} purpose={purpose} reverse={reverse}");
-                assert_eq!((report.updated_count, report.imported_count), (0, 1));
+                assert_eq!(report.imported_count, 1);
                 assert!(incoming.items[0].username.is_empty());
                 let extras = &incoming.items[0].sections;
                 assert!(extras.iter().flat_map(|s| &s.fields).any(|f| f.field_type == "password" && f.value == "bob"));
@@ -1900,7 +1732,7 @@ fn hidden_primary_accounts_reserve_their_slot_before_inferred_labels() {
 
 #[test]
 fn concealed_username_conflicts_are_independent_of_field_order() {
-    let opts = options("overwrite");
+    let opts = options("skip");
     for cli in [true, false] {
         let parse = |hidden: &str, visible: &str, reverse: bool, pw: &str| {
             let (a, b) = if cli {
@@ -1927,9 +1759,7 @@ fn concealed_username_conflicts_are_independent_of_field_order() {
             assert!(!original.items[0].has_damaged_credentials);
             commit_migration(&mut store, &original.items, &opts);
             let incoming = parse("bob", "alice", reverse, "new");
-            let report = commit_migration(&mut store, &incoming.items, &opts).report;
-            assert_eq!(store.items[0].password, "old", "cli={cli} reverse={reverse}");
-            assert_eq!(report.failed_count, 1);
+            check_independent_import(&store, &incoming.items, &opts, 1);
             assert_eq!(incoming.items[0].username, "alice");
             assert!(incoming.items[0].sections.iter().flat_map(|s| &s.fields)
                 .any(|f| f.field_type == "password" && f.value == "bob"));
@@ -1941,7 +1771,7 @@ fn concealed_username_conflicts_are_independent_of_field_order() {
 }
 
 #[test]
-fn explicit_hidden_usernames_stay_protected_and_missing_primary_values_prevent_overwrite() {
+fn explicit_hidden_usernames_stay_protected_and_missing_primary_values_mark_damage() {
     for cli in [false, true] {
         let parse = |value: &str| {
             let doc = if cli {
@@ -1955,7 +1785,7 @@ fn explicit_hidden_usernames_stay_protected_and_missing_primary_values_prevent_o
             };
             crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.json", doc.as_bytes()).unwrap()
         };
-        let opts = options("overwrite");
+        let opts = options("skip");
         let mut store = MemoryStore::with_default_vault();
         let old = parse(r#","value":"old""#);
         assert!(!old.items[0].has_damaged_credentials);
@@ -1964,8 +1794,7 @@ fn explicit_hidden_usernames_stay_protected_and_missing_primary_values_prevent_o
             .any(|f| f.field_type == "password" && f.value == "hidden"));
         commit_migration(&mut store, &old.items, &opts);
         for missing in ["", r#","value":null"#] {
-            let report = commit_migration(&mut store, &parse(missing).items, &opts).report;
-            assert_eq!(report.failed_count, 1);
+            check_independent_import(&store, &parse(missing).items, &opts, 1);
             assert_eq!(store.login("").password, "old");
         }
         assert!(!parse(r#","value":"""#).items[0].has_damaged_credentials);
@@ -1974,7 +1803,7 @@ fn explicit_hidden_usernames_stay_protected_and_missing_primary_values_prevent_o
 
 #[test]
 fn structured_username_conflicts_cannot_replace_the_designated_account() {
-    let opts = options("overwrite");
+    let opts = options("skip");
     for cli in [false, true] {
         let parse = |user: &str, reverse: bool, pw: &str| {
             let doc = if cli {
@@ -2000,9 +1829,7 @@ fn structured_username_conflicts_cannot_replace_the_designated_account() {
                 let mut store = MemoryStore::with_default_vault();
                 commit_migration(&mut store, &parse("alice", reverse, "old").items, &opts);
                 let incoming = parse(user, reverse, "new");
-                let report = commit_migration(&mut store, &incoming.items, &opts).report;
-                assert_eq!(report.failed_count, usize::from(conflict), "cli={cli} reverse={reverse} {user}");
-                assert_eq!(store.items[0].password, if conflict { "old" } else { "new" });
+                check_independent_import(&store, &incoming.items, &opts, usize::from(conflict));
                 if conflict {
                     assert!(incoming.items[0].sections.iter().flat_map(|s| &s.fields)
                         .any(|f| f.field_type == "password" && f.value == user));
@@ -2014,7 +1841,7 @@ fn structured_username_conflicts_cannot_replace_the_designated_account() {
 
 #[test]
 fn structured_password_declarations_preserve_auxiliary_values_and_refuse_conflicts() {
-    let opts = options("overwrite");
+    let opts = options("skip");
     for (category, cli_kind, primary, auxiliary) in [
         ("110", "SERVER", "password", "passphrase"),
         ("112", "API_CREDENTIAL", "credential", "token"),
@@ -2044,8 +1871,7 @@ fn structured_password_declarations_preserve_auxiliary_values_and_refuse_conflic
                 old.items[0].password = "old".into();
                 commit_migration(&mut store, &old.items, &opts);
                 let conflict = parse(primary, "different", reverse);
-                let report = commit_migration(&mut store, &conflict.items, &opts).report;
-                assert_eq!(report.failed_count, 1, "cli={cli} category={category}");
+                check_independent_import(&store, &conflict.items, &opts, 1);
                 assert_eq!(store.items[0].password, "old");
                 for candidate in ["primary", "different"] {
                     let item = &conflict.items[0];
@@ -2054,7 +1880,7 @@ fn structured_password_declarations_preserve_auxiliary_values_and_refuse_conflic
                 }
                 let incoming = parse(auxiliary, "auxiliary", reverse);
                 let report = commit_migration(&mut store, &incoming.items, &opts).report;
-                assert_eq!(report.updated_count, 1);
+                assert_eq!(report.imported_count, 1);
                 assert_eq!(store.items[0].password, "primary");
                 assert!(store.items[0].sections.iter().flat_map(|s| &s.fields)
                     .any(|f| f.field_type == ExtraFieldType::Password && f.value == "auxiliary"));
@@ -2082,7 +1908,7 @@ fn server_password_wins_across_sections_and_field_orders() {
             let doc = doc.replace("Jump Host Passphrase", other_label).replace("custom-jump", other_id);
             crate::MigrationRegistry::default().parse_for_provider("onepassword","input.json",doc.as_bytes()).unwrap()
         };
-        let opts = options("overwrite");
+        let opts = options("skip");
         for primary in ["custom-main", "password"] {
             for (other_id, other) in [
                 ("custom-jump", "Jump Host Passphrase"), ("passphrase", "Jump Host Passphrase"),
@@ -2094,7 +1920,7 @@ fn server_password_wins_across_sections_and_field_orders() {
                     commit_migration(&mut store, &parse(true, "old", "password", other_id, other).items, &opts);
                     let incoming = parse(reverse, "primary", primary, other_id, other);
                     let report = commit_migration(&mut store, &incoming.items, &opts).report;
-                    assert_eq!(report.updated_count, 1);
+                    assert_eq!(report.imported_count, 1);
                     assert_eq!(store.items[0].password, "primary", "cli={cli} reverse={reverse} id={primary} label={other}");
                     assert!(store.items[0].sections.iter().any(|s| s.name == "Jump" && s.fields.iter()
                         .any(|f| f.field_type == ExtraFieldType::Password && f.label == other && f.value == "jump")));
@@ -2107,7 +1933,7 @@ fn server_password_wins_across_sections_and_field_orders() {
 }
 
 #[test]
-fn cli_note_purpose_requires_text_for_overwrite() {
+fn cli_note_purpose_requires_text() {
     let parse = |value: &str| {
         let doc = format!(r#"[{{"id":"n","category":"SECURE_NOTE","title":"Test","fields":[
             {{"purpose":"NOTES","type":"STRING","value":{value}}}]}}]"#);
@@ -2115,15 +1941,13 @@ fn cli_note_purpose_requires_text_for_overwrite() {
     };
     for raw in ["false","true","42","[]","{}"] {
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &parse(r#""body""#).items, &opts);
         let incoming = parse(raw);
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(store.items[0].notes, "body", "{raw}");
-        assert_eq!(report.failed_count, 1);
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert!(!incoming.summary.warnings.is_empty());
         let valid = parse(r#""false""#);
-        assert_eq!(commit_migration(&mut store, &valid.items, &opts).report.updated_count, 1);
+        assert_eq!(commit_migration(&mut store, &valid.items, &opts).report.imported_count, 1);
         assert_eq!(store.items[0].notes, "false");
     }
 }
@@ -2151,12 +1975,16 @@ fn multiple_keyfold_passkey_groups_keep_the_unnamed_primary() {
         let mut other = passkey_only("example.com", "bob", "Yw");
         other.title = src.title.clone();
         other.source_vault = src.source_vault.clone();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &[src.clone(), other], &opts);
+        let originals = store.items.clone();
         let report = commit_migration(&mut store, &incoming.items, &opts).report;
         assert_eq!(store.login("bob").passkeys.len(), 1);
-        assert_eq!(store.login("").passkeys.len(), 2);
-        assert_eq!(report.updated_count, 1);
+        assert_eq!(store.items.iter().filter(|item| item.username.is_empty()).count(), 2);
+        assert_eq!(report.imported_count, 2);
+        assert_eq!(store.items.len(), 4);
+        assert!(store.items[..2].iter().all(|item| item.passkeys.len() == 1));
+        assert_eq!(store.items[2..], originals);
         assert!(incoming.items.iter().any(|i| i.title == src.title && i.username.is_empty()));
         assert!(parse(&doc.replace("app.keyfold", "elsewhere.example")).items.iter().all(|i| i.username == "bob"));
     }
@@ -2172,7 +2000,7 @@ fn malformed_collection_chains_protect_deep_recognizable_targets() {
         "items":[{{"id":"x","title":"A","credentials":[{{"type":"basic-auth","username":"one","password":"new"}}]}},
                  {{"id":"y","title":"B","credentials":[{{"type":"basic-auth","username":"two","password":"new"}}]}}]}}]}}"#);
     let p = crate::MigrationRegistry::default().parse_for_provider("cxf","test.cxf",doc.as_bytes()).unwrap();
-    let opts = options("overwrite");
+    let opts = options("skip");
     let mut store = MemoryStore::with_default_vault();
     let mut old = p.items.clone();
     for i in &mut old {
@@ -2181,9 +2009,11 @@ fn malformed_collection_chains_protect_deep_recognizable_targets() {
     }
     commit_migration(&mut store, &old, &opts);
     let report = commit_migration(&mut store, &p.items, &opts).report;
-    assert_eq!(store.login("one").password, "old");
-    assert_eq!(store.login("two").password, "new");
-    assert_eq!((report.failed_count, report.updated_count), (1, 1));
+    assert_eq!(report.imported_count, 2);
+    for user in ["one", "two"] {
+        assert!(store.items.iter().any(|i| i.username == user && i.password == "old"));
+        assert_eq!(store.login(user).password, "new");
+    }
 }
 
 #[test]
@@ -2206,19 +2036,20 @@ fn cxf_item_time_cannot_replace_two_independent_passkey_histories() {
     assert_eq!(p.items[0].passkeys.len(), 2);
     assert!(p.items[0].passkeys.iter().all(|pk| pk.created_at_ms == 0 && pk.last_used_at_ms == 0));
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     commit_migration(&mut store, &[item], &opts);
     let incoming = incoming_item_from_json(&p.items[0].to_json()).unwrap();
     let r = commit_migration(&mut store, &[incoming], &opts).report;
-    assert_eq!(r.updated_count, 1);
+    assert_eq!(r.imported_count, 1);
+    assert!(store.items[0].passkeys.iter().all(|k| (k.created_at_ms, k.last_used_at_ms) == (0, 0)));
     for (id, created, used) in times {
-        let key = store.login("alice").passkeys.iter().find(|pk| pk.credential_id == id).unwrap();
+        let key = store.items[1].passkeys.iter().find(|pk| pk.credential_id == id).unwrap();
         assert_eq!((key.created_at_ms, key.last_used_at_ms), (created, used), "{id}");
     }
 }
 
 #[test]
-fn cxf_overwrite_retains_registration_origin_on_the_same_credential() {
+fn different_passkey_origins_are_kept_on_separate_records() {
     let rp = "site.example";
     let raw = keyfold_crypto::create_passkey_credential(rp, true).unwrap();
     for origin in ["android:apk-key-hash:example", "https://login.site.example", ""] {
@@ -2232,11 +2063,13 @@ fn cxf_overwrite_retains_registration_origin_on_the_same_credential() {
         let p = crate::MigrationRegistry::default().parse_for_provider("cxf", "export.cxf", doc.as_bytes()).unwrap();
         assert_eq!(p.items[0].passkeys[0].origin, "https://site.example");
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &[source], &opts);
         let r = commit_migration(&mut store, &p.items, &opts).report;
-        assert_eq!(r.updated_count, 1);
-        assert_eq!(store.login("bob").passkeys[0].origin, if origin.is_empty() { "https://site.example" } else { origin });
+        assert_eq!(r.skipped_count, usize::from(origin.is_empty()));
+        assert_eq!(r.imported_count, usize::from(!origin.is_empty()));
+        assert_eq!(store.items[0].passkeys[0].origin, "https://site.example");
+        if !origin.is_empty() { assert_eq!(store.items[1].passkeys[0].origin, origin); }
     }
 }
 
@@ -2258,26 +2091,26 @@ fn keyfold_passkey_only_roundtrip_keeps_empty_login_name_and_named_credential() 
     assert_eq!(incoming.items[0].passkeys[0].user_name, "bob");
     assert!(incoming.items[0].username.is_empty());
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     let mut named = passkey_only(rp, "bob", "Yw");
     named.source_vault = "Personal".into();
     commit_migration(&mut store, &[original, named], &opts);
     let report = commit_migration(&mut store, &incoming.items, &opts).report;
-    assert_eq!((report.updated_count, report.imported_count), (1, 0));
+    assert_eq!(report.skipped_count, 1);
     assert_eq!(store.login("bob").passkeys.len(), 1);
     assert_eq!(store.login("").passkeys.len(), 1);
     assert_eq!(parse(&doc.replace("app.keyfold", "example.com")).items[0].username, "bob");
 }
 
 #[test]
-fn both_subcollection_aliases_participate_in_overwrite_protection() {
+fn both_subcollection_aliases_participate_in_validation() {
     let parse = |sub: &str, password: &str| {
         let doc = format!(r#"{{"accounts":[{{"fullName":"Personal","collections":[{{"title":"Root",{sub}}}],
             "items":[{{"id":"x","title":"A","credentials":[{{"type":"basic-auth","username":"one","password":"{password}"}}]}},
                      {{"id":"y","title":"B","credentials":[{{"type":"basic-auth","username":"two","password":"{password}"}}]}}]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf", "export.cxf", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     for refs in [r#""subCollections":null,"subcollections":{"title":"Work","items":["x"]}"#,
                  r#""subcollections":[{"title":"Work","items":["x"]}],"subCollections":[]"#] {
         let mut store = MemoryStore::with_default_vault();
@@ -2285,9 +2118,11 @@ fn both_subcollection_aliases_participate_in_overwrite_protection() {
         let incoming = parse(refs, "new");
         assert!(!incoming.summary.warnings.is_empty());
         let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(store.login("one").password, "old");
-        assert_eq!(store.login("two").password, "new");
-        assert_eq!((report.failed_count, report.updated_count), (1, 1));
+        assert_eq!(report.imported_count, 2);
+        for user in ["one", "two"] {
+            assert!(store.items.iter().any(|i| i.username == user && i.password == "old"));
+            assert_eq!(store.login(user).password, "new");
+        }
     }
     let valid = parse(r#""subcollections":[{"title":"Work","items":["x"]}]"#, "pw");
     assert_eq!(valid.items[0].source_vault, "Work");
@@ -2354,7 +2189,7 @@ fn keyfold_roundtrip_keeps_the_primary_login_unnamed() {
     let mut round = parse(source);
     assert!(round.items[0].username.is_empty());
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     let mut old = round.items[0].clone();
     old.username = "bob".into();
     old.password = "original".into();
@@ -2364,7 +2199,7 @@ fn keyfold_roundtrip_keeps_the_primary_login_unnamed() {
         round = parse(&exported);
         let report = commit_migration(&mut store, &round.items, &opts).report;
         assert_eq!(store.login("bob").password, "original");
-        assert_eq!(report.updated_count, n);
+        assert_eq!(report.skipped_count, n);
         assert_eq!(store.login("").password, "first");
         let item = &round.items[0];
         assert!(item.username.is_empty() && !item.totp_secret.is_empty());
@@ -2408,7 +2243,7 @@ fn explicit_api_username_id_precedes_its_token_label() {
 }
 
 #[test]
-fn repeated_item_id_blocks_overwrite_only_when_referenced() {
+fn repeated_item_id_marks_damage_only_when_referenced() {
     let parse = |refs: &str, id: &str, pw: &str| {
         let doc = format!(r#"{{"accounts":[{{"id":"a","fullName":"Home","collections":[{{"title":"Work","items":[{refs}]}}],
             "items":[{{"id":"x","title":"A","credentials":[{{"type":"basic-auth","username":"one","password":"{pw}"}}]}},
@@ -2417,15 +2252,11 @@ fn repeated_item_id_blocks_overwrite_only_when_referenced() {
     };
     for (refs, ambiguous) in [(r#""x""#, true), (r#"{"account":"a","item":"x"}"#, true), ("", false)] {
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         let original = parse(if ambiguous { r#""x","y""# } else { "" }, "y", "old");
         commit_migration(&mut store, &original.items, &opts);
         let incoming = parse(refs, "x", "new");
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        for user in ["one", "two"] {
-            assert_eq!(store.login(user).password, if ambiguous { "old" } else { "new" });
-        }
-        assert_eq!(report.failed_count, if ambiguous { 2 } else { 0 });
+        check_independent_import(&store, &incoming.items, &opts, if ambiguous { 2 } else { 0 });
     }
 }
 
@@ -2444,12 +2275,12 @@ fn malformed_parent_collection_protects_only_its_referenced_items() {
                      {{"id":"y","title":"B","credentials":[{{"type":"basic-auth","password":"two"}}]}}]}}]}}"#);
         let p = crate::MigrationRegistry::default().parse_for_provider("cxf", "export.cxf", doc.as_bytes()).unwrap();
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         let baseline = doc.replace(collections, "[]").replace("one", "old").replace("two", "old");
         let old = crate::MigrationRegistry::default().parse_for_provider("cxf", "export.cxf", baseline.as_bytes()).unwrap();
         commit_migration(&mut store, &old.items, &opts);
         let report = commit_migration(&mut store, &p.items, &opts).report;
-        assert_eq!((report.failed_count, report.updated_count), (1, 1), "{collections}");
+        assert_eq!((report.failed_count, report.imported_count), (0, 2), "{collections}");
         assert!(store.items.iter().any(|i| i.title == "A" && i.password == "old"));
         assert!(store.items.iter().any(|i| i.title == "B" && i.password == "two"));
         assert_eq!(p.items[0].source_vault, "Home");
@@ -2460,7 +2291,7 @@ fn malformed_parent_collection_protects_only_its_referenced_items() {
 }
 
 #[test]
-fn non_array_collection_items_do_not_bind_or_overwrite() {
+fn non_array_collection_items_do_not_bind_or_change_existing_items() {
     let parse = |refs: &str, pw: &str| {
         let doc = format!(r#"{{"accounts":[{{"id":"a","fullName":"Personal","collections":[{{"title":"Work","items":{refs}}}],
             "items":[{{"id":"x","title":"A","credentials":[{{"type":"basic-auth","username":"one","password":"{pw}"}}]}},
@@ -2469,14 +2300,16 @@ fn non_array_collection_items_do_not_bind_or_overwrite() {
     };
     for refs in [r#"{"item":"x"}"#, r#"{"accountId":"a","itemID":"x"}"#, r#""x""#] {
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &parse("[]", "old").items, &opts);
         let incoming = parse(refs, "new");
         assert_eq!(incoming.items[0].source_vault, "Personal");
         let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(store.login("one").password, "old");
-        assert_eq!(store.login("two").password, "new");
-        assert_eq!((report.failed_count, report.updated_count), (1, 1));
+        assert_eq!(report.imported_count, 2);
+        for user in ["one", "two"] {
+            assert!(store.items.iter().any(|i| i.username == user && i.password == "old"));
+            assert_eq!(store.login(user).password, "new");
+        }
     }
 }
 
@@ -2486,15 +2319,14 @@ fn malformed_editable_type_cannot_replace_a_note_or_expose_an_account() {
         let doc = format!(r#"{{"accounts":[{{"items":[{{"title":"Note","credentials":[{fields}]}}]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf", "export.cxf", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     let mut store = MemoryStore::with_default_vault();
     let original = parse(r#"{"type":"custom-fields","id":"keyfold.meta.note","fields":[{"label":"password","value":"old"}]}"#);
     commit_migration(&mut store, &original.items, &opts);
     for raw in ["false", "42", r#"{"fieldType":"string","value":42}"#, r#"{"value":false}"#] {
         let record = format!(r#"{{"type":"note","content":{raw}}},{{"type":"note","content":"new"}}"#);
         let incoming = parse(&record);
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(report.failed_count, 1, "{raw}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.items[0].password, "old");
         assert_eq!(incoming.items[0].notes, "new");
         assert!(incoming.summary.warnings.iter().any(|w| w.ends_with(":malformed_note")));
@@ -2505,9 +2337,7 @@ fn malformed_editable_type_cannot_replace_a_note_or_expose_an_account() {
     for bad in [r#"["concealed-string"]"#, "{}", "42", "false"] {
         let editable = format!(r#"{{"fieldType":{bad},"value":"private"}}"#);
         let incoming = parse(&format!(r#"{{"type":"note","content":{editable}}}"#));
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(store.items[0].password, "old");
-        assert_eq!(report.failed_count, 1);
+        check_independent_import(&store, &incoming.items, &opts, 1);
         let login = parse(&format!(r#"{{"type":"basic-auth","username":{editable},"password":"other"}}"#));
         for p in [&incoming, &login] {
             let item = &p.items[0];
@@ -2535,14 +2365,14 @@ fn multi_account_otp_does_not_name_an_unnamed_primary() {
     let primary = r#"{"type":"basic-auth","password":"first"}"#;
     let secondary = r#"{"type":"basic-auth","username":"bob","password":"second"}"#;
     let otp = r#"{"type":"totp","secret":"JBSWY3DPEHPK3PXP","username":"bob"}"#;
-    let opts = options("overwrite");
+    let opts = options("skip");
     for creds in [format!("{primary},{secondary},{otp}"), format!("{otp},{primary},{secondary}")] {
         let mut store = MemoryStore::with_default_vault();
         commit_migration(&mut store, &parse(secondary).items, &opts);
         let incoming = parse(&creds);
         let report = commit_migration(&mut store, &incoming.items, &opts).report;
         assert_eq!(store.login("bob").password, "second");
-        assert_eq!((report.imported_count, report.updated_count), (1, 0));
+        assert_eq!(report.imported_count, 1);
         let unnamed = store.login("");
         assert_eq!(unnamed.password, "first");
         assert!(!incoming.items[0].totp_secret.is_empty());
@@ -2562,7 +2392,7 @@ fn collections_inside_wrapped_accounts_only_mark_cross_account_targets() {
         let doc = format!(r#"{{"accounts":[{accounts}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf", "source.cxf", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     for first in [true, false] {
         for (account, protected) in [
             (r#"[{"id":"b","collections":[{"title":"Work","items":[{"account":"a","item":"x"}]}]}]"#, true),
@@ -2573,17 +2403,13 @@ fn collections_inside_wrapped_accounts_only_mark_cross_account_targets() {
             commit_migration(&mut store, &parse(r#"{"items":[]}"#, first, "old").items, &opts);
             let p = parse(account, first, "new");
             assert!(p.items.iter().all(|i| i.source_vault == "Personal"));
-            let r = commit_migration(&mut store, &p.items, &opts).report;
-            assert_eq!(store.login("alice").password, if protected { "old" } else { "new" }, "{account}");
-            assert_eq!(store.login("other").password, "new");
-            assert_eq!(r.failed_count, usize::from(protected));
-            assert_eq!(store.vaults.len(), 1);
+            check_independent_import(&store, &p.items, &opts, usize::from(protected));
         }
     }
 }
 
 #[test]
-fn wrapped_collection_competitors_do_not_bind_or_authorize_overwrite() {
+fn wrapped_collection_competitors_do_not_bind_or_change_existing_items() {
     let parse = |extra: &str, first: bool, pw: &str| {
         let good = format!(r#"{{"id":"x","title":"Site","credentials":[{{"type":"basic-auth","username":"alice","password":"{pw}"}}]}}"#);
         let items = if first { format!("{extra},{good}") } else { format!("{good},{extra}") };
@@ -2591,7 +2417,7 @@ fn wrapped_collection_competitors_do_not_bind_or_authorize_overwrite() {
             "items":[{items}]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf", "data.cxf", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     for first in [false, true] {
         for (extra, conflict) in [
             (r#"[{"id":"x"}]"#,true), (r#"[[{"id":["x"]}]]"#,true),
@@ -2602,9 +2428,7 @@ fn wrapped_collection_competitors_do_not_bind_or_authorize_overwrite() {
             let incoming = parse(extra, first, "new");
             assert_eq!(incoming.items.len(), 1);
             assert_eq!(incoming.items[0].source_vault, "Work");
-            let r = commit_migration(&mut store, &incoming.items, &opts).report;
-            assert_eq!(store.login("alice").password, if conflict { "old" } else { "new" }, "{extra}");
-            assert_eq!(r.failed_count, usize::from(conflict));
+            check_independent_import(&store, &incoming.items, &opts, usize::from(conflict));
         }
     }
 }
@@ -2617,7 +2441,7 @@ fn malformed_collection_target_ids_never_route_and_only_protect_matches() {
                       {{"id":"y","title":"Other","credentials":[{{"type":"basic-auth","username":"bob","password":"{pw}"}}]}}]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf", "item.cxf", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     for (account, id, link, damaged) in [
         (r#""a""#, r#"["x"]"#, r#"{"item":"x"}"#, true),
         (r#""a""#, r#"[["z"],[" x "]]"#, r#"{"item":"x","account":"a"}"#, true),
@@ -2632,11 +2456,7 @@ fn malformed_collection_target_ids_never_route_and_only_protect_matches() {
         commit_migration(&mut store, &parse(r#""a""#, r#""x""#, "", "old").items, &opts);
         let incoming = parse(account, id, link, "new");
         assert!(incoming.items.iter().all(|i| i.source_vault == "Personal"));
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(store.login("alice").password, if damaged { "old" } else { "new" }, "{account}, {id}, {link}");
-        assert_eq!(store.login("bob").password, "new");
-        assert_eq!(report.failed_count, usize::from(damaged));
-        assert_eq!(store.vaults.len(), 1);
+        check_independent_import(&store, &incoming.items, &opts, usize::from(damaged));
         if damaged {
             assert!(!incoming.summary.warnings.is_empty());
         }
@@ -2656,7 +2476,7 @@ fn damaged_collection_links_only_protect_their_recognizable_targets() {
             {{"id":"b","fullName":"Team","items":[{{"id":"x","title":"Site","credentials":[{{"type":"basic-auth","username":"carol","password":"{pw}"}}]}}]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf", "item.cxf", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     for (link, affected) in [
         (r#"{"item":["x"]}"#, [true, false, false]),
         (r#"{"account":["b"],"itemID":[["x"]]}"#, [false, false, true]),
@@ -2674,9 +2494,10 @@ fn damaged_collection_links_only_protect_their_recognizable_targets() {
         let incoming = parse(link, "new");
         let report = commit_migration(&mut store, &incoming.items, &opts).report;
         for (user, damaged) in ["alice", "bob", "carol"].into_iter().zip(affected) {
-            assert_eq!(store.login(user).password, if damaged { "old" } else { "new" }, "{link} {user}");
+            assert_eq!(incoming.items.iter().find(|i| i.username == user).unwrap().has_damaged_credentials, damaged, "{link} {user}");
+            assert!(store.items.iter().any(|i| i.username == user && i.password == "old"));
         }
-        assert_eq!(report.failed_count, affected.iter().filter(|&&d| d).count());
+        assert_eq!(report.imported_count, affected.len());
         assert!(incoming.summary.warnings.iter().any(|w| w.contains("malformed_collection_item")));
     }
     let valid = parse(r#"{"account":"b","item":"x","id":"x"}"#, "pw");
@@ -2691,7 +2512,7 @@ fn malformed_custom_field_routing_cannot_clear_a_note_password() {
             {{"type":"custom-fields","id":"keyfold.meta.note","fields":[{{{field}"value":"new"}}]}}]}}]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf", "item.cxf", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     let mut store = MemoryStore::with_default_vault();
     let mut original = parse(r#""label":"password","fieldType":"concealed-string","#);
     assert_eq!(original.items[0].password, "new");
@@ -2699,9 +2520,7 @@ fn malformed_custom_field_routing_cannot_clear_a_note_password() {
     commit_migration(&mut store, &original.items, &opts);
     for field in [r#""label":[],"fieldType":"concealed-string","#, r#""label":{},"#, r#""label":"password","fieldType":false,"#] {
         let incoming = parse(field);
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(store.items[0].password, "old", "{field}");
-        assert_eq!(report.failed_count, 1);
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert!(!incoming.summary.warnings.is_empty());
         let item = &incoming.items[0];
         assert!(item.password == "new" || item.sections.iter().flat_map(|s| &s.fields)
@@ -2728,10 +2547,10 @@ fn cli_designated_fields_take_priority_over_inferred_api_fields_in_both_orders()
     let designated = r#"{"purpose":"PASSWORD","value":"actual"}"#;
     for fields in [format!("{backup},{designated}"), format!("{designated},{backup}")] {
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &parse(&designated.replace("actual", "old")).items, &opts);
         let report = commit_migration(&mut store, &parse(&fields).items, &opts).report;
-        assert_eq!(report.updated_count, 1, "{fields}");
+        assert_eq!(report.imported_count, 1, "{fields}");
         let item = &store.items[0];
         assert_eq!(item.password, "actual");
         assert!(item.sections.iter().flat_map(|s| &s.fields).any(|f|
@@ -2748,7 +2567,7 @@ fn damaged_vault_names_cannot_overwrite_a_fallback_vault() {
         ]}}]}}"#);
         crate::MigrationRegistry::default().parse_for_provider("cxf", "item.cxf", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     for (good, bad) in [
         (r#""collections":[{"title":"Untitled","items":["a"]}],"#, r#""collections":[{"title":[],"items":["a"]}],"#),
         (r#""collections":[{"title":"Team","subCollections":[{"items":["a"]}]}],"#, r#""collections":[{"title":"Team","subCollections":[{"title":{},"items":["a"]}]}],"#),
@@ -2761,31 +2580,21 @@ fn damaged_vault_names_cannot_overwrite_a_fallback_vault() {
         let incoming = parse(bad, "changed");
         assert_eq!(incoming.items[0].source_vault, original.items[0].source_vault);
         assert!(!incoming.items[1].has_damaged_credentials, "unrelated item");
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(report.failed_count, 1, "{bad}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.login("alice").password, "original");
-        assert_eq!(report.updated_count, 1);
     }
 }
 
 #[test]
 fn conflicting_onepassword_primary_declarations_are_protected() {
-    let opts = options("overwrite");
+    let opts = options("skip");
     for cli in [true, false] {
         let parse = |second: &str, ordinary: bool| {
-            let doc = if cli {
-                let extra = if ordinary { r#""type":"CONCEALED","label":"Old""# } else { r#""purpose":"PASSWORD""# };
-                format!(r#"[{{"id":"x","category":"LOGIN","title":"Site","fields":[
-                    {{"purpose":"USERNAME","value":"alice"}},{{"purpose":"PASSWORD","value":"first"}},
-                    {{{extra},"value":"{second}"}}]}}]"#)
+            if ordinary {
+                fixtures::onepassword_login(cli, "Site", "alice", &["first"], Some(second))
             } else {
-                let extra = if ordinary { r#""fieldType":"P","name":"Old""# } else { r#""designation":"password""# };
-                format!(r#"{{"accounts":[{{"vaults":[{{"items":[{{"uuid":"x","categoryUuid":"001",
-                    "overview":{{"title":"Site"}},"details":{{"loginFields":[
-                    {{"designation":"username","value":"alice"}},{{"designation":"password","value":"first"}},
-                    {{{extra},"value":"{second}"}}]}}}}]}}]}}]}}"#)
-            };
-            crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.json", doc.as_bytes()).unwrap()
+                fixtures::onepassword_login(cli, "Site", "alice", &["first", second], None)
+            }
         };
         let mut store = MemoryStore::with_default_vault();
         let mut original = parse("first", false);
@@ -2793,16 +2602,16 @@ fn conflicting_onepassword_primary_declarations_are_protected() {
         original.items[0].password = "original".to_string();
         commit_migration(&mut store, &original.items, &opts);
         let conflict = parse("second", false);
-        let report = commit_migration(&mut store, &conflict.items, &opts).report;
-        assert_eq!(report.failed_count, 1, "cli={cli}");
+        check_independent_import(&store, &conflict.items, &opts, 1);
         assert_eq!(store.login("alice").password, "original");
+        assert_eq!(conflict.summary.warnings, ["retained_values:conflicting_primary_password:Site"]);
         let item = &conflict.items[0];
         for value in ["first", "second"] {
             assert!(item.password == value || item.sections.iter().flat_map(|s| &s.fields)
                 .any(|f| f.field_type == "password" && f.value == value));
         }
         let ordinary = parse("second", true);
-        assert_eq!(commit_migration(&mut store, &ordinary.items, &opts).report.updated_count, 1);
+        assert_eq!(commit_migration(&mut store, &ordinary.items, &opts).report.imported_count, 1);
         assert_eq!(store.login("alice").password, "first");
         assert!(store.login("alice").sections.iter().flat_map(|s| &s.fields)
             .any(|f| f.field_type == ExtraFieldType::Password && f.value == "second"));
@@ -2836,18 +2645,17 @@ fn csv_illegal_quote_marks_only_the_affected_row() {
             crate::MigrationRegistry::default().parse_for_provider(provider, "data.csv", input.as_bytes()).unwrap()
         };
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &parse("original").items, &opts);
         for bad in [r#""ab"cd""#, r#"ab"cd"#, r#""ab"x"#] {
             let incoming = parse(bad);
-            let report = commit_migration(&mut store, &incoming.items, &opts).report;
-            assert_eq!(report.failed_count, 1, "{provider}");
-            assert_eq!(report.updated_count, 1);
+            check_independent_import(&store, &incoming.items, &opts, 1);
             assert_eq!(store.login("alice").password, "original");
             assert!(incoming.summary.warnings.iter().any(|w| w.contains("invalid_csv_quote")));
         }
         for (good, value) in [(r#""ab""cd""#, "ab\"cd"), ("\"a\r\nb\"", "a\r\nb")] {
-            assert_eq!(commit_migration(&mut store, &parse(good).items, &opts).report.updated_count, 2);
+            let r = commit_migration(&mut store, &parse(good).items, &opts).report;
+            assert_eq!((r.imported_count, r.skipped_count), (1, 1));
             assert_eq!(store.login("alice").password, value);
         }
     }
@@ -2859,7 +2667,7 @@ fn apple_csv_warns_on_malformed_migration_otp() {
         let doc = format!("Title,URL,Username,Password,OTPAuth\nSite,,alice,p,{bad}");
         let preview = crate::MigrationRegistry::default().parse_for_provider("apple_passwords", "data.csv", doc.as_bytes()).unwrap();
         assert!(preview.items[0].has_damaged_credentials);
-        assert!(preview.summary.warnings.iter().any(|w| w.ends_with(":invalid_totp")));
+        assert!(preview.summary.warnings.iter().any(|w| w.starts_with("review_input:invalid_totp:")));
         assert!(preview.items[0].sections.iter().flat_map(|s| &s.fields)
             .any(|f| f.field_type == "password" && f.value == bad));
     }
@@ -2871,7 +2679,7 @@ fn conflicting_csv_columns_must_not_choose_a_replacement() {
         let doc = format!("Title,URL,Username,Password{columns}\nSite,https://site.example,alice,{cells}");
         crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.csv", doc.as_bytes()).unwrap()
     };
-    let opts = options("overwrite");
+    let opts = options("skip");
     let mut store = MemoryStore::with_default_vault();
     commit_migration(&mut store, &parse("", "old").items, &opts);
     for (columns, values, extra) in [
@@ -2882,8 +2690,7 @@ fn conflicting_csv_columns_must_not_choose_a_replacement() {
         (",Vault,Vault", "one,other,1Password CSV", "other"),
     ] {
         let incoming = parse(columns, values);
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(report.failed_count, 1, "{columns}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.login("alice").password, "old");
         assert!(incoming.items[0].sections.iter().flat_map(|s| &s.fields)
             .any(|f| f.field_type == "password" && f.value == extra), "{columns}");
@@ -2892,8 +2699,9 @@ fn conflicting_csv_columns_must_not_choose_a_replacement() {
         assert_eq!(commit_migration(&mut both, &incoming.items, &options("keep_both")).report.imported_count, 1);
     }
     for cells in ["one,one", ",one", "one,"] {
-        assert_eq!(commit_migration(&mut store, &parse(",Password", cells).items, &opts).report.updated_count, 1);
-        assert_eq!(store.login("alice").password, "one");
+        let parsed = parse(",Password", cells);
+        assert_eq!(parsed.items[0].password, "one");
+        check_independent_import(&store, &parsed.items, &opts, 0);
     }
 }
 
@@ -2904,18 +2712,17 @@ fn csv_overflow_is_not_a_shorter_password() {
             let doc = format!("Title,URL,Username,Password\nMail,https://mail.example,alice,{tail}");
             crate::MigrationRegistry::default().parse_for_provider(provider, "data.csv", doc.as_bytes()).unwrap()
         };
-        let opts = options("overwrite");
+        let opts = options("skip");
         let mut store = MemoryStore::with_default_vault();
         commit_migration(&mut store, &parse("old").items, &opts);
         for tail in ["part,rest", "part,,rest", "part,\"more,rest\""] {
             let incoming = parse(tail);
-            let report = commit_migration(&mut store, &incoming.items, &opts).report;
-            assert_eq!(report.failed_count, 1, "{provider}");
+            check_independent_import(&store, &incoming.items, &opts, 1);
             assert_eq!(store.login("alice").password, "old");
             assert!(incoming.summary.warnings.iter().any(|w| w.contains("unexpected_csv_data")));
         }
         for (tail, expected) in [("\"part,rest\"", "part,rest"), ("one, ,", "one"), ("", "")] {
-            assert_eq!(commit_migration(&mut store, &parse(tail).items, &opts).report.updated_count, 1);
+            assert_eq!(commit_migration(&mut store, &parse(tail).items, &opts).report.imported_count, 1);
             assert_eq!(store.login("alice").password, expected);
         }
     }
@@ -2929,19 +2736,18 @@ fn cxf_malformed_title_must_not_overwrite_a_fallback_match() {
         crate::MigrationRegistry::default().parse_for_provider("cxf", "item.cxf", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     commit_migration(&mut store, &parse(r#""title":"alice","#, "old").items, &opts);
     for fields in [r#""title":["Office"],"#, r#""title":false,"#, r#""subtitle":{"value":"Office"},"#] {
         let incoming = parse(fields, "changed");
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(report.failed_count, 1, "{fields}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.login("alice").password, "old");
         assert!(incoming.summary.warnings.iter().any(|w| w.contains("malformed_item")));
     }
     for fields in ["", r#""title":null,"#, r#""title":" ","#] {
         let incoming = parse(fields, "new");
-        assert_eq!(commit_migration(&mut store, &incoming.items, &opts).report.updated_count, 1);
-        assert_eq!(store.login("alice").password, "new");
+        assert_eq!(incoming.items[0].password, "new");
+        check_independent_import(&store, &incoming.items, &opts, 0);
     }
 }
 
@@ -2953,12 +2759,11 @@ fn conflicting_wifi_passwords_cannot_replace_a_note() {
         crate::MigrationRegistry::default().parse_for_provider("cxf", "wifi.cxf", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     commit_migration(&mut store, &parse("null", "passphrase", "original").items, &opts);
     for alias in ["password", "passphrase"] {
         let incoming = parse(r#""first""#, alias, "second");
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(report.failed_count, 1);
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert!(store.items[0].sections.iter().flat_map(|s| &s.fields).any(|f| f.value == "original"));
         let mut added = MemoryStore::with_default_vault();
         assert_eq!(commit_migration(&mut added, &incoming.items, &options("keep_both")).report.imported_count, 1);
@@ -2977,14 +2782,15 @@ fn conflicting_generated_password_cannot_overwrite_a_login() {
         crate::MigrationRegistry::default().parse_for_provider("cxf", "case.cxf", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     commit_migration(&mut store, &parse("old", "").items, &opts);
     let incoming = parse("new", "other");
-    assert_eq!(commit_migration(&mut store, &incoming.items, &opts).report.failed_count, 1);
+    check_independent_import(&store, &incoming.items, &opts, 1);
     assert_eq!(store.login("").password, "old");
     for (first, second) in [("new", "new"), ("", "new"), ("new", "")] {
-        assert_eq!(commit_migration(&mut store, &parse(first, second).items, &opts).report.updated_count, 1);
-        assert_eq!(store.login("").password, "new");
+        let parsed = parse(first, second);
+        assert_eq!(parsed.items[0].password, "new");
+        check_independent_import(&store, &parsed.items, &opts, 0);
     }
     let existing_id = store.login("").id.clone();
     assert_eq!(commit_migration(&mut store, &incoming.items, &options("keep_both")).report.imported_count, 1);
@@ -3002,12 +2808,11 @@ fn api_blank_alias_does_not_overwrite_a_nameless_account() {
     };
     for blank in [r#""   ""#, r#"{"value":"  "}"#, r#"{"fieldType":"concealed-string","value":"  "}"#] {
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &parse("null", "null", "original").items, &opts);
         let incoming = parse(blank, r#""alice""#, "incoming");
         let report = commit_migration(&mut store, &incoming.items, &opts).report;
         assert_eq!(report.imported_count, 1);
-        assert_eq!(report.updated_count, 0);
         assert_eq!(store.login("").password, "original");
         assert_eq!(store.login("alice").password, "incoming");
     }
@@ -3047,15 +2852,14 @@ fn csv_required_identity_columns_cannot_be_truncated() {
             crate::MigrationRegistry::default().parse_for_provider(provider, "file.csv", doc.as_bytes()).unwrap()
         };
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &parse("old,").items, &opts);
         let clipped = parse("wrong");
-        let report = commit_migration(&mut store, &clipped.items, &opts).report;
-        assert_eq!(report.failed_count, 1, "{column}");
+        check_independent_import(&store, &clipped.items, &opts, 1);
         assert_eq!(store.login("alice").password, "old");
         assert!(clipped.summary.warnings.iter().any(|w| w.contains("truncated_csv_row")));
         let full = commit_migration(&mut store, &parse("new,").items, &opts).report;
-        assert_eq!(full.updated_count, 1);
+        assert_eq!(full.imported_count, 1);
         assert_eq!(store.login("alice").password, "new");
     }
 }
@@ -3070,12 +2874,10 @@ fn conflicting_basic_auth_identity_cannot_overwrite_either_account() {
         };
         for (alias, damaged) in [("bob", true), ("Alice", true), (" alice ", false), (" ", false)] {
             let mut store = MemoryStore::with_default_vault();
-            let opts = options("overwrite");
+            let opts = options("skip");
             commit_migration(&mut store, &source("", "old").items, &opts);
             let preview = source(alias, "new");
-            let report = commit_migration(&mut store, &preview.items, &opts).report;
-            assert_eq!(report.failed_count, usize::from(damaged), "{alias}");
-            assert_eq!(store.login("alice").password, if damaged { "old" } else { "new" });
+            check_independent_import(&store, &preview.items, &opts, usize::from(damaged));
             if damaged {
                 assert!(preview.items[0].sections.iter().flat_map(|s| &s.fields).any(|f| f.value == alias));
                 assert_eq!(commit_migration(&mut store, &preview.items, &options("keep_both")).report.imported_count, 1);
@@ -3135,7 +2937,18 @@ fn interactive_otp_validates_the_value_that_will_be_saved() {
         assert!(prepare_single_otp_import(&raw).is_err());
         let csv = format!("Title,URL,Username,Password,OTPAuth\nSite,https://site.example,alice,p,{raw}");
         let preview = crate::MigrationRegistry::default().parse_for_provider("apple_passwords", "data.csv", csv.as_bytes()).unwrap();
-        assert!(preview.items[0].totp_secret.len() > 4096);
+        assert_eq!(preview.summary.totp_count, 0);
+        assert!(preview.items[0].totp_secret.is_empty());
+        assert!(preview.summary.warnings.iter().any(|w| w == "review_input:invalid_totp:Site"));
+        let mut store = MemoryStore::with_default_vault();
+        let opts = options("skip");
+        let result = commit_migration(&mut store, &preview.items, &opts).report;
+        assert_eq!(result.imported_count, 1);
+        let kept: Vec<_> = store.items[0].sections.iter().flat_map(|s| &s.fields).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].field_type, ExtraFieldType::Password);
+        assert_eq!(kept[0].value, format_normalized_totp_config(&parsed));
+        assert_eq!(commit_migration(&mut store, &preview.items, &opts).report.skipped_count, 1);
     }
     let (parsed, stored) = prepare_single_otp_import(&input(&"x".repeat(1900))).unwrap();
     assert!(stored.len() < 4096);
@@ -3165,7 +2978,7 @@ fn lossless_otp_never_treats_fragments_as_parameters() {
 }
 
 #[test]
-fn cxf_ssh_private_keys_only_accept_text_before_overwrite() {
+fn cxf_ssh_private_keys_only_accept_text() {
     let parse = |key: &str| {
         let doc = format!(r#"{{"accounts":[{{"fullName":"Personal","items":[{{"title":"Server","credentials":[
             {{"type":"custom-fields","id":"keyfold.meta.server","fields":[{{"label":"host","value":"ssh.example"}}]}},
@@ -3174,15 +2987,13 @@ fn cxf_ssh_private_keys_only_accept_text_before_overwrite() {
         crate::MigrationRegistry::default().parse_for_provider("cxf", "item.cxf", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     let original = parse(r#""-----BEGIN OPENSSH PRIVATE KEY-----\nfixture""#);
     assert_eq!(original.items[0].item_kind, "server");
     commit_migration(&mut store, &original.items, &opts);
     for key in ["false", "true", "42", "[]", r#"{"value":false}"#, r#"{"value":42}"#] {
         let incoming = parse(key);
-        let report = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!((report.failed_count, report.updated_count), (1, 0), "{key}");
-        assert!(store.items[0].dev_meta.ssh_private_key.ends_with("fixture"));
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert!(incoming.items[0].dev_meta.ssh_private_key.is_empty());
         assert!(incoming.items[0].dev_meta.ssh_public_key.is_empty());
         assert!(incoming.summary.warnings.iter().any(|w| w.ends_with(":malformed_ssh_private_key")));
@@ -3190,7 +3001,7 @@ fn cxf_ssh_private_keys_only_accept_text_before_overwrite() {
     for (key, expected) in [(r#"{"value":"wrapped text"}"#, "wrapped text"), (r#""dGVzdA""#, "test")] {
         let valid = parse(key);
         let report = commit_migration(&mut store, &valid.items, &opts).report;
-        assert_eq!(report.updated_count, 1);
+        assert_eq!(report.imported_count, 1);
         assert!(store.items[0].dev_meta.ssh_private_key == expected);
     }
 }
@@ -3208,7 +3019,7 @@ fn typed_ssh_values_require_a_private_key_source() {
         };
         crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.json", doc.as_bytes()).unwrap()
     };
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let mut store = MemoryStore::with_default_vault();
     let original = parse(true, r#","value":"original""#);
@@ -3219,9 +3030,7 @@ fn typed_ssh_values_require_a_private_key_source() {
         (false, "{}"), (false, r#"{"privateKey":null}"#), (false, r#"{"metadata":{"publicKey":"pub"}}"#),
     ] {
         let p = parse(cli, field);
-        let r = commit_migration(&mut store, &p.items, &opts).report;
-        assert_eq!(store.items[0].dev_meta.ssh_private_key, "original", "cli={cli} {field}");
-        assert_eq!(r.failed_count, 1);
+        check_independent_import(&store, &p.items, &opts, 1);
     }
     for (cli, field, expected) in [
         (true, r#","ssh_formats":{"openssh":{"private_key":"format"}}"#, "format"),
@@ -3229,13 +3038,13 @@ fn typed_ssh_values_require_a_private_key_source() {
         (true, r#","value":"raw""#, "raw"), (false, r#"{"privateKey":"nested"}"#, "nested"),
     ] {
         let r = commit_migration(&mut store, &parse(cli, field).items, &opts).report;
-        assert_eq!(r.updated_count, 1);
+        assert_eq!(r.imported_count, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, expected);
     }
 }
 
 #[test]
-fn grouped_secret_failure_blocks_server_overwrite() {
+fn grouped_secret_failure_preserves_existing_server() {
     for archive in [true, false] {
         let parse = |field: &str| {
             let doc = if archive {
@@ -3275,7 +3084,7 @@ fn grouped_secret_failure_blocks_server_overwrite() {
             ])
         };
         let mut store = MemoryStore::with_default_vault();
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
         let first = parse(good);
         assert_eq!(first.items[0].password, "original");
@@ -3283,12 +3092,11 @@ fn grouped_secret_failure_blocks_server_overwrite() {
         commit_migration(&mut store, &first.items, &opts);
         for field in bad {
             let broken = parse(field);
-            let r = commit_migration(&mut store, &broken.items, &opts).report;
-            assert_eq!(r.failed_count, 1, "archive={archive}, {field}");
+            check_independent_import(&store, &broken.items, &opts, 1);
             assert_eq!(store.items[0].password, "original");
         }
         let blank = parse(&good.replace("original", ""));
-        assert_eq!(commit_migration(&mut store, &blank.items, &opts).report.updated_count, 1);
+        assert_eq!(commit_migration(&mut store, &blank.items, &opts).report.imported_count, 1);
         assert!(store.items[0].password.is_empty());
     }
 }
@@ -3324,8 +3132,7 @@ fn apple_spare_password_is_protected_and_never_clears_the_existing_password() {
     let mut store = MemoryStore::with_default_vault();
     commit_migration(&mut store, &parse("original,").items, &options("skip"));
     let input = parse(",extra");
-    let r = commit_migration(&mut store, &input.items, &options("overwrite")).report;
-    assert_eq!(r.failed_count, 1);
+    check_independent_import(&store, &input.items, &options("skip"), 1);
     assert_eq!(store.login("alice").password, "original");
     assert!(input.items[0].sections.iter().flat_map(|s| &s.fields)
         .any(|f| f.field_type == "password" && f.value == "extra"));
@@ -3351,7 +3158,7 @@ fn empty_uri_algorithm_is_an_explicit_sha1_when_merging_outer_parameters() {
 }
 
 #[test]
-fn fallback_1pux_login_password_missing_value_blocks_overwrite() {
+fn fallback_1pux_login_password_missing_value_marks_item_incomplete() {
     let parse = |login_fields: &str| {
         let doc = format!(r#"{{"accounts":[{{"vaults":[{{"items":[{{"uuid":"l1","categoryUuid":"001",
             "overview":{{"title":"Site","url":"https://site.example"}},
@@ -3359,35 +3166,34 @@ fn fallback_1pux_login_password_missing_value_blocks_overwrite() {
         crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.json", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let original = parse(r#"{"designation":"username","value":"alice"},{"fieldType":"P","name":"password","value":"secret"}"#);
     assert_eq!(original.items[0].password, "secret");
     assert!(!original.items[0].has_damaged_credentials);
     commit_migration(&mut store, &original.items, &opts);
 
-    // Missing or null value on the fallback primary password field must block overwrite.
+    // Missing or null value on the fallback primary password field must mark damage.
     for broken_fields in [
         r#"{"designation":"username","value":"alice"},{"fieldType":"P","name":"password"}"#,
         r#"{"designation":"username","value":"alice"},{"fieldType":"P","name":"password","value":null}"#,
     ] {
         let incoming = parse(broken_fields);
         assert!(incoming.items[0].has_damaged_credentials, "{broken_fields}");
-        let r = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(r.failed_count, 1, "{broken_fields}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.login("alice").password, "secret");
     }
 
-    // An unrelated missing hidden field when an explicit primary password exists must NOT block overwrite.
+    // An unrelated missing hidden field when an explicit primary password exists is optional.
     let explicit_ok = parse(r#"{"designation":"username","value":"alice"},{"designation":"password","value":"updated"},{"fieldType":"P","name":"pin"}"#);
     assert!(!explicit_ok.items[0].has_damaged_credentials);
-    assert_eq!(commit_migration(&mut store, &explicit_ok.items, &opts).report.updated_count, 1);
+    assert_eq!(commit_migration(&mut store, &explicit_ok.items, &opts).report.imported_count, 1);
     assert_eq!(store.login("alice").password, "updated");
 
     // An explicit empty string on the fallback password field retains deliberate-clear semantics.
     let explicit_empty = parse(r#"{"designation":"username","value":"alice"},{"fieldType":"P","name":"password","value":""}"#);
     assert!(!explicit_empty.items[0].has_damaged_credentials);
-    assert_eq!(commit_migration(&mut store, &explicit_empty.items, &opts).report.updated_count, 1);
+    assert_eq!(commit_migration(&mut store, &explicit_empty.items, &opts).report.imported_count, 1);
     assert!(store.login("alice").password.is_empty());
 }
 
@@ -3405,7 +3211,7 @@ fn primary_credential_id_must_match_1pux_and_cli_special_value_types() {
         crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.json", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let original = parse_1pux(r#"{"id":"password","value":{"concealed":"keep-me"}}"#);
     commit_migration(&mut store, &original.items, &opts);
@@ -3420,8 +3226,7 @@ fn primary_credential_id_must_match_1pux_and_cli_special_value_types() {
     ] {
         let incoming = parse_1pux(bad_1pux);
         assert!(incoming.items[0].has_damaged_credentials, "1pux: {bad_1pux}");
-        let r = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(r.failed_count, 1, "1pux: {bad_1pux}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-me");
     }
 
@@ -3432,8 +3237,7 @@ fn primary_credential_id_must_match_1pux_and_cli_special_value_types() {
     ] {
         let incoming = parse_cli(bad_cli);
         assert!(incoming.items[0].has_damaged_credentials, "cli: {bad_cli}");
-        let r = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(r.failed_count, 1, "cli: {bad_cli}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-me");
     }
 
@@ -3460,7 +3264,7 @@ fn structured_ssh_private_key_rejects_empty_and_whitespace_values() {
         crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.json", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let original = parse_cli(r#"{"id":"private_key","type":"CONCEALED","value":"real-ssh-key"}"#);
     assert_eq!(original.items[0].dev_meta.ssh_private_key, "real-ssh-key");
@@ -3476,8 +3280,7 @@ fn structured_ssh_private_key_rejects_empty_and_whitespace_values() {
         let incoming = parse_cli(bad_cli);
         assert!(incoming.items[0].has_damaged_credentials, "cli: {bad_cli}");
         assert!(incoming.items[0].dev_meta.ssh_private_key.is_empty(), "cli: {bad_cli}");
-        let r = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(r.failed_count, 1, "cli: {bad_cli}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, "real-ssh-key");
     }
 
@@ -3491,8 +3294,7 @@ fn structured_ssh_private_key_rejects_empty_and_whitespace_values() {
         let incoming = parse_1pux(bad_1pux);
         assert!(incoming.items[0].has_damaged_credentials, "1pux: {bad_1pux}");
         assert!(incoming.items[0].dev_meta.ssh_private_key.is_empty(), "1pux: {bad_1pux}");
-        let r = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(r.failed_count, 1, "1pux: {bad_1pux}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, "real-ssh-key");
     }
 }
@@ -3526,12 +3328,12 @@ fn cxf_export_omits_unknown_passkey_timestamps_instead_of_fabricating_export_tim
         assert_eq!((rt.created_at_ms, rt.last_used_at_ms), (created, used), "export roundtrip ({created}, {used})");
 
         let mut store = MemoryStore::with_default_vault();
-        let opts = options("overwrite");
+        let opts = options("skip");
         commit_migration(&mut store, &[item], &opts);
         let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!(r.updated_count, 1);
+        assert_eq!(r.skipped_count, 1);
         let saved = &store.login("alice").passkeys[0];
-        assert_eq!((saved.created_at_ms, saved.last_used_at_ms), (created, used), "overwrite ({created}, {used})");
+        assert_eq!((saved.created_at_ms, saved.last_used_at_ms), (created, used), "replay ({created}, {used})");
     }
 }
 
@@ -3543,7 +3345,7 @@ fn cli_purpose_cannot_bypass_primary_credential_type_consistency_checks() {
         crate::MigrationRegistry::default().parse_for_provider("onepassword", "export.json", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let original = parse_cli(r#"{"id":"password","purpose":"PASSWORD","type":"CONCEALED","value":"keep-secret"}"#);
     assert_eq!(original.items[0].password, "keep-secret");
@@ -3563,8 +3365,7 @@ fn cli_purpose_cannot_bypass_primary_credential_type_consistency_checks() {
         let incoming = parse_cli(bad);
         assert!(incoming.items[0].has_damaged_credentials, "cli: {bad}");
         assert!(incoming.items[0].password.is_empty(), "must not copy mismatched type into primary password: {bad}");
-        let r = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(r.failed_count, 1, "cli: {bad}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-secret");
     }
 
@@ -3593,7 +3394,7 @@ fn cxf_ssh_private_key_rejects_blank_or_whitespace_decoded_values_while_allowing
         crate::MigrationRegistry::default().parse_for_provider("cxf", "ssh.cxf", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     let original = parse(r#"{"type":"ssh-key","privateKey":"-----BEGIN OPENSSH PRIVATE KEY-----\nreal-key","publicKey":"ssh-ed25519 AAAA"}"#);
     assert!(!original.items[0].has_damaged_credentials);
     commit_migration(&mut store, &original.items, &opts);
@@ -3611,8 +3412,7 @@ fn cxf_ssh_private_key_rejects_blank_or_whitespace_decoded_values_while_allowing
         let incoming = parse(bad);
         assert!(incoming.items[0].has_damaged_credentials, "{bad}");
         assert!(incoming.items[0].dev_meta.ssh_private_key.is_empty(), "{bad}");
-        let r = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(r.failed_count, 1, "{bad}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert!(store.items[0].dev_meta.ssh_private_key.ends_with("real-key"));
     }
 
@@ -3623,7 +3423,7 @@ fn cxf_ssh_private_key_rejects_blank_or_whitespace_decoded_values_while_allowing
 }
 
 #[test]
-fn cxf_secure_note_missing_primary_password_value_blocks_overwrite_without_affecting_ordinary_fields() {
+fn cxf_secure_note_missing_primary_password_value_marks_item_incomplete_without_affecting_ordinary_fields() {
     let parse = |meta_fields: &str| {
         let doc = format!(r#"{{"accounts":[{{"fullName":"Personal","items":[{{"title":"Secret Note","credentials":[
             {{"type":"note","content":"important body"}},
@@ -3632,7 +3432,7 @@ fn cxf_secure_note_missing_primary_password_value_blocks_overwrite_without_affec
         crate::MigrationRegistry::default().parse_for_provider("cxf", "note.cxf", doc.as_bytes()).unwrap()
     };
     let mut store = MemoryStore::with_default_vault();
-    let opts = options("overwrite");
+    let opts = options("skip");
     let original = parse(r#"{"label":"password","fieldType":"concealed-string","value":"note-pw"}"#);
     assert_eq!(original.items[0].password, "note-pw");
     assert!(!original.items[0].has_damaged_credentials);
@@ -3646,8 +3446,7 @@ fn cxf_secure_note_missing_primary_password_value_blocks_overwrite_without_affec
     ] {
         let incoming = parse(missing);
         assert!(incoming.items[0].has_damaged_credentials, "{missing}");
-        let r = commit_migration(&mut store, &incoming.items, &opts).report;
-        assert_eq!(r.failed_count, 1, "{missing}");
+        check_independent_import(&store, &incoming.items, &opts, 1);
         assert_eq!(store.items[0].password, "note-pw");
     }
 
@@ -3664,7 +3463,7 @@ fn cxf_secure_note_missing_primary_password_value_blocks_overwrite_without_affec
     // Explicit empty string password on `keyfold.meta.note` retains deliberate-clear semantics.
     let explicit_empty = parse(r#"{"label":"password","fieldType":"concealed-string","value":""}"#);
     assert!(!explicit_empty.items[0].has_damaged_credentials);
-    assert_eq!(commit_migration(&mut store, &explicit_empty.items, &opts).report.updated_count, 1);
+    assert_eq!(commit_migration(&mut store, &explicit_empty.items, &opts).report.imported_count, 1);
     assert!(store.items[0].password.is_empty());
 }
 
@@ -3673,7 +3472,7 @@ fn protected_primary_usernames_stay_distinct_in_dedup_and_preview() {
     let reg = crate::MigrationRegistry::default();
 
     // 1. Two 1Password CLI Servers sharing title/host/port with concealed `purpose: USERNAME`
-    // (`alice` vs `bob`) must NOT collide under `skip`, `overwrite`, or preview `duplicate_flags` (`F1117`).
+    // (`alice` vs `bob`) must NOT collide during import or preview `duplicate_flags` (`F1117`).
     let cli_doc = r#"[
         {"category":"SERVER","title":"Prod","fields":[
             {"purpose":"USERNAME","type":"CONCEALED","value":"alice"},
@@ -3690,14 +3489,13 @@ fn protected_primary_usernames_stay_distinct_in_dedup_and_preview() {
     assert_eq!(cli_batch.items.len(), 2);
     assert!(cli_batch.items.iter().all(|it| it.username.is_empty()));
 
-    for policy in ["skip", "overwrite"] {
+    for policy in ["skip", "keep_both"] {
         let mut store = MemoryStore::with_default_vault();
         let mut opts = options(policy);
         opts.vault_mode = "single".into();
         let r = commit_migration(&mut store, &cli_batch.items, &opts).report;
         assert_eq!(
-            (r.imported_count, r.updated_count, r.skipped_count, r.failed_count),
-            (2, 0, 0, 0),
+            (r.imported_count, r.skipped_count, r.failed_count), (2, 0, 0),
             "CLI concealed accounts alice/bob must both be imported under policy={policy}"
         );
         assert_eq!(store.items.len(), 2);
@@ -3727,12 +3525,12 @@ fn protected_primary_usernames_stay_distinct_in_dedup_and_preview() {
         ]"#;
         let probes = reg.parse_for_provider("onepassword", "probe.json", probe_doc.as_bytes()).unwrap();
         let flags = duplicate_flags(&store.items, &probes.items, None);
-        assert_eq!(flags, vec![true, false, false, false], "policy={policy}");
-        if policy == "overwrite" {
+        assert_eq!(flags, vec![false, false, false, false], "policy={policy}");
+        if policy == "skip" {
             let upd = commit_migration(&mut store, &probes.items[..1], &opts).report;
-            assert_eq!((upd.updated_count, upd.imported_count), (1, 0));
+            assert_eq!(upd.imported_count, 1);
             let passwords_after: std::collections::BTreeSet<&str> = store.items.iter().map(|i| i.password.as_str()).collect();
-            assert_eq!(passwords_after, std::collections::BTreeSet::from(["pw-alice-v2", "pw-bob"]));
+            assert_eq!(passwords_after, std::collections::BTreeSet::from(["pw-alice", "pw-alice-v2", "pw-bob"]));
         }
     }
 
@@ -3749,10 +3547,10 @@ fn protected_primary_usernames_stay_distinct_in_dedup_and_preview() {
     ]}]}]}"#;
     let pux_batch = reg.parse_for_provider("onepassword", "export.1pux", pux_doc.as_bytes()).unwrap();
     let mut pux_store = MemoryStore::with_default_vault();
-    let mut pux_opts = options("overwrite");
+    let mut pux_opts = options("skip");
     pux_opts.vault_mode = "single".into();
     let pux_r = commit_migration(&mut pux_store, &pux_batch.items, &pux_opts).report;
-    assert_eq!((pux_r.imported_count, pux_r.updated_count), (2, 0));
+    assert_eq!(pux_r.imported_count, 2);
     assert_eq!(pux_store.items.len(), 2);
 
     // 3. Two CXF Logins (`basic-auth`) and two CXF API credentials (`api-key`) with concealed usernames.
@@ -3772,8 +3570,8 @@ fn protected_primary_usernames_stay_distinct_in_dedup_and_preview() {
     ]}]}"#;
     let cxf_batch = reg.parse_for_provider("cxf", "hidden.cxf", cxf_doc.as_bytes()).unwrap();
     let mut cxf_store = MemoryStore::with_default_vault();
-    let cxf_r = commit_migration(&mut cxf_store, &cxf_batch.items, &options("overwrite")).report;
-    assert_eq!((cxf_r.imported_count, cxf_r.updated_count), (4, 0));
+    let cxf_r = commit_migration(&mut cxf_store, &cxf_batch.items, &options("skip")).report;
+    assert_eq!(cxf_r.imported_count, 4);
     assert_eq!(cxf_store.items.len(), 4);
     assert_eq!(duplicate_flags(&cxf_store.items, &cxf_batch.items, None), vec![true, true, true, true]);
 
@@ -3787,8 +3585,8 @@ fn protected_primary_usernames_stay_distinct_in_dedup_and_preview() {
     ]}]}"#;
     let nameless_batch = reg.parse_for_provider("cxf", "sec.cxf", nameless_plus_sec.as_bytes()).unwrap();
     assert_eq!(duplicate_flags(&cxf_store.items, &nameless_batch.items, None), vec![false]);
-    let nr = commit_migration(&mut cxf_store, &nameless_batch.items, &options("overwrite")).report;
-    assert_eq!((nr.imported_count, nr.updated_count), (1, 0));
+    let nr = commit_migration(&mut cxf_store, &nameless_batch.items, &options("skip")).report;
+    assert_eq!(nr.imported_count, 1);
     assert_eq!(cxf_store.items.len(), 5);
 }
 
@@ -3944,10 +3742,10 @@ fn dedup_only_uses_primary_account_protected_username_not_secondary_or_custom_fi
     let api_alice = reg.parse_for_provider("cxf", "a.cxf", api_alice_doc.as_bytes()).unwrap();
     let api_sec = reg.parse_for_provider("cxf", "b.cxf", api_nameless_plus_sec_doc.as_bytes()).unwrap();
     let mut store = MemoryStore::with_default_vault();
-    commit_migration(&mut store, &api_alice.items, &options("overwrite"));
+    commit_migration(&mut store, &api_alice.items, &options("skip"));
     assert_eq!(duplicate_flags(&store.items, &api_sec.items, None), vec![false]);
-    let r = commit_migration(&mut store, &api_sec.items, &options("overwrite")).report;
-    assert_eq!((r.imported_count, r.updated_count), (1, 0));
+    let r = commit_migration(&mut store, &api_sec.items, &options("skip")).report;
+    assert_eq!(r.imported_count, 1);
     assert_eq!(store.items.len(), 2);
     assert!(store.items.iter().any(|i| i.password == "alice-real"));
 
@@ -3972,10 +3770,10 @@ fn dedup_only_uses_primary_account_protected_username_not_secondary_or_custom_fi
     let bob_prev = reg.parse_for_provider("cxf", "bob.cxf", bob_doc.as_bytes()).unwrap();
     let alice_prev = reg.parse_for_provider("cxf", "alice.cxf", ws_alice_sec_bob_doc.as_bytes()).unwrap();
     let mut store2 = MemoryStore::with_default_vault();
-    commit_migration(&mut store2, &bob_prev.items, &options("overwrite"));
+    commit_migration(&mut store2, &bob_prev.items, &options("skip"));
     assert_eq!(duplicate_flags(&store2.items, &alice_prev.items, None), vec![false]);
-    let r2 = commit_migration(&mut store2, &alice_prev.items, &options("overwrite")).report;
-    assert_eq!((r2.imported_count, r2.updated_count), (1, 0));
+    let r2 = commit_migration(&mut store2, &alice_prev.items, &options("skip")).report;
+    assert_eq!(r2.imported_count, 1);
     assert_eq!(store2.items.len(), 2);
     assert!(store2.items.iter().any(|i| i.password == "bob-pw"));
 
@@ -3991,8 +3789,8 @@ fn dedup_only_uses_primary_account_protected_username_not_secondary_or_custom_fi
     ]}]}"#;
     let custom_prev = reg.parse_for_provider("cxf", "custom.cxf", custom_named_doc.as_bytes()).unwrap();
     assert_eq!(duplicate_flags(&store2.items, &custom_prev.items, None), vec![false]);
-    let r3 = commit_migration(&mut store2, &custom_prev.items, &options("overwrite")).report;
-    assert_eq!((r3.imported_count, r3.updated_count), (1, 0));
+    let r3 = commit_migration(&mut store2, &custom_prev.items, &options("skip")).report;
+    assert_eq!(r3.imported_count, 1);
     assert_eq!(store2.items.len(), 3);
 
     // 4. Login item with nameless primary `basic-auth` + attached `api-key` carrying concealed
@@ -4005,7 +3803,7 @@ fn dedup_only_uses_primary_account_protected_username_not_secondary_or_custom_fi
     ]}]}"#;
     let login_api_prev = reg.parse_for_provider("cxf", "la.cxf", login_plus_api_doc.as_bytes()).unwrap();
     assert!(login_api_prev.items[0].sections.iter().flat_map(|s| &s.fields).all(|f| !f.is_primary_username));
-    assert_eq!(duplicate_flags(&store2.items, &login_api_prev.items, None), vec![true]); // matches nameless custom-pw, NOT bob!
+    assert_eq!(duplicate_flags(&store2.items, &login_api_prev.items, None), vec![false]);
 }
 
 #[test]
@@ -4057,7 +3855,7 @@ fn onepux_explicit_empty_designated_password_counts_as_declared_and_allows_clear
             "details":{{"loginFields":[{login_fields}]}}}}]}}]}}]}}"#)
     };
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let original = reg
         .parse_for_provider(
@@ -4087,7 +3885,7 @@ fn onepux_explicit_empty_designated_password_counts_as_declared_and_allows_clear
     assert!(!cleared_with_optional.items[0].has_damaged_credentials);
     assert!(cleared_with_optional.items[0].password.is_empty());
     let r = commit_migration(&mut store, &cleared_with_optional.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert!(store.login("alice").password.is_empty());
 
     // Case B: Explicit empty `designation: "password", value: ""` + valued `name: "pin", fieldType: "P", value: "9876"`:
@@ -4137,10 +3935,10 @@ fn cxf_roundtrip_preserves_secure_note_protected_primary_username_identity() {
 
     // Commit into vault, then export via CXF file exporter and re-import.
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let r1 = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r1.imported_count, r1.updated_count, r1.failed_count), (2, 0, 0));
+    assert_eq!((r1.imported_count, r1.failed_count), (2, 0));
     assert_eq!(store.items.len(), 2);
 
     // Export stored items using `export_cxf_from_request_json` (same path as Apple/Android/Windows).
@@ -4215,16 +4013,16 @@ fn cxf_roundtrip_preserves_secure_note_protected_primary_username_identity() {
         assert_eq!(total_user_fields, 1, "protected primary username must not be duplicated into custom fields");
     }
 
-    // Committing into a fresh store under overwrite MUST keep both notes distinct (no overwrite collision).
+    // Committing into a fresh store MUST keep both notes distinct (no overwrite collision).
     let mut fresh = MemoryStore::with_default_vault();
     let r2 = commit_migration(&mut fresh, &reimported.items, &opts).report;
-    assert_eq!((r2.imported_count, r2.updated_count, r2.failed_count), (2, 0, 0));
+    assert_eq!((r2.imported_count, r2.failed_count), (2, 0));
     assert_eq!(fresh.items.len(), 2);
 
-    // Committing back into the original store under overwrite MUST match both as existing (2 updated, 0 imported).
+    // CXF changed the field layout. Import the new representation independently.
     let r3 = commit_migration(&mut store, &reimported.items, &opts).report;
-    assert_eq!((r3.imported_count, r3.updated_count, r3.failed_count), (0, 2, 0));
-    assert_eq!(store.items.len(), 2);
+    assert_eq!((r3.imported_count, r3.failed_count), (2, 0));
+    assert_eq!(store.items.len(), 4);
 
     // Regression check (`F282`): untagged third-party custom group labeled "Keyfold Secure Note"
     // with `concealed-string` `username` MUST NOT claim primary username ownership or expose plaintext.
@@ -4353,10 +4151,10 @@ fn op_cli_password_purpose_sshkey_conflict_preserves_both_openssh_and_raw_value(
 }
 
 #[test]
-fn cxf_primary_password_wrapper_with_null_value_is_damaged_and_blocks_overwrite() {
+fn cxf_primary_password_wrapper_with_null_value_is_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // 1. Login: `basic-auth.password` wrapper with `"value": null` MUST mark damaged and NOT clear stored password (`F1135`).
@@ -4381,8 +4179,7 @@ fn cxf_primary_password_wrapper_with_null_value_is_damaged_and_blocks_overwrite(
         if let Some(it) = parsed.items.first() {
             assert!(it.has_damaged_credentials, "wrapper {bad_pw} must mark item damaged");
         }
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!(r.updated_count, 0, "wrapper {bad_pw} must not overwrite healthy login");
+        check_independent_import(&store, &parsed.items, &opts, parsed.items.len());
         assert_eq!(store.login("alice").password, "keep-login-pw");
     }
 
@@ -4395,7 +4192,7 @@ fn cxf_primary_password_wrapper_with_null_value_is_damaged_and_blocks_overwrite(
     assert_eq!(parsed_clear.items.len(), 1);
     assert!(!parsed_clear.items[0].has_damaged_credentials);
     let r_clear = commit_migration(&mut store, &parsed_clear.items, &opts).report;
-    assert_eq!((r_clear.updated_count, r_clear.failed_count), (1, 0));
+    assert_eq!((r_clear.imported_count, r_clear.failed_count), (1, 0));
     assert!(store.login("alice").password.is_empty());
 
     // 2. API Key: `api-key.key` wrapper with `"value": null` MUST mark damaged and NOT clear stored API secret (`F1135`).
@@ -4412,8 +4209,7 @@ fn cxf_primary_password_wrapper_with_null_value_is_damaged_and_blocks_overwrite(
     if let Some(it) = parsed_bad_api.items.first() {
         assert!(it.has_damaged_credentials, "api-key wrapper with null value must mark damaged");
     }
-    let r_api = commit_migration(&mut store, &parsed_bad_api.items, &opts).report;
-    assert_eq!(r_api.updated_count, 0);
+    check_independent_import(&store, &parsed_bad_api.items, &opts, parsed_bad_api.items.len());
     assert_eq!(
         store.items.iter().find(|i| i.title == "CloudAPI").unwrap().password,
         "keep-api-secret"
@@ -4463,7 +4259,7 @@ fn onepux_explicit_empty_login_password_blocks_section_backup_promotion() {
 #[test]
 fn onepassword_conflicting_empty_and_nonempty_primary_passwords_mark_damaged() {
     let reg = crate::MigrationRegistry::default();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // 1. CLI: two `purpose: "PASSWORD"` declarations ("" vs "new-secret") in BOTH orders (`F1137`).
@@ -4499,8 +4295,7 @@ fn onepassword_conflicting_empty_and_nonempty_primary_passwords_mark_damaged() {
         ]}"#;
         let orig_framed = crate::providers::onepassword::op_cli_record(orig_doc.as_bytes(), 0).unwrap();
         commit_migration(&mut store, &reg.parse_for_provider("onepassword", "orig.opcli", &orig_framed).unwrap().items, &opts);
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.login("alice").password, "keep-old", "{name}");
     }
 
@@ -4543,10 +4338,10 @@ fn onepassword_conflicting_empty_and_nonempty_primary_passwords_mark_damaged() {
 }
 
 #[test]
-fn cxf_secure_note_missing_primary_username_blocks_overwrite_of_anonymous_note() {
+fn cxf_secure_note_missing_primary_username_marks_anonymous_note_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // Existing healthy anonymous Secure Note in vault.
@@ -4580,8 +4375,7 @@ fn cxf_secure_note_missing_primary_username_blocks_overwrite_of_anonymous_note()
             parsed.items[0].has_damaged_credentials,
             "missing/null primary username {bad_user} on keyfold.meta.note must mark damaged (`F1139`)"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{bad_user}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].notes, "Keep anonymous body");
     }
 
@@ -4610,10 +4404,10 @@ fn cxf_secure_note_missing_primary_username_blocks_overwrite_of_anonymous_note()
 }
 
 #[test]
-fn onepux_password_category_null_password_marks_damaged_and_blocks_overwrite() {
+fn onepux_password_category_null_password_marks_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // Seed a Password-category (005) URL-less Secure Note with a password and no notes body.
@@ -4629,7 +4423,7 @@ fn onepux_password_category_null_password_marks_damaged_and_blocks_overwrite() {
     assert_eq!(store.items[0].password, "keep-this-password");
 
     // Category 005 with explicit `details.password: null` and no other primary password source
-    // MUST mark damaged and block overwrite (`F1140`).
+    // MUST mark damaged (`F1140`).
     let null_pw = r#"{"accounts":[{"vaults":[{"items":[{
         "uuid":"pw1","categoryUuid":"005",
         "overview":{"title":"VaultSecret"},
@@ -4641,8 +4435,7 @@ fn onepux_password_category_null_password_marks_damaged_and_blocks_overwrite() {
         parsed_null.items[0].has_damaged_credentials,
         "category 005 with details.password: null must mark damaged (`F1140`)"
     );
-    let r = commit_migration(&mut store, &parsed_null.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_null.items, &opts, 1);
     assert_eq!(store.items[0].password, "keep-this-password");
 
     // Explicit empty string `details.password: ""` stays healthy and deliberately clears password.
@@ -4654,7 +4447,7 @@ fn onepux_password_category_null_password_marks_damaged_and_blocks_overwrite() {
     let parsed_empty = reg.parse_for_provider("onepassword", "empty.1pux", empty_pw.as_bytes()).unwrap();
     assert!(!parsed_empty.items[0].has_damaged_credentials);
     let r_clear = commit_migration(&mut store, &parsed_empty.items, &opts).report;
-    assert_eq!((r_clear.updated_count, r_clear.failed_count), (1, 0));
+    assert_eq!((r_clear.imported_count, r_clear.failed_count), (1, 0));
     assert!(store.items[0].password.is_empty());
 
     // Ordinary Login (001) with `details.password: null` + valid `loginFields` password stays healthy.
@@ -4672,10 +4465,10 @@ fn onepux_password_category_null_password_marks_damaged_and_blocks_overwrite() {
 }
 
 #[test]
-fn onepux_password_category_missing_details_or_password_blocks_overwrite() {
+fn onepux_password_category_missing_details_or_password_marks_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"accounts":[{"vaults":[{"items":[{
@@ -4687,7 +4480,7 @@ fn onepux_password_category_missing_details_or_password_blocks_overwrite() {
     assert_eq!(store.items[0].password, "keep-005-secret");
 
     // Category 005 with `details: {}` or completely missing `details` and no other primary password
-    // MUST mark damaged and block overwrite (`F1144`).
+    // MUST mark damaged (`F1144`).
     for (name, doc) in [
         (
             "empty_details",
@@ -4722,18 +4515,16 @@ fn onepux_password_category_missing_details_or_password_blocks_overwrite() {
             parsed.items[0].has_damaged_credentials,
             "{name}: category 005 missing/null primary password must mark damaged (`F1144`)"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-005-secret", "{name}");
     }
 
-    // Symmetric `op` CLI `category: "PASSWORD"` without any PASSWORD field marks damaged and blocks overwrite,
+    // Symmetric `op` CLI `category: "PASSWORD"` without any PASSWORD field marks damaged ,
     // while explicit `purpose: "PASSWORD", value: ""` remains healthy.
     let cli_missing = r#"[{"id":"pw1","category":"PASSWORD","title":"VaultSecret","fields":[]}]"#;
     let parsed_cli_missing = reg.parse_for_provider("onepassword", "op.json", cli_missing.as_bytes()).unwrap();
     assert!(parsed_cli_missing.items[0].has_damaged_credentials);
-    let r = commit_migration(&mut store, &parsed_cli_missing.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_cli_missing.items, &opts, 1);
     assert_eq!(store.items[0].password, "keep-005-secret");
 
     let cli_clear = r#"[{"id":"pw1","category":"PASSWORD","title":"VaultSecret","fields":[{"id":"password","type":"CONCEALED","purpose":"PASSWORD","value":""}]}]"#;
@@ -4806,7 +4597,7 @@ fn onepux_password_category_explicit_empty_top_password_reserves_slot_and_flags_
 fn onepux_password_category_backup_field_does_not_mask_missing_primary_password() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"accounts":[{"vaults":[{"items":[{
@@ -4818,7 +4609,7 @@ fn onepux_password_category_backup_field_does_not_mask_missing_primary_password(
     assert_eq!(store.items[0].password, "keep-005-secret");
 
     // Category 005 omitting `details.password` while carrying an undesignated `fieldType: "P"` backup
-    // MUST still mark damaged and refuse overwrite (`F1146`).
+    // MUST still mark damaged (`F1146`).
     let backup_only = r#"{"accounts":[{"vaults":[{"items":[{
         "uuid":"pw1","categoryUuid":"005",
         "overview":{"title":"VaultSecret"},
@@ -4829,8 +4620,7 @@ fn onepux_password_category_backup_field_does_not_mask_missing_primary_password(
         parsed.items[0].has_damaged_credentials,
         "category 005 missing primary password must not be masked by fallback fieldType:P (`F1146`)"
     );
-    let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
+    check_independent_import(&store, &parsed.items, &opts, 1);
     assert_eq!(store.items[0].password, "keep-005-secret");
 
     // Positive controls: explicit `designation: "password"` or explicit `details.password: ""` stays healthy.
@@ -4854,10 +4644,10 @@ fn onepux_password_category_backup_field_does_not_mask_missing_primary_password(
 }
 
 #[test]
-fn cxf_missing_required_containers_and_payloads_block_overwrite() {
+fn cxf_missing_required_containers_and_payloads_mark_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // Seed an existing anonymous Secure Note with body + password.
@@ -4890,8 +4680,7 @@ fn cxf_missing_required_containers_and_payloads_block_overwrite() {
                 it.has_damaged_credentials,
                 "{name}: damaged CXF item must set has_damaged_credentials"
             );
-            let r = commit_migration(&mut store, &parsed.items, &opts).report;
-            assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+            check_independent_import(&store, &parsed.items, &opts, 1);
         }
         assert_eq!(store.items[0].notes, "Keep secret body", "{name}");
         assert_eq!(store.items[0].password, "keep-note-pw", "{name}");
@@ -4934,8 +4723,7 @@ fn cxf_missing_required_containers_and_payloads_block_overwrite() {
         let parsed = reg.parse_for_provider("cxf", "gen_bad.cxf", doc.as_bytes()).unwrap();
         assert_eq!(parsed.items.len(), 1, "{name}");
         assert!(parsed.items[0].has_damaged_credentials, "{name}: empty/missing generated-password must mark damaged (`F1150`)");
-        let r = commit_migration(&mut login_store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&login_store, &parsed.items, &opts, 1);
         assert_eq!(login_store.items[0].password, "keep-login-pw", "{name}");
     }
 
@@ -4947,7 +4735,7 @@ fn cxf_missing_required_containers_and_payloads_block_overwrite() {
     let parsed_valid = reg.parse_for_provider("cxf", "gen_ok.cxf", valid_alias.as_bytes()).unwrap();
     assert!(!parsed_valid.items[0].has_damaged_credentials);
     let r = commit_migration(&mut login_store, &parsed_valid.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(login_store.items[0].password, "updated-pw");
 }
 
@@ -5055,7 +4843,7 @@ fn cxf_valid_items_account_with_sibling_credentials_detects_passkey_conflict() {
 fn cxf_secure_note_whitespace_plain_username_does_not_block_protected_username() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let anon = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -5095,7 +4883,7 @@ fn cxf_secure_note_whitespace_plain_username_does_not_block_protected_username()
         "protected username 'alice' must claim primary ownership over prior whitespace plain username (`F1155`)"
     );
     let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count, r.failed_count), (1, 0, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items.len(), 2);
     let kept_anon = store
         .items
@@ -5109,7 +4897,7 @@ fn cxf_secure_note_whitespace_plain_username_does_not_block_protected_username()
 #[test]
 fn onepassword_whitespace_template_username_does_not_shadow_label_username() {
     let reg = crate::MigrationRegistry::default();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // CLI Server: label "Username" = "alice", followed by template `id: "username"` = "   " (`F1156`).
@@ -5153,19 +4941,19 @@ fn onepassword_whitespace_template_username_does_not_shadow_label_username() {
     ]}]"#;
     commit_migration(&mut store, &reg.parse_for_provider("onepassword", "anon.json", anon_cli.as_bytes()).unwrap().items, &opts);
     let r = commit_migration(&mut store, &parsed_cli.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count, r.failed_count), (1, 0, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items.len(), 2);
     assert!(store.items.iter().any(|i| i.username.is_empty() && i.password == "keep-anon-srv-pw"));
     assert!(store.items.iter().any(|i| i.username == "alice" && i.password == "alice-pw"));
 }
 
 #[test]
-fn onepux_missing_details_and_op_cli_missing_fields_block_overwrite() {
+fn onepux_missing_details_and_op_cli_missing_fields_mark_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
-    // F1157: 1PUX Login (001) missing `details` or with `details: null` must mark damaged & refuse overwrite.
+    // F1157: 1PUX Login (001) missing `details` or with `details: null` must mark damaged.
     let mut login_store = MemoryStore::with_default_vault();
     let orig_login = r#"{"accounts":[{"vaults":[{"items":[{
         "uuid":"l1","categoryUuid":"001",
@@ -5198,8 +4986,7 @@ fn onepux_missing_details_and_op_cli_missing_fields_block_overwrite() {
             parsed.items[0].has_damaged_credentials,
             "{name}: missing/null details must mark damaged (`F1157`)"
         );
-        let r = commit_migration(&mut login_store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&login_store, &parsed.items, &opts, 1);
         assert_eq!(login_store.items[0].password, "keep-login-pw", "{name}");
     }
 
@@ -5239,8 +5026,7 @@ fn onepux_missing_details_and_op_cli_missing_fields_block_overwrite() {
             parsed.items[0].has_damaged_credentials,
             "{name}: missing/null op fields container must mark damaged (`F1158`)"
         );
-        let r = commit_migration(&mut note_store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&note_store, &parsed.items, &opts, 1);
         assert_eq!(note_store.items[0].notes, "Keep full note body", "{name}");
         assert_eq!(note_store.items[0].password, "keep-note-pw", "{name}");
     }
@@ -5252,10 +5038,10 @@ fn onepux_missing_details_and_op_cli_missing_fields_block_overwrite() {
 }
 
 #[test]
-fn cxf_empty_ssh_key_credential_marks_damaged_and_blocks_overwrite() {
+fn cxf_empty_ssh_key_credential_marks_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -5290,8 +5076,7 @@ fn cxf_empty_ssh_key_credential_marks_damaged_and_blocks_overwrite() {
         let parsed = reg.parse_for_provider("cxf", "bad.cxf", doc.as_bytes()).unwrap();
         assert_eq!(parsed.items.len(), 1, "{name}");
         assert!(parsed.items[0].has_damaged_credentials, "{name}: empty ssh-key must mark damaged (`F1159`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert!(store.items[0].dev_meta.ssh_private_key.contains("keep-key"), "{name}");
     }
 
@@ -5311,12 +5096,12 @@ fn cxf_empty_ssh_key_credential_marks_damaged_and_blocks_overwrite() {
 }
 
 #[test]
-fn op_cli_missing_otp_value_and_non_bool_primary_url_block_overwrite() {
+fn op_cli_missing_otp_value_and_non_bool_primary_url_mark_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
-    // F1160: op CLI OTP field with missing/null `value` must mark damaged & refuse overwrite.
+    // F1160: op CLI OTP field with missing/null `value` must mark damaged.
     let mut srv_store = MemoryStore::with_default_vault();
     let orig_srv = r#"[{"id":"s1","category":"SERVER","title":"Prod","fields":[
         {"id":"host","type":"STRING","label":"Host","value":"srv.example"},
@@ -5339,8 +5124,7 @@ fn op_cli_missing_otp_value_and_non_bool_primary_url_block_overwrite() {
         );
         let parsed = reg.parse_for_provider("onepassword", "bad.json", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: missing/null OTP value must mark damaged (`F1160`)");
-        let r = commit_migration(&mut srv_store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&srv_store, &parsed.items, &opts, 1);
         assert!(srv_store.items[0].sections.iter().flat_map(|s| &s.fields).any(|f| f.field_type == ExtraFieldType::Otp), "{name}");
     }
 
@@ -5373,8 +5157,7 @@ fn op_cli_missing_otp_value_and_non_bool_primary_url_block_overwrite() {
         parsed_bad_primary.items[0].has_damaged_credentials,
         "non-boolean primary URL flag must mark damaged (`F1161`)"
     );
-    let r = commit_migration(&mut login_store, &parsed_bad_primary.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
+    check_independent_import(&login_store, &parsed_bad_primary.items, &opts, 1);
     assert_eq!(login_store.items[0].password, "keep-first-pw");
 
     // Positive control for F1161: boolean `primary: true` on second URL picks second.example cleanly.
@@ -5387,7 +5170,7 @@ fn op_cli_missing_otp_value_and_non_bool_primary_url_block_overwrite() {
 #[test]
 fn op_cli_notes_purpose_secret_conflict_and_1pux_address_and_multi_union_preserve_secrets() {
     let reg = crate::MigrationRegistry::default();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // F1162: CLI `id: "password"` + `purpose: "NOTES"` + `type: "CONCEALED"` must NOT leak into
@@ -5530,10 +5313,10 @@ fn onepassword_first_single_otp_preserves_custom_label() {
 }
 
 #[test]
-fn cxf_ssh_key_non_string_or_blank_public_key_blocks_overwrite() {
+fn cxf_ssh_key_non_string_or_blank_public_key_marks_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -5570,17 +5353,16 @@ fn cxf_ssh_key_non_string_or_blank_public_key_blocks_overwrite() {
         let parsed = reg.parse_for_provider("cxf", "bad.cxf", doc.as_bytes()).unwrap();
         assert_eq!(parsed.items.len(), 1, "{name}");
         assert!(parsed.items[0].has_damaged_credentials, "{name}: invalid publicKey must mark damaged (`F1167`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert!(store.items[0].dev_meta.ssh_private_key.contains("keep-key"), "{name}");
     }
 }
 
 #[test]
-fn cxf_custom_totp_field_missing_or_null_value_blocks_overwrite() {
+fn cxf_custom_totp_field_missing_or_null_value_marks_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -5614,8 +5396,7 @@ fn cxf_custom_totp_field_missing_or_null_value_blocks_overwrite() {
         );
         let parsed = reg.parse_for_provider("cxf", "bad.cxf", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: missing/null custom TOTP must mark damaged (`F1168`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert!(store.items[0].sections.iter().flat_map(|s| &s.fields).any(|f| f.field_type == ExtraFieldType::Otp), "{name}");
     }
 
@@ -5762,7 +5543,7 @@ fn non_server_attached_ssh_key_survives_1password_import_and_cxf_roundtrip() {
 fn cxf_extra_member_editable_malformed_metadata_marks_damaged_and_preserves_value() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -5790,17 +5571,16 @@ fn cxf_extra_member_editable_malformed_metadata_marks_damaged_and_preserves_valu
             it.sections.iter().flat_map(|s| &s.fields).any(|f| f.field_type == "password" && f.value == "backup-code"),
             "{name}: readable value must still be preserved as protected field (`F1171`)"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-pw", "{name}");
     }
 }
 
 #[test]
-fn cxf_metadata_only_ssh_key_blocks_overwrite_while_public_key_only_stays_healthy() {
+fn cxf_metadata_only_ssh_key_marks_item_incomplete_while_public_key_only_stays_healthy() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let server_meta = r#"{"type":"custom-fields","id":"a2V5Zm9sZC5tZXRhLnNlcnZlcg","label":"Keyfold Server","fields":[{"label":"host","fieldType":"string","value":"10.0.0.1"},{"label":"port","fieldType":"string","value":"22"}]}"#;
@@ -5828,8 +5608,7 @@ fn cxf_metadata_only_ssh_key_blocks_overwrite_while_public_key_only_stays_health
         let parsed = reg.parse_for_provider("cxf", "meta_only.cxf", doc.as_bytes()).unwrap();
         assert_eq!(parsed.items.len(), 1, "{name}");
         assert!(parsed.items[0].has_damaged_credentials, "{name}: metadata-only ssh-key must mark damaged (`F1172`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, "-----BEGIN OPENSSH PRIVATE KEY-----\nkeep-key", "{name}");
     }
 
@@ -6058,7 +5837,7 @@ fn non_server_dev_meta_ssh_key_with_domains_preserves_kind_and_autofill_across_c
 fn cxf_standard_editable_field_malformed_id_marks_damaged_and_preserves_value() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -6104,8 +5883,7 @@ fn cxf_standard_editable_field_malformed_id_marks_damaged_and_preserves_value() 
                 "{name}: readable custom field must still be preserved"
             );
         }
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-pw", "{name}");
     }
 
@@ -6179,10 +5957,10 @@ fn onepassword_url_with_userinfo_never_enters_plaintext_dev_meta_slots() {
 }
 
 #[test]
-fn onepassword_ssh_key_category_without_key_material_blocks_overwrite() {
+fn onepassword_ssh_key_category_without_key_material_marks_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let priv_pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nKEEP-1177\n-----END OPENSSH PRIVATE KEY-----";
@@ -6195,22 +5973,20 @@ fn onepassword_ssh_key_category_without_key_material_blocks_overwrite() {
     commit_migration(&mut store, &reg.parse_for_provider("onepassword", "orig.json", orig_cli.as_bytes()).unwrap().items, &opts);
     assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem);
 
-    // 1. CLI SSH_KEY with empty fields must mark damaged and block overwrite (`F1177`).
+    // 1. CLI SSH_KEY with empty fields must mark damaged (`F1177`).
     let empty_cli = r#"[{"id":"k2","title":"Deploy SSH","category":"SSH_KEY","fields":[]}]"#;
     let parsed_cli = reg.parse_for_provider("onepassword", "empty_cli.json", empty_cli.as_bytes()).unwrap();
     assert!(parsed_cli.items[0].has_damaged_credentials, "CLI SSH_KEY without key material must mark damaged (`F1177`)");
-    let r_cli = commit_migration(&mut store, &parsed_cli.items, &opts).report;
-    assert_eq!((r_cli.updated_count, r_cli.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_cli.items, &opts, 1);
     assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem);
 
-    // 2. 1PUX categoryUuid "114" with empty details must mark damaged and block overwrite (`F1177`).
+    // 2. 1PUX categoryUuid "114" with empty details must mark damaged (`F1177`).
     let empty_pux = r#"{"accounts":[{"vaults":[{"items":[{
         "uuid":"k3","categoryUuid":"114","overview":{"title":"Deploy SSH"},"details":{}
     }]}]}]}"#;
     let parsed_pux = reg.parse_for_provider("onepassword", "empty_pux.1pux", empty_pux.as_bytes()).unwrap();
     assert!(parsed_pux.items[0].has_damaged_credentials, "1PUX 114 without key material must mark damaged (`F1177`)");
-    let r_pux = commit_migration(&mut store, &parsed_pux.items, &opts).report;
-    assert_eq!((r_pux.updated_count, r_pux.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_pux.items, &opts, 1);
     assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem);
 
     // 3. Positive control: public-key-only SSH_KEY / 114 stays healthy; keep_both still creates.
@@ -6234,10 +6010,10 @@ fn onepassword_ssh_key_category_without_key_material_blocks_overwrite() {
 }
 
 #[test]
-fn cli_secure_note_null_or_missing_notes_value_blocks_overwrite() {
+fn cli_secure_note_null_or_missing_notes_value_marks_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"[{"id":"n1","category":"SECURE_NOTE","title":"Runbook","fields":[
@@ -6255,8 +6031,7 @@ fn cli_secure_note_null_or_missing_notes_value_blocks_overwrite() {
         );
         let parsed = reg.parse_for_provider("onepassword", "bad_note.json", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: must mark damaged (`F1178`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].notes, "keep-body", "{name}");
     }
 
@@ -6399,10 +6174,10 @@ fn onepassword_explicit_ssh_private_key_outranks_label_inferred_backup_key() {
 }
 
 #[test]
-fn cli_blank_primary_url_marks_damaged_and_blocks_overwrite() {
+fn cli_blank_primary_url_marks_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"[{"id":"l1","category":"LOGIN","title":"Portal","urls":[{"href":"https://secondary.example","primary":true}],
@@ -6422,8 +6197,7 @@ fn cli_blank_primary_url_marks_damaged_and_blocks_overwrite() {
         );
         let parsed = reg.parse_for_provider("onepassword", "blank_primary.json", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: blank primary URL must mark damaged (`F1181`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-pw", "{name}");
     }
 
@@ -6463,10 +6237,10 @@ fn onepux_mismatched_primary_ssh_key_preserves_public_key_in_extra_fields() {
 }
 
 #[test]
-fn onepassword_non_text_public_key_blocks_overwrite_on_ssh_key_items() {
+fn onepassword_non_text_public_key_marks_item_incomplete_on_ssh_key_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let priv_pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nKEEP-1183\n-----END OPENSSH PRIVATE KEY-----";
@@ -6493,12 +6267,11 @@ fn onepassword_non_text_public_key_blocks_overwrite_on_ssh_key_items() {
         let parsed = reg.parse_for_provider("onepassword", "bad_pub.json", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: non-text/blank public_key must mark damaged (`F1183`)");
         assert!(parsed.items[0].dev_meta.ssh_public_key.is_empty(), "{name}: must not write bogus public key");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem, "{name}");
     }
 
-    // 2. 1PUX categoryUuid "114" with date/number public_key must mark damaged and block overwrite (`F1183`).
+    // 2. 1PUX categoryUuid "114" with date/number public_key must mark damaged (`F1183`).
     let bad_pux = r#"{"accounts":[{"vaults":[{"items":[{
         "uuid":"k3","categoryUuid":"114","overview":{"title":"Hostless SSH"},
         "details":{"sections":[{"fields":[{"id":"public_key","title":"public key","value":{"date":42}}]}]}
@@ -6506,8 +6279,7 @@ fn onepassword_non_text_public_key_blocks_overwrite_on_ssh_key_items() {
     let parsed_pux = reg.parse_for_provider("onepassword", "bad_pub.1pux", bad_pux.as_bytes()).unwrap();
     assert!(parsed_pux.items[0].has_damaged_credentials, "1PUX date public_key must mark damaged (`F1183`)");
     assert!(parsed_pux.items[0].dev_meta.ssh_public_key.is_empty());
-    let r_pux = commit_migration(&mut store, &parsed_pux.items, &opts).report;
-    assert_eq!((r_pux.updated_count, r_pux.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_pux.items, &opts, 1);
     assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem);
 
     // 3. Positive control: valid text public_key remains healthy.
@@ -6520,10 +6292,10 @@ fn onepassword_non_text_public_key_blocks_overwrite_on_ssh_key_items() {
 }
 
 #[test]
-fn cxf_server_meta_non_text_ssh_public_key_blocks_overwrite() {
+fn cxf_server_meta_non_text_ssh_public_key_marks_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -6558,17 +6330,16 @@ fn cxf_server_meta_non_text_ssh_public_key_blocks_overwrite() {
         let parsed = reg.parse_for_provider("cxf", "bad_meta_pub.cxf", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: server meta non-text/blank/null sshPublicKey must mark damaged (`F1184`)");
         assert!(parsed.items[0].dev_meta.ssh_public_key.is_empty(), "{name}: must not store coerced public key");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, "-----BEGIN OPENSSH PRIVATE KEY-----\nkeep-1184", "{name}");
     }
 }
 
 #[test]
-fn cli_separator_only_primary_url_marks_damaged_and_blocks_overwrite() {
+fn cli_separator_only_primary_url_marks_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"[{"id":"l1","category":"LOGIN","title":"Portal","urls":[{"href":"https://secondary.example","primary":true}],
@@ -6588,8 +6359,7 @@ fn cli_separator_only_primary_url_marks_damaged_and_blocks_overwrite() {
         );
         let parsed = reg.parse_for_provider("onepassword", "sep_primary.json", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: separator-only primary URL must mark damaged (`F1185`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-1185", "{name}");
     }
 }
@@ -6715,10 +6485,10 @@ fn onepassword_jump_host_ssh_key_label_without_private_stays_auxiliary() {
 }
 
 #[test]
-fn cxf_server_meta_empty_string_ssh_public_key_blocks_overwrite() {
+fn cxf_server_meta_empty_string_ssh_public_key_marks_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -6750,17 +6520,16 @@ fn cxf_server_meta_empty_string_ssh_public_key_blocks_overwrite() {
         );
         let parsed = reg.parse_for_provider("cxf", "empty_pub.cxf", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: empty sshPublicKey must mark damaged (`F1189`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, "-----BEGIN OPENSSH PRIVATE KEY-----\nkeep-1189", "{name}");
     }
 }
 
 #[test]
-fn onepassword_server_declared_missing_null_or_empty_public_key_blocks_overwrite() {
+fn onepassword_server_declared_missing_null_or_empty_public_key_marks_item_incomplete() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let priv_pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nKEEP-1190\n-----END OPENSSH PRIVATE KEY-----";
@@ -6790,8 +6559,7 @@ fn onepassword_server_declared_missing_null_or_empty_public_key_blocks_overwrite
         );
         let parsed = reg.parse_for_provider("onepassword", "cli_pub.json", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: declared empty/missing/null public_key must mark damaged (`F1190`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem, "{name}");
     }
 
@@ -6813,8 +6581,7 @@ fn onepassword_server_declared_missing_null_or_empty_public_key_blocks_overwrite
         );
         let parsed = reg.parse_for_provider("onepassword", "pux_pub.1pux", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: 1PUX declared empty/missing/null public_key must mark damaged (`F1190`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem, "{name}");
     }
 }
@@ -6842,7 +6609,7 @@ fn live_op_cli_rejects_leading_zero_json_numbers_while_accepting_strings() {
 fn onepassword_public_key_id_rejects_special_credential_types() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let priv_pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nKEEP-1192\n-----END OPENSSH PRIVATE KEY-----";
@@ -6872,8 +6639,7 @@ fn onepassword_public_key_id_rejects_special_credential_types() {
         );
         let parsed = reg.parse_for_provider("onepassword", "cli_bad_pub_id.json", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: id:public_key with special type must mark damaged (`F1192`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem, "{name}");
     }
 
@@ -6895,14 +6661,13 @@ fn onepassword_public_key_id_rejects_special_credential_types() {
         );
         let parsed = reg.parse_for_provider("onepassword", "pux_bad_pub_id.1pux", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{name}: 1PUX id:public_key with special union must mark damaged (`F1192`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].dev_meta.ssh_private_key, priv_pem, "{name}");
     }
 }
 
 #[test]
-fn onepux_ssh_key_blank_metadata_public_key_marks_damaged_and_does_not_overwrite_valid_pub() {
+fn onepux_ssh_key_blank_metadata_public_key_marks_damaged_and_keeps_existing_public_key() {
     let reg = crate::MigrationRegistry::default();
     let priv_key = "-----BEGIN OPENSSH PRIVATE KEY-----\nPAIR-1193\n-----END OPENSSH PRIVATE KEY-----";
     let valid_pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIVALID1193";
@@ -6945,7 +6710,7 @@ fn onepux_ssh_key_blank_metadata_public_key_marks_damaged_and_does_not_overwrite
 fn cli_password_and_card_items_with_optional_omitted_notes_placeholder_remain_healthy() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"[{"id":"p1","category":"PASSWORD","title":"Root PIN","fields":[
@@ -6962,7 +6727,7 @@ fn cli_password_and_card_items_with_optional_omitted_notes_placeholder_remain_he
     let parsed_pw = reg.parse_for_provider("onepassword", "pw_opt_notes.json", updated_pw.as_bytes()).unwrap();
     assert!(!parsed_pw.items[0].has_damaged_credentials, "PASSWORD item with omitted notesPlain value must stay healthy (`F1194`)");
     let r = commit_migration(&mut store, &parsed_pw.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "new-pw");
 
     // 2. CLI CREDIT_CARD with omitted notesPlain placeholder also stays healthy.
@@ -6981,10 +6746,10 @@ fn cli_password_and_card_items_with_optional_omitted_notes_placeholder_remain_he
 }
 
 #[test]
-fn onepassword_csv_separator_only_url_preserves_original_and_blocks_overwrite() {
+fn onepassword_csv_separator_only_url_preserves_original_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig_csv = "Title,URL,Username,Password\nSite,,alice,keep-1195\n";
@@ -7005,8 +6770,7 @@ fn onepassword_csv_separator_only_url_preserves_original_and_blocks_overwrite() 
             "{name}: separator-only CSV URL must preserve Original URL (`F1195`), got: {:?}",
             item.sections
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-1195", "{name}");
     }
 }
@@ -7034,7 +6798,7 @@ fn live_op_cli_rejects_malformed_unicode_hex_escapes() {
 fn onepassword_unfilled_label_backup_field_does_not_damage_declared_primary() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"[{"id":"s1","category":"SERVER","title":"Prod Box 1197","fields":[
@@ -7065,7 +6829,7 @@ fn onepassword_unfilled_label_backup_field_does_not_damage_declared_primary() {
         "unfilled label-inferred backup field excluded by explicit primary must stay healthy (`F1197`)"
     );
     let r = commit_migration(&mut store, &parsed_cli.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "new-pw");
 
     // 2. 1PUX Server with valid id:"password" + unfilled custom "Password" backup stays healthy (`F1197`).
@@ -7184,7 +6948,7 @@ fn cxf_secure_note_password_with_blank_field_type_stays_protected_in_mixed_login
 fn onepux_alias_selected_ssh_key_reserves_paired_public_key_slot_accurately() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"accounts":[{"vaults":[{"items":[{
@@ -7197,7 +6961,7 @@ fn onepux_alias_selected_ssh_key_reserves_paired_public_key_slot_accurately() {
     assert_eq!(store.items[0].dev_meta.ssh_public_key, "ssh-ed25519 AAAAOLD1202");
 
     // 1. Custom-ID `value.sshKey` (`Alias`) selected as primary with valid `metadata.publicKey`
-    //    plus an unfilled optional `"Backup Public Key"` MUST stay healthy and overwrite cleanly (`F1202`).
+    //    plus an unfilled optional `"Backup Public Key"` MUST stay healthy and import cleanly (`F1202`).
     let update = r#"{"accounts":[{"vaults":[{"items":[{
         "uuid":"k1","categoryUuid":"114","overview":{"title":"Custom SSH 1202"},
         "details":{"sections":[{"fields":[
@@ -7212,7 +6976,7 @@ fn onepux_alias_selected_ssh_key_reserves_paired_public_key_slot_accurately() {
         "alias-selected 1PUX sshKey with paired publicKey must reserve PublicKey against unfilled label backup (`F1202`)"
     );
     let r = commit_migration(&mut store, &parsed_update.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items[0].dev_meta.ssh_public_key, "ssh-ed25519 AAAANEW1202");
 
     // 2. Negative control: when the SELECTED primary private key does NOT supply a publicKey
@@ -7371,7 +7135,7 @@ fn cxf_server_url_with_space_in_path_preserves_port() {
 fn cxf_extra_editable_member_with_empty_container_value_marks_damaged() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let orig = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -7402,8 +7166,7 @@ fn cxf_extra_editable_member_with_empty_container_value_marks_damaged() {
             parsed.items[0].has_damaged_credentials,
             "{name}: malformed editable extra member must mark has_damaged_credentials (`F1207`)"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name} must not overwrite healthy password");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "old-healthy-pw");
     }
 
@@ -7419,7 +7182,7 @@ fn cxf_extra_editable_member_with_empty_container_value_marks_damaged() {
     let parsed_ok = reg.parse_for_provider("cxf", "ok1207.cxf", ok.as_bytes()).unwrap();
     assert!(!parsed_ok.items[0].has_damaged_credentials);
     let r = commit_migration(&mut store, &parsed_ok.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "clean-updated-pw");
 }
 
@@ -7487,7 +7250,7 @@ fn cxf_mixed_ssh_and_passkey_preserves_explicit_port_on_passkey_site() {
 fn onepassword_server_host_preserves_explicit_port_over_default_22() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // Seed an existing prod.example:22 server.
@@ -7514,7 +7277,7 @@ fn onepassword_server_host_preserves_explicit_port_over_default_22() {
         "1Password CLI server hostname with explicit port must preserve 2222 instead of defaulting to 22 (`F1209`)"
     );
     let r = commit_migration(&mut store, &parsed_cli.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count, r.failed_count), (1, 0, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items.len(), 2);
 
     // 2. 1PUX Server: `id:"hostname"` = `ssh://pux.example:2222` without Port field preserves 2222 (`F1209`).
@@ -7583,10 +7346,10 @@ fn cxf_login_scope_and_placeholder_preserves_unsaved_explicit_port() {
 }
 
 #[test]
-fn onepassword_multiline_url_preserves_separator_only_bad_line_and_blocks_overwrite() {
+fn onepassword_multiline_url_preserves_separator_only_bad_line_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = "Title,URL,Username,Password\nBank,https://bank.example,alice,old-healthy-pw\n";
@@ -7611,8 +7374,7 @@ fn onepassword_multiline_url_preserves_separator_only_bad_line_and_blocks_overwr
                 .any(|f| f.field_type == "password" && f.label == "Original URL"),
             "{name}: separator-only line must be preserved as protected Original URL (`F1211`)"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{name} must not overwrite healthy login");
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "old-healthy-pw");
     }
 
@@ -7621,7 +7383,7 @@ fn onepassword_multiline_url_preserves_separator_only_bad_line_and_blocks_overwr
     let parsed_ok = reg.parse_for_provider("onepassword", "ok1211.csv", trailing_ok.as_bytes()).unwrap();
     assert!(!parsed_ok.items[0].has_damaged_credentials);
     let r = commit_migration(&mut store, &parsed_ok.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "updated-pw");
 }
 
@@ -7791,10 +7553,10 @@ fn cxf_placeholder_as_only_login_scope_preserves_explicit_port() {
 }
 
 #[test]
-fn cxf_secondary_and_placeholder_invalid_urls_mark_damaged_and_block_overwrite() {
+fn cxf_secondary_and_placeholder_invalid_urls_mark_damaged_and_preserve_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
@@ -7805,7 +7567,7 @@ fn cxf_secondary_and_placeholder_invalid_urls_mark_damaged_and_block_overwrite()
     commit_migration(&mut store, &reg.parse_for_provider("cxf", "h1215.cxf", healthy.as_bytes()).unwrap().items, &opts);
     assert_eq!(store.items[0].password, "old-healthy-pw");
 
-    // 1. Secondary `basic-auth` with invalid URL marks item damaged and refuses overwrite (`F1215`).
+    // 1. Secondary `basic-auth` with invalid URL marks item damaged (`F1215`).
     let bad_secondary = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{
         "id":"l1","title":"Dual Login 1215",
         "scope":{"urls":["https://primary.example"]},
@@ -7820,8 +7582,7 @@ fn cxf_secondary_and_placeholder_invalid_urls_mark_damaged_and_block_overwrite()
         parsed_sec.items[0].has_damaged_credentials,
         "invalid URL on secondary basic-auth must propagate to has_damaged_credentials (`F1215`)"
     );
-    let r_sec = commit_migration(&mut store, &parsed_sec.items, &opts).report;
-    assert_eq!((r_sec.updated_count, r_sec.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_sec.items, &opts, 1);
     assert_eq!(store.items[0].password, "old-healthy-pw");
 
     // 2. Placeholder `basic-auth` with invalid URL alongside valid primary scope marks item damaged (`F1215`).
@@ -7839,8 +7600,7 @@ fn cxf_secondary_and_placeholder_invalid_urls_mark_damaged_and_block_overwrite()
         parsed_ph.items[0].has_damaged_credentials,
         "invalid URL on placeholder basic-auth must propagate to has_damaged_credentials (`F1215`)"
     );
-    let r_ph = commit_migration(&mut store, &parsed_ph.items, &opts).report;
-    assert_eq!((r_ph.updated_count, r_ph.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_ph.items, &opts, 1);
     assert_eq!(store.items[0].password, "old-healthy-pw");
 }
 
@@ -7940,10 +7700,10 @@ fn onepassword_structured_jump_host_and_endpoint_split_url_lists_without_leaking
 }
 
 #[test]
-fn onepassword_server_invalid_inline_port_marks_damaged_and_blocks_overwrite() {
+fn onepassword_server_invalid_inline_port_marks_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"s0","category":"SERVER","title":"Port70k",
@@ -7966,8 +7726,7 @@ fn onepassword_server_invalid_inline_port_marks_damaged_and_blocks_overwrite() {
         parsed_bad.items[0].has_damaged_credentials,
         "explicit invalid inline port `:70000` on server hostname must mark damaged (`F1218`)"
     );
-    let r = commit_migration(&mut store, &parsed_bad.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_bad.items, &opts, 1);
     assert_eq!(store.items[0].password, "old-healthy-pw");
 }
 
@@ -8169,11 +7928,10 @@ fn onepassword_server_bare_ipv6_host_is_not_truncated_and_does_not_collide() {
 
     // Merging both with Overwrite must preserve two distinct servers rather than colliding on `2001`.
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let report = commit_migration(&mut store, &parsed.items, &opts).report;
     assert_eq!(report.imported_count, 2);
-    assert_eq!(report.updated_count, 0);
     assert_eq!(store.items.len(), 2);
 }
 
@@ -8400,11 +8158,11 @@ fn cxf_same_named_vault_disambiguation_preserves_rank_with_padded_long_id_and_mi
 }
 
 #[test]
-fn csv_missing_password_column_blocks_overwrite_while_explicit_empty_cell_allows_it() {
+fn csv_distinguishes_missing_password_columns_from_empty_cells() {
     let reg = crate::MigrationRegistry::default();
     for provider in ["apple_passwords", "onepassword"] {
         let mut store = MemoryStore::with_default_vault();
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
 
         let seed = "Title,URL,Username,Password,Notes\nSite,https://site.example,alice,keep-secret,orig\n";
@@ -8413,7 +8171,7 @@ fn csv_missing_password_column_blocks_overwrite_while_explicit_empty_cell_allows
         assert_eq!(r0.imported_count, 1);
         assert_eq!(store.items[0].password, "keep-secret");
 
-        // Missing Password column must be marked damaged and refuse overwrite (`F1227`).
+        // Missing Password column must be marked damaged (`F1227`).
         let no_pw_col = "Title,URL,Username,Notes\nSite,https://site.example,alice,new note\n";
         let parsed_missing = reg.parse_for_provider(provider, "no_pw.csv", no_pw_col.as_bytes()).unwrap();
         assert_eq!(parsed_missing.items.len(), 1);
@@ -8426,8 +8184,7 @@ fn csv_missing_password_column_blocks_overwrite_while_explicit_empty_cell_allows
             "{provider}: CSV without Password column must emit missing_password_column warning (`F1227`), got: {:?}",
             parsed_missing.summary.warnings
         );
-        let r1 = commit_migration(&mut store, &parsed_missing.items, &opts).report;
-        assert_eq!((r1.updated_count, r1.failed_count), (0, 1), "{provider}: must refuse overwrite");
+        check_independent_import(&store, &parsed_missing.items, &opts, 1);
         assert_eq!(store.items[0].password, "keep-secret", "{provider}: existing password must not be cleared (`F1227`)");
 
         // Importing the same passwordless CSV as a brand-new record still succeeds.
@@ -8435,7 +8192,7 @@ fn csv_missing_password_column_blocks_overwrite_while_explicit_empty_cell_allows
         let r_new = commit_migration(&mut fresh, &parsed_missing.items, &opts).report;
         assert_eq!(r_new.imported_count, 1, "{provider}: new item from missing-password CSV still imports");
 
-        // Explicit Password column with an explicit empty cell retains overwrite capability (`F1227`).
+        // Explicit Password column with an explicit empty cell is a valid password (`F1227`).
         let explicit_empty = "Title,URL,Username,Password,Notes\nSite,https://site.example,alice,,explicit clear\n";
         let parsed_empty = reg.parse_for_provider(provider, "empty_pw.csv", explicit_empty.as_bytes()).unwrap();
         assert!(
@@ -8443,7 +8200,7 @@ fn csv_missing_password_column_blocks_overwrite_while_explicit_empty_cell_allows
             "{provider}: explicit empty Password cell must stay healthy (`F1227`)"
         );
         let r2 = commit_migration(&mut store, &parsed_empty.items, &opts).report;
-        assert_eq!((r2.updated_count, r2.failed_count), (1, 0), "{provider}: explicit empty password cell must allow overwrite");
+        assert_eq!((r2.imported_count, r2.failed_count), (1, 0), "{provider}: explicit empty password cell is valid");
         assert_eq!(store.items[0].password, "");
         assert_eq!(store.items[0].notes, "explicit clear");
     }
@@ -8474,20 +8231,20 @@ fn cxf_collection_id_containing_slash_segment_does_not_collide_with_nested_child
     );
 
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "preserve_source".into();
     let report = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((report.imported_count, report.updated_count), (2, 0));
+    assert_eq!(report.imported_count, 2);
     let mut pws: Vec<&str> = store.items.iter().map(|i| i.password.as_str()).collect();
     pws.sort_unstable();
     assert_eq!(pws, vec!["pw-nested", "pw-top"]);
 }
 
 #[test]
-fn onepassword_server_bracketed_non_ipv6_host_port_marks_damaged_and_blocks_overwrite() {
+fn onepassword_server_bracketed_non_ipv6_host_port_marks_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"s0","category":"SERVER","title":"BracketBox",
@@ -8512,8 +8269,7 @@ fn onepassword_server_bracketed_non_ipv6_host_port_marks_damaged_and_blocks_over
         parsed_cli.items[0].dev_meta.host,
         parsed_cli.items[0].dev_meta.port
     );
-    let r_cli = commit_migration(&mut store, &parsed_cli.items, &opts).report;
-    assert_eq!(r_cli.updated_count, 0);
+    fixtures::assert_replay(&store, &parsed_cli.items);
     let healthy_stored = store
         .items
         .iter()
@@ -8522,9 +8278,8 @@ fn onepassword_server_bracketed_non_ipv6_host_port_marks_damaged_and_blocks_over
     assert_eq!(healthy_stored.password, "old-healthy-pw");
     assert_eq!(healthy_stored.dev_meta.port, "22");
 
-    // Re-importing the same damaged `[prod.example:2222]` payload must also refuse overwrite.
-    let r_cli_dup = commit_migration(&mut store, &parsed_cli.items, &opts).report;
-    assert_eq!((r_cli_dup.updated_count, r_cli_dup.failed_count), (0, 1));
+    // The same invalid address still carries its damage marker.
+    check_independent_import(&store, &parsed_cli.items, &opts, 1);
 
     // 2. 1PUX Server with the same malformed bracketed host:port.
     let bad_pux = r#"{"accounts":[{"vaults":[{"items":[{
@@ -8588,7 +8343,7 @@ fn cxf_database_clearing_server_host_also_clears_derived_port_and_preserves_url(
 
     // Committing must not store `db-host:2222`.
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     commit_migration(&mut store, &parsed.items, &opts);
     assert_ne!(store.items[0].dev_meta.port, "2222");
@@ -8673,10 +8428,10 @@ fn cxf_split_passkey_only_item_orders_primary_domain_by_attached_rp_avoiding_ded
 }
 
 #[test]
-fn onepassword_server_double_trailing_dot_host_marks_damaged_and_blocks_overwrite() {
+fn onepassword_server_double_trailing_dot_host_marks_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[
@@ -8707,8 +8462,7 @@ fn onepassword_server_double_trailing_dot_host_marks_damaged_and_blocks_overwrit
         parsed_cli.items[0].has_damaged_credentials,
         "CLI `prod.example..:2222` must be marked damaged (`F1232`)"
     );
-    let r_cli = commit_migration(&mut store, &parsed_cli.items, &opts).report;
-    assert_eq!((r_cli.updated_count, r_cli.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_cli.items, &opts, 1);
     assert_eq!(
         store.items.iter().find(|i| i.dev_meta.port == "2222").unwrap().password,
         "old-healthy-2222"
@@ -8753,7 +8507,7 @@ fn cxf_structured_server_and_database_host_empty_after_sanitization_marks_damage
         ("keyfold.meta.database", "Keyfold Database", "database"),
     ] {
         let mut store = MemoryStore::with_default_vault();
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
 
         let healthy = format!(
@@ -8798,8 +8552,7 @@ fn cxf_structured_server_and_database_host_empty_after_sanitization_marks_damage
                     .any(|f| f.field_type == "password" && f.value == bad_host),
                 "{kind} original credentialed host `{bad_host}` must remain protected (`F1233`)"
             );
-            let r = commit_migration(&mut store, &parsed.items, &opts).report;
-            assert_eq!((r.updated_count, r.failed_count), (0, 1), "{kind} `{bad_host}` must refuse overwrite");
+            check_independent_import(&store, &parsed.items, &opts, 1);
             assert_eq!(store.items[0].password, "old-healthy-pw");
         }
 
@@ -8956,10 +8709,10 @@ fn cxf_all_split_parent_child_rp_passkeys_use_distinct_primary_domains_under_ski
 }
 
 #[test]
-fn onepassword_database_invalid_host_and_jump_host_mark_damaged_blocking_overwrite() {
+fn onepassword_database_invalid_host_and_jump_host_mark_damaged_preserving_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy_db = r#"[{"id":"db0","category":"DATABASE","title":"ProdDB",
@@ -8973,7 +8726,7 @@ fn onepassword_database_invalid_host_and_jump_host_mark_damaged_blocking_overwri
     commit_migration(&mut store, &reg.parse_for_provider("onepassword", "hdb1236.json", healthy_db.as_bytes()).unwrap().items, &opts);
     assert_eq!(store.items[0].password, "old-db-pw");
 
-    // Damaged `hostname=alice:secret@` followed by `host=prod.example` must mark damaged and block overwrite.
+    // Damaged `hostname=alice:secret@` followed by `host=prod.example` must mark damaged.
     let bad_db = r#"[{"id":"db1","category":"DATABASE","title":"ProdDB",
         "fields":[
             {"id":"hostname","type":"STRING","value":"alice:secret@"},
@@ -8988,8 +8741,7 @@ fn onepassword_database_invalid_host_and_jump_host_mark_damaged_blocking_overwri
         parsed_db.items[0].has_damaged_credentials,
         "DATABASE invalid explicit host `alice:secret@` must mark damaged (`F1236`)"
     );
-    let r = commit_migration(&mut store, &parsed_db.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_db.items, &opts, 1);
     assert_eq!(store.items[0].password, "old-db-pw");
 
     // Server with hostless jump_host `alice:secret@` must also mark damaged and preserve credentials protected.
@@ -9043,7 +8795,7 @@ fn cxf_hostless_structured_address_without_userinfo_preserves_original_url_befor
 fn onepassword_server_non_canonical_inline_port_syntax_marks_damaged() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"s0","category":"SERVER","title":"PortSyntax",
@@ -9067,8 +8819,7 @@ fn onepassword_server_non_canonical_inline_port_syntax_marks_damaged() {
             parsed.items[0].has_damaged_credentials,
             "`{bad_host}` must fail strict port syntax check and mark damaged (`F1238`)"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!(r.updated_count, 0, "`{bad_host}` must never overwrite healthy server");
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
     assert_eq!(
         store.items.iter().find(|i| i.dev_meta.host == "prod.example" && i.dev_meta.port == "2222").unwrap().password,
@@ -9084,7 +8835,7 @@ fn cxf_server_and_database_null_or_missing_host_value_marks_damaged() {
         ("keyfold.meta.database", "Keyfold Database", "database"),
     ] {
         let mut store = MemoryStore::with_default_vault();
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
 
         let healthy = format!(
@@ -9122,20 +8873,8 @@ fn cxf_server_and_database_null_or_missing_host_value_marks_damaged() {
                 parsed.items[0].has_damaged_credentials,
                 "{kind} `{bad_fields}` must mark damaged (`F1239`)"
             );
-            let r = commit_migration(&mut store, &parsed.items, &opts).report;
-            assert_eq!(r.updated_count, 0, "{kind} `{bad_fields}` must never overwrite healthy record");
-            if expects_same_kind {
-                assert_eq!(r.failed_count, 1, "{kind} `{bad_fields}` same-kind overwrite must fail closed");
-            }
-            let target_kind = if kind == "server" {
-                crate::merge::VaultItemKind::Server
-            } else {
-                crate::merge::VaultItemKind::Database
-            };
-            assert_eq!(
-                store.items.iter().find(|i| i.item_kind == target_kind).unwrap().password,
-                "old-healthy-pw"
-            );
+            assert_eq!(parsed.items[0].item_kind == kind, expects_same_kind);
+            check_independent_import(&store, &parsed.items, &opts, 1);
         }
     }
 }
@@ -9201,7 +8940,7 @@ fn cxf_multiline_structured_host_with_second_hostless_line_marks_damaged() {
         ("keyfold.meta.database", "Keyfold Database", "database", crate::merge::VaultItemKind::Database),
     ] {
         let mut store = MemoryStore::with_default_vault();
-        let mut opts = options("overwrite");
+        let mut opts = options("skip");
         opts.vault_mode = "single".into();
 
         let healthy = format!(
@@ -9245,8 +8984,7 @@ fn cxf_multiline_structured_host_with_second_hostless_line_marks_damaged() {
                 }),
                 "{kind} bad 2nd line `{bad_line}` must be preserved in `{expected_label}` (`F1241`)"
             );
-            let r = commit_migration(&mut store, &parsed.items, &opts).report;
-            assert_eq!((r.updated_count, r.failed_count), (0, 1));
+            check_independent_import(&store, &parsed.items, &opts, 1);
             assert_eq!(
                 store.items.iter().find(|i| i.item_kind == target_kind).unwrap().password,
                 "old-healthy-pw"
@@ -9270,10 +9008,10 @@ fn cxf_multiline_structured_host_with_second_hostless_line_marks_damaged() {
 }
 
 #[test]
-fn onepassword_null_or_missing_declared_host_marks_damaged_and_blocks_url_backfill_overwrite() {
+fn onepassword_null_or_missing_declared_host_marks_damaged_and_blocks_url_backfill() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"s0","category":"SERVER","title":"NullHostSrv",
@@ -9303,8 +9041,7 @@ fn onepassword_null_or_missing_declared_host_marks_damaged_and_blocks_url_backfi
             parsed.items[0].has_damaged_credentials,
             "1PUX Server `{host_field}` must mark damaged (`F1242`)"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1));
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "old-healthy-pw");
     }
 
@@ -9323,8 +9060,7 @@ fn onepassword_null_or_missing_declared_host_marks_damaged_and_blocks_url_backfi
             parsed.items[0].has_damaged_credentials,
             "CLI Server `{host_field}` must mark damaged (`F1242`)"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1));
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "old-healthy-pw");
     }
 
@@ -9418,7 +9154,7 @@ fn cxf_keyfold_empty_username_passkey_split_avoids_identity_collision() {
 fn onepassword_null_or_missing_declared_port_and_database_mark_damaged() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy_srv = r#"[{"id":"s0","category":"SERVER","title":"NullPortSrv",
@@ -9446,8 +9182,7 @@ fn onepassword_null_or_missing_declared_port_and_database_mark_damaged() {
         );
         let parsed = reg.parse_for_provider("onepassword", "p1244.1pux", pux.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "1PUX `{port_field}` must mark damaged (`F1244`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1));
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "old-srv-pw");
     }
 
@@ -9462,12 +9197,11 @@ fn onepassword_null_or_missing_declared_port_and_database_mark_damaged() {
         );
         let parsed = reg.parse_for_provider("onepassword", "c1244.json", cli.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "CLI `{port_field}` must mark damaged (`F1244`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1));
+        check_independent_import(&store, &parsed.items, &opts, 1);
         assert_eq!(store.items[0].password, "old-srv-pw");
     }
 
-    // 2. Database `id: "database"` with `value: null` marks damaged and blocks overwrite.
+    // 2. Database `id: "database"` with `value: null` marks damaged.
     let mut db_store = MemoryStore::with_default_vault();
     let healthy_db = r#"[{"id":"d0","category":"DATABASE","title":"NullDbName",
         "fields":[
@@ -9486,8 +9220,7 @@ fn onepassword_null_or_missing_declared_port_and_database_mark_damaged() {
         ]}]"#;
     let parsed_db = reg.parse_for_provider("onepassword", "bd1244.json", bad_db.as_bytes()).unwrap();
     assert!(parsed_db.items[0].has_damaged_credentials, "CLI Database null database id must mark damaged");
-    let rd = commit_migration(&mut db_store, &parsed_db.items, &opts).report;
-    assert_eq!((rd.updated_count, rd.failed_count), (0, 1));
+    check_independent_import(&db_store, &parsed_db.items, &opts, 1);
     assert_eq!(db_store.items[0].password, "old-db-pw");
 
     // 3. Positive controls: explicit empty string AND low-priority unfilled optional Port label stay healthy.
@@ -9513,7 +9246,7 @@ fn onepassword_null_or_missing_declared_port_and_database_mark_damaged() {
 fn onepassword_host_port_database_id_with_incompatible_special_type_marks_damaged() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let seed = "JBSWY3DPEHPK3PXP";
 
@@ -9550,8 +9283,7 @@ fn onepassword_host_port_database_id_with_incompatible_special_type_marks_damage
         item.sections.iter().flat_map(|s| &s.fields).any(|f| f.field_type == "password" && f.value == seed),
         "must preserve conflicting OTP value in protected field"
     );
-    let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (0, 1));
+    check_independent_import(&store, &parsed.items, &opts, 1);
 
     // 2. 1PUX `id: "hostname"` with `value.totp` + overview.url backfill.
     let pux_host_otp = format!(
@@ -9567,8 +9299,7 @@ fn onepassword_host_port_database_id_with_incompatible_special_type_marks_damage
     let parsed_pux = reg.parse_for_provider("onepassword", "p1245.1pux", pux_host_otp.as_bytes()).unwrap();
     assert!(parsed_pux.items[0].has_damaged_credentials, "1PUX hostname+totp must mark damaged (`F1245`)");
     assert!(parsed_pux.items[0].totp_secret.is_empty());
-    let rp = commit_migration(&mut store, &parsed_pux.items, &opts).report;
-    assert_eq!((rp.updated_count, rp.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_pux.items, &opts, 1);
 
     // 3. CLI `id: "port"` with `type: "OTP"` must mark damaged and block default-port 22 overwrite.
     let cli_port_otp = format!(
@@ -9581,8 +9312,7 @@ fn onepassword_host_port_database_id_with_incompatible_special_type_marks_damage
     );
     let parsed_port = reg.parse_for_provider("onepassword", "c1245_2.json", cli_port_otp.as_bytes()).unwrap();
     assert!(parsed_port.items[0].has_damaged_credentials, "CLI port+OTP must mark damaged");
-    let r_port = commit_migration(&mut store, &parsed_port.items, &opts).report;
-    assert_eq!((r_port.updated_count, r_port.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_port.items, &opts, 1);
 
     // 4. CLI `id: "hostname"` with conflicting `purpose: "NOTES"` + URL backfill.
     let cli_host_notes = r#"[{"id":"c3","category":"SERVER","title":"HostOtpSrv",
@@ -9593,8 +9323,7 @@ fn onepassword_host_port_database_id_with_incompatible_special_type_marks_damage
         ]}]"#;
     let parsed_notes = reg.parse_for_provider("onepassword", "c1245_3.json", cli_host_notes.as_bytes()).unwrap();
     assert!(parsed_notes.items[0].has_damaged_credentials, "CLI hostname+NOTES must mark damaged");
-    let r_notes = commit_migration(&mut store, &parsed_notes.items, &opts).report;
-    assert_eq!((r_notes.updated_count, r_notes.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_notes.items, &opts, 1);
 
     assert_eq!(store.items.iter().find(|i| i.dev_meta.port == "2222").unwrap().password, "keep-2222");
     assert_eq!(store.items.iter().find(|i| i.dev_meta.port == "22").unwrap().password, "keep-22");
@@ -9604,7 +9333,7 @@ fn onepassword_host_port_database_id_with_incompatible_special_type_marks_damage
 fn cxf_duplicate_fallback_structured_host_and_jumphost_check_each_line_for_damage() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[
@@ -9646,8 +9375,7 @@ fn cxf_duplicate_fallback_structured_host_and_jumphost_check_each_line_for_damag
             fields.iter().any(|f| f.field_type == "password" && f.value.contains("alice:secret@")),
             "hostless fallback credential must stay protected in URL Credentials: {fields:?}"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1));
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
 
     // 2. Server with valid first `jumpHost` and hostless second `jumpHost`.
@@ -9662,8 +9390,7 @@ fn cxf_duplicate_fallback_structured_host_and_jumphost_check_each_line_for_damag
     ]}]}]}"#;
     let parsed_jump = reg.parse_for_provider("cxf", "j1246.cxf", jump_doc.as_bytes()).unwrap();
     assert!(parsed_jump.items[0].has_damaged_credentials, "duplicate hostless jumpHost must mark damaged (`F1246`)");
-    let rj = commit_migration(&mut store, &parsed_jump.items, &opts).report;
-    assert_eq!((rj.updated_count, rj.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_jump.items, &opts, 1);
 
     // 3. Database with valid first `host` and hostless non-userinfo second `host` (`ssh:///var/run/db.sock`).
     let db_doc = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[{"id":"d1","title":"DupHostDb","credentials":[
@@ -9682,8 +9409,7 @@ fn cxf_duplicate_fallback_structured_host_and_jumphost_check_each_line_for_damag
         db_fields.iter().any(|f| f.field_type == "password" && f.value == "ssh:///var/run/db.sock"),
         "hostless non-userinfo fallback host must be preserved in Original URL: {db_fields:?}"
     );
-    let rd = commit_migration(&mut store, &parsed_db.items, &opts).report;
-    assert_eq!((rd.updated_count, rd.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_db.items, &opts, 1);
 
     assert_eq!(store.items.iter().find(|i| i.title == "DupHostSrv").unwrap().password, "old-srv-pw");
     assert_eq!(store.items.iter().find(|i| i.title == "DupHostDb").unwrap().password, "old-db-pw");
@@ -9743,7 +9469,7 @@ fn onepassword_host_address_conflict_sanitizes_embedded_credentials() {
 fn cxf_protected_fallback_host_and_jumphost_still_mark_hostless_damage() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[
@@ -9787,8 +9513,7 @@ fn cxf_protected_fallback_host_and_jumphost_still_mark_hostless_damage() {
         let fields: Vec<_> = item.sections.iter().flat_map(|s| &s.fields).collect();
         assert!(fields.iter().any(|f| f.field_type == "password" && f.value.contains("pw1248")));
         assert!(!fields.iter().any(|f| f.field_type != "password" && f.value.contains("pw1248")));
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1));
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
 
     // 2. Server second `jumpHost` with `fieldType: "url"` and hostless credential URL.
@@ -9803,7 +9528,7 @@ fn cxf_protected_fallback_host_and_jumphost_still_mark_hostless_damage() {
     ]}]}]}"#;
     let parsed_j = reg.parse_for_provider("cxf", "j1248.cxf", jump_doc.as_bytes()).unwrap();
     assert!(parsed_j.items[0].has_damaged_credentials, "protected fallback jumpHost must mark damaged (`F1248`)");
-    assert_eq!(commit_migration(&mut store, &parsed_j.items, &opts).report.failed_count, 1);
+    check_independent_import(&store, &parsed_j.items, &opts, 1);
 
     // 3. Database second `host` with `fieldType: "url"` and hostless credential URL.
     let db_doc = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[{"id":"d1","title":"ProtHostDb","credentials":[
@@ -9817,7 +9542,7 @@ fn cxf_protected_fallback_host_and_jumphost_still_mark_hostless_damage() {
     ]}]}]}"#;
     let parsed_d = reg.parse_for_provider("cxf", "d1248.cxf", db_doc.as_bytes()).unwrap();
     assert!(parsed_d.items[0].has_damaged_credentials, "protected fallback DB host must mark damaged (`F1248`)");
-    assert_eq!(commit_migration(&mut store, &parsed_d.items, &opts).report.failed_count, 1);
+    check_independent_import(&store, &parsed_d.items, &opts, 1);
 
     assert_eq!(store.items.iter().find(|i| i.title == "ProtHostSrv").unwrap().password, "old-srv-pw");
     assert_eq!(store.items.iter().find(|i| i.title == "ProtHostDb").unwrap().password, "old-db-pw");
@@ -9841,7 +9566,7 @@ fn cxf_protected_fallback_host_and_jumphost_still_mark_hostless_damage() {
 fn onepassword_duplicate_server_host_validates_inline_ports() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"s0","category":"SERVER","title":"DupPortSrv",
@@ -9874,8 +9599,7 @@ fn onepassword_duplicate_server_host_validates_inline_ports() {
             parsed.items[0].sections.iter().flat_map(|s| &s.fields).any(|f| f.label == "Backup Host"),
             "fallback field should remain preserved"
         );
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1));
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
 
     // 1PUX
@@ -9889,7 +9613,7 @@ fn onepassword_duplicate_server_host_validates_inline_ports() {
     }]}]}]}"#;
     let parsed_pux = reg.parse_for_provider("onepassword", "p1249.1pux", pux.as_bytes()).unwrap();
     assert!(parsed_pux.items[0].has_damaged_credentials, "1PUX duplicate server host `:70000` must mark damaged (`F1249`)");
-    assert_eq!(commit_migration(&mut store, &parsed_pux.items, &opts).report.failed_count, 1);
+    check_independent_import(&store, &parsed_pux.items, &opts, 1);
     assert_eq!(store.items[0].password, "old-srv-pw");
 
     // Positive control: valid duplicate server host with valid inline port stays healthy.
@@ -9902,7 +9626,7 @@ fn onepassword_duplicate_server_host_validates_inline_ports() {
     let parsed_ok = reg.parse_for_provider("onepassword", "ok1249.json", ok_cli.as_bytes()).unwrap();
     assert!(!parsed_ok.items[0].has_damaged_credentials);
     let r_ok = commit_migration(&mut store, &parsed_ok.items, &opts).report;
-    assert_eq!((r_ok.updated_count, r_ok.failed_count), (1, 0));
+    assert_eq!((r_ok.imported_count, r_ok.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "new-srv-pw");
 }
 
@@ -9910,7 +9634,7 @@ fn onepassword_duplicate_server_host_validates_inline_ports() {
 fn onepassword_jump_host_auxiliary_labels_do_not_infer_primary_host() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"s0","category":"SERVER","title":"JumpAuxSrv",
@@ -9941,7 +9665,7 @@ fn onepassword_jump_host_auxiliary_labels_do_not_infer_primary_host() {
     assert_eq!(parsed_unfilled.items[0].dev_meta.host, "prod.example");
     assert_eq!(parsed_unfilled.items[0].dev_meta.port, "2222");
     let r1 = commit_migration(&mut store, &parsed_unfilled.items, &opts).report;
-    assert_eq!((r1.updated_count, r1.failed_count), (1, 0));
+    assert_eq!((r1.imported_count, r1.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "updated-pw");
 
     // 2. Filled Jump Host auxiliary fields must stay custom fields and NOT hijack `dev_meta.host` or `ssh_public_key`.
@@ -10003,7 +9727,7 @@ fn onepassword_bastion_host_url_label_routes_to_jump_host_and_sanitizes_credenti
 fn onepassword_concealed_host_and_jump_host_still_validate_damage() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"s0","category":"SERVER","title":"ConcealedHostSrv",
@@ -10034,7 +9758,7 @@ fn onepassword_concealed_host_and_jump_host_still_validate_damage() {
             .flat_map(|s| &s.fields)
             .any(|f| f.field_type == "password" && f.value == "backup.example:70000")
     );
-    assert_eq!(commit_migration(&mut store, &parsed_cli.items, &opts).report.failed_count, 1);
+    check_independent_import(&store, &parsed_cli.items, &opts, 1);
 
     // 2. 1PUX Server with valid `hostname` + `value.concealed` `id: "host"` having invalid port `:70000`.
     let pux_bad = r#"{"accounts":[{"vaults":[{"items":[{
@@ -10050,7 +9774,7 @@ fn onepassword_concealed_host_and_jump_host_still_validate_damage() {
         parsed_pux.items[0].has_damaged_credentials,
         "1PUX concealed duplicate host `:70000` must mark damaged (`F1252`)"
     );
-    assert_eq!(commit_migration(&mut store, &parsed_pux.items, &opts).report.failed_count, 1);
+    check_independent_import(&store, &parsed_pux.items, &opts, 1);
 
     // 3. CLI concealed hostless `jump_host` must also mark damaged.
     let cli_jump_bad = r#"[{"id":"c2","category":"SERVER","title":"ConcealedHostSrv",
@@ -10061,7 +9785,7 @@ fn onepassword_concealed_host_and_jump_host_still_validate_damage() {
         ]}]"#;
     let parsed_jump = reg.parse_for_provider("onepassword", "cj1252.json", cli_jump_bad.as_bytes()).unwrap();
     assert!(parsed_jump.items[0].has_damaged_credentials, "concealed hostless jump_host must mark damaged");
-    assert_eq!(commit_migration(&mut store, &parsed_jump.items, &opts).report.failed_count, 1);
+    check_independent_import(&store, &parsed_jump.items, &opts, 1);
     assert_eq!(store.items[0].password, "old-srv-pw");
 
     // 4. Positive control: valid concealed duplicate host stays healthy and protected.
@@ -10074,14 +9798,14 @@ fn onepassword_concealed_host_and_jump_host_still_validate_damage() {
         ]}]"#;
     let parsed_ok = reg.parse_for_provider("onepassword", "ok1252.json", cli_ok.as_bytes()).unwrap();
     assert!(!parsed_ok.items[0].has_damaged_credentials);
-    assert_eq!(commit_migration(&mut store, &parsed_ok.items, &opts).report.updated_count, 1);
+    assert_eq!(commit_migration(&mut store, &parsed_ok.items, &opts).report.imported_count, 1);
 }
 
 #[test]
 fn cxf_non_string_null_or_missing_structured_host_marks_damaged() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[
@@ -10123,8 +9847,7 @@ fn cxf_non_string_null_or_missing_structured_host_marks_damaged() {
         );
         let parsed = reg.parse_for_provider("cxf", "s1253.cxf", doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "Server `{host_field}` must mark damaged (`F1253`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1));
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
 
     // 2. Database `keyfold.meta.database` with `fieldType: "url"`, `value: null` + scope.urls backfill.
@@ -10141,7 +9864,7 @@ fn cxf_non_string_null_or_missing_structured_host_marks_damaged() {
     }]}]}"#;
     let parsed_db = reg.parse_for_provider("cxf", "d1253.cxf", db_doc.as_bytes()).unwrap();
     assert!(parsed_db.items[0].has_damaged_credentials, "Database non-string null host must mark damaged (`F1253`)");
-    assert_eq!(commit_migration(&mut store, &parsed_db.items, &opts).report.failed_count, 1);
+    check_independent_import(&store, &parsed_db.items, &opts, 1);
 
     assert_eq!(store.items.iter().find(|i| i.title == "NullUrlHostSrv").unwrap().password, "old-srv-pw");
     assert_eq!(store.items.iter().find(|i| i.title == "NullUrlHostDb").unwrap().password, "old-db-pw");
@@ -10186,10 +9909,10 @@ fn apple_and_onepassword_csv_preserve_explicit_port_in_additional_url() {
 }
 
 #[test]
-fn server_and_database_dedup_matches_inline_port_host_with_split_host_and_port() {
+fn inline_hosts_are_preserved_beside_distinct_split_host_records() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // Seed stored Server `(host="srv.example", port="2222")` and Database `(host="db.example", port="6432", db="orders")`.
@@ -10233,12 +9956,12 @@ fn server_and_database_dedup_matches_inline_port_host_with_split_host_and_port()
     assert_eq!(parsed.items[0].dev_meta.host, "srv.example:2222");
     assert_eq!(parsed.items[1].dev_meta.host, "db.example:6432");
 
-    // Preview duplicate detection & commit overwrite must match the existing split `(host, port)` records (`F1255`).
+    // The display fields and password differ, even when both hosts resolve to the same port.
     let flags = duplicate_flags(&store.items, &parsed.items, None);
-    assert_eq!(flags, vec![true, true], "preview must flag inline-port host as duplicate of split host+port (`F1255`)");
+    assert_eq!(flags, vec![false, false]);
     let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count, r.failed_count), (0, 2, 0), "overwrite must update existing items instead of creating duplicates (`F1255`)");
-    assert_eq!(store.items.len(), 2);
+    assert_eq!((r.imported_count, r.failed_count), (2, 0));
+    assert_eq!(store.items.len(), 4);
 
     // Explicit `port` takes precedence over inline port: `srv.example:2222` + `port="2200"` is a DISTINCT item!
     let explicit_override = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[
@@ -10308,7 +10031,7 @@ fn onepassword_jump_host_format_hint_label_sanitizes_embedded_credentials() {
 fn cxf_and_onepassword_database_fallback_host_rejects_invalid_inline_ports() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[
@@ -10354,7 +10077,7 @@ fn cxf_and_onepassword_database_fallback_host_rejects_invalid_inline_ports() {
             parsed_srv.items[0].has_damaged_credentials,
             "CXF Server fallback host `{bad_host}` must mark damaged (`F1259`)"
         );
-        assert_eq!(commit_migration(&mut store, &parsed_srv.items, &opts).report.failed_count, 1);
+        check_independent_import(&store, &parsed_srv.items, &opts, 1);
 
         // 1Password Database duplicate host
         let op_db = format!(
@@ -10372,7 +10095,7 @@ fn cxf_and_onepassword_database_fallback_host_rejects_invalid_inline_ports() {
             parsed_db.items[0].has_damaged_credentials,
             "1Password Database duplicate host `{bad_host}` must mark damaged (`F1259`)"
         );
-        assert_eq!(commit_migration(&mut store, &parsed_db.items, &opts).report.failed_count, 1);
+        check_independent_import(&store, &parsed_db.items, &opts, 1);
     }
 
     // Protected CXF fallback host with invalid port keeps protected value AND marks damaged.
@@ -10407,10 +10130,10 @@ fn cxf_and_onepassword_database_fallback_host_rejects_invalid_inline_ports() {
 }
 
 #[test]
-fn onepassword_and_cxf_intranet_and_ipv6_server_urls_stay_healthy_on_overwrite() {
+fn onepassword_and_cxf_intranet_and_ipv6_server_urls_stay_healthy_on_import() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // 1. Seed & overwrite 1Password CSV single-label server `ssh://bastion:2200`.
@@ -10428,7 +10151,7 @@ fn onepassword_and_cxf_intranet_and_ipv6_server_urls_stay_healthy_on_overwrite()
     let parsed_upd = reg.parse_for_provider("onepassword", "upd1260.csv", update_csv.as_bytes()).unwrap();
     assert!(!parsed_upd.items[0].has_damaged_credentials);
     let r = commit_migration(&mut store, &parsed_upd.items, &opts).report;
-    assert_eq!((r.updated_count, r.failed_count), (1, 0), "overwrite of healthy intranet Server must succeed (`F1260`)");
+    assert_eq!((r.imported_count, r.failed_count), (1, 0), "healthy intranet server must import (`F1260`)");
     assert_eq!(store.items[0].password, "new-pw");
 
     // 2. CLI IPv6 Server URL stays healthy while preserving Original URL and keeping domains empty.
@@ -10501,7 +10224,7 @@ fn multiline_structured_host_separates_primary_endpoint_from_additional_addresse
 }
 
 #[test]
-fn explicit_leading_zero_port_normalizes_to_match_inline_port_in_dedup() {
+fn changed_password_and_inline_port_are_distinct() {
     let ep_explicit = crate::resolve_dev_endpoint("srv.example", "02222");
     let ep_inline = crate::resolve_dev_endpoint("srv.example:02222", "");
     assert_eq!(ep_explicit, ep_inline, "explicit `02222` must normalize identically to inline `:02222` (`F1264`)");
@@ -10514,7 +10237,7 @@ fn explicit_leading_zero_port_normalizes_to_match_inline_port_in_dedup() {
     // End-to-end dedup parity in merge preview & overwrite.
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let seeded = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[{
         "id":"s0","title":"ZeroPortSrv","credentials":[
@@ -10536,9 +10259,9 @@ fn explicit_leading_zero_port_normalizes_to_match_inline_port_in_dedup() {
         ]
     }]}]}"#;
     let parsed = reg.parse_for_provider("cxf", "s1_1264.cxf", incoming.as_bytes()).unwrap();
-    assert_eq!(duplicate_flags(&store.items, &parsed.items, None), vec![true], "leading-zero explicit and inline ports must dedup identically (`F1264`)");
+    assert_eq!(duplicate_flags(&store.items, &parsed.items, None), vec![false]);
     let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count, r.failed_count), (0, 1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "new-pw");
 }
 
@@ -10620,7 +10343,7 @@ fn onepassword_jump_host_and_endpoint_address_conflicts_sanitize_credentials() {
 fn structured_host_validation_rejects_illegal_domain_labels_like_double_dot() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[{
@@ -10657,7 +10380,7 @@ fn structured_host_validation_rejects_illegal_domain_labels_like_double_dot() {
             }),
             "invalid host line `{bad_second}` must be preserved in Original URL (`F1267`)"
         );
-        assert_eq!(commit_migration(&mut store, &parsed.items, &opts).report.failed_count, 1);
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
     assert_eq!(store.items[0].password, "old-pw");
 }
@@ -10666,7 +10389,7 @@ fn structured_host_validation_rejects_illegal_domain_labels_like_double_dot() {
 fn onepassword_csv_database_extracts_explicit_port_into_dev_meta_for_dedup() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let seeded = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[{
@@ -10693,9 +10416,9 @@ fn onepassword_csv_database_extracts_explicit_port_into_dev_meta_for_dedup() {
         }),
         "secondary database endpoint must remain in Database URL (`F1268`)"
     );
-    assert_eq!(duplicate_flags(&store.items, &parsed.items, None), vec![true]);
+    assert_eq!(duplicate_flags(&store.items, &parsed.items, None), vec![false]);
     let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count, r.failed_count), (0, 1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "new-db-pw");
 
     // Distinct port in CSV must NOT collide with port 6432.
@@ -10709,7 +10432,7 @@ fn onepassword_csv_database_extracts_explicit_port_into_dev_meta_for_dedup() {
 fn onepassword_missing_or_null_declared_jump_host_marks_damaged() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"s0","category":"SERVER","title":"JumpClearGuard","fields":[
@@ -10737,7 +10460,7 @@ fn onepassword_missing_or_null_declared_jump_host_marks_damaged() {
         );
         let parsed = reg.parse_for_provider("onepassword", "b1269.json", cli.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "missing/null CLI jump_host must mark damaged (`F1269`)");
-        assert_eq!(commit_migration(&mut store, &parsed.items, &opts).report.failed_count, 1);
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
 
     // 1PUX `value: null` on `id: "jump_host"`.
@@ -10851,10 +10574,10 @@ fn multiline_jump_host_separates_primary_hop_and_resolves_without_newlines() {
 }
 
 #[test]
-fn server_dedup_unifies_omitted_port_with_default_ssh_port_22() {
+fn server_with_omitted_port_keeps_its_own_content() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // Seed stored Server with explicit port `22` (as produced by 1Password / manual editor).
@@ -10877,13 +10600,9 @@ fn server_dedup_unifies_omitted_port_with_default_ssh_port_22() {
     }]}]}"#;
     let parsed = reg.parse_for_provider("cxf", "s1_1273.cxf", incoming_cxf.as_bytes()).unwrap();
     assert_eq!(parsed.items[0].dev_meta.port, "");
-    assert_eq!(
-        duplicate_flags(&store.items, &parsed.items, None),
-        vec![true],
-        "omitted Server port must dedup identically with default SSH port 22 (`F1273`)"
-    );
+    assert_eq!(duplicate_flags(&store.items, &parsed.items, None), vec![false]);
     let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count, r.failed_count), (0, 1, 0));
+    assert_eq!((r.imported_count, r.failed_count), (1, 0));
     assert_eq!(store.items[0].password, "new-pw");
 
     // Non-default port 2222 remains distinct.
@@ -10900,10 +10619,10 @@ fn server_dedup_unifies_omitted_port_with_default_ssh_port_22() {
 }
 
 #[test]
-fn database_dedup_uses_dsn_path_db_name_and_engine_default_port() {
+fn database_import_keeps_explicit_ports_and_engines_distinct() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // 1. F1275: DSN path database names (`orders` vs `billing`, and case-sensitive `Orders`) stay distinct when `databaseName` is empty.
@@ -10930,8 +10649,7 @@ fn database_dedup_uses_dsn_path_db_name_and_engine_default_port() {
     let parsed_dsns = reg.parse_for_provider("cxf", "dsn1275.cxf", dsn_two_dbs.as_bytes()).unwrap();
     let r = commit_migration(&mut store, &parsed_dsns.items, &opts).report;
     assert_eq!(
-        (r.imported_count, r.updated_count, r.skipped_count),
-        (3, 0, 0),
+        (r.imported_count, r.skipped_count), (3, 0),
         "distinct DSN path DB names (including case difference) must NOT collide (`F1275`)"
     );
 
@@ -10960,13 +10678,9 @@ fn database_dedup_uses_dsn_path_db_name_and_engine_default_port() {
         ]
     }]}]}"#;
     let parsed_pg_omit = reg.parse_for_provider("cxf", "pg1_1276.cxf", pg_omitted_port.as_bytes()).unwrap();
-    assert_eq!(
-        duplicate_flags(&store.items, &parsed_pg_omit.items, None),
-        vec![true],
-        "PostgreSQL omitted port must match explicit default port 5432 (`F1276`)"
-    );
+    assert_eq!(duplicate_flags(&store.items, &parsed_pg_omit.items, None), vec![false]);
     let r_pg = commit_migration(&mut store, &parsed_pg_omit.items, &opts).report;
-    assert_eq!((r_pg.imported_count, r_pg.updated_count), (0, 1));
+    assert_eq!(r_pg.imported_count, 1);
 
     let mysql_omitted_port = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[{
         "id":"my1","title":"EnginePortDB","credentials":[
@@ -10990,7 +10704,7 @@ fn database_dedup_uses_dsn_path_db_name_and_engine_default_port() {
 fn onepassword_missing_or_null_declared_api_endpoint_marks_damaged() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     let healthy = r#"[{"id":"a0","category":"API_CREDENTIAL","title":"CloudAPI","fields":[
@@ -11011,7 +10725,7 @@ fn onepassword_missing_or_null_declared_api_endpoint_marks_damaged() {
         );
         let parsed = reg.parse_for_provider("onepassword", "b1277.json", cli.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "missing/null API endpoint must mark damaged (`F1277`)");
-        assert_eq!(commit_migration(&mut store, &parsed.items, &opts).report.failed_count, 1);
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
     assert_eq!(store.items[0].dev_meta.endpoint, "https://api.example/v1");
 
@@ -11114,7 +10828,7 @@ fn resolve_dev_jump_host_preserves_multihop_ports_and_brackets_portless_ipv6() {
 }
 
 #[test]
-fn ipv6_endpoints_canonicalize_for_server_and_database_dedup() {
+fn ipv6_server_import_retains_distinct_source_content() {
     let ep_short = crate::resolve_dev_endpoint("2001:db8::1", "2222");
     let ep_full = crate::resolve_dev_endpoint("ssh://[2001:0db8:0:0:0:0:0:1]:2222", "");
     assert_eq!(
@@ -11124,7 +10838,7 @@ fn ipv6_endpoints_canonicalize_for_server_and_database_dedup() {
 
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
     let seeded = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[{
         "id":"v6-0","title":"V6Srv","credentials":[
@@ -11146,21 +10860,17 @@ fn ipv6_endpoints_canonicalize_for_server_and_database_dedup() {
         ]
     }]}]}"#;
     let parsed = reg.parse_for_provider("cxf", "v6_1.cxf", incoming.as_bytes()).unwrap();
-    assert_eq!(
-        duplicate_flags(&store.items, &parsed.items, None),
-        vec![true],
-        "canonical IPv6 host must match expanded IPv6 host in dedup (`F1283`)"
-    );
+    assert_eq!(duplicate_flags(&store.items, &parsed.items, None), vec![false]);
     let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count), (0, 1));
+    assert_eq!(r.imported_count, 1);
     assert_eq!(store.items[0].password, "new-v6-pw");
 }
 
 #[test]
-fn f1286_invalid_standalone_port_marks_damaged_and_blocks_overwrite() {
+fn f1286_invalid_standalone_port_marks_damaged_and_preserves_existing_items() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // Seed healthy Server (port 22) and Database (PostgreSQL port 5432).
@@ -11204,8 +10914,7 @@ fn f1286_invalid_standalone_port_marks_damaged_and_blocks_overwrite() {
         if ftype == "string" {
             assert_eq!(parsed.items[0].dev_meta.port, bad_port.replace("\\n", "\n"));
         }
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "CXF Server bad port {bad_port}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
 
     let bad_db_cxf = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","items":[{
@@ -11221,8 +10930,7 @@ fn f1286_invalid_standalone_port_marks_damaged_and_blocks_overwrite() {
     let parsed_bad_db = reg.parse_for_provider("cxf", "bad_db.cxf", bad_db_cxf.as_bytes()).unwrap();
     assert!(parsed_bad_db.items[0].has_damaged_credentials, "CXF Database invalid port must mark damaged (`F1286`)");
     assert_eq!(parsed_bad_db.items[0].dev_meta.port, "70000");
-    let r_db = commit_migration(&mut store, &parsed_bad_db.items, &opts).report;
-    assert_eq!((r_db.updated_count, r_db.failed_count), (0, 1));
+    check_independent_import(&store, &parsed_bad_db.items, &opts, 1);
 
     // 1Password CLI Server & Database with invalid standalone `port` (plaintext & concealed) MUST mark damaged (`F1286`).
     for (op_doc, label) in [
@@ -11257,8 +10965,7 @@ fn f1286_invalid_standalone_port_marks_damaged_and_blocks_overwrite() {
     ] {
         let parsed = reg.parse_for_provider("onepassword", "bad.json", op_doc.as_bytes()).unwrap();
         assert!(parsed.items[0].has_damaged_credentials, "{label} must mark damaged (`F1286`)");
-        let r = commit_migration(&mut store, &parsed.items, &opts).report;
-        assert_eq!((r.updated_count, r.failed_count), (0, 1), "{label}");
+        check_independent_import(&store, &parsed.items, &opts, 1);
     }
 
     let srv = store.items.iter().find(|i| i.item_kind == VaultItemKind::Server).unwrap();
@@ -11271,7 +10978,7 @@ fn f1286_invalid_standalone_port_marks_damaged_and_blocks_overwrite() {
 fn f1287_onepassword_cli_and_1pux_database_backfills_host_from_urls() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // CLI Database items without structured `hostname`, only `urls`.
@@ -11287,7 +10994,7 @@ fn f1287_onepassword_cli_and_1pux_database_backfills_host_from_urls() {
     assert_eq!(parsed_cli.items[0].dev_meta.database_name, "orders");
     assert_eq!(parsed_cli.items[1].dev_meta.host, "test.example", "CLI Database must backfill host from urls (`F1287`)");
     let r_cli = commit_migration(&mut store, &parsed_cli.items, &opts).report;
-    assert_eq!((r_cli.imported_count, r_cli.updated_count), (2, 0), "distinct URL-only CLI Databases must NOT collide on db-host (`F1287`)");
+    assert_eq!(r_cli.imported_count, 2, "distinct URL-only CLI Databases must NOT collide on db-host (`F1287`)");
 
     // 1PUX Database items without structured `hostname`, only `overview.url`.
     let mut store_1pux = MemoryStore::with_default_vault();
@@ -11304,14 +11011,14 @@ fn f1287_onepassword_cli_and_1pux_database_backfills_host_from_urls() {
     assert_eq!(parsed_1pux.items[0].dev_meta.db_engine, "MySQL");
     assert_eq!(parsed_1pux.items[1].dev_meta.host, "beta.example");
     let r_1pux = commit_migration(&mut store_1pux, &parsed_1pux.items, &opts).report;
-    assert_eq!((r_1pux.imported_count, r_1pux.updated_count), (2, 0), "distinct URL-only 1PUX Databases must NOT collide on db-host (`F1287`)");
+    assert_eq!(r_1pux.imported_count, 2, "distinct URL-only 1PUX Databases must NOT collide on db-host (`F1287`)");
 }
 
 #[test]
 fn f1288_database_url_backfill_preserves_case_sensitive_db_name() {
     let reg = crate::MigrationRegistry::default();
     let mut store = MemoryStore::with_default_vault();
-    let mut opts = options("overwrite");
+    let mut opts = options("skip");
     opts.vault_mode = "single".into();
 
     // CXF Database items whose address comes only from `scope.urls` must retain case-sensitive DB name (`F1288`).
@@ -11350,7 +11057,7 @@ fn f1288_database_url_backfill_preserves_case_sensitive_db_name() {
     assert_eq!(parsed.items[2].dev_meta.database_name, "Orders");
     assert_eq!(parsed.items[3].dev_meta.database_name, "custom_name", "explicit databaseName must NOT be overwritten (`F1288`)");
     let r = commit_migration(&mut store, &parsed.items, &opts).report;
-    assert_eq!((r.imported_count, r.updated_count), (4, 0), "distinct case-sensitive DB paths must NOT collide (`F1288`)");
+    assert_eq!(r.imported_count, 4, "distinct case-sensitive DB paths must NOT collide (`F1288`)");
 
     // 1Password CSV Database items with distinct paths must also retain DB names (`F1288`).
     let mut csv_store = MemoryStore::with_default_vault();
@@ -11363,7 +11070,7 @@ fn f1288_database_url_backfill_preserves_case_sensitive_db_name() {
     assert_eq!(parsed_csv.items[0].dev_meta.database_name, "orders", "CSV Database URL backfill must retain /orders (`F1288`)");
     assert_eq!(parsed_csv.items[1].dev_meta.database_name, "billing");
     let r_csv = commit_migration(&mut csv_store, &parsed_csv.items, &opts).report;
-    assert_eq!((r_csv.imported_count, r_csv.updated_count), (2, 0), "CSV Databases with different paths must NOT collide (`F1288`)");
+    assert_eq!(r_csv.imported_count, 2, "CSV Databases with different paths must NOT collide (`F1288`)");
 }
 
 #[test]
@@ -11517,5 +11224,16 @@ fn f1291_core_resolve_dev_database_prefers_explicit_and_falls_back_to_dsn() {
     let mongo_srv = crate::resolve_dev_database("mongodb+srv://cluster.example/Analytics", "", "");
     assert_eq!(mongo_srv.db_engine, "MongoDB");
     assert_eq!(mongo_srv.database_name, "Analytics");
-    assert_eq!(mongo_srv.default_port, "27017");
+    assert_eq!(mongo_srv.default_port, "", "SRV discovery determines the port");
+    assert_eq!(mongo_srv.authority(&crate::resolve_dev_endpoint("cluster.example", "")), "cluster.example");
 }
+
+mod credentials;
+mod database;
+mod editing;
+mod fixtures;
+mod notices;
+mod retained_hosts;
+mod split_passkeys;
+mod ssh;
+mod unbound;

@@ -1,16 +1,14 @@
-//! Passkey rules: when two records are the same passkey, how they combine, and which
+//! Passkey rules: when two records are the same passkey, and which
 //! passkeys the vault already holds.
 //!
 //! A passkey is named by its site and its credential id. It always stays with the item it
 //! came in: the engine never moves a passkey to another login.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::MigratedVaultItem;
 
 use super::model::*;
-use super::predicates::*;
-use super::store::ERR_PASSKEY_CONFLICT;
 
 /// Site (lowercased) and credential id.
 pub(super) type PasskeyName = (String, String);
@@ -24,62 +22,6 @@ pub(super) fn passkey_name(pk: &PasskeyRecord) -> PasskeyName {
 pub fn completed_passkey_times(created: i64, last_used: i64, other_created: i64, other_used: i64) -> (i64, i64) {
     let creation = if created <= 0 && other_created > 0 { other_created } else { created };
     (creation, last_used.max(other_used))
-}
-
-/// The incoming copy of a passkey, completed with what the stored copy of the same passkey
-/// (same private key) knows and the incoming one does not.
-fn completed_from_stored(incoming: &PasskeyRecord, stored: &PasskeyRecord) -> PasskeyRecord {
-    let mut pk = incoming.clone();
-    // CXF supplies no registration origin. Its RP-based fallback must not
-    // replace the native app or web origin recorded at registration.
-    if !stored.origin.trim().is_empty() {
-        pk.origin.clone_from(&stored.origin);
-    }
-    pk.hmac_secret = merge_compatible_hmac(&stored.hmac_secret, &incoming.hmac_secret);
-    if pk.user_handle.is_empty() {
-        pk.user_handle = stored.user_handle.clone();
-    }
-    if pk.user_name.is_empty() {
-        pk.user_name = stored.user_name.clone();
-    }
-    if pk.user_display_name.is_empty() {
-        pk.user_display_name = stored.user_display_name.clone();
-    }
-    if pk.rp_name.is_empty() {
-        pk.rp_name = stored.rp_name.clone();
-    }
-    // Creation is immutable for a given key. A CXF item date may also be
-    // rounded to seconds. Fill an unknown date and keep the latest known use.
-    (pk.created_at_ms, pk.last_used_at_ms) = completed_passkey_times(
-        stored.created_at_ms, stored.last_used_at_ms, pk.created_at_ms, pk.last_used_at_ms,
-    );
-    pk
-}
-
-/// The passkeys of a login after an incoming item was written over it: everything it had,
-/// plus the incoming ones. A passkey both sides have is completed field by field. The same
-/// passkey under another private key is a conflict, and nothing is merged.
-pub(super) fn merged_passkeys(
-    stored: &[PasskeyRecord],
-    incoming: &[PasskeyRecord],
-) -> Result<Vec<PasskeyRecord>, String> {
-    let mut by_name: BTreeMap<PasskeyName, PasskeyRecord> =
-        stored.iter().map(|pk| (passkey_name(pk), pk.clone())).collect();
-    for pk in incoming {
-        match by_name.entry(passkey_name(pk)) {
-            std::collections::btree_map::Entry::Vacant(slot) => {
-                slot.insert(pk.clone());
-            }
-            std::collections::btree_map::Entry::Occupied(mut slot) => {
-                if slot.get().private_key_pkcs8 != pk.private_key_pkcs8 {
-                    return Err(ERR_PASSKEY_CONFLICT.to_string());
-                }
-                let completed = completed_from_stored(pk, slot.get());
-                slot.insert(completed);
-            }
-        }
-    }
-    Ok(by_name.into_values().collect())
 }
 
 /// Every passkey the identity holds, by name: on the items the merge works on, in any
@@ -222,24 +164,5 @@ mod tests {
         // The same passkey twice under one key is no contradiction.
         let same = [incoming(vec![passkey("a.com", "c", "k1"), passkey("a.com", "c", "k1")])];
         assert!(!StoredPasskeys::of(&[], &[], &same).hold_another_key_for(&same[0].passkeys));
-    }
-
-    #[test]
-    fn merging_keeps_what_is_stored_and_completes_a_shared_passkey() {
-        let mut stored = passkey("example.com", "c1", "key-1");
-        stored.hmac_secret = "uv".into();
-        stored.user_name = "alice".into();
-        let mut again = passkey("example.com", "c1", "key-1");
-        again.hmac_secret = ":nouv".into();
-        let merged = merged_passkeys(&[stored.clone()], &[again, passkey("example.com", "c2", "key-2")])
-            .unwrap_or_default();
-        assert_eq!(merged.len(), 2);
-        let shared = merged.iter().find(|pk| pk.credential_id == "c1").cloned().unwrap_or_default();
-        assert_eq!(shared.hmac_secret, "uv:nouv");
-        assert_eq!(shared.user_name, "alice");
-        assert_eq!(shared.private_key_pkcs8, "key-1");
-
-        let conflict = merged_passkeys(&[stored], &[passkey("example.com", "c1", "key-9")]);
-        assert_eq!(conflict, Err(ERR_PASSKEY_CONFLICT.to_string()));
     }
 }

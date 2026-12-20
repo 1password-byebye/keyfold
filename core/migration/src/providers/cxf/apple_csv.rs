@@ -11,6 +11,7 @@ use crate::MigrationSourceId;
 use crate::MigrationSummary;
 use crate::csv_parser::{ImportCsv, OTP_HEADERS};
 use crate::domain::suggest_platform_name;
+use crate::providers::InputIssue;
 use crate::providers::urls::WholeUrls;
 use super::limits::{push_bounded_warning, truncate_warn_label};
 use super::otp::{fallback_otp_is_damaged, format_totp_value};
@@ -96,17 +97,17 @@ pub(super) fn parse_apple_passwords_csv(text: &str) -> Result<MigrationPreview, 
         // One bounded label for the row, shared by every warning about it: a long title beside
         // many spare columns must not be copied once for each of them.
         let row_label = if title.is_empty() {
-            format!("row_{}", row_idx + 1)
+            format!("#{}", row_idx + 1)
         } else {
             truncate_warn_label(&title)
         };
         if let Some(issue) = row_issue {
-            push_bounded_warning(
-                &mut warnings,
-                format!("unsupported_credential_skipped:row_{}:{issue}", row_idx + 1),
-            );
+            issue.warn(&(row_idx + 1).to_string(), &mut warnings);
         }
         let mut extra_scalars = Vec::new();
+        let mut additional_password = false;
+        let mut additional_scalar = false;
+        let mut empty_primary = false;
         let mut addresses = Vec::new();
         let mut otp_cells = Vec::new();
         let scalars = [
@@ -140,11 +141,24 @@ pub(super) fn parse_apple_passwords_csv(text: &str) -> Result<MigrationPreview, 
                         value: value.to_string(),
                         region: String::new(),
                         postal: String::new(),
-                        is_primary_username: false,
+                        ..Default::default()
                     });
+                    if name == "password" {
+                        additional_password = true;
+                    } else if original.is_empty() {
+                        empty_primary = true;
+                    } else {
+                        additional_scalar = true;
+                    }
                 }
+                continue;
             }
-            let col_name = if name.is_empty() { "extra_column" } else { name };
+            if name.is_empty() {
+                // The row reader already reported the unassigned cell.
+                continue;
+            }
+            InputIssue::UnknownCsvColumn.warn(&(row_idx + 1).to_string(), &mut warnings);
+            let col_name = name;
             push_bounded_warning(
                 &mut warnings,
                 format!(
@@ -157,6 +171,7 @@ pub(super) fn parse_apple_passwords_csv(text: &str) -> Result<MigrationPreview, 
         let mut totp_secret = String::new();
         let mut parsed_otp_fields: Vec<MigratedExtraField> = Vec::new();
         let mut damaged_otp = false;
+        let mut notices = crate::providers::ItemNotices::default();
         for raw_otp in otp_cells {
             if let Ok(parsed_list) = keyfold_crypto::parse_otp_inputs_lossless(raw_otp) {
                 for parsed in parsed_list {
@@ -192,7 +207,7 @@ pub(super) fn parse_apple_passwords_csv(text: &str) -> Result<MigrationPreview, 
                         value: val,
                         region: String::new(),
                         postal: String::new(),
-                        is_primary_username: false,
+                        ..Default::default()
                     });
                 }
             } else {
@@ -200,20 +215,7 @@ pub(super) fn parse_apple_passwords_csv(text: &str) -> Result<MigrationPreview, 
                 damaged_otp |= damaged;
                 // Keep the complete unsupported cell protected, including mixed
                 // multi-entry migration URIs. Other columns remain independent.
-                parsed_otp_fields.push(MigratedExtraField {
-                    field_type: "password".to_string(),
-                    label: "TOTP".to_string(),
-                    value: raw_otp.to_string(),
-                    region: String::new(),
-                    postal: String::new(),
-                    is_primary_username: false,
-                });
-                if damaged || !raw_otp.to_ascii_lowercase().starts_with("otpauth-migration://") {
-                    push_bounded_warning(
-                        &mut warnings,
-                        format!("unsupported_credential_skipped:{row_label}:invalid_totp"),
-                    );
-                }
+                parsed_otp_fields.push(notices.protected_otp("TOTP".into(), raw_otp.to_string(), InputIssue::InvalidOtp));
             }
         }
 
@@ -236,8 +238,7 @@ pub(super) fn parse_apple_passwords_csv(text: &str) -> Result<MigrationPreview, 
         let (domains, damaged_scope) = whole_urls.read_sites(
             addresses.iter().copied(),
             &mut parsed_otp_fields,
-            &row_label,
-            &mut warnings,
+            &mut notices,
         );
         whole_urls.preserve_explicit_ports(
             addresses.iter().copied(),
@@ -257,6 +258,20 @@ pub(super) fn parse_apple_passwords_csv(text: &str) -> Result<MigrationPreview, 
             };
         }
 
+        notices.report(&title, &mut warnings);
+        if additional_scalar {
+            crate::providers::warn_retained_values(&title, "duplicate_scalar_column", &mut warnings);
+        }
+        if empty_primary {
+            InputIssue::AdditionalColumn.warn(&title, &mut warnings);
+        }
+        if additional_password {
+            if password.is_empty() {
+                InputIssue::AdditionalPassword.warn(&title, &mut warnings);
+            } else {
+                crate::providers::warn_retained_values(&title, "duplicate_password_column", &mut warnings);
+            }
+        }
         let fields = parsed_otp_fields;
 
         items.push(MigratedVaultItem {
@@ -284,7 +299,7 @@ pub(super) fn parse_apple_passwords_csv(text: &str) -> Result<MigrationPreview, 
         });
     }
 
-    let summary = MigrationSummary::from_items(&items, skipped, warnings);
+    let summary = MigrationSummary::for_import(&mut items, skipped, warnings);
     Ok(MigrationPreview {
         provider_id: MigrationSourceId::ApplePasswords,
         detected_format: "apple_passwords_csv".to_string(),

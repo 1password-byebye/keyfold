@@ -17,6 +17,16 @@ pub enum JsonValue {
     Object(BTreeMap<String, JsonValue>),
 }
 
+pub(crate) fn is_empty_json_value(v: &JsonValue) -> bool {
+    match v {
+        JsonValue::Null => true,
+        JsonValue::String(s) => s.is_empty(),
+        JsonValue::Array(arr) => arr.is_empty(),
+        JsonValue::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
+
 impl JsonValue {
     pub fn as_str(&self) -> Option<&str> {
         match self {

@@ -56,6 +56,9 @@
   "app_copy": {
     "message": "Copy"
   },
+  "app_copyFailed": {
+    "message": "Couldn't copy to the clipboard. Try again."
+  },
   "app_delete": {
     "message": "Delete"
   },
@@ -97,6 +100,9 @@
   },
   "app_remove": {
     "message": "Remove"
+  },
+  "app_retry": {
+    "message": "Retry"
   },
   "app_save": {
     "message": "Save"
@@ -812,9 +818,6 @@
   "dev_provider": {
     "message": "Cloud Provider / Service"
   },
-  "dev_quickCopyDb": {
-    "message": "Copy Connection URI"
-  },
   "dev_quickCopyExport": {
     "message": "Copy export Env Command"
   },
@@ -854,6 +857,9 @@
   "editor_addDomain": {
     "message": "Add Another Domain"
   },
+  "editor_addressUpgrade": {
+    "message": "Update the Keyfold desktop app to save changes to this address."
+  },
   "editor_autoNameHint": {
     "message": "Auto-detected from domain; edit anytime"
   },
@@ -866,8 +872,14 @@
   "editor_domainsOptionalHint": {
     "message": "Add multiple domains (e.g. apple.com, icloud.com). Subdomains match automatically; leaving blank is also allowed."
   },
+  "editor_invalidDatabaseAddress": {
+    "message": "The database address or port is invalid. Check the host name and port number."
+  },
   "editor_invalidDomain": {
     "message": "Enter a valid domain or URL (lookalike domains are blocked), or leave blank"
+  },
+  "editor_invalidServerAddress": {
+    "message": "The server address or port is invalid. Check the host name and port number."
   },
   "editor_itemName": {
     "message": "Item Name"
@@ -1006,6 +1018,9 @@
   },
   "field_fieldName": {
     "message": "Field Label"
+  },
+  "field_invalidURL": {
+    "message": "Enter an HTTP(S) URL or a service address without credentials, query parameters or a fragment."
   },
   "field_moveDown": {
     "message": "Move Down"
@@ -1356,16 +1371,19 @@
     "message": "Import failed: {failed} items could not be saved. Review the errors below."
   },
   "migrate_commitPartial": {
-    "message": "Partially imported: {imported} added, {updated} updated, {skipped} skipped, {failed} failed."
+    "message": "Partially imported: {imported} added, {skipped} skipped, {failed} failed."
   },
   "migrate_commitRefreshFailed": {
-    "message": "{imported} added, {updated} updated, {skipped} skipped, {failed} failed. The vault could not refresh. Keep the source file and check the results after unlocking again."
+    "message": "{imported} added, {skipped} skipped, {failed} failed. The vault could not refresh. Keep the source file and check the results after unlocking again."
   },
   "migrate_commitSuccess": {
-    "message": "✓ Migration complete! Added {imported}, updated {updated}, skipped {skipped} duplicates."
+    "message": "✓ Migration complete! Added {imported}, skipped {skipped} duplicates."
   },
   "migrate_committing": {
     "message": "Encrypting and saving items…"
+  },
+  "migrate_credentialSkipped": {
+    "message": "Some credentials could not be imported. Keep the source file and review the details below."
   },
   "migrate_cxpImportSub": {
     "message": "In 1Password, Apple Passwords, or Google Password Manager, choose Export → Keyfold to transfer passkeys and passwords with zero plaintext files."
@@ -1374,16 +1392,13 @@
     "message": "Direct App-to-App Import (CXP)"
   },
   "migrate_dedupKeepBoth": {
-    "message": "Keep all as new items"
+    "message": "Import all, including duplicates"
   },
   "migrate_dedupLabel": {
     "message": "Duplicate Handling Policy"
   },
-  "migrate_dedupOverwrite": {
-    "message": "Overwrite matching existing items"
-  },
   "migrate_dedupSkip": {
-    "message": "Skip existing duplicates (Recommended)"
+    "message": "Skip identical items (recommended)"
   },
   "migrate_dropAppleTitle": {
     "message": "Drop .cxf or .csv here, or click to select"
@@ -1397,8 +1412,23 @@
   "migrate_dropTitle": {
     "message": "Drop .1pux or .csv here, or click to select"
   },
-  "migrate_errDamagedSourceItem": {
-    "message": "This imported item contains damaged credentials. The existing healthy item in your vault was kept and not overwritten."
+  "migrate_emptyPasswordConflict": {
+    "message": "“{title}” has both a blank password and a filled one. Check the saved password."
+  },
+  "migrate_errCxpImport": {
+    "message": "Keyfold could not read the data from the other app. Nothing was imported. Try exporting again."
+  },
+  "migrate_errFileImport": {
+    "message": "Could not import this file. Check its format and contents."
+  },
+  "migrate_errFileRead": {
+    "message": "Could not read the selected file. Check your access permissions and select it again."
+  },
+  "migrate_errFileTooLarge": {
+    "message": "The file is too large. Choose a file no larger than {maxMiB} MiB."
+  },
+  "migrate_errInputTooLarge": {
+    "message": "There is too much data to import at once. Export smaller batches and try again."
   },
   "migrate_errPasskeyConflict": {
     "message": "The vault (archived and recently deleted items included) already holds this passkey with a different private key. The existing one was kept and this item was not imported."
@@ -1417,6 +1447,9 @@
   },
   "migrate_errTitle": {
     "message": "Migration Error"
+  },
+  "migrate_errTooManyItems": {
+    "message": "This file contains too many items. Split the export into smaller files and try again."
   },
   "migrate_exportCxfBtn": {
     "message": "Export as FIDO CXF (with Passkeys)"
@@ -1442,6 +1475,12 @@
   "migrate_exportCxfWarnTitle": {
     "message": "Export Unencrypted Plaintext .cxf File?"
   },
+  "migrate_fileImportSub": {
+    "message": "Choose a .cxf, .1pux, .csv or .json export. It may contain unencrypted credentials. Keep it safe until you verify the import."
+  },
+  "migrate_fileImportTitle": {
+    "message": "Import from a file"
+  },
   "migrate_guideStep1": {
     "message": "1. Open 1Password 8 Desktop and click File → Export → Choose Vault."
   },
@@ -1464,13 +1503,19 @@
     "message": "Passkeys included · {count}"
   },
   "migrate_previewSkipped": {
-    "message": "Skipped {count} trashed/empty items"
+    "message": "Skipped {count} records while reading the source"
   },
   "migrate_previewTitle": {
     "message": "Migration Preview & Category Breakdown"
   },
   "migrate_previewTotp": {
     "message": "Items with verification codes · {count}"
+  },
+  "migrate_previewWarnings": {
+    "message": "Items to review"
+  },
+  "migrate_protectedURL": {
+    "message": "A URL in “{title}” contains sign-in details. The full URL was saved in a protected field."
   },
   "migrate_provider_apple": {
     "message": "Apple Passwords"
@@ -1507,6 +1552,165 @@
   },
   "migrate_provider_onepasswordDesc": {
     "message": "Use a .1pux or .csv file, or import directly with 1Password CLI."
+  },
+  "migrate_reviewConnections": {
+    "message": "“{title}” has conflicting connection settings. All original fields were kept. Check which connection to use."
+  },
+  "migrate_reviewField_conflicting_address_phone": {
+    "message": "the phone number"
+  },
+  "migrate_reviewField_conflicting_api_provider": {
+    "message": "the API provider"
+  },
+  "migrate_reviewField_conflicting_api_username": {
+    "message": "the API username"
+  },
+  "migrate_reviewField_conflicting_basic_auth_username": {
+    "message": "the login username"
+  },
+  "migrate_reviewField_conflicting_generated_password": {
+    "message": "the generated password"
+  },
+  "migrate_reviewField_conflicting_primary_notes": {
+    "message": "the notes"
+  },
+  "migrate_reviewField_conflicting_primary_password": {
+    "message": "the password"
+  },
+  "migrate_reviewField_conflicting_primary_username": {
+    "message": "the username"
+  },
+  "migrate_reviewField_conflicting_ssh_comment": {
+    "message": "the SSH key comment"
+  },
+  "migrate_reviewField_conflicting_totp_username": {
+    "message": "the verification code account"
+  },
+  "migrate_reviewField_conflicting_wifi_secret": {
+    "message": "the Wi-Fi password"
+  },
+  "migrate_reviewField_duplicate_password_column": {
+    "message": "the CSV password column"
+  },
+  "migrate_reviewField_duplicate_scalar_column": {
+    "message": "a repeated CSV column"
+  },
+  "migrate_reviewInput_account_credentials": {
+    "message": "Credentials directly under the account “{title}” were skipped because they were outside any record."
+  },
+  "migrate_reviewInput_additional_column": {
+    "message": "A primary column for “{title}” is blank. The value from the repeated column is in a protected extra field."
+  },
+  "migrate_reviewInput_additional_password": {
+    "message": "The main password for “{title}” is blank. Values from other password columns are saved in protected extra fields."
+  },
+  "migrate_reviewInput_android_app_scope": {
+    "message": "Android app associations for “{title}” were not imported."
+  },
+  "migrate_reviewInput_conflicting_totp_params": {
+    "message": "Verification code settings in “{title}” conflict. The original details are in a protected field."
+  },
+  "migrate_reviewInput_document_credentials": {
+    "message": "Credentials at the top level of the CXF file were skipped because they were outside any record."
+  },
+  "migrate_reviewInput_empty_item": {
+    "message": "“{title}” was skipped because it has no content that can be imported."
+  },
+  "migrate_reviewInput_host": {
+    "message": "A host address in “{title}” is invalid. Check it against the source file."
+  },
+  "migrate_reviewInput_invalid_csv_quote": {
+    "message": "CSV record {title} or the header contains invalid quotation marks. Check the columns."
+  },
+  "migrate_reviewInput_invalid_totp": {
+    "message": "Keyfold cannot generate a code with these settings for “{title}”. The details are saved in a protected field."
+  },
+  "migrate_reviewInput_invalid_url_scope": {
+    "message": "A URL in “{title}” could not be used as a site. Check the original URL."
+  },
+  "migrate_reviewInput_jump_host": {
+    "message": "A jump host address in “{title}” is invalid. Check each hop."
+  },
+  "migrate_reviewInput_malformed_account_items": {
+    "message": "The record list for “{title}” has an unexpected format. Check the records and credentials in the source file."
+  },
+  "migrate_reviewInput_malformed_api_key": {
+    "message": "An API key in “{title}” was skipped because its details are invalid."
+  },
+  "migrate_reviewInput_malformed_basic_auth": {
+    "message": "A login in “{title}” was skipped because its details are invalid."
+  },
+  "migrate_reviewInput_malformed_credential": {
+    "message": "A field in “{title}” is missing or has an unexpected format. Check the source file."
+  },
+  "migrate_reviewInput_malformed_credentials_container": {
+    "message": "The credential list in “{title}” has an unexpected format. Check the source file."
+  },
+  "migrate_reviewInput_missing_password_column": {
+    "message": "The CSV has no password column. Check the password for record {title}."
+  },
+  "migrate_reviewInput_more_warnings": {
+    "message": "Some additional notices could not be shown. Keep the source file for comparison."
+  },
+  "migrate_reviewInput_multiple_collection_membership": {
+    "message": "An item belongs to several collections. Only one source vault was kept, so the link to “{title}” was omitted."
+  },
+  "migrate_reviewInput_partial_totp": {
+    "message": "The original verification code secret or link for “{title}” is in a protected field. Separate algorithm, digit and period settings were not imported. Keep the source file for reference."
+  },
+  "migrate_reviewInput_passkey_conflict": {
+    "message": "The same passkey for “{title}” has different private keys. Affected records cannot be imported."
+  },
+  "migrate_reviewInput_password_history_not_migrated": {
+    "message": "1Password password history was not imported, including the history for “{title}”. Keep the source file if you need old passwords."
+  },
+  "migrate_reviewInput_port": {
+    "message": "A port in “{title}” is invalid. Check it against the source file."
+  },
+  "migrate_reviewInput_rejected_credential": {
+    "message": "A credential in “{title}” was skipped because required details are missing or invalid."
+  },
+  "migrate_reviewInput_rejected_passkey": {
+    "message": "A passkey in “{title}” was skipped because its details are invalid or inconsistent."
+  },
+  "migrate_reviewInput_rejected_totp": {
+    "message": "A verification code in “{title}” was skipped because its secret or settings are invalid."
+  },
+  "migrate_reviewInput_source_details": {
+    "message": "Some source fields are unrecognized or invalid. Check them against the source file."
+  },
+  "migrate_reviewInput_totp_without_secret": {
+    "message": "A verification code in “{title}” was skipped because its secret is missing."
+  },
+  "migrate_reviewInput_truncated_csv_row": {
+    "message": "CSV record {title} is incomplete. Check the source file for missing fields."
+  },
+  "migrate_reviewInput_unexpected_csv_data": {
+    "message": "CSV record {title} contains a value with no column heading. Check the source file."
+  },
+  "migrate_reviewInput_unknown_csv_column": {
+    "message": "An unrecognized column in CSV record {title} was not imported."
+  },
+  "migrate_reviewInput_unreadable_credential": {
+    "message": "Some credentials in “{title}” could not be read and were skipped. Check the source file."
+  },
+  "migrate_reviewInput_unreadable_item": {
+    "message": "“{title}” could not be read. The entire record was skipped. Check the source file."
+  },
+  "migrate_reviewInput_unresolved_collection_link": {
+    "message": "Some members of “{title}” could not be identified. Their collection links were not imported."
+  },
+  "migrate_reviewInput_unsupported_type": {
+    "message": "A credential in “{title}” was skipped because its type is unsupported."
+  },
+  "migrate_reviewValues": {
+    "message": "“{title}” has multiple values for {field}. Check the main and additional fields."
+  },
+  "migrate_showFewerWarnings": {
+    "message": "Show fewer notices"
+  },
+  "migrate_showMoreWarnings": {
+    "message": "More notices"
   },
   "migrate_shredConfirmAction": {
     "message": "Shred File"
@@ -1804,6 +2008,9 @@
   },
   "passkey_errVaultLocked": {
     "message": "Your vault is locked. Please unlock Keyfold and try again."
+  },
+  "passkey_errVaultStorage": {
+    "message": "Could not read or save your vault. Check storage access and available space."
   },
   "passkey_excludedAutoFillSub": {
     "message": "A matching passkey for this website already exists in this vault (excluded by the website)."

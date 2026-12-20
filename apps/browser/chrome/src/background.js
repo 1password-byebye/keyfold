@@ -834,7 +834,7 @@ async function handleMessage(msg, sender) {
         itemId: msg.itemId,
         expectedDomain: msg.expectedDomain || undefined,
         fields: msg.expectedDomain ? ['password'] : undefined,
-        purpose: msg.otpOnly ? 'otp' : 'detail'
+        purpose: msg.otpOnly ? 'otp' : msg.sshOnly ? 'ssh' : 'detail'
       });
     }
 

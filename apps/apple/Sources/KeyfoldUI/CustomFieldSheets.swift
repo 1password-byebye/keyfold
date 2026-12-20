@@ -559,15 +559,17 @@ struct CustomFieldEditorSheet: View {
 
     private func commitField() {
         let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        var cleanVal = fieldType.isSecret ? value : value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unchangedURL = isEditing && fieldType == .url && value.utf8.elementsEqual(originalField.value.utf8)
+        var cleanVal = unchangedURL ? originalField.value : originalField.editedValue(value)
         // The name is optional: a field left unnamed takes the name of its type.
         let resolvedLabel = cleanLabel.isEmpty ? fieldType.title : cleanLabel
         guard !cleanVal.isEmpty else {
             showError("请填写字段内容")
             return
         }
-        if fieldType == .url, !(cleanVal.lowercased().hasPrefix("http://") || cleanVal.lowercased().hasPrefix("https://")) {
-            showError("请填写以 http 或 https 开头的完整网址")
+        if fieldType == .url, !unchangedURL,
+           !RustMigrationCore.acceptsURLEdit(for: originalField, value: cleanVal) {
+            showError(kfTr("field.invalidURL"))
             return
         }
         if fieldType == .otp {

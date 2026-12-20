@@ -22,6 +22,8 @@ const val KF_ERR_PAIRING_EXPIRED = -11
 const val KF_ERR_PAIRING_CONSUMED = -12
 const val KF_ERR_INVALID_TOTP = -13
 const val KF_ERR_PRIMITIVE = -14
+const val KF_ERR_MIGRATION_TOO_MANY_ITEMS = -15
+const val KF_ERR_MIGRATION_INPUT_TOO_LARGE = -16
 const val KF_ERR_PANIC = -99
 
 const val KF_HIST_ALREADY_SEEN = 1
@@ -194,13 +196,11 @@ internal object KeyfoldNative {
     @JvmStatic external fun mergeFree(handle: Long)
     @JvmStatic external fun mergeDuplicateFlags(requestJsonUtf8: ByteArray): ByteArray
     @JvmStatic external fun primaryProtectedUsernameFieldId(): String
-    @JvmStatic external fun resolveDevEndpoint(
-        hostUtf8: ByteArray,
-        portUtf8: ByteArray,
-        jumpHostUtf8: ByteArray,
-        dbEngineUtf8: ByteArray,
-        dbNameUtf8: ByteArray
-    ): ByteArray
+    @JvmStatic external fun canSaveUnboundEndpoint(importWrite: Boolean, sameKind: Boolean, hadHost: Boolean): Boolean
+    @JvmStatic external fun fieldPreservesWhitespace(fieldId: ByteArray, secret: Boolean): Boolean
+    @JvmStatic external fun resolveEndpointEdit(request: ByteArray): ByteArray
+    @JvmStatic external fun resolveSshConnection(request: ByteArray): ByteArray
+    @JvmStatic external fun displayDevEndpoint(request: ByteArray): ByteArray
 }
 
 data class PasskeyCreatedOutput(
@@ -244,7 +244,13 @@ data class ResolvedDevEndpoint(
     val jumpHost: String = "",
     val dbEngine: String = "",
     val databaseName: String = "",
-    val defaultDbPort: String = ""
+    val defaultDbPort: String = "",
+    val dbScheme: String = "",
+    val dbAuthority: String = "",
+    val dbUriPath: String = "",
+    val dbHostPrefix: String = "",
+    val dbDisplayPort: String = port,
+    val serverPort: String = port
 )
 
 /**
@@ -253,20 +259,92 @@ data class ResolvedDevEndpoint(
 object RustCryptoCore {
     private val endpointGson = com.google.gson.Gson()
 
+    fun sshConnection(meta: DevCredentialMeta, username: String, sections: List<FieldSection>): SshConnection {
+        val request = mapOf(
+            "host" to meta.host, "port" to meta.port, "jumpHost" to meta.jumpHost, "username" to username,
+            "fields" to sections.flatMap { it.fields }.map { mapOf("id" to it.id, "value" to it.value) }
+        )
+        val raw = KeyfoldNative.resolveSshConnection(endpointGson.toJson(request).toByteArray(Charsets.UTF_8))
+        val result = endpointGson.fromJson(String(raw, Charsets.UTF_8), com.google.gson.JsonObject::class.java)
+        val snippet = result["command"].asString.takeIf { it.isNotEmpty() }?.let {
+            QuickCopySnippet("dev.quickCopySsh", it, result["hint"].asString)
+        }
+        return SshConnection(result["displayPort"].asString, snippet)
+    }
+
+    fun canSaveUnboundEndpoint(importWrite: Boolean, kind: VaultItemKind, previous: LoginItem?): Boolean =
+        KeyfoldNative.canSaveUnboundEndpoint(
+            importWrite, previous?.resolvedItemKind == kind,
+            !previous?.resolvedDevMeta?.host.isNullOrBlank()
+        )
+
+    fun preservesWhitespace(field: ExtraField): Boolean =
+        KeyfoldNative.fieldPreservesWhitespace(field.id.toByteArray(Charsets.UTF_8), field.type.isSecret)
+
+    private fun endpointEdit(
+        previous: DevCredentialMeta, input: Map<String, String>, sections: List<FieldSection> = emptyList()
+    ): com.google.gson.JsonObject {
+        val fields = mapOf(
+            "host" to previous.host, "port" to previous.port,
+            "dbEngine" to previous.dbEngine, "databaseName" to previous.databaseName
+        )
+        val request = input + mapOf("previous" to fields, "fieldIds" to sections.flatMap { it.fields }.map { it.id })
+        val raw = KeyfoldNative.resolveEndpointEdit(endpointGson.toJson(request).toByteArray(Charsets.UTF_8))
+        return endpointGson.fromJson(String(raw, Charsets.UTF_8), com.google.gson.JsonObject::class.java)
+    }
+
+    fun resolveServerEdit(
+        previous: DevCredentialMeta, address: String, username: String, sections: List<FieldSection>
+    ): Pair<DevCredentialMeta, String> {
+        val result = endpointEdit(previous, mapOf("serverAddress" to address), sections)
+        if (!result.has("host")) {
+            throw VaultActionException(VaultActionException.Kind.INVALID_SERVER_ADDRESS, "editor.invalidServerAddress")
+        }
+        val meta = previous.copy(host = result["host"].asString, port = result["port"].asString)
+        return meta to username.trim().ifEmpty { result["username"].asString }
+    }
+
+    fun resolveDatabaseEdit(
+        previous: DevCredentialMeta, address: String, engine: String, username: String, password: String,
+        sections: List<FieldSection>
+    ): Triple<DevCredentialMeta, String, String> {
+        val result = endpointEdit(previous, mapOf(
+            "address" to address, "dbEngine" to engine, "sslMode" to previous.sslMode
+        ), sections)
+        if (!result.has("host")) {
+            throw VaultActionException(VaultActionException.Kind.INVALID_DATABASE_ADDRESS, "editor.invalidDatabaseAddress")
+        }
+        val meta = previous.copy(
+            host = result["host"].asString, port = result["port"].asString,
+            dbEngine = result["dbEngine"].asString, databaseName = result["databaseName"].asString,
+            sslMode = result["sslMode"].asString
+        )
+        return Triple(meta, username.trim().ifEmpty { result["username"].asString }, password.ifEmpty { result["password"].asString })
+    }
+
+    fun displacedDatabaseAddress(previous: DevCredentialMeta, savedHost: String): ExtraField? {
+        val field = endpointEdit(previous, mapOf("savedHost" to savedHost))
+        if (field.size() == 0) return null
+        return ExtraField(
+            id = field["id"].asString,
+            type = endpointGson.fromJson(field["fieldType"], ExtraFieldType::class.java),
+            label = field["label"].asString, value = field["value"].asString
+        )
+    }
+
     fun resolveDevEndpoint(
         host: String,
         port: String,
         jumpHost: String = "",
         dbEngine: String = "",
-        databaseName: String = ""
+        databaseName: String = "",
+        sections: List<FieldSection> = emptyList()
     ): ResolvedDevEndpoint {
-        val raw = KeyfoldNative.resolveDevEndpoint(
-            host.toByteArray(Charsets.UTF_8),
-            port.toByteArray(Charsets.UTF_8),
-            jumpHost.toByteArray(Charsets.UTF_8),
-            dbEngine.toByteArray(Charsets.UTF_8),
-            databaseName.toByteArray(Charsets.UTF_8)
+        val request = mapOf(
+            "host" to host, "port" to port, "jumpHost" to jumpHost, "dbEngine" to dbEngine,
+            "databaseName" to databaseName, "fieldIds" to sections.flatMap { it.fields }.map { it.id }
         )
+        val raw = KeyfoldNative.displayDevEndpoint(endpointGson.toJson(request).toByteArray(Charsets.UTF_8))
         return endpointGson.fromJson(String(raw, Charsets.UTF_8), ResolvedDevEndpoint::class.java)
     }
     const val RECOMMENDED_MEMORY_KIB = 65_536 // 64 MiB (RFC 9106 §4)

@@ -178,6 +178,47 @@ import Testing
     #expect(getRedacted.stdout.contains("kf://Agent-Dev/Stripe%20Test/secret_key"))
     #expect(!getRedacted.stdout.contains(stripeSecret))
 
+    let dbCreate = try await runKF([
+        "--json", "item", "create", "--kind", "db", "--title", "LiteralDB",
+        "--host", "db.example", "--database", "Sales%20Europe", "--vault", "Agent-Dev"
+    ]) { _ in
+        let err = await bridge.approvePendingWithMasterPassword(masterPw, grantWindow: true)
+        #expect(err == nil)
+    }
+    try #require(dbCreate.exitCode == 0, "\(dbCreate.stderr)")
+    let dbGet = try await runKF(["--json", "item", "get", "LiteralDB", "--vault", "Agent-Dev"])
+    #expect(dbGet.stdout.contains("Sales%20Europe"))
+    let dbRead = try await runKF(["read", "kf://Agent-Dev/LiteralDB/database_name"]) { _ in
+        bridge.approvePendingForTesting(grantWindow: false)
+    }
+    #expect(dbRead.stdout.trimmingCharacters(in: .newlines) == "Sales%20Europe")
+    let dsn = try await runKF(["read", "kf://Agent-Dev/LiteralDB/dsn"]) { _ in
+        bridge.approvePendingForTesting(grantWindow: false)
+    }
+    #expect(dsn.stdout.trimmingCharacters(in: .newlines).hasSuffix("/Sales%2520Europe"))
+
+    var connection = try #require(vault.items.first { $0.title == "LiteralDB" })
+    connection.devMeta = DevCredentialMeta(host: "db.example", port: "1521", dbEngine: "Oracle")
+    let unknown = try #require(vault.cliItemDetailJSON(connection, reveal: false)["devMeta"] as? BrowserJSON)
+    #expect(unknown["dbEngine"] as? String == "Oracle")
+    #expect(unknown["dbScheme"] as? String == "")
+    #expect(try vault.cliBuildDatabaseDSN(item: connection).hasPrefix("postgresql://"))
+    connection.devMeta = DevCredentialMeta(host: "postgresql://db1.example:5432,db2.example:5433/Orders", dbEngine: "MySQL")
+    #expect(throws: CLIError.self) { try vault.cliBuildDatabaseDSN(item: connection) }
+    let conflicted = vault.cliBuildItemEnvMap(item: connection)
+    #expect(conflicted["DATABASE_URL"] == nil && conflicted["DB_HOST"] == nil)
+    for (host, port, scheme, expectedHost, expectedPort) in [
+        ("mongodb+srv://cluster.example/Analytics", "27018", "mongodb+srv", "cluster.example", ""),
+        ("rediss://cache.example:6380/2", "", "rediss", "cache.example", "6380")
+    ] {
+        connection.devMeta = DevCredentialMeta(host: host, port: port)
+        let detail = vault.cliItemDetailJSON(connection, reveal: false)
+        let meta = try #require(detail["devMeta"] as? BrowserJSON)
+        #expect(meta["host"] as? String == expectedHost)
+        #expect(meta["port"] as? String == expectedPort)
+        #expect(meta["dbScheme"] as? String == scheme)
+    }
+
     // 4. Fail-closed ambiguity rejection when two vaults share an item title.
     let ambig = try await runKF(["--json", "item", "get", "DupItem"])
     #expect(ambig.exitCode != 0)

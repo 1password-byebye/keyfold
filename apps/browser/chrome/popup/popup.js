@@ -6,8 +6,7 @@ import {
   formatDatabaseAddress,
   formatServerAddress,
   normalizeDomainsLossy,
-  parseDatabaseAddress,
-  parseServerAddress,
+  databaseEditorMeta,
   suggestPlatformName
 } from '../src/shared/security.js';
 import { decodeQrFromImageBlob } from '../src/shared/qr_decoder.js';
@@ -165,7 +164,6 @@ let editingItemId = null;
 let editingBaseDevMeta = {};
 let editingInitialServerAddress = '';
 let editingInitialDatabaseAddress = '';
-let editingInitialDatabaseEngine = '';
 let editingBaseDomain = '';
 let editingBaseUsername = '';
 let editingBasePassword = '';
@@ -221,59 +219,8 @@ function buildQuickCopySnippet(creds) {
     }
     return null;
   }
-  if (kind === 'server') {
-    const ep = creds.resolvedEndpoint || null;
-    const host = String(ep ? (ep.host || '') : (m.host || '')).trim();
-    if (!host) return null;
-    const user = (creds.username || 'root').trim() || 'root';
-    const port = String(ep ? (ep.port || '') : (m.port || '')).trim();
-    const portArg = port && port !== '22' ? ` -p ${port}` : '';
-    const jump = String(ep && ep.jumpHost !== undefined ? ep.jumpHost : (m.jumpHost || '')).trim();
-    const jumpArg = jump ? ` -J ${jump}` : '';
-    const cmd = `ssh${jumpArg} ${user}@${host}${portArg}`;
-    return { label: t('dev.quickCopySsh'), hint: cmd, value: cmd };
-  }
-  if (kind === 'database') {
-    const ep = creds.resolvedEndpoint || null;
-    const host = String(ep ? (ep.uriHost || ep.host || '') : (m.host || '')).trim();
-    if (!host) return null;
-    const eng = String(ep && ep.dbEngine ? ep.dbEngine : (m.dbEngine || 'PostgreSQL')).toLowerCase();
-    const port = String(ep ? (ep.port || '') : (m.port || '')).trim();
-    const db = String(ep && ep.databaseName !== undefined ? ep.databaseName : (m.databaseName || '')).trim();
-    const u = creds.username || '';
-    const pw = creds.password || '';
-    if (eng.includes('redis')) {
-      const p = port || '6379';
-      const auth = pw ? `:${pw}@` : '';
-      return {
-        label: `${t('dev.quickCopyDb')} (Redis)`,
-        hint: `redis://${pw ? ':••••@' : ''}${host}:${p}/${db || '0'}`,
-        value: `redis://${auth}${host}:${p}/${db || '0'}`
-      };
-    }
-    if (eng.includes('mongo')) {
-      const p = port || '27017';
-      return {
-        label: `${t('dev.quickCopyDb')} (MongoDB)`,
-        hint: `mongodb://${u}:••••@${host}:${p}/${db}`,
-        value: `mongodb://${u}:${pw}@${host}:${p}/${db}`
-      };
-    }
-    if (eng.includes('mysql') || eng.includes('maria')) {
-      const p = port || '3306';
-      return {
-        label: `${t('dev.quickCopyDb')} (MySQL)`,
-        hint: `mysql://${u}:••••@${host}:${p}/${db}`,
-        value: `mysql://${u}:${pw}@${host}:${p}/${db}`
-      };
-    }
-    const p = port || '5432';
-    const ssl = m.sslMode ? `?sslmode=${m.sslMode.trim()}` : '';
-    return {
-      label: `${t('dev.quickCopyDb')} (PostgreSQL)`,
-      hint: `postgresql://${u}:••••@${host}:${p}/${db}${ssl}`,
-      value: `postgresql://${u}:${pw}@${host}:${p}/${db}${ssl}`
-    };
+  if (kind === 'server' && creds.resolvedEndpoint?.sshHint) {
+    return { label: t('dev.quickCopySsh'), hint: creds.resolvedEndpoint.sshHint, sshCommand: true };
   }
   if (kind === 'secureNote' && creds.notes) {
     return {
@@ -295,7 +242,9 @@ function sendBg(msg) {
       if (chrome.runtime.lastError) {
         reject(new Error(chrome.runtime.lastError.message));
       } else if (!resp || !resp.ok) {
-        reject(new Error(resp?.error === 'migrate.busy' ? t('migrate.busy') : resp?.error || 'request_failed'));
+        const code = resp?.error || 'request_failed';
+        const localized = ['migrate.busy', 'editor.invalidDatabaseAddress', 'editor.invalidServerAddress', 'editor.addressUpgrade'];
+        reject(new Error(localized.includes(code) ? t(code) : code));
       } else {
         resolve(resp.data);
       }
@@ -312,9 +261,22 @@ function showToast(text) {
   toastHandle = setTimeout(() => el.classList.add('hidden'), 2400);
 }
 
-async function copySecret(text, label) {
+// Reserve the clipboard at click time, before a desktop read can suspend.
+let copySequence = 0;
+async function copySecret(source, label) {
+  const sequence = ++copySequence;
+  const text = typeof source === 'function' ? await source() : source;
+  if (sequence !== copySequence || !text) return;
   await navigator.clipboard.writeText(text);
-  showToast(`✓ ${t('app.copied', { label })}`);
+  if (sequence === copySequence) showToast(`✓ ${t('app.copied', { label })}`);
+}
+
+async function copyQuickSnippet(creds, snippet) {
+  if (!snippet.sshCommand) return copySecret(snippet.value, snippet.label);
+  await copySecret(async () => {
+    const result = await sendBg({ type: 'POPUP_GET_CREDENTIALS', itemId: creds.id, sshOnly: true });
+    return detailItem === creds && !appState?.locked ? result.sshCommand : null;
+  }, snippet.label);
 }
 
 const welcome = location.hash === '#connect';
@@ -563,12 +525,14 @@ function renderSiteTab() {
   listEl.querySelectorAll('[data-copy-pw-id]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       try {
-        const creds = await sendBg({
-          type: 'POPUP_GET_CREDENTIALS',
-          itemId: btn.getAttribute('data-copy-pw-id'),
-          expectedDomain: site.domain
-        });
-        if (creds.password) await copySecret(creds.password, '密码');
+        await copySecret(async () => {
+          const creds = await sendBg({
+            type: 'POPUP_GET_CREDENTIALS',
+            itemId: btn.getAttribute('data-copy-pw-id'),
+            expectedDomain: site.domain
+          });
+          return appState?.locked ? null : creds.password;
+        }, '密码');
       } catch (e) {
         showToast(`读取失败：${e.message}`);
       }
@@ -655,8 +619,8 @@ async function openDetail(itemId) {
 
     const buildMetaRows = () => {
       const rows = [];
-      const add = (label, val, mono = false) => {
-        const clean = String(val || '').trim();
+      const add = (label, val, mono = false, preserveSpaces = false) => {
+        const clean = preserveSpaces ? String(val || '') : String(val || '').trim();
         if (clean) rows.push({ label, val: clean, mono });
       };
       if (kind === 'apiCredential') {
@@ -668,14 +632,15 @@ async function openDetail(itemId) {
         add(t('field.url'), creds.domain, true);
       } else if (kind === 'server') {
         add(t('dev.host'), m.host, true);
-        add(t('dev.port'), m.port || '22', true);
+        add(t('dev.port'), creds.resolvedEndpoint?.sshDisplayPort, true);
         add(t('dev.jumpHost'), m.jumpHost, true);
         add(t('dev.sshPublicKey'), m.sshPublicKey, true);
       } else if (kind === 'database') {
-        add(t('dev.dbEngine'), m.dbEngine);
-        add(t('dev.host'), m.host, true);
-        add(t('dev.port'), m.port, true);
-        add(t('dev.dbName'), m.databaseName, true);
+        const ep = creds.resolvedEndpoint ?? m;
+        add(t('dev.dbEngine'), ep.dbEngine);
+        add(t('dev.host'), ep.host, true);
+        add(t('dev.port'), ep.dbDisplayPort ?? ep.port, true);
+        add(t('dev.dbName'), ep.databaseName, true, true);
         add(t('dev.sslMode'), m.sslMode, true);
       } else if (kind === 'secureNote') {
         add(t('dev.noteFormat'), (m.noteFormat || 'text').toUpperCase(), true);
@@ -809,7 +774,10 @@ async function openDetail(itemId) {
         }
       `;
 
-      $('dtQuickCopy')?.addEventListener('click', () => copySecret(snippet.value, snippet.label));
+      if (snippet) $('dtQuickCopy')?.addEventListener('click', async () => {
+        try { await copyQuickSnippet(creds, snippet); }
+        catch (e) { showToast(e.message); }
+      });
       $('dtCopyUser')?.addEventListener('click', () => copySecret(creds.username, km.userLabel));
       $('dtCopyPw')?.addEventListener('click', () => copySecret(creds.password, km.passwordLabel));
       $('dtTogglePw')?.addEventListener('click', () => {
@@ -948,7 +916,10 @@ function openEditor(prefill = {}) {
   editingBaseDevMeta = { ...m };
   const preDomains = Array.isArray(prefill.domains) && prefill.domains.length
     ? prefill.domains
-    : (prefill.domain ? [prefill.domain] : (initialKind === 'login' && appState?.activeSite?.ok ? [appState.activeSite.domain] : []));
+    : (prefill.domain ? [prefill.domain] : []);
+  if (!editingItemId && initialKind === 'login' && !preDomains.length && appState?.activeSite?.ok) {
+    preDomains.push(appState.activeSite.domain);
+  }
   editingBaseDomain = preDomains[0] || '';
   editingBaseUsername = prefill.username || '';
   editingBasePassword = prefill.password || '';
@@ -996,9 +967,6 @@ function openEditor(prefill = {}) {
   editingInitialDatabaseAddress = initialKind === 'database'
     ? formatDatabaseAddress(m, prefill.resolvedEndpoint || null)
     : '';
-  editingInitialDatabaseEngine = initialKind === 'database'
-    ? String(prefill.resolvedEndpoint?.dbEngine || m.dbEngine || '').trim()
-    : '';
   $('edSrvAddr').value = editingInitialServerAddress;
   $('edDbAddr').value = editingInitialDatabaseAddress;
   $('edErr').textContent = '';
@@ -1010,6 +978,7 @@ function openEditor(prefill = {}) {
 }
 
 function closeSheet() {
+  ++copySequence;
   setEditorSave(null);
   ++editorOtpRevision;
   clearInterval(totpTimer);
@@ -1019,7 +988,6 @@ function closeSheet() {
   editingBasePassword = '';
   editingInitialServerAddress = '';
   editingInitialDatabaseAddress = '';
-  editingInitialDatabaseEngine = '';
   editingHasProtectedPrimaryUsername = false;
   $('detailContent').replaceChildren();
   $('edPassword').value = '';
@@ -1197,23 +1165,12 @@ $('btnEdSave').addEventListener('click', async () => {
   } else if (editorKind === 'server') {
     const rawSrv = $('edSrvAddr').value;
     if (!editingItemId || rawSrv.trim() !== editingInitialServerAddress.trim()) {
-      const parsed = parseServerAddress(devMeta, rawSrv, resolvedUser);
-      devMeta = parsed.meta;
-      resolvedUser = parsed.username;
+      devMeta.serverEditorAddress = rawSrv;
     }
   } else if (editorKind === 'database') {
     const rawDb = $('edDbAddr').value;
     if (!editingItemId || rawDb.trim() !== editingInitialDatabaseAddress.trim()) {
-      const parsed = parseDatabaseAddress(
-        devMeta,
-        rawDb,
-        editingInitialDatabaseEngine,
-        resolvedUser,
-        resolvedPass
-      );
-      devMeta = parsed.meta;
-      resolvedUser = parsed.username;
-      resolvedPass = parsed.password;
+      devMeta = databaseEditorMeta(devMeta, rawDb);
     }
   } else if (editorKind === 'secureNote') {
     devMeta.noteFormat = devMeta.noteFormat || 'text';
@@ -1258,7 +1215,7 @@ $('btnEdSave').addEventListener('click', async () => {
     showToast(t('app.savedEncrypted'));
     await refreshState();
   } catch (e) {
-    if (editorSave === ticket) $('edErr').textContent = `保存失败：${e.message}`;
+    if (editorSave === ticket) $('edErr').textContent = e.message || t('chrome.content.saveFailed');
   } finally {
     if (editorSave === ticket) setEditorSave(null);
   }

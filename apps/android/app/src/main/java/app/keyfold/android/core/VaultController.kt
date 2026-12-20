@@ -1973,7 +1973,10 @@ class VaultController(
             }
         }
         val cleanDomain = cleanDomains.firstOrNull() ?: ""
-        val cleanUser = username.trim()
+        // Rust already prepared these fields for import and compared those exact values.
+        val importing = importToken is ImportHold
+        val cleanUser = if (importing) username else username.trim()
+        val cleanNotes = if (importing) notes else notes.trim()
         val cleanMeta = devMeta.safe()
         val targetGroupKey = if (itemKind == VaultItemKind.LOGIN && cleanDomain.isNotEmpty()) {
             DomainDirectory.registrableDomain(cleanDomain)
@@ -2017,7 +2020,7 @@ class VaultController(
             inheritedSiteFavorite = existingSiteInVault.firstOrNull()?.isFavorite ?: false
         }
 
-        val cleanTitle = title.trim().ifEmpty {
+        val cleanTitle = (if (importing) title else title.trim()).ifEmpty {
             if (itemKind == VaultItemKind.LOGIN && cleanDomains.isNotEmpty()) {
                 suggestPlatformName(cleanDomains, resolvedVaultId) ?: cleanDomain
             } else {
@@ -2063,20 +2066,18 @@ class VaultController(
 
             VaultItemKind.API_CREDENTIAL -> Unit
 
-            VaultItemKind.SERVER -> {
-                if (cleanMeta.host.trim().isEmpty() && cleanDomain.isEmpty()) {
-                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写服务器主机地址或 IP")
-                }
-            }
-
-            VaultItemKind.DATABASE -> {
-                if (cleanMeta.host.trim().isEmpty()) {
-                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写数据库主机地址")
+            VaultItemKind.SERVER, VaultItemKind.DATABASE -> {
+                val server = itemKind == VaultItemKind.SERVER
+                if (cleanMeta.host.isBlank() && (!server || cleanDomain.isEmpty()) &&
+                    !RustCryptoCore.canSaveUnboundEndpoint(importing, itemKind, oldItem)
+                ) {
+                    val message = if (server) "请填写服务器主机地址或 IP" else "请填写数据库主机地址"
+                    throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, message)
                 }
             }
 
             VaultItemKind.SECURE_NOTE -> {
-                if (notes.trim().isEmpty() && password.isEmpty()) {
+                if (cleanNotes.isEmpty() && password.isEmpty()) {
                     throw VaultActionException(VaultActionException.Kind.EMPTY_REQUIRED_FIELDS, "请填写加密笔记或密钥正文")
                 }
             }
@@ -2084,10 +2085,16 @@ class VaultController(
 
         val revBytes = RustCryptoCore.generateRootKey()
         val now = System.currentTimeMillis()
-        val normalizedSections = if (!sections.isNullOrEmpty()) {
+        var normalizedSections = if (!sections.isNullOrEmpty()) {
             sections
         } else {
             listOf(FieldSection(name = "", fields = emptyList()))
+        }
+
+        if (!importing && itemKind == VaultItemKind.DATABASE && oldItem?.resolvedItemKind == VaultItemKind.DATABASE) {
+            RustCryptoCore.displacedDatabaseAddress(oldItem.resolvedDevMeta, cleanMeta.host)?.let { retained ->
+                normalizedSections = normalizedSections + FieldSection(fields = listOf(retained))
+            }
         }
 
         val item = LoginItem(
@@ -2099,7 +2106,7 @@ class VaultController(
             domains = cleanDomains,
             username = cleanUser,
             password = password,
-            notes = notes.trim(),
+            notes = cleanNotes,
             devMeta = cleanMeta,
             isFavorite = isFavoriteOverride ?: oldItem?.isFavorite ?: inheritedSiteFavorite,
             sections = normalizedSections,
@@ -2150,22 +2157,24 @@ class VaultController(
         cleanUser: String,
         attachToItemId: String?,
         vaultId: String?,
-        excludedCredentialIds: List<String>
+        excludedCredentialIds: List<String>,
+        expectedSessionEpoch: Long
     ): LoginItem {
-        if (!_uiState.value.isUnlocked) {
+        if (!_uiState.value.isUnlocked || sessionEpoch.get() != expectedSessionEpoch) {
             throw VaultActionException(VaultActionException.Kind.LOCKED, "Vault is locked")
         }
-        syncFromSharedStorageIfChangedStrict()
+        refreshPasskeyStorage()
+        val items = _uiState.value.items
         if (excludedCredentialIds.isNotEmpty() &&
-            matchingPasskeys(validatedRp, excludedCredentialIds, restricted = true).isNotEmpty()
+            passkeyCandidatesInSnapshot(items, validatedRp, excludedCredentialIds).isNotEmpty()
         ) {
             throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
         }
         val existing = if (attachToItemId != null) {
-            _uiState.value.items.firstOrNull { it.id == attachToItemId && it.resolvedItemKind == VaultItemKind.LOGIN }
+            items.firstOrNull { it.id == attachToItemId && it.resolvedItemKind == VaultItemKind.LOGIN }
                 ?: throw KeyfoldCryptoException(KF_ERR_SCOPE_MISMATCH)
         } else if (cleanUser.isNotEmpty()) {
-            val rpCandidates = _uiState.value.items.filter { item ->
+            val rpCandidates = items.filter { item ->
                 if (item.resolvedItemKind != VaultItemKind.LOGIN || item.isDeleted || item.isArchived) return@filter false
                 if (vaultId != null && item.vaultId != vaultId) return@filter false
                 val exUser = item.username.trim()

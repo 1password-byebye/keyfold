@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Kfnm1TunnelClient } from '../src/shared/kfnm1.js';
+import { callConnectedDesktop } from '../src/shared/desktop_link.js';
 import { LocalEncryptedVault } from '../src/shared/local_vault.js';
 import {
   accountsForFill,
@@ -21,9 +22,8 @@ import {
   formatDatabaseAddress,
   formatServerAddress,
   generateWebCryptoPassword,
-  parseDatabaseAddress,
+  databaseEditorMeta,
   parseOtpInput,
-  parseServerAddress,
   suggestPlatformName,
   validateOriginAndDomain
 } from '../src/shared/security.js';
@@ -123,30 +123,48 @@ async function testOriginSecurityAndPrimitives() {
   // 8. Consolidated Server & Database address formatting / parsing (preserving hidden fields)
   assert.equal(formatServerAddress({ host: '10.24.0.15', port: '22' }), '10.24.0.15');
   assert.equal(formatServerAddress({ host: '10.24.0.15', port: '2222' }), '10.24.0.15:2222');
-  const parsedSrv = parseServerAddress({ jumpHost: 'bastion.corp' }, 'ssh://deploy@10.24.0.15:2200', '');
-  assert.equal(parsedSrv.meta.host, '10.24.0.15');
-  assert.equal(parsedSrv.meta.port, '2200');
-  assert.equal(parsedSrv.meta.jumpHost, 'bastion.corp');
-  assert.equal(parsedSrv.username, 'deploy');
-
   assert.equal(
     formatDatabaseAddress({ host: 'pg-prod.internal', port: '5432', databaseName: 'orders' }),
     'pg-prod.internal:5432/orders'
   );
-  const parsedDb = parseDatabaseAddress(
-    {},
-    'postgresql://admin:P%40ss@pg-prod.internal:5432/orders_prod?sslmode=require',
-    'MySQL',
-    '',
-    ''
+  const parsedDb = databaseEditorMeta(
+    { dbEngine: 'MySQL' },
+    'postgresql://admin:P%40ss@pg-prod.internal:5432/orders_prod?sslmode=require'
   );
-  assert.equal(parsedDb.meta.dbEngine, 'PostgreSQL');
-  assert.equal(parsedDb.meta.host, 'pg-prod.internal');
-  assert.equal(parsedDb.meta.port, '5432');
-  assert.equal(parsedDb.meta.databaseName, 'orders_prod');
-  assert.equal(parsedDb.meta.sslMode, 'require');
-  assert.equal(parsedDb.username, 'admin');
-  assert.equal(parsedDb.password, 'P@ss');
+  assert.equal(parsedDb.dbEngine, 'MySQL', 'pass the stored engine and new scheme to the desktop core');
+  assert.equal(parsedDb.dbEditorAddress, 'postgresql://admin:P%40ss@pg-prod.internal:5432/orders_prod?sslmode=require');
+  for (const raw of ['data:abc@db.example', 'alice:pw@//db.example/Orders']) {
+    assert.equal(databaseEditorMeta({}, raw).dbEditorAddress, raw);
+  }
+  const saves = [];
+  const link = { authorized: true, tunnel: { connected: true, call: (op, params) => saves.push([op, params]) } };
+  const edit = { itemKind: 'database', existingId: 'db', devMeta: parsedDb };
+  await assert.rejects(callConnectedDesktop(link, 'save_item', edit), /editor\.addressUpgrade/);
+  await assert.rejects(callConnectedDesktop(link, 'save_item', {
+    itemKind: 'database', devMeta: { dbEditorAddress: '' },
+  }), /editor\.addressUpgrade/);
+  await assert.rejects(callConnectedDesktop(link, 'save_item', {
+    itemKind: 'server', devMeta: { serverEditorAddress: 'app.example' },
+  }), /editor\.addressUpgrade/);
+  assert.equal(saves.length, 0);
+  const unchanged = { itemKind: 'database', existingId: 'db', devMeta: { host: 'db.example' } };
+  await callConnectedDesktop(link, 'save_item', unchanged);
+  await callConnectedDesktop({ ...link, supportsEndpointAddressEdit: true }, 'save_item', edit);
+  assert.deepEqual(saves, [['save_item', unchanged], ['save_item', edit]]);
+  assert.equal(databaseEditorMeta({}, '//db.example:6432').dbEditorAddress, '//db.example:6432');
+  assert.equal(databaseEditorMeta({}, '//u:pw@db.example/Sales%20Europe?x=y#log').dbEditorAddress,
+    '//u:pw@db.example/Sales%20Europe?x=y#log');
+  assert.equal(databaseEditorMeta({}, '/invalid').dbEditorAddress, '/invalid');
+  const supplemented = databaseEditorMeta({host: '', port: '6432', databaseName: 'Orders', dbEngine: 'PostgreSQL'}, 'db.example');
+  assert.equal(supplemented.dbEditorAddress, 'db.example');
+  assert.equal(supplemented.port, '6432');
+  assert.equal(supplemented.databaseName, 'Orders');
+  for (const scheme of ['mongodb+srv', 'rediss']) {
+    const updated = databaseEditorMeta({ host: 'db.example', port: '27017' },
+      `${scheme}://new.example/Orders`);
+    assert.equal(updated.dbEngine, undefined);
+    assert.equal(updated.dbEditorAddress, `${scheme}://new.example/Orders`);
+  }
 
   // 9. Multi-domain / subdomain matching, multi-tenant isolation & offline platform recognition
   assert.equal(domainMatchRank('apple.com', 'account.apple.com'), 2);
@@ -1496,6 +1514,41 @@ async function testPopupSecureNotePasswordAndProtectedUsername() {
   const end = source.indexOf("$('siteSearch').addEventListener", start);
   assert.ok(start >= 0 && end > start);
 
+  // Editing notes must not grant the active site to an imported login.
+  {
+    const open = source.indexOf('function openEditor(');
+    const close = source.indexOf('function closeSheet()', open);
+    assert.ok(open >= 0 && close > open);
+    const elements = {};
+    const $ = id => elements[id] ??= {
+      value: '', style: {}, classList: { add() {}, remove() {}, toggle() {} },
+      addEventListener(event, handler) { this[event] = handler; }
+    };
+    const saves = [];
+    const context = vm.createContext({
+      $, editorKind: 'login', vaultKindFilter: 'all', editorSave: null, editorOtpRevision: 0,
+      appState: { activeSite: { ok: true, domain: 'unrelated.example' } },
+      t: key => key, totpTimer: null, clearInterval() {}, applyEditorKind() {},
+      closeSheet() {}, showToast() {}, refreshState() {},
+      sendBg: async msg => { if (msg.type === 'POPUP_SAVE_ITEM') saves.push(msg); return {}; }
+    });
+    vm.runInContext(source.slice(open, close) + source.slice(start, end), context);
+    for (const [prefill, expected] of [
+      [{ id: 'imported', domains: [], domain: '' }, []],
+      [{ id: 'existing', domains: ['first.example', 'second.example'] }, ['first.example', 'second.example']],
+      [{ id: 'existing', domain: 'existing.example' }, ['existing.example']],
+      [{}, ['unrelated.example']]
+    ]) {
+      context.openEditor({ itemKind: 'login', title: 'Account', ...prefill });
+      $('edNotes').value = 'edited';
+      await $('btnEdSave').click();
+      const saved = saves.pop();
+      assert.equal(saved.notes, 'edited');
+      assert.deepEqual(Array.from(saved.domains), expected);
+      assert.equal(saved.domain, expected[0] || '');
+    }
+  }
+
   // 1. Editing a Secure Note in popup MUST preserve its imported base password (`F1142`).
   {
     const elements = {};
@@ -1567,6 +1620,18 @@ async function testBusyPasskeyPrompt() {
     });
     assert.equal(failure('migrate.busy', 'generic'), messages.migrate_busy.message);
     assert.equal(failure('other', 'generic'), 'generic');
+    const popup = fs.readFileSync(path.join(__dirname, '../popup/popup.js'), 'utf8');
+    const beginSend = popup.indexOf('function sendBg(');
+    const endSend = popup.indexOf('\n}', beginSend);
+    assert.ok(beginSend >= 0 && endSend > beginSend);
+    for (const code of ['editor.invalidDatabaseAddress', 'editor.invalidServerAddress', 'editor.addressUpgrade']) {
+      const send = vm.runInNewContext('(' + popup.slice(beginSend, endSend + 2) + ')', {
+        t: key => messages[key.replaceAll('.', '_')]?.message,
+        chrome: { runtime: { sendMessage: (_, reply) => reply({ ok: false, error: code }) } },
+      });
+      await assert.rejects(send({ type: 'POPUP_SAVE_ITEM' }), error =>
+        error.message === messages[code.replaceAll('.', '_')].message);
+    }
     const nodes = {};
     const get = id => nodes[id] ??= {
       style: {}, addEventListener(name, fn) { this[name] = fn; },
@@ -1638,24 +1703,44 @@ async function testPopupResolvedEndpointQuickCopyAndServerEditor() {
     devMeta: { dbEngine: 'PostgreSQL', host: 'db.example:6432', port: '', databaseName: 'orders', sslMode: '' },
     resolvedEndpoint: { host: 'db.example', uriHost: 'db.example', port: '6432' }
   });
-  assert.equal(
-    dbSnippet.value,
-    'postgresql://dba:secret@db.example:6432/orders',
-    'Chrome popup DB quick copy must use core resolvedEndpoint without appending duplicate :5432 (F1262)'
-  );
+  assert.equal(dbSnippet, null);
+  assert.equal(ctx.buildQuickCopySnippet({ itemKind: 'database', devMeta: { host: 'saaa' } }), null);
 
   const srvSnippet = ctx.buildQuickCopySnippet({
     itemKind: 'server',
     username: 'ops',
     password: '',
     devMeta: { host: 'srv.example:2222', port: '22', jumpHost: 'jump1.example\njump2.example' },
-    resolvedEndpoint: { host: 'srv.example', uriHost: 'srv.example', port: '22', jumpHost: 'jump1.example' }
+    resolvedEndpoint: { host: 'srv.example', uriHost: 'srv.example', port: '22', jumpHost: 'jump1.example',
+      sshHint: 'ssh -J jump1.example ops@srv.example -p ••••' }
   });
-  assert.equal(
-    srvSnippet.value,
-    'ssh -J jump1.example ops@srv.example',
-    'Chrome popup SSH quick copy must use core resolvedEndpoint including jumpHost without newlines (F1262/F1271)'
-  );
+  assert.equal(srvSnippet.hint, 'ssh -J jump1.example ops@srv.example -p ••••');
+  assert.equal(srvSnippet.value, undefined);
+  assert.equal(srvSnippet.sshCommand, true);
+
+  // A pending desktop read must not overwrite a later click on the same item.
+  const copied = [];
+  let reply;
+  const creds = { id: 'server' };
+  const clipboard = vm.createContext({
+    navigator: { clipboard: { writeText: async (value) => copied.push(value) } },
+    sendBg: (request) => {
+      assert.equal(request.itemId, creds.id);
+      assert.equal(request.sshOnly, true);
+      return new Promise(resolve => { reply = resolve; });
+    },
+    showToast() {}, t: key => key, detailItem: creds, appState: { locked: false }
+  });
+  vm.runInContext(popupSrc.slice(popupSrc.indexOf('let copySequence ='), popupSrc.indexOf('const welcome =')), clipboard);
+  const pending = clipboard.copyQuickSnippet(creds, srvSnippet);
+  await clipboard.copySecret('later host', 'Host');
+  reply({ sshCommand: 'stale' });
+  await pending;
+  assert.deepEqual(copied, ['later host']);
+  const latest = clipboard.copyQuickSnippet(creds, srvSnippet);
+  reply({ sshCommand: 'ssh ops@srv.example -p 2222' });
+  await latest;
+  assert.deepEqual(copied, ['later host', 'ssh ops@srv.example -p 2222']);
 
   assert.equal(
     formatServerAddress(
@@ -1666,7 +1751,33 @@ async function testPopupResolvedEndpointQuickCopyAndServerEditor() {
     'Chrome formatServerAddress must use core resolvedEndpoint so port 22 is not overwritten with 2222 (F1261)'
   );
 
-  // F1291: DSN-only Database item uses core-resolved dbEngine & databaseName in quick copy & editor.
+  // Database editing still uses the resolved endpoint, even though the popup has no DSN shortcut.
+  const srvEndpoint = {
+    host: 'cluster.example', dbEngine: 'MongoDB', databaseName: 'Orders', dbScheme: 'mongodb+srv',
+    dbAuthority: 'cluster.example', dbHostPrefix: 'mongodb+srv://', defaultDbPort: ''
+  };
+  const srvDb = ctx.buildQuickCopySnippet({
+    itemKind: 'database', username: 'dba', password: 'secret',
+    devMeta: { host: 'mongodb+srv://cluster.example' }, resolvedEndpoint: srvEndpoint
+  });
+  assert.equal(srvDb, null);
+  assert.equal(formatDatabaseAddress({}, srvEndpoint), 'mongodb+srv://cluster.example/Orders');
+  const rowsStart = popupSrc.indexOf('const buildMetaRows = () =>');
+  const rowsEnd = popupSrc.indexOf('const renderDetailBody =', rowsStart);
+  assert.ok(rowsStart >= 0 && rowsEnd > rowsStart);
+  const rows = vm.runInNewContext(popupSrc.slice(rowsStart, rowsEnd) + '\nbuildMetaRows()', {
+    kind: 'database', t: key => key, m: { host: 'mongodb+srv://cluster.example', port: '27018' },
+    creds: { resolvedEndpoint: { ...srvEndpoint, port: '', databaseName: ' Orders ' } }
+  });
+  assert.equal(rows.find(row => row.label === 'dev.host')?.val, 'cluster.example');
+  assert.equal(rows.find(row => row.label === 'dev.dbName')?.val, ' Orders ');
+  assert.equal(rows.some(row => row.label === 'dev.port'), false);
+  const invalidPort = { host: 'db.example', port: '', dbDisplayPort: '70000', dbEngine: 'MySQL' };
+  const visible = vm.runInNewContext(popupSrc.slice(rowsStart, rowsEnd) + '\nbuildMetaRows()', {
+    kind: 'database', t: key => key, m: {}, creds: { resolvedEndpoint: invalidPort }
+  });
+  assert.equal(visible.find(row => row.label === 'dev.port')?.val, '70000');
+  assert.ok(!formatDatabaseAddress({}, invalidPort).includes('70000'));
   const dsnSnippet = ctx.buildQuickCopySnippet({
     itemKind: 'database',
     username: 'dba',
@@ -1674,11 +1785,7 @@ async function testPopupResolvedEndpointQuickCopyAndServerEditor() {
     devMeta: { dbEngine: '', host: 'mysql://db.example/orders', port: '', databaseName: '', sslMode: '' },
     resolvedEndpoint: { host: 'db.example', uriHost: 'db.example', port: '', dbEngine: 'MySQL', databaseName: 'orders', defaultDbPort: '3306' }
   });
-  assert.equal(
-    dsnSnippet.value,
-    'mysql://dba:secret@db.example:3306/orders',
-    'Chrome popup DB quick copy must use core-resolved MySQL engine & databaseName from DSN (F1291)'
-  );
+  assert.equal(dsnSnippet, null);
   assert.equal(
     formatDatabaseAddress(
       { host: 'mysql://db.example/orders', port: '', dbEngine: '', databaseName: '' },

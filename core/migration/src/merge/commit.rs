@@ -1,24 +1,7 @@
-//! The commit: every incoming item is stored as one item of its own.
-//!
-//! An incoming item is the unit. It is never taken apart, and nothing of it (a passkey, a
-//! note, a field, the favorite mark) is ever put on a stored item other than the one that
-//! is the same item. So one incoming item leads to exactly one of four outcomes:
-//!
-//! - no stored item has its identity: it is stored as a new item;
-//! - one has, and the policy is `skip`: nothing is written;
-//! - one has, and the policy is `overwrite`: it is written over that item;
-//! - the policy is `keep_both`: it is stored as a new item whatever the vault holds.
-//!
-//! Before any of this, an item that brings a passkey the vault already holds under another
-//! private key is refused whole. So is every item that brings a passkey the batch itself
-//! brings under two private keys, whichever of them comes first.
-//!
-//! Two things follow from the rule and are meant. A passkey the vault already holds under
-//! the same key can end up on a second item, when the item that brings it is not the same
-//! item as its holder. And a platform may give a new item the favorite mark its site
-//! already has: that is the platform's rule for every save, not something the commit moves.
+//! Import creates independent items. Even a one-field difference is enough
+//! to store another item. Passkey conflicts are checked before either policy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::MigratedVaultItem;
 
@@ -27,13 +10,27 @@ use super::model::*;
 use super::passkeys::*;
 use super::preview::landing_vault;
 use super::store::*;
-use super::verify::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DedupPolicy {
+    Skip,
+    KeepBoth,
+}
+
+impl DedupPolicy {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "skip" => Some(Self::Skip),
+            "keep_both" => Some(Self::KeepBoth),
+            _ => None,
+        }
+    }
+}
 
 /// What the user chose for this commit.
 #[derive(Clone, Debug)]
 pub struct CommitOptions {
-    /// `skip`, `overwrite` or `keep_both`.
-    pub dedup_policy: String,
+    pub dedup_policy: DedupPolicy,
     /// `preserve` keeps the source vaults; `single` puts everything into `target_vault_id`.
     pub vault_mode: String,
     /// The vault the user picked. In `preserve` mode it receives the items that name no source
@@ -70,8 +67,6 @@ pub fn commit_migration(
     items: &[MigratedVaultItem],
     opts: &CommitOptions,
 ) -> CommitOutcome {
-    let titled = with_fallback_titles(items, &opts.default_item_title);
-    let items = titled.as_deref().unwrap_or(items);
     let mut report = MigrationCommitReport::default();
     let mut processed_items = 0usize;
     let aborted = commit_into(store, items, opts, &mut report, &mut processed_items).err();
@@ -101,31 +96,6 @@ fn commit_into(
     Ok(())
 }
 
-/// Every stored item needs a name. A source item without one is named after its first
-/// address, or failing that with `default_title`. Done once, up front, so duplicate
-/// detection, writing and the pre-shred verification all see the same title. Returns `None`
-/// when no item needs a name.
-fn with_fallback_titles(
-    items: &[MigratedVaultItem],
-    default_title: &str,
-) -> Option<Vec<MigratedVaultItem>> {
-    if items.iter().all(|it| !it.title.trim().is_empty()) {
-        return None;
-    }
-    let named = items
-        .iter()
-        .map(|it| {
-            let mut it = it.clone();
-            if it.title.trim().is_empty() {
-                let address = it.domains.iter().map(|d| d.trim()).find(|d| !d.is_empty());
-                it.title = address.unwrap_or(default_title).to_string();
-            }
-            it
-        })
-        .collect();
-    Some(named)
-}
-
 fn vault_ids_by_lower_name(vaults: &[VaultRecord]) -> BTreeMap<String, String> {
     vaults
         .iter()
@@ -142,7 +112,7 @@ struct Commit<'a, 's> {
     /// Stored items by identity, stored passkeys by name, vault ids by lowercased name. They
     /// describe the reading of the vault numbered `tables_built_at` plus every write since,
     /// and are built again once the vault has been read again.
-    identities: DedupIndex,
+    identities: Option<DedupIndex>,
     passkeys: StoredPasskeys,
     vault_ids: BTreeMap<String, String>,
     tables_built_at: u64,
@@ -178,7 +148,7 @@ impl<'a, 's> Commit<'a, 's> {
             .unwrap_or(default_vault_id);
         Ok(Self {
             opts,
-            identities: DedupIndex::of(ctx.items()),
+            identities: (opts.dedup_policy == DedupPolicy::Skip).then(|| DedupIndex::of(ctx.items())),
             passkeys: StoredPasskeys::of(ctx.items(), ctx.set_aside_passkeys(), incoming),
             vault_ids: vault_ids_by_lower_name(&ctx.vaults),
             tables_built_at: ctx.reloads(),
@@ -195,7 +165,7 @@ impl<'a, 's> Commit<'a, 's> {
         if self.ctx.reloads() == self.tables_built_at {
             return;
         }
-        self.identities = DedupIndex::of(self.ctx.items());
+        if let Some(index) = &mut self.identities { *index = DedupIndex::of(self.ctx.items()); }
         self.passkeys.read_vault(self.ctx.items(), self.ctx.set_aside_passkeys());
         self.vault_ids = vault_ids_by_lower_name(&self.ctx.vaults);
         self.tables_built_at = self.ctx.reloads();
@@ -211,7 +181,7 @@ impl<'a, 's> Commit<'a, 's> {
     /// The vault `item` goes to, created when it names a source vault the identity does not
     /// have yet. `None` when there is no such vault and it cannot be made: the item has
     /// failed and is already in the report.
-    fn landing_vault_id(&mut self, item: &MigratedVaultItem) -> Result<Option<String>, StoreError> {
+    fn landing_vault_id(&mut self, item: &MigratedVaultItem, title: &str) -> Result<Option<String>, StoreError> {
         let existing = landing_vault(&self.opts.vault_mode, &item.source_vault, &self.home_vault_id, &self.vault_ids)
             .map(str::to_string);
         if existing.is_some() {
@@ -220,7 +190,7 @@ impl<'a, 's> Commit<'a, 's> {
         let source_name = item.source_vault.trim();
         let low = keyfold_crypto::normalize_nfc_lowercase(source_name);
         if let Some(reason) = self.uncreatable_vaults.get(&low).cloned() {
-            self.fail(&item.title, &reason);
+            self.fail(title, &reason);
             return Ok(None);
         }
         let description = self.opts.vault_notes.get(source_name).map(String::as_str).unwrap_or("");
@@ -234,15 +204,14 @@ impl<'a, 's> Commit<'a, 's> {
             Err(e) => {
                 // The vault may have appeared since the last reading (another device,
                 // another window): read again and use it if so. Otherwise the item fails.
-                // It is never filed under the default vault instead, where it could meet,
-                // and under `overwrite` replace, an unrelated item.
+                // It is never filed under the default vault instead.
                 self.ctx.reload()?;
                 self.rebuild_tables_after_a_reload();
                 if let Some(id) = self.vault_ids.get(&low).cloned() {
                     return Ok(Some(id));
                 }
                 let reason = e.to_string();
-                self.fail(&item.title, &reason);
+                self.fail(title, &reason);
                 self.uncreatable_vaults.insert(low, reason);
                 Ok(None)
             }
@@ -253,66 +222,41 @@ impl<'a, 's> Commit<'a, 's> {
     /// returned; anything else that goes wrong fails this item alone.
     fn store_item(&mut self, item: &MigratedVaultItem) -> Result<(), StoreError> {
         self.rebuild_tables_after_a_reload();
+        let title = item.import_title(&self.opts.default_item_title);
         // Check known passkey key conflicts BEFORE `landing_vault_id` creates any new source
         // vault so a batch whose items all conflict never leaves empty vaults behind (`F858`).
         if self.passkeys.conflicts_with(item) {
-            self.fail(&item.title, ERR_PASSKEY_CONFLICT);
+            self.fail(title, ERR_PASSKEY_CONFLICT);
             return Ok(());
         }
-        let Some(vault_id) = self.landing_vault_id(item)? else {
+        let Some(vault_id) = self.landing_vault_id(item, title)? else {
             return Ok(());
         };
         // Re-check in case `landing_vault_id` reloaded a newer vault state after a vault-creation race.
         if self.passkeys.conflicts_with(item) {
-            self.fail(&item.title, ERR_PASSKEY_CONFLICT);
+            self.fail(title, ERR_PASSKEY_CONFLICT);
             return Ok(());
         }
-        // Look up duplicate identity without cloning the full stored `LoginItem` (`F859`).
-        let same_item = match self.opts.dedup_policy.as_str() {
-            "skip" | "overwrite" => self
-                .identities
-                .holder(&key_of_incoming(item, &vault_id))
-                .and_then(|id| self.ctx.active_item_meta(id)),
-            // `keep_both`: a new item, whatever the vault holds.
-            _ => None,
-        };
-        let otp_label = self.opts.otp_field_label.as_str();
-        let (result, replaces_stored) = match same_item {
-            Some(_) if self.opts.dedup_policy == "skip" => {
-                self.report.skipped_count += 1;
-                return Ok(());
-            }
-            Some(_) if item.has_damaged_credentials => {
-                // Never overwrite an existing healthy vault item with a source item that had
-                // malformed or refused credentials (`merge.damaged_source_item`).
-                self.fail(&item.title, ERR_DAMAGED_SOURCE_ITEM);
-                return Ok(());
-            }
-            Some((stored_id, VaultItemKind::Login, _)) => {
-                (self.ctx.update_item_atomically(&stored_id, |latest| overwritten_login(latest, item, otp_label)), true)
-            }
-            Some((stored_id, _, stored_vault_id)) => {
-                (self.ctx.save_item(Some(&stored_id), new_content(item, &stored_vault_id, otp_label)), true)
-            }
-            None => (self.ctx.save_item(None, new_content(item, &vault_id, otp_label)), false),
-        };
-        let saved = match result {
+        let content = new_content(item, &vault_id, &self.opts.otp_field_label, title);
+        if self.identities.as_ref().is_some_and(|index| index.contains(&content)) {
+            self.report.skipped_count += 1;
+            return Ok(());
+        }
+        let saved = match self.ctx.save_item(content) {
             Ok(saved) => saved,
             Err(e) if e.fatal => return Err(e),
             Err(e) => {
-                self.fail(&item.title, &e.message);
+                self.fail(title, &e.message);
                 return Ok(());
             }
         };
-        self.identities.refresh(&saved);
         self.passkeys.add(&saved);
-        if replaces_stored {
-            self.report.updated_count += 1;
-        } else {
-            self.report.imported_count += 1;
-        }
+        self.report.imported_count += 1;
         if item.is_favorite && !saved.is_favorite {
-            self.ctx.mark_favorite(&saved.id, &item.title, self.report)?;
+            self.ctx.mark_favorite(&saved.id, title, self.report)?;
+        }
+        if let Some(index) = &mut self.identities {
+            index.insert(self.ctx.item(&saved.id).unwrap_or(&saved));
         }
         Ok(())
     }
@@ -344,112 +288,59 @@ fn stored_sections(item: &MigratedVaultItem, otp_label: &str) -> Vec<FieldSectio
     sections
 }
 
-/// An incoming item as a whole stored item in `vault_id`: used for a new item and for
-/// replacing a stored item that is not a login.
-fn new_content(item: &MigratedVaultItem, vault_id: &str, otp_label: &str) -> LoginItem {
+impl MigratedVaultItem {
+    /// Preview adapters can resolve the same title before storing a session
+    /// so changing the UI language cannot rename an already previewed item.
+    pub fn import_title<'a>(&'a self, default_title: &'a str) -> &'a str {
+        if self.title.trim().is_empty() {
+            self.domains.iter().map(|d| d.trim()).find(|d| !d.is_empty()).unwrap_or(default_title)
+        } else {
+            self.title.trim()
+        }
+    }
+}
+
+/// The same content feeds preview, duplicate detection and the create request.
+pub(super) fn new_content(item: &MigratedVaultItem, vault_id: &str, otp_label: &str, title: &str) -> LoginItem {
     let kind = VaultItemKind::from_raw(&item.item_kind);
     let mut content = LoginItem::default();
     content.vault_id = vault_id.to_string();
     content.item_kind = kind;
-    content.title = item.title.clone();
+    content.title = title.to_string();
+    content.is_favorite = item.is_favorite;
     content.domains = incoming_domains(item);
-    content.username = item.username.clone();
+    // Domain names are case-insensitive and are stored in lowercase by the vault.
+    if matches!(kind, VaultItemKind::Login | VaultItemKind::ApiCredential) {
+        for domain in &mut content.domains { domain.make_ascii_lowercase(); }
+    }
+    // Normalize once before both comparison and storage. Platform trim rules differ.
+    content.username = item.username.trim().to_owned();
     content.password = item.password.clone();
-    content.notes = item.notes.clone();
+    content.notes = item.notes.trim().to_owned();
     // A note is stored with a body on every platform, and one of them accepts nothing
     // less: a note that brings only a password gets its title as the body too.
-    if kind == VaultItemKind::SecureNote && content.notes.trim().is_empty() {
-        content.notes = match item.title.trim() {
+    if kind == VaultItemKind::SecureNote && content.notes.is_empty() {
+        content.notes = match content.title.trim() {
             "" => "Imported Note".to_string(),
             title => title.to_string(),
         };
     }
     content.dev_meta = item.dev_meta.clone();
-    if content.dev_meta.host.trim().is_empty() {
-        match kind {
-            VaultItemKind::Server => content.dev_meta.host = SERVER_HOST_PLACEHOLDER.to_string(),
-            VaultItemKind::Database => content.dev_meta.host = DATABASE_HOST_PLACEHOLDER.to_string(),
-            _ => {}
+    // Unbound endpoints remain empty. Placeholder hosts can resolve on a LAN.
+    content.sections = stored_sections(item, otp_label);
+    for section in &mut content.sections {
+        if section.fields.iter().any(|field| field.field_type == ExtraFieldType::Otp) {
+            section.fields = std::mem::take(&mut section.fields).into_iter().flat_map(super::prepare_otp_field).collect();
         }
     }
-    content.sections = stored_sections(item, otp_label);
     if kind == VaultItemKind::Login {
         content.passkeys = item.passkeys.clone();
+        for key in &mut content.passkeys {
+            // Like the platform stores, represent an omitted origin by the RP's HTTPS origin.
+            if key.origin.is_empty() && !key.rp_id.is_empty() {
+                key.origin = format!("https://{}", key.rp_id);
+            }
+        }
     }
     content
-}
-
-/// Lowercased, without blanks, each once, in the order given.
-fn distinct_lowercase(domains: &[String]) -> Vec<String> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    domains
-        .iter()
-        .map(|d| d.trim().to_ascii_lowercase())
-        .filter(|d| !d.is_empty() && seen.insert(d.clone()))
-        .collect()
-}
-
-/// The stored login `stored` after the incoming `item`, which is the same item, was written
-/// over it (the `overwrite` policy).
-///
-/// The incoming side wins where it brings something: title, user name, password, notes, and
-/// fields with the same label. What only the stored login has stays: its passkeys, its
-/// other fields and one-time codes, and its password when the source item was about
-/// passkeys and brought no password. Fails with `ERR_PASSKEY_CONFLICT`, changing nothing,
-/// when both hold the same passkey under different private keys.
-///
-/// Addresses follow one rule: no secret ends up offered on a site it was not on before.
-/// A secret kept from the stored login stays on the stored addresses, and a secret the
-/// incoming item brings stays on the incoming ones.
-fn overwritten_login(stored: &LoginItem, item: &MigratedVaultItem, otp_label: &str) -> Result<LoginItem, String> {
-    let passkeys = merged_passkeys(&stored.passkeys, &item.passkeys)?;
-
-    let mut sections = stored_sections(item, otp_label);
-    let brings_password = !item.password.is_empty();
-    let brings_code = sections
-        .iter()
-        .flat_map(|s| &s.fields)
-        .any(|f| f.field_type == ExtraFieldType::Otp && !f.value.trim().is_empty());
-    let source_was_about_passkeys = !item.passkeys.is_empty() || item.source_had_passkeys;
-    let keeps_password = !brings_password && !stored.password.is_empty() && source_was_about_passkeys;
-    let keeps_code = merge_non_conflicting_existing_sections(&mut sections, &stored.sections);
-
-    let incoming = distinct_lowercase(&incoming_domains(item));
-    let domains = match (keeps_password || keeps_code, brings_password || brings_code) {
-        (true, true) => {
-            let on_stored: BTreeSet<String> = stored.domains.iter().map(|d| d.to_ascii_lowercase()).collect();
-            incoming.into_iter().filter(|d| on_stored.contains(d)).collect()
-        }
-        (true, false) => stored.domains.clone(),
-        (false, true) => incoming,
-        (false, false) => {
-            let mut known: BTreeSet<String> = incoming.iter().cloned().collect();
-            let mut all = incoming;
-            for d in &stored.domains {
-                if !d.is_empty() && known.insert(d.to_ascii_lowercase()) {
-                    all.push(d.clone());
-                }
-            }
-            all
-        }
-    };
-
-    let mut next = stored.clone();
-    if !item.title.trim().is_empty() {
-        next.title = item.title.clone();
-    }
-    if !item.username.trim().is_empty() {
-        next.username = item.username.clone();
-    }
-    if !keeps_password {
-        next.password = item.password.clone();
-    }
-    if !item.notes.trim().is_empty() || stored.notes.trim().is_empty() {
-        next.notes = item.notes.clone();
-    }
-    next.domains = domains;
-    next.sections = sections;
-    next.passkeys = passkeys;
-    next.is_favorite = stored.is_favorite || item.is_favorite;
-    Ok(next)
 }

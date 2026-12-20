@@ -12,10 +12,12 @@ import app.keyfold.android.core.MigrationCommitReport
 import app.keyfold.android.core.MigrationPreviewDTO
 import app.keyfold.android.core.awaitStoredMigrationPreview
 import app.keyfold.android.core.commitStoredMigrationPreview
-import app.keyfold.android.core.detectAndroidImportProvider
+import app.keyfold.android.core.PICKED_FILE_MAX_MIB
+import app.keyfold.android.core.pickedFileFailureKey
+import app.keyfold.android.core.readPickedMigrationFile
 import app.keyfold.android.core.exportVaultAsCxfJson
-import app.keyfold.android.core.parseAndStoreMigrationPreview
-import java.io.ByteArrayOutputStream
+import app.keyfold.android.core.previewPickedFile
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -1066,6 +1069,51 @@ fun AutofillPreviewScreen(
 // MARK: - Identity & Security Screen
 
 @Composable
+private fun migrationWarningMessage(warning: String): String {
+    if (warning == "credential_not_imported") return kfTr("migrate.credentialSkipped")
+    val details = warning.substringAfter(':')
+    val key = when (val kind = warning.substringBefore(':', "")) {
+        "empty_password_conflict" -> "migrate.emptyPasswordConflict"
+        "multiple_connections" -> "migrate.reviewConnections"
+        "url_embedded_userinfo" -> "migrate.protectedURL"
+        "review_input", "retained_values" -> {
+            if (':' !in details) return warning
+            val reason = details.substringBefore(':')
+            val title = details.substringAfter(':').ifEmpty { kfTr("migrate.untitledItem") }
+            if (kind == "review_input") return kfTr("migrate.reviewInput.$reason", "title" to title)
+            val field = kfTr("migrate.reviewField.$reason")
+            return kfTr("migrate.reviewValues", "field" to field, "title" to title)
+        }
+        else -> return warning
+    }
+    return kfTr(key, "title" to details.ifEmpty { kfTr("migrate.untitledItem") })
+}
+
+@Composable
+private fun MigrationWarnings(warnings: List<String>, limit: Int) {
+    val palette = LocalIndigo.current
+    warnings.take(limit).forEach { warning ->
+        Text("• ${migrationWarningMessage(warning)}", color = palette.pending, fontSize = 12.sp)
+    }
+    if (warnings.size > limit) {
+        var expanded by remember(warnings) { mutableStateOf(false) }
+        TextButton(onClick = { expanded = !expanded }) {
+            Text(kfTr(if (expanded) "migrate.showFewerWarnings" else "migrate.showMoreWarnings"))
+        }
+        if (expanded) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(warnings.size - limit) { index ->
+                    Text("• ${migrationWarningMessage(warnings[limit + index])}", color = palette.pending, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun IdentitySecurityScreen(
     uiState: VaultUiState,
     controller: VaultController,
@@ -1127,38 +1175,19 @@ fun IdentitySecurityScreen(
         scope.launch {
             val result = runCatching {
                 controller.awaitStoredMigrationPreview {
-                    val fileName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) c.getString(0) else null
-                    } ?: "import.cxf"
-                    val maxImportBytes = 25 * 1024 * 1024
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = ByteArrayOutputStream()
-                        val buf = ByteArray(16 * 1024)
-                        var total = 0
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            total += n
-                            if (total > maxImportBytes) {
-                                error("Import file exceeds 25 MiB limit")
-                            }
-                            out.write(buf, 0, n)
-                        }
-                        out.toByteArray()
-                    } ?: error("Cannot read selected file")
-                    val providerId = detectAndroidImportProvider(fileName, bytes)
-                    try {
-                        controller.parseAndStoreMigrationPreview(providerId, fileName, bytes, expectedSessionEpoch = expectedEpoch)
-                    } catch (e: app.keyfold.android.core.VaultActionException) {
+                    val (fileName, bytes) = try {
+                        val resolver = context.contentResolver
+                        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        } ?: "import.cxf"
+                        name to readPickedMigrationFile(resolver.openInputStream(uri))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
-                    } catch (_: Throwable) {
-                        val fallback = when (providerId) {
-                            "cxf" -> "onepassword"
-                            "apple_passwords" -> "onepassword"
-                            else -> "cxf"
-                        }
-                        controller.parseAndStoreMigrationPreview(fallback, fileName, bytes, expectedSessionEpoch = expectedEpoch)
+                    } catch (e: RuntimeException) {
+                        // Document providers can report inaccessible URIs as runtime errors.
+                        throw IOException(e)
                     }
+                    controller.previewPickedFile(fileName, bytes, expectedEpoch)
                 }
             }
             result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
@@ -1178,7 +1207,7 @@ fun IdentitySecurityScreen(
                 pendingMigrationPreviewId = previewId
                 pendingMigrationPreview = redactedPreview
             }.onFailure { e ->
-                onToast(e.message ?: "Import parse failed")
+                onToast(KeyfoldI18n.tr(context, pickedFileFailureKey(e), "maxMiB" to PICKED_FILE_MAX_MIB))
             }
         }
     }
@@ -1351,8 +1380,8 @@ fun IdentitySecurityScreen(
                 ) {
                     KeyfoldIconTile(KeyfoldIcons.SquareStack)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(kfTr("migrate.provider.cxf"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(kfTr("migrate.cxpImportSub"), color = palette.muted, fontSize = 12.sp)
+                        Text(kfTr("migrate.fileImportTitle"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(kfTr("migrate.fileImportSub"), color = palette.muted, fontSize = 12.sp)
                     }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
                 }
@@ -1481,7 +1510,7 @@ fun IdentitySecurityScreen(
             text = {
                 // Keep summary & warnings vertically scrollable while pinning the dedup policy
                 // selector at the bottom so tall warnings or large system fonts can never push
-                // the active overwrite/skip choice off-screen (`F882`).
+                // the selected import policy off-screen (`F882`).
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(
                         modifier = Modifier
@@ -1521,25 +1550,17 @@ fun IdentitySecurityScreen(
                                 fontSize = 12.sp
                             )
                         }
-                        if (preview.summary.warnings.isNotEmpty()) {
-                            Text(
-                                preview.summary.warnings.take(3).joinToString("\n"),
-                                color = palette.pending,
-                                fontSize = 11.5.sp
-                            )
-                        }
+                        MigrationWarnings(preview.summary.warnings, limit = 3)
                     }
                     HorizontalDivider(color = palette.line, thickness = 0.6.dp)
                     Text(kfTr("migrate.dedupLabel"), color = palette.muted, fontSize = 12.sp)
-                    // The three policies the core knows. They do not fit one line on a narrow
-                    // screen, so the row scrolls.
+                    // Keep both choices reachable on a narrow screen.
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
                             "skip" to kfTr("migrate.dedupSkip"),
-                            "overwrite" to kfTr("migrate.dedupOverwrite"),
                             "keep_both" to kfTr("migrate.dedupKeepBoth")
                         ).forEach { (policy, label) ->
                             val selected = migrationDedupPolicy == policy
@@ -1589,7 +1610,6 @@ fun IdentitySecurityScreen(
                             } catch (e: Throwable) {
                                 MigrationCommitReport(
                                     importedCount = 0,
-                                    updatedCount = 0,
                                     skippedCount = 0,
                                     failedCount = preview.items.size.coerceAtLeast(1),
                                     createdVaultsCount = 0,
@@ -1605,14 +1625,13 @@ fun IdentitySecurityScreen(
                                 !controller.uiState.value.isUnlocked
                             ) return@launch
                             val msg = when {
-                                report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0 ->
+                                report.failedCount > 0 && report.importedCount == 0 && report.skippedCount == 0 ->
                                     KeyfoldI18n.tr(context, "migrate.commitFailed", "failed" to report.failedCount)
                                 report.failedCount > 0 || report.refreshFailed ->
                                     KeyfoldI18n.tr(
                                         context,
                                         if (report.refreshFailed) "migrate.commitRefreshFailed" else "migrate.commitPartial",
                                         "imported" to report.importedCount,
-                                        "updated" to report.updatedCount,
                                         "skipped" to report.skippedCount,
                                         "failed" to report.failedCount
                                     )
@@ -1621,7 +1640,6 @@ fun IdentitySecurityScreen(
                                         context,
                                         "migrate.commitSuccess",
                                         "imported" to report.importedCount,
-                                        "updated" to report.updatedCount,
                                         "skipped" to report.skippedCount
                                     )
                             }
@@ -1684,13 +1702,12 @@ fun IdentitySecurityScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val summaryMsg = when {
-                        report.failedCount > 0 && report.importedCount == 0 && report.updatedCount == 0 && report.skippedCount == 0 ->
+                        report.failedCount > 0 && report.importedCount == 0 && report.skippedCount == 0 ->
                             kfTr("migrate.commitFailed", "failed" to report.failedCount)
                         report.failedCount > 0 || report.refreshFailed ->
                             kfTr(
                                 if (report.refreshFailed) "migrate.commitRefreshFailed" else "migrate.commitPartial",
                                 "imported" to report.importedCount,
-                                "updated" to report.updatedCount,
                                 "skipped" to report.skippedCount,
                                 "failed" to report.failedCount
                             )
@@ -1698,7 +1715,6 @@ fun IdentitySecurityScreen(
                             kfTr(
                                 "migrate.commitSuccess",
                                 "imported" to report.importedCount,
-                                "updated" to report.updatedCount,
                                 "skipped" to report.skippedCount
                             )
                     }
@@ -1708,11 +1724,7 @@ fun IdentitySecurityScreen(
                             Text("• $err", color = palette.danger, fontSize = 12.sp)
                         }
                     }
-                    if (warnings.isNotEmpty()) {
-                        warnings.take(10).forEach { w ->
-                            Text("• $w", color = palette.pending, fontSize = 12.sp)
-                        }
-                    }
+                    MigrationWarnings(warnings, limit = 10)
                 }
             },
             confirmButton = {

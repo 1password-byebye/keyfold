@@ -27,6 +27,8 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
     case emptyRequiredFields
     case missingTitle
     case missingHost
+    case invalidDatabaseAddress
+    case invalidServerAddress
     case missingNoteBody
     case invalidDomain
     case duplicateUsername
@@ -48,6 +50,8 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
         case .emptyRequiredFields: return "请填写必填项"
         case .missingTitle: return "请填写名称"
         case .missingHost: return "请填写主机地址"
+        case .invalidServerAddress: return kfTr("editor.invalidServerAddress")
+        case .invalidDatabaseAddress: return kfTr("editor.invalidDatabaseAddress")
         case .missingNoteBody: return "请填写加密笔记或密钥正文"
         case .invalidDomain: return kfTr("editor.invalidDomain")
         case .duplicateUsername: return "这个用户名已存在，请打开原账号编辑"
@@ -2082,6 +2086,7 @@ public final class VaultController: ObservableObject {
         sections: [FieldSection]? = nil,
         passkeys: [PasskeyRecord]? = nil,
         deferRefresh: Bool = false,
+        importedFavorite: Bool? = nil,
         expectedBaseRevisionID: Data? = nil,
         skipPreSync: Bool = false,
         allowDuplicateUsername: Bool = false
@@ -2127,14 +2132,18 @@ public final class VaultController: ObservableObject {
                 .filter { !$0.isEmpty }
         }
 
-        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetGroupKey: String? = (itemKind == .login && !cleanDomains.isEmpty)
+        // Preserve the exact text used by core for duplicate detection.
+        let importing = exclusiveImport?.isWriting == true
+        let cleanUser = importing ? username : username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNotes = importing ? notes : notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only a username check or favorite inheritance needs the site's accounts.
+        let needsSiteAccounts = !allowDuplicateUsername || importedFavorite == nil
+        let targetGroupKey: String? = (needsSiteAccounts && itemKind == .login && !cleanDomains.isEmpty)
             ? DomainDirectory.registrableDomain(for: cleanDomains[0])
             : nil
         let existingSiteInVault = targetGroupKey.map { accounts(forGroupKey: $0, vaultID: resolvedVaultID) } ?? []
 
-        let rawTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTitle = importing ? title : title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTitle: String
         if !rawTitle.isEmpty {
             cleanTitle = rawTitle
@@ -2186,7 +2195,10 @@ public final class VaultController: ObservableObject {
         case .apiCredential:
             break
         case .server, .database:
-            guard !devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            if devMeta.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !RustMigrationCore.canSaveUnboundEndpoint(
+                   importWrite: importing, kind: itemKind, previous: oldItem
+               ) {
                 throw VaultActionError.missingHost
             }
         case .secureNote:
@@ -2198,11 +2210,17 @@ public final class VaultController: ObservableObject {
         let revBytes = try RustCryptoCore.generateRootKey()
         let now = Date()
 
-        let normalizedSections: [FieldSection]
+        var normalizedSections: [FieldSection]
         if let sections, !sections.isEmpty {
             normalizedSections = sections
         } else {
             normalizedSections = [FieldSection(name: "", fields: [])]
+        }
+
+        if itemKind == .database, exclusiveImport?.isWriting != true,
+           let old = oldItem, old.itemKind == .database,
+           let field = try RustMigrationCore.displacedDatabaseAddress(previous: old.devMeta, savedHost: devMeta.host) {
+            normalizedSections.append(FieldSection(fields: [field]))
         }
 
         let resolvedPasskeys: [PasskeyRecord] = itemKind == .login
@@ -2220,7 +2238,7 @@ public final class VaultController: ObservableObject {
             password: password,
             notes: cleanNotes,
             devMeta: devMeta,
-            isFavorite: oldItem?.isFavorite ?? existingSiteInVault.first?.isFavorite ?? false,
+            isFavorite: oldItem?.isFavorite ?? importedFavorite ?? existingSiteInVault.first?.isFavorite ?? false,
             sections: normalizedSections,
             passkeys: resolvedPasskeys,
             updatedAt: now,

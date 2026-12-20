@@ -425,6 +425,15 @@ pub fn passkey_autofill_domain(rp_id: &str) -> Option<String> {
 
 /// Strictly validates a bare lowercase ASCII hostname (no URL stripping).
 pub fn validate_normalized_host(clean: &str) -> Result<(), &'static str> {
+    if clean.split('.').any(|label| label.starts_with("xn--")) {
+        return Err("punycode_or_invalid_domain_blocked");
+    }
+    validate_ascii_hostname(clean)
+}
+
+/// A manually specified service can use its literal ASCII DNS name. It
+/// does not become an eligible password site by passing this syntax check.
+pub(crate) fn validate_ascii_hostname(clean: &str) -> Result<(), &'static str> {
     if clean.is_empty() || clean.len() > 253 || !clean.is_ascii() {
         return Err("invalid_or_non_ascii_domain");
     }
@@ -439,7 +448,7 @@ pub fn validate_normalized_host(clean: &str) -> Result<(), &'static str> {
         return Err("invalid_domain");
     }
     for label in labels {
-        if label.is_empty() || label.len() > 63 || label.starts_with("xn--") {
+        if label.is_empty() || label.len() > 63 {
             return Err("punycode_or_invalid_domain_blocked");
         }
         if label.starts_with('-') || label.ends_with('-') {

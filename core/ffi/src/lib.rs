@@ -37,6 +37,8 @@ const KF_ERR_PAIRING_EXPIRED: i32 = -11;
 const KF_ERR_PAIRING_CONSUMED: i32 = -12;
 const KF_ERR_INVALID_TOTP: i32 = -13;
 const KF_ERR_PRIMITIVE: i32 = -14;
+const KF_ERR_MIGRATION_TOO_MANY_ITEMS: i32 = -15;
+const KF_ERR_MIGRATION_INPUT_TOO_LARGE: i32 = -16;
 const KF_ERR_PANIC: i32 = -99;
 
 const KF_HIST_ALREADY_SEEN: i32 = 1;
@@ -919,9 +921,9 @@ pub extern "C" fn keyfold_migration_parse(
         let preview = reg
             .parse_for_provider(provider_id, filename, input)
             .map_err(|err| match err {
-                keyfold_migration::MigrationError::EmptyInput
-                | keyfold_migration::MigrationError::InputTooLarge
-                | keyfold_migration::MigrationError::TooManyItems => KF_ERR_INVALID_LENGTH,
+                keyfold_migration::MigrationError::EmptyInput => KF_ERR_INVALID_LENGTH,
+                keyfold_migration::MigrationError::InputTooLarge => KF_ERR_MIGRATION_INPUT_TOO_LARGE,
+                keyfold_migration::MigrationError::TooManyItems => KF_ERR_MIGRATION_TOO_MANY_ITEMS,
                 keyfold_migration::MigrationError::ProviderNotYetImplemented(_)
                 | keyfold_migration::MigrationError::UnknownProvider(_) => KF_ERR_PRIMITIVE,
                 _ => KF_ERR_MALFORMED_ENCODING,
@@ -1133,8 +1135,7 @@ pub extern "C" fn keyfold_merge_free(handle: *mut KeyfoldMergeHandle) {
     }));
 }
 
-/// `{"existing":[stored items],"incoming":[preview items]}` -> a JSON array with one boolean
-/// per incoming item: whether the vault already holds it.
+/// Preview duplicates using the same vault state as the merge load reply.
 #[unsafe(no_mangle)]
 pub extern "C" fn keyfold_merge_duplicate_flags(
     request_json_utf8: *const u8,
@@ -1303,40 +1304,183 @@ pub extern "C" fn keyfold_primary_protected_username_field_id() -> *const std::f
     ID_NUL.as_ptr().cast()
 }
 
-/// Resolves the effective network endpoint (`host`, RFC 3986 `uriHost`, `port`, single-line
-/// SSH `-J` `jumpHost`, and explicit-first Database `dbEngine`/`databaseName`/`defaultDbPort`)
-/// from a Server or Database item's display metadata (`F1255`/`F1256`/`F1271`/`F1291`).
+/// Whether a database or server save may retain an empty primary host.
 #[unsafe(no_mangle)]
-pub extern "C" fn keyfold_resolve_dev_endpoint(
-    host_utf8: *const u8,
-    host_len: usize,
-    port_utf8: *const u8,
-    port_len: usize,
-    jump_utf8: *const u8,
-    jump_len: usize,
-    db_engine_utf8: *const u8,
-    db_engine_len: usize,
-    db_name_utf8: *const u8,
-    db_name_len: usize,
-    out_json_utf8: *mut KeyfoldBuffer,
+pub extern "C" fn keyfold_can_save_unbound_endpoint(
+    import_write: bool,
+    same_kind: bool,
+    had_host: bool,
+) -> bool {
+    keyfold_migration::can_save_unbound_endpoint(import_write, same_kind, had_host)
+}
+
+/// Decide whether the custom field editor must retain literal whitespace.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_field_preserves_whitespace(
+    field_id_utf8: *const u8, field_id_len: usize, secret: bool,
+) -> bool {
+    let Ok(id) = (unsafe { read_utf8(field_id_utf8, field_id_len) }) else { return true };
+    keyfold_migration::RetainedFieldRole::from_field_id(id).preserves_whitespace(secret)
+}
+
+/// Validate an edited URL in the context of its retained field role.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_field_accepts_url_edit(
+    field_id_utf8: *const u8, field_id_len: usize, url_utf8: *const u8, url_len: usize,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(id) = (unsafe { read_utf8(field_id_utf8, field_id_len) }) else { return false };
+        let Ok(url) = (unsafe { read_utf8(url_utf8, url_len) }) else { return false };
+        keyfold_migration::RetainedFieldRole::from_field_id(id).accepts_url_edit(url)
+    })).unwrap_or(false)
+}
+
+/// Return the same surrogate identifier bytes as the file CXF writer.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_cxf_exchange_field_id(
+    field_id_utf8: *const u8, field_id_len: usize, index: usize, plain_text: bool, out_id: *mut KeyfoldBuffer,
 ) -> i32 {
     ffi_guard(|| {
-        let raw_host = unsafe { read_utf8(host_utf8, host_len)? };
-        let raw_port = unsafe { read_utf8(port_utf8, port_len)? };
-        let raw_jump = unsafe { read_utf8(jump_utf8, jump_len)? };
-        let raw_db_engine = unsafe { read_utf8(db_engine_utf8, db_engine_len)? };
-        let raw_db_name = unsafe { read_utf8(db_name_utf8, db_name_len)? };
-        let ep = keyfold_migration::resolve_dev_endpoint(raw_host, raw_port);
+        let id = unsafe { read_utf8(field_id_utf8, field_id_len)? };
+        let surrogate = keyfold_migration::RetainedFieldRole::from_field_id(id).exchange_field_id(index, plain_text);
+        unsafe { write_buffer(out_id, surrogate.unwrap_or_default().into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+fn connection_fields(json: &keyfold_migration::json::JsonValue) -> Result<Vec<(&str, &str)>, i32> {
+    let fields = json.get("fields").and_then(|v| v.as_array()).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+    fields.iter().map(|f| Some((f.get_str("id")?, f.get_str("value")?)))
+        .collect::<Option<Vec<_>>>().ok_or(KF_ERR_MALFORMED_ENCODING)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_resolve_ssh_connection(
+    request_utf8: *const u8, request_len: usize, out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_migration::json::{jstr, obj, parse_json};
+    ffi_guard(|| {
+        let request = unsafe { read_utf8(request_utf8, request_len)? };
+        let json = parse_json(request).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let get = |key: &str| json.get_str(key).ok_or(KF_ERR_MALFORMED_ENCODING);
+        let ssh = keyfold_migration::resolve_ssh_connection(
+            get("host")?, get("port")?, get("jumpHost")?, get("username")?, connection_fields(&json)?.into_iter(),
+        );
+        let out = obj(vec![
+            ("host", jstr(ssh.host)), ("port", jstr(ssh.port)),
+            ("displayPort", jstr(ssh.display_port)),
+            ("command", jstr(ssh.command)), ("hint", jstr(ssh.hint)),
+        ]);
+        unsafe { write_buffer(out_json_utf8, out.to_json_string().into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+/// Only for explicit, authorized CLI access. The returned environment
+/// contains secrets and must never be part of ordinary endpoint metadata.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_database_cli_environment(
+    request_utf8: *const u8, request_len: usize, out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_migration::json::{JsonValue, jstr, parse_json};
+    ffi_guard(|| {
+        let request = unsafe { read_utf8(request_utf8, request_len)? };
+        let json = parse_json(request).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let get = |key: &str| json.get_str(key).ok_or(KF_ERR_MALFORMED_ENCODING);
+        let base = endpoint_fields(&json)?;
+        let env = keyfold_migration::database_cli_environment(
+            base, connection_fields(&json)?.into_iter(), get("username")?, get("password")?, get("sslMode")?,
+        );
+        let out = JsonValue::Object(env.into_iter().map(|(k, v)| (k, jstr(v))).collect());
+        unsafe { write_buffer(out_json_utf8, out.to_json_string().into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+fn endpoint_fields(json: &keyfold_migration::json::JsonValue) -> Result<keyfold_migration::DatabaseFields<&str>, i32> {
+    let get = |key: &str| json.get_str(key).ok_or(KF_ERR_MALFORMED_ENCODING);
+    Ok(keyfold_migration::DatabaseFields {
+        host: get("host")?, port: get("port")?, db_engine: get("dbEngine")?, database_name: get("databaseName")?,
+    })
+}
+
+fn endpoint_editor(json: &keyfold_migration::json::JsonValue) -> Result<keyfold_migration::EndpointEditor, i32> {
+    use keyfold_migration::json::JsonValue;
+    let ids = json.get("fieldIds").and_then(JsonValue::as_array).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+    let ids = ids.iter().map(JsonValue::as_str).collect::<Option<Vec<_>>>().ok_or(KF_ERR_MALFORMED_ENCODING)?;
+    Ok(keyfold_migration::EndpointEditor::from_field_ids(ids))
+}
+
+/// Parse a changed address or retain displaced metadata on manual save.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_resolve_endpoint_edit(
+    request_utf8: *const u8, request_len: usize, out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_migration::json::{jstr, obj, parse_json};
+    ffi_guard(|| {
+        let request = unsafe { read_utf8(request_utf8, request_len)? };
+        let json = parse_json(request).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let previous = endpoint_fields(json.get("previous").ok_or(KF_ERR_MALFORMED_ENCODING)?)?;
+        let editor = endpoint_editor(&json)?;
+        let out = if let Some(address) = json.get_str("serverAddress") {
+            editor.parse_server_address(previous.host, previous.port, address).map(|parsed| {
+                obj(vec![
+                    ("host", jstr(parsed.host)), ("port", jstr(parsed.port)), ("username", jstr(parsed.username)),
+                ])
+            })
+        } else if let Some(address) = json.get_str("address") {
+            let engine = json.get_str("dbEngine").ok_or(KF_ERR_MALFORMED_ENCODING)?;
+            let ssl = json.get_str("sslMode").ok_or(KF_ERR_MALFORMED_ENCODING)?;
+            editor.parse_database_address(previous, address, engine, ssl).map(|result| {
+                let f = result.fields;
+                obj(vec![
+                    ("host", jstr(f.host)), ("port", jstr(f.port)),
+                    ("dbEngine", jstr(f.db_engine)), ("databaseName", jstr(f.database_name)),
+                    ("username", jstr(result.username)), ("password", jstr(result.password)),
+                    ("sslMode", jstr(result.ssl_mode)),
+                ])
+            })
+        } else {
+            let host = json.get_str("savedHost").ok_or(KF_ERR_MALFORMED_ENCODING)?;
+            keyfold_migration::displaced_database_address(previous, host).map(|f| obj(vec![
+                ("id", jstr(f.retained_role.new_field_id())),
+                ("fieldType", jstr(&f.field_type)), ("label", jstr(&f.label)), ("value", jstr(&f.value)),
+            ]))
+        }.map_or_else(|| "{}".to_string(), |value| value.to_json_string());
+        unsafe { write_buffer(out_json_utf8, out.into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+/// Resolve display metadata with field identifiers only. The ordinary
+/// endpoint request contains neither concealed fields nor their values.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_display_dev_endpoint(
+    request_utf8: *const u8, request_len: usize, out_json_utf8: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let request = unsafe { read_utf8(request_utf8, request_len)? };
+        let json = keyfold_migration::json::parse_json(request).ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        let fields = endpoint_fields(&json)?;
+        let (raw_host, raw_port) = (fields.host, fields.port);
+        let raw_jump = json.get_str("jumpHost").ok_or(KF_ERR_MALFORMED_ENCODING)?;
         let jump_host = keyfold_migration::resolve_dev_jump_host(raw_jump);
-        let db = keyfold_migration::resolve_dev_database(raw_host, raw_db_engine, raw_db_name);
+        let db = endpoint_editor(&json)?.display_database(fields);
+        let ep = db.endpoint(raw_host, raw_port);
         let json = keyfold_migration::json::obj(vec![
             ("host", keyfold_migration::json::jstr(&ep.host)),
             ("uriHost", keyfold_migration::json::jstr(&ep.uri_host)),
             ("port", keyfold_migration::json::jstr(&ep.port)),
+            ("dbDisplayPort", keyfold_migration::json::jstr(ep.display_port(raw_port))),
+            ("serverPort", keyfold_migration::json::jstr(&keyfold_migration::resolve_dev_endpoint(raw_host, raw_port).port)),
             ("jumpHost", keyfold_migration::json::jstr(&jump_host)),
             ("dbEngine", keyfold_migration::json::jstr(&db.db_engine)),
             ("databaseName", keyfold_migration::json::jstr(&db.database_name)),
+            ("dbUriPath", keyfold_migration::json::jstr(db.uri_path())),
             ("defaultDbPort", keyfold_migration::json::jstr(db.default_port)),
+            ("dbScheme", keyfold_migration::json::jstr(&db.scheme)),
+            ("dbAuthority", keyfold_migration::json::jstr(db.authority(&ep))),
+            ("dbHostPrefix", keyfold_migration::json::jstr(db.host_prefix())),
         ])
         .to_json_string();
         unsafe { write_buffer(out_json_utf8, json.into_bytes())? };

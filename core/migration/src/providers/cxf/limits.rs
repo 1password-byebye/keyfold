@@ -3,6 +3,7 @@
 use crate::MigrationError;
 
 pub(super) const MAX_CXF_WARNINGS: usize = 2048;
+const TRUNCATED: &str = "warnings_truncated:additional_migration_warnings_omitted";
 
 pub(super) const MAX_CXF_WARNING_CHARS: usize = 384;
 
@@ -55,8 +56,29 @@ pub(crate) fn push_bounded_warning(warnings: &mut Vec<String>, msg: String) {
         };
         warnings.push(bounded);
     } else if warnings.len() == MAX_CXF_WARNINGS {
-        warnings.push("warnings_truncated:additional_migration_warnings_omitted".to_string());
+        warnings.push(TRUNCATED.into());
     }
+}
+
+/// One example of each confirmed omission takes precedence over
+/// ordinary validation messages, even if the warning budget is full.
+pub(crate) fn prioritize_warning(warnings: &mut Vec<String>, message: String) {
+    let after_notice = usize::from(warnings.first().is_some_and(|w| w == NOTICE));
+    warnings.insert(after_notice, message);
+    if warnings.len() > MAX_CXF_WARNINGS {
+        warnings.truncate(MAX_CXF_WARNINGS);
+        warnings.push(TRUNCATED.into());
+    }
+}
+
+const NOTICE: &str = "credential_not_imported";
+
+/// A refusal carries its own cause, independent of the order of audit diagnostics.
+pub(super) fn note_rejected_credential(warnings: &mut Vec<String>, issue: crate::providers::InputIssue, title: &str) {
+    if !warnings.first().is_some_and(|w| w == NOTICE) {
+        prioritize_warning(warnings, NOTICE.into());
+    }
+    issue.warn(title, warnings);
 }
 
 #[cfg(test)]

@@ -823,7 +823,7 @@ import Testing
     #expect(akItem.quickCopySnippet?.value.contains("export OSS_ACCESS_KEY_ID='LTAI5tKeyfoldProdAK001'") == true)
     #expect(akItem.quickCopySnippet?.value.contains("export OSS_SECRET_ACCESS_KEY='SuperSecretSKValue99887766'") == true)
     #expect(serverItem.quickCopySnippet?.value == "ssh -J bastion.internal deploy@10.24.0.15 -p 2222")
-    #expect(dbItem.quickCopySnippet?.value == "postgresql://orders_rw:PgStrongSecret#88@pg-prod.internal:5432/orders_prod?sslmode=require")
+    #expect(dbItem.quickCopySnippet == nil)
     #expect(noteItem.quickCopySnippet?.value == "STRIPE_WEBHOOK_SECRET=whsec_keyfold_secret_123")
 
     // Category filtering & search across devMeta
@@ -1060,26 +1060,75 @@ import Testing
     #expect(OTPAuthParser.parse(ghOtpVal)?.secret == "JBSWY3DPEHPK3PXP")
 }
 
-@Test func consolidatedServerAndDatabaseAddressParsingPreservesHiddenFields() {
+@Test func editingAFieldKeepsLiteralNamesAndSecrets() throws {
+    let id = try #require(UUID(uuidString: "6B667572-6C0F-4000-8000-000000000001"))
+    let name = ExtraField(id: id, type: .text, label: "Renamed")
+    #expect(name.editedValue(" Sales ") == " Sales ")
+    #expect(name.editedValue(" ") == " ")
+    #expect(ExtraField(type: .text, label: "databaseName").editedValue(" Sales ") == "Sales")
+    #expect(ExtraField(type: .password, label: "Secret").editedValue(" ") == " ")
+}
+
+@Test func connectionWarningsKeepTheFullItemTitle() {
+    let message = MigrationSummaryDTO.warningMessage("multiple_connections:DB:Ops")
+    #expect(message.contains("DB:Ops") && !message.contains("multiple_connections"))
+    let protected = MigrationSummaryDTO.warningMessage("url_embedded_userinfo:DB:Ops")
+    #expect(protected.contains("DB:Ops") && !protected.contains("url_embedded_userinfo"))
+    let user = MigrationSummaryDTO.warningMessage("retained_values:conflicting_api_username:DB:Ops")
+    let provider = MigrationSummaryDTO.warningMessage("retained_values:conflicting_api_provider:DB:Ops")
+    #expect(user.contains("DB:Ops") && user.contains(kfTr("migrate.reviewField.conflicting_api_username")))
+    #expect(provider.contains("DB:Ops") && provider.contains(kfTr("migrate.reviewField.conflicting_api_provider")))
+    #expect(user != provider)
+    for reason in [
+        "host", "port", "jump_host", "invalid_url_scope", "invalid_totp", "malformed_credential",
+        "password_history_not_migrated", "unreadable_item", "account_credentials",
+        "malformed_account_items", "malformed_credentials_container", "unreadable_credential",
+        "rejected_passkey", "malformed_api_key", "malformed_basic_auth", "unsupported_type",
+        "totp_without_secret", "rejected_totp", "conflicting_totp_params", "partial_totp", "rejected_credential",
+        "empty_item", "passkey_conflict", "truncated_csv_row", "invalid_csv_quote",
+        "unexpected_csv_data", "missing_password_column", "unknown_csv_column", "additional_password",
+        "additional_column", "android_app_scope", "multiple_collection_membership", "unresolved_collection_link",
+    ] {
+        let reminder = MigrationSummaryDTO.warningMessage("review_input:\(reason):DB:Ops")
+        #expect(reminder == kfTr("migrate.reviewInput." + reason, ["title": "DB:Ops"]))
+        #expect(reminder.contains("DB:Ops"))
+    }
+    let outside = MigrationSummaryDTO.warningMessage("review_input:document_credentials:")
+    #expect(outside.contains("CXF") && !outside.contains("document_credentials"))
+    let empty = MigrationSummaryDTO.warningMessage("empty_password_conflict:DB:Ops")
+    #expect(empty == kfTr("migrate.emptyPasswordConflict", ["title": "DB:Ops"]))
+    let untitled = MigrationSummaryDTO.warningMessage("retained_values:conflicting_wifi_secret:")
+    #expect(untitled.contains(kfTr("migrate.untitledItem")))
+    #expect(MigrationSummaryDTO.warningMessage("credential_not_imported") == kfTr("migrate.credentialSkipped"))
+    #expect(MigrationSummaryDTO.warningMessage("other:DB:Ops") == "other:DB:Ops")
+}
+
+@Test func consolidatedServerAndDatabaseAddressParsingPreservesHiddenFields() throws {
+    let malformed = RustMigrationCore.resolveDevEndpoint(host: "db.example", port: "70000")
+    #expect(malformed.dbDisplayPort == "70000")
+    #expect(malformed.port.isEmpty)
+
     // 1. Server host[:port] + optional user@ extraction + preserving jumpHost/sshPublicKey
     let existingSrv = DevCredentialMeta(host: "10.0.0.1", port: "2222", sshPublicKey: "ssh-ed25519 AAAA", jumpHost: "bastion.corp")
     #expect(existingSrv.formattedServerAddress == "10.0.0.1:2222")
 
-    let parsedSrv = existingSrv.applyingServerAddress("ssh://deploy@10.24.0.15:2200", currentUsername: "")
+    let parsedSrv = try existingSrv.applyingServerAddress("ssh://deploy@10.24.0.15:2200", currentUsername: "")
     #expect(parsedSrv.meta.host == "10.24.0.15")
     #expect(parsedSrv.meta.port == "2200")
     #expect(parsedSrv.username == "deploy")
     #expect(parsedSrv.meta.jumpHost == "bastion.corp")
     #expect(parsedSrv.meta.sshPublicKey == "ssh-ed25519 AAAA")
 
-    let defaultPortSrv = existingSrv.applyingServerAddress("prod-02.internal", currentUsername: "ops")
+    let supplemented = try DevCredentialMeta(port: "2222").applyingServerAddress("app.example", currentUsername: "ops")
+    #expect(supplemented.meta.formattedServerAddress == "app.example:2222")
+    let defaultPortSrv = try existingSrv.applyingServerAddress("prod-02.internal", currentUsername: "ops")
     #expect(defaultPortSrv.meta.host == "prod-02.internal")
     #expect(defaultPortSrv.meta.port == "22")
     #expect(defaultPortSrv.username == "ops")
     #expect(defaultPortSrv.meta.formattedServerAddress == "prod-02.internal")
 
     // IPv6 host + port
-    let ipv6Srv = DevCredentialMeta().applyingServerAddress("[2001:db8::1]:2222", currentUsername: "root")
+    let ipv6Srv = try DevCredentialMeta().applyingServerAddress("[2001:db8::1]:2222", currentUsername: "root")
     #expect(ipv6Srv.meta.host == "2001:db8::1")
     #expect(ipv6Srv.meta.port == "2222")
     #expect(ipv6Srv.meta.formattedServerAddress == "[2001:db8::1]:2222")
@@ -1088,13 +1137,13 @@ import Testing
     let existingDb = DevCredentialMeta(host: "pg-old.internal", port: "5432", dbEngine: "PostgreSQL", databaseName: "orders", sslMode: "verify-full")
     #expect(existingDb.formattedDatabaseAddress == "pg-old.internal:5432/orders")
 
-    let simpleDb = existingDb.applyingDatabaseAddress("db.prod:5433/billing", selectedEngine: "PostgreSQL", currentUsername: "rw", currentPassword: "secret")
+    let simpleDb = try existingDb.applyingDatabaseAddress("db.prod:5433/billing", selectedEngine: "PostgreSQL", currentUsername: "rw", currentPassword: "secret")
     #expect(simpleDb.meta.host == "db.prod")
     #expect(simpleDb.meta.port == "5433")
     #expect(simpleDb.meta.databaseName == "billing")
     #expect(simpleDb.meta.sslMode == "verify-full")
 
-    let dsnDb = DevCredentialMeta().applyingDatabaseAddress(
+    let dsnDb = try DevCredentialMeta().applyingDatabaseAddress(
         "postgresql://admin:P%40ss@pg-prod.internal:5432/orders_prod?sslmode=require",
         selectedEngine: "MySQL",
         currentUsername: "",
@@ -1108,7 +1157,7 @@ import Testing
     #expect(dsnDb.username == "admin")
     #expect(dsnDb.password == "P@ss")
 
-    let portInferred = DevCredentialMeta().applyingDatabaseAddress("mysql.internal:3306/shop", currentUsername: "root", currentPassword: "pw")
+    let portInferred = try DevCredentialMeta().applyingDatabaseAddress("mysql.internal:3306/shop", currentUsername: "root", currentPassword: "pw")
     #expect(portInferred.meta.dbEngine == "MySQL")
     #expect(portInferred.meta.host == "mysql.internal")
     #expect(portInferred.meta.port == "3306")

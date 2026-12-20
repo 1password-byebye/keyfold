@@ -11,18 +11,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::csv_parser::{ImportCsv, OTP_HEADERS};
-use crate::domain::suggest_platform_name;
-use crate::json::JsonValue;
+use crate::json::{JsonValue, is_empty_json_value};
+use super::InputIssue;
 use crate::providers::cxf::{
     extract_host_and_port_from_url, fallback_otp_is_damaged, format_totp_value,
     push_bounded_warning, truncate_warn_label,
 };
 use crate::providers::urls::{
-    WholeUrls, address_lines, extract_url_path_trimmed, has_shown_host, parse_strict_port,
+    StructuredUrls, WholeUrls, address_lines, parse_strict_port, represented_by_ssh, shown_structured_host_lines,
+    shown_structured_jump_host_lines,
     shown_endpoint, shown_host, shown_jump_host, shown_location, split_url_list,
-    url_has_embedded_userinfo, url_location_only,
+    url_has_embedded_userinfo,
 };
-use crate::zip_inflate::{extract_zip_entry, looks_like_zip};
+use crate::zip_inflate::{ZipError, extract_zip_entry, looks_like_zip};
 use crate::{
     MAX_MIGRATION_ITEMS, MigratedDevMeta, MigratedExtraField, MigratedFieldSection,
     MigratedVaultItem, MigrationError, MigrationPreview, MigrationProviderDescriptor,
@@ -32,7 +33,7 @@ use crate::{
 /// Splits a 1Password URL value on `,` / `;` / line breaks while preserving non-empty
 /// separator-only address lines (e.g. `;`, `, ;`, or `;\nhttps://bank.example`) as unparseable
 /// tokens so [`WholeUrls::read_sites`] keeps `Original URL` and marks the scope damaged (`F1195`/`F1211`).
-fn split_1password_urls(raw: &str) -> Vec<&str> {
+pub(super) fn split_1password_urls(raw: &str) -> Vec<&str> {
     let mut out = Vec::new();
     for line in raw.split(['\n', '\r']) {
         let trimmed = line.trim();
@@ -66,9 +67,59 @@ fn onepassword_url_has_embedded_userinfo(raw: &str) -> bool {
 
 #[derive(Default)]
 struct ServerHostEndpoints {
+    retained_host: bool,
+    conflicting_settings: bool,
     inline_port: Option<(String, String)>,
+    rejected_host_title: Option<String>,
     extra_addrs: Vec<String>,
+    database_addrs: Vec<String>,
     extra_jump_addrs: Vec<String>,
+}
+
+impl ServerHostEndpoints {
+    // Only the visible addresses from this 1Password host field are
+    // eligible. Reserved host roles may contain private source data.
+    fn fallback_title(&mut self) -> Option<String> {
+        self.rejected_host_title.take().or_else(||
+            super::urls::stable_shown_host(self.database_addrs.iter().map(String::as_str)))
+    }
+}
+
+/// Apply one host precedence rule to CLI, 1PUX and CSV. A concealed
+/// primary host is already represented by its protected field. Independent
+/// URLs can still identify services but cannot fill that slot.
+fn finalize_item_urls(
+    item_kind: &str,
+    output: &mut MigratedDevMeta,
+    raw_urls: &[String],
+    endpoints: ServerHostEndpoints,
+    fields: &mut Vec<MigratedExtraField>,
+    sections: &mut [MigratedFieldSection],
+) {
+    if !matches!(item_kind, "server" | "database") {
+        preserve_1password_non_server_ports(item_kind, raw_urls, fields);
+        return;
+    }
+    let mut whole = WholeUrls::default();
+    let mut connection = super::database::ConnectionInput::read(
+        super::database::ConnectionSource::External, item_kind, output, sections, fields, &mut whole,
+    );
+    let dev_meta = &mut connection.meta;
+    let database_host = whole.show_server_databases(&endpoints.database_addrs, !dev_meta.host.is_empty(), fields);
+    let candidates = if endpoints.retained_host || endpoints.conflicting_settings || database_host {
+        for url in raw_urls.iter().flat_map(|u| split_1password_urls(u)) {
+            whole.show_supplemental_endpoint(item_kind, url, fields);
+        }
+        &[][..]
+    } else {
+        raw_urls
+    };
+    if item_kind == "server" {
+        finalize_server_host_and_port(dev_meta, &output.jump_host, candidates, endpoints, fields, &mut whole);
+    } else {
+        finalize_database_host_and_port(dev_meta, connection.protected_port, candidates, &endpoints.extra_addrs, fields, &mut whole);
+    }
+    connection.publish(output, sections, fields, &whole);
 }
 
 /// Completes a 1Password Server item's host and port from its selected structured host and
@@ -77,14 +128,19 @@ struct ServerHostEndpoints {
 /// (`F1209`/`F1212`/`F1213`/`F1219`/`F1221`/`F1222`).
 fn finalize_server_host_and_port(
     dev_meta: &mut MigratedDevMeta,
-    domains: &[String],
+    primary_jump: &str,
     raw_urls: &[String],
     server_endpoints: ServerHostEndpoints,
     ungrouped_fields: &mut Vec<MigratedExtraField>,
-    allow_unparsed_location_fallback: bool,
+    whole: &mut WholeUrls,
 ) {
     let mut host_inline_port = server_endpoints.inline_port;
-    let split_addrs: Vec<&str> = raw_urls.iter().flat_map(|u| split_1password_urls(u)).collect();
+    let (split_addrs, database_addrs) = super::database::split_server_addresses(
+        raw_urls.iter().flat_map(|u| split_1password_urls(u)),
+    );
+    for address in database_addrs {
+        whole.show(address, "Database URL", ungrouped_fields);
+    }
     if dev_meta.host.is_empty() {
         // Select the first valid network endpoint in source priority order (including single-label
         // intranet & IPv6 endpoints excluded from web autofill `domains`, `F1278`).
@@ -93,15 +149,6 @@ fn finalize_server_host_and_port(
             .find_map(|&addr| extract_host_and_port_from_url(addr))
         {
             dev_meta.host = host;
-        } else if let Some(primary_domain) = domains.first() {
-            dev_meta.host = primary_domain.clone();
-        } else if let Some(&first_addr) = split_addrs.first() {
-            let shown = shown_host(first_addr);
-            if !shown.is_empty() {
-                dev_meta.host = shown;
-            } else if allow_unparsed_location_fallback {
-                dev_meta.host = url_location_only(first_addr);
-            }
         }
     }
     let dev_host_norm = extract_host_and_port_from_url(&dev_meta.host)
@@ -112,38 +159,16 @@ fn finalize_server_host_and_port(
     // `host_inline_port` when absent, and EVERY other valid address not expressible by
     // `(dev_meta.host, dev_meta.port)` — with or without an explicit port — is preserved as a
     // sanitized plaintext `Server URL` (excluding any embedded userinfo already kept whole).
-    let mut extra_server_urls: Vec<String> = Vec::new();
-    if !dev_host_norm.is_empty() {
-        for &addr in &split_addrs {
-            if let Some((addr_host, port_opt)) = extract_host_and_port_from_url(addr) {
-                if addr_host.eq_ignore_ascii_case(&dev_host_norm) {
-                    if let Some(p) = port_opt {
-                        if host_inline_port.is_none() {
-                            host_inline_port = Some((p, addr.to_string()));
-                        } else {
-                            extra_server_urls.push(addr.to_string());
-                        }
-                    }
-                } else {
-                    extra_server_urls.push(addr.to_string());
-                }
-            }
-        }
+    if host_inline_port.is_none() && !dev_host_norm.is_empty() {
+        host_inline_port = split_addrs.iter().find_map(|&address| {
+            let (host, port) = extract_host_and_port_from_url(address)?;
+            let port = port?;
+            host.eq_ignore_ascii_case(&dev_host_norm).then(|| (port, address.to_string()))
+        });
     }
-    let mut shown_urls: BTreeSet<String> = BTreeSet::new();
     let mut push_server_url = |raw_addr: &str| {
         if !onepassword_url_has_embedded_userinfo(raw_addr) {
-            let shown = url_location_only(raw_addr);
-            if !shown.is_empty() && shown_urls.insert(shown.clone()) {
-                ungrouped_fields.push(MigratedExtraField {
-                    field_type: "url".to_string(),
-                    label: "Server URL".to_string(),
-                    value: shown,
-                    region: String::new(),
-                    postal: String::new(),
-                    is_primary_username: false,
-                });
-            }
+            whole.show(raw_addr, "Server URL", ungrouped_fields);
         }
     };
     if let Some((inline_port, raw_host_val)) = host_inline_port {
@@ -156,44 +181,18 @@ fn finalize_server_host_and_port(
     if dev_meta.port.is_empty() && !dev_meta.host.is_empty() {
         dev_meta.port = "22".to_string();
     }
-    for raw_addr in extra_server_urls {
-        if let Some((addr_host, port_opt)) = extract_host_and_port_from_url(&raw_addr) {
-            let covered_by_primary = addr_host.eq_ignore_ascii_case(&dev_host_norm)
-                && (port_opt.is_none() || port_opt.as_deref() == Some(dev_meta.port.trim()));
-            if !covered_by_primary {
-                push_server_url(&raw_addr);
+    // Raw URLs and extra structured hosts obey the same coverage rule.
+    for raw_addr in split_addrs.into_iter().chain(server_endpoints.extra_addrs.iter().map(String::as_str)) {
+        if let Some((addr_host, port_opt)) = extract_host_and_port_from_url(raw_addr) {
+            let covered = addr_host.eq_ignore_ascii_case(&dev_host_norm)
+                && (port_opt.is_none() || port_opt.as_deref() == Some(dev_meta.port.trim()))
+                && represented_by_ssh(raw_addr);
+            if !covered {
+                push_server_url(raw_addr);
             }
         }
     }
-    // Preserve additional endpoints from a multi-address structured `Host` list (`F1221`) that
-    // cannot be expressed by `(dev_meta.host, dev_meta.port)` alone (excluding userinfo).
-    for raw_addr in server_endpoints.extra_addrs {
-        if let Some((addr_host, port_opt)) = extract_host_and_port_from_url(&raw_addr) {
-            let covered_by_primary = addr_host.eq_ignore_ascii_case(&dev_host_norm)
-                && (port_opt.is_none() || port_opt.as_deref() == Some(dev_meta.port.trim()));
-            if !covered_by_primary {
-                push_server_url(&raw_addr);
-            }
-        }
-    }
-    // Preserve additional sanitized addresses from a multi-address `JumpHost` list without
-    // leaving newlines inside `dev_meta.jump_host` (`F1271`).
-    let mut seen_jumps: BTreeSet<String> = BTreeSet::new();
-    if !dev_meta.jump_host.is_empty() {
-        seen_jumps.insert(dev_meta.jump_host.clone());
-    }
-    for extra_jump in server_endpoints.extra_jump_addrs {
-        if !extra_jump.is_empty() && seen_jumps.insert(extra_jump.clone()) {
-            ungrouped_fields.push(MigratedExtraField {
-                field_type: "text".to_string(),
-                label: "Additional Jump Host".to_string(),
-                value: extra_jump,
-                region: String::new(),
-                postal: String::new(),
-                is_primary_username: false,
-            });
-        }
-    }
+    super::urls::append_jump_alternatives(primary_jump, &server_endpoints.extra_jump_addrs, ungrouped_fields);
 }
 
 /// Applies a display/preservation helper per individual address in a 1Password `,`/`;`-separated
@@ -222,32 +221,31 @@ fn shown_1password_addrs(
 fn shown_1password_host_addrs(
     val: &str,
     host_urls: &mut Vec<String>,
-    show_one: fn(&str, &mut Vec<String>) -> String,
+    slot: StructuredSlot,
 ) -> (String, bool) {
+    let show_lines = if slot == StructuredSlot::JumpHost {
+        shown_structured_jump_host_lines
+    } else {
+        shown_structured_host_lines
+    };
     let parts = split_1password_urls(val);
     if parts.is_empty() {
-        if val.trim().is_empty() {
-            return (String::new(), false);
-        }
-        let shown = show_one(val, host_urls);
-        if !has_shown_host(&shown) {
-            host_urls.push(val.to_string());
-            return (String::new(), true);
-        }
-        return (shown, false);
+        return show_lines(val, host_urls);
     }
     let mut kept = Vec::with_capacity(parts.len());
     let mut damaged = false;
     for part in parts {
-        let shown = show_one(part, host_urls);
-        if !part.trim().is_empty() && !has_shown_host(&shown) {
-            host_urls.push(part.to_string());
-            damaged = true;
-        } else if !shown.is_empty() {
+        let (shown, bad) = show_lines(part, host_urls);
+        damaged |= bad;
+        if !shown.is_empty() {
             kept.push(shown);
         }
     }
     (kept.join("\n"), damaged)
+}
+
+pub(super) fn invalid_jump_list(value: &str) -> bool {
+    shown_1password_host_addrs(value, &mut Vec::new(), StructuredSlot::JumpHost).1
 }
 
 /// Keeps every address of one item that says more than a site (a user name or password, a
@@ -259,31 +257,22 @@ fn shown_1password_host_addrs(
 /// and are kept whole like the others when they say more than the host that was taken.
 fn read_item_urls(
     urls: &[String],
-    host_urls: &[String],
-    allow_endpoint_hosts: bool,
+    host_urls: StructuredUrls,
+    item_kind: &str,
     fields: &mut Vec<MigratedExtraField>,
-    title: &str,
-    source_id: &str,
-    warnings: &mut Vec<String>,
+    notices: &mut super::ItemNotices,
 ) -> (Vec<String>, bool) {
-    let warn_label = truncate_warn_label(match (title.is_empty(), source_id.is_empty()) {
-        (false, _) => title,
-        (true, false) => source_id,
-        (true, true) => "(untitled)",
-    });
     let mut whole = WholeUrls::default();
+    let auxiliary = host_urls.keep_primary(item_kind == "database", &mut whole, fields, notices);
     // 1Password lists several addresses in one value, separated by commas or semicolons.
     let sites = whole.read_sites_with_endpoint_hosts(
         urls.iter().flat_map(|u| split_1password_urls(u)),
-        allow_endpoint_hosts,
+        matches!(item_kind, "server" | "database"),
         fields,
-        &warn_label,
-        warnings,
+        notices,
     );
-    for url in host_urls {
-        for part in split_1password_urls(url) {
-            whole.keep(part, fields, &warn_label, warnings);
-        }
+    for url in auxiliary {
+        whole.keep_auxiliary(&url, fields, notices);
     }
     sites
 }
@@ -295,87 +284,31 @@ fn read_item_urls(
 /// as a sanitized plaintext `Database URL` — whether or not an explicit port was written (`F1279`/`F1290`).
 fn finalize_database_host_and_port(
     dev_meta: &mut MigratedDevMeta,
-    domains: &[String],
+    protected_port: bool,
     raw_urls: &[String],
     extra_db_addrs: &[String],
     fields: &mut Vec<MigratedExtraField>,
-    allow_unparsed_location_fallback: bool,
+    whole: &mut WholeUrls,
 ) {
-    let split_addrs: Vec<&str> = raw_urls.iter().flat_map(|u| split_1password_urls(u)).collect();
-    if dev_meta.host.trim().is_empty() {
-        if let Some((addr, host, port_opt)) = split_addrs.iter().find_map(|&addr| {
-            extract_host_and_port_from_url(addr).map(|(h, p)| (addr, h, p))
-        }) {
-            dev_meta.host = host;
-            let path = extract_url_path_trimmed(addr);
-            if dev_meta.database_name.trim().is_empty() && !path.is_empty() {
-                dev_meta.database_name = path.clone();
-            }
-            if dev_meta.db_engine.trim().is_empty()
-                && let Some(eng) = crate::infer_db_engine_from_url(addr)
-            {
-                dev_meta.db_engine = eng.to_string();
-            }
-            let path_matches = path.is_empty()
-                || dev_meta.database_name.trim().is_empty()
-                || path == dev_meta.database_name.trim();
-            if dev_meta.port.trim().is_empty()
-                && path_matches
-                && let Some(p) = port_opt
-            {
-                dev_meta.port = p;
-            }
-        } else if let Some(primary_domain) = domains.first() {
-            dev_meta.host = primary_domain.clone();
-        } else if let Some(&first_addr) = split_addrs.first() {
-            let shown = shown_host(first_addr);
-            if !shown.is_empty() {
-                dev_meta.host = shown;
-            } else if allow_unparsed_location_fallback {
-                dev_meta.host = url_location_only(first_addr);
-            }
-        }
-    }
-
-    let mut primary_ep = crate::resolve_dev_endpoint(&dev_meta.host, &dev_meta.port);
-    let primary_db =
-        crate::resolve_dev_database(&dev_meta.host, &dev_meta.db_engine, &dev_meta.database_name);
-    if dev_meta.port.trim().is_empty() && primary_ep.port.is_empty() && !primary_ep.host.is_empty() {
-        for &addr in &split_addrs {
-            if let Some((addr_host, Some(p))) = extract_host_and_port_from_url(addr)
-                && addr_host.eq_ignore_ascii_case(&primary_ep.host)
-            {
-                let addr_path = extract_url_path_trimmed(addr);
-                if addr_path.is_empty() || addr_path == primary_db.database_name {
-                    dev_meta.port = p;
-                    primary_ep = crate::resolve_dev_endpoint(&dev_meta.host, &dev_meta.port);
-                    break;
-                }
-            }
-        }
-    }
-
-    let mut whole = WholeUrls::default();
-    for raw_addr in split_addrs
-        .iter()
-        .copied()
-        .chain(extra_db_addrs.iter().map(String::as_str))
-    {
-        if onepassword_url_has_embedded_userinfo(raw_addr) {
+    // Invalid locations have already been retained by WholeUrls. They cannot
+    // declare a service or supply a host through a display-only fallback.
+    let split_addrs = raw_urls.iter().flat_map(|u| split_1password_urls(u));
+    let parse = |address| extract_host_and_port_from_url(address)
+        .map(|(host, port)| (address, host, port));
+    let candidates: Vec<_> = split_addrs.filter_map(parse).collect();
+    let database = crate::providers::database::PrimaryDatabase::prepare(dev_meta, protected_port, fields, whole);
+    let primary = database.map(|db| db.complete(
+        dev_meta, candidates.iter().map(|(url, host, port)| (*url, host.as_str(), port.as_deref())),
+        std::iter::empty(), fields, whole,
+    ));
+    let extra = extra_db_addrs.iter().map(String::as_str).filter_map(parse);
+    for (raw_addr, host, port) in candidates.into_iter().chain(extra) {
+        let Some(primary) = &primary else {
+            whole.show_supplemental_endpoint("database", raw_addr, fields);
             continue;
-        }
-        if let Some((addr_host, port_opt)) = extract_host_and_port_from_url(raw_addr) {
-            let addr_path = extract_url_path_trimmed(raw_addr);
-            let same_host = !primary_ep.host.is_empty()
-                && addr_host.eq_ignore_ascii_case(&primary_ep.host);
-            let same_port = match port_opt.as_deref() {
-                None => true,
-                Some(p) => !primary_ep.port.is_empty() && p == primary_ep.port,
-            };
-            let same_path = addr_path.is_empty() || addr_path == primary_db.database_name;
-            if !(same_host && same_port && same_path) {
-                whole.show(raw_addr, "Database URL", fields);
-            }
+        };
+        if dev_meta.host.is_empty() || !onepassword_url_has_embedded_userinfo(raw_addr) {
+            primary.retain_address(raw_addr, &host, port.as_deref(), "Database URL", whole, fields);
         }
     }
 }
@@ -403,18 +336,17 @@ fn preserve_1password_non_server_ports(
 /// - Preserves full `otpauth://totp/...` URI parameters (`algorithm`, `digits`, `period`,
 ///   `issuer`, `account`) and supports multi-URI / `otpauth-migration://` inputs.
 /// - On uncomputable or malformed OTP values (e.g. `SHA512`, `7` digits, `HOTP`), preserves
-///   the verbatim value in a protected `"password"` custom field and emits a shred-blocking warning.
+///   the verbatim value in a protected `"password"` custom field and records a review notice.
 ///
 /// Returns true when the source contains a damaged credential.
 #[must_use]
 fn ingest_lossless_otp_value(
     raw_otp: &str,
     fallback_label: &str,
-    item_label: &str,
     totp_secret: &mut String,
     totp_primary_label: &mut String,
     extra_fields: &mut Vec<MigratedExtraField>,
-    warnings: &mut Vec<String>,
+    notices: &mut super::ItemNotices,
 ) -> bool {
     let trimmed = raw_otp.trim();
     if trimmed.is_empty() {
@@ -494,7 +426,7 @@ fn ingest_lossless_otp_value(
                     value: formatted,
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 });
             }
         }
@@ -505,28 +437,12 @@ fn ingest_lossless_otp_value(
                 value: custom_label.to_string(),
                 region: String::new(),
                 postal: String::new(),
-                is_primary_username: false,
+                ..Default::default()
             });
         }
         false
     } else {
-        extra_fields.push(MigratedExtraField {
-            field_type: "password".to_string(),
-            label: effective_label.to_string(),
-            value: trimmed.to_string(),
-            region: String::new(),
-            postal: String::new(),
-            is_primary_username: false,
-        });
-        let warn_lbl = truncate_warn_label(if item_label.trim().is_empty() {
-            effective_label
-        } else {
-            item_label.trim()
-        });
-        push_bounded_warning(
-            warnings,
-            format!("unsupported_credential_skipped:{warn_lbl}:invalid_totp"),
-        );
+        extra_fields.push(notices.protected_otp(effective_label.to_string(), trimmed.to_string(), InputIssue::InvalidOtp));
         fallback_otp_is_damaged(trimmed)
     }
 }
@@ -558,8 +474,10 @@ impl VaultImporter for OnePasswordImporter {
     fn parse_bytes(&self, filename: &str, bytes: &[u8]) -> Result<MigrationPreview, MigrationError> {
         // 1. `.1pux` ZIP archive (magic PK\x03\x04)
         if looks_like_zip(bytes) {
-            let export_bytes = extract_zip_entry(bytes, "export.data")
-                .map_err(|e| MigrationError::CorruptedArchive(format!("{e:?}")))?;
+            let export_bytes = extract_zip_entry(bytes, "export.data").map_err(|error| match error {
+                ZipError::TooLarge => MigrationError::InputTooLarge,
+                other => MigrationError::CorruptedArchive(format!("{other:?}")),
+            })?;
             let text = core::str::from_utf8(&export_bytes)
                 .map_err(|_| MigrationError::MalformedJson("export_data_invalid_utf8".to_string()))?;
             let root = crate::providers::cxf::parse_source_json(text, "export_data_invalid_json")?;
@@ -642,23 +560,13 @@ fn parse_1pux_json(root: &JsonValue) -> Result<MigrationPreview, MigrationError>
                 let item_read = ItemRead { damaged: vault_read.damaged, ..ItemRead::default() };
                 match convert_1pux_item(raw, vault_name, item_read, &mut warnings) {
                     Some(converted) => items.push(converted),
-                    None => {
-                        skipped += 1;
-                        let title = raw
-                            .get("overview")
-                            .and_then(|o| o.get_str("title"))
-                            .unwrap_or("(untitled)");
-                        push_bounded_warning(
-                            &mut warnings,
-                            format!("skipped_empty_item:{}", truncate_warn_label(title)),
-                        );
-                    }
+                    None => skipped += 1,
                 }
             }
         }
     }
 
-    let summary = MigrationSummary::from_items(&items, skipped, warnings);
+    let summary = MigrationSummary::for_import(&mut items, skipped, warnings);
     Ok(MigrationPreview {
         provider_id: MigrationSourceId::OnePassword,
         detected_format: "1password_1pux".to_string(),
@@ -669,7 +577,7 @@ fn parse_1pux_json(root: &JsonValue) -> Result<MigrationPreview, MigrationError>
 
 /// A provider can declare the same primary field more than once. Keep
 /// its normal first/last choice for new items and protect the spare value.
-/// A conflict must prevent the resulting item from replacing a healthy one.
+/// A conflict needs review even when both values were preserved.
 fn assign_primary(
     slot: &mut String, value: &str, label: &str, keep_first: bool,
     extra: &mut Vec<MigratedExtraField>,
@@ -688,7 +596,7 @@ fn assign_primary(
         value: spare,
         region: String::new(),
         postal: String::new(),
-        is_primary_username: false,
+        ..Default::default()
     });
     true
 }
@@ -706,12 +614,49 @@ fn protected_username_label(item_kind: &str) -> &'static str {
 #[derive(Default)]
 struct ItemRead {
     damaged: bool,
+    unreadable_credential: bool,
+    invalid_fields: BTreeSet<InputIssue>,
+    notices: super::ItemNotices,
+    retained_username: bool,
+    retained_password: bool,
+    retained_notes: bool,
+    explicit_empty_password: bool,
     declared_username: Option<zeroize::Zeroizing<String>>,
     declared_password: Option<zeroize::Zeroizing<String>>,
     emitted_protected_username: bool,
 }
 
+/// The declaration scan and the writer must select the same value, even
+/// if another member of the tagged union is malformed or unexpected.
+enum ArchiveVariant<'a> {
+    Totp(&'a str),
+    SshKey(&'a JsonValue),
+    Address(&'a JsonValue),
+    Scalar,
+}
+
 impl ItemRead {
+    fn archive_variant<'a>(&mut self, value: &'a JsonValue) -> ArchiveVariant<'a> {
+        if let Some(raw) = self.text(value.get("totp")) {
+            ArchiveVariant::Totp(raw)
+        } else if let Some(key) = self.object(value.get("sshKey")) {
+            ArchiveVariant::SshKey(key)
+        } else if let Some(address) = self.object(value.get("address")) {
+            ArchiveVariant::Address(address)
+        } else {
+            ArchiveVariant::Scalar
+        }
+    }
+
+    fn address_parts<'a>(&mut self, address: &'a JsonValue, credential: bool) -> [(&'static str, &'a str); 5] {
+        ["street", "city", "state", "country", "zip"].map(|name| {
+            let raw = address.get(name);
+            let text = self.text(raw);
+            self.unreadable_credential |= credential && text.is_none() && raw.is_some_and(|v| !is_empty_json_value(v));
+            (name, text.unwrap_or("").trim())
+        })
+    }
+
     // The displayed username cannot stand in for all primary declarations:
     // a concealed value participates in the comparison but stays protected.
     fn observe_username(&mut self, value: &str) {
@@ -720,16 +665,20 @@ impl ItemRead {
             return;
         }
         let first = self.declared_username.get_or_insert_with(|| zeroize::Zeroizing::new(name.to_owned()));
-        self.damaged |= first.as_str() != name;
+        self.retained_username |= first.as_str() != name;
     }
 
-    // Track every explicit primary password declaration (including deliberate `""`),
-    // marking damaged when two explicit declarations disagree (`F1137`).
+    // An explicit empty password is a declaration, but it does not
+    // produce a spare field. Compare nonempty values independently.
     fn observe_password(&mut self, value: &str) {
+        if value.is_empty() {
+            self.explicit_empty_password = true;
+            return;
+        }
         let first = self
             .declared_password
             .get_or_insert_with(|| zeroize::Zeroizing::new(value.to_owned()));
-        self.damaged |= first.as_str() != value;
+        self.retained_password |= first.as_str() != value;
     }
 
     fn designated_username(
@@ -755,9 +704,10 @@ impl ItemRead {
                 region: String::new(),
                 postal: String::new(),
                 is_primary_username: is_primary,
+                ..Default::default()
             });
         } else if !value.trim().is_empty() {
-            self.damaged |= assign_primary(username, value.trim(), "Additional Username", keep_first, extra);
+            self.retained_username |= assign_primary(username, value.trim(), "Additional Username", keep_first, extra);
         }
     }
 
@@ -766,7 +716,7 @@ impl ItemRead {
     fn ssh_private_key<'a>(&mut self, nested: Option<&'a JsonValue>, fallback: Option<&'a str>) -> Option<&'a str> {
         let usable = |s: &&str| !s.trim().is_empty();
         let key = self.text(nested).filter(usable).or_else(|| fallback.filter(usable));
-        self.damaged |= key.is_none();
+        self.unreadable_credential |= key.is_none();
         key
     }
 
@@ -791,7 +741,7 @@ impl ItemRead {
             use StructuredSlot::*;
             let slot_damaged = match structured_slot(kind, id, label) {
                 Some((
-                    slot @ (Password | Username | PrivateKey | PublicKey | Host | Port | Database | JumpHost | Endpoint),
+                    slot @ (Password | Username | PrivateKey | PublicKey | Host | Port | Database | Engine | JumpHost | Endpoint),
                     source,
                 )) => {
                     let excluded_by_declared_user = slot == Username
@@ -809,6 +759,14 @@ impl ItemRead {
                 || slot_damaged;
         }
         value
+    }
+
+    // A non-text value in a credential slot cannot be saved. Keep missing
+    // optional fields and intentional empty strings distinct from a failed read.
+    fn credential_text<'a>(&mut self, value: Option<&'a JsonValue>) -> Option<&'a str> {
+        let text = self.text(value);
+        self.unreadable_credential |= text.is_none() && value.is_some_and(|v| !is_empty_json_value(v));
+        text
     }
 
     fn text<'a>(&mut self, value: Option<&'a JsonValue>) -> Option<&'a str> {
@@ -860,6 +818,17 @@ impl ItemRead {
                 None
             }
         }
+    }
+
+    // Only a nonempty value that cannot be read as credential records
+    // indicates an omission. A broken URL list is a separate format issue.
+    fn credential_records<'a>(&mut self, value: Option<&'a JsonValue>) -> Option<&'a [JsonValue]> {
+        let rows = self.records(value);
+        self.unreadable_credential |= match rows {
+            Some(rows) => rows.iter().any(|v| v.as_object().is_none() && !is_empty_json_value(v)),
+            None => value.is_some_and(|v| !is_empty_json_value(v)),
+        };
+        rows
     }
 
     fn urls(&mut self, source: &JsonValue, member: &str) -> Vec<String> {
@@ -914,11 +883,83 @@ impl ItemRead {
         urls
     }
 
-    fn warn_if_damaged(&self, title: &str, warnings: &mut Vec<String>) {
-        if self.damaged {
-            let label = truncate_warn_label(title);
-            push_bounded_warning(warnings, format!("unsupported_credential_skipped:{label}:malformed_credential"));
+    /// Both sources publish the same completed record. Resolve its display
+    /// title independently of whether it has data worth importing.
+    fn finish(
+        mut self, mut item: MigratedVaultItem, mut endpoints: ServerHostEndpoints,
+        raw_urls: &[String], primary_domain: &str, totp_label: String, warnings: &mut Vec<String>,
+    ) -> Option<MigratedVaultItem> {
+        let conflicting_settings = endpoints.conflicting_settings;
+        let fallback = endpoints.fallback_title();
+        let (first, grouped) = item.sections.split_first_mut()?;
+        let fields = &mut first.fields;
+        let kind = item.item_kind.as_str();
+        finalize_item_urls(kind, &mut item.dev_meta, raw_urls, endpoints, fields, grouped);
+        if item.title.is_empty() {
+            let host = &item.dev_meta.host;
+            item.title = super::urls::site_title(kind, host, primary_domain, fields)
+                .or_else(|| (!host.is_empty()).then(|| host.clone()))
+                .or_else(|| (!item.username.is_empty()).then(|| item.username.clone()))
+                .or(fallback)
+                .or_else(|| super::urls::protected_endpoint_title(
+                    kind, fields.iter().chain(grouped.iter().flat_map(|s| &s.fields)),
+                ))
+                .unwrap_or_default();
         }
+        if !item.totp_secret.is_empty() {
+            fields.insert(0, MigratedExtraField {
+                field_type: "otp".into(),
+                label: if totp_label.is_empty() { "TOTP".into() } else { totp_label },
+                value: item.totp_secret.clone(),
+                region: String::new(),
+                postal: String::new(),
+                ..Default::default()
+            });
+        }
+        if !item.username.trim().is_empty() {
+            for f in item.sections.iter_mut().flat_map(|s| &mut s.fields) {
+                f.is_primary_username = false;
+            }
+        }
+        if item.title.is_empty() && item.domains.is_empty() && item.username.is_empty()
+            && item.password.is_empty() && item.notes.is_empty() && !item.dev_meta.has_content()
+            && item.sections.iter().all(|s| s.fields.is_empty())
+        {
+            self.notices.report(&item.source_id, warnings);
+            if self.damaged || self.unreadable_credential || !self.invalid_fields.is_empty() || item.has_damaged_credentials {
+                InputIssue::UnreadableItem.warn(&item.source_id, warnings);
+            }
+            return None;
+        }
+
+        let title = &item.title;
+        if self.unreadable_credential {
+            InputIssue::UnreadableCredential.warn(title, warnings);
+        } else if self.damaged {
+            InputIssue::MalformedCredential.warn(title, warnings);
+        }
+        self.notices.multiple_connections = conflicting_settings;
+        for issue in self.invalid_fields {
+            self.notices.add(issue);
+            item.has_damaged_credentials = true;
+        }
+        self.notices.report(title, warnings);
+        item.has_damaged_credentials |= self.damaged || self.unreadable_credential || conflicting_settings;
+        if self.explicit_empty_password && self.declared_password.is_some() {
+            push_bounded_warning(warnings, format!("empty_password_conflict:{}", truncate_warn_label(title)));
+            item.has_damaged_credentials = true;
+        }
+        for (retained, reason) in [
+            (self.retained_username, "conflicting_primary_username"),
+            (self.retained_password, "conflicting_primary_password"),
+            (self.retained_notes, "conflicting_primary_notes"),
+        ] {
+            if retained {
+                super::warn_retained_values(title, reason, warnings);
+                item.has_damaged_credentials = true;
+            }
+        }
+        Some(item)
     }
 }
 
@@ -935,17 +976,18 @@ fn convert_1pux_item(
     let overview = read.object(raw.get("overview"));
     let details = read.object(raw.get("details"));
     // Every complete 1PUX item carries a `details` object (even `{}` for empty items).
-    // Missing or `null` `details` indicates a truncated record that must not overwrite healthy items (`F1157`).
+    // Missing or `null` `details` indicates a truncated record (`F1157`).
     if details.is_none() {
         read.damaged = true;
+        read.unreadable_credential |= raw.get("details").is_some_and(|v| !is_empty_json_value(v));
     }
 
-    let mut title = read.text(overview.and_then(|o| o.get("title")))
+    let title = read.text(overview.and_then(|o| o.get("title")))
         .unwrap_or("")
         .trim()
         .to_string();
     let raw_urls = overview.map(|o| read.urls(o, "url")).unwrap_or_default();
-    let mut host_urls = Vec::new();
+    let mut host_urls = StructuredUrls::default();
     let mut server_endpoints = ServerHostEndpoints::default();
 
     let (source_category, mut item_kind) = map_1pux_category(cat_uuid);
@@ -961,40 +1003,22 @@ fn convert_1pux_item(
     let mut sections: Vec<MigratedFieldSection> = Vec::new();
     let mut ungrouped_fields: Vec<MigratedExtraField> = Vec::new();
 
-    // Warn on non-empty `details.passwordHistory` (`F623`) so auto-shred NEVER destroys the only
-    // `.1pux` file carrying historical passwords that Keyfold does not store separately.
-    if let Some(pw_hist) = details.and_then(|d| d.get("passwordHistory"))
-        && !matches!(pw_hist, JsonValue::Null)
+    // Keyfold stores the current password, not its history.
+    if let Some(history) = details.and_then(|d| d.get("passwordHistory"))
+        && !matches!(history, JsonValue::Null)
+        && !history.as_array().is_some_and(|values| values.is_empty())
     {
-        let has_non_empty_history = match pw_hist {
-            JsonValue::Array(arr) => !arr.is_empty(),
-            _ => true,
-        };
-        if has_non_empty_history {
-            let warn_lbl = truncate_warn_label(if title.is_empty() {
-                if !source_id.is_empty() {
-                    source_id.as_str()
-                } else {
-                    "(untitled)"
-                }
-            } else {
-                title.as_str()
-            });
-            push_bounded_warning(
-                warnings,
-                format!("unsupported_credential_skipped:{warn_lbl}:password_history_not_migrated"),
-            );
-        }
+        read.notices.add(InputIssue::PasswordHistory);
     }
 
     // An ordinary password-type field is only a fallback when the export
     // did not name a primary password anywhere. A second explicit designation
     // must be compared even if it has no field name.
-    let sections_raw = read.records(details.and_then(|d| d.get("sections")));
+    let sections_raw = read.credential_records(details.and_then(|d| d.get("sections")));
     let mut declared = declared_slots(item_kind, sections_raw.unwrap_or_default().iter()
-        .filter_map(|sec| sec.get("fields").and_then(JsonValue::as_array)).flatten(), false);
+        .filter_map(|sec| sec.get("fields").and_then(JsonValue::as_array)).flatten(), false, &mut server_endpoints);
     let top_password_raw = details.and_then(|d| d.get("password"));
-    let top_password_opt = read.text(top_password_raw);
+    let top_password_opt = read.credential_text(top_password_raw);
     let top_password = top_password_opt.unwrap_or("");
     // Category `005` ("Password") treats explicit `details.password` (including `""` for
     // deliberate clear) as an authoritative primary password declaration (`F1145`), while
@@ -1006,7 +1030,7 @@ fn convert_1pux_item(
     if cat_005_explicit_top_password || !top_password.is_empty() {
         declared.insert(StructuredSlot::Password, FieldSource::Id);
     }
-    if let Some(login_fields) = read.records(details.and_then(|d| d.get("loginFields"))) {
+    if let Some(login_fields) = read.credential_records(details.and_then(|d| d.get("loginFields"))) {
         // Explicit `designation: "password"` with any string value (including `""` for deliberate
         // clear) counts as a declared primary password across both `loginFields` (`F1124`) and
         // `details.sections` (`F1136`), so backup/optional password fields cannot hijack it.
@@ -1029,7 +1053,11 @@ fn convert_1pux_item(
             {
                 read.damaged = true;
             }
-            let val_opt = read.text(value);
+            let val_opt = if matches!(designation, "username" | "password") || ftype == "P" {
+                read.credential_text(value)
+            } else {
+                read.text(value)
+            };
             if designation == "password"
                 && let Some(v) = val_opt
             {
@@ -1043,7 +1071,7 @@ fn convert_1pux_item(
             if designation == "username" {
                 read.designated_username(item_kind, &mut username, val, ftype == "P", true, &mut ungrouped_fields);
             } else if designation == "password" {
-                read.damaged |= assign_primary(&mut password, val, "Additional Password", true, &mut ungrouped_fields);
+                read.retained_password |= assign_primary(&mut password, val, "Additional Password", true, &mut ungrouped_fields);
             } else if ftype == "P" && !explicit_password && password.is_empty() {
                 password = val.to_string();
             } else if !name.is_empty() || ftype == "P" {
@@ -1053,7 +1081,7 @@ fn convert_1pux_item(
                     value: val.to_string(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 });
             }
         }
@@ -1065,14 +1093,14 @@ fn convert_1pux_item(
         if !cat_005_explicit_top_password {
             read.observe_password(top_password);
         }
-        read.damaged |= assign_primary(&mut password, top_password, "Additional Password", true, &mut ungrouped_fields);
+        read.retained_password |= assign_primary(&mut password, top_password, "Additional Password", true, &mut ungrouped_fields);
     }
 
     // 2. Parse `details.sections[].fields[]`
     if let Some(raw_sections) = sections_raw {
         for sec in raw_sections {
             let sec_title = read.text(sec.get("title")).unwrap_or("").trim().to_string();
-            let Some(fields) = read.records(sec.get("fields")) else {
+            let Some(fields) = read.credential_records(sec.get("fields")) else {
                 continue;
             };
             let mut mapped_fields: Vec<MigratedExtraField> = Vec::new();
@@ -1082,12 +1110,16 @@ fn convert_1pux_item(
                 let flabel_low = flabel.to_ascii_lowercase();
                 let value =
                     read.field_input(field, item_kind, &fid, &flabel_low, "", false, &declared);
+                let credential_slot = is_credential_slot(item_kind, &fid, &flabel_low);
                 let Some((val_obj, has_multi_variants)) = read.field_value(value) else {
+                    read.unreadable_credential |= credential_slot && value.is_some_and(|v| !is_empty_json_value(v));
                     continue;
                 };
 
-                // Extract typed 1PUX value union
-                if let Some(totp_raw) = read.text(val_obj.get("totp")) {
+                // With more than one variant a non-text candidate may still
+                // be kept as a protected field. Account for it after routing.
+                let selected = read.archive_variant(val_obj);
+                if let ArchiveVariant::Totp(totp_raw) = selected {
                     let mismatched_primary =
                         primary_id_rejects_special_type(item_kind, &fid, &flabel_low, "totp");
                     read.damaged |= mismatched_primary;
@@ -1103,18 +1135,17 @@ fn convert_1pux_item(
                                 value: totp_raw.to_string(),
                                 region: String::new(),
                                 postal: String::new(),
-                                is_primary_username: false,
+                                ..Default::default()
                             });
                         }
                     } else {
                         read.damaged |= ingest_lossless_otp_value(
                             totp_raw,
                             &flabel,
-                            &title,
                             &mut totp_secret,
                             &mut totp_primary_label,
                             &mut mapped_fields,
-                            warnings,
+                            &mut read.notices,
                         );
                     }
                     if has_multi_variants {
@@ -1124,13 +1155,14 @@ fn convert_1pux_item(
                             Some("totp"),
                             &flabel,
                             &fid,
+                            credential_slot,
                             &mut mapped_fields,
                         );
                     }
                     continue;
                 }
 
-                if let Some(ssh_obj) = read.object(val_obj.get("sshKey")) {
+                if let ArchiveVariant::SshKey(ssh_obj) = selected {
                     let mismatched_primary =
                         primary_id_rejects_special_type(item_kind, &fid, &flabel_low, "sshKey");
                     read.damaged |= mismatched_primary;
@@ -1158,7 +1190,7 @@ fn convert_1pux_item(
                                 value: priv_key.to_string(),
                                 region: String::new(),
                                 postal: String::new(),
-                                is_primary_username: false,
+                                ..Default::default()
                             });
                         }
                     }
@@ -1186,7 +1218,7 @@ fn convert_1pux_item(
                                                 value: displaced,
                                                 region: String::new(),
                                                 postal: String::new(),
-                                                is_primary_username: false,
+                                                ..Default::default()
                                             });
                                         } else {
                                             dev_meta.ssh_public_key = pub_key.to_string();
@@ -1198,7 +1230,7 @@ fn convert_1pux_item(
                                             value: pub_key.to_string(),
                                             region: String::new(),
                                             postal: String::new(),
-                                            is_primary_username: false,
+                                            ..Default::default()
                                         });
                                     }
                                 }
@@ -1218,7 +1250,7 @@ fn convert_1pux_item(
                                 value: fp.to_string(),
                                 region: String::new(),
                                 postal: String::new(),
-                                is_primary_username: false,
+                                ..Default::default()
                             });
                         }
                     }
@@ -1229,24 +1261,22 @@ fn convert_1pux_item(
                             Some("sshKey"),
                             &flabel,
                             &fid,
+                            credential_slot,
                             &mut mapped_fields,
                         );
                     }
                     continue;
                 }
 
-                if let Some(addr_obj) = read.object(val_obj.get("address")) {
+                if let ArchiveVariant::Address(addr_obj) = selected {
                     read.damaged |= primary_id_rejects_special_type(item_kind, &fid, &flabel_low, "address");
                     let is_secret_slot = matches!(
                         structured_slot(item_kind, &fid, &flabel_low),
                         Some((StructuredSlot::Password | StructuredSlot::PrivateKey, FieldSource::Id))
                     );
                     let address_sanitizer = conflict_address_sanitizer(item_kind, &fid, &flabel_low);
-                    let street = read.text(addr_obj.get("street")).unwrap_or("").trim();
-                    let city = read.text(addr_obj.get("city")).unwrap_or("").trim();
-                    let state = read.text(addr_obj.get("state")).unwrap_or("").trim();
-                    let country = read.text(addr_obj.get("country")).unwrap_or("").trim();
-                    let zip = read.text(addr_obj.get("zip")).unwrap_or("").trim();
+                    let [(_, street), (_, city), (_, state), (_, country), (_, zip)] =
+                        read.address_parts(addr_obj, credential_slot);
                     if is_secret_slot {
                         // Conflicting secret slot + `address` union must keep every readable component
                         // protected (`password`), never in plaintext `address` (`F1163`).
@@ -1269,7 +1299,7 @@ fn convert_1pux_item(
                                     value: part_val.to_string(),
                                     region: String::new(),
                                     postal: String::new(),
-                                    is_primary_username: false,
+                                    ..Default::default()
                                 });
                             }
                         }
@@ -1283,11 +1313,11 @@ fn convert_1pux_item(
                                 part.to_string()
                             }
                         };
-                        let street = sanitize(street, &mut host_urls);
-                        let country = sanitize(country, &mut host_urls);
-                        let state = sanitize(state, &mut host_urls);
-                        let city = sanitize(city, &mut host_urls);
-                        let zip = sanitize(zip, &mut host_urls);
+                        let street = sanitize(street, &mut host_urls.auxiliary);
+                        let country = sanitize(country, &mut host_urls.auxiliary);
+                        let state = sanitize(state, &mut host_urls.auxiliary);
+                        let city = sanitize(city, &mut host_urls.auxiliary);
+                        let zip = sanitize(zip, &mut host_urls.auxiliary);
                         let region = [country.as_str(), state.as_str(), city.as_str()]
                             .into_iter()
                             .filter(|s| !s.is_empty())
@@ -1304,7 +1334,7 @@ fn convert_1pux_item(
                                 value: street,
                                 region,
                                 postal: zip,
-                                is_primary_username: false,
+                                ..Default::default()
                             });
                         }
                     }
@@ -1315,6 +1345,7 @@ fn convert_1pux_item(
                             Some("address"),
                             &flabel,
                             &fid,
+                            credential_slot,
                             &mut mapped_fields,
                         );
                     }
@@ -1324,6 +1355,11 @@ fn convert_1pux_item(
                 let mut scalar_probe = ItemRead::default();
                 let (kf_type, text_val, matched_key) = extract_1pux_scalar_value(val_obj, &mut scalar_probe);
                 read.damaged |= scalar_probe.damaged;
+                if !has_multi_variants && matched_key.is_none() {
+                    read.unreadable_credential |= val_obj.as_object().is_some_and(|map|
+                        map.iter().any(|(key, val)| archive_candidate(key, val)
+                            .is_some_and(|candidate| omitted_archive_credential(credential_slot, key, candidate))));
+                }
                 if has_multi_variants {
                     preserve_extra_1pux_union_variants(
                         val_obj,
@@ -1331,6 +1367,7 @@ fn convert_1pux_item(
                         matched_key,
                         &flabel,
                         &fid,
+                        credential_slot,
                         &mut mapped_fields,
                     );
                 }
@@ -1354,6 +1391,7 @@ fn convert_1pux_item(
                 // A second host/endpoint field that falls back to a custom field still passes through
                 // the host/endpoint display & preservation rules so credentials/queries are never shown
                 // in the clear (`F794`).
+                let mut retained_role = crate::RetainedFieldRole::None;
                 let (kf_type, text_val, override_label) = match route_structured_field(
                     item_kind,
                     &fid,
@@ -1372,6 +1410,10 @@ fn convert_1pux_item(
                     StructuredFieldAction::Consumed => continue,
                     StructuredFieldAction::Fallback(v) => (kf_type, v, None),
                     StructuredFieldAction::Protected(v) => ("password", v, None),
+                    StructuredFieldAction::RetainedField(v, role) => {
+                        retained_role = role;
+                        (kf_type, v, None)
+                    }
                     StructuredFieldAction::ProtectedPrimaryUsername(v) => {
                         ("password", v, Some(protected_username_label(item_kind)))
                     }
@@ -1382,6 +1424,8 @@ fn convert_1pux_item(
                     || (kf_type == "url" && onepassword_url_has_embedded_userinfo(&text_val))
                 {
                     "password"
+                } else if retained_role != crate::RetainedFieldRole::None {
+                    kf_type
                 } else if flabel_low.contains("question")
                     || flabel.contains("安全问题")
                     || flabel.contains("密保")
@@ -1404,6 +1448,7 @@ fn convert_1pux_item(
                     region: String::new(),
                     postal: String::new(),
                     is_primary_username: override_label.is_some(),
+                    retained_role,
                 });
             }
 
@@ -1435,9 +1480,9 @@ fn convert_1pux_item(
     // Category `005` ("Password") requires an explicit primary password declaration
     // (`details.password`, including deliberate `""`, or another explicit primary password slot).
     // Missing `details`, omitted `details.password`, or `details.password: null` without any
-    // explicit primary password declaration marks damaged and blocks overwrite (`F1140`/`F1144`/`F1146`),
+    // explicit primary password declaration marks the record incomplete (`F1140`/`F1144`/`F1146`),
     // even if a fallback `fieldType: "P"` backup field populated `password`.
-    if cat_uuid == "005" && !cat_005_explicit_top_password && read.declared_password.is_none() {
+    if cat_uuid == "005" && !cat_005_explicit_top_password && !read.explicit_empty_password && read.declared_password.is_none() {
         read.damaged = true;
     }
     if cat_uuid == "114"
@@ -1450,14 +1495,11 @@ fn convert_1pux_item(
     // Extract all valid unique domains from `overview.url` + `overview.urls[]`
     let (domains, damaged_scope) = read_item_urls(
         &raw_urls,
-        &host_urls,
-        matches!(item_kind, "server" | "database"),
+        host_urls,
+        item_kind,
         &mut ungrouped_fields,
-        &title,
-        &source_id,
-        warnings,
+        &mut read.notices,
     );
-    read.warn_if_damaged(&title, warnings);
     let primary_domain = domains
         .first()
         .cloned()
@@ -1466,75 +1508,11 @@ fn convert_1pux_item(
     if cat_uuid == "005" && !primary_domain.is_empty() {
         item_kind = "login";
     }
-    if item_kind == "server" {
-        finalize_server_host_and_port(
-            &mut dev_meta,
-            &domains,
-            &raw_urls,
-            server_endpoints,
-            &mut ungrouped_fields,
-            false,
-        );
-    } else if item_kind == "database" {
-        finalize_database_host_and_port(
-            &mut dev_meta,
-            &domains,
-            &raw_urls,
-            &server_endpoints.extra_addrs,
-            &mut ungrouped_fields,
-            false,
-        );
-    } else {
-        preserve_1password_non_server_ports(item_kind, &raw_urls, &mut ungrouped_fields);
-    }
     if item_kind == "secureNote" && dev_meta.note_format.is_empty() {
         dev_meta.note_format = "text".to_string();
     }
-    if title.is_empty() {
-        title = if !primary_domain.is_empty() {
-            suggest_platform_name(&primary_domain, false, false)
-                .unwrap_or_else(|| primary_domain.clone())
-        } else if !dev_meta.host.is_empty() {
-            dev_meta.host.clone()
-        } else if !username.is_empty() {
-            username.clone()
-        } else {
-            return None;
-        };
-    }
-
-    // Place primary TOTP into ungrouped fields (matching Keyfold's `sections[0]` convention)
-    if !totp_secret.is_empty() {
-        ungrouped_fields.insert(
-            0,
-            MigratedExtraField {
-                field_type: "otp".to_string(),
-                label: if totp_primary_label.is_empty() {
-                    "TOTP".to_string()
-                } else {
-                    totp_primary_label
-                },
-                value: totp_secret.clone(),
-                region: String::new(),
-                postal: String::new(),
-                is_primary_username: false,
-            },
-        );
-    }
-
-    let mut all_sections = Vec::with_capacity(sections.len() + 1);
-    all_sections.push(MigratedFieldSection {
-        name: String::new(),
-        fields: ungrouped_fields,
-    });
-    all_sections.extend(sections);
-    if !username.trim().is_empty() {
-        for f in all_sections.iter_mut().flat_map(|s| &mut s.fields) {
-            f.is_primary_username = false;
-        }
-    }
-
-    Some(MigratedVaultItem {
+    sections.insert(0, MigratedFieldSection { name: String::new(), fields: ungrouped_fields });
+    read.finish(MigratedVaultItem {
         source_id,
         source_vault: vault_name.to_string(),
         source_category: source_category.to_string(),
@@ -1551,13 +1529,13 @@ fn convert_1pux_item(
         notes,
         is_favorite: fav_index > 0,
         dev_meta,
-        sections: all_sections,
+        sections,
         passkeys: Vec::new(),
         source_had_passkeys: false,
-        has_damaged_credentials: damaged_scope || read.damaged,
+        has_damaged_credentials: damaged_scope,
         has_passkey_conflict: false,
         rejected_passkey_checks: Vec::new(),
-    })
+    }, server_endpoints, &raw_urls, &primary_domain, totp_primary_label, warnings)
 }
 
 fn map_1pux_category(cat_uuid: &str) -> (&'static str, &'static str) {
@@ -1601,6 +1579,24 @@ impl<'a> SourceScalar<'a> {
     }
 }
 
+// Selection and omission reporting share the archive's scalar type mapping.
+const ARCHIVE_SCALARS: &[(&str, &str)] = &[
+    ("concealed", "password"), ("string", "text"), ("url", "url"),
+    ("email", "email"), ("phone", "tel"), ("creditCardNumber", "password"), ("menu", "text"),
+];
+
+fn archive_candidate<'a>(key: &str, value: &'a JsonValue) -> Option<&'a JsonValue> {
+    match (key, value) {
+        ("email", JsonValue::Object(email)) => email.get("email_address"),
+        _ => Some(value),
+    }
+}
+
+fn omitted_archive_credential(credential_slot: bool, key: &str, value: &JsonValue) -> bool {
+    !is_empty_json_value(value) && (credential_slot || matches!(key, "sshKey" | "totp")
+        || ARCHIVE_SCALARS.contains(&(key, "password")))
+}
+
 fn extract_1pux_scalar_value<'a>(
     value: &'a JsonValue,
     read: &mut ItemRead,
@@ -1608,14 +1604,8 @@ fn extract_1pux_scalar_value<'a>(
     // Read all known scalar slots before routing. A field identified later by its
     // ID or label can carry a password even if its declared type is "string".
     let mut first = None;
-    for (name, field_type) in [
-        ("concealed", "password"), ("string", "text"), ("url", "url"),
-        ("email", "email"), ("phone", "tel"), ("creditCardNumber", "password"), ("menu", "text"),
-    ] {
-        let mut raw = value.get(name);
-        if name == "email" && let Some(JsonValue::Object(email)) = raw {
-            raw = email.get("email_address");
-        }
+    for &(name, field_type) in ARCHIVE_SCALARS {
+        let raw = value.get(name).and_then(|v| archive_candidate(name, v));
         if let Some(text) = read.text(raw) {
             first.get_or_insert((field_type, text, name));
         }
@@ -1643,6 +1633,7 @@ fn preserve_extra_1pux_union_variants(
     handled_key: Option<&str>,
     flabel: &str,
     fid: &str,
+    credential_slot: bool,
     mapped_fields: &mut Vec<MigratedExtraField>,
 ) {
     let Some(map) = val_obj.as_object() else {
@@ -1657,101 +1648,92 @@ fn preserve_extra_1pux_union_variants(
     // thousands of union members never causes multiplicative memory blowup (`F1169`).
     // If truncated and at least one derived field is emitted, preserve the full title once.
     let short_base = truncate_warn_label(base_label);
-    let mut emitted_any = false;
+    let start = mapped_fields.len();
     for (key, val) in map {
         if matches!(val, JsonValue::Null) || handled_key == Some(key.as_str()) {
             continue;
         }
+        let Some(val) = archive_candidate(key, val) else { continue };
+        let before = mapped_fields.len();
         if key == "sshKey" {
             if let Some(ssh_obj) = val.as_object() {
-                if let Some(priv_key) = read.text(ssh_obj.get("privateKey")).filter(|s| !s.trim().is_empty()) {
-                    emitted_any = true;
+                if let Some(priv_key) = read.ssh_private_key(ssh_obj.get("privateKey"), None) {
                     mapped_fields.push(MigratedExtraField {
                         field_type: "password".to_string(),
                         label: format!("{short_base} ({key})"),
                         value: priv_key.to_string(),
                         region: String::new(),
                         postal: String::new(),
-                        is_primary_username: false,
+                        ..Default::default()
                     });
                 }
                 if let Some(meta) = read.object(ssh_obj.get("metadata")) {
                     if let Some(pub_key) = read.text(meta.get("publicKey")).filter(|s| !s.trim().is_empty()) {
-                        emitted_any = true;
                         mapped_fields.push(MigratedExtraField {
                             field_type: "text".to_string(),
                             label: "SSH Public Key".to_string(),
                             value: pub_key.to_string(),
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         });
                     }
                     if let Some(fp) = read.text(meta.get("fingerprint")).filter(|s| !s.trim().is_empty()) {
-                        emitted_any = true;
                         mapped_fields.push(MigratedExtraField {
                             field_type: "text".to_string(),
                             label: "SSH Fingerprint".to_string(),
                             value: fp.to_string(),
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         });
                     }
                 }
             }
-            continue;
-        }
-        if key == "address" {
-            if let Some(addr_obj) = val.as_object() {
-                for part in ["street", "city", "state", "country", "zip"] {
-                    if let Some(text) = read.text(addr_obj.get(part)).map(str::trim).filter(|s| !s.is_empty()) {
-                        emitted_any = true;
+        } else if key == "address" {
+            if val.as_object().is_some() {
+                for (part, text) in read.address_parts(val, credential_slot) {
+                    if !text.is_empty() {
                         mapped_fields.push(MigratedExtraField {
                             field_type: "password".to_string(),
                             label: format!("{short_base} ({key}.{part})"),
                             value: text.to_string(),
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         });
                     }
                 }
+                // address_parts already accounts for each component.
+                continue;
             }
-            continue;
-        }
-        let candidate_val = if key == "email" {
-            if let Some(email_obj) = val.as_object() {
-                email_obj.get("email_address")
-            } else {
-                Some(val)
-            }
-        } else {
-            Some(val)
-        };
-        if let Some(scalar) = candidate_val.and_then(SourceScalar::from_json) {
+        } else if let Some(scalar) = SourceScalar::from_json(val) {
             let s = scalar.as_str();
             if !s.is_empty() {
-                emitted_any = true;
                 mapped_fields.push(MigratedExtraField {
                     field_type: "password".to_string(),
                     label: format!("{short_base} ({key})"),
                     value: s.to_string(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 });
             }
         }
+        // Apply the field role to every variant after attempting recovery.
+        // A sibling's saved value says nothing about this candidate.
+        if mapped_fields.len() == before && omitted_archive_credential(credential_slot, key, val) {
+            read.unreadable_credential = true;
+        }
     }
-    if emitted_any && short_base != base_label {
+    if mapped_fields.len() != start && short_base != base_label {
         mapped_fields.push(MigratedExtraField {
             field_type: "text".to_string(),
             label: "Field Label".to_string(),
             value: base_label.to_string(),
             region: String::new(),
             postal: String::new(),
-            is_primary_username: false,
+            ..Default::default()
         });
     }
 }
@@ -1761,6 +1743,7 @@ enum StructuredFieldAction {
     Fallback(String),
     Protected(String),
     ProtectedPrimaryUsername(String),
+    RetainedField(String, crate::RetainedFieldRole),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1820,14 +1803,16 @@ fn typed_ssh_key_source(
 
 /// A name inferred from a label must never take a slot explicitly supplied
 /// elsewhere in the item. Inspect all sections before assigning any values.
-/// A protected username reserves the account role even though it cannot
-/// populate a visible field. Other metadata still requires a visible value.
+/// Protected accounts and template connection parameters retain their
+/// roles even when no display field can be populated.
 fn declared_slots<'a>(
     kind: &str,
     fields: impl Iterator<Item = &'a JsonValue>,
     cli: bool,
+    endpoints: &mut ServerHostEndpoints,
 ) -> BTreeMap<StructuredSlot, FieldSource> {
     let mut slots = BTreeMap::new();
+    let mut parameters = Vec::new();
     let mut first_priv_id_has_pub: Option<bool> = None;
     let mut first_priv_alias_has_pub: Option<bool> = None;
     for field in fields {
@@ -1877,21 +1862,23 @@ fn declared_slots<'a>(
                 continue;
             }
         } else {
-            let mut ssh_probe = ItemRead::default();
-            if let Some((val_obj, _)) = ssh_probe.field_value(Some(value))
-                && val_obj.get("totp").and_then(JsonValue::as_str).is_none()
-                && let Some(ssh_obj) = ssh_probe.object(val_obj.get("sshKey"))
-            {
+            let mut probe = ItemRead::default();
+            let Some((val_obj, _)) = probe.field_value(Some(value)) else { continue };
+            let selected = probe.archive_variant(val_obj);
+            if matches!(selected, ArchiveVariant::Totp(_) | ArchiveVariant::Address(_)) {
+                continue;
+            }
+            if let ArchiveVariant::SshKey(ssh_obj) = selected {
                 let fid = field.get_str("id").unwrap_or("").to_ascii_lowercase();
                 let label = field.get_str("title").unwrap_or("").trim().to_ascii_lowercase();
                 if let Some(source) = typed_ssh_key_source(kind, &fid, &label, false)
-                    && ssh_probe.ssh_private_key(ssh_obj.get("privateKey"), None).is_some()
+                    && probe.ssh_private_key(ssh_obj.get("privateKey"), None).is_some()
                 {
                     let best = slots.entry(StructuredSlot::PrivateKey).or_insert(source);
                     *best = source.max(*best);
-                    let has_pub = ssh_probe
+                    let has_pub = probe
                         .object(ssh_obj.get("metadata"))
-                        .and_then(|meta| ssh_probe.text(meta.get("publicKey")))
+                        .and_then(|meta| probe.text(meta.get("publicKey")))
                         .is_some_and(|s| !s.trim().is_empty());
                     match source {
                         FieldSource::Id => {
@@ -1920,7 +1907,7 @@ fn declared_slots<'a>(
         }
         let is_explicit_password_id =
             slot == StructuredSlot::Password && source == FieldSource::Id;
-        let concealed = if cli {
+        let (concealed, scalar) = if cli {
             match value {
                 JsonValue::String(s)
                     if (!s.is_empty() || is_explicit_password_id)
@@ -1939,16 +1926,13 @@ fn declared_slots<'a>(
                     StructuredSlot::Host | StructuredSlot::Endpoint | StructuredSlot::JumpHost
                 )
                 && value.as_str().is_some_and(onepassword_url_has_embedded_userinfo);
-            ty.eq_ignore_ascii_case("CONCEALED") || is_protected_url
+            let Some(scalar) = SourceScalar::from_json(value) else { continue };
+            (ty.eq_ignore_ascii_case("CONCEALED") || is_protected_url, scalar)
         } else {
-            let mut probe = ItemRead::default();
-            let Some((val_obj, _)) = probe.field_value(Some(value)) else {
-                continue;
-            };
-            let (ty, scalar, _) = extract_1pux_scalar_value(val_obj, &mut probe);
-            if probe.damaged {
-                continue;
-            }
+            // A damaged union can still supply a scalar. Only the selected
+            // value participates, never a preserved backup variant.
+            let (ty, scalar, selected) = extract_1pux_scalar_value(value, &mut ItemRead::default());
+            if selected.is_none() { continue; }
             let explicit_empty_password =
                 is_explicit_password_id && matches!(scalar, SourceScalar::Text(""));
             if (scalar.as_str().is_empty() && !explicit_empty_password)
@@ -1964,9 +1948,20 @@ fn declared_slots<'a>(
                     StructuredSlot::Host | StructuredSlot::Endpoint | StructuredSlot::JumpHost
                 )
                 && onepassword_url_has_embedded_userinfo(scalar.as_str());
-            ty == "password" || is_protected_url
+            (ty == "password" || is_protected_url, scalar)
         };
-        if !concealed || slot.is_secret() || slot == StructuredSlot::Username {
+        let parameter = slot.parameter(kind);
+        if !slot.declares_value(kind, scalar.as_str()) {
+            continue;
+        }
+        if concealed && source == FieldSource::Id && let Some(parameter) = parameter {
+            parameters.push((parameter, scalar));
+        }
+        // A declared hidden account or host still reserves its identity.
+        // A lower-priority field cannot replace it with a visible value.
+        if !concealed || slot.is_secret() || matches!(slot, StructuredSlot::Username | StructuredSlot::Host)
+            || parameter.is_some()
+        {
             if !cli && slot == StructuredSlot::PrivateKey && source == FieldSource::Id {
                 first_priv_id_has_pub.get_or_insert(false);
             }
@@ -1990,10 +1985,35 @@ fn declared_slots<'a>(
             *pub_best = FieldSource::Alias.max(*pub_best);
         }
     }
+    // Compare protected candidates before the first field is assigned.
+    // A separate visible setting still takes precedence over a fallback
+    // secret, independent of their order. Labels cannot replace IDs.
+    let mut settings = super::database::ConnectionSettings::default();
+    for (parameter, scalar) in &parameters {
+        settings.include(*parameter, scalar.as_str());
+    }
+    endpoints.conflicting_settings = !settings.unambiguous();
     slots
 }
 
 impl StructuredSlot {
+    // The priority scan and the field writer must agree on occupancy.
+    // Passwords can explicitly be empty, and a database name is literal.
+    fn declares_value(self, kind: &str, value: &str) -> bool {
+        self.is_secret() || self.parameter(kind).unwrap_or(crate::ConnectionField::Optional).has_value(value)
+    }
+
+    fn parameter(self, kind: &str) -> Option<crate::ConnectionField> {
+        use crate::ConnectionField;
+        match (kind, self) {
+            ("server", Self::Port) => Some(ConnectionField::ServerPort),
+            ("database", Self::Port) => Some(ConnectionField::DatabasePort),
+            ("database", Self::Database) => Some(ConnectionField::Name),
+            ("database", Self::Engine) => Some(ConnectionField::Engine),
+            _ => None,
+        }
+    }
+
     fn is_secret(self) -> bool {
         matches!(self, Self::Password | Self::PrivateKey | Self::AuxiliarySecret)
     }
@@ -2029,6 +2049,7 @@ fn primary_id_rejects_special_type(
             | StructuredSlot::Host
             | StructuredSlot::Port
             | StructuredSlot::Database
+            | StructuredSlot::Engine
             | StructuredSlot::JumpHost
             | StructuredSlot::Endpoint,
             FieldSource::Id,
@@ -2068,6 +2089,10 @@ fn structured_slot(kind: &str, id: &str, label: &str) -> Option<(StructuredSlot,
         _ => return inferred_slot(kind, label).map(|slot| (slot, FieldSource::Label)),
     };
     Some((slot, FieldSource::Id))
+}
+
+fn is_credential_slot(kind: &str, id: &str, label: &str) -> bool {
+    structured_slot(kind, id, label).is_some_and(|(slot, _)| slot == StructuredSlot::Username || slot.is_secret())
 }
 
 fn is_auxiliary_secret(kind: &str, label: &str) -> bool {
@@ -2176,7 +2201,7 @@ fn route_structured_field(
     username: &mut String,
     password: &mut String,
     dev_meta: &mut MigratedDevMeta,
-    host_urls: &mut Vec<String>,
+    host_urls: &mut StructuredUrls,
     server_endpoints: &mut ServerHostEndpoints,
 ) -> StructuredFieldAction {
     use StructuredSlot::*;
@@ -2184,6 +2209,7 @@ fn route_structured_field(
     let Some((slot, source)) = structured_slot(item_kind, fid, flabel_low) else {
         return StructuredFieldAction::Fallback(val.to_string());
     };
+    let parameter = slot.parameter(item_kind);
     // Protect URL fields carrying embedded userinfo (in any split address) before they can enter
     // ordinary plaintext metadata slots (`F1176`/`F1223`), while preserving Host/Endpoint/JumpHost's
     // dedicated display & `URL Credentials` preservation rules.
@@ -2218,8 +2244,8 @@ fn route_structured_field(
             }
             Password => {
                 read.observe_password(val);
-                if !password.is_empty() && password != val {
-                    read.damaged = true;
+                if !password.is_empty() && !val.is_empty() && password != val {
+                    read.retained_password = true;
                 }
             }
             _ => {}
@@ -2230,16 +2256,42 @@ fn route_structured_field(
         && !matches!(value, SourceScalar::Text(s) if !s.trim().is_empty())
     {
         read.damaged = true;
+        read.unreadable_credential |= slot == PrivateKey;
         return StructuredFieldAction::Consumed;
     }
+    if !slot.declares_value(item_kind, val) {
+        return StructuredFieldAction::Fallback(val.to_string());
+    }
     let at_slot_priority = declared.get(&slot).is_none_or(|best| source >= *best);
+    let unresolved = if server_endpoints.conflicting_settings && at_slot_priority {
+        let syntax = if is_concealed { crate::HostSyntax::OnePassword } else { crate::HostSyntax::Lines };
+        match (item_kind, slot) {
+            ("server", Host) => Some(crate::ConnectionField::ServerHost(syntax)),
+            ("database", Host) => Some(crate::ConnectionField::DatabaseHost(syntax)),
+            _ => parameter,
+        }.map(|field| crate::RetainedFieldRole::Unresolved(field, 0))
+    } else {
+        None
+    };
+    // A second template ID can be a service in its own right. Label
+    // matches, even "Backup Host", remain ordinary custom fields.
+    let auxiliary_host = slot == Host && source == FieldSource::Id
+        && (server_endpoints.retained_host || !dev_meta.host.is_empty());
     if is_concealed && !slot.is_secret() {
-        // Keep concealed Host/JumpHost verbatim inside the protected fallback field,
-        // while still validating effective-priority declarations for damage (`F1252`).
-        if at_slot_priority && matches!(slot, Host | JumpHost) {
+        // Only a template ID establishes ownership of a concealed host.
+        // A custom label is insufficient both for validation and for binding.
+        if slot == Host && source != FieldSource::Id {
+            return StructuredFieldAction::Fallback(val.to_string());
+        }
+        // Every protected jump list keeps its source grammar, even when
+        // a different field already owns the visible jump host slot.
+        if slot == JumpHost {
+            if invalid_jump_list(val) { read.invalid_fields.insert(InputIssue::JumpHost); }
+            return StructuredFieldAction::RetainedField(val.to_string(), crate::RetainedFieldRole::OnePasswordJumpList);
+        }
+        if slot == Host && at_slot_priority {
             let mut discard_urls = Vec::new();
-            let show_one = if slot == JumpHost { shown_jump_host } else { shown_location };
-            let (_, bad_host) = shown_1password_host_addrs(val, &mut discard_urls, show_one);
+            let (_, bad_host) = shown_1password_host_addrs(val, &mut discard_urls, slot);
             let bad_server_endpoint = slot == Host && item_kind == "server" && {
                 let parts = split_1password_urls(val);
                 if parts.is_empty() {
@@ -2251,11 +2303,34 @@ fn route_structured_field(
                 }
             };
             if bad_host || bad_server_endpoint {
-                read.damaged = true;
+                read.invalid_fields.insert(InputIssue::Host);
             }
         }
         if at_slot_priority && slot == Port && !val.trim().is_empty() && parse_strict_port(val.trim()).is_none() {
-            read.damaged = true;
+            read.invalid_fields.insert(InputIssue::Port);
+        }
+        if let Some(role) = unresolved {
+            return StructuredFieldAction::RetainedField(val.to_string(), role);
+        }
+        if at_slot_priority && source == FieldSource::Id
+            && let Some(parameter) = parameter
+        {
+            return StructuredFieldAction::RetainedField(val.to_string(), crate::RetainedFieldRole::Parameter(parameter));
+        }
+        if slot == Host && at_slot_priority {
+            server_endpoints.retained_host |= !auxiliary_host;
+            let role = match (item_kind, auxiliary_host, val.contains([',', ';'])) {
+                ("server", false, false) => crate::RetainedFieldRole::ServerHost,
+                ("database", false, false) => crate::RetainedFieldRole::DatabaseHost,
+                ("server", false, true) => crate::RetainedFieldRole::OnePasswordServerList,
+                ("database", false, true) => crate::RetainedFieldRole::OnePasswordDatabaseList,
+                ("server", true, false) => crate::RetainedFieldRole::Server,
+                ("database", true, false) => crate::RetainedFieldRole::Database,
+                ("server", true, true) => crate::RetainedFieldRole::OnePasswordServerAlternatives,
+                ("database", true, true) => crate::RetainedFieldRole::OnePasswordDatabaseAlternatives,
+                _ => crate::RetainedFieldRole::None,
+            };
+            return StructuredFieldAction::RetainedField(val.to_string(), role);
         }
         return StructuredFieldAction::Fallback(val.to_string());
     }
@@ -2276,14 +2351,12 @@ fn route_structured_field(
         Database => &mut dev_meta.database_name,
         Ssl => &mut dev_meta.ssl_mode,
     };
-    let assign = target.is_empty() && at_slot_priority;
+    let assign = unresolved.is_none() && target.is_empty() && at_slot_priority && !(slot == Host && server_endpoints.retained_host);
     let formatted = match slot {
-        Endpoint => shown_1password_addrs(val, host_urls, shown_endpoint),
+        Endpoint => shown_1password_addrs(val, &mut host_urls.auxiliary, shown_endpoint),
         JumpHost => {
-            let (shown, bad) = shown_1password_host_addrs(val, host_urls, shown_jump_host);
-            if bad && at_slot_priority {
-                read.damaged = true;
-            }
+            let (shown, bad) = shown_1password_host_addrs(val, &mut host_urls.jump_hosts, slot);
+            if bad { read.invalid_fields.insert(InputIssue::JumpHost); }
             if assign {
                 let mut lines = address_lines(&shown);
                 let primary = lines.next().unwrap_or("").to_string();
@@ -2297,31 +2370,49 @@ fn route_structured_field(
         }
         Host if item_kind == "server" && assign => {
             let parts = split_1password_urls(val);
-            let primary = parts.first().copied().unwrap_or(val);
             for part in &parts {
-                host_urls.push((*part).to_string());
+                if WholeUrls::says_more(part) || extract_host_and_port_from_url(part).is_none() {
+                    host_urls.server_hosts.push((*part).to_string());
+                }
             }
+            let (parts, databases) = super::database::split_server_addresses(parts.into_iter());
+            server_endpoints.database_addrs.extend(databases.into_iter().map(str::to_owned));
+            let Some(&primary) = parts.first() else { return StructuredFieldAction::Consumed };
             for &extra in parts.iter().skip(1) {
                 if extract_host_and_port_from_url(extra).is_none() {
-                    read.damaged = true;
+                    read.invalid_fields.insert(InputIssue::Host);
                 }
                 server_endpoints.extra_addrs.push(extra.to_string());
             }
             if let Some((host, port_opt)) = extract_host_and_port_from_url(primary) {
+                if !represented_by_ssh(primary) {
+                    server_endpoints.extra_addrs.push(primary.to_string());
+                }
                 if let Some(p) = port_opt {
                     server_endpoints.inline_port = Some((p, primary.to_string()));
                 }
                 host
             } else {
                 // Explicit invalid server host/port (e.g. `prod.example:70000`) must mark damaged
-                // so it never defaults to port `22` and overwrites a healthy record (`F1218`).
-                read.damaged = true;
-                let host = shown_host(primary);
-                if host.is_empty() { url_location_only(primary) } else { host }
+                // rather than silently falling back to the default port (`F1218`).
+                read.invalid_fields.insert(InputIssue::Host);
+                // Keep a literal hostname. Never take a host from a rejected URL.
+                if super::urls::split_url_authority(primary).0.is_empty() {
+                    shown_host(primary)
+                } else {
+                    let title = shown_host(primary);
+                    server_endpoints.rejected_host_title = (!title.is_empty()).then_some(title);
+                    String::new()
+                }
             }
         }
         Host => {
-            let (shown, bad) = shown_1password_host_addrs(val, host_urls, shown_location);
+            let originals = match item_kind {
+                "database" if assign || auxiliary_host => &mut host_urls.database_hosts,
+                "server" if auxiliary_host => &mut host_urls.server_hosts,
+                _ => &mut host_urls.auxiliary,
+            };
+            let (shown, bad) = shown_1password_host_addrs(val, originals, slot);
             let bad_server_endpoint = item_kind == "server" && {
                 let parts = split_1password_urls(val);
                 if parts.is_empty() {
@@ -2333,7 +2424,7 @@ fn route_structured_field(
                 }
             };
             if (bad || bad_server_endpoint) && at_slot_priority {
-                read.damaged = true;
+                read.invalid_fields.insert(InputIssue::Host);
             }
             if item_kind == "database" && assign {
                 let mut lines = address_lines(&shown);
@@ -2348,7 +2439,7 @@ fn route_structured_field(
         }
         Port => {
             if at_slot_priority && !val.trim().is_empty() && parse_strict_port(val.trim()).is_none() {
-                read.damaged = true;
+                read.invalid_fields.insert(InputIssue::Port);
             }
             val.to_string()
         }
@@ -2356,9 +2447,19 @@ fn route_structured_field(
         Username if assign => val.trim().to_string(),
         _ => val.to_string(),
     };
-    if assign {
+    if let Some(role) = unresolved {
+        StructuredFieldAction::RetainedField(formatted, role)
+    } else if assign {
         *target = formatted;
         StructuredFieldAction::Consumed
+    } else if auxiliary_host {
+        // Plain hosts were already split into one sanitized address per line.
+        let role = if item_kind == "server" { crate::RetainedFieldRole::Server } else { crate::RetainedFieldRole::Database };
+        StructuredFieldAction::RetainedField(formatted, role)
+    } else if slot == Port && at_slot_priority && source == FieldSource::Id
+        && let Some(parameter) = slot.parameter(item_kind)
+    {
+        StructuredFieldAction::RetainedField(formatted, crate::RetainedFieldRole::Validated(parameter))
     } else if slot.is_secret() {
         StructuredFieldAction::Protected(formatted)
     } else {
@@ -2367,20 +2468,8 @@ fn route_structured_field(
 }
 
 fn normalize_db_engine(raw: &str) -> String {
-    let low = raw.trim().to_ascii_lowercase();
-    if low.contains("postgres") || low == "pg" {
-        "PostgreSQL".to_string()
-    } else if low.contains("mysql") || low.contains("mariadb") {
-        "MySQL".to_string()
-    } else if low.contains("redis") {
-        "Redis".to_string()
-    } else if low.contains("mongo") {
-        "MongoDB".to_string()
-    } else if raw.trim().is_empty() {
-        "PostgreSQL".to_string()
-    } else {
-        raw.trim().to_string()
-    }
+    let value = raw.trim();
+    crate::providers::database::engine_name(value).unwrap_or(value).to_string()
 }
 
 // ============================================================================
@@ -2451,14 +2540,11 @@ fn parse_op_cli_json(root: &JsonValue) -> Result<MigrationPreview, MigrationErro
         }
         match convert_op_cli_item(raw, &mut warnings) {
             Some(item) => items.push(item),
-            None => {
-                skipped += 1;
-                push_bounded_warning(&mut warnings, "skipped_empty_op_item".to_string());
-            }
+            None => skipped += 1,
         }
     }
 
-    let summary = MigrationSummary::from_items(&items, skipped, warnings);
+    let summary = MigrationSummary::for_import(&mut items, skipped, warnings);
     Ok(MigrationPreview {
         provider_id: MigrationSourceId::OnePassword,
         detected_format: "1password_op_cli".to_string(),
@@ -2481,11 +2567,11 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
         _ => "secureNote",
     };
 
-    let mut title = read.text(raw.get("title")).unwrap_or("").trim().to_string();
+    let title = read.text(raw.get("title")).unwrap_or("").trim().to_string();
     let is_favorite = raw.get_bool("favorite").unwrap_or(false);
 
     let raw_urls = read.urls(raw, "href");
-    let mut host_urls = Vec::new();
+    let mut host_urls = StructuredUrls::default();
     let mut server_endpoints = ServerHostEndpoints::default();
 
     let mut username = String::new();
@@ -2497,10 +2583,10 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
     let mut grouped: BTreeMap<String, Vec<MigratedExtraField>> = BTreeMap::new();
     let mut ungrouped: Vec<MigratedExtraField> = Vec::new();
 
-    if let Some(fields) = read.records(raw.get("fields")) {
+    if let Some(fields) = read.credential_records(raw.get("fields")) {
         // Reserve declared slots before inferring them from ids and labels. Preserve
         // source order within each group, including conflicting declarations.
-        let declared = declared_slots(item_kind, fields.iter(), true);
+        let declared = declared_slots(item_kind, fields.iter(), true, &mut server_endpoints);
         let designated = |f: &&JsonValue| has_declared_purpose(f);
         for f in fields.iter().filter(designated).chain(fields.iter().filter(|f| !designated(f))) {
             let purpose = read.text(f.get("purpose")).unwrap_or("").to_ascii_uppercase();
@@ -2530,6 +2616,12 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
             };
             if scalar_opt.is_none() && value.is_some_and(|v| !matches!(v, JsonValue::Null)) {
                 read.damaged = true;
+                // SSHKEY may still supply a valid OpenSSH representation below.
+                read.unreadable_credential |= ftype != "SSHKEY" && value.is_some_and(|v| !is_empty_json_value(v)) && (
+                    matches!(purpose.as_str(), "PASSWORD" | "USERNAME")
+                    || matches!(ftype.as_str(), "OTP" | "CONCEALED")
+                    || is_credential_slot(item_kind, &fid, &label_low)
+                );
             }
             let has_valid_scalar = scalar_opt.is_some();
             let scalar = scalar_opt.unwrap_or(SourceScalar::Text(""));
@@ -2565,7 +2657,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                             value: val.to_string(),
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         };
                         if sec_label.is_empty() {
                             ungrouped.push(ef);
@@ -2578,11 +2670,10 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                 read.damaged |= ingest_lossless_otp_value(
                     val,
                     &label,
-                    &title,
                     &mut totp_secret,
                     &mut totp_primary_label,
                     &mut ungrouped,
-                    warnings,
+                    &mut read.notices,
                 );
                 continue;
             }
@@ -2607,7 +2698,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                             value: field_value,
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         };
                         if sec_label.is_empty() {
                             ungrouped.push(ef);
@@ -2650,7 +2741,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                             value: k.to_string(),
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         };
                         if sec_label.is_empty() {
                             ungrouped.push(ef);
@@ -2678,7 +2769,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                     } else if let Some(show_one) = address_sanitizer {
                         // Never write embedded credentials from a conflicting Host/JumpHost/Endpoint+ADDRESS
                         // field into plaintext `address`; preserve the full URL via `host_urls` (`F1247`/`F1266`).
-                        ("address", shown_1password_addrs(val, &mut host_urls, show_one))
+                        ("address", shown_1password_addrs(val, &mut host_urls.auxiliary, show_one))
                     } else {
                         ("address", val.to_string())
                     };
@@ -2689,7 +2780,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                             value: display_val,
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         };
                         if sec_label.is_empty() {
                             ungrouped.push(ef);
@@ -2722,7 +2813,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                             value: val.to_string(),
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         };
                         if sec_label.is_empty() {
                             ungrouped.push(ef);
@@ -2759,7 +2850,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                     read.observe_password(val);
                 }
                 if !val.is_empty() {
-                    read.damaged |= assign_primary(&mut password, val, "Additional Password", false, &mut ungrouped);
+                    read.retained_password |= assign_primary(&mut password, val, "Additional Password", false, &mut ungrouped);
                 }
                 continue;
             }
@@ -2793,7 +2884,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                             value: val.to_string(),
                             region: String::new(),
                             postal: String::new(),
-                            is_primary_username: false,
+                            ..Default::default()
                         };
                         if sec_label.is_empty() {
                             ungrouped.push(ef);
@@ -2804,7 +2895,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                     continue;
                 }
                 if !val.is_empty() {
-                    read.damaged |= assign_primary(&mut notes, val, "Additional Notes", false, &mut ungrouped);
+                    read.retained_notes |= assign_primary(&mut notes, val, "Additional Notes", false, &mut ungrouped);
                 }
                 continue;
             }
@@ -2823,6 +2914,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                 }
                 continue;
             }
+            let mut retained_role = crate::RetainedFieldRole::None;
             let (ftype, val, override_label) = match route_structured_field(
                 item_kind,
                 &fid,
@@ -2841,6 +2933,10 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                 StructuredFieldAction::Consumed => continue,
                 StructuredFieldAction::Fallback(v) => (ftype.as_str(), v, None),
                 StructuredFieldAction::Protected(v) => ("CONCEALED", v, None),
+                StructuredFieldAction::RetainedField(v, role) => {
+                    retained_role = role;
+                    (ftype.as_str(), v, None)
+                }
                 StructuredFieldAction::ProtectedPrimaryUsername(v) => {
                     ("CONCEALED", v, Some(protected_username_label(item_kind)))
                 }
@@ -2868,6 +2964,7 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
                 region: String::new(),
                 postal: String::new(),
                 is_primary_username: override_label.is_some(),
+                retained_role,
             };
             if sec_label.is_empty() {
                 ungrouped.push(ef);
@@ -2877,12 +2974,11 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
         }
     } else {
         // Complete `op item get` payloads always include a `fields` array (even `[]`).
-        // Missing or `null` `fields` (e.g. `op item list --format=json` summaries) must not
-        // overwrite healthy vault records (`F1158`).
+        // Missing or null fields indicate an incomplete source (`F1158`).
         read.damaged = true;
     }
 
-    if category.eq_ignore_ascii_case("PASSWORD") && read.declared_password.is_none() {
+    if category.eq_ignore_ascii_case("PASSWORD") && !read.explicit_empty_password && read.declared_password.is_none() {
         read.damaged = true;
     }
     if category.eq_ignore_ascii_case("SSH_KEY")
@@ -2894,82 +2990,18 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
 
     let (domains, damaged_scope) = read_item_urls(
         &raw_urls,
-        &host_urls,
-        matches!(item_kind, "server" | "database"),
+        host_urls,
+        item_kind,
         &mut ungrouped,
-        &title,
-        &source_id,
-        warnings,
+        &mut read.notices,
     );
-    read.warn_if_damaged(&title, warnings);
     let primary_domain = domains
         .first()
         .cloned()
         .unwrap_or_else(|| shown_host(first_split_1password_url(&raw_urls)));
-    if item_kind == "server" {
-        finalize_server_host_and_port(
-            &mut dev_meta,
-            &domains,
-            &raw_urls,
-            server_endpoints,
-            &mut ungrouped,
-            false,
-        );
-    } else if item_kind == "database" {
-        finalize_database_host_and_port(
-            &mut dev_meta,
-            &domains,
-            &raw_urls,
-            &server_endpoints.extra_addrs,
-            &mut ungrouped,
-            false,
-        );
-    } else {
-        preserve_1password_non_server_ports(item_kind, &raw_urls, &mut ungrouped);
-    }
-    if title.is_empty() {
-        title = if !primary_domain.is_empty() {
-            suggest_platform_name(&primary_domain, false, false)
-                .unwrap_or_else(|| primary_domain.clone())
-        } else if !dev_meta.host.is_empty() {
-            dev_meta.host.clone()
-        } else {
-            return None;
-        };
-    }
-
-    if !totp_secret.is_empty() {
-        ungrouped.insert(
-            0,
-            MigratedExtraField {
-                field_type: "otp".to_string(),
-                label: if totp_primary_label.is_empty() {
-                    "TOTP".to_string()
-                } else {
-                    totp_primary_label
-                },
-                value: totp_secret.clone(),
-                region: String::new(),
-                postal: String::new(),
-                is_primary_username: false,
-            },
-        );
-    }
-
-    let mut sections = vec![MigratedFieldSection {
-        name: String::new(),
-        fields: ungrouped,
-    }];
-    for (name, fields) in grouped {
-        sections.push(MigratedFieldSection { name, fields });
-    }
-    if !username.trim().is_empty() {
-        for f in sections.iter_mut().flat_map(|s| &mut s.fields) {
-            f.is_primary_username = false;
-        }
-    }
-
-    Some(MigratedVaultItem {
+    let mut sections = grouped.into_iter().map(|(name, fields)| MigratedFieldSection { name, fields }).collect::<Vec<_>>();
+    sections.insert(0, MigratedFieldSection { name: String::new(), fields: ungrouped });
+    read.finish(MigratedVaultItem {
         source_id,
         source_vault: vault_name,
         source_category: category.to_string(),
@@ -2989,10 +3021,10 @@ fn convert_op_cli_item(raw: &JsonValue, warnings: &mut Vec<String>) -> Option<Mi
         sections,
         passkeys: Vec::new(),
         source_had_passkeys: false,
-        has_damaged_credentials: damaged_scope || read.damaged,
+        has_damaged_credentials: damaged_scope,
         has_passkey_conflict: false,
         rejected_passkey_checks: Vec::new(),
-    })
+    }, server_endpoints, &raw_urls, &primary_domain, totp_primary_label, warnings)
 }
 
 // ============================================================================
@@ -3095,7 +3127,7 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
                         value: val.to_string(),
                         region: String::new(),
                         postal: String::new(),
-                        is_primary_username: false,
+                        ..Default::default()
                     });
                 }
                 _ => {}
@@ -3105,22 +3137,8 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
         if vault_name.is_empty() {
             vault_name = "1Password CSV".to_string();
         }
-        if ambiguous_scalar {
-            push_bounded_warning(
-                &mut warnings,
-                format!("dropped_credential:row_{}:duplicate_scalar_column", row_idx + 1),
-            );
-        }
-        let row_warn_label = if title.is_empty() {
-            format!("row_{}", row_idx + 1)
-        } else {
-            title.clone()
-        };
         if let Some(issue) = row_issue {
-            push_bounded_warning(
-                &mut warnings,
-                format!("unsupported_credential_skipped:row_{}:{issue}", row_idx + 1),
-            );
+            issue.warn(&(row_idx + 1).to_string(), &mut warnings);
         }
         if !raw_passwords.is_empty() {
             // Prefer the first non-whitespace password as primary (falling back to a sole
@@ -3141,32 +3159,22 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
                         value: pw_val.clone(),
                         region: String::new(),
                         postal: String::new(),
-                        is_primary_username: false,
+                        ..Default::default()
                     });
                 }
-            }
-            if raw_passwords.len() > 1 {
-                ambiguous_scalar = true;
-                push_bounded_warning(
-                    &mut warnings,
-                    format!(
-                        "dropped_credential:{}:duplicate_password_column",
-                        truncate_warn_label(&row_warn_label)
-                    ),
-                );
             }
         }
         let mut damaged_otp = false;
         let mut csv_totp_label = String::new();
+        let mut notices = super::ItemNotices::default();
         for raw_otp in &raw_otps {
             damaged_otp |= ingest_lossless_otp_value(
                 raw_otp,
                 "TOTP",
-                &row_warn_label,
                 &mut totp_secret,
                 &mut csv_totp_label,
                 &mut extra_fields,
-                &mut warnings,
+                &mut notices,
             );
         }
 
@@ -3175,18 +3183,12 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
             continue;
         }
 
-        let allow_endpoint_hosts = matches!(
-            classify_csv_type(&raw_type, "", &password, &notes),
-            "server" | "database"
-        );
         let (domains, damaged_scope) = read_item_urls(
             &raw_urls,
-            &[],
-            allow_endpoint_hosts,
+            StructuredUrls::default(),
+            classify_csv_type(&raw_type, "", &password, &notes),
             &mut extra_fields,
-            &row_warn_label,
-            "",
-            &mut warnings,
+            &mut notices,
         );
         let first_url = first_split_1password_url(&raw_urls);
         let domain = domains
@@ -3195,35 +3197,10 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
             .unwrap_or_else(|| shown_host(first_url));
         let item_kind = classify_csv_type(&raw_type, &domain, &password, &notes);
         let mut dev_meta = MigratedDevMeta::default();
-        if item_kind == "server" {
-            finalize_server_host_and_port(
-                &mut dev_meta,
-                &domains,
-                &raw_urls,
-                ServerHostEndpoints::default(),
-                &mut extra_fields,
-                true,
-            );
-            if dev_meta.port.is_empty() {
-                dev_meta.port = "22".to_string();
-            }
-        } else if item_kind == "database" {
-            finalize_database_host_and_port(
-                &mut dev_meta,
-                &domains,
-                &raw_urls,
-                &[],
-                &mut extra_fields,
-                true,
-            );
-            if dev_meta.db_engine.is_empty() {
-                dev_meta.db_engine = "PostgreSQL".to_string();
-            }
-        } else if item_kind == "secureNote" {
+        finalize_item_urls(item_kind, &mut dev_meta, &raw_urls, ServerHostEndpoints::default(),
+            &mut extra_fields, &mut []);
+        if item_kind == "secureNote" {
             dev_meta.note_format = "text".to_string();
-            preserve_1password_non_server_ports(item_kind, &raw_urls, &mut extra_fields);
-        } else {
-            preserve_1password_non_server_ports(item_kind, &raw_urls, &mut extra_fields);
         }
 
         if !tags.is_empty() {
@@ -3235,10 +3212,12 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
         }
 
         if title.is_empty() {
-            title = if !domain.is_empty() {
-                suggest_platform_name(&domain, false, false).unwrap_or_else(|| domain.clone())
+            title = if let Some(title) = super::urls::site_title(item_kind, &dev_meta.host, &domain, &extra_fields) {
+                title
             } else if !username.is_empty() {
                 username.clone()
+            } else if let Some(category) = super::urls::protected_endpoint_title(item_kind, extra_fields.iter()) {
+                category
             } else if !password.is_empty() || !totp_secret.is_empty() || !extra_fields.is_empty() {
                 format!("Item {}", row_idx + 1)
             } else {
@@ -3247,6 +3226,16 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
             };
         }
 
+        notices.report(&title, &mut warnings);
+        // Use the resolved record title for all repeated columns, even
+        // when the source had no title and a site supplied its name.
+        if ambiguous_scalar {
+            super::warn_retained_values(&title, "duplicate_scalar_column", &mut warnings);
+        }
+        if raw_passwords.len() > 1 {
+            ambiguous_scalar = true;
+            super::warn_retained_values(&title, "duplicate_password_column", &mut warnings);
+        }
         if !totp_secret.is_empty() {
             extra_fields.insert(
                 0,
@@ -3256,7 +3245,7 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
                     value: totp_secret.clone(),
                     region: String::new(),
                     postal: String::new(),
-                    is_primary_username: false,
+                    ..Default::default()
                 },
             );
         }
@@ -3294,7 +3283,7 @@ fn parse_1password_csv(text: &str) -> Result<MigrationPreview, MigrationError> {
         });
     }
 
-    let summary = MigrationSummary::from_items(&items, skipped, warnings);
+    let summary = MigrationSummary::for_import(&mut items, skipped, warnings);
     Ok(MigrationPreview {
         provider_id: MigrationSourceId::OnePassword,
         detected_format: "1password_csv".to_string(),
