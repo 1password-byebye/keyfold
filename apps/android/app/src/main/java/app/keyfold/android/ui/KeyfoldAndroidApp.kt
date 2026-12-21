@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.keyfold.android.core.AndroidCredentialExchange
 import app.keyfold.android.core.ConflictBranch
 import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.VaultController
@@ -66,6 +67,10 @@ fun KeyfoldAndroidApp(controller: VaultController) {
         } else {
             runCatching { controller.prepareLockedPassiveSync() }
         }
+    }
+
+    LaunchedEffect(uiState.profiles.map { "${it.id}:${it.displayName}" }) {
+        AndroidCredentialExchange.syncExportRegistration(context, uiState.profiles)
     }
 
     LaunchedEffect(toastMessage) {

@@ -1,16 +1,27 @@
 package app.keyfold.android.ui
 
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import android.provider.Settings
+import android.view.autofill.AutofillManager
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import app.keyfold.android.core.AndroidCredentialExchange
+import app.keyfold.android.core.CxpAvailability
+import app.keyfold.android.core.CxpFailureGuidance
 import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.MigrationCommitReport
 import app.keyfold.android.core.MigrationPreviewDTO
 import app.keyfold.android.core.awaitStoredMigrationPreview
 import app.keyfold.android.core.commitStoredMigrationPreview
 import app.keyfold.android.core.PICKED_FILE_MAX_MIB
+import app.keyfold.android.core.parseAndStoreMigrationPreview
 import app.keyfold.android.core.pickedFileFailureKey
 import app.keyfold.android.core.readPickedMigrationFile
 import app.keyfold.android.core.exportVaultAsCxfJson
@@ -46,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
@@ -834,6 +846,23 @@ fun AutofillPreviewScreen(
 ) {
     val palette = LocalIndigo.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val autofillManager = remember(context) { context.getSystemService(AutofillManager::class.java) }
+    var autofillEnabled by remember {
+        mutableStateOf(runCatching { autofillManager?.hasEnabledAutofillServices() == true }.getOrDefault(false))
+    }
+    val autofillSupported = remember(autofillManager) {
+        runCatching { autofillManager?.isAutofillSupported == true }.getOrDefault(false)
+    }
+    DisposableEffect(lifecycleOwner, autofillManager) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                autofillEnabled = runCatching { autofillManager?.hasEnabledAutofillServices() == true }.getOrDefault(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     var testDomain by remember {
         mutableStateOf(
             uiState.items.firstOrNull {
@@ -863,7 +892,73 @@ fun AutofillPreviewScreen(
 
         item {
             GroupedCard {
-                Text("测试网站是否匹配", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(kfTr("autofill.systemStatus"), color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            kfTr("autofill.androidServiceSub"),
+                            color = palette.muted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (autofillEnabled) palette.okBg else palette.wash
+                    ) {
+                        Text(
+                            text = if (autofillEnabled) kfTr("autofill.enabled") else kfTr("autofill.disabled"),
+                            color = if (autofillEnabled) palette.ok else palette.sub,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                IndigoPrimaryButton(
+                    text = if (autofillEnabled) kfTr("autofill.openSettings") else kfTr("autofill.enableOneTap")
+                ) {
+                    val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                    }
+                    runCatching { context.startActivity(intent) }.onFailure {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }.onFailure {
+                            onToast(KeyfoldI18n.tr(context, "autofill.settingsUnavailable"))
+                        }
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val credIntent = Intent("android.settings.CREDENTIAL_PROVIDER", Uri.parse("package:${context.packageName}"))
+                            runCatching { context.startActivity(credIntent) }.onFailure {
+                                runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(kfTr("autofill.openCredentialManagerSettings"))
+                    }
+                }
+                if (!autofillSupported) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        kfTr("autofill.deviceUnsupportedNotice"),
+                        color = palette.muted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        item {
+            GroupedCard {
+                Text(kfTr("autofill.testDomainTitle"), color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = testDomain,
@@ -1017,7 +1112,21 @@ internal fun MigrationScreen(
     var migrationBusy by remember { mutableStateOf(false) }
     var migrationParseSeq by remember { mutableLongStateOf(0L) }
     var showCxfExportWarning by remember { mutableStateOf(false) }
+    var cxpFallbackDialog by remember { mutableStateOf<CxpFailureGuidance?>(null) }
     var lastMigrationResult by remember { mutableStateOf<Pair<MigrationCommitReport, List<String>>?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var cxpAvailability by remember {
+        mutableStateOf(AndroidCredentialExchange.checkDeviceAvailability(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                cxpAvailability = AndroidCredentialExchange.checkDeviceAvailability(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun clearPendingMigrationPreview() {
         pendingMigrationPreviewId?.let { controller.discardStoredMigrationPreview(it) }
@@ -1034,6 +1143,7 @@ internal fun MigrationScreen(
         migrationBusy = false
         clearPendingMigrationPreview()
         showCxfExportWarning = false
+        cxpFallbackDialog = null
         lastMigrationResult = null
     }
 
@@ -1144,6 +1254,121 @@ internal fun MigrationScreen(
 
     SettingsList {
         GroupedCard(contentPadding = 0.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !migrationBusy) {
+                        val currentAvailability = AndroidCredentialExchange.checkDeviceAvailability(context)
+                        cxpAvailability = currentAvailability
+                        if (currentAvailability == CxpAvailability.NO_GOOGLE_PLAY_SERVICES) {
+                            cxpFallbackDialog = CxpFailureGuidance(
+                                titleKey = "migrate.cxpDialogUnavailableTitle",
+                                bodyKey = "migrate.errCxpUnavailable",
+                                showFallbackDialog = true
+                            )
+                            return@clickable
+                        }
+                        val expectedEpoch = controller.currentSessionEpoch()
+                        val reqSeq = ++migrationParseSeq
+                        migrationBusy = true
+                        controller.allowTransientSystemCapture(30_000L)
+                        scope.launch {
+                            val result = runCatching {
+                                val (sourceName, cxfBytes) = AndroidCredentialExchange.importFromSystemProvider(context)
+                                controller.onForegroundResumeFromTransientCapture()
+                                if (!controller.uiState.value.isUnlocked || controller.currentSessionEpoch() != expectedEpoch) {
+                                    error("Vault session changed or locked")
+                                }
+                                controller.awaitStoredMigrationPreview {
+                                    controller.parseAndStoreMigrationPreview(
+                                        providerId = "cxf",
+                                        filename = sourceName,
+                                        bytes = cxfBytes,
+                                        expectedSessionEpoch = expectedEpoch
+                                    )
+                                }
+                            }
+                            controller.onForegroundResumeFromTransientCapture()
+                            result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                            val isCurrentRequest = reqSeq == migrationParseSeq
+                            if (isCurrentRequest) {
+                                migrationBusy = false
+                            }
+                            if (!isCurrentRequest ||
+                                !controller.uiState.value.isUnlocked ||
+                                controller.currentSessionEpoch() != expectedEpoch
+                            ) {
+                                result.onSuccess { (id, _) -> controller.discardStoredMigrationPreview(id) }
+                                if (isCurrentRequest &&
+                                    (!controller.uiState.value.isUnlocked || controller.currentSessionEpoch() != expectedEpoch)
+                                ) {
+                                    onToast(KeyfoldI18n.tr(context, "auth.lockedToast"))
+                                }
+                                return@launch
+                            }
+                            result.onSuccess { (previewId, redactedPreview) ->
+                                clearPendingMigrationPreview()
+                                pendingMigrationPreviewId = previewId
+                                pendingMigrationPreview = redactedPreview
+                            }.onFailure { err ->
+                                val guidance = AndroidCredentialExchange.classifyFailure(err, currentAvailability)
+                                if (guidance != null) {
+                                    if (guidance.showFallbackDialog) {
+                                        cxpFallbackDialog = guidance
+                                    } else {
+                                        onToast(KeyfoldI18n.tr(context, guidance.bodyKey, "maxMiB" to PICKED_FILE_MAX_MIB))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KeyfoldIconTile(KeyfoldIcons.SyncArrows)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            kfTr("migrate.cxpImportTitle"),
+                            color = palette.ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (cxpAvailability != CxpAvailability.SUPPORTED) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = palette.wash
+                            ) {
+                                Text(
+                                    kfTr("migrate.cxpBadgeUnavailable"),
+                                    color = palette.sub,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        kfTr(
+                            if (cxpAvailability == CxpAvailability.SUPPORTED) {
+                                "migrate.cxpAndroidImportSub"
+                            } else {
+                                "migrate.cxpAndroidUnavailableSub"
+                            }
+                        ),
+                        color = palette.muted,
+                        fontSize = 12.sp
+                    )
+                }
+                Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.hint)
+            }
+            HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1346,6 +1571,46 @@ internal fun MigrationScreen(
         )
     }
 
+    cxpFallbackDialog?.let { guidance ->
+        AlertDialog(
+            onDismissRequest = { cxpFallbackDialog = null },
+            title = {
+                Text(
+                    kfTr(guidance.titleKey ?: "migrate.cxpDialogUnavailableTitle"),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    kfTr(guidance.bodyKey, "maxMiB" to PICKED_FILE_MAX_MIB),
+                    color = palette.sub,
+                    fontSize = 13.5.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        cxpFallbackDialog = null
+                        pendingMigrationSessionEpoch = controller.currentSessionEpoch()
+                        controller.allowTransientSystemCapture(30_000L)
+                        importDocumentLauncher.launch(arrayOf("*/*"))
+                    }
+                ) {
+                    Text(
+                        kfTr("migrate.cxpFallbackFileImport"),
+                        color = palette.brand,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cxpFallbackDialog = null }) {
+                    Text(kfTr("app.close"), color = palette.sub)
+                }
+            }
+        )
+    }
+
     if (showCxfExportWarning) {
         AlertDialog(
             onDismissRequest = { showCxfExportWarning = false },
@@ -1422,10 +1687,17 @@ internal fun SecuritySpecRow(title: String, value: String, valueColor: Color) {
     val palette = LocalIndigo.current
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, color = palette.sub, fontSize = 13.sp)
-        Text(value, color = valueColor, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            value,
+            color = valueColor,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

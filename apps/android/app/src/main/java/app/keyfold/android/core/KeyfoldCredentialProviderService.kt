@@ -89,6 +89,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 internal const val TYPE_PUBLIC_KEY_CREDENTIAL = "androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL"
+internal const val TYPE_PASSWORD_CREDENTIAL = "android.credentials.TYPE_PASSWORD_CREDENTIAL"
+internal const val BUNDLE_KEY_PASSWORD_ID = "androidx.credentials.BUNDLE_KEY_ID"
+internal const val BUNDLE_KEY_PASSWORD_VALUE = "androidx.credentials.BUNDLE_KEY_PASSWORD"
+internal const val BUNDLE_KEY_ALLOWED_USER_IDS = "androidx.credentials.BUNDLE_KEY_ALLOWED_USER_IDS"
 internal const val BUNDLE_KEY_REQUEST_JSON = "androidx.credentials.BUNDLE_KEY_REQUEST_JSON"
 internal const val BUNDLE_KEY_CLIENT_DATA_HASH = "androidx.credentials.BUNDLE_KEY_CLIENT_DATA_HASH"
 internal const val BUNDLE_KEY_REGISTRATION_RESPONSE_JSON = "androidx.credentials.BUNDLE_KEY_REGISTRATION_RESPONSE_JSON"
@@ -225,6 +229,29 @@ internal object PasskeyCredentialHelpers {
     fun isPrivilegedBrowser(packageName: String, certFingerprintsUpper: Set<String>): Boolean {
         val allowed = PRIVILEGED_BROWSER_CERTS[packageName] ?: return false
         return certFingerprintsUpper.any { it.trim().uppercase() in allowed }
+    }
+
+    @Suppress("DEPRECATION")
+    fun isVerifiedPrivilegedPackage(context: Context, packageName: String?): Boolean {
+        val pkg = packageName?.trim().orEmpty()
+        if (pkg.isEmpty() || pkg !in PRIVILEGED_BROWSER_CERTS) return false
+        val pm = context.applicationContext.packageManager
+        val signatures = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo ?: return@runCatching null
+                if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory ?: signingInfo.apkContentsSigners
+                }
+            } else {
+                pm.getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNATURES).signatures
+            }
+        }.getOrNull()
+        if (signatures.isNullOrEmpty()) return false
+        val certFps = signatures.map { computeCertHashes(it.toByteArray()).first }.toSet()
+        return isPrivilegedBrowser(pkg, certFps)
     }
     private val dalHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -870,18 +897,142 @@ internal object PasskeyCredentialHelpers {
 }
 
 /**
- * Android 14+ (API 34+) System Credential Provider Service for Keyfold Passkeys.
+ * Pure, JVM-testable helpers for Android 14+ Credential Manager [TYPE_PASSWORD_CREDENTIAL] flows.
+ */
+internal object PasswordCredentialHelpers {
+    fun verifyDelegatedBrowserOriginHost(rawOrigin: String?): String? {
+        val trimmed = rawOrigin?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val rawHost = uri.host?.trim().orEmpty()
+        if (rawHost.isEmpty() || rawHost.any { it.code > 127 }) return null
+        val normalized = DomainDirectory.normalizeDomainInput(rawHost) ?: return null
+        if (DomainDirectory.isBarePublicSuffix(normalized)) return null
+        val schemeAllowed = when (scheme) {
+            "https" -> true
+            "http" -> normalized == "localhost" || normalized == "127.0.0.1"
+            else -> false
+        }
+        return if (schemeAllowed) normalized else null
+    }
+
+    fun filterPasswordCandidates(
+        items: List<LoginItem>,
+        originHost: String?,
+        allowedUserIds: Set<String> = emptySet(),
+        preselectedItemId: String? = null
+    ): List<LoginItem> {
+        val cleanAllowed = allowedUserIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val scored = items.mapNotNull { item ->
+            if (item.resolvedItemKind != VaultItemKind.LOGIN) return@mapNotNull null
+            if (item.isDeleted || item.isArchived) return@mapNotNull null
+            if (item.password.isEmpty() || item.username.isBlank()) return@mapNotNull null
+            if (cleanAllowed.isNotEmpty() && item.username !in cleanAllowed) return@mapNotNull null
+            val rank = if (originHost != null) {
+                item.matchRank(originHost) ?: return@mapNotNull null
+            } else {
+                0
+            }
+            rank to item
+        }
+        if (!preselectedItemId.isNullOrBlank()) {
+            scored.firstOrNull { it.second.id == preselectedItemId }?.let { return listOf(it.second) }
+        }
+        return scored.sortedWith(
+            compareByDescending<Pair<Int, LoginItem>> { it.first }
+                .thenByDescending { it.second.isFavorite }
+                .thenByDescending { it.second.lastUsedAtMs }
+        ).map { it.second }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    fun verifyCallingAppForPassword(callingAppInfo: CallingAppInfo?): Pair<String, String?> {
+        val info = callingAppInfo
+            ?: throw PasskeyVerificationException(
+                PasskeyFailureReason.CALLER_UNVERIFIED,
+                "Missing calling application identity"
+            )
+        val rawOrigin = info.origin?.trim().orEmpty()
+        if (rawOrigin.isEmpty()) {
+            return info.packageName to null
+        }
+        val signingInfo = info.signingInfo
+        val signatures = if (signingInfo.hasMultipleSigners()) {
+            signingInfo.apkContentsSigners
+        } else {
+            signingInfo.signingCertificateHistory ?: signingInfo.apkContentsSigners
+        }
+        if (signatures.isNullOrEmpty()) {
+            throw PasskeyVerificationException(
+                PasskeyFailureReason.CALLER_UNVERIFIED,
+                "Unable to read caller APK signing certificates"
+            )
+        }
+        val certFps = signatures.map { PasskeyCredentialHelpers.computeCertHashes(it.toByteArray()).first }.toSet()
+        if (!PasskeyCredentialHelpers.isPrivilegedBrowser(info.packageName, certFps)) {
+            throw PasskeyVerificationException(
+                PasskeyFailureReason.BROWSER_NOT_AUTHORIZED,
+                "Caller '${info.packageName}' is not an authorized privileged browser for delegated password origins"
+            )
+        }
+        val originHost = verifyDelegatedBrowserOriginHost(rawOrigin)
+            ?: throw PasskeyVerificationException(
+                PasskeyFailureReason.INVALID_ORIGIN,
+                "Invalid delegated browser origin"
+            )
+        return info.packageName to originHost
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @Suppress("DEPRECATION")
+    fun buildPasswordCredentialEntrySlice(
+        context: Context,
+        username: String,
+        displayName: String,
+        optionId: String,
+        lastUsedAtMs: Long,
+        pendingIntent: PendingIntent
+    ): Slice {
+        val spec = SliceSpec(TYPE_PASSWORD_CREDENTIAL, 1)
+        val typeLabel = KeyfoldI18n.tr(context, "field.password")
+        val safeTitle = username.ifBlank { displayName.ifBlank { typeLabel } }
+        val actionSubSlice = Slice.Builder(Uri.parse("content://app.keyfold/password/get/pi"), spec)
+            .addHints(listOf(CRED_ENTRY_HINT_PENDING_INTENT))
+            .build()
+        val builder = Slice.Builder(Uri.parse("content://app.keyfold/password/get"), spec)
+            .addText(safeTitle, null, listOf(CRED_ENTRY_HINT_TITLE))
+            .addText(typeLabel, null, listOf(CRED_ENTRY_HINT_TYPE_DISPLAY_NAME))
+            .addText(optionId, null, listOf(CRED_ENTRY_HINT_OPTION_ID))
+            .addText("false", null, listOf(CRED_ENTRY_HINT_AUTO_ALLOWED))
+            .addIcon(
+                Icon.createWithResource(context, R.drawable.keyfold_icon),
+                null,
+                listOf(CRED_ENTRY_HINT_PROFILE_ICON)
+            )
+            .addAction(pendingIntent, actionSubSlice, null)
+        if (displayName.isNotBlank() && displayName != safeTitle) {
+            builder.addText(displayName, null, listOf(CRED_ENTRY_HINT_SUBTITLE))
+        }
+        if (lastUsedAtMs > 0L) {
+            builder.addLong(lastUsedAtMs, null, listOf(CRED_ENTRY_HINT_LAST_USED_TIME_MILLIS))
+        }
+        return builder.build()
+    }
+}
+
+/**
+ * Android 14+ (API 34+) System Credential Provider Service for Keyfold Passkeys & Passwords.
  *
  * Security invariants:
- * - Strictly handles [TYPE_PUBLIC_KEY_CREDENTIAL] requests only.
- * - Zero plaintext vault metadata or passkey usernames are exposed while Keyfold is locked.
+ * - Handles [TYPE_PUBLIC_KEY_CREDENTIAL] and [TYPE_PASSWORD_CREDENTIAL] requests.
+ * - Zero plaintext vault metadata, usernames, or passwords are exposed while Keyfold is locked.
  * - Uses Android's two-phase Get protocol:
  *   1. `onBeginGetCredential` returns a locked [Action] (`AuthenticationAction`) launching
  *      [KeyfoldPasskeyActivity.ACTION_UNLOCK_AND_LIST_PASSKEYS] to return `CredentialEntry` slices
  *      via `EXTRA_BEGIN_GET_CREDENTIAL_RESPONSE`.
- *   2. Selecting a passkey entry launches [KeyfoldPasskeyActivity.ACTION_COMPLETE_GET_PASSKEY]
- *      with `EXTRA_GET_CREDENTIAL_REQUEST` (containing `callingAppInfo` and challenge), verifies
- *      caller/RP binding, signs via Rust core, and returns `EXTRA_GET_CREDENTIAL_RESPONSE`.
+ *   2. Selecting a credential entry launches [KeyfoldPasskeyActivity] with `EXTRA_GET_CREDENTIAL_REQUEST`,
+ *      verifies caller/origin binding, requires user confirmation, and returns `EXTRA_GET_CREDENTIAL_RESPONSE`.
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class KeyfoldCredentialProviderService : CredentialProviderService() {
@@ -896,11 +1047,14 @@ class KeyfoldCredentialProviderService : CredentialProviderService() {
         callback: OutcomeReceiver<BeginGetCredentialResponse, GetCredentialException>
     ) {
         KeyfoldI18n.init(applicationContext)
-        val hasPasskeyOption = request.beginGetCredentialOptions.any { it.type == TYPE_PUBLIC_KEY_CREDENTIAL }
-        if (!hasPasskeyOption) {
+        val hasSupportedOption = request.beginGetCredentialOptions.any {
+            it.type == TYPE_PUBLIC_KEY_CREDENTIAL || it.type == TYPE_PASSWORD_CREDENTIAL
+        }
+        if (!hasSupportedOption) {
             callback.onResult(BeginGetCredentialResponse.Builder().build())
             return
         }
+        val hasPasskey = request.beginGetCredentialOptions.any { it.type == TYPE_PUBLIC_KEY_CREDENTIAL }
         val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
         val intent = Intent(this, KeyfoldPasskeyActivity::class.java).apply {
             action = KeyfoldPasskeyActivity.ACTION_UNLOCK_AND_LIST_PASSKEYS
@@ -912,8 +1066,13 @@ class KeyfoldCredentialProviderService : CredentialProviderService() {
             intent,
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val authTitle = if (hasPasskey) {
+            "Keyfold · ${KeyfoldI18n.tr(this, "passkey.signInTitle")}"
+        } else {
+            "Keyfold · ${KeyfoldI18n.tr(this, "autofill.extTitle")}"
+        }
         val slice = PasskeyCredentialHelpers.buildAuthActionSlice(
-            title = "Keyfold · ${KeyfoldI18n.tr(this, "passkey.signInTitle")}",
+            title = authTitle,
             pendingIntent = pi
         )
         val response = BeginGetCredentialResponse.Builder()
@@ -928,36 +1087,64 @@ class KeyfoldCredentialProviderService : CredentialProviderService() {
         callback: OutcomeReceiver<BeginCreateCredentialResponse, CreateCredentialException>
     ) {
         KeyfoldI18n.init(applicationContext)
-        if (request.type != TYPE_PUBLIC_KEY_CREDENTIAL) {
-            callback.onResult(BeginCreateCredentialResponse.Builder().build())
-            return
+        when (request.type) {
+            TYPE_PUBLIC_KEY_CREDENTIAL -> {
+                val reqJson = request.data.getString(BUNDLE_KEY_REQUEST_JSON).orEmpty()
+                if (reqJson.isNotBlank() && PasskeyCredentialHelpers.unsupportedCreateRequirementReason(reqJson) != null) {
+                    callback.onResult(BeginCreateCredentialResponse.Builder().build())
+                    return
+                }
+                val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
+                val intent = Intent(this, KeyfoldPasskeyActivity::class.java).apply {
+                    action = KeyfoldPasskeyActivity.ACTION_CREATE_PASSKEY
+                    data = Uri.parse("keyfold://passkey/create/$reqCode")
+                }
+                val pi = PendingIntent.getActivity(
+                    this,
+                    reqCode,
+                    intent,
+                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val slice = PasskeyCredentialHelpers.buildCreateEntrySlice(
+                    context = this,
+                    accountName = "Keyfold",
+                    description = KeyfoldI18n.tr(this, "passkey.registerSub"),
+                    pendingIntent = pi
+                )
+                callback.onResult(
+                    BeginCreateCredentialResponse.Builder()
+                        .addCreateEntry(CreateEntry(slice))
+                        .build()
+                )
+            }
+            TYPE_PASSWORD_CREDENTIAL -> {
+                val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
+                val intent = Intent(this, KeyfoldPasskeyActivity::class.java).apply {
+                    action = KeyfoldPasskeyActivity.ACTION_CREATE_PASSWORD
+                    data = Uri.parse("keyfold://password/create/$reqCode")
+                }
+                val pi = PendingIntent.getActivity(
+                    this,
+                    reqCode,
+                    intent,
+                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val slice = PasskeyCredentialHelpers.buildCreateEntrySlice(
+                    context = this,
+                    accountName = "Keyfold",
+                    description = KeyfoldI18n.tr(this, "autofill.saveTitle"),
+                    pendingIntent = pi
+                )
+                callback.onResult(
+                    BeginCreateCredentialResponse.Builder()
+                        .addCreateEntry(CreateEntry(slice))
+                        .build()
+                )
+            }
+            else -> {
+                callback.onResult(BeginCreateCredentialResponse.Builder().build())
+            }
         }
-        val reqJson = request.data.getString(BUNDLE_KEY_REQUEST_JSON).orEmpty()
-        if (reqJson.isNotBlank() && PasskeyCredentialHelpers.unsupportedCreateRequirementReason(reqJson) != null) {
-            callback.onResult(BeginCreateCredentialResponse.Builder().build())
-            return
-        }
-        val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
-        val intent = Intent(this, KeyfoldPasskeyActivity::class.java).apply {
-            action = KeyfoldPasskeyActivity.ACTION_CREATE_PASSKEY
-            data = Uri.parse("keyfold://passkey/create/$reqCode")
-        }
-        val pi = PendingIntent.getActivity(
-            this,
-            reqCode,
-            intent,
-            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val slice = PasskeyCredentialHelpers.buildCreateEntrySlice(
-            context = this,
-            accountName = "Keyfold",
-            description = KeyfoldI18n.tr(this, "passkey.registerSub"),
-            pendingIntent = pi
-        )
-        val response = BeginCreateCredentialResponse.Builder()
-            .addCreateEntry(CreateEntry(slice))
-            .build()
-        callback.onResult(response)
     }
 
     override fun onClearCredentialState(
@@ -971,8 +1158,10 @@ class KeyfoldCredentialProviderService : CredentialProviderService() {
 
 private enum class PasskeyFlowMode {
     CREATE,
+    CREATE_PASSWORD,
     UNLOCK_AND_LIST,
-    COMPLETE_GET
+    COMPLETE_GET,
+    COMPLETE_GET_PASSWORD
 }
 
 /**
@@ -984,8 +1173,10 @@ private enum class PasskeyFlowMode {
 class KeyfoldPasskeyActivity : ComponentActivity() {
     companion object {
         const val ACTION_CREATE_PASSKEY = "app.keyfold.action.CREATE_PASSKEY"
+        const val ACTION_CREATE_PASSWORD = "app.keyfold.action.CREATE_PASSWORD"
         const val ACTION_UNLOCK_AND_LIST_PASSKEYS = "app.keyfold.action.UNLOCK_AND_LIST_PASSKEYS"
         const val ACTION_COMPLETE_GET_PASSKEY = "app.keyfold.action.COMPLETE_GET_PASSKEY"
+        const val ACTION_COMPLETE_GET_PASSWORD = "app.keyfold.action.COMPLETE_GET_PASSWORD"
 
         const val EXTRA_ITEM_ID = "app.keyfold.extra.PASSKEY_ITEM_ID"
         const val EXTRA_CREDENTIAL_ID = "app.keyfold.extra.PASSKEY_CREDENTIAL_ID"
@@ -1034,9 +1225,15 @@ class KeyfoldPasskeyActivity : ComponentActivity() {
         )
 
         val mode = when {
+            intent?.action == ACTION_CREATE_PASSWORD || createReq?.type == TYPE_PASSWORD_CREDENTIAL ->
+                PasskeyFlowMode.CREATE_PASSWORD
             intent?.action == ACTION_CREATE_PASSKEY || createReq != null -> PasskeyFlowMode.CREATE
             intent?.action == ACTION_UNLOCK_AND_LIST_PASSKEYS || (beginGetReq != null && getReq == null) ->
                 PasskeyFlowMode.UNLOCK_AND_LIST
+            intent?.action == ACTION_COMPLETE_GET_PASSWORD ||
+                (getReq != null && getReq.credentialOptions.any { it.type == TYPE_PASSWORD_CREDENTIAL } &&
+                    getReq.credentialOptions.none { it.type == TYPE_PUBLIC_KEY_CREDENTIAL }) ->
+                PasskeyFlowMode.COMPLETE_GET_PASSWORD
             else -> PasskeyFlowMode.COMPLETE_GET
         }
 
@@ -1068,6 +1265,17 @@ class KeyfoldPasskeyActivity : ComponentActivity() {
                     backgroundLockTick = backgroundLockTick.value,
                     creation = creation,
                     onCompleteCreate = { finishCreation(stopping = false) },
+                    onCompleteCreatePassword = {
+                        val resultIntent = Intent().apply {
+                            putExtra(
+                                CredentialProviderService.EXTRA_CREATE_CREDENTIAL_RESPONSE,
+                                CreateCredentialResponse(Bundle())
+                            )
+                        }
+                        controller.lockCurrentSession()
+                        setResult(RESULT_OK, resultIntent)
+                        finish()
+                    },
                     onFailCreate = { type, message ->
                         finishWithCreateException(type, message)
                     },
@@ -1090,6 +1298,21 @@ class KeyfoldPasskeyActivity : ComponentActivity() {
                             putExtra(
                                 CredentialProviderService.EXTRA_GET_CREDENTIAL_RESPONSE,
                                 GetCredentialResponse(Credential(TYPE_PUBLIC_KEY_CREDENTIAL, bundle))
+                            )
+                        }
+                        controller.lockCurrentSession()
+                        setResult(RESULT_OK, resultIntent)
+                        finish()
+                    },
+                    onCompleteGetPassword = { username, password ->
+                        val bundle = Bundle().apply {
+                            putString(BUNDLE_KEY_PASSWORD_ID, username)
+                            putString(BUNDLE_KEY_PASSWORD_VALUE, password)
+                        }
+                        val resultIntent = Intent().apply {
+                            putExtra(
+                                CredentialProviderService.EXTRA_GET_CREDENTIAL_RESPONSE,
+                                GetCredentialResponse(Credential(TYPE_PASSWORD_CREDENTIAL, bundle))
                             )
                         }
                         controller.lockCurrentSession()
@@ -1184,9 +1407,11 @@ private fun PasskeyActivityScreen(
     backgroundLockTick: Int,
     creation: PasskeyCreationDelivery,
     onCompleteCreate: () -> Unit,
+    onCompleteCreatePassword: () -> Unit,
     onFailCreate: (String, String) -> Unit,
     onCompleteBeginGet: (BeginGetCredentialResponse) -> Unit,
     onCompleteGet: (String) -> Unit,
+    onCompleteGetPassword: (String, String) -> Unit,
     onFailGet: (String, String) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -1217,6 +1442,8 @@ private fun PasskeyActivityScreen(
             PasskeyFlowMode.COMPLETE_GET -> getReq?.credentialOptions
                 ?.firstOrNull { it.type == TYPE_PUBLIC_KEY_CREDENTIAL }
                 ?.credentialRetrievalData?.getString(BUNDLE_KEY_REQUEST_JSON).orEmpty()
+            PasskeyFlowMode.CREATE_PASSWORD,
+            PasskeyFlowMode.COMPLETE_GET_PASSWORD -> ""
         }
     }
     val clientDataHashExtra: ByteArray? = remember(mode, createReq, getReq) {
@@ -1225,14 +1452,18 @@ private fun PasskeyActivityScreen(
             PasskeyFlowMode.COMPLETE_GET -> getReq?.credentialOptions
                 ?.firstOrNull { it.type == TYPE_PUBLIC_KEY_CREDENTIAL }
                 ?.credentialRetrievalData?.getByteArray(BUNDLE_KEY_CLIENT_DATA_HASH)
-            PasskeyFlowMode.UNLOCK_AND_LIST -> null
+            PasskeyFlowMode.UNLOCK_AND_LIST,
+            PasskeyFlowMode.CREATE_PASSWORD,
+            PasskeyFlowMode.COMPLETE_GET_PASSWORD -> null
         }
     }
     val callingAppInfo: CallingAppInfo? = remember(mode, createReq, beginGetReq, getReq) {
         when (mode) {
-            PasskeyFlowMode.CREATE -> createReq?.callingAppInfo
+            PasskeyFlowMode.CREATE,
+            PasskeyFlowMode.CREATE_PASSWORD -> createReq?.callingAppInfo
             PasskeyFlowMode.UNLOCK_AND_LIST -> beginGetReq?.callingAppInfo
-            PasskeyFlowMode.COMPLETE_GET -> getReq?.callingAppInfo
+            PasskeyFlowMode.COMPLETE_GET,
+            PasskeyFlowMode.COMPLETE_GET_PASSWORD -> getReq?.callingAppInfo
         }
     }
 
@@ -1261,67 +1492,131 @@ private fun PasskeyActivityScreen(
     // Once creation has been confirmed, let the save and result delivery
     // finish together. Backgrounding still locks the vault and ends the session.
     var committingCreate by remember(epoch, backgroundLockTick) { mutableStateOf(false) }
-    BackHandler(enabled = mode == PasskeyFlowMode.CREATE) {
+    BackHandler(enabled = mode == PasskeyFlowMode.CREATE || mode == PasskeyFlowMode.CREATE_PASSWORD) {
         if (!committingCreate) onCancel()
     }
 
     // Phase 1 auto-return: once unlocked in UNLOCK_AND_LIST mode, build CredentialEntries & return immediately if any match.
+    var nativePasswordPickerOption by remember(mode, epoch, beginGetReq) {
+        mutableStateOf<android.service.credentials.BeginGetCredentialOption?>(null)
+    }
+    var nativePasswordSearch by remember(mode, epoch) { mutableStateOf("") }
     LaunchedEffect(mode, epoch, uiState.isUnlocked, uiState.selectedProfileId, beginGetReq, attempt) {
         if (mode == PasskeyFlowMode.UNLOCK_AND_LIST && uiState.isUnlocked && beginGetReq != null) {
             val builder = BeginGetCredentialResponse.Builder()
             var entryCount = 0
+            var deferredNativePasswordOpt: android.service.credentials.BeginGetCredentialOption? = null
             for (opt in beginGetReq.beginGetCredentialOptions) {
-                if (opt.type != TYPE_PUBLIC_KEY_CREDENTIAL) continue
-                val optJson = opt.candidateQueryData.getString(BUNDLE_KEY_REQUEST_JSON).orEmpty()
-                val optRp = PasskeyCredentialHelpers.resolveSelectionRpId(
-                    beginGetReq.callingAppInfo,
-                    PasskeyCredentialHelpers.extractJsonString(optJson, "rpId")
-                )
-                val optAllowed = PasskeyCredentialHelpers.extractCredentialIdFilter(optJson, "allowCredentials")
-                val matches = if (optAllowed.malformed) {
-                    emptyList()
-                } else {
-                    controller.withPasskeySessionIO(epoch) {
-                        loadPasskeyCandidates(
-                            rpId = optRp,
-                            allowedCredentialIds = optAllowed.normalizedIds,
-                            restricted = optAllowed.restricted
+                when (opt.type) {
+                    TYPE_PUBLIC_KEY_CREDENTIAL -> {
+                        val optJson = opt.candidateQueryData.getString(BUNDLE_KEY_REQUEST_JSON).orEmpty()
+                        val optRp = PasskeyCredentialHelpers.resolveSelectionRpId(
+                            beginGetReq.callingAppInfo,
+                            PasskeyCredentialHelpers.extractJsonString(optJson, "rpId")
                         )
-                    }.getOrElse {
-                        candidateLoadFailed = true
-                        return@LaunchedEffect
+                        val optAllowed = PasskeyCredentialHelpers.extractCredentialIdFilter(optJson, "allowCredentials")
+                        val matches = if (optAllowed.malformed) {
+                            emptyList()
+                        } else {
+                            controller.withPasskeySessionIO(epoch) {
+                                loadPasskeyCandidates(
+                                    rpId = optRp,
+                                    allowedCredentialIds = optAllowed.normalizedIds,
+                                    restricted = optAllowed.restricted
+                                )
+                            }.getOrElse {
+                                candidateLoadFailed = true
+                                return@LaunchedEffect
+                            }
+                        }
+                        for ((item, pk) in matches) {
+                            val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
+                            val completeIntent = Intent(context, KeyfoldPasskeyActivity::class.java).apply {
+                                action = KeyfoldPasskeyActivity.ACTION_COMPLETE_GET_PASSKEY
+                                data = Uri.parse("keyfold://passkey/get/$reqCode")
+                                putExtra(KeyfoldPasskeyActivity.EXTRA_ITEM_ID, item.id)
+                                putExtra(KeyfoldPasskeyActivity.EXTRA_CREDENTIAL_ID, pk.credentialId)
+                                uiState.selectedProfileId?.let { putExtra(KeyfoldPasskeyActivity.EXTRA_PROFILE_ID, it) }
+                            }
+                            val pi = PendingIntent.getActivity(
+                                context,
+                                reqCode,
+                                completeIntent,
+                                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                            )
+                            val slice = PasskeyCredentialHelpers.buildPublicKeyCredentialEntrySlice(
+                                context = context,
+                                username = pk.displayAccountLabel,
+                                displayName = item.title,
+                                optionId = opt.id,
+                                lastUsedAtMs = pk.lastUsedAtMs,
+                                pendingIntent = pi
+                            )
+                            builder.addCredentialEntry(CredentialEntry(opt, slice))
+                            entryCount++
+                        }
                     }
-                }
-                for ((item, pk) in matches) {
-                    val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
-                    val completeIntent = Intent(context, KeyfoldPasskeyActivity::class.java).apply {
-                        action = KeyfoldPasskeyActivity.ACTION_COMPLETE_GET_PASSKEY
-                        data = Uri.parse("keyfold://passkey/get/$reqCode")
-                        putExtra(KeyfoldPasskeyActivity.EXTRA_ITEM_ID, item.id)
-                        putExtra(KeyfoldPasskeyActivity.EXTRA_CREDENTIAL_ID, pk.credentialId)
-                        uiState.selectedProfileId?.let { putExtra(KeyfoldPasskeyActivity.EXTRA_PROFILE_ID, it) }
+                    TYPE_PASSWORD_CREDENTIAL -> {
+                        val verifiedCaller = runCatching {
+                            PasswordCredentialHelpers.verifyCallingAppForPassword(beginGetReq.callingAppInfo)
+                        }.getOrNull()
+                        if (verifiedCaller == null) continue
+                        val (_, originHost) = verifiedCaller
+                        if (originHost == null) {
+                            // Native app caller: let the user explicitly pick a login item in-UI instead of guessing by package name.
+                            deferredNativePasswordOpt = opt
+                        } else {
+                            val allowedIds = opt.candidateQueryData
+                                .getStringArrayList(BUNDLE_KEY_ALLOWED_USER_IDS)
+                                .orEmpty()
+                                .toSet()
+                            val pwdMatches = runCatching {
+                                controller.withPasskeySessionIO(epoch) {
+                                    refreshPasskeyStorage()
+                                    PasswordCredentialHelpers.filterPasswordCandidates(
+                                        items = this.uiState.value.items,
+                                        originHost = originHost,
+                                        allowedUserIds = allowedIds
+                                    )
+                                }
+                            }.getOrElse { err ->
+                                if (err is CancellationException) throw err
+                                candidateLoadFailed = true
+                                return@LaunchedEffect
+                            }
+                            for (item in pwdMatches) {
+                                val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
+                                val completeIntent = Intent(context, KeyfoldPasskeyActivity::class.java).apply {
+                                    action = KeyfoldPasskeyActivity.ACTION_COMPLETE_GET_PASSWORD
+                                    data = Uri.parse("keyfold://password/get/$reqCode")
+                                    putExtra(KeyfoldPasskeyActivity.EXTRA_ITEM_ID, item.id)
+                                    uiState.selectedProfileId?.let { putExtra(KeyfoldPasskeyActivity.EXTRA_PROFILE_ID, it) }
+                                }
+                                val pi = PendingIntent.getActivity(
+                                    context,
+                                    reqCode,
+                                    completeIntent,
+                                    PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                                )
+                                val slice = PasswordCredentialHelpers.buildPasswordCredentialEntrySlice(
+                                    context = context,
+                                    username = item.username,
+                                    displayName = item.title,
+                                    optionId = opt.id,
+                                    lastUsedAtMs = item.lastUsedAtMs,
+                                    pendingIntent = pi
+                                )
+                                builder.addCredentialEntry(CredentialEntry(opt, slice))
+                                entryCount++
+                            }
+                        }
                     }
-                    val pi = PendingIntent.getActivity(
-                        context,
-                        reqCode,
-                        completeIntent,
-                        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-                    )
-                    val slice = PasskeyCredentialHelpers.buildPublicKeyCredentialEntrySlice(
-                        context = context,
-                        username = pk.displayAccountLabel,
-                        displayName = item.title,
-                        optionId = opt.id,
-                        lastUsedAtMs = pk.lastUsedAtMs,
-                        pendingIntent = pi
-                    )
-                    builder.addCredentialEntry(CredentialEntry(opt, slice))
-                    entryCount++
                 }
             }
             if (entryCount > 0) {
                 onCompleteBeginGet(builder.build())
             } else {
+                nativePasswordPickerOption = deferredNativePasswordOpt
                 listing = false
             }
         }
@@ -1345,7 +1640,12 @@ private fun PasskeyActivityScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (mode == PasskeyFlowMode.CREATE) kfTr("passkey.registerTitle") else kfTr("passkey.signInTitle"),
+                text = when (mode) {
+                    PasskeyFlowMode.CREATE -> kfTr("passkey.registerTitle")
+                    PasskeyFlowMode.CREATE_PASSWORD -> kfTr("autofill.saveTitle")
+                    PasskeyFlowMode.COMPLETE_GET_PASSWORD -> kfTr("autofill.extTitle")
+                    else -> kfTr("passkey.signInTitle")
+                },
                 color = palette.ink,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
@@ -1358,18 +1658,19 @@ private fun PasskeyActivityScreen(
             }
         }
 
-        if (effectiveRpId.isNotEmpty()) {
-            val callerLabel = callingAppInfo?.origin?.takeIf { it.isNotBlank() }
-                ?: callingAppInfo?.packageName?.takeIf { it.isNotBlank() }
+        val callerLabel = callingAppInfo?.origin?.takeIf { it.isNotBlank() }
+            ?: callingAppInfo?.packageName?.takeIf { it.isNotBlank() }
+        val primaryTargetLabel = effectiveRpId.ifBlank { callerLabel.orEmpty() }
+        if (primaryTargetLabel.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = effectiveRpId,
+                    text = primaryTargetLabel,
                     color = palette.brand,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (!callerLabel.isNullOrBlank()) {
+                if (!callerLabel.isNullOrBlank() && callerLabel != primaryTargetLabel) {
                     Text(
                         text = callerLabel,
                         color = palette.muted,
@@ -1562,6 +1863,116 @@ private fun PasskeyActivityScreen(
                     }
                 }
             }
+        } else if (mode == PasskeyFlowMode.CREATE_PASSWORD) {
+            val saveUsername = remember(createReq) { createReq?.data?.getString(BUNDLE_KEY_PASSWORD_ID).orEmpty().trim() }
+            val savePassword = remember(createReq) { createReq?.data?.getString(BUNDLE_KEY_PASSWORD_VALUE).orEmpty() }
+            val verifiedCallerResult = remember(callingAppInfo) {
+                runCatching { PasswordCredentialHelpers.verifyCallingAppForPassword(callingAppInfo) }
+            }
+            val verifiedPair = verifiedCallerResult.getOrNull()
+            val verifiedOriginHost = verifiedPair?.second
+            val resolution = remember(uiState.items, verifiedOriginHost, saveUsername, savePassword) {
+                AutofillFieldClassifier.resolveSaveAction(
+                    items = uiState.items,
+                    domain = verifiedOriginHost,
+                    username = saveUsername,
+                    password = savePassword
+                )
+            }
+            if (verifiedPair == null || savePassword.isEmpty()) {
+                GroupedCard {
+                    Text(
+                        text = verifiedCallerResult.exceptionOrNull()?.let {
+                            PasskeyCredentialHelpers.localizedFailureMessage(context, it, isCreate = true)
+                        } ?: kfTr("autofill.saveUnavailable"),
+                        color = palette.danger,
+                        fontSize = 14.sp
+                    )
+                }
+            } else if (resolution is AutofillSaveResolution.ExactDuplicate) {
+                GroupedCard {
+                    Text(
+                        text = kfTr(
+                            "autofill.saveDuplicateBody",
+                            "title" to resolution.existing.title.ifBlank { resolution.existing.domain }
+                        ),
+                        color = palette.sub,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    IndigoPrimaryButton(text = kfTr("app.close"), onClick = onCompleteCreatePassword)
+                }
+            } else {
+                val updateTarget = (resolution as? AutofillSaveResolution.UpdateExisting)?.existing
+                val suggestedTitle = verifiedOriginHost?.let { DomainDirectory.suggestPlatformName(it) }
+                    ?: verifiedPair.first.ifBlank { "Keyfold" }
+                GroupedCard {
+                    Text(
+                        text = saveUsername.ifBlank { suggestedTitle },
+                        color = palette.ink,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (updateTarget != null) {
+                            kfTr("autofill.saveUpdateHint", "title" to updateTarget.title.ifBlank { updateTarget.domain })
+                        } else {
+                            verifiedOriginHost ?: verifiedPair.first
+                        },
+                        color = palette.sub,
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    IndigoPrimaryButton(
+                        text = if (updateTarget != null) kfTr("autofill.saveUpdateBtn") else kfTr("autofill.saveNewBtn"),
+                        enabled = !busy
+                    ) {
+                        busy = true
+                        committingCreate = true
+                        errorMsg = null
+                        scope.launch {
+                            runCatching {
+                                controller.withPasskeySessionIO(epoch) {
+                                    if (updateTarget != null) {
+                                        saveLoginItem(
+                                            existingId = updateTarget.id,
+                                            vaultId = updateTarget.vaultId,
+                                            itemKind = VaultItemKind.LOGIN,
+                                            title = updateTarget.title,
+                                            domains = updateTarget.resolvedDomains,
+                                            username = updateTarget.username,
+                                            password = savePassword,
+                                            notes = updateTarget.notes,
+                                            sections = updateTarget.sections,
+                                            passkeys = updateTarget.resolvedPasskeys,
+                                            mergeExistingPasskeys = true,
+                                            expectedBaseRevisionBase64 = updateTarget.revisionIDBase64,
+                                            expectedSessionEpoch = epoch
+                                        )
+                                    } else {
+                                        saveLoginItem(
+                                            itemKind = VaultItemKind.LOGIN,
+                                            title = suggestedTitle,
+                                            domain = verifiedOriginHost.orEmpty(),
+                                            username = saveUsername,
+                                            password = savePassword,
+                                            expectedSessionEpoch = epoch
+                                        )
+                                    }
+                                }
+                            }.onSuccess {
+                                onCompleteCreatePassword()
+                            }.onFailure { e ->
+                                if (e is CancellationException) throw e
+                                busy = false
+                                committingCreate = false
+                                errorMsg = e.message ?: KeyfoldI18n.tr(context, "autofill.saveUnavailable")
+                            }
+                        }
+                    }
+                }
+            }
         } else if (candidateLoadFailed) {
             GroupedCard {
                 Text(kfTr("passkey.errVaultStorage"), color = palette.danger, fontSize = 14.sp)
@@ -1572,13 +1983,194 @@ private fun PasskeyActivityScreen(
                 }
             }
         } else if (mode == PasskeyFlowMode.UNLOCK_AND_LIST) {
+            val nativeOpt = nativePasswordPickerOption
             if (listing) {
                 CircularProgressIndicator()
+            } else if (nativeOpt != null) {
+                val allowedIds = remember(nativeOpt) {
+                    nativeOpt.candidateQueryData.getStringArrayList(BUNDLE_KEY_ALLOWED_USER_IDS).orEmpty().toSet()
+                }
+                val candidates = remember(uiState.items, nativePasswordSearch, allowedIds) {
+                    val q = nativePasswordSearch.trim().lowercase()
+                    PasswordCredentialHelpers.filterPasswordCandidates(
+                        items = uiState.items,
+                        originHost = null,
+                        allowedUserIds = allowedIds
+                    ).filter { item ->
+                        q.isEmpty() ||
+                            item.title.lowercase().contains(q) ||
+                            item.username.lowercase().contains(q) ||
+                            item.resolvedDomains.any { it.contains(q) }
+                    }
+                }
+                OutlinedTextField(
+                    value = nativePasswordSearch,
+                    onValueChange = { nativePasswordSearch = it },
+                    label = { Text(kfTr("autofill.searchLogins")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (candidates.isEmpty()) {
+                    GroupedCard {
+                        Text(kfTr("autofill.noMatchingLogins"), color = palette.sub, fontSize = 14.sp)
+                    }
+                } else {
+                    GroupedCard {
+                        candidates.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val reqCode = KeyfoldPasskeyActivity.nextPendingIntentRequestCode()
+                                        val completeIntent = Intent(context, KeyfoldPasskeyActivity::class.java).apply {
+                                            action = KeyfoldPasskeyActivity.ACTION_COMPLETE_GET_PASSWORD
+                                            data = Uri.parse("keyfold://password/get/$reqCode")
+                                            putExtra(KeyfoldPasskeyActivity.EXTRA_ITEM_ID, item.id)
+                                            uiState.selectedProfileId?.let {
+                                                putExtra(KeyfoldPasskeyActivity.EXTRA_PROFILE_ID, it)
+                                            }
+                                        }
+                                        val pi = PendingIntent.getActivity(
+                                            context,
+                                            reqCode,
+                                            completeIntent,
+                                            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                                        )
+                                        val slice = PasswordCredentialHelpers.buildPasswordCredentialEntrySlice(
+                                            context = context,
+                                            username = item.username,
+                                            displayName = item.title,
+                                            optionId = nativeOpt.id,
+                                            lastUsedAtMs = item.lastUsedAtMs,
+                                            pendingIntent = pi
+                                        )
+                                        onCompleteBeginGet(
+                                            BeginGetCredentialResponse.Builder()
+                                                .addCredentialEntry(CredentialEntry(nativeOpt, slice))
+                                                .build()
+                                        )
+                                    }
+                                    .padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.title, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(item.username, color = palette.sub, fontSize = 12.5.sp)
+                                }
+                                Text(kfTr("autofill.fillPassword"), color = palette.brand, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             } else GroupedCard {
-                Text(kfTr("passkey.noMatching", "rpId" to effectiveRpId), color = palette.sub, fontSize = 14.sp)
+                Text(kfTr("passkey.noMatching", "rpId" to primaryTargetLabel), color = palette.sub, fontSize = 14.sp)
                 Spacer(modifier = Modifier.height(12.dp))
                 IndigoPrimaryButton(text = kfTr("app.cancel")) {
                     onCompleteBeginGet(BeginGetCredentialResponse.Builder().build())
+                }
+            }
+        } else if (mode == PasskeyFlowMode.COMPLETE_GET_PASSWORD) {
+            val verifiedCallerResult = remember(callingAppInfo) {
+                runCatching { PasswordCredentialHelpers.verifyCallingAppForPassword(callingAppInfo) }
+            }
+            val verifiedPair = verifiedCallerResult.getOrNull()
+            val allowedIds = remember(getReq) {
+                getReq?.credentialOptions
+                    ?.firstOrNull { it.type == TYPE_PASSWORD_CREDENTIAL }
+                    ?.credentialRetrievalData
+                    ?.getStringArrayList(BUNDLE_KEY_ALLOWED_USER_IDS)
+                    .orEmpty()
+                    .toSet()
+            }
+            val refreshedPwdCandidates = remember(epoch, verifiedPair, allowedIds, preselectedItemId, uiState.items, attempt) {
+                mutableStateOf<List<LoginItem>?>(null)
+            }
+            LaunchedEffect(refreshedPwdCandidates) {
+                if (verifiedPair == null) {
+                    refreshedPwdCandidates.value = emptyList()
+                    return@LaunchedEffect
+                }
+                val loaded = runCatching {
+                    controller.withPasskeySessionIO(epoch) {
+                        refreshPasskeyStorage()
+                        PasswordCredentialHelpers.filterPasswordCandidates(
+                            items = this.uiState.value.items,
+                            originHost = verifiedPair.second,
+                            allowedUserIds = allowedIds,
+                            preselectedItemId = preselectedItemId
+                        )
+                    }
+                }.getOrElse { err ->
+                    if (err is CancellationException) throw err
+                    candidateLoadFailed = true
+                    return@LaunchedEffect
+                }
+                refreshedPwdCandidates.value = loaded
+            }
+            val pwdCandidates = refreshedPwdCandidates.value
+            if (verifiedPair == null) {
+                GroupedCard {
+                    Text(
+                        text = verifiedCallerResult.exceptionOrNull()?.let {
+                            PasskeyCredentialHelpers.localizedFailureMessage(context, it, isCreate = false)
+                        } ?: kfTr("passkey.errCallerUnverified"),
+                        color = palette.danger,
+                        fontSize = 14.sp
+                    )
+                }
+            } else if (pwdCandidates == null) {
+                CircularProgressIndicator()
+            } else if (pwdCandidates.isEmpty()) {
+                GroupedCard {
+                    Text(kfTr("autofill.noMatchingLogins"), color = palette.sub, fontSize = 14.sp)
+                }
+            } else {
+                GroupedCard {
+                    pwdCandidates.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !busy) {
+                                    busy = true
+                                    errorMsg = null
+                                    scope.launch {
+                                        val verifiedItem = runCatching {
+                                            controller.withPasskeySessionIO(epoch) {
+                                                refreshPasskeyStorage()
+                                                PasswordCredentialHelpers.filterPasswordCandidates(
+                                                    items = this.uiState.value.items,
+                                                    originHost = verifiedPair.second,
+                                                    allowedUserIds = allowedIds,
+                                                    preselectedItemId = item.id
+                                                ).firstOrNull { it.id == item.id }
+                                            }
+                                        }.getOrElse { err ->
+                                            if (err is CancellationException) throw err
+                                            busy = false
+                                            errorMsg = KeyfoldI18n.tr(context, "passkey.errVaultStorage")
+                                            return@launch
+                                        }
+                                        if (verifiedItem == null) {
+                                            busy = false
+                                            errorMsg = KeyfoldI18n.tr(context, "autofill.noMatchingLogins")
+                                            attempt++
+                                        } else {
+                                            onCompleteGetPassword(verifiedItem.username, verifiedItem.password)
+                                        }
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.title, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(item.username, color = palette.sub, fontSize = 12.5.sp)
+                            }
+                            Text(kfTr("autofill.fillPassword"), color = palette.brand, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         } else {
