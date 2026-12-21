@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use keyfold_windows::chrome_bridge::start_chrome_bridge_server;
 use keyfold_windows::cli_bridge::start_cli_bridge_server;
-use keyfold_windows::desktop_server::start_desktop_ui_server;
+use keyfold_windows::desktop_server::start_ui_server;
 use keyfold_windows::platform_win;
 use keyfold_windows::vault::VaultController;
 
@@ -62,7 +62,7 @@ fn main() {
     }
 
     // 3. Start hardened local Indigo 21 Desktop UI host (ephemeral 127.0.0.1 + one-time 256-bit capability token).
-    let ui_server = match start_desktop_ui_server(vault.clone()) {
+    let ui_server = match start_ui_server(vault.clone(), !headless) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("桌面界面服务启动失败：{e}");

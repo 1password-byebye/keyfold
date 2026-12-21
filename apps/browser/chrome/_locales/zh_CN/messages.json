@@ -609,7 +609,7 @@
     "message": "明文读取（kf read / --reveal）每次重新确认"
   },
   "cli_approveBiometry": {
-    "message": "生物识别批准"
+    "message": "通过设备验证批准"
   },
   "cli_approvePassword": {
     "message": "验证并批准"
@@ -757,6 +757,105 @@
   },
   "cli_windowEveryTime": {
     "message": "每次都验证"
+  },
+  "desktop_browserHint": {
+    "message": "安装与连接管理"
+  },
+  "desktop_browserIntro": {
+    "message": "选择浏览器，管理它与 Keyfold 的连接。"
+  },
+  "desktop_browserKeys": {
+    "message": "浏览器自动填充的快捷键由浏览器管理。"
+  },
+  "desktop_cliHint": {
+    "message": "访问权限与会话"
+  },
+  "desktop_collapse": {
+    "message": "收起"
+  },
+  "desktop_connect": {
+    "message": "连接中心"
+  },
+  "desktop_fillIntro": {
+    "message": "选择为网站和应用填充登录信息的方式。"
+  },
+  "desktop_generalIntro": {
+    "message": "自定义这台设备上的 Keyfold。"
+  },
+  "desktop_hub": {
+    "message": "通过中心收发加密更新，设备无需同时在线。"
+  },
+  "desktop_hubToken": {
+    "message": "设备令牌（请勿填写主密码）"
+  },
+  "desktop_identity": {
+    "message": "身份管理"
+  },
+  "desktop_integrations": {
+    "message": "扩展与迁移"
+  },
+  "desktop_keysHint": {
+    "message": "全局与窗口内快捷键"
+  },
+  "desktop_kinds": {
+    "message": "按类型"
+  },
+  "desktop_language": {
+    "message": "显示语言"
+  },
+  "desktop_localHint": {
+    "message": "可配对其他设备，也可以连接同步中心。"
+  },
+  "desktop_macFillHint": {
+    "message": "系统与浏览器扩展"
+  },
+  "desktop_manageBrowser": {
+    "message": "管理浏览器扩展"
+  },
+  "desktop_manageKeys": {
+    "message": "管理快捷键"
+  },
+  "desktop_migrationHint": {
+    "message": "导入与导出记录"
+  },
+  "desktop_multi": {
+    "message": "多账号平台"
+  },
+  "desktop_nearby": {
+    "message": "在同一局域网内，设备之间直接传输记录。"
+  },
+  "desktop_openExtension": {
+    "message": "打开 Keyfold 扩展"
+  },
+  "desktop_pair": {
+    "message": "配对设备"
+  },
+  "desktop_securityHint": {
+    "message": "主密码、应急卡与受信设备"
+  },
+  "desktop_securityIntro": {
+    "message": "管理「{name}」的解锁方式、恢复资料和设备。"
+  },
+  "desktop_separate": {
+    "message": "分别管理个人和工作记录。"
+  },
+  "desktop_syncHint": {
+    "message": "设备配对与同步中心"
+  },
+  "desktop_syncIntro": {
+    "message": "选择如何在多台设备间同步记录。"
+  },
+  "desktop_trusted": {
+    "message": "受信任的设备"
+  },
+  "desktop_unbound": {
+    "message": "已解绑。要撤销本机的访问权限，请在同步中心操作。"
+  },
+  "desktop_view": {
+    "message": "查看"
+  },
+  "desktop_winFillHint": {
+    "message": "浏览器填充快捷键"
   },
   "dev_apiKeyOptionalHint": {
     "message": "如：LTAI5t... / AKIA...（单 Token 可留空）"
@@ -2086,6 +2185,279 @@
   },
   "perm_mac_screenCapture": {
     "message": "点击“截屏扫码”后，Keyfold 会读取所选区域里的二维码。画面只在本机处理，不会录制或上传。"
+  },
+  "quick_android": {
+    "message": "锁屏密码、PIN 码或图案"
+  },
+  "quick_credential": {
+    "message": "使用设备密码解锁"
+  },
+  "quick_either": {
+    "message": "使用设备验证解锁"
+  },
+  "quick_expired": {
+    "message": "快速解锁已到期，请输入主密码。"
+  },
+  "quick_failed": {
+    "message": "设备验证未完成，请重试或使用主密码。"
+  },
+  "quick_h168": {
+    "message": "7 天"
+  },
+  "quick_h24": {
+    "message": "1 天"
+  },
+  "quick_h336": {
+    "message": "14 天"
+  },
+  "quick_h720": {
+    "message": "30 天"
+  },
+  "quick_h8": {
+    "message": "8 小时"
+  },
+  "quick_hello": {
+    "message": "Windows Hello"
+  },
+  "quick_helloHint": {
+    "message": "按系统设置使用人脸、指纹或 PIN 码。"
+  },
+  "quick_hint": {
+    "message": "仅此设备和当前身份。每次快速解锁都需系统验证，期限从上次输入主密码算起。"
+  },
+  "quick_ios": {
+    "message": "设备锁屏密码"
+  },
+  "quick_mac": {
+    "message": "Mac 登录密码"
+  },
+  "quick_off": {
+    "message": "关闭快速解锁"
+  },
+  "quick_passwordFirst": {
+    "message": "要更改解锁方式或期限，请先锁定，再用主密码解锁。"
+  },
+  "quick_period": {
+    "message": "再次要求主密码"
+  },
+  "quick_reason": {
+    "message": "验证身份以解锁 Keyfold"
+  },
+  "quick_setupFailed": {
+    "message": "无法开启快速解锁，请检查系统的登录和生物识别设置。"
+  },
+  "quick_title": {
+    "message": "快速解锁"
+  },
+  "settings_appearance": {
+    "message": "外观"
+  },
+  "settings_autoLock": {
+    "message": "自动锁定"
+  },
+  "settings_background": {
+    "message": "进入后台时"
+  },
+  "settings_biometric": {
+    "message": "生物识别"
+  },
+  "settings_configure": {
+    "message": "配置同步"
+  },
+  "settings_current": {
+    "message": "当前设备"
+  },
+  "settings_dark": {
+    "message": "深色"
+  },
+  "settings_data": {
+    "message": "数据管理"
+  },
+  "settings_deviceCount": {
+    "message": "{count} 台"
+  },
+  "settings_devices": {
+    "message": "已授权设备"
+  },
+  "settings_devicesRecords": {
+    "message": "设备与记录"
+  },
+  "settings_failed": {
+    "message": "无法保存设置，请重试。"
+  },
+  "settings_fillKeys": {
+    "message": "自动填充与通行密钥"
+  },
+  "settings_general": {
+    "message": "通用"
+  },
+  "settings_generalHint": {
+    "message": "语言与外观"
+  },
+  "settings_hubHint": {
+    "message": "设备无需同时在线"
+  },
+  "settings_kit": {
+    "message": "应急卡"
+  },
+  "settings_kitHint": {
+    "message": "恢复身份时使用，请单独保管。"
+  },
+  "settings_lanRetry": {
+    "message": "局域网同步暂不可用，请在「设置 → 同步设备」中重试。"
+  },
+  "settings_light": {
+    "message": "浅色"
+  },
+  "settings_local": {
+    "message": "仅保存在本机"
+  },
+  "settings_localShort": {
+    "message": "仅本机"
+  },
+  "settings_lockedHint": {
+    "message": "解锁后核对更新与冲突"
+  },
+  "settings_methods": {
+    "message": "同步方式"
+  },
+  "settings_migration": {
+    "message": "迁移中心"
+  },
+  "settings_nearbyHint": {
+    "message": "在同一局域网内直接配对"
+  },
+  "settings_noConflict": {
+    "message": "无冲突"
+  },
+  "settings_options": {
+    "message": "同步选项"
+  },
+  "settings_paired": {
+    "message": "已配对，等待首次同步"
+  },
+  "settings_preferences": {
+    "message": "使用偏好"
+  },
+  "settings_previewDone": {
+    "message": "结束预览"
+  },
+  "settings_protection": {
+    "message": "解锁与保护"
+  },
+  "settings_quickUnlock": {
+    "message": "{method} 快速解锁"
+  },
+  "settings_receiveHelp": {
+    "message": "先在本机开启接收，再在另一台设备的同步设备页选择本机代号。"
+  },
+  "settings_recovery": {
+    "message": "身份恢复"
+  },
+  "settings_securityStatus": {
+    "message": "本机防护状态"
+  },
+  "settings_shield": {
+    "message": "预览后台遮挡"
+  },
+  "settings_spaceCopied": {
+    "message": "已复制完整空间 ID"
+  },
+  "settings_summary": {
+    "message": "{vaults} 个保险库 · {items} 条记录"
+  },
+  "settings_syncSecurity": {
+    "message": "同步与安全"
+  },
+  "settings_syncSummary": {
+    "message": "同步摘要"
+  },
+  "settings_syncWith": {
+    "message": "已与 {peer} 核对"
+  },
+  "settings_title": {
+    "message": "设置"
+  },
+  "settings_transfer": {
+    "message": "导入与导出"
+  },
+  "settings_vaultCount": {
+    "message": "{count} 个"
+  },
+  "settings_verify": {
+    "message": "验证后查看"
+  },
+  "settings_verifyFailed": {
+    "message": "无法查看应急卡，请检查当前身份和主密码。"
+  },
+  "settings_verifyHint": {
+    "message": "输入当前身份的主密码以查看应急卡。"
+  },
+  "shortcut_browser": {
+    "message": "浏览器自动填充"
+  },
+  "shortcut_browserHint": {
+    "message": "在 Chrome 或 Edge 中按 {keys} 打开 Keyfold，选择账号填充。可在浏览器的「扩展程序 → 键盘快捷键」中查看或修改实际按键。"
+  },
+  "shortcut_clear": {
+    "message": "清除快捷键"
+  },
+  "shortcut_duplicate": {
+    "message": "另一项操作已使用这个快捷键，请换一组或先清除原绑定。"
+  },
+  "shortcut_failed": {
+    "message": "无法读取或保存快捷键，请重试。"
+  },
+  "shortcut_global": {
+    "message": "全局 · Keyfold 运行时"
+  },
+  "shortcut_hint": {
+    "message": "点选后按下组合键，按 Esc 取消。设置仅保存在本机。"
+  },
+  "shortcut_invalid": {
+    "message": "请用修饰键搭配字母、数字、空格或标点。不能只用 Shift。"
+  },
+  "shortcut_local": {
+    "message": "仅在 Keyfold 窗口内"
+  },
+  "shortcut_lock": {
+    "message": "锁定 Keyfold"
+  },
+  "shortcut_new": {
+    "message": "新建条目"
+  },
+  "shortcut_occupied": {
+    "message": "系统无法注册这个快捷键，请换一组。"
+  },
+  "shortcut_quick": {
+    "message": "快速搜索全部记录"
+  },
+  "shortcut_record": {
+    "message": "请按组合键…"
+  },
+  "shortcut_reserved": {
+    "message": "这是系统或常用编辑快捷键，请换一组。"
+  },
+  "shortcut_reset": {
+    "message": "恢复默认"
+  },
+  "shortcut_settings": {
+    "message": "打开设置"
+  },
+  "shortcut_show": {
+    "message": "显示 Keyfold"
+  },
+  "shortcut_space": {
+    "message": "空格"
+  },
+  "shortcut_title": {
+    "message": "键盘快捷键"
+  },
+  "shortcut_unlock": {
+    "message": "解锁 Keyfold 后即可修改快捷键。"
+  },
+  "shortcut_unset": {
+    "message": "未设置"
   },
   "sync_auditLog": {
     "message": "最近的同步记录"

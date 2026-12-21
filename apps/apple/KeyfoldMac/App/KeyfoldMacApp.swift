@@ -24,48 +24,63 @@ enum KeyfoldLauncher {
 
 struct KeyfoldMacApp: App {
     @StateObject private var vault = VaultController()
+    @ObservedObject private var shortcuts = MacShortcuts.shared
+    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "workspace") {
             KeyfoldMacRootView(vault: vault)
                 .frame(minWidth: 880, minHeight: 580)
         }
         .defaultSize(width: 1140, height: 740)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button(kfTr("settings.title") + "…") { shortcuts.openSettings() }
+                    .keyboardShortcut(",", modifiers: .command)
+                    .disabled(vault.isImportInProgress || shortcuts.recording != nil)
+            }
+
             CommandGroup(replacing: .newItem) {
-                Button("新建账号…") {
+                Button(kfTr("shortcut.new") + "…") {
                     NotificationCenter.default.post(name: .keyfoldMacNewLogin, object: nil)
                 }
-                .keyboardShortcut("n", modifiers: .command)
+                .keyboardShortcut(shortcuts.shortcut(.newItem))
                 .disabled(!vault.isUnlocked || vault.isImportInProgress)
 
-                Button("创建新身份…") {
+                Button(kfTr("auth.createNew") + "…") {
                     NotificationCenter.default.post(name: .keyfoldMacCreateIdentity, object: nil)
                 }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .keyboardShortcut(shortcuts.shortcut(.newIdentity))
+                .disabled(vault.isImportInProgress)
 
                 Divider()
 
                 Button(kfTr("migrate.navTitle")) {
                     NotificationCenter.default.post(name: .keyfoldMacOpenMigration, object: nil)
                 }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .keyboardShortcut(shortcuts.shortcut(.migration))
                 .disabled(!vault.isUnlocked || vault.isImportInProgress)
             }
 
-            CommandMenu("保险库") {
-                Button("立即同步") {
+            CommandMenu(kfTr("vault.sectionTitle")) {
+                Button(kfTr("app.search")) {
+                    NotificationCenter.default.post(name: .keyfoldMacFind, object: nil)
+                }
+                .keyboardShortcut(shortcuts.shortcut(.find))
+                .disabled(!vault.isUnlocked || vault.isImportInProgress)
+
+                Button(kfTr("sync.now")) {
                     NotificationCenter.default.post(name: .keyfoldMacSyncNow, object: nil)
                 }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .keyboardShortcut(shortcuts.shortcut(.sync))
                 .disabled(!vault.isUnlocked || vault.isImportInProgress)
 
                 Divider()
 
-                Button("立即锁定并擦除内存密钥") {
+                Button(kfTr("app.lockNow")) {
                     vault.lockCurrentSession()
                 }
-                .keyboardShortcut("l", modifiers: .command)
+                .keyboardShortcut(shortcuts.shortcut(.lock))
                 // Locking stays available during an import; it ends the import.
                 .disabled(!vault.isUnlocked)
             }

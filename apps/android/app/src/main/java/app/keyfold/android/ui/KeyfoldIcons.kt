@@ -30,6 +30,16 @@ import androidx.compose.ui.unit.dp
  *   `size = tile × 0.54` gives the ≈ 0.45 × tile glyph used by [KeyfoldIconTile].
  */
 object KeyfoldIcons {
+    val Transfer by lazy { glyph("Transfer", stroke("M3 7h18l-4-4M21 17H3l4 4")) }
+    val Appearance by lazy {
+        glyph("Appearance", stroke("M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18z"), fill("M12 3a9 9 0 0 0 0 18z"))
+    }
+    val Phone by lazy { glyph("Phone", stroke("M9 2.5h6a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3zM10.5 18.5h3")) }
+    val Branch by lazy { glyph("Branch", stroke("M8 21V4M4.5 7.5 8 4l3.5 3.5M8 15.5c0-4.7 3-8.5 8.5-8.5M13.5 4l3 3-3 3")) }
+    val Privacy by lazy {
+        glyph("Privacy", stroke("M3 3l18 18M10 5.5q7-1.5 12 6.5-1.3 2-3.4 3.9M6.25 6.9A21 21 0 0 0 2 12q6.5 10.2 15 5.3M9.8 9.8a3.11 3.11 0 0 0 4.4 4.4"))
+    }
+
     /** Vault tab / all items (SF `key`). */
     val Key: ImageVector by lazy {
         glyph(

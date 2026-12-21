@@ -297,7 +297,7 @@ public final class MacCLIBridge: ObservableObject {
         let reason = biometryReason(for: active.prompt)
         if !vault.isUnlocked {
             guard vault.biometricQuickUnlockEnabled else {
-                return kfTr("autofill.biometryNotEnabled")
+                return kfTr(vault.quickMode == 0 ? "autofill.biometryNotEnabled" : "quick.expired")
             }
             let ok = await vault.unlockSelectedIdentityWithBiometry(reason: reason)
             guard ok else {

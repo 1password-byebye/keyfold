@@ -3,10 +3,11 @@ import SwiftUI
 
 /// Vault home. Above the list there are only four layers: the vault title (tap to switch
 /// vaults), the honest sync status, one row of kind filters and the favorites grid. Search
-/// lives in the system search tab.
+/// has its own button next to the main tabs.
 public struct VaultHomeView: View {
     @ObservedObject var vault: VaultController
-    let onOpenSyncTab: () -> Void
+    @State private var showSync = false
+    let onReceiveIdentity: () -> Void
     let onAddNewIdentity: () -> Void
 
     @State private var selectedKindFilter: VaultItemKind? = nil
@@ -20,11 +21,11 @@ public struct VaultHomeView: View {
 
     public init(
         vault: VaultController,
-        onOpenSyncTab: @escaping () -> Void,
+        onReceiveIdentity: @escaping () -> Void,
         onAddNewIdentity: @escaping () -> Void
     ) {
         self.vault = vault
-        self.onOpenSyncTab = onOpenSyncTab
+        self.onReceiveIdentity = onReceiveIdentity
         self.onAddNewIdentity = onAddNewIdentity
     }
 
@@ -53,8 +54,24 @@ public struct VaultHomeView: View {
                     titleMenu
 
                     if let profile = vault.activeProfile {
-                        InlineSyncStatusLink(state: profile.honestSyncState, action: onOpenSyncTab)
-                            .padding(.top, 4)
+                        Button { showSync = true } label: {
+                            HStack(spacing: 6) {
+                                let warning = profile.hasConflict || profile.missingParentHex != nil
+                                Image(systemName: warning ? "exclamationmark.triangle" : "lock.shield")
+                                    .foregroundStyle(warning ? Indigo21.danger : Indigo21.ok)
+                                Text(profile.syncDisplayTitle()).foregroundStyle(Indigo21.sub)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 0)
+                                Label(kfTr(profile.honestSyncState == .localOnly ? "settings.configure" : "sync.tab"),
+                                      systemImage: "arrow.triangle.2.circlepath")
+                                    .foregroundStyle(Indigo21.brand)
+                                    .fixedSize()
+                            }
+                            .font(.system(size: 14, weight: .medium))
+                            .frame(minHeight: 42)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     kindFilterStrip
@@ -173,7 +190,11 @@ public struct VaultHomeView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .mobileDock(vault: vault)
             .toolbar { toolbarContent }
+            .navigationDestination(isPresented: $showSync) {
+                SyncHubView(vault: vault, onReceiveIdentity: onReceiveIdentity)
+            }
             .sheet(isPresented: $showIdentitySwitcher) {
                 IdentitySwitcherSheet(
                     vault: vault,
@@ -490,6 +511,7 @@ struct PlatformDestinationView: View {
 public struct VaultSearchView: View {
     @ObservedObject var vault: VaultController
     @State private var query: String = ""
+    @FocusState private var searchFocused: Bool
 
     public init(vault: VaultController) {
         self.vault = vault
@@ -555,11 +577,23 @@ public struct VaultSearchView: View {
                 .padding(.bottom, 28)
             }
             .background(Indigo21.bg.ignoresSafeArea())
+            .mobileDock(vault: vault)
             .navigationTitle(kfTr("app.search"))
-            .searchable(text: $query, prompt: kfTr("win.searchPlaceholder"))
             #if os(iOS)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: kfTr("win.searchPlaceholder"))
+            .searchFocused($searchFocused)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .onAppear { searchFocused = true }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { vault.lockCurrentSession() } label: { Image(systemName: "lock") }
+                        .accessibilityLabel(kfTr("app.lockNow"))
+                }
+            }
+            #else
+            .searchable(text: $query, prompt: kfTr("win.searchPlaceholder"))
             #endif
         }
     }

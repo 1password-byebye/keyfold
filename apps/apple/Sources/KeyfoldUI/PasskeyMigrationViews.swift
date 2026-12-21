@@ -711,7 +711,7 @@ public struct MobileMigrationCenterView: View {
             .padding(16)
         }
         .background(Indigo21.bg.ignoresSafeArea())
-        .navigationTitle(kfTr("migrate.navTitle"))
+        .navigationTitle(kfTr("settings.migration"))
         .alert(kfTr("migrate.exportCxfWarnTitle"), isPresented: $showCxfExportWarning) {
             Button(kfTr("app.cancel"), role: .cancel) {}
             Button(kfTr("migrate.exportCxfConfirm"), role: .destructive) {

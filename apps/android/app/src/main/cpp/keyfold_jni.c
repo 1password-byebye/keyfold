@@ -1245,3 +1245,40 @@ Java_app_keyfold_android_core_KeyfoldNative_displayDevEndpoint(JNIEnv *env, jcla
     (void)clazz;
     return endpoint_json(env, request, keyfold_display_dev_endpoint);
 }
+
+/* Device unlock tickets contain no root key. For the enrollment and open
+ * operations the result is sensitive, so always use the wiping buffer bridge. */
+JNIEXPORT jint JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_quickInfo(JNIEnv *env, jclass cls, jbyteArray ticket, jlong now, jint field) {
+    (void)cls;
+    jsize len = (*env)->GetArrayLength(env, ticket);
+    jbyte *t = len ? (*env)->GetByteArrayElements(env, ticket, NULL) : NULL;
+    if (len && !t) return 0;
+    int32_t result = keyfold_quick_info((const uint8_t *)t, len, now, field);
+    if (t) (*env)->ReleaseByteArrayElements(env, ticket, t, JNI_ABORT);
+    return result;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_quickAction(JNIEnv *env, jclass cls, jint action, jint mode,
+        jint hours, jlong verified, jlong now, jbyteArray ticket, jbyteArray secret, jbyteArray envelope) {
+    (void)cls;
+    jsize tn = (*env)->GetArrayLength(env, ticket);
+    jsize sn = (*env)->GetArrayLength(env, secret);
+    jsize en = (*env)->GetArrayLength(env, envelope);
+    jbyte *t = tn ? (*env)->GetByteArrayElements(env, ticket, NULL) : NULL;
+    if (tn && !t) return NULL;
+    jboolean copy = JNI_FALSE;
+    jbyte *s = (*env)->GetByteArrayElements(env, secret, &copy);
+    jbyte *e = s ? (*env)->GetByteArrayElements(env, envelope, NULL) : NULL;
+    KeyfoldBuffer buf = {NULL, 0, 0};
+    int32_t rc = e ? keyfold_quick_action(action, mode, hours, verified, now,
+        (const uint8_t *)t, tn, (const uint8_t *)s, sn, (const uint8_t *)e, en, &buf) : KF_ERR_NULL_POINTER;
+    if (e) (*env)->ReleaseByteArrayElements(env, envelope, e, JNI_ABORT);
+    if (s && copy) memset(s, 0, sn);
+    if (s) (*env)->ReleaseByteArrayElements(env, secret, s, JNI_ABORT);
+    if (t) (*env)->ReleaseByteArrayElements(env, ticket, t, JNI_ABORT);
+    if (!e) return NULL;
+    if (rc != KF_OK) { throw_crypto_error(env, rc); return NULL; }
+    return buffer_to_jbytearray_and_free(env, buf);
+}

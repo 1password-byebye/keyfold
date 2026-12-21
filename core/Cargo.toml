@@ -4,6 +4,7 @@ members = [
     "sync",
     "crypto",
     "migration",
+    "shortcuts",
     "ffi",
     "native-host",
     "cli",

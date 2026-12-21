@@ -15,8 +15,9 @@
   <section id="welcomeScreen" class="auth-screen hidden">
     <div class="ambient-waves"></div>
     <div class="auth-card">
-      <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+      <div class="auth-settings">
         <select class="pill-select kf-lang-select" aria-label="Language"></select>
+        <button type="button" class="ghost-icon" data-open-settings aria-keyshortcuts="Control+,"><i data-icon="gear"></i></button>
       </div>
       <div class="brand-artwork"><img src="/keyfold.svg" alt="" width="112" height="112" /></div>
       <h1 class="brand-h1">Keyfold</h1>
@@ -34,8 +35,9 @@
   <section id="unlockScreen" class="auth-screen hidden">
     <div class="ambient-waves"></div>
     <div class="auth-card">
-      <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+      <div class="auth-settings">
         <select class="pill-select kf-lang-select" aria-label="Language"></select>
+        <button type="button" class="ghost-icon" data-open-settings aria-keyshortcuts="Control+,"><i data-icon="gear"></i></button>
       </div>
       <div class="brand-artwork"><img src="/keyfold.svg" alt="" width="112" height="112" /></div>
       <h1 class="brand-h1">Keyfold</h1>
@@ -52,6 +54,7 @@
         <button id="btnToggleUnlockPw" class="ghost-icon" type="button" data-i18n-title="app.show" title="显示/隐藏"><i data-icon="eye"></i></button>
       </div>
       <p id="unlockErr" class="err-text"></p>
+      <p id="quickExpired" class="sub hidden" data-i18n="quick.expired"></p>
       <button id="btnUnlockSubmit" class="btn primary lg" data-i18n="auth.unlockBtn">解锁保险库</button>
 
       <div id="unlockLockedSyncBox" class="hidden" style="margin-top:12px;text-align:center">
@@ -77,14 +80,11 @@
       <div class="tb-left">
         <img src="/keyfold-small.svg" alt="" width="24" height="24" />
         <span class="tb-title">Keyfold for Windows</span>
-        <button type="button" id="tbChromeBadge" class="tb-pill">安装浏览器扩展</button>
       </div>
       <div class="tb-right">
-        <select class="tb-btn kf-lang-select" aria-label="Language" style="padding:4px 8px"></select>
-        <button id="btnTbNew" class="tb-btn primary" title="Ctrl+N"><i data-icon="plus"></i><span data-i18n="app.add">新增</span></button>
-        <button id="btnTbSync" class="tb-btn" title="Ctrl+Shift+S"><i data-icon="sync"></i><span data-i18n="win.navSyncCenter">同步设备</span></button>
-        <button id="btnTbTheme" class="tb-btn" title="Theme"><i data-icon="halfCircle"></i></button>
-        <button id="btnTbLock" class="tb-btn danger" title="Ctrl+L"><i data-icon="lock"></i><span data-i18n="app.lock">锁定</span></button>
+        <button id="btnTbNew" class="tb-btn primary"><i data-icon="plus"></i><span data-i18n="app.add">新增</span></button>
+        <button id="btnTbSync" class="tb-btn"><i data-icon="sync"></i><span data-i18n="sync.tab">同步</span></button>
+        <button id="btnTbLock" class="tb-btn danger"><i data-icon="lock"></i><span data-i18n="app.lock">锁定</span></button>
       </div>
     </header>
 
@@ -98,11 +98,7 @@
               <div id="sideIdName" class="id-name">个人</div>
               <div id="sideSpaceId" class="id-space">sp_…</div>
             </div>
-            <select id="sideIdentitySwitch" class="id-switch" title="切换身份"></select>
-          </div>
-          <div class="id-quick-row">
-            <button id="btnSideCreateId" class="mini-btn">+ 新身份</button>
-            <button id="btnSidePair" class="mini-btn" data-i18n="auth.receivePairing">从其他设备接收</button>
+            <select id="sideIdentitySwitch" class="id-switch" data-i18n-title="auth.switchIdentity" title="切换身份"></select>
           </div>
         </div>
 
@@ -115,7 +111,7 @@
             <span class="side-label"><i data-icon="star"></i><span data-i18n="app.favorites">收藏</span></span><span class="side-count" id="cntFav">0</span>
           </button>
           <button class="side-item" data-nav="multi">
-            <span class="side-label"><i data-icon="person2"></i><span>Multi</span></span><span class="side-count" id="cntMulti">0</span>
+            <span class="side-label"><i data-icon="person2"></i><span data-i18n="desktop.multi">多账号平台</span></span><span class="side-count" id="cntMulti">0</span>
           </button>
           <button class="side-item" data-nav="conflicts">
             <span class="side-label"><i data-icon="branch"></i><span data-i18n="win.navConflicts">版本冲突</span></span><span class="side-count danger-badge hidden" id="cntConflicts">0</span>
@@ -127,7 +123,7 @@
           </div>
           <div id="sideVaultList" class="side-vault-list"></div>
 
-          <div class="side-section" data-i18n="app.all">全部</div>
+          <div class="side-section" data-i18n="desktop.kinds">按类型</div>
           <button class="side-item" data-nav="kind:login">
             <span class="side-label"><i data-icon="globe"></i><span data-i18n="kind.login">网站登录</span></span><span class="side-count" id="cntLogin">0</span>
           </button>
@@ -151,29 +147,15 @@
           <button class="side-item" data-nav="trash">
             <span class="side-label"><i data-icon="trash"></i><span data-i18n="item.recentlyDeleted">最近删除</span></span><span class="side-count" id="cntTrash">0</span>
           </button>
-
-          <div class="side-section" data-i18n="win.navSync">同步与安全</div>
-          <button class="side-item" data-nav="syncCenter">
-            <span class="side-label"><i data-icon="sync"></i><span data-i18n="win.navSyncCenter">同步设备</span></span>
-          </button>
-          <button class="side-item" data-nav="chromeBridge">
-            <span class="side-label"><i data-icon="puzzle"></i><span data-i18n="win.navChromeBridge">浏览器扩展</span></span><span class="side-dot" id="dotChrome"></span>
-          </button>
-          <button class="side-item" data-nav="cliAgent">
-            <span class="side-label"><i data-icon="terminal"></i><span data-i18n="cli.navTitle">命令行与 Agent</span></span>
-          </button>
-          <button class="side-item" data-nav="migration">
-            <span class="side-label"><i data-icon="importTray"></i><span data-i18n="migrate.navTitle">从 1Password 迁移</span></span>
-          </button>
-          <button class="side-item" data-nav="identitySecurity">
-            <span class="side-label"><i data-icon="shieldCheck"></i><span data-i18n="win.navSecurity">身份与安全</span></span>
-          </button>
         </nav>
 
-        <div class="side-footer" id="sideSyncCard">
-          <div id="sideHonestStatus" class="honest-link">仅保存在本机 · 配置同步 ›</div>
-          <div id="sideLanPort" class="lan-badge">局域网同步</div>
-        </div>
+        <footer class="side-footer">
+          <button class="side-item" id="sideSettings" type="button" data-open-settings aria-keyshortcuts="Control+,">
+            <span class="side-label"><i data-icon="gear"></i><span data-i18n="settings.title">设置</span></span>
+            <span class="settings-hint">Ctrl + ,</span>
+          </button>
+          <button type="button" id="sideSyncCard" class="honest-link"></button>
+        </footer>
       </aside>
 
       <!-- Column 2: Middle List / Context Column -->

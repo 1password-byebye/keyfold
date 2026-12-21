@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import KeyfoldTransport
+import Security
 import Network
 
 public enum VaultSortOrder: String, CaseIterable, Sendable, Equatable {
@@ -102,7 +103,18 @@ public final class VaultController: ObservableObject {
     @Published public private(set) var activePairingOffer: PairingOfferDTO?
     @Published public private(set) var activePairingFingerprint: String?
     @Published public private(set) var lastPairedNotice: String?
-    @Published public private(set) var biometricQuickUnlockEnabled: Bool = false
+    @Published public private(set) var biometricQuickUnlockEnabled = false
+    @Published public private(set) var quickMode = 0
+    @Published public private(set) var quickHours = RustCryptoCore.quickInfo(Data(), 3)
+    @Published public private(set) var passwordVerifiedAt: Int64 = 0
+    private var quickExpiryTask: Task<Void, Never>?
+    public static let quickPeriods: [Int] = {
+        var periods: [Int] = []
+        while case let h = RustCryptoCore.quickInfo(Data(), Int32(10 + periods.count)), h > 0 {
+            periods.append(h)
+        }
+        return periods
+    }()
     /// Pending FIDO CXP import preview & token handed off by iOS 26+ / macOS 26+ `ASCredentialImportManager`.
     /// `pendingCXPImportPreview` holds ONLY redacted UI-safe metadata (zero Passkey private keys);
     /// the full payload lives inside `storedMigrationPreviews` bound strictly to `unlockSessionID`.
@@ -698,6 +710,7 @@ public final class VaultController: ObservableObject {
             let loaded = try storage.loadProfiles(using: keychain)
             catalogError = nil
             self.profiles = loaded
+            for profile in loaded { keychain.removeLegacyQuickUnlock(forVaultID: profile.vaultID) }
             if selectedProfileID == nil || !loaded.contains(where: { $0.id == selectedProfileID }) {
                 selectedProfileID = loaded.first?.id
             }
@@ -715,41 +728,52 @@ public final class VaultController: ObservableObject {
     }
 
     public func refreshBiometricQuickUnlockFlag() {
-        guard let profile = activeProfile else {
-            biometricQuickUnlockEnabled = false
+        quickExpiryTask?.cancel()
+        let ticket = activeProfile.flatMap { keychain.quickTicket(forVaultID: $0.vaultID) } ?? Data()
+        quickMode = RustCryptoCore.quickInfo(ticket, 0)
+        quickHours = RustCryptoCore.quickInfo(ticket, quickMode == 0 ? 3 : 1)
+        let seconds = RustCryptoCore.quickInfo(ticket, 2)
+        biometricQuickUnlockEnabled = seconds > 0
+        guard seconds > 0 else { return }
+        quickExpiryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.refreshBiometricQuickUnlockFlag()
+        }
+    }
+
+    public func setBiometricQuickUnlockEnabled(_ enabled: Bool) throws {
+        try configureQuickUnlock(mode: enabled ? 1 : 0, hours: quickHours)
+    }
+
+    public func configureQuickUnlock(mode: Int, hours: Int) throws {
+        guard isUnlocked, let profile = activeProfile, let root = activeRootKey else {
+            throw VaultActionError.locked
+        }
+        defer { refreshBiometricQuickUnlockFlag() }
+        if mode == 0 {
+            try keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
             return
         }
-        biometricQuickUnlockEnabled = keychain.hasQuickUnlockRootKey(forVaultID: profile.vaultID)
+        let envelope = try storage.loadWrappedRootKey(spaceID: profile.spaceIDString)
+        var pair = try root.withBytes {
+            try RustCryptoCore.quickAction(1, secret: $0, envelope: envelope, mode: mode,
+                                           hours: hours, verified: passwordVerifiedAt)
+        }
+        defer { pair.resetBytes(in: 0..<pair.count) }
+        let n = RustCryptoCore.quickInfo(Data(), 4)
+        var secret = Data(pair.dropFirst(n))
+        defer { secret.resetBytes(in: 0..<secret.count) }
+        try keychain.saveQuickUnlockSecret(secret, ticket: pair.prefix(n), forVaultID: profile.vaultID)
     }
 
-    /// Enables or disables Face ID / Touch ID quick unlock for the active identity.
-    /// When enabled, the 256-bit `VaultRootKey` is sealed in the shared Apple Keychain
-    /// under hardware biometry access control so AutoFill extensions unlock with 0 MiB KDF RAM.
-    public func setBiometricQuickUnlockEnabled(_ enabled: Bool) throws {
-        guard let profile = activeProfile else { throw VaultActionError.locked }
-        if enabled {
-            guard isUnlocked, let rootKeyBox = activeRootKey else {
-                throw VaultActionError.locked
-            }
-            try rootKeyBox.withBytes { rk in
-                try keychain.saveQuickUnlockRootKey(rk, forVaultID: profile.vaultID)
-            }
-            biometricQuickUnlockEnabled = true
-        } else {
-            try keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
-            biometricQuickUnlockEnabled = false
-        }
-    }
-
-    /// Unlocks the selected identity using the biometry-gated `VaultRootKey` stored in the
-    /// shared Keychain Access Group — zero Argon2id RAM usage, safe inside iOS AutoFill Extensions.
-    public func unlockSelectedIdentityWithBiometry(reason: String = kfTr("autofill.biometryReason")) async -> Bool {
-        guard let profile = activeProfile else {
-            lastErrorMessage = "未选择要解锁的身份"
-            return false
-        }
-        guard keychain.hasQuickUnlockRootKey(forVaultID: profile.vaultID) else {
-            lastErrorMessage = kfTr("autofill.biometryNotEnabled")
+    /// The same check protects the app, AutoFill and a locked CLI approval.
+    public func unlockSelectedIdentityWithBiometry(reason: String = kfTr("quick.reason")) async -> Bool {
+        guard let profile = activeProfile, !isUnlocked, !isBusy else { return false }
+        guard let ticket = keychain.quickTicket(forVaultID: profile.vaultID),
+              RustCryptoCore.quickInfo(ticket, 2) > 0 else {
+            refreshBiometricQuickUnlockFlag()
+            lastErrorMessage = kfTr("quick.expired")
             return false
         }
 
@@ -769,8 +793,11 @@ public final class VaultController: ObservableObject {
         do {
             let ks = self.keychain
             let vaultStorage = try self.storage
+            let wrapped = try vaultStorage.loadWrappedRootKey(spaceID: profile.spaceIDString)
             let unlocked = try await Task.detached(priority: .userInitiated) { () throws -> (rootKey: Data, state: ReconstructedVaultState) in
-                let rootKey = try ks.loadQuickUnlockRootKey(forVaultID: profile.vaultID, localizedReason: reason)
+                var secret = try ks.loadQuickUnlockSecret(forVaultID: profile.vaultID, localizedReason: reason)
+                defer { secret.resetBytes(in: 0..<secret.count) }
+                let rootKey = try RustCryptoCore.quickAction(2, secret: secret, envelope: wrapped, ticket: ticket)
                 let state = try SyncEngine.reconstructVaultState(
                     rootKey: rootKey,
                     vaultID: profile.vaultID,
@@ -784,13 +811,17 @@ public final class VaultController: ObservableObject {
             // Guard against lock/identity-switch/newer-unlock races across the async suspension (`F179`).
             guard self.activeUnlockAttemptID == attemptID,
                   self.unlockSessionID == expectedSession,
-                  self.selectedProfileID == expectedProfileID else {
+                  self.selectedProfileID == expectedProfileID,
+                  ks.quickTicket(forVaultID: profile.vaultID) == ticket,
+                  RustCryptoCore.quickInfo(ticket, 2) > 0,
+                  (try? vaultStorage.loadWrappedRootKey(spaceID: profile.spaceIDString)) == wrapped else {
                 var staleKey = unlocked.rootKey
                 staleKey.resetBytes(in: 0..<staleKey.count)
                 return false
             }
 
             activeRootKey?.wipe()
+            passwordVerifiedAt = 0
             activeRootKey = MutableSecretBox(unlocked.rootKey)
             installReconstructedState(unlocked.state)
             updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
@@ -815,7 +846,12 @@ public final class VaultController: ObservableObject {
             return true
         } catch {
             if self.activeUnlockAttemptID == attemptID && self.selectedProfileID == expectedProfileID {
-                lastErrorMessage = error.localizedDescription
+                if let failure = error as? KeychainError, failure == .osStatus(errSecItemNotFound),
+                   keychain.quickTicket(forVaultID: profile.vaultID) == ticket {
+                    try? keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
+                }
+                refreshBiometricQuickUnlockFlag()
+                lastErrorMessage = kfTr(RustCryptoCore.quickInfo(ticket, 2) > 0 ? "quick.failed" : "quick.expired")
             }
             return false
         }
@@ -1703,6 +1739,8 @@ public final class VaultController: ObservableObject {
 
         selectedProfileID = profile.id
         activeRootKey = MutableSecretBox(cryptoResult.rootKey)
+        passwordVerifiedAt = RustCryptoCore.quickNow
+        refreshBiometricQuickUnlockFlag()
         vaults = []
         selectedVaultID = nil
         items = []
@@ -1737,6 +1775,7 @@ public final class VaultController: ObservableObject {
         guard isUnlocked, let profile = activeProfile else { throw VaultActionError.locked }
         guard !newPassword.isEmpty else { throw KeyfoldCryptoError.invalidPassword }
 
+        let session = unlockSessionID
         isBusy = true
         defer { isBusy = false }
 
@@ -1764,7 +1803,14 @@ public final class VaultController: ObservableObject {
             )
         }.value
 
+        guard isUnlocked, unlockSessionID == session, activeProfile?.id == profile.id,
+              try storage.loadWrappedRootKey(spaceID: profile.spaceIDString) == existingEnvelope else {
+            throw VaultActionError.locked
+        }
         try storage.saveWrappedRootKey(newEnvelope, spaceID: profile.spaceIDString)
+        try? keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
+        passwordVerifiedAt = RustCryptoCore.quickNow
+        refreshBiometricQuickUnlockFlag()
     }
 
     /// Verifies the master password for the currently active profile without mutating session state.
@@ -1784,6 +1830,16 @@ public final class VaultController: ObservableObject {
         } catch {
             return false
         }
+    }
+
+    /// A Settings request must not outlive the identity or unlock session that initiated it.
+    public func verifiedEmergencyKit(masterPassword: String) async -> EmergencyKitDocumentPayload? {
+        guard isUnlocked, let profileID = activeProfile?.id else { return nil }
+        let session = unlockSessionID
+        guard await verifyActiveMasterPassword(masterPassword),
+              !Task.isCancelled, isUnlocked, unlockSessionID == session,
+              activeProfile?.id == profileID else { return nil }
+        return try? loadEmergencyKitPayloadForActiveProfile()
     }
 
     public func loadEmergencyKitGroupsForActiveProfile() throws -> [String] {
@@ -1923,7 +1979,8 @@ public final class VaultController: ObservableObject {
             // Guard against lock/identity-switch/newer-unlock races across the async suspension (`F179`).
             guard self.activeUnlockAttemptID == attemptID,
                   self.unlockSessionID == expectedSession,
-                  self.selectedProfileID == expectedProfileID else {
+                  self.selectedProfileID == expectedProfileID,
+                  (try? vaultStorage.loadWrappedRootKey(spaceID: profile.spaceIDString)) == wrappedEnvelope else {
                 var staleKey = unlocked.rootKey
                 staleKey.resetBytes(in: 0..<staleKey.count)
                 return false
@@ -1931,6 +1988,12 @@ public final class VaultController: ObservableObject {
 
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(unlocked.rootKey)
+            passwordVerifiedAt = RustCryptoCore.quickNow
+            if let prior = keychain.quickTicket(forVaultID: profile.vaultID),
+               let refreshed = try? RustCryptoCore.quickAction(3, secret: unlocked.rootKey,
+                    envelope: wrappedEnvelope, ticket: prior, now: passwordVerifiedAt) {
+                keychain.renewQuickTicket(refreshed, replacing: prior, forVaultID: profile.vaultID)
+            }
             installReconstructedState(unlocked.state)
             updateCachedHeads(unlocked.state.headRevisionHexes, for: profile.spaceIDString)
             updateProfileFields(profile.id) { latest in
@@ -1988,6 +2051,8 @@ public final class VaultController: ObservableObject {
         cancelReceivingPairing()
         activeRootKey?.wipe()
         activeRootKey = nil
+        passwordVerifiedAt = 0
+        refreshBiometricQuickUnlockFlag()
         vaults.removeAll(keepingCapacity: false)
         selectedVaultID = nil
         items.removeAll(keepingCapacity: false)
@@ -3186,6 +3251,9 @@ public final class VaultController: ObservableObject {
         selectedProfileID = profile.id
         activeRootKey?.wipe()
         activeRootKey = MutableSecretBox(rootKey)
+        try? keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
+        passwordVerifiedAt = RustCryptoCore.quickNow
+        refreshBiometricQuickUnlockFlag()
         isUnlocked = true
         try refreshReconstructedStateIfUnlocked()
         return profile

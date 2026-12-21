@@ -1,5 +1,7 @@
 package app.keyfold.android.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -47,6 +49,8 @@ fun KeyfoldAndroidApp(controller: VaultController) {
     }
     val uiState by controller.uiState.collectAsState()
     var selectedTab by remember { mutableStateOf(AppTab.VAULT) }
+    var settings by remember(uiState.selectedProfileId, uiState.isUnlocked) { mutableStateOf(SettingsNavigation()) }
+    val appearance = rememberAppearance()
     var modalRoute by remember { mutableStateOf<ModalRoute>(ModalRoute.None) }
     var showIdentitySheet by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
@@ -58,7 +62,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
     ) {
         if (uiState.isUnlocked) {
             runCatching { controller.prepareForLANSync() }
-                .onFailure { toastMessage = "局域网同步暂不可用，请在「同步」页重试。" }
+                .onFailure { toastMessage = KeyfoldI18n.tr(context, "settings.lanRetry") }
         } else {
             runCatching { controller.prepareLockedPassiveSync() }
         }
@@ -83,7 +87,19 @@ fun KeyfoldAndroidApp(controller: VaultController) {
         }
     }
 
-    KeyfoldTheme {
+    val open: (SettingsPage) -> Unit = { settings = settings.open(it) }
+    val back: () -> Unit = { settings = settings.back() }
+    val lock: () -> Unit = {
+        controller.lockCurrentSession()
+        toastMessage = KeyfoldI18n.tr(context, "auth.lockedToast")
+    }
+    val dark = when (appearance.value) {
+        AppAppearance.SYSTEM -> isSystemInDarkTheme()
+        AppAppearance.LIGHT -> false
+        AppAppearance.DARK -> true
+    }
+    KeyfoldTheme(darkTheme = dark) {
+        SystemBarAppearance(dark)
         Box(modifier = Modifier.fillMaxSize()) {
             when (val route = modalRoute) {
                 is ModalRoute.CreateIdentity -> CreateIdentityWizardScreen(
@@ -222,58 +238,61 @@ fun KeyfoldAndroidApp(controller: VaultController) {
 
                         else -> {
                             Box(modifier = Modifier.fillMaxSize()) {
-                                when (selectedTab) {
-                                    AppTab.VAULT -> VaultHomeScreen(
+                                val page = settings.page
+                                if (page != null) {
+                                    BackHandler(enabled = !uiState.isImportInProgress, onBack = back)
+                                    SettingsDetail(
+                                        page = page,
                                         uiState = uiState,
                                         controller = controller,
-                                        onOpenIdentityPicker = { showIdentitySheet = true },
-                                        onOpenSyncTab = { selectedTab = AppTab.SYNC },
-                                        onAddLogin = { modalRoute = ModalRoute.Editor(AccountEditorMode.NewLogin) },
-                                        onOpenPlatform = { g -> modalRoute = ModalRoute.PlatformAccounts(g.domain) },
-                                        onOpenAccount = { acc -> modalRoute = ModalRoute.AccountDetail(acc.id) },
-                                        onOpenArchived = { modalRoute = ModalRoute.ArchivedList },
-                                        onOpenRecentlyDeleted = { modalRoute = ModalRoute.RecentlyDeletedList },
-                                        onLock = {
-                                            controller.lockCurrentSession()
-                                            toastMessage = KeyfoldI18n.tr(context, "auth.lockedToast")
-                                        },
-                                        onToast = { toastMessage = it }
-                                    )
-
-                                    AppTab.SYNC -> SyncHubScreen(
-                                        uiState = uiState,
-                                        controller = controller,
+                                        appearance = appearance,
+                                        onOpen = open,
+                                        onBack = back,
+                                        onLock = lock,
                                         onOpenPairing = { modalRoute = ModalRoute.Pairing(receiving = it) },
-                                        onOpenConflictMerge = { c -> modalRoute = ModalRoute.ConflictMerge(c) },
+                                        onOpenConflict = { modalRoute = ModalRoute.ConflictMerge(it) },
+                                        onChangePassword = { modalRoute = ModalRoute.ChangeMasterPassword },
                                         onToast = { toastMessage = it }
                                     )
+                                } else {
+                                    when (selectedTab) {
+                                        AppTab.VAULT -> VaultHomeScreen(
+                                            uiState = uiState,
+                                            controller = controller,
+                                            onOpenIdentityPicker = { showIdentitySheet = true },
+                                            onOpenSyncTab = { open(SettingsPage.SYNC) },
+                                            onAddLogin = { modalRoute = ModalRoute.Editor(AccountEditorMode.NewLogin) },
+                                            onOpenPlatform = { g -> modalRoute = ModalRoute.PlatformAccounts(g.domain) },
+                                            onOpenAccount = { acc -> modalRoute = ModalRoute.AccountDetail(acc.id) },
+                                            onOpenArchived = { modalRoute = ModalRoute.ArchivedList },
+                                            onOpenRecentlyDeleted = { modalRoute = ModalRoute.RecentlyDeletedList },
+                                            onLock = lock,
+                                            onToast = { toastMessage = it }
+                                        )
 
-                                    AppTab.AUTOFILL -> AutofillPreviewScreen(
-                                        uiState = uiState,
-                                        controller = controller,
-                                        onToast = { toastMessage = it }
-                                    )
+                                        AppTab.AUTOFILL -> AutofillPreviewScreen(
+                                            uiState = uiState,
+                                            controller = controller,
+                                            onLock = lock,
+                                            onToast = { toastMessage = it }
+                                        )
 
-                                    AppTab.SECURITY -> IdentitySecurityScreen(
-                                        uiState = uiState,
-                                        controller = controller,
-                                        onOpenIdentityPicker = { showIdentitySheet = true },
-                                        onChangeMasterPassword = { modalRoute = ModalRoute.ChangeMasterPassword },
-                                        onLockNow = {
-                                            controller.lockCurrentSession()
-                                            toastMessage = KeyfoldI18n.tr(context, "auth.lockedToast")
-                                        },
-                                        onToast = { toastMessage = it }
-                                    )
-                                }
+                                        AppTab.SETTINGS -> SettingsHome(
+                                            uiState = uiState,
+                                            onOpen = open,
+                                            onSwitchIdentity = { showIdentitySheet = true },
+                                            onLock = lock
+                                        )
+                                    }
 
-                                Box(modifier = Modifier.align(Alignment.BottomCenter)) {
-                                    FloatingPillBottomBar(
-                                        selectedTab = selectedTab,
-                                        syncBadgeCount = uiState.conflicts.size +
-                                            (if (uiState.activeProfile?.missingParentHex != null) 1 else 0),
-                                        onSelect = { selectedTab = it }
-                                    )
+                                    Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                                        FloatingPillBottomBar(
+                                            selectedTab = selectedTab,
+                                            syncBadgeCount = uiState.conflicts.size +
+                                                (if (uiState.activeProfile?.missingParentHex != null) 1 else 0),
+                                            onSelect = { selectedTab = it }
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -17,11 +17,7 @@ public enum MacSidebarItem: Hashable, Sendable {
     case archive
     case recentlyDeleted
     case conflicts
-    case syncCenter
-    case browserExtension
-    case cliAgent
-    case migration
-    case identitySecurity
+    case settings
 }
 
 /// Native macOS 3-column desktop shell styled strictly in Indigo 21 (`docs/design/ios/`),
@@ -30,8 +26,17 @@ public enum MacSidebarItem: Hashable, Sendable {
 public struct KeyfoldMacRootView: View {
     @ObservedObject var vault: VaultController
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
+    @ObservedObject private var shortcuts = MacShortcuts.shared
+    @AppStorage(KeyfoldAppearance.preference) private var appearance = KeyfoldAppearance.system
+    @FocusState private var searchFocused: Bool
+    @Environment(\.controlActiveState) private var windowActivity
+    @FocusState private var unlockPasswordFocused: Bool
+    @State private var automaticUnlockSession: UUID?
 
     @State private var sidebarSelection: MacSidebarItem? = .allPlatforms
+    @State private var settingsPage: MacSettingsPage = .syncCenter
+    @State private var lockedPreferences: MacSettingsPage = .general
+    @State private var showLockedPreferences = false
     @State private var extensionBrowser = MacExtensionBrowser.preferred
     @State private var selectedDomain: String?
     @State private var selectedAccountID: UUID?
@@ -70,7 +75,14 @@ public struct KeyfoldMacRootView: View {
     public var body: some View {
         ZStack(alignment: .bottom) {
             Group {
-                if vault.profiles.isEmpty {
+                if !vault.isUnlocked && showLockedPreferences {
+                    HStack(spacing: 0) {
+                        MacSettingsNavigation(selection: $lockedPreferences) { showLockedPreferences = false }
+                            .frame(width: 256)
+                        Divider()
+                        MacPreferencesView(vault: vault, page: $lockedPreferences).id(lockedPreferences)
+                    }
+                } else if vault.profiles.isEmpty {
                     macWelcomeScreen
                 } else if !vault.isUnlocked {
                     macUnlockScreen
@@ -86,20 +98,58 @@ public struct KeyfoldMacRootView: View {
             }
         }
         .background(Indigo21.bg)
+        .background(MacShortcutHost(vault: vault))
         .blockedWhileImporting(vault)
+        .preferredColorScheme(appearance.colorScheme)
         .environment(\.locale, i18n.effectiveFoundationLocale)
         .onAppear {
             browserBridge.start(vault, origins: MacExtensionRegistration.allowedOrigins)
             cliBridge.start(vault)
+            if let action = MacShortcutHost.pendingAction {
+                MacShortcutHost.pendingAction = nil
+                if action == .openSettings { openSettings() }
+                if action == .quickSearch { focusSearch() }
+            }
+            requestAutomaticUnlock()
+        }
+        .onChange(of: windowActivity) { _, activity in
+            if activity == .key { requestAutomaticUnlock() }
         }
         .onChange(of: vault.isUnlocked) { _, unlocked in
+            showLockedPreferences = false
             if !unlocked {
+                settingsPage = .syncCenter
+                lockedPreferences = .general
+                sidebarSelection = .allPlatforms
+                shortcuts.stopRecording()
+                searchText = ""
+                searchFocused = false
+                showAddLoginSheet = false
+                editingAccount = nil
+                addToPlatformTarget = nil
+                showCreateVaultSheet = false
+                editingVault = nil
+                deletingVault = nil
+                showChangePasswordSheet = false
+                showEmergencyKitSheet = false
+                showSynologyBindSheet = false
+                showAuthorizeDevice = false
+                showReceiveIdentity = false
+                showCreateWizard = false
+                showRecoverySheet = false
+                pendingMoveToTrashItem = nil
+                pendingPermanentDeleteItem = nil
+                showEmptyTrashConfirm = false
+                toastMessage = nil
                 browserBridge.invalidate()
                 cliBridge.invalidateAllOnLockOrSleep()
             }
         }
         .onChange(of: vault.selectedProfileID) { _, _ in
             cliBridge.invalidateAllOnLockOrSleep()
+            unlockPassword = ""
+            revealUnlockPassword = false
+            requestAutomaticUnlock()
         }
         .onReceive(browserBridge.$pending) { browserPrompt = $0 }
         .onReceive(cliBridge.$pendingApproval) { cliPrompt = $0 }
@@ -187,12 +237,18 @@ public struct KeyfoldMacRootView: View {
             }
             .frame(minWidth: 520, minHeight: 620)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacOpenSettings)) { _ in
+            openSettings()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacFind)) { _ in
+            focusSearch()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacNewLogin)) { _ in
             if vault.isUnlocked { showAddLoginSheet = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacSyncNow)) { _ in
             guard vault.isUnlocked else { return }
-            sidebarSelection = .syncCenter
+            openSettings(.syncCenter)
             if vault.activeProfile?.synologyHub?.isApprovedByDSM == true {
                 Task { await vault.runSynologyAsyncSync() }
             }
@@ -201,7 +257,7 @@ public struct KeyfoldMacRootView: View {
             showCreateWizard = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacOpenMigration)) { _ in
-            if vault.isUnlocked { sidebarSelection = .migration }
+            if vault.isUnlocked { openSettings(.migration) }
         }
         .handleKeyfoldCredentialExchange(vault: vault)
         .task(id: vault.hasLANPeers ? vault.activeProfile?.id : nil) { await vault.prepareForLANSync() }
@@ -209,7 +265,7 @@ public struct KeyfoldMacRootView: View {
         .onChange(of: vault.lastPairedNotice) { _, notice in
             if notice != nil {
                 unlockPassword = ""
-                sidebarSelection = .syncCenter
+                openSettings(.syncCenter)
             }
         }
         .onChange(of: sidebarSelection) { _, next in
@@ -282,7 +338,36 @@ public struct KeyfoldMacRootView: View {
         showReceiveIdentity = true
     }
 
+    private func focusSearch() {
+        guard vault.isUnlocked, !vault.isImportInProgress, NSApp.keyWindow?.sheetParent == nil else { return }
+        sidebarSelection = .allPlatforms
+        searchText = ""
+        // The search field may only be mounted after leaving the security or sync page.
+        DispatchQueue.main.async {
+            if vault.isUnlocked, !vault.isImportInProgress { searchFocused = true }
+        }
+    }
+
     // MARK: - 1. Desktop Welcome & Unlock Screens
+
+    private func openSettings(_ page: MacSettingsPage? = nil) {
+        guard !vault.isImportInProgress, NSApp.keyWindow?.sheetParent == nil else { return }
+        searchFocused = false
+        if vault.isUnlocked {
+            if let page { settingsPage = page }
+            sidebarSelection = .settings
+        } else {
+            showLockedPreferences = true
+        }
+    }
+
+    private var settingsButton: some View {
+        Button { openSettings() } label: {
+            Label(kfTr("settings.title"), systemImage: "gearshape")
+        }
+        .labelStyle(.iconOnly)
+        .help(kfTr("settings.title") + " (⌘,)")
+    }
 
     private var macWelcomeScreen: some View {
         ZStack {
@@ -291,6 +376,7 @@ public struct KeyfoldMacRootView: View {
                 HStack {
                     Spacer()
                     KeyfoldLanguageMenuButton()
+                    settingsButton
                 }
                 .padding(20)
                 Spacer()
@@ -345,6 +431,7 @@ public struct KeyfoldMacRootView: View {
                 HStack {
                     Spacer()
                     KeyfoldLanguageMenuButton()
+                    settingsButton
                 }
                 .padding(20)
                 Spacer()
@@ -374,7 +461,7 @@ public struct KeyfoldMacRootView: View {
                             }
                         }
                         Divider()
-                        Button("创建新身份…") { showCreateWizard = true }
+                        Button(kfTr("auth.createNew") + "…") { showCreateWizard = true }
                         Button(kfTr("auth.receivePairing"), action: receiveIdentity)
                     } label: {
                         HStack(spacing: 8) {
@@ -411,6 +498,7 @@ public struct KeyfoldMacRootView: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 15.5))
                             .foregroundStyle(Indigo21.ink)
+                            .focused($unlockPasswordFocused)
                             .onSubmit { Task { await performMacUnlock() } }
 
                             Button {
@@ -437,22 +525,9 @@ public struct KeyfoldMacRootView: View {
                             DesignCallout(icon: "checkmark.shield", title: notice, tone: .ok)
                         }
 
-                        if vault.biometricQuickUnlockEnabled {
-                            IndigoPrimaryButton(
-                                kfTr("autofill.unlockWithBiometry"),
-                                systemImage: "touchid",
-                                isLoading: vault.isBusy
-                            ) {
-                                Task {
-                                    let ok = await vault.unlockSelectedIdentityWithBiometry()
-                                    if ok {
-                                        unlockPassword = ""
-                                        selectedDomain = vault.platformGroups(sortOrder: sortOrder).first?.domain
-                                    }
-                                }
-                            }
+                        if vault.quickMode != 0 && !vault.biometricQuickUnlockEnabled && vault.lastErrorMessage == nil {
+                            Text(kfTr("quick.expired")).font(.footnote).foregroundStyle(Indigo21.sub)
                         }
-
                         IndigoPrimaryButton(kfTr("auth.unlockBtn"), systemImage: "lock.open", isLoading: vault.isBusy) {
                             Task { await performMacUnlock() }
                         }
@@ -529,12 +604,42 @@ public struct KeyfoldMacRootView: View {
         }
     }
 
+    // Trigger from a foreground visit or an identity change, never from a redraw
+    // or the transition to locked. Face recognition must not undo an explicit lock.
+    private func requestAutomaticUnlock() {
+        let session = vault.unlockSessionID
+        guard !vault.isUnlocked, automaticUnlockSession != session else { return }
+        Task { @MainActor in
+            // Let pending settings navigation and key-window changes settle first.
+            await Task.yield()
+            guard vault.unlockSessionID == session, automaticUnlockSession != session,
+                  windowActivity == .key, NSApp.isActive, let window = NSApp.keyWindow,
+                  window.isVisible, window.attachedSheet == nil, window.sheetParent == nil,
+                  !showLockedPreferences, !showCreateWizard, !showRecoverySheet, !showReceiveIdentity,
+                  cliPrompt == nil, browserPrompt == nil, unlockPassword.isEmpty,
+                  vault.biometricQuickUnlockEnabled else { return }
+            await performMacUnlock()
+        }
+    }
+
     private func performMacUnlock() async {
-        let pwd = unlockPassword
-        let ok = await vault.unlockSelectedIdentity(masterPassword: pwd)
+        guard !vault.isUnlocked, !vault.isBusy else { return }
+        let session = vault.unlockSessionID
+        // The system prompt can temporarily take key-window focus. Mark this
+        // visit before awaiting it so Cancel always returns to the password field.
+        automaticUnlockSession = session
+        let ok: Bool
+        if unlockPassword.isEmpty && vault.biometricQuickUnlockEnabled {
+            ok = await vault.unlockSelectedIdentityWithBiometry()
+        } else {
+            ok = await vault.unlockSelectedIdentity(masterPassword: unlockPassword)
+        }
         if ok {
             unlockPassword = ""
+            revealUnlockPassword = false
             selectedDomain = vault.platformGroups(sortOrder: sortOrder).first?.domain
+        } else if vault.unlockSessionID == session && !vault.isUnlocked {
+            unlockPasswordFocused = true
         }
     }
 
@@ -576,32 +681,39 @@ public struct KeyfoldMacRootView: View {
                 .navigationSplitViewColumnWidth(min: 225, ideal: 248, max: 280)
         } content: {
             macMiddleColumn
-                .navigationSplitViewColumnWidth(min: 265, ideal: 295, max: 350)
+                .navigationSplitViewColumnWidth(min: 218, ideal: sidebarSelection == .settings ? 252 : 285, max: 340)
         } detail: {
             macDetailColumn
         }
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                HStack(spacing: 7) {
+                    KeyfoldCompactMark(size: 22)
+                    Text(kfTr("app.name")).font(.system(size: 14, weight: .semibold))
+                }
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     showAddLoginSheet = true
                 } label: {
-                    Label("新建账号", systemImage: "plus")
+                    Label(kfTr("app.add"), systemImage: "plus").labelStyle(.titleAndIcon)
                 }
-                .help("添加登录信息 (⌘N)")
+                .buttonStyle(.borderedProminent).tint(Indigo21.action)
+                .help(shortcuts.help(.newItem))
 
                 Button {
-                    sidebarSelection = .syncCenter
+                    openSettings(.syncCenter)
                 } label: {
-                    Label("同步中心", systemImage: "arrow.triangle.2.circlepath")
+                    Label(kfTr("sync.tab"), systemImage: "arrow.triangle.2.circlepath").labelStyle(.titleAndIcon)
                 }
-                .help("打开同步中心 (⌘⇧S)")
+                .help(shortcuts.help(.sync))
 
                 Button {
                     vault.lockCurrentSession()
                 } label: {
-                    Label("锁定", systemImage: "lock")
+                    Label(kfTr("app.lock"), systemImage: "lock").labelStyle(.titleAndIcon)
                 }
-                .help("\(kfTr("app.lockNow")) (⌘L)")
+                .help(shortcuts.help(.lock))
             }
         }
     }
@@ -618,19 +730,18 @@ public struct KeyfoldMacRootView: View {
                             vault.switchIdentity(to: p.id)
                         } label: {
                             Label(
-                                p.id == active.id ? "\(p.displayName)（当前）" : p.displayName,
-                                systemImage: p.glyph.sfSymbol
+                                p.displayName, systemImage: p.id == active.id ? "checkmark" : p.glyph.sfSymbol
                             )
                         }
                     }
                     Divider()
-                    Button("创建新身份…") { showCreateWizard = true }
+                    Button(kfTr("auth.createNew") + "…") { showCreateWizard = true }
                     Button(kfTr("auth.receivePairing"), action: receiveIdentity)
                     if vault.hasLocalRecords {
                         Button(kfTr("sync.pairTabSend")) { showAuthorizeDevice = true }
                     }
                     Divider()
-                    Button("立即锁定保险库") { vault.lockCurrentSession() }
+                    Button(kfTr("app.lockNow")) { vault.lockCurrentSession() }
                 } label: {
                     HStack(spacing: 10) {
                         IdentityAvatarView(glyph: active.glyph, size: 34)
@@ -652,20 +763,25 @@ public struct KeyfoldMacRootView: View {
                     .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Indigo21.line, lineWidth: 0.8))
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
                 .padding(.horizontal, 12)
                 .padding(.top, 12)
                 .padding(.bottom, 10)
             }
 
-            List(selection: $sidebarSelection) {
+            List(selection: Binding(
+                get: { sidebarSelection == .settings ? nil : sidebarSelection },
+                set: { if let item = $0 { sidebarSelection = item } }
+            )) {
                 Section(kfTr("vault.allVaults")) {
                     sidebarRow(.allPlatforms, title: kfTr("app.allItems"), icon: "key", count: vault.platformGroups().count)
-                    sidebarRow(.favorites, title: "个人收藏", icon: "star.fill", count: vault.favoritePlatforms.count)
-                    sidebarRow(.multiAccount, title: "多账号平台", icon: "person.2.fill", count: vault.platformGroups().filter(\.isMultiAccount).count)
+                    sidebarRow(.favorites, title: kfTr("app.favorites"), icon: "star.fill", count: vault.favoritePlatforms.count)
+                    sidebarRow(.multiAccount, title: kfTr("desktop.multi"), icon: "person.2.fill", count: vault.platformGroups().filter(\.isMultiAccount).count)
 
                     HStack {
-                        Label("版本冲突", systemImage: "arrow.triangle.branch")
+                        Label(kfTr("sync.conflictsTitle"), systemImage: "arrow.triangle.branch")
                             .foregroundStyle(vault.conflicts.isEmpty ? Indigo21.ink : Indigo21.danger)
                         Spacer()
                         if !vault.conflicts.isEmpty {
@@ -746,54 +862,73 @@ public struct KeyfoldMacRootView: View {
                     }
                 }
 
-                Section("按类型") {
-                    sidebarRow(.logins, title: "网站登录", icon: VaultItemKind.login.sfSymbol, count: vault.platformGroups(kindFilter: .login).count)
-                    sidebarRow(.apiCredentials, title: "API 密钥 / AK-SK", icon: VaultItemKind.apiCredential.sfSymbol, count: vault.items.filter { $0.itemKind == .apiCredential }.count)
-                    sidebarRow(.servers, title: "服务器 / SSH", icon: VaultItemKind.server.sfSymbol, count: vault.items.filter { $0.itemKind == .server }.count)
-                    sidebarRow(.databases, title: "数据库", icon: VaultItemKind.database.sfSymbol, count: vault.items.filter { $0.itemKind == .database }.count)
-                    sidebarRow(.secureNotes, title: "安全笔记", icon: VaultItemKind.secureNote.sfSymbol, count: vault.items.filter { $0.itemKind == .secureNote }.count)
+                Section(kfTr("desktop.kinds")) {
+                    sidebarRow(.logins, title: kfTr("kind.login"), icon: VaultItemKind.login.sfSymbol, count: vault.platformGroups(kindFilter: .login).count)
+                    sidebarRow(.apiCredentials, title: kfTr("kind.apiCredential"), icon: VaultItemKind.apiCredential.sfSymbol, count: vault.items.filter { $0.itemKind == .apiCredential }.count)
+                    sidebarRow(.servers, title: kfTr("kind.server"), icon: VaultItemKind.server.sfSymbol, count: vault.items.filter { $0.itemKind == .server }.count)
+                    sidebarRow(.databases, title: kfTr("kind.database"), icon: VaultItemKind.database.sfSymbol, count: vault.items.filter { $0.itemKind == .database }.count)
+                    sidebarRow(.secureNotes, title: kfTr("kind.secureNote"), icon: VaultItemKind.secureNote.sfSymbol, count: vault.items.filter { $0.itemKind == .secureNote }.count)
                 }
 
                 Section(kfTr("item.organizeSection")) {
                     sidebarRow(.archive, title: kfTr("item.archived"), icon: "archivebox", count: vault.archivedItems.count)
                     sidebarRow(.recentlyDeleted, title: kfTr("item.recentlyDeleted"), icon: "trash", count: vault.deletedItems.count)
                 }
-
-                Section("同步与安全") {
-                    Label(kfTr("sync.tab"), systemImage: "arrow.triangle.2.circlepath")
-                        .tag(MacSidebarItem.syncCenter)
-                    Label(kfTr("win.navChromeBridge"), systemImage: "puzzlepiece.extension")
-                        .tag(MacSidebarItem.browserExtension)
-                    Label(kfTr("cli.navTitle"), systemImage: "terminal")
-                        .tag(MacSidebarItem.cliAgent)
-                    Label(kfTr("migrate.navTitle"), systemImage: "square.and.arrow.down.on.square")
-                        .tag(MacSidebarItem.migration)
-                    Label(kfTr("win.navSecurity"), systemImage: "checkmark.shield")
-                        .tag(MacSidebarItem.identitySecurity)
-                }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .foregroundStyle(Indigo21.ink)
+            .tint(Indigo21.brand)
 
-            // Bottom Honest Sync Status Card
-            if let profile = vault.activeProfile {
-                VStack(alignment: .leading, spacing: 8) {
-                    InlineSyncStatusLink(state: profile.honestSyncState) {
-                        sidebarSelection = profile.hasConflict ? .conflicts : .syncCenter
+            VStack(spacing: 8) {
+                Divider()
+                Button { openSettings() } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "gearshape").font(.system(size: 16))
+                        Text(kfTr("settings.title")).font(.system(size: 14, weight: .semibold))
+                        Spacer()
+                        Text(verbatim: "⌘ ,").font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(sidebarSelection == .settings ? Indigo21.brand : Indigo21.ink)
+                    .padding(.horizontal, 12).frame(height: 38)
+                    .background(sidebarSelection == .settings ? Indigo21.tint : .clear, in: RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(sidebarSelection == .settings ? .isSelected : [])
+                if let profile = vault.activeProfile {
+                    Button {
+                        if profile.hasConflict { sidebarSelection = .conflicts }
+                        else { openSettings(.syncCenter) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: profile.hasConflict ? "exclamationmark.triangle" : "checkmark.shield")
+                                .foregroundStyle(profile.hasConflict ? Indigo21.pending : Indigo21.ok)
+                            Text(profile.syncDisplayTitle()).lineLimit(2).foregroundStyle(Indigo21.sub)
+                            Spacer(minLength: 0)
+                            if case .localOnly = profile.honestSyncState, profile.trustedPeers.isEmpty {
+                                Text(kfTr("settings.configure")).foregroundStyle(Indigo21.brand)
+                            } else {
+                                Image(systemName: "chevron.right").foregroundStyle(Indigo21.brand)
+                            }
+                        }
+                        .font(.system(size: 11.5)).padding(.horizontal, 9).frame(minHeight: 22)
+                        .contentShape(Rectangle())
                     }
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Indigo21.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Indigo21.line, lineWidth: 0.8))
-                .padding(12)
             }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 12).padding(.bottom, 10)
         }
         .background(Indigo21.bg)
     }
 
     private func sidebarRow(_ item: MacSidebarItem, title: String, icon: String, count: Int) -> some View {
         HStack {
-            Label(title, systemImage: icon)
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: icon).foregroundStyle(sidebarSelection == item ? Color.primary : Indigo21.brand)
+            }
             Spacer()
             if count > 0 {
                 Text("\(count)")
@@ -815,16 +950,8 @@ public struct KeyfoldMacRootView: View {
             macDeletedListColumn
         case .conflicts:
             macConflictListColumn
-        case .syncCenter:
-            macSyncSummaryColumn
-        case .browserExtension:
-            MacBrowserList(selection: $extensionBrowser)
-        case .cliAgent:
-            macSecuritySummaryColumn
-        case .migration:
-            macSecuritySummaryColumn
-        case .identitySecurity:
-            macSecuritySummaryColumn
+        case .settings:
+            MacSettingsNavigation(selection: $settingsPage)
         default:
             macPlatformListColumn
         }
@@ -895,6 +1022,8 @@ public struct KeyfoldMacRootView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Indigo21.muted)
                     TextField("搜索网站、AK、服务器或数据库", text: $searchText)
+                        .focused($searchFocused)
+                        .help(shortcuts.help(.find))
                         .textFieldStyle(.plain)
                         .font(.system(size: 13.5))
                 }
@@ -929,7 +1058,7 @@ public struct KeyfoldMacRootView: View {
                             Button(kfTr("app.add")) { showAddLoginSheet = true }
                                 .buttonStyle(.borderedProminent)
                                 .tint(Indigo21.action)
-                            Button(kfTr("migrate.navTitle")) { sidebarSelection = .migration }
+                            Button(kfTr("migrate.navTitle")) { openSettings(.migration) }
                                 .buttonStyle(.bordered)
                         }
                     }
@@ -1342,87 +1471,38 @@ public struct KeyfoldMacRootView: View {
         .background(Indigo21.bg)
     }
 
-    private var macSyncSummaryColumn: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("同步方式与状态")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-
-                if let profile = vault.activeProfile {
-                    SyncDeviceArtView(isServerTarget: profile.trustedPeers.isEmpty && profile.synologyHub != nil)
-                        .frame(maxWidth: .infinity)
-
-                    GroupedCard {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("同步空间 ID").font(.system(size: 12)).foregroundStyle(Indigo21.sub)
-                            Text(profile.spaceIDString)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(Indigo21.ink)
-                                .textSelection(.enabled)
-                        }
-                        .padding(14)
-                        InsetDivider()
-                        HStack {
-                            Text("已配对设备").font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
-                            Spacer()
-                            Text("\(profile.trustedPeers.count) 台")
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(Indigo21.brand)
-                        }
-                        .padding(.horizontal, 14).frame(height: 44)
-                        InsetDivider()
-                        HStack {
-                            Text("记录总数").font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
-                            Spacer()
-                            Text("\(vault.items.count) 条").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        }
-                        .padding(.horizontal, 14).frame(height: 44)
-                    }
-
-                    if let label = vault.lanDeviceLabel, vault.hasLANPeers {
-                        Text("本机标识 " + label).font(.caption.monospaced()).foregroundStyle(Indigo21.sub)
-                    }
-                }
+    @ViewBuilder
+    private var macSettingsDetail: some View {
+        switch settingsPage {
+        case .general, .shortcuts, .autofill:
+            MacPreferencesView(vault: vault, page: $settingsPage)
+        case .syncCenter:
+            MacSyncCenterDetailView(
+                vault: vault,
+                onReceiveIdentity: receiveIdentity,
+                onOpenBindHub: { showSynologyBindSheet = true },
+                onDevices: { settingsPage = .identitySecurity },
+                onConflicts: { sidebarSelection = .conflicts },
+                onToast: showToast
+            )
+        case .browserExtension:
+            MacBrowserExtensionView(vault: vault, browser: $extensionBrowser, onToast: showToast) {
+                settingsPage = .autofill
             }
-            .padding(16)
+        case .cliAgent:
+            MacCLISettingsView(vault: vault, onToast: showToast)
+        case .migration:
+            MacMigrationCenterDetailView(vault: vault, onToast: showToast)
+        case .identitySecurity:
+            MacIdentitySecurityDetailView(
+                vault: vault,
+                onChangePassword: { showChangePasswordSheet = true },
+                onShowEmergencyKit: { showEmergencyKitSheet = true },
+                onCreateNewIdentity: { showCreateWizard = true },
+                onOpenPairing: { showAuthorizeDevice = true },
+                onSync: { settingsPage = .syncCenter }
+            )
         }
-        .background(Indigo21.bg)
-    }
-
-    private var macSecuritySummaryColumn: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("本机身份与保护")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-
-                if let profile = vault.activeProfile {
-                    GroupedCard {
-                        VStack(spacing: 10) {
-                            IdentityAvatarView(glyph: profile.glyph, size: 58)
-                            Text(profile.displayName)
-                                .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(Indigo21.ink)
-                            Text("同步空间 ID · \(profile.shortSpaceID)")
-                                .font(.system(size: 12.5, design: .monospaced))
-                                .foregroundStyle(Indigo21.sub)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(18)
-                    }
-
-                    DesignCallout(
-                        icon: "checkmark.shield",
-                        title: "每个身份的记录分开保存",
-                        message: "切换身份时，之前的保险库会自动锁定。",
-                        tone: .ok
-                    )
-                }
-            }
-            .padding(16)
-        }
-        .background(Indigo21.bg)
     }
 
     // MARK: Detail Column (Column 3)
@@ -1436,28 +1516,8 @@ public struct KeyfoldMacRootView: View {
             macDeletedDetailColumn
         case .conflicts:
             MacConflictWorkbenchView(vault: vault, onToast: showToast)
-        case .syncCenter:
-            MacSyncCenterDetailView(
-                vault: vault,
-                onReceiveIdentity: receiveIdentity,
-                onOpenBindHub: { showSynologyBindSheet = true },
-                onToast: showToast
-            )
-        case .browserExtension:
-            MacBrowserExtensionView(vault: vault, browser: extensionBrowser, onToast: showToast)
-                .id(extensionBrowser)
-        case .cliAgent:
-            MacCLISettingsView(vault: vault, onToast: showToast)
-        case .migration:
-            MacMigrationCenterDetailView(vault: vault, onToast: showToast)
-        case .identitySecurity:
-            MacIdentitySecurityDetailView(
-                vault: vault,
-                onChangePassword: { showChangePasswordSheet = true },
-                onShowEmergencyKit: { showEmergencyKitSheet = true },
-                onCreateNewIdentity: { showCreateWizard = true },
-                onOpenPairing: { showAuthorizeDevice = true }
-            )
+        case .settings:
+            macSettingsDetail.id(settingsPage)
         default:
             if let domain = filteredPlatforms.first(where: { $0.domain == selectedDomain })?.domain ?? filteredPlatforms.first?.domain {
                 MacPlatformInspectorView(
@@ -2317,210 +2377,196 @@ private struct MacConflictWorkbenchView: View {
     }
 }
 
-/// Desktop Dual-Channel Sync Center (Real LAN `KFS1` P2P + Real `keyfold-syncd` / Synology Hub).
 private struct MacSyncCenterDetailView: View {
     @ObservedObject var vault: VaultController
     let onReceiveIdentity: () -> Void
     let onOpenBindHub: () -> Void
+    let onDevices: () -> Void
+    let onConflicts: () -> Void
     let onToast: (String) -> Void
+    @State private var showNearby = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text(kfTr("sync.tab"))
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-
-                NearbyDevicesView(vault: vault, onReceiveIdentity: onReceiveIdentity)
-
-                // Card 2: Synology / Self-Hosted keyfold-syncd Hub
-                GroupedCard {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Label("群晖 / 自建同步中心", systemImage: "server.rack")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(Indigo21.ink)
-
-                        if let hub = vault.activeProfile?.synologyHub, hub.isApprovedByDSM {
-                            DesignCallout(
-                                icon: hub.isSimulatedOffline ? "wifi.slash" : "cloud",
-                                title: hub.isSimulatedOffline ? "同步中心离线，更改已保存在本机" : "群晖已绑定 · 同步后请与其他设备核对",
-                                message: hub.endpointURL,
-                                tone: .pending
-                            )
-
-                            HStack(spacing: 10) {
-                                IndigoPrimaryButton(kfTr("sync.now"), systemImage: "arrow.triangle.2.circlepath", isLoading: vault.isSyncing) {
-                                    Task {
-                                        await vault.runSynologyAsyncSync()
-                                        onToast("已与同步中心同步，请与其他设备核对记录。")
-                                    }
-                                }
-                                Button("解绑") {
-                                    vault.unbindSynologyHub()
-                                    onToast("已解除绑定。要撤销这台设备的访问权限，请到同步中心操作。")
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        } else {
-                            Text("还没有连接同步中心。可以使用群晖或自己的服务器同步加密记录。")
-                                .font(.system(size: 13.5))
-                                .foregroundStyle(Indigo21.sub)
-
-                            IndigoPrimaryButton("绑定自建中心 / 群晖", systemImage: "link") {
-                                onOpenBindHub()
-                            }
-                        }
-                    }
-                    .padding(18)
-                }
-
-                if let profile = vault.activeProfile {
-                    GroupedCard {
-                        Toggle(isOn: Binding(
-                            get: { profile.syncWhileLocked },
-                            set: { vault.setSyncWhileLocked($0) }
-                        )) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(kfTr("sync.whileLockedTitle"))
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(Indigo21.ink)
-                                Text(kfTr("sync.whileLockedSub"))
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(Indigo21.sub)
-                            }
-                        }
-                        .tint(Indigo21.brand)
-                        .padding(16)
+        MacSettingsDetail(page: .syncCenter, subtitle: kfTr("desktop.syncIntro")) {
+            if let profile = vault.activeProfile {
+                status(profile)
+                methods(profile)
+                SettingsGroup(title: kfTr("settings.options")) {
+                    MacSettingRow(icon: "lock.shield", title: kfTr("sync.whileLockedTitle"), hint: kfTr("settings.lockedHint")) {
+                        Toggle(kfTr("sync.whileLockedTitle"), isOn: Binding(
+                            get: { profile.syncWhileLocked }, set: { vault.setSyncWhileLocked($0) }
+                        ))
+                        .labelsHidden().toggleStyle(.switch).tint(Indigo21.action)
+                        .help(kfTr("sync.whileLockedSub"))
                     }
                 }
-
+                SettingsGroup(title: kfTr("settings.devicesRecords")) {
+                    MacSettingLink(icon: "laptopcomputer", title: kfTr("desktop.trusted"),
+                                   value: kfTr("settings.deviceCount", ["count": "\(profile.trustedPeers.count + 1)"]),
+                                   action: onDevices)
+                    InsetDivider(leading: 60)
+                    MacSettingLink(icon: "arrow.triangle.branch", title: kfTr("sync.conflictsTitle"),
+                                   value: profile.hasConflict ? kfTr("sync.state.conflict") : kfTr("settings.noConflict"),
+                                   action: onConflicts)
+                }
+                if !vault.syncActivityLog.isEmpty {
+                    SettingsGroup(title: kfTr("sync.auditLog")) {
+                        Text(vault.syncActivityLog.joined(separator: "\n"))
+                            .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Indigo21.sub)
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                    }
+                }
                 #if DEBUG
                 if vault.hasLocalRecords {
                     Button(kfTr("sync.conflictsDemo")) {
                         vault.triggerConcurrentConflictDemo()
-                        onToast("已生成两个测试版本，请在“版本冲突”中查看。")
+                        onToast(kfTr("sync.state.conflict"))
                     }
                     .buttonStyle(.plain).font(.caption).foregroundStyle(Indigo21.sub)
                 }
                 #endif
+            }
+        }
+    }
 
-                // Live Sync Activity Log
-                if !vault.syncActivityLog.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("最近的同步记录").font(.system(size: 15, weight: .semibold)).foregroundStyle(Indigo21.ink)
-                        GroupedCard {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(vault.syncActivityLog, id: \.self) { line in
-                                    Text(line)
-                                        .font(.system(size: 12.5, design: .monospaced))
-                                        .foregroundStyle(Indigo21.sub)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                        }
-                    }
+    private func status(_ profile: IdentityProfile) -> some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(profile.displayName, systemImage: "person.fill")
+                    .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Indigo21.brand).lineLimit(1)
+                Text(profile.syncDisplayTitle()).font(.system(size: 19, weight: .bold))
+                Text(kfTr("settings.summary", ["vaults": "\(vault.vaults.count)", "items": "\(vault.items.count)"]))
+                    .font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                if case .localOnly = profile.honestSyncState, profile.trustedPeers.isEmpty {
+                    Text(kfTr("desktop.localHint")).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
                 }
             }
-            .padding(28)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            GeometryReader { proxy in
+                SyncDeviceArtView(isServerTarget: profile.synologyHub != nil)
+                    .environment(\.layoutDirection, .rightToLeft)
+                    .frame(width: 326, height: 150)
+                    .scaleEffect(min(0.85, proxy.size.width / 326))
+                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            }
+            .containerRelativeFrame(.horizontal) { width, _ in
+                min(280, max(0, (width - 260) * 0.75))
+            }
+            .padding(.trailing, 12)
+            .accessibilityHidden(true)
         }
-        .background(Indigo21.bg)
+        .frame(minHeight: 142)
+        .background {
+            LinearGradient(colors: [Indigo21.card, Indigo21.tint, Indigo21.bloom],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Canvas { context, size in
+                for radius in stride(from: 14.0, through: 320.0, by: 10.0) {
+                    let center = CGPoint(x: size.width * 0.8, y: size.height * 0.5)
+                    let rect = CGRect(x: center.x - radius, y: center.y - radius * 0.8,
+                                      width: radius * 2, height: radius * 1.6)
+                    context.stroke(Path(ellipseIn: rect), with: .color(Indigo21.brand.opacity(0.12)), lineWidth: 0.7)
+                }
+            }
+            .mask(LinearGradient(colors: [.clear, .clear, .white], startPoint: .leading, endPoint: .trailing))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Indigo21.brand.opacity(0.12)))
+    }
+
+    private func methods(_ profile: IdentityProfile) -> some View {
+        SettingsGroup(title: kfTr("settings.methods")) {
+            MacSettingRow(icon: "dot.radiowaves.left.and.right", title: kfTr("sync.lanTitle"), hint: kfTr("desktop.nearby")) {
+                Button(kfTr(showNearby ? "desktop.collapse" : (vault.hasLocalRecords ? "desktop.pair" : "auth.receivePairing"))) {
+                    showNearby.toggle()
+                }
+                .buttonStyle(MacSettingsButtonStyle(primary: true))
+            }
+            if showNearby {
+                NearbyDevicesView(vault: vault, onReceiveIdentity: onReceiveIdentity).padding(10)
+            }
+            InsetDivider(leading: 60)
+            if let hub = profile.synologyHub, hub.isApprovedByDSM {
+                MacSettingRow(icon: "server.rack", title: kfTr("sync.hubTitle"), hint: hub.endpointURL) {
+                    Button(kfTr("sync.hubSyncNow")) { Task { await vault.runSynologyAsyncSync() } }
+                        .disabled(vault.isSyncing)
+                    Button(kfTr("sync.hubUnbindBtn")) {
+                        vault.unbindSynologyHub()
+                        onToast(kfTr("desktop.unbound"))
+                    }
+                        .disabled(vault.isSyncing)
+                }
+            } else {
+                MacSettingRow(icon: "server.rack", title: kfTr("sync.hubTitle"), hint: kfTr("desktop.hub")) {
+                    Button(kfTr("desktop.connect"), action: onOpenBindHub)
+                        .buttonStyle(MacSettingsButtonStyle())
+                }
+            }
+        }
     }
 }
 
 private struct MacIdentitySecurityDetailView: View {
     @ObservedObject var vault: VaultController
-    @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
+    @ObservedObject private var shortcuts = MacShortcuts.shared
     let onChangePassword: () -> Void
     let onShowEmergencyKit: () -> Void
     let onCreateNewIdentity: () -> Void
     let onOpenPairing: () -> Void
+    let onSync: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(kfTr("win.securityTitle"))
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-
-                if let profile = vault.activeProfile {
-                    Text(kfTr("autofill.sectionTitle"))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Indigo21.ink)
-
-                    AutoFillSettingsCard(vault: vault)
-
-                    GroupedCard {
-                        KeyfoldLanguageSettingsRow()
-                        InsetDivider()
-                        actionRow("\(kfTr("auth.changePassword")) · \(kfTr("auth.changePasswordSub"))", icon: "key", action: onChangePassword)
-                        InsetDivider()
-                        actionRow(kfTr("auth.emergencyKit"), icon: "creditcard", action: onShowEmergencyKit)
-                        if vault.hasLocalRecords {
-                            InsetDivider()
-                            actionRow(kfTr("sync.pairTabSend"), icon: "square.and.arrow.up", action: onOpenPairing)
-                        }
-                        InsetDivider()
-                        actionRow(kfTr("auth.createNew"), icon: "person.badge.plus", action: onCreateNewIdentity)
-                    }
-
-                    SupportLinks()
-
-                    Text(kfTr("win.trustedDevices", ["count": "\(profile.trustedPeers.count + 1)"]))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Indigo21.ink)
-
-                    GroupedCard {
-                        HStack {
-                            Label("Mac \(kfTr("win.thisDevice"))", systemImage: "laptopcomputer")
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-                            Spacer()
-                            Text(kfTr("win.currentSession")).font(.system(size: 13)).foregroundStyle(Indigo21.ok)
-                        }
-                        .padding(16)
-
-                        ForEach(profile.trustedPeers) { peer in
-                            InsetDivider()
-                            HStack {
-                                Label(peer.name, systemImage: "iphone")
-                                    .font(.system(size: 14.5, weight: .medium))
-                                    .foregroundStyle(Indigo21.ink)
-                                Spacer()
-                                Text(vault.lanLabel(for: peer) ?? "未配对")
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(Indigo21.sub)
-                            }
-                            .padding(16)
-                        }
-                    }
-
-                    IndigoSecondaryButton(kfTr("app.lockNow"), systemImage: "lock") {
-                        vault.lockCurrentSession()
-                    }
-                    .frame(maxWidth: 320)
+        if let profile = vault.activeProfile {
+            MacSettingsDetail(page: .identitySecurity, subtitle: kfTr("desktop.securityIntro", ["name": profile.displayName])) {
+                DeviceUnlockSettings(vault: vault)
+                SettingsGroup(title: kfTr("settings.protection")) {
+                    MacSettingLink(icon: "key", title: kfTr("auth.changePassword"), hint: kfTr("auth.changePasswordSub"),
+                                   value: kfTr("app.edit"), action: onChangePassword)
+                    InsetDivider(leading: 60)
+                    MacSettingLink(icon: "creditcard", title: kfTr("settings.kit"), hint: kfTr("settings.kitHint"),
+                                   value: kfTr("desktop.view"), action: onShowEmergencyKit)
                 }
+                devices(profile)
+                SettingsGroup(title: kfTr("desktop.identity")) {
+                    MacSettingLink(icon: "person.badge.plus", title: kfTr("auth.createNew"),
+                                   hint: kfTr("desktop.separate"), action: onCreateNewIdentity)
+                    InsetDivider(leading: 60)
+                    Button { vault.lockCurrentSession() } label: {
+                        MacSettingRow(icon: "lock", title: kfTr("app.lockNow")) {
+                            MacKeycaps(keys: shortcuts.keyLabels(.lock))
+                        }
+                    }.buttonStyle(.plain)
+                }
+                SupportLinks()
             }
-            .padding(28)
-            .frame(maxWidth: 740, alignment: .leading)
+            .onAppear { vault.refreshBiometricQuickUnlockFlag() }
         }
-        .background(Indigo21.bg)
     }
 
-    private func actionRow(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                KeyfoldIconTile(icon, size: 30)
-                Text(title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Indigo21.ink)
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Indigo21.hint)
+    private func devices(_ profile: IdentityProfile) -> some View {
+        SettingsGroup(title: kfTr("desktop.trusted"), value: kfTr("settings.deviceCount", ["count": "\(profile.trustedPeers.count + 1)"])) {
+            MacSettingRow(icon: "laptopcomputer", title: "Mac", hint: profile.displayName) {
+                Text(kfTr("settings.current")).foregroundStyle(Indigo21.ok)
             }
-            .padding(.horizontal, 16)
-            .frame(height: 54)
-            .contentShape(Rectangle())
+            ForEach(profile.trustedPeers) { peer in
+                InsetDivider(leading: 60)
+                MacSettingRow(icon: "iphone", title: peer.name) {
+                    Text(vault.lanLabel(for: peer) ?? "").font(.caption.monospaced()).foregroundStyle(Indigo21.sub)
+                }
+            }
+            InsetDivider(leading: 60)
+            MacSettingLink(icon: "arrow.triangle.2.circlepath", title: kfTr("sync.pairTabSend"),
+                           value: kfTr("settings.configure"), action: onSync)
+            if vault.hasLocalRecords {
+                InsetDivider(leading: 60)
+                MacSettingLink(icon: "plus.circle", title: kfTr("sync.pairModalTitle"), action: onOpenPairing)
+            }
+            InsetDivider(leading: 60)
+            MacSettingRow(icon: "number", title: kfTr("kit.fieldSpaceId")) {
+                Text(profile.spaceIDString).font(.caption.monospaced()).foregroundStyle(Indigo21.sub).textSelection(.enabled)
+            }
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -2593,9 +2639,77 @@ private struct MacEmergencyKitSheet: View {
 }
 
 public extension Notification.Name {
+    static let keyfoldMacOpenSettings = Notification.Name("app.keyfold.mac.openSettings")
+    static let keyfoldMacFind = Notification.Name("app.keyfold.mac.find")
     static let keyfoldMacNewLogin = Notification.Name("app.keyfold.mac.newLogin")
     static let keyfoldMacSyncNow = Notification.Name("app.keyfold.mac.syncNow")
     static let keyfoldMacCreateIdentity = Notification.Name("app.keyfold.mac.createIdentity")
     static let keyfoldMacOpenMigration = Notification.Name("app.keyfold.mac.openMigration")
+}
+
+/// Settings and quick search target the workspace even after its window has been closed.
+private struct MacShortcutHost: NSViewRepresentable {
+    let vault: VaultController
+    @Environment(\.openWindow) private var openWindow
+    static var pendingAction: MacShortcutAction?
+    // Keep observing while all workspace windows are closed, just like global lock.
+    private static var systemLocks: Set<AnyCancellable> = []
+
+    private static func observeSystemLocks(_ vault: VaultController) {
+        systemLocks.removeAll()
+        let center = NSWorkspace.shared.notificationCenter
+        let events = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                      NSWorkspace.sessionDidResignActiveNotification].map { center.publisher(for: $0) }
+        let locked = DistributedNotificationCenter.default().publisher(
+            for: Notification.Name("com.apple.screenIsLocked"))
+        Publishers.MergeMany(events + [locked])
+            .receive(on: DispatchQueue.main)
+            .sink { [weak vault] _ in
+                vault?.lockCurrentSession()
+                MacBrowserBridge.shared.invalidate()
+                MacCLIBridge.shared.invalidateAllOnLockOrSleep()
+            }
+            .store(in: &systemLocks)
+        Publishers.MergeMany([
+            center.publisher(for: NSWorkspace.didWakeNotification),
+            center.publisher(for: NSWorkspace.sessionDidBecomeActiveNotification),
+            DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsUnlocked")),
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ])
+            .receive(on: DispatchQueue.main)
+            .sink { [weak vault] _ in vault?.refreshBiometricQuickUnlockFlag() }
+            .store(in: &systemLocks)
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        Self.observeSystemLocks(vault)
+        let anchor = NSView()
+        MacShortcuts.shared.start { [weak anchor, vault, openWindow] action in
+            if action == .globalLock {
+                vault.lockCurrentSession()
+                // The SwiftUI root may already be closed.
+                MacBrowserBridge.shared.invalidate()
+                MacCLIBridge.shared.invalidateAllOnLockOrSleep()
+                return
+            }
+            if action == .openSettings && vault.isImportInProgress { return }
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            NSApp.activate()
+            let search = action == .quickSearch && vault.isUnlocked && !vault.isImportInProgress
+            if let window = anchor?.window, window.isVisible || window.isMiniaturized {
+                if window.isMiniaturized { window.deminiaturize(nil) }
+                window.makeKeyAndOrderFront(nil)
+                if window.attachedSheet == nil, search || action == .openSettings {
+                    NotificationCenter.default.post(name: search ? .keyfoldMacFind : .keyfoldMacOpenSettings, object: nil)
+                }
+            } else {
+                Self.pendingAction = search || action == .openSettings ? action : nil
+                openWindow(id: "workspace")
+            }
+        }
+        return anchor
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 #endif

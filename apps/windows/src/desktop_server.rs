@@ -14,14 +14,14 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use base64ct::{Base64, Encoding};
 use keyfold_crypto::fill_random;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -40,6 +40,7 @@ const I18N_JS: &str = include_str!("../ui/i18n.js");
 const ICONS_JS: &str = include_str!("../ui/icons.js");
 const APP_JS: &str = include_str!("../ui/app.js");
 const BRAND_ICON: &str = include_str!("../../../brand/keyfold.svg");
+const BRAND_MARK: &str = include_str!("../../../brand/keyfold-mark.svg");
 const SMALL_ICON: &str = include_str!("../../../brand/keyfold-small.svg");
 
 const LOCALE_ZH_HANS: &str = include_str!("../ui/locales/zh-Hans.json");
@@ -55,11 +56,58 @@ const CSP_HEADER: &str = "default-src 'self'; script-src 'self'; style-src 'self
 
 struct UiServerState {
     vault: Arc<VaultController>,
+    shortcuts: crate::shortcuts::Shortcuts,
+    preferences: Mutex<Option<UiPreferences>>,
     expected_host: String,
     bootstrap_token: String,
     bootstrap_consumed: AtomicBool,
     session_cookie: String,
     csrf_token: String,
+}
+
+// Each launch uses a new loopback origin. Keep only these two display choices outside
+// browser storage so they survive a restart and are available on the welcome screen.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct UiPreferences {
+    language: UiLanguage,
+    appearance: UiAppearance,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum UiLanguage {
+    System,
+    #[serde(rename = "zh-Hans")]
+    ZhHans,
+    #[serde(rename = "zh-Hant")]
+    ZhHant,
+    En,
+    Ja,
+    Ru,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum UiAppearance {
+    System,
+    Light,
+    Dark,
+}
+
+const UI_PREFERENCES: &str = "ui-preferences.json";
+
+impl UiServerState {
+    fn preferences(&self, update: Option<UiPreferences>) -> Result<Option<UiPreferences>, String> {
+        let mut current = self.preferences.lock().map_err(|_| "settings.failed")?;
+        if let Some(next) = update {
+            let path = self.vault.storage().root_dir().join(UI_PREFERENCES);
+            let bytes = serde_json::to_vec(&next).map_err(|_| "settings.failed")?;
+            crate::storage::atomic_write(&path, &bytes).map_err(|_| "settings.failed")?;
+            *current = Some(next);
+        }
+        Ok(*current)
+    }
 }
 
 pub struct DesktopUiServerHandle {
@@ -138,6 +186,10 @@ fn random_hex_32() -> Result<String, String> {
 pub fn start_desktop_ui_server(
     vault: Arc<VaultController>,
 ) -> Result<DesktopUiServerHandle, String> {
+    start_ui_server(vault, false)
+}
+
+pub fn start_ui_server(vault: Arc<VaultController>, desktop: bool) -> Result<DesktopUiServerHandle, String> {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| format!("无法绑定本机 UI 端口：{e}"))?;
     let port = listener
@@ -152,6 +204,9 @@ pub fn start_desktop_ui_server(
     let bootstrap_url = format!("http://{expected_host}/?bootstrap={bootstrap_token}");
 
     let state = Arc::new(UiServerState {
+        shortcuts: crate::shortcuts::Shortcuts::new(vault.clone(), port, desktop),
+        preferences: Mutex::new(std::fs::read(vault.storage().root_dir().join(UI_PREFERENCES))
+            .ok().and_then(|data| serde_json::from_slice(&data).ok())),
         vault,
         expected_host,
         bootstrap_token,
@@ -414,7 +469,10 @@ fn parse_json<T: DeserializeOwned>(req: &HttpRequest) -> Result<T, HttpResponse>
 fn api_result<T: serde::Serialize>(res: Result<T, String>) -> HttpResponse {
     match res {
         Ok(data) => HttpResponse::json_val(200, "OK", &json!({ "ok": true, "data": data })),
-        Err(err) if err == crate::vault::INVALID_DATABASE_ADDRESS || err == crate::vault::INVALID_SERVER_ADDRESS => HttpResponse::json_val(
+        Err(err) if err.starts_with("shortcut.") || err == "extension.locked" || err == "settings.failed"
+            || matches!(err.as_str(), crate::device_unlock::FAILED | crate::device_unlock::SETUP
+                | crate::device_unlock::EXPIRED | "quick.passwordFirst")
+            || err == crate::vault::INVALID_DATABASE_ADDRESS || err == crate::vault::INVALID_SERVER_ADDRESS => HttpResponse::json_val(
             400,
             "Bad Request",
             &json!({ "ok": false, "error": err, "errorKey": err }),
@@ -475,14 +533,14 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
     // Static UI assets (still guarded by strict Host verification!)
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") => return serve_index(req, state),
-        ("GET", path @ ("/keyfold.svg" | "/keyfold-small.svg")) => {
+        ("GET", path @ ("/keyfold.svg" | "/keyfold-small.svg" | "/keyfold-mark.svg")) => {
             if !verify_host(&req.headers, state) {
                 return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
             }
-            let icon = if path == "/keyfold.svg" {
-                BRAND_ICON
-            } else {
-                SMALL_ICON
+            let icon = match path {
+                "/keyfold.svg" => BRAND_ICON,
+                "/keyfold-mark.svg" => BRAND_MARK,
+                _ => SMALL_ICON,
             };
             return HttpResponse::text(200, "OK", "image/svg+xml", icon);
         }
@@ -537,6 +595,26 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/state") => api_result(state.vault.snapshot().map(|s| s.redacted_for_ui())),
+        ("GET", "/api/preferences") => api_result(state.preferences(None)),
+        ("POST", "/api/preferences") => match parse_json(req) {
+            Ok(update) => api_result(state.preferences(Some(update))),
+            Err(r) => r,
+        },
+        ("GET", "/api/shortcuts") => {
+            let after = extract_query_param(&req.query, "after").and_then(|s| s.parse().ok());
+            api_result(state.shortcuts.current(after))
+        }
+        ("POST", "/api/shortcuts") => match parse_json(req) {
+            Ok(change) => api_result(state.shortcuts.update(change)),
+            Err(r) => r,
+        },
+        ("POST", "/api/shortcuts/focus") => match parse_json::<bool>(req) {
+            Ok(recording) => {
+                state.shortcuts.focus(recording);
+                api_result(Ok(true))
+            }
+            Err(r) => r,
+        },
         ("POST", "/api/identities/create") => match parse_json::<CreateIdentityReq>(req) {
             Ok(body) => {
                 let glyph = IdentityGlyph::from_raw(&body.glyph);
@@ -546,6 +624,16 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
                         .create_identity(&body.display_name, glyph, &body.master_password),
                 )
             }
+            Err(r) => r,
+        },
+        ("POST", "/api/identities/quick-unlock") => match parse_json::<QuickSettingsReq>(req) {
+            Ok(body) => api_result(state.vault.configure_device_unlock(
+                &body.session.identity_id, body.session.session_epoch, body.enabled, body.hours,
+            )),
+            Err(r) => r,
+        },
+        ("POST", "/api/identities/device-unlock") => match parse_json::<DeviceSessionReq>(req) {
+            Ok(body) => api_result(state.vault.unlock_with_device(&body.identity_id, body.session_epoch)),
             Err(r) => r,
         },
         ("POST", "/api/identities/unlock") => match parse_json::<UnlockReq>(req) {
@@ -1236,6 +1324,21 @@ struct CreateIdentityReq {
     #[serde(default)]
     glyph: String,
     master_password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeviceSessionReq {
+    identity_id: String,
+    session_epoch: u64,
+}
+
+#[derive(Deserialize)]
+struct QuickSettingsReq {
+    #[serde(flatten)]
+    session: DeviceSessionReq,
+    enabled: bool,
+    hours: i32,
 }
 
 #[derive(Deserialize)]

@@ -49,11 +49,28 @@ typedef struct KeyfoldHistoryHandle KeyfoldHistoryHandle;
 
 void keyfold_buffer_free(KeyfoldBuffer buf);
 
+/* Desktop shortcuts v1. Order: show, quick search, global lock, lock, find,
+   new item, sync, new identity, migration, open settings globally. Zero is unassigned.
+   Pass saved_count = 0 to load defaults. out_count must match the current action count. */
+#define KF_SHORTCUT_INVALID    1
+#define KF_SHORTCUT_RESERVED   2
+#define KF_SHORTCUT_DUPLICATE  3
+int32_t keyfold_mac_shortcuts_load(const uint16_t *saved, size_t saved_count, uint16_t *out, size_t out_count);
+int32_t keyfold_mac_shortcuts_validate(const uint16_t *bindings, size_t count);
+
 /* ---- Secret Key, Vault ID & Root Key ---- */
 int32_t keyfold_generate_secret_key(uint8_t out_key[32]);
 int32_t keyfold_format_secret_key(const uint8_t key[32], KeyfoldBuffer *out_utf8);
 int32_t keyfold_parse_secret_key(const uint8_t *utf8_ptr, size_t utf8_len, uint8_t out_key[32]);
 int32_t keyfold_generate_root_key(uint8_t out_root[32]);
+
+/* Query mode (0), hours (1), seconds remaining (2), default hours (3),
+ * ticket size (4) or allowed hours (10 + index). No input for constants. */
+int32_t keyfold_quick_info(const uint8_t *ticket, size_t ticket_len, int64_t now, int32_t field);
+/* 1 enroll -> ticket || OS secret, 2 open -> root, 3 password renew -> ticket. */
+int32_t keyfold_quick_action(int32_t action, int32_t mode, int32_t hours, int64_t verified_at, int64_t now,
+    const uint8_t *ticket, size_t ticket_len, const uint8_t *secret, size_t secret_len,
+    const uint8_t *envelope, size_t envelope_len, KeyfoldBuffer *out);
 int32_t keyfold_generate_vault_id(uint8_t out_vault_id[16]);
 
 /* ---- Argon2id v1.3 KDF ---- */

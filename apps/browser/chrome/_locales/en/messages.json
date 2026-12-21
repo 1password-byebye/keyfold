@@ -609,7 +609,7 @@
     "message": "Always confirm plaintext reads (kf read / --reveal)"
   },
   "cli_approveBiometry": {
-    "message": "Approve with Touch ID"
+    "message": "Approve with device authentication"
   },
   "cli_approvePassword": {
     "message": "Verify & Approve"
@@ -757,6 +757,105 @@
   },
   "cli_windowEveryTime": {
     "message": "Every time"
+  },
+  "desktop_browserHint": {
+    "message": "Installation and connections"
+  },
+  "desktop_browserIntro": {
+    "message": "Choose a browser and manage its connection to Keyfold."
+  },
+  "desktop_browserKeys": {
+    "message": "Your browser manages the AutoFill shortcut."
+  },
+  "desktop_cliHint": {
+    "message": "Permissions and sessions"
+  },
+  "desktop_collapse": {
+    "message": "Collapse"
+  },
+  "desktop_connect": {
+    "message": "Connect hub"
+  },
+  "desktop_fillIntro": {
+    "message": "Choose how to fill sign-ins in websites and apps."
+  },
+  "desktop_generalIntro": {
+    "message": "Customize Keyfold on this device."
+  },
+  "desktop_hub": {
+    "message": "Exchange encrypted updates even when devices are online at different times."
+  },
+  "desktop_hubToken": {
+    "message": "Device token (never your master password)"
+  },
+  "desktop_identity": {
+    "message": "Identities"
+  },
+  "desktop_integrations": {
+    "message": "Extensions & migration"
+  },
+  "desktop_keysHint": {
+    "message": "Global and in-app shortcuts"
+  },
+  "desktop_kinds": {
+    "message": "By category"
+  },
+  "desktop_language": {
+    "message": "Display language"
+  },
+  "desktop_localHint": {
+    "message": "Pair another device or connect a sync hub."
+  },
+  "desktop_macFillHint": {
+    "message": "System and browser extensions"
+  },
+  "desktop_manageBrowser": {
+    "message": "Manage extensions"
+  },
+  "desktop_manageKeys": {
+    "message": "Manage shortcuts"
+  },
+  "desktop_migrationHint": {
+    "message": "Import and export items"
+  },
+  "desktop_multi": {
+    "message": "Multiple accounts"
+  },
+  "desktop_nearby": {
+    "message": "Transfer items directly on the same local network."
+  },
+  "desktop_openExtension": {
+    "message": "Open the Keyfold extension"
+  },
+  "desktop_pair": {
+    "message": "Pair device"
+  },
+  "desktop_securityHint": {
+    "message": "Password, kit and trusted devices"
+  },
+  "desktop_securityIntro": {
+    "message": "Manage unlocking, recovery and devices for {name}."
+  },
+  "desktop_separate": {
+    "message": "Keep personal and work items separate."
+  },
+  "desktop_syncHint": {
+    "message": "Device pairing and sync hub"
+  },
+  "desktop_syncIntro": {
+    "message": "Choose how to sync items across devices."
+  },
+  "desktop_trusted": {
+    "message": "Trusted devices"
+  },
+  "desktop_unbound": {
+    "message": "Disconnected. Revoke this device’s access at the sync hub."
+  },
+  "desktop_view": {
+    "message": "View"
+  },
+  "desktop_winFillHint": {
+    "message": "Browser fill shortcut"
   },
   "dev_apiKeyOptionalHint": {
     "message": "e.g. AKIA... (optional for single API token)"
@@ -2086,6 +2185,279 @@
   },
   "perm_mac_screenCapture": {
     "message": "When you scan your screen, Keyfold reads the QR code in the selected area on your Mac. It never records or uploads the image."
+  },
+  "quick_android": {
+    "message": "Screen lock password, PIN or pattern"
+  },
+  "quick_credential": {
+    "message": "Unlock with device passcode"
+  },
+  "quick_either": {
+    "message": "Unlock with device authentication"
+  },
+  "quick_expired": {
+    "message": "Quick unlock expired. Enter your master password."
+  },
+  "quick_failed": {
+    "message": "Device verification was not completed. Try again or use your master password."
+  },
+  "quick_h168": {
+    "message": "7 days"
+  },
+  "quick_h24": {
+    "message": "1 day"
+  },
+  "quick_h336": {
+    "message": "14 days"
+  },
+  "quick_h720": {
+    "message": "30 days"
+  },
+  "quick_h8": {
+    "message": "8 hours"
+  },
+  "quick_hello": {
+    "message": "Windows Hello"
+  },
+  "quick_helloHint": {
+    "message": "Use your Windows Hello face, fingerprint or PIN."
+  },
+  "quick_hint": {
+    "message": "For this identity on this device. Each quick unlock requires system verification. The timer starts when you enter your master password."
+  },
+  "quick_ios": {
+    "message": "Device passcode"
+  },
+  "quick_mac": {
+    "message": "Mac login password"
+  },
+  "quick_off": {
+    "message": "Turn off quick unlock"
+  },
+  "quick_passwordFirst": {
+    "message": "To change methods or duration, lock and unlock with your master password first."
+  },
+  "quick_period": {
+    "message": "Require master password after"
+  },
+  "quick_reason": {
+    "message": "Verify your identity to unlock Keyfold"
+  },
+  "quick_setupFailed": {
+    "message": "Couldn’t set up quick unlock. Check your system sign-in and biometric settings."
+  },
+  "quick_title": {
+    "message": "Quick unlock"
+  },
+  "settings_appearance": {
+    "message": "Appearance"
+  },
+  "settings_autoLock": {
+    "message": "Auto-lock"
+  },
+  "settings_background": {
+    "message": "In the background"
+  },
+  "settings_biometric": {
+    "message": "Biometrics"
+  },
+  "settings_configure": {
+    "message": "Set up sync"
+  },
+  "settings_current": {
+    "message": "This device"
+  },
+  "settings_dark": {
+    "message": "Dark"
+  },
+  "settings_data": {
+    "message": "Data management"
+  },
+  "settings_deviceCount": {
+    "message": "{count}"
+  },
+  "settings_devices": {
+    "message": "Authorized devices"
+  },
+  "settings_devicesRecords": {
+    "message": "Devices & records"
+  },
+  "settings_failed": {
+    "message": "Couldn’t save settings. Try again."
+  },
+  "settings_fillKeys": {
+    "message": "Autofill & passkeys"
+  },
+  "settings_general": {
+    "message": "General"
+  },
+  "settings_generalHint": {
+    "message": "Language & appearance"
+  },
+  "settings_hubHint": {
+    "message": "Devices can connect at different times"
+  },
+  "settings_kit": {
+    "message": "Emergency kit"
+  },
+  "settings_kitHint": {
+    "message": "Store separately for recovery."
+  },
+  "settings_lanRetry": {
+    "message": "Local sync is unavailable. Try again in Settings → Sync devices."
+  },
+  "settings_light": {
+    "message": "Light"
+  },
+  "settings_local": {
+    "message": "Only on this device"
+  },
+  "settings_localShort": {
+    "message": "Local only"
+  },
+  "settings_lockedHint": {
+    "message": "Check updates and conflicts after unlocking"
+  },
+  "settings_methods": {
+    "message": "Sync methods"
+  },
+  "settings_migration": {
+    "message": "Migration"
+  },
+  "settings_nearbyHint": {
+    "message": "Pair over the same local network"
+  },
+  "settings_noConflict": {
+    "message": "None"
+  },
+  "settings_options": {
+    "message": "Sync options"
+  },
+  "settings_paired": {
+    "message": "Paired, waiting for first sync"
+  },
+  "settings_preferences": {
+    "message": "Preferences"
+  },
+  "settings_previewDone": {
+    "message": "End preview"
+  },
+  "settings_protection": {
+    "message": "Unlock & protection"
+  },
+  "settings_quickUnlock": {
+    "message": "Unlock with {method}"
+  },
+  "settings_receiveHelp": {
+    "message": "Start receiving here, then choose this device’s code on the other device’s sync screen."
+  },
+  "settings_recovery": {
+    "message": "Identity recovery"
+  },
+  "settings_securityStatus": {
+    "message": "Device protection"
+  },
+  "settings_shield": {
+    "message": "Preview privacy screen"
+  },
+  "settings_spaceCopied": {
+    "message": "Space ID copied"
+  },
+  "settings_summary": {
+    "message": "Vaults {vaults} · Items {items}"
+  },
+  "settings_syncSecurity": {
+    "message": "Sync & security"
+  },
+  "settings_syncSummary": {
+    "message": "Sync summary"
+  },
+  "settings_syncWith": {
+    "message": "Verified with {peer}"
+  },
+  "settings_title": {
+    "message": "Settings"
+  },
+  "settings_transfer": {
+    "message": "Import & export"
+  },
+  "settings_vaultCount": {
+    "message": "{count}"
+  },
+  "settings_verify": {
+    "message": "Verify to view"
+  },
+  "settings_verifyFailed": {
+    "message": "Couldn’t open the emergency kit. Check the identity and master password."
+  },
+  "settings_verifyHint": {
+    "message": "Enter this identity’s master password to view the emergency kit."
+  },
+  "shortcut_browser": {
+    "message": "Browser AutoFill"
+  },
+  "shortcut_browserHint": {
+    "message": "In Chrome or Edge, try {keys} to open Keyfold and choose an account to fill. Check or change the shortcut under Extensions → Keyboard shortcuts in your browser."
+  },
+  "shortcut_clear": {
+    "message": "Clear shortcut"
+  },
+  "shortcut_duplicate": {
+    "message": "Another action uses that shortcut. Choose a different one or clear the other binding first."
+  },
+  "shortcut_failed": {
+    "message": "Couldn’t load or save shortcuts. Try again."
+  },
+  "shortcut_global": {
+    "message": "Global · While Keyfold is running"
+  },
+  "shortcut_hint": {
+    "message": "Click a field and press your shortcut. Esc cancels. Changes stay on this device."
+  },
+  "shortcut_invalid": {
+    "message": "Combine a modifier with a letter, number, space or punctuation. Shift alone is not enough."
+  },
+  "shortcut_local": {
+    "message": "In the Keyfold window"
+  },
+  "shortcut_lock": {
+    "message": "Lock Keyfold"
+  },
+  "shortcut_new": {
+    "message": "New item"
+  },
+  "shortcut_occupied": {
+    "message": "This shortcut is unavailable. Try another one."
+  },
+  "shortcut_quick": {
+    "message": "Quick search across all items"
+  },
+  "shortcut_record": {
+    "message": "Press shortcut…"
+  },
+  "shortcut_reserved": {
+    "message": "This shortcut is reserved for the system or editing. Try another one."
+  },
+  "shortcut_reset": {
+    "message": "Restore defaults"
+  },
+  "shortcut_settings": {
+    "message": "Open settings"
+  },
+  "shortcut_show": {
+    "message": "Show Keyfold"
+  },
+  "shortcut_space": {
+    "message": "Space"
+  },
+  "shortcut_title": {
+    "message": "Keyboard shortcuts"
+  },
+  "shortcut_unlock": {
+    "message": "Unlock Keyfold to edit keyboard shortcuts."
+  },
+  "shortcut_unset": {
+    "message": "Not set"
   },
   "sync_auditLog": {
     "message": "Recent sync activity"

@@ -85,6 +85,52 @@ fn ffi_guard<F: FnOnce() -> Result<i32, i32>>(f: F) -> i32 {
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_mac_shortcuts_load(
+    saved: *const u16, saved_count: usize, out: *mut u16, out_count: usize,
+) -> i32 {
+    use keyfold_shortcuts::{ACTIONS, Bindings, Desktop, load_bindings};
+    ffi_guard(|| {
+        if out.is_null() || (saved_count != 0 && saved.is_null()) {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        if out_count != ACTIONS.len() {
+            return Err(KF_ERR_INVALID_LENGTH);
+        }
+        let input = if saved_count == 0 || saved_count > ACTIONS.len() {
+            &[][..]
+        } else {
+            // SAFETY: the caller supplies saved_count readable, aligned u16s.
+            unsafe { slice::from_raw_parts(saved, saved_count) }
+        };
+        let bindings = load_bindings(Desktop::Mac, input);
+        // SAFETY: the caller supplies out_count writable u16s, checked against Bindings above.
+        unsafe { out.cast::<Bindings>().write_unaligned(bindings) };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_mac_shortcuts_validate(bindings: *const u16, count: usize) -> i32 {
+    use keyfold_shortcuts::{ACTIONS, Bindings, Desktop, Error, validate};
+    ffi_guard(|| {
+        if bindings.is_null() {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        if count != ACTIONS.len() {
+            return Err(KF_ERR_INVALID_LENGTH);
+        }
+        // SAFETY: caller supplies count readable u16s, checked against the fixed v1 array.
+        let values = unsafe { bindings.cast::<Bindings>().read_unaligned() };
+        Ok(match validate(Desktop::Mac, &values) {
+            Ok(()) => KF_OK,
+            Err(Error::Invalid) => 1,
+            Err(Error::Reserved) => 2,
+            Err(Error::Duplicate) => 3,
+        })
+    })
+}
+
 unsafe fn read_slice<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], i32> {
     if len == 0 {
         return Ok(&[]);
@@ -175,6 +221,49 @@ pub extern "C" fn keyfold_parse_secret_key(
         let text = unsafe { read_utf8(utf8_ptr, utf8_len)? };
         let sk = SecretKey::from_emergency_kit_string(text).map_err(map_err)?;
         unsafe { write_fixed::<32>(out_key, sk.as_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_quick_info(ticket: *const u8, len: usize, now: i64, field: i32) -> i32 {
+    use keyfold_crypto::quick_unlock::{Policy, DEFAULT_HOURS, HOURS, TICKET_LEN};
+    ffi_guard(|| {
+        let policy = Policy::read(unsafe { read_slice(ticket, len)? });
+        Ok(match field {
+            0 => policy.map_or(0, |p| p.mode),
+            1 => policy.map_or(0, |p| p.hours),
+            2 => policy.map_or(0, |p| p.remaining(now) as i32),
+            3 => DEFAULT_HOURS,
+            4 => TICKET_LEN as i32,
+            10.. => HOURS.get((field - 10) as usize).copied().unwrap_or(0),
+            _ => 0,
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn keyfold_quick_action(
+    action: i32, mode: i32, hours: i32, verified_at: i64, now: i64,
+    ticket: *const u8, ticket_len: usize, secret: *const u8, secret_len: usize,
+    envelope: *const u8, envelope_len: usize, out: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_crypto::quick_unlock::{self, Policy};
+    ffi_guard(|| {
+        if out.is_null() {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        let t = unsafe { read_slice(ticket, ticket_len)? };
+        let s = unsafe { read_slice(secret, secret_len)? };
+        let e = unsafe { read_slice(envelope, envelope_len)? };
+        let mut result = match action {
+            1 => quick_unlock::enroll(Policy { mode, hours, verified_at }, now, s, e),
+            2 => quick_unlock::open(t, s, e, now),
+            3 => quick_unlock::renew(t, s, e, now).map(zeroize::Zeroizing::new),
+            _ => None,
+        }.ok_or(KF_ERR_AUTH_FAILED)?;
+        unsafe { write_buffer(out, std::mem::take(&mut *result))? };
         Ok(KF_OK)
     })
 }

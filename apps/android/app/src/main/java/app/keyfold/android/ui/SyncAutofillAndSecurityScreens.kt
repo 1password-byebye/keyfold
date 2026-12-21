@@ -1,10 +1,8 @@
 package app.keyfold.android.ui
 
-import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
-import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import app.keyfold.android.core.KeyfoldI18n
@@ -85,7 +83,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.ConflictBranch
-import app.keyfold.android.core.HonestSyncState
 import app.keyfold.android.core.PairingOfferDTO
 import app.keyfold.android.core.SynologyHubClient
 import app.keyfold.android.core.SynologyNetworkSafety
@@ -96,25 +93,242 @@ import kotlinx.coroutines.launch
 // MARK: - Sync Hub Screen (Dual-Channel Honest Sync: LAN KFS1 Direct + Synology/Syncd v0)
 
 @Composable
-fun SyncHubScreen(
+internal fun HistoryGapActions(controller: VaultController, onToast: (String) -> Unit) {
+    val palette = LocalIndigo.current
+    GroupedCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.Warning, contentDescription = null, tint = palette.danger)
+            Text("缺少部分更改", color = palette.danger, fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            "请与保留完整记录的设备同步。只有在模拟记录缺失时，才需要手动结束演示。",
+            color = palette.sub,
+            fontSize = 12.5.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        IndigoSecondaryButton(text = "结束记录缺失演示") {
+            controller.clearHistoryGapDemo()
+            onToast("演示已结束")
+        }
+    }
+}
+
+@Composable
+internal fun SyncActivityLog(uiState: VaultUiState) {
+    if (uiState.syncActivityLog.isEmpty()) return
+    val palette = LocalIndigo.current
+    GroupedCard {
+        Text("最近的同步记录", color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(8.dp))
+        uiState.syncActivityLog.forEach { line ->
+            Text(
+                line,
+                color = palette.sub,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.5.sp,
+                lineHeight = 17.sp
+            )
+        }
+    }
+}
+
+@Composable
+internal fun NearbyDevicesScreen(
     uiState: VaultUiState,
     controller: VaultController,
     onOpenPairing: (receiving: Boolean) -> Unit,
-    onOpenConflictMerge: (ConflictBranch) -> Unit,
     onToast: (String) -> Unit
 ) {
     val palette = LocalIndigo.current
     val scope = rememberCoroutineScope()
-    val profile = uiState.activeProfile
     val candidates by controller.nsdLocator.discoveredPeers.collectAsState()
     val discoveredPeers = controller.recognizedPeers(candidates)
     val allowed = controller.pairedServiceNames()
-    val hasRecords = uiState.items.isNotEmpty() || uiState.conflicts.isNotEmpty()
+    val hasRecords = uiState.hasSyncRecords
     var manualConnection by remember { mutableStateOf(false) }
     val isBrowsing by controller.nsdLocator.isBrowsing.collectAsState()
 
     var manualHost by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("") }
+    SettingsList {
+        GroupedCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("局域网", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(if (allowed.isEmpty()) "两台设备需连接同一局域网" else "自动查找已配对的设备", color = palette.muted, fontSize = 12.sp)
+                }
+                SyncDeviceArt(isNas = false)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // LAN TCP listener status
+            val port = uiState.lanListeningPort
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (port != null) "本机端口 $port" else "局域网直连未开启",
+                    color = if (port != null) palette.ok else palette.sub,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                TextButton(onClick = {
+                    if (port != null) {
+                        controller.stopLANServer()
+                        onToast("已暂停局域网同步")
+                    } else {
+                        runCatching {
+                            controller.prepareForLANSync()
+                            onToast("已开启局域网自动同步")
+                        }.onFailure { onToast("启动失败：${it.message}") }
+                    }
+                }, enabled = port != null || allowed.isNotEmpty()) {
+                    Text(if (port != null) "暂停" else "开启同步", color = palette.brand, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            controller.lanDeviceLabel()?.let { Text("本机标识 " + it, color = palette.muted, fontSize = 12.sp) }
+            val peerDeliveredToast = kfTr("sync.state.peerDelivered")
+            // Live NSD discovered peers
+            if (discoveredPeers.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(KeyfoldIcons.Radiowaves, contentDescription = null, tint = palette.brand, modifier = Modifier.size(16.dp))
+                    Text(if (uiState.isSyncing) "正在同步…" else kfTr("sync.autoLAN"), color = palette.muted, fontSize = 12.sp)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                discoveredPeers.forEach { peer ->
+                    Surface(
+                        enabled = !uiState.isSyncing,
+                        onClick = {
+                            scope.launch {
+                                runCatching {
+                                    val s = controller.syncWithLANPeer(peer.host, peer.port, serviceName = peer.id)
+                                    onToast(
+                                        when {
+                                            s.checkpointVerified -> "已核对，上传 ${s.uploadedCount} 项，下载 ${s.downloadedCount} 项"
+                                            s.peerLockedDelivered -> peerDeliveredToast
+                                            else -> "两台设备的记录还不一致，请再次同步。"
+                                        }
+                                    )
+                                }.onFailure { onToast("直连失败：${it.message}") }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.wash
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(peer.displayName, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text("${peer.host}:${peer.port}", color = palette.muted, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
+                            }
+                            Text(kfTr("sync.now"), color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            } else {
+                Text(
+                    when {
+                        allowed.isEmpty() && !hasRecords -> "本机还没有记录。请先开启接收，再在存有记录的设备上选择本机代号。"
+                        allowed.isEmpty() -> "在另一台设备上选择「从其他设备接收」，然后在本机选择它显示的代号。"
+                        port == null -> "自动同步已暂停，重新开启后会继续同步。"
+                        isBrowsing -> kfTr("sync.autoWaiting")
+                        else -> "没有发现已配对的设备，请检查本地网络权限。"
+                    },
+                    color = palette.muted,
+                    fontSize = 12.sp
+                )
+            }
+
+            if (allowed.isNotEmpty()) {
+                TextButton(onClick = { manualConnection = !manualConnection }) {
+                    Text(if (manualConnection) "收起手动连接" else "找不到设备？手动连接")
+                }
+            }
+            if (allowed.isNotEmpty() && manualConnection) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = manualHost,
+                        onValueChange = { manualHost = it },
+                        label = { Text("对端 IP") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = manualPort,
+                        onValueChange = { manualPort = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("端口") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IndigoPrimaryButton(
+                        text = if (uiState.isSyncing) "同步中…" else "局域网直连同步",
+                        enabled = !uiState.isSyncing && manualHost.isNotBlank() && (manualPort.toIntOrNull() ?: 0) in 1..65535,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val p = manualPort.toIntOrNull() ?: return@IndigoPrimaryButton
+                        scope.launch {
+                            runCatching {
+                                val summary = controller.syncWithLANPeer(manualHost.trim(), p)
+                                onToast(
+                                    when {
+                                        summary.checkpointVerified -> "已核对，上传 ${summary.uploadedCount} 项，下载 ${summary.downloadedCount} 项"
+                                        summary.peerLockedDelivered -> peerDeliveredToast
+                                        else -> "两台设备的记录还不一致，请再次同步。"
+                                    }
+                                )
+                            }.onFailure { onToast("直连失败：${it.message}") }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            if (hasRecords || allowed.isEmpty()) {
+                IndigoSecondaryButton(
+                    text = kfTr(if (hasRecords) "sync.pairTabSend" else "auth.receivePairing"),
+                    onClick = { onOpenPairing(!hasRecords) }
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            TextButton(
+                onClick = {
+                    controller.triggerConcurrentConflictDemo()
+                    onToast("已生成两个测试版本，请在上方选择要保留的版本。")
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("模拟版本冲突（会生成两个测试版本）", color = palette.muted, fontSize = 12.sp)
+            }
+        }
+        SyncActivityLog(uiState)
+    }
+}
+
+@Composable
+internal fun SyncCenterScreen(uiState: VaultUiState, controller: VaultController, onToast: (String) -> Unit) {
+    val palette = LocalIndigo.current
+    val scope = rememberCoroutineScope()
+    val profile = uiState.activeProfile
     var hubUrl by remember(profile?.synologyHub?.endpointURL) {
         mutableStateOf(profile?.synologyHub?.endpointURL ?: "https://nas.home.arpa:8443")
     }
@@ -122,426 +336,113 @@ fun SyncHubScreen(
         mutableStateOf(profile?.synologyHub?.authToken ?: "keyfold-dev-token")
     }
     var healthStatus by remember { mutableStateOf<String?>(null) }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(kfTr("sync.title"), color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "两台设备解锁并打开同步页后，会自动识别已配对设备。选择设备即可同步。",
-                    color = palette.sub,
-                    fontSize = 13.sp
-                )
+    SettingsList {
+        val safety = SynologyHubClient.evaluateNetworkSafety(hubUrl)
+        GroupedCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(kfTr("sync.hubTitle"), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(kfTr("sync.hubZeroKnowledge"), color = palette.muted, fontSize = 12.sp)
+                }
+                SyncDeviceArt(isNas = true)
             }
-        }
 
-        // Honest Sync State Summary
-        if (profile != null) {
-            item {
-                val tone = when (profile.honestSyncState) {
-                    is HonestSyncState.P2pVerified -> CalloutTone.OK
-                    is HonestSyncState.ConcurrentConflict, is HonestSyncState.HistoryGapPaused -> CalloutTone.DANGER
-                    is HonestSyncState.PeerDeliveredPendingUnlock,
-                    is HonestSyncState.HubUnverified,
-                    is HonestSyncState.HubOffline,
-                    is HonestSyncState.Queued -> CalloutTone.PENDING
-                    is HonestSyncState.LocalOnly -> CalloutTone.NEUTRAL
-                }
-                val (title, body) = when (val st = profile.honestSyncState) {
-                    is HonestSyncState.LocalOnly -> if (allowed.isEmpty()) "仅保存在本机" to "尚未配对其他设备或绑定自建同步中心。"
-                        else "已配对，等待首次同步" to "请保持两台设备在同一局域网内，连接后会自动同步。"
-                    is HonestSyncState.Queued -> "有 ${st.count} 个版本待同步" to
-                        if (profile.pendingPeerCount > 0) "已配对设备上线后（含锁定同步状态）会自动同步。" else "请与自建中心同步。"
-                    is HonestSyncState.P2pVerified -> "已与 ${st.peerName} 核对" to "上次同步时，两台设备的记录一致。"
-                    is HonestSyncState.PeerDeliveredPendingUnlock ->
-                        kfTr("sync.state.peerDeliveredPeer", "peer" to st.peerName) to kfTr("sync.whileLockedSub")
-                    is HonestSyncState.HubUnverified -> "已同步，待与其他设备核对" to "已与 ${st.endpointHost} 同步。请定期和其他已配对的设备直接同步，检查是否有遗漏。"
-                    is HonestSyncState.HubOffline -> "自建中心暂时离线" to "暂时无法连接 ${st.endpointHost}。更改已保存在本机，恢复连接后可继续同步。"
-                    is HonestSyncState.ConcurrentConflict -> "有 ${st.branchCount} 处版本冲突" to "不同设备修改了同一条记录。各个版本都已保留，请在下方选择。"
-                    is HonestSyncState.HistoryGapPaused -> "记录不完整，同步已暂停" to "本机记录已保留。请与另一台已配对的设备直接同步，补齐缺少的记录。"
-                }
-                DesignCallout(title = title, body = body, tone = tone)
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = hubUrl,
+                onValueChange = { hubUrl = it; healthStatus = null },
+                label = { Text("同步中心地址（请使用 HTTPS）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            val (safetyText, safetyColor) = when (safety) {
+                SynologyNetworkSafety.PRIVATE_OR_VPN -> "使用本机或内网地址" to palette.ok
+                SynologyNetworkSafety.PUBLIC_EXPOSURE_WARNING -> "这个地址可能对外开放，建议通过内网或 VPN 连接。" to palette.pending
+                SynologyNetworkSafety.INVALID_URL -> "请检查地址。连接其他设备时必须使用 HTTPS。" to palette.danger
             }
-            item {
-                GroupedCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(kfTr("sync.whileLockedTitle"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(kfTr("sync.whileLockedSub"), color = palette.sub, fontSize = 12.sp)
-                        }
-                        Switch(
-                            checked = profile.syncWhileLocked,
-                            onCheckedChange = { controller.setSyncWhileLocked(it) }
-                        )
-                    }
-                }
+            Text(safetyText, color = safetyColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = hubToken,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                onValueChange = { hubToken = it },
+                label = { Text("设备令牌（不要填主密码）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (healthStatus != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(healthStatus!!, color = palette.brand, fontSize = 12.sp)
             }
-        }
 
-        // Active Conflicts Card
-        if (uiState.conflicts.isNotEmpty()) {
-            item {
-                GroupedCard {
-                    Text("请选择要保留的版本", color = palette.danger, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    uiState.conflicts.forEach { conflict ->
-                        Surface(
-                            onClick = { onOpenConflictMerge(conflict) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = palette.dangerBg
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text("${conflict.itemTitle} (${conflict.domain})", color = palette.ink, fontWeight = FontWeight.Bold)
-                                    Text("${conflict.branches.size} 个版本 · 点此比较", color = palette.danger, fontSize = 12.sp)
-                                }
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.danger)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // History Gap Action
-        if (profile?.missingParentHex != null) {
-            item {
-                GroupedCard {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.Warning, contentDescription = null, tint = palette.danger)
-                        Text("缺少部分更改", color = palette.danger, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "请与保留完整记录的设备同步。只有在模拟记录缺失时，才需要手动结束演示。",
-                        color = palette.sub,
-                        fontSize = 12.5.sp
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    IndigoSecondaryButton(text = "结束记录缺失演示") {
-                        controller.clearHistoryGapDemo()
-                        onToast("演示已结束")
-                    }
-                }
-            }
-        }
-
-        // Channel 1: LAN Direct Peer Sync (`_keyfold._tcp` + Rust `KFS1`)
-        item {
-            GroupedCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("局域网", color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text(if (allowed.isEmpty()) "两台设备需连接同一局域网" else "自动查找已配对的设备", color = palette.muted, fontSize = 12.sp)
-                    }
-                    SyncDeviceArt(isNas = false)
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // LAN TCP listener status
-                val port = uiState.lanListeningPort
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        if (port != null) "本机端口 $port" else "局域网直连未开启",
-                        color = if (port != null) palette.ok else palette.sub,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    TextButton(onClick = {
-                        if (port != null) {
-                            controller.stopLANServer()
-                            onToast("已暂停局域网同步")
-                        } else {
-                            runCatching {
-                                controller.prepareForLANSync()
-                                onToast("已开启局域网自动同步")
-                            }.onFailure { onToast("启动失败：${it.message}") }
-                        }
-                    }, enabled = port != null || allowed.isNotEmpty()) {
-                        Text(if (port != null) "暂停" else "开启同步", color = palette.brand, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                controller.lanDeviceLabel()?.let { Text("本机标识 " + it, color = palette.muted, fontSize = 12.sp) }
-                val peerDeliveredToast = kfTr("sync.state.peerDelivered")
-                // Live NSD discovered peers
-                if (discoveredPeers.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(KeyfoldIcons.Radiowaves, contentDescription = null, tint = palette.brand, modifier = Modifier.size(16.dp))
-                        Text(if (uiState.isSyncing) "正在同步…" else kfTr("sync.autoLAN"), color = palette.muted, fontSize = 12.sp)
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    discoveredPeers.forEach { peer ->
-                        Surface(
-                            enabled = !uiState.isSyncing,
-                            onClick = {
-                                scope.launch {
-                                    runCatching {
-                                        val s = controller.syncWithLANPeer(peer.host, peer.port, serviceName = peer.id)
-                                        onToast(
-                                            when {
-                                                s.checkpointVerified -> "已核对，上传 ${s.uploadedCount} 项，下载 ${s.downloadedCount} 项"
-                                                s.peerLockedDelivered -> peerDeliveredToast
-                                                else -> "两台设备的记录还不一致，请再次同步。"
-                                            }
-                                        )
-                                    }.onFailure { onToast("直连失败：${it.message}") }
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = palette.wash
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(peer.displayName, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text("${peer.host}:${peer.port}", color = palette.muted, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
-                                }
-                                Text(kfTr("sync.now"), color = palette.brand, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                    }
-                } else {
-                    Text(
-                        when {
-                            allowed.isEmpty() && !hasRecords -> "本机还没有记录。请先开启接收，再在存有记录的设备上选择本机代号。"
-                            allowed.isEmpty() -> "在另一台设备上选择「从其他设备接收」，然后在本机选择它显示的代号。"
-                            port == null -> "自动同步已暂停，重新开启后会继续同步。"
-                            isBrowsing -> kfTr("sync.autoWaiting")
-                            else -> "没有发现已配对的设备，请检查本地网络权限。"
-                        },
-                        color = palette.muted,
-                        fontSize = 12.sp
-                    )
-                }
-
-                if (allowed.isNotEmpty()) {
-                    TextButton(onClick = { manualConnection = !manualConnection }) {
-                        Text(if (manualConnection) "收起手动连接" else "找不到设备？手动连接")
-                    }
-                }
-                if (allowed.isNotEmpty() && manualConnection) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = manualHost,
-                            onValueChange = { manualHost = it },
-                            label = { Text("对端 IP") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1.4f)
-                        )
-                        OutlinedTextField(
-                            value = manualPort,
-                            onValueChange = { manualPort = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("端口") },
-                            singleLine = true,
-                            modifier = Modifier.weight(0.8f)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        IndigoPrimaryButton(
-                            text = if (uiState.isSyncing) "同步中…" else "局域网直连同步",
-                            enabled = !uiState.isSyncing && manualHost.isNotBlank() && (manualPort.toIntOrNull() ?: 0) in 1..65535,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            val p = manualPort.toIntOrNull() ?: return@IndigoPrimaryButton
-                            scope.launch {
-                                runCatching {
-                                    val summary = controller.syncWithLANPeer(manualHost.trim(), p)
-                                    onToast(
-                                        when {
-                                            summary.checkpointVerified -> "已核对，上传 ${summary.uploadedCount} 项，下载 ${summary.downloadedCount} 项"
-                                            summary.peerLockedDelivered -> peerDeliveredToast
-                                            else -> "两台设备的记录还不一致，请再次同步。"
-                                        }
-                                    )
-                                }.onFailure { onToast("直连失败：${it.message}") }
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                if (hasRecords || allowed.isEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            val hub = profile?.synologyHub
+            if (hub == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IndigoSecondaryButton(
-                        text = kfTr(if (hasRecords) "sync.pairTabSend" else "auth.receivePairing"),
-                        onClick = { onOpenPairing(!hasRecords) }
-                    )
+                        text = "测试连接",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        scope.launch {
+                            val ok = runCatching {
+                                SynologyHubClient(hubUrl, profile?.spaceIDString ?: "sp_check", { hubToken }).checkHealth()
+                            }.getOrDefault(false)
+                            healthStatus = if (ok) "已连接到同步中心" else "连接失败，请检查地址和网络。"
+                        }
+                    }
+                    IndigoPrimaryButton(
+                        text = "绑定同步中心",
+                        enabled = safety != SynologyNetworkSafety.INVALID_URL,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        controller.initiateSynologyBinding(hubUrl, hubToken)
+                        controller.approveSynologyBinding()
+                        onToast("已连接同步中心，可以开始同步了。")
+                    }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                TextButton(
-                    onClick = {
-                        controller.triggerConcurrentConflictDemo()
-                        onToast("已生成两个测试版本，请在上方选择要保留的版本。")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("模拟版本冲突（会生成两个测试版本）", color = palette.muted, fontSize = 12.sp)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IndigoPrimaryButton(
+                        text = if (uiState.isSyncing) "同步中…" else kfTr("sync.now"),
+                        enabled = !uiState.isSyncing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        scope.launch {
+                            controller.runSynologyAsyncSync()
+                            onToast("请在下方查看同步结果。")
+                        }
+                    }
+                    IndigoSecondaryButton(
+                        text = "解绑",
+                        modifier = Modifier.weight(0.55f)
+                    ) {
+                        controller.unbindSynologyHub()
+                        onToast("已解绑自建同步中心（本机数据不受影响）")
+                    }
                 }
-            }
-        }
-
-        // Channel 2: Synology DSM / Self-Hosted `keyfold-syncd` (Protocol v0)
-        item {
-            val safety = SynologyHubClient.evaluateNetworkSafety(hubUrl)
-            GroupedCard {
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(kfTr("sync.hubTitle"), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text(kfTr("sync.hubZeroKnowledge"), color = palette.muted, fontSize = 12.sp)
+                    TextButton(onClick = { controller.toggleSynologyOfflineDemo() }) {
+                        Text("模拟同步中心离线", color = palette.muted, fontSize = 12.sp)
                     }
-                    SyncDeviceArt(isNas = true)
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = hubUrl,
-                    onValueChange = { hubUrl = it; healthStatus = null },
-                    label = { Text("同步中心地址（请使用 HTTPS）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                val (safetyText, safetyColor) = when (safety) {
-                    SynologyNetworkSafety.PRIVATE_OR_VPN -> "使用本机或内网地址" to palette.ok
-                    SynologyNetworkSafety.PUBLIC_EXPOSURE_WARNING -> "这个地址可能对外开放，建议通过内网或 VPN 连接。" to palette.pending
-                    SynologyNetworkSafety.INVALID_URL -> "请检查地址。连接其他设备时必须使用 HTTPS。" to palette.danger
-                }
-                Text(safetyText, color = safetyColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = hubToken,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    onValueChange = { hubToken = it },
-                    label = { Text("设备令牌（不要填主密码）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (healthStatus != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(healthStatus!!, color = palette.brand, fontSize = 12.sp)
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                val hub = profile?.synologyHub
-                if (hub == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IndigoSecondaryButton(
-                            text = "测试连接",
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            scope.launch {
-                                val ok = runCatching {
-                                    SynologyHubClient(hubUrl, profile?.spaceIDString ?: "sp_check", { hubToken }).checkHealth()
-                                }.getOrDefault(false)
-                                healthStatus = if (ok) "已连接到同步中心" else "连接失败，请检查地址和网络。"
-                            }
-                        }
-                        IndigoPrimaryButton(
-                            text = "绑定同步中心",
-                            enabled = safety != SynologyNetworkSafety.INVALID_URL,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            controller.initiateSynologyBinding(hubUrl, hubToken)
-                            controller.approveSynologyBinding()
-                            onToast("已连接同步中心，可以开始同步了。")
-                        }
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IndigoPrimaryButton(
-                            text = if (uiState.isSyncing) "同步中…" else kfTr("sync.now"),
-                            enabled = !uiState.isSyncing,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            scope.launch {
-                                controller.runSynologyAsyncSync()
-                                onToast("请在下方查看同步结果。")
-                            }
-                        }
-                        IndigoSecondaryButton(
-                            text = "解绑",
-                            modifier = Modifier.weight(0.55f)
-                        ) {
-                            controller.unbindSynologyHub()
-                            onToast("已解绑自建同步中心（本机数据不受影响）")
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TextButton(onClick = { controller.toggleSynologyOfflineDemo() }) {
-                            Text("模拟同步中心离线", color = palette.muted, fontSize = 12.sp)
-                        }
-                        TextButton(onClick = { controller.triggerHistoryGapDemo() }) {
-                            Text("模拟记录缺失（将暂停同步）", color = palette.muted, fontSize = 12.sp)
-                        }
+                    TextButton(onClick = { controller.triggerHistoryGapDemo() }) {
+                        Text("模拟记录缺失（将暂停同步）", color = palette.muted, fontSize = 12.sp)
                     }
                 }
             }
         }
-
-        // Sync Audit Log
-        if (uiState.syncActivityLog.isNotEmpty()) {
-            item {
-                GroupedCard {
-                    Text("最近的同步记录", color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    uiState.syncActivityLog.forEach { line ->
-                        Text(
-                            line,
-                            color = palette.sub,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            lineHeight = 17.sp
-                        )
-                    }
-                }
-            }
-        }
+        SyncActivityLog(uiState)
     }
 }
 
@@ -562,6 +463,7 @@ fun FaceToFacePairingScreen(
     var targetPort by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     val nearby by controller.pairingLocator.discoveredPeers.collectAsState()
+    BackHandler(onBack = onBack)
     DisposableEffect(receiving) {
         if (!receiving) controller.pairingLocator.startBrowsing(pairing = true)
         onDispose {
@@ -815,6 +717,7 @@ fun ConflictMergeScreen(
     onBack: () -> Unit,
     onMerged: () -> Unit
 ) {
+    BackHandler(onBack = onBack)
     val palette = LocalIndigo.current
     val branchA = conflict.branches[0]
     val branchB = conflict.branches[1]
@@ -933,6 +836,7 @@ fun ConflictMergeScreen(
 fun AutofillPreviewScreen(
     uiState: VaultUiState,
     controller: VaultController,
+    onLock: (() -> Unit)? = null,
     onToast: (String) -> Unit
 ) {
     val palette = LocalIndigo.current
@@ -954,22 +858,14 @@ fun AutofillPreviewScreen(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 110.dp),
+        modifier = Modifier.fillMaxSize().background(palette.bg)
+            .then(if (onLock != null) Modifier.statusBarsPadding() else Modifier),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 5.dp, bottom = if (onLock == null) 32.dp else 110.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("网页自动填充", color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    kfTr("kind.domainExactNotice"),
-                    color = palette.sub,
-                    fontSize = 13.sp
-                )
-            }
+            if (onLock != null) SettingsHeader(kfTr("autofill.fillPassword"), onLock)
+            Text(kfTr("kind.domainExactNotice"), color = palette.sub, fontSize = 13.sp)
         }
 
         item {
@@ -1066,7 +962,7 @@ fun AutofillPreviewScreen(
     }
 }
 
-// MARK: - Identity & Security Screen
+// MARK: - Migration center
 
 @Composable
 private fun migrationWarningMessage(warning: String): String {
@@ -1114,21 +1010,14 @@ private fun MigrationWarnings(warnings: List<String>, limit: Int) {
 }
 
 @Composable
-fun IdentitySecurityScreen(
+internal fun MigrationScreen(
     uiState: VaultUiState,
     controller: VaultController,
-    onOpenIdentityPicker: () -> Unit,
-    onChangeMasterPassword: () -> Unit,
-    onLockNow: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val palette = LocalIndigo.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val profile = uiState.activeProfile ?: return
-    var showEmergencyKit by remember { mutableStateOf(false) }
-    var showVaultManager by remember { mutableStateOf(false) }
-    var emergencyGroups by remember { mutableStateOf<List<String>>(emptyList()) }
     var pendingMigrationPreviewId by remember { mutableStateOf<String?>(null) }
     var pendingMigrationPreview by remember { mutableStateOf<MigrationPreviewDTO?>(null) }
     var migrationDedupPolicy by remember { mutableStateOf("skip") }
@@ -1260,247 +1149,46 @@ fun IdentitySecurityScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.bg)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Text(kfTr("win.securityTitle"), color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-        }
-
-        // Active Identity Card
-        item {
-            GroupedCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    IdentityAvatar(glyph = profile.glyph, size = 50.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(profile.displayName, color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            "同步空间 ID · ${profile.shortSpaceID}",
-                            color = palette.muted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
-                        )
+    SettingsList {
+        GroupedCard(contentPadding = 0.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !migrationBusy) {
+                        pendingMigrationSessionEpoch = controller.currentSessionEpoch()
+                        controller.allowTransientSystemCapture(30_000L)
+                        importDocumentLauncher.launch(arrayOf("*/*"))
                     }
-                    TextButton(onClick = onOpenIdentityPicker) {
-                        Text("切换", color = palette.brand, fontWeight = FontWeight.Bold)
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KeyfoldIconTile(KeyfoldIcons.SquareStack)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(kfTr("migrate.fileImportTitle"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(kfTr("migrate.fileImportSub"), color = palette.muted, fontSize = 12.sp)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+            }
+            HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !migrationBusy) {
+                        showCxfExportWarning = true
                     }
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KeyfoldIconTile(KeyfoldIcons.DocText)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(kfTr("migrate.exportCxfFileBtn"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(kfTr("migrate.exportCxfSub"), color = palette.muted, fontSize = 12.sp)
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    onClick = {
-                        SecureClipboardHelper.copySensitive(context, "Keyfold Space ID", profile.spaceIDString)
-                        onToast("已复制完整空间 ID（${profile.spaceIDString}）")
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    color = palette.wash
-                ) {
-                    Text(
-                        "完整空间编号：${profile.spaceIDString}（点击复制）",
-                        color = palette.sub,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp)
-                    )
-                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
             }
         }
-
-        // Hardware & Crypto Protection Summary
-        item {
-            GroupedCard {
-                Text("Android 本机防护状态", color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(10.dp))
-                val hasKey = controller.hasLocalSecretKey(profile)
-                SecuritySpecRow("本机解锁信息", if (hasKey) "由 Android 保护" else "缺失（需应急卡恢复）", if (hasKey) palette.ok else palette.danger)
-                HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
-                SecuritySpecRow("屏幕保护", "禁止截屏，切到后台自动锁定", palette.ok)
-                HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
-                SecuritySpecRow("系统云备份", "不包含保险库数据", palette.ok)
-                HorizontalDivider(color = palette.line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 8.dp))
-                SecuritySpecRow("本机记录", "加密保存", palette.brand)
-            }
-        }
-
-        // Language Switcher Card (5 languages + Follow System)
-        item {
-            KeyfoldLanguageSettingsCard()
-        }
-
-        // Passkey & Credential Migration (Android Credential Manager + FIDO CXF / 1Password)
-        item {
-            GroupedCard(contentPadding = 0.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val targetIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                                Intent("android.settings.CREDENTIAL_PROVIDER", Uri.parse("package:${context.packageName}"))
-                            } else {
-                                Intent(Settings.ACTION_SETTINGS)
-                            }
-                            runCatching { context.startActivity(targetIntent) }
-                                .onFailure {
-                                    runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
-                                }
-                        }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KeyfoldIconTile(KeyfoldIcons.Key)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(kfTr("passkey.title"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(kfTr("autofill.openSettings"), color = palette.muted, fontSize = 12.sp)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
-                }
-                HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !migrationBusy) {
-                            pendingMigrationSessionEpoch = controller.currentSessionEpoch()
-                            controller.allowTransientSystemCapture(30_000L)
-                            importDocumentLauncher.launch(arrayOf("*/*"))
-                        }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KeyfoldIconTile(KeyfoldIcons.SquareStack)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(kfTr("migrate.fileImportTitle"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(kfTr("migrate.fileImportSub"), color = palette.muted, fontSize = 12.sp)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
-                }
-                HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !migrationBusy) {
-                            showCxfExportWarning = true
-                        }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KeyfoldIconTile(KeyfoldIcons.DocText)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(kfTr("migrate.exportCxfFileBtn"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(kfTr("migrate.exportCxfSub"), color = palette.muted, fontSize = 12.sp)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
-                }
-            }
-        }
-
-        // Security Actions
-        item {
-            GroupedCard(contentPadding = 0.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showVaultManager = true }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KeyfoldIconTile(KeyfoldIcons.SquareStack)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(kfTr("vault.manage"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(kfTr("vault.countSub", "count" to uiState.vaults.size), color = palette.muted, fontSize = 12.sp)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
-                }
-                HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onChangeMasterPassword() }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KeyfoldIconTile(KeyfoldIcons.LockRotation)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(kfTr("auth.changePassword"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(kfTr("auth.changePasswordSub"), color = palette.muted, fontSize = 12.sp)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
-                }
-                HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            runCatching {
-                                emergencyGroups = controller.loadEmergencyKitGroupsForActiveProfile()
-                                showEmergencyKit = true
-                            }.onFailure { onToast("Error: ${it.message}") }
-                        }
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KeyfoldIconTile(KeyfoldIcons.DocText)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(kfTr("auth.emergencyKit"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("换设备或恢复记录时使用", color = palette.muted, fontSize = 12.sp)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
-                }
-            }
-        }
-
-        // Trusted Peers
-        item {
-            GroupedCard {
-                Text(kfTr("win.trustedDevices", "count" to profile.trustedPeers.size), color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                if (profile.trustedPeers.isEmpty()) {
-                    Text("还没有配对的设备。请在“同步”中添加。", color = palette.muted, fontSize = 13.sp)
-                } else {
-                    profile.trustedPeers.forEachIndexed { idx, peer ->
-                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                            Text(peer.name, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
-                            Text(
-                                controller.lanLabel(peer) ?: "未配对",
-                                color = palette.muted,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp
-                            )
-                        }
-                        if (idx < profile.trustedPeers.lastIndex) HorizontalDivider(color = palette.line, thickness = 0.5.dp)
-                    }
-                }
-            }
-        }
-
-        item {
-            // Locking is routine, not destructive: same quiet secondary style as iOS.
-            IndigoSecondaryButton(text = kfTr("app.lockNow"), icon = KeyfoldIcons.Lock, onClick = onLockNow)
-        }
-    }
-
-    if (showVaultManager) {
-        VaultManagerDialog(
-            uiState = uiState,
-            controller = controller,
-            onDismiss = { showVaultManager = false },
-            onToast = onToast
-        )
     }
 
     pendingMigrationPreview?.let { preview ->
@@ -1734,53 +1422,10 @@ fun IdentitySecurityScreen(
             }
         )
     }
-
-    if (showEmergencyKit) {
-        val kitPayload = remember(profile.id, showEmergencyKit) {
-            runCatching { controller.loadEmergencyKitPayloadForActiveProfile() }.getOrNull()
-        }
-        val alreadyStored = controller.hasEmergencyKitItemInVault()
-        AlertDialog(
-            onDismissRequest = { showEmergencyKit = false },
-            title = { Text("离线应急卡（请勿截图）") },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    EmergencyKeyCard(identityName = profile.displayName, groups = emergencyGroups)
-                    if (kitPayload != null) {
-                        EmergencyKitExportActionsBar(payload = kitPayload, onFeedback = onToast)
-                        if (alreadyStored) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(KeyfoldIcons.CheckShieldFill, contentDescription = null, tint = palette.ok, modifier = Modifier.size(16.dp))
-                                Text(
-                                    kfTr("kit.storedInVaultBadge"),
-                                    color = palette.ok,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        } else {
-                            IndigoSecondaryButton(text = kfTr("kit.storeInVaultBtn")) {
-                                runCatching {
-                                    controller.saveEmergencyKitToDefaultVault()
-                                    onToast(KeyfoldI18n.tr(context, "kit.storedInVaultToast"))
-                                }.onFailure { onToast(it.message ?: "Error") }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showEmergencyKit = false }) { Text("关闭", fontWeight = FontWeight.Bold) }
-            }
-        )
-    }
 }
 
 @Composable
-private fun SecuritySpecRow(title: String, value: String, valueColor: Color) {
+internal fun SecuritySpecRow(title: String, value: String, valueColor: Color) {
     val palette = LocalIndigo.current
     Row(
         modifier = Modifier.fillMaxWidth(),

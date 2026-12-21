@@ -83,6 +83,11 @@ internal object KeyfoldNative {
     @JvmStatic external fun generateSecretKey(): ByteArray
     @JvmStatic external fun formatSecretKey(key: ByteArray): String
     @JvmStatic external fun parseSecretKey(utf8: ByteArray): ByteArray
+    @JvmStatic external fun quickInfo(ticket: ByteArray, now: Long, field: Int): Int
+    @JvmStatic external fun quickAction(
+        action: Int, mode: Int, hours: Int, verified: Long, now: Long,
+        ticket: ByteArray, secret: ByteArray, envelope: ByteArray
+    ): ByteArray
     @JvmStatic external fun generateRootKey(): ByteArray
     @JvmStatic external fun generateVaultID(): ByteArray
 

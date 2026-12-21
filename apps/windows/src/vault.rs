@@ -34,7 +34,7 @@ use crate::models::{
 use crate::pairing::{
     EphemeralPairingSession, compute_pairing_offer_fingerprint, seal_pairing_payload,
 };
-use crate::platform_win;
+use crate::{device_unlock, platform_win};
 use crate::storage::EncryptedVaultStorage;
 use crate::sync::{
     BlindSyncResult, CheckpointOutcome, CiphertextTransport, MAX_LOCKED_OBJECT_COUNT,
@@ -207,6 +207,7 @@ pub struct OtpImportResult {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultSnapshot {
+    pub quick_unlock: device_unlock::Status,
     pub profiles: Vec<IdentityProfile>,
     pub selected_profile_id: Option<String>,
     pub active_profile: Option<IdentityProfile>,
@@ -287,6 +288,7 @@ struct VaultState {
     profiles: Vec<IdentityProfile>,
     selected_profile_id: Option<String>,
     active_root_key: Option<VaultRootKey>,
+    password_verified_at: i64,
     session_epoch: u64,
     last_copy_sequence: u64,
     content_generation: u64,
@@ -433,6 +435,7 @@ impl VaultController {
                 profiles,
                 selected_profile_id: selected,
                 active_root_key: None,
+                password_verified_at: 0,
                 session_epoch: 1,
                 last_copy_sequence: 0,
                 content_generation: 0,
@@ -617,6 +620,10 @@ impl VaultController {
             .map(|v| v.id.clone());
 
         Ok(VaultSnapshot {
+            quick_unlock: device_unlock::status(
+                self.storage.root_dir(), active.as_ref().and_then(IdentityProfile::vault_id_bytes),
+                st.active_root_key.is_some() && st.password_verified_at > 0,
+            ),
             profiles: st.profiles.clone(),
             selected_profile_id: st.selected_profile_id.clone(),
             active_profile: active,
@@ -1167,6 +1174,7 @@ impl VaultController {
             st.cli_access.invalidate_all();
             st.selected_profile_id = Some(profile.id.clone());
             st.active_root_key = Some(root_key);
+            st.password_verified_at = device_unlock::now();
             st.session_epoch = st.session_epoch.wrapping_add(1);
             st.reset_preview_session();
             st.vaults.clear();
@@ -1545,37 +1553,86 @@ impl VaultController {
         Ok(st.session_epoch)
     }
 
+    pub(crate) fn configure_device_unlock(
+        &self, identity: &str, epoch: u64, enabled: bool, hours: i32,
+    ) -> Result<(), String> {
+        let dir = self.storage.root_dir();
+        let (vid, space_id, envelope, policy, prior) = {
+            let st = self.lock_state()?;
+            let profile = active_profile_from(&st).ok_or(device_unlock::FAILED)?;
+            if st.active_root_key.is_none() || profile.id != identity || st.session_epoch != epoch {
+                return Err(device_unlock::FAILED.into());
+            }
+            let vid = profile.vault_id_bytes().ok_or(device_unlock::FAILED)?;
+            if !enabled { return device_unlock::remove(dir, &vid); }
+            let space_id = profile.space_id();
+            let envelope = self.storage.load_wrapped_root_key(&space_id)?;
+            let policy = keyfold_crypto::quick_unlock::Policy {
+                mode: 3, hours, verified_at: st.password_verified_at,
+            };
+            if policy.remaining(device_unlock::now()) == 0 { return Err("quick.passwordFirst".into()); }
+            (vid, space_id, envelope, policy, device_unlock::Record::read(dir, &vid))
+        };
+        let pending = device_unlock::Enrollment::begin()?;
+        let st = self.lock_state()?;
+        let root = st.active_root_key.as_ref().ok_or(device_unlock::FAILED)?;
+        if st.session_epoch != epoch || st.selected_profile_id.as_deref() != Some(identity)
+            || prior != device_unlock::Record::read(dir, &vid)
+            || self.storage.load_wrapped_root_key(&space_id)? != envelope
+        {
+            return Err(device_unlock::FAILED.into());
+        }
+        let pair = keyfold_crypto::quick_unlock::enroll(
+            policy, device_unlock::now(), root.as_bytes(), &envelope,
+        ).ok_or(device_unlock::SETUP)?;
+        pending.commit(dir, &vid, &pair)
+    }
+
+    pub(crate) fn unlock_with_device(&self, identity: &str, epoch: u64) -> Result<IdentityProfile, String> {
+        self.unlock_identity(Some(identity), None, Some(epoch))
+    }
+
     pub fn unlock_selected_identity(
-        &self,
-        identity_id: Option<&str>,
-        master_password: &str,
+        &self, identity_id: Option<&str>, master_password: &str,
     ) -> Result<IdentityProfile, String> {
         if master_password.is_empty() {
             return Err("请输入主密码".to_string());
         }
-        let profile = {
-            let mut st = self.lock_state()?;
-            if let Some(id) = identity_id
-                && st.profiles.iter().any(|p| p.id == id)
-            {
-                st.selected_profile_id = Some(id.to_string());
-            }
-            active_profile_from(&st)
-                .cloned()
-                .ok_or_else(|| "未找到可解锁的身份".to_string())?
-        };
-        let vid = profile
-            .vault_id_bytes()
-            .ok_or_else(|| "身份 VaultId 损坏".to_string())?;
-        let space_id = profile.space_id();
+        self.unlock_identity(identity_id, Some(master_password), None)
+    }
 
-        let secret_key = self.storage.load_secret_key(&vid)?;
+    fn unlock_identity(
+        &self, identity_id: Option<&str>, password: Option<&str>, expected: Option<u64>,
+    ) -> Result<IdentityProfile, String> {
+        let (profile, epoch) = {
+            let st = self.lock_state()?;
+            if let Some(epoch) = expected
+                && (epoch != st.session_epoch || st.active_root_key.is_some()
+                    || st.selected_profile_id.as_deref() != identity_id)
+            {
+                return Err(device_unlock::FAILED.into());
+            }
+            let profile = match identity_id {
+                Some(id) => st.profiles.iter().find(|p| p.id == id),
+                None => active_profile_from(&st),
+            }.cloned().ok_or_else(|| "未找到可解锁的身份".to_string())?;
+            (profile, st.session_epoch)
+        };
+        let vid = profile.vault_id_bytes().ok_or_else(|| "身份 VaultId 损坏".to_string())?;
+        let space_id = profile.space_id();
         let wrapped_bytes = self.storage.load_wrapped_root_key(&space_id)?;
-        let wrapped =
-            WrappedRootKey::from_bytes(&wrapped_bytes).map_err(|_| "解锁信息已损坏，请使用备份和应急卡恢复。".to_string())?;
-        let root_key = wrapped
-            .open_with_password(master_password, &secret_key, VaultId(vid))
-            .map_err(|_| "无法解锁，请检查所选身份和主密码。".to_string())?;
+        let wrapped = WrappedRootKey::from_bytes(&wrapped_bytes)
+            .map_err(|_| "解锁信息已损坏，请使用备份和应急卡恢复。".to_string())?;
+        let dir = self.storage.root_dir();
+        let (root_key, record) = if let Some(pw) = password {
+            let secret_key = self.storage.load_secret_key(&vid)?;
+            let root = wrapped.open_with_password(pw, &secret_key, VaultId(vid))
+                .map_err(|_| "无法解锁，请检查所选身份和主密码。".to_string())?;
+            (root, None)
+        } else {
+            let record = device_unlock::Record::read(dir, &vid).ok_or(device_unlock::FAILED)?;
+            (record.open(&wrapped_bytes)?, Some(record))
+        };
 
         let reconstructed = reconstruct_vault_state(
             &root_key,
@@ -1587,6 +1644,19 @@ impl VaultController {
         let digest = reconstructed.objects_digest;
 
         let mut st = self.lock_state()?;
+        if st.session_epoch != epoch || self.storage.load_wrapped_root_key(&space_id)? != wrapped_bytes {
+            return Err(device_unlock::FAILED.into());
+        }
+        if let Some(record) = record {
+            if !record.valid() || device_unlock::Record::read(dir, &vid).as_ref() != Some(&record) {
+                return Err(device_unlock::FAILED.into());
+            }
+            st.password_verified_at = 0;
+        } else {
+            st.password_verified_at = device_unlock::now();
+            device_unlock::renew(dir, &vid, &root_key, &wrapped_bytes, st.password_verified_at);
+        }
+        st.browser_access.cancel();
         st.active_root_key = Some(root_key);
         st.session_epoch = st.session_epoch.wrapping_add(1);
         st.reset_preview_session();
@@ -1616,6 +1686,7 @@ impl VaultController {
         st.browser_access.cancel();
         st.cli_access.invalidate_all();
         // Strictly lock & zeroize root key and wipe all decrypted items in RAM!
+        st.password_verified_at = 0;
         st.active_root_key = None;
         st.session_epoch = st.session_epoch.wrapping_add(1);
         st.reset_preview_session();
@@ -1633,6 +1704,7 @@ impl VaultController {
         if let Ok(mut st) = self.state.lock() {
             st.browser_access.cancel();
             st.cli_access.invalidate_all();
+            st.password_verified_at = 0;
             st.active_root_key = None; // Zeroized on drop by VaultRootKey!
             st.session_epoch = st.session_epoch.wrapping_add(1);
             st.reset_preview_session();
@@ -1666,14 +1738,12 @@ impl VaultController {
         if new_password.is_empty() {
             return Err("新主密码不能为空".to_string());
         }
-        let profile = {
+        let (profile, epoch) = {
             let st = self.lock_state()?;
             if st.active_root_key.is_none() {
                 return Err("保险库已锁定，请先解锁".to_string());
             }
-            active_profile_from(&st)
-                .cloned()
-                .ok_or_else(|| "未选择身份".to_string())?
+            (active_profile_from(&st).cloned().ok_or_else(|| "未选择身份".to_string())?, st.session_epoch)
         };
         let vid = profile
             .vault_id_bytes()
@@ -1699,7 +1769,16 @@ impl VaultController {
         let out_bytes = rewrapped
             .to_bytes()
             .map_err(|_| "无法保存新的解锁信息，请重试。".to_string())?;
-        self.storage.save_wrapped_root_key(&space_id, &out_bytes)
+        let mut st = self.lock_state()?;
+        if st.session_epoch != epoch || st.active_root_key.is_none()
+            || self.storage.load_wrapped_root_key(&space_id)? != existing_bytes
+        {
+            return Err(device_unlock::FAILED.into());
+        }
+        self.storage.save_wrapped_root_key(&space_id, &out_bytes)?;
+        let _ = device_unlock::remove(self.storage.root_dir(), &vid);
+        st.password_verified_at = device_unlock::now();
+        Ok(())
     }
 
     pub const EMERGENCY_KIT_NOTE_FORMAT: &'static str = "emergency-kit";
@@ -4989,6 +5068,7 @@ impl VaultController {
         st.browser_access.cancel();
         st.cli_access.invalidate_all();
         st.selected_profile_id = Some(profile.id);
+        st.password_verified_at = 0;
         st.active_root_key = None;
         st.session_epoch = st.session_epoch.wrapping_add(1);
         st.reset_preview_session();
@@ -5365,6 +5445,7 @@ impl VaultController {
         self.storage
             .save_wrapped_root_key(&space_id, wrapped_root_bytes)?;
         self.storage.save_profiles(&st.profiles)?;
+        let _ = device_unlock::remove(self.storage.root_dir(), &vid);
 
         let reconstructed = reconstruct_vault_state(
             &root_key,
@@ -5376,6 +5457,7 @@ impl VaultController {
         st.browser_access.cancel();
         st.cli_access.invalidate_all();
         st.active_root_key = Some(root_key);
+        st.password_verified_at = device_unlock::now();
         st.session_epoch = st.session_epoch.wrapping_add(1);
         st.reset_preview_session();
         st.item_head_branches.clear();

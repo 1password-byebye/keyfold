@@ -461,83 +461,107 @@ fun VaultManagerDialog(
     onDismiss: () -> Unit,
     onToast: (String) -> Unit
 ) {
+    VaultManagerContent(uiState, controller, onDismiss, onToast, embedded = false)
+}
+
+@Composable
+internal fun VaultManagerContent(
+    uiState: VaultUiState,
+    controller: VaultController,
+    onDismiss: () -> Unit,
+    onToast: (String) -> Unit,
+    embedded: Boolean
+) {
     val palette = LocalIndigo.current
     val context = LocalContext.current
     var showCreate by remember { mutableStateOf(false) }
     var editingVault by remember { mutableStateOf<VaultRecord?>(null) }
     var deletingVault by remember { mutableStateOf<VaultRecord?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(kfTr("vault.manage"), fontWeight = FontWeight.Bold)
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                uiState.vaults.forEachIndexed { idx, v ->
-                    if (idx > 0) HorizontalDivider(color = palette.line, thickness = 0.5.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                controller.selectVault(v.id)
-                                onDismiss()
-                            }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        VaultIconBadge(icon = v.icon, color = v.color, size = 34.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(v.name, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                if (v.isDefault) {
-                                    Surface(shape = RoundedCornerShape(999.dp), color = palette.tint) {
-                                        Text(
-                                            kfTr("vault.defaultBadge"),
-                                            color = palette.brand,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
+    val rows: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            uiState.vaults.forEachIndexed { idx, v ->
+                if (idx > 0) HorizontalDivider(color = palette.line, thickness = 0.5.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            controller.selectVault(v.id)
+                            onDismiss()
+                        }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    VaultIconBadge(icon = v.icon, color = v.color, size = 34.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(v.name, color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            if (v.isDefault) {
+                                Surface(shape = RoundedCornerShape(999.dp), color = palette.tint) {
+                                    Text(
+                                        kfTr("vault.defaultBadge"),
+                                        color = palette.brand,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
                                 }
                             }
-                            Text(
-                                kfTr("vault.itemCount", "count" to uiState.items.count { it.vaultId == v.id }),
-                                color = palette.muted,
-                                fontSize = 12.sp
-                            )
                         }
-                        IconButton(onClick = { editingVault = v }) {
-                            Icon(Icons.Outlined.Edit, contentDescription = kfTr("vault.edit"), tint = palette.brand, modifier = Modifier.size(18.dp))
-                        }
-                        if (uiState.vaults.size > 1) {
-                            IconButton(onClick = { deletingVault = v }) {
-                                Icon(Icons.Outlined.Delete, contentDescription = kfTr("vault.deleteTitle"), tint = palette.danger, modifier = Modifier.size(18.dp))
-                            }
+                        Text(
+                            kfTr("vault.itemCount", "count" to uiState.items.count { it.vaultId == v.id }),
+                            color = palette.muted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    IconButton(onClick = { editingVault = v }) {
+                        Icon(Icons.Outlined.Edit, contentDescription = kfTr("vault.edit"), tint = palette.brand, modifier = Modifier.size(18.dp))
+                    }
+                    if (uiState.vaults.size > 1) {
+                        IconButton(onClick = { deletingVault = v }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = kfTr("vault.deleteTitle"), tint = palette.danger, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { showCreate = true }) {
-                Text("＋ ${kfTr("vault.create")}", color = palette.brand, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(kfTr("app.close"), color = palette.sub)
-            }
         }
-    )
+    }
+
+    if (embedded) {
+        SettingsList {
+            GroupedCard { rows() }
+            IndigoPrimaryButton(text = kfTr("vault.create")) { showCreate = true }
+        }
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = {
+                Text(kfTr("vault.manage"), fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rows()
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCreate = true }) {
+                    Text("＋ ${kfTr("vault.create")}", color = palette.brand, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(kfTr("app.close"), color = palette.sub)
+                }
+            }
+        )
+    }
 
     if (showCreate) {
         VaultEditorDialog(

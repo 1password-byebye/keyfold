@@ -1,305 +1,139 @@
 import KeyfoldCore
 import SwiftUI
 
-/// Direct LAN discovery and optional hub sync for the selected identity.
-public struct SyncHubView: View {
-    @ObservedObject var vault: VaultController
-    let onAddNewIdentity: () -> Void
-    let onReceiveIdentity: () -> Void
-    @State private var showIdentitySwitcher: Bool = false
-    @State private var showConflictConfirmation = false
-
-    public init(vault: VaultController, onAddNewIdentity: @escaping () -> Void, onReceiveIdentity: @escaping () -> Void) {
-        self.onReceiveIdentity = onReceiveIdentity
-        self.vault = vault
-        self.onAddNewIdentity = onAddNewIdentity
-    }
-
-    public var body: some View {
-        NavigationStack {
-            ZStack {
-                Indigo21.bg.ignoresSafeArea()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let profile = vault.activeProfile {
-                            statusHero(for: profile)
-                                .padding(.top, 8)
-
-                            NearbyDevicesView(vault: vault, onReceiveIdentity: onReceiveIdentity)
-                                .padding(.vertical, 16)
-
-                            GroupedCard {
-                                NavigationLink {
-                                    if profile.synologyHub?.isApprovedByDSM == true {
-                                        SynologySyncView(vault: vault)
-                                    } else {
-                                        SynologyBindView(vault: vault)
-                                    }
-                                } label: {
-                                    syncRow(
-                                        icon: "server.rack",
-                                        title: "群晖自建中心",
-                                        subtitle: profile.synologyHub?.isApprovedByDSM == true
-                                            ? (profile.synologyHub?.hostDisplay ?? "")
-                                            : "未绑定"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            Text("两种方式可交替使用，仅同步当前身份的加密数据。")
-                                .font(.system(size: 14))
-                                .foregroundStyle(Indigo21.sub)
-                                .padding(.horizontal, 6)
-                                .padding(.top, 10)
-
-                            GroupedCard {
-                                Toggle(isOn: Binding(
-                                    get: { profile.syncWhileLocked },
-                                    set: { vault.setSyncWhileLocked($0) }
-                                )) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(kfTr("sync.whileLockedTitle"))
-                                            .font(.system(size: 15.5, weight: .semibold))
-                                            .foregroundStyle(Indigo21.ink)
-                                        Text(kfTr("sync.whileLockedSub"))
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(Indigo21.sub)
-                                    }
-                                }
-                                .tint(Indigo21.brand)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 12)
-                            }
-                            .padding(.top, 14)
-
-                            if profile.missingParentHex != nil {
-                                NavigationLink {
-                                    HistoryGapDetailView(vault: vault)
-                                } label: {
-                                    Text("查看详情")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(Indigo21.brand)
-                                        .frame(maxWidth: .infinity, minHeight: 54)
-                                        .background(Indigo21.tint, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.top, 18)
-                            } else if profile.hasConflict {
-                                NavigationLink {
-                                    ConflictDetailView(vault: vault)
-                                } label: {
-                                    Text("查看详情")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundStyle(Indigo21.brand)
-                                        .frame(maxWidth: .infinity, minHeight: 54)
-                                        .background(Indigo21.tint, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.top, 18)
-                            }
-
-                            if vault.hasLocalRecords {
-                                DisclosureGroup("同步摘要") {
-                                    VStack(alignment: .leading, spacing: 8) {
-                                        Text("待同步 \(profile.pendingPeerCount) 项 · 待确认 \(vault.conflicts.count) 项")
-                                        Text(profile.lastPeerVerifiedAt == nil ? "还没和其他设备核对" : "上次核对时记录一致")
-                                        ForEach(vault.syncActivityLog, id: \.self) { line in
-                                            Text(line).font(.caption.monospaced())
-                                        }
-                                        #if DEBUG
-                                        Button("模拟版本冲突", role: .destructive) {
-                                            showConflictConfirmation = true
-                                        }
-                                        .confirmationDialog("在当前身份中写入测试冲突？", isPresented: $showConflictConfirmation) {
-                                            Button("生成冲突", role: .destructive) { vault.triggerConcurrentConflictDemo() }
-                                        }
-                                        #endif
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .font(.subheadline).foregroundStyle(Indigo21.sub)
-                                    .padding(.top, 10)
-                                }
-                                .padding(.top, 20)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, Indigo21.gutter)
-                    .padding(.bottom, 28)
-                }
-            }
-            .navigationTitle(kfTr("sync.tab"))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.large)
-            #endif
-            .toolbar {
-                #if os(iOS)
-                ToolbarItem(placement: .topBarLeading) { identityButton }
-                #else
-                ToolbarItem(placement: .navigation) { identityButton }
-                #endif
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        vault.lockCurrentSession()
-                    } label: {
-                        Image(systemName: "lock")
-                    }
-                    .accessibilityLabel(kfTr("app.lockNow"))
-                }
-            }
-            .sheet(isPresented: $showIdentitySwitcher) {
-                IdentitySwitcherSheet(
-                    vault: vault,
-                    isFromUnlockScreen: false,
-                    onAddNewIdentity: {
-                        showIdentitySwitcher = false
-                        onAddNewIdentity()
-                    }
-                )
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-            }
-        }
-    }
-
-    private func syncRow(icon: String, title: String, subtitle: String) -> some View {
-        HStack(spacing: 12) {
-            KeyfoldIconTile(icon)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 16, weight: .medium)).foregroundStyle(Indigo21.ink)
-                Text(subtitle).font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
-            }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Indigo21.hint)
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 62)
-        .contentShape(Rectangle())
-    }
-
-    @ViewBuilder
-    private var identityButton: some View {
-        if let profile = vault.activeProfile {
-            Button {
-                showIdentitySwitcher = true
-            } label: {
-                IdentityAvatarView(glyph: profile.glyph, size: 32)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(profile.displayName)
-            .accessibilityHint(kfTr("auth.switchIdentity"))
-        }
-    }
-
-    /// One card that answers: with which device, and is everything consistent?
-    @ViewBuilder
-    private func statusHero(for profile: IdentityProfile) -> some View {
-        switch profile.honestSyncState {
-        case .hubUnverified:
-            SyncStatusHeroCard(badge: "exclamationmark", remote: "server.rack", title: "已同步到群晖，待与其他设备核对", message: "请与另一台已配对的设备直接同步，检查是否缺少更改。", tone: .pending)
-        case .p2pVerified(let peer, _):
-            SyncStatusHeroCard(badge: "checkmark", remote: "laptopcomputer", title: "已与 \(peer) 核对", message: "上次同步时，两台设备的记录一致。", tone: .ok)
-        case .peerDeliveredPendingUnlock(let peer, _):
-            SyncStatusHeroCard(badge: "lock", remote: "laptopcomputer", title: kfTr("sync.state.peerDeliveredPeer", ["peer": peer]), message: kfTr("sync.whileLockedSub"), tone: .pending)
+extension IdentityProfile {
+    func syncDisplayTitle(short: Bool = false) -> String {
+        switch honestSyncState {
         case .localOnly:
-            if vault.hasLANPeers {
-                SyncStatusHeroCard(badge: "link", remote: "laptopcomputer", title: "已配对，等待首次同步", message: "请保持两台设备解锁，连接后会自动同步。", tone: .brand)
-            } else if vault.hasLocalRecords {
-                SyncStatusHeroCard(badge: "plus", remote: "laptopcomputer", title: "仅保存在本机", message: "可随时配对附近的设备，或绑定自建中心。", tone: .neutral)
-            }
-        case .queued:
-            SyncStatusHeroCard(badge: "arrow.triangle.2.circlepath", remote: profile.pendingPeerCount > 0 ? "laptopcomputer" : "server.rack", title: "本机有更改待同步",
-                               message: profile.pendingPeerCount > 0 ? "已配对的设备上线并解锁后，会自动同步。" : "请与自建中心同步。", tone: .pending)
-        case .hubOffline:
-            SyncStatusHeroCard(badge: "wifi.slash", remote: "server.rack", title: "群晖离线 · 已保存到本机", message: "待网络恢复后，可再次发起群晖同步。", tone: .pending)
-        case .historyGapPaused:
-            SyncStatusHeroCard(badge: "exclamationmark", remote: "laptopcomputer", title: "历史记录不完整 · 同步已暂停", message: "本机记录已保留。请与另一台已配对的设备核对。", tone: .danger)
-        case .concurrentConflict:
-            SyncStatusHeroCard(badge: "exclamationmark", remote: "laptopcomputer", title: "存在冲突 · 两个版本均已保留", message: "两台设备都修改了同一条记录，请选择要保留的版本。", tone: .danger)
+            if !trustedPeers.isEmpty { return kfTr("settings.paired") }
+            return kfTr(short ? "settings.localShort" : "settings.local")
+        case .p2pVerified(let peer, _): return kfTr("settings.syncWith", ["peer": peer])
+        case .peerDeliveredPendingUnlock(let peer, _):
+            return kfTr("sync.state.peerDeliveredPeer", ["peer": peer])
+        case .queued(let count): return kfTr("sync.state.pending", ["count": "\(count)"])
+        case .hubUnverified: return kfTr("sync.state.hubUnverified")
+        case .hubOffline: return kfTr("sync.state.hubOffline")
+        case .concurrentConflict: return kfTr("sync.state.conflict")
+        case .historyGapPaused: return kfTr("sync.state.gap")
         }
     }
 }
 
-/// Sync tab hero: this device ── status badge ── remote device, then a plain-language verdict.
-struct SyncStatusHeroCard: View {
-    let badge: String
-    let remote: String
-    let title: String
-    let message: String
-    let tone: CalloutTone
+/// Shared destination of the vault status link and the Settings tab.
+public struct SyncHubView: View {
+    @ObservedObject var vault: VaultController
+    let onReceiveIdentity: () -> Void
+    @State private var showConflictConfirmation = false
 
-    private var localSymbol: String {
-        #if os(macOS)
-        return "laptopcomputer"
-        #else
-        return "iphone"
-        #endif
+    public init(vault: VaultController, onReceiveIdentity: @escaping () -> Void) {
+        self.vault = vault
+        self.onReceiveIdentity = onReceiveIdentity
     }
 
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 0) {
-                deviceTile(localSymbol)
-                connector
-                deviceTile(remote)
-            }
-            .frame(maxWidth: 260)
-            .accessibilityHidden(true)
-
-            VStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(message)
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(Indigo21.sub)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 22)
-        .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Indigo21.card)
-                .overlay(alignment: .top) {
-                    RadialGradient(colors: [tone.background, .clear], center: .top, startRadius: 0, endRadius: 220)
-                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                        .allowsHitTesting(false)
+    public var body: some View {
+        SettingsBody {
+            if let profile = vault.activeProfile {
+                statusHero(profile)
+                SettingsGroup(title: kfTr("settings.methods")) {
+                    MobileSettingsLink(icon: "dot.radiowaves.left.and.right", title: kfTr("sync.lanTitle"),
+                                 subtitle: kfTr(vault.hasLocalRecords ? "settings.nearbyHint" : "auth.receivePairing")) {
+                        SettingsBody { NearbyDevicesView(vault: vault, onReceiveIdentity: onReceiveIdentity) }
+                            .mobileDetail(kfTr("sync.lanTitle"), vault: vault)
+                    }
+                    InsetDivider(leading: 62)
+                    MobileSettingsLink(icon: "server.rack", title: kfTr("sync.hubTitle"),
+                                 subtitle: profile.synologyHub?.hostDisplay ?? kfTr("settings.hubHint")) {
+                        if profile.synologyHub?.isApprovedByDSM == true {
+                            SynologySyncView(vault: vault)
+                        } else {
+                            SynologyBindView(vault: vault)
+                        }
+                    }
                 }
-        )
-        .shadow(color: Indigo21.brandShadow.opacity(0.05), radius: 10, y: 3)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func deviceTile(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 24, weight: .regular))
-            .foregroundStyle(Indigo21.brand)
-            .frame(width: 60, height: 60)
-            .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private var connector: some View {
-        ZStack {
-            Capsule()
-                .fill(tone.foreground.opacity(0.35))
-                .frame(height: 2)
-            Image(systemName: badge)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Indigo21.card)
-                .frame(width: 30, height: 30)
-                .background(tone.foreground, in: Circle())
-                .overlay(Circle().stroke(Indigo21.card, lineWidth: 3))
+                SettingsGroup(title: kfTr("settings.options")) {
+                    Toggle(isOn: Binding(
+                        get: { profile.syncWhileLocked },
+                        set: { vault.setSyncWhileLocked($0) }
+                    )) {
+                        SettingsRow(icon: "lock.shield", title: kfTr("sync.whileLockedTitle"),
+                                    subtitle: kfTr("settings.lockedHint"), disclosure: false)
+                    }
+                    .accessibilityHint(kfTr("sync.whileLockedSub"))
+                    .tint(Indigo21.action)
+                    .padding(.trailing, 16)
+                }
+                SettingsGroup(title: kfTr("settings.devicesRecords")) {
+                    MobileSettingsLink(icon: "iphone", title: kfTr("settings.devices"),
+                                 value: kfTr("settings.deviceCount", ["count": "\(profile.trustedPeers.count + 1)"])) {
+                        TrustedDevicesView(vault: vault)
+                    }
+                    InsetDivider(leading: 62)
+                    if profile.missingParentHex != nil {
+                        MobileSettingsLink(icon: "exclamationmark.triangle", title: kfTr("sync.state.gap")) {
+                            HistoryGapDetailView(vault: vault)
+                        }
+                    } else if profile.hasConflict {
+                        MobileSettingsLink(icon: "arrow.triangle.branch", title: kfTr("sync.conflictsTitle"),
+                                     value: kfTr("sync.state.conflict"), valueColor: Indigo21.danger) {
+                            ConflictDetailView(vault: vault)
+                        }
+                    } else {
+                        SettingsRow(icon: "arrow.triangle.branch", title: kfTr("sync.conflictsTitle"),
+                                    value: kfTr("settings.noConflict"), disclosure: false)
+                    }
+                }
+                if vault.hasLocalRecords { syncSummary(profile) }
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 6)
+        .mobileDetail(kfTr("win.navSyncCenter"), vault: vault)
+    }
+
+    private func statusHero(_ profile: IdentityProfile) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
+                Label(profile.displayName, systemImage: "person.fill")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Indigo21.brand)
+                    .lineLimit(1)
+                Text(profile.syncDisplayTitle())
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(profile.hasConflict || profile.missingParentHex != nil ? Indigo21.danger : Indigo21.ink)
+                Text(kfTr("settings.summary", ["vaults": "\(vault.vaults.count)", "items": "\(vault.items.count)"]))
+                    .font(.system(size: 13.5)).foregroundStyle(Indigo21.sub)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            SyncDeviceArtView(isServerTarget: profile.synologyHub != nil)
+                .frame(width: 300).scaleEffect(0.46)
+                .frame(width: 138, height: 90).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 17)
+        .padding(.vertical, 20)
+        .background(LinearGradient(colors: [Indigo21.tint, Indigo21.bloom], startPoint: .leading, endPoint: .trailing))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func syncSummary(_ profile: IdentityProfile) -> some View {
+
+        DisclosureGroup(kfTr("settings.syncSummary")) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("待同步 \(profile.pendingPeerCount) 项 · 待确认 \(vault.conflicts.count) 项")
+                Text(profile.lastPeerVerifiedAt == nil ? "还没和其他设备核对" : "上次核对时记录一致")
+                ForEach(vault.syncActivityLog, id: \.self) { line in
+                    Text(line).font(.caption.monospaced())
+                }
+                #if DEBUG
+                Button("模拟版本冲突", role: .destructive) {
+                    showConflictConfirmation = true
+                }
+                .confirmationDialog("在当前身份中写入测试冲突？", isPresented: $showConflictConfirmation) {
+                    Button("生成冲突", role: .destructive) { vault.triggerConcurrentConflictDemo() }
+                }
+                #endif
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .font(.subheadline).foregroundStyle(Indigo21.sub)
+            .padding(.top, 10)
+        }
     }
 }
 
@@ -730,13 +564,12 @@ public struct TrustedDevicesView: View {
         ZStack {
             Indigo21.bg.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 18) {
-                Text("受信任的设备").font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
                 Text("仅显示「\(vault.activeProfile?.displayName ?? "")」已授权的设备。")
                     .font(.system(size: 16)).foregroundStyle(Indigo21.sub)
 
                 GroupedCard {
                     HStack {
-                        Text("此 iPhone").font(.system(size: 15)).foregroundStyle(Indigo21.sub)
+                        Text(mobileDeviceName).font(.system(size: 15)).foregroundStyle(Indigo21.sub)
                         Spacer()
                         Text("本机").font(.system(size: 15)).foregroundStyle(Indigo21.ink)
                     }
@@ -779,7 +612,7 @@ public struct TrustedDevicesView: View {
             }
             .padding(.horizontal, Indigo21.gutter)
         }
-        .navigationTitle("已授权设备")
+        .mobileDetail(kfTr("settings.devices"), vault: vault)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

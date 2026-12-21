@@ -52,30 +52,6 @@ enum MacExtensionBrowser: String, CaseIterable {
     }
 }
 
-struct MacBrowserList: View {
-    @Binding var selection: MacExtensionBrowser
-
-    var body: some View {
-        List(MacExtensionBrowser.allCases, id: \.self, selection: $selection) { browser in
-            HStack(spacing: 10) {
-                if let app = browser.application {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
-                        .resizable().frame(width: 32, height: 32)
-                } else {
-                    Image(systemName: "globe").frame(width: 32, height: 32)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(browser.rawValue).font(.headline)
-                    Text(kfTr(browser.application == nil ? "extension.notDetected" : "extension.detected"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 5)
-        }
-        .navigationTitle(kfTr("extension.choose"))
-    }
-}
-
 private struct ExtensionDistribution: Decodable {
     let unpackedKey: String
     let chromeWebStoreId: String?
@@ -197,33 +173,39 @@ struct MacBrowserPrompt: View {
 
 struct MacBrowserExtensionView: View {
     @ObservedObject var vault: VaultController
-    let browser: MacExtensionBrowser
+    @Binding var browser: MacExtensionBrowser
     let onToast: (String) -> Void
+    let onAutoFill: () -> Void
     @State private var showFallback = false
     @State private var preparing = false
     @State private var confirmForget = false
     @ObservedObject private var bridge = MacBrowserBridge.shared
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(kfTr("win.navChromeBridge"))
-                    .font(.system(size: 26, weight: .bold))
-                Text(browser.rawValue).font(.title3.bold())
-                if browser == .safari {
-                    Text(kfTr("extension.macSystem")).foregroundStyle(Indigo21.sub)
-                    AutoFillSettingsCard(vault: vault)
-                } else {
-                    Text(kfTr("extension.macLocal")).foregroundStyle(Indigo21.sub)
-                    installer
-                    Toggle(kfTr("win.chromeShareTitle"), isOn: $bridge.enabled)
-                    if bridge.enabled {
-                        Text(kfTr(bridge.connected ? "chrome.channelDesktop" :
-                            (bridge.autoConnectAvailable ? "win.chromePipeWaiting" :
-                             (bridge.available ? "bridge.manualMac" : "extension.registerFailed"))))
-                            .font(.callout).foregroundStyle(.secondary)
+        MacSettingsDetail(page: .browserExtension, subtitle: kfTr("desktop.browserIntro")) {
+            SettingsGroup(title: kfTr("extension.choose")) {
+                ViewThatFits(in: .horizontal) {
+                    picker.pickerStyle(.segmented).fixedSize()
+                    picker.pickerStyle(.menu)
+                }
+                .disabled(preparing)
+                .frame(maxWidth: .infinity).padding(14)
+                InsetDivider(leading: 16)
+                MacSettingRow(icon: "globe", title: browser.rawValue,
+                              hint: kfTr(browser == .safari ? "extension.macSystem" : "extension.macLocal")) {
+                    Text(kfTr(browser.application == nil ? "extension.notDetected" : "extension.detected"))
+                        .foregroundStyle(Indigo21.sub)
+                }
+            }
+            if browser != .safari {
+                installer
+                GroupedCard {
+                    MacSettingRow(icon: "lock.shield", title: kfTr("win.chromeShareTitle"), hint: connectionStatus) {
+                        Toggle(kfTr("win.chromeShareTitle"), isOn: $bridge.enabled)
+                            .toggleStyle(.switch).labelsHidden().tint(Indigo21.action)
                     }
-                    Button(kfTr("bridge.forget")) { confirmForget = true }
+                    InsetDivider(leading: 60)
+                    MacSettingLink(icon: "link.badge.plus", title: kfTr("bridge.forget")) { confirmForget = true }
                         .confirmationDialog(kfTr("bridge.forgetConfirm"), isPresented: $confirmForget, titleVisibility: .visible) {
                             Button(kfTr("bridge.forget"), role: .destructive) {
                                 do { try bridge.forget() }
@@ -232,12 +214,27 @@ struct MacBrowserExtensionView: View {
                         }
                 }
             }
-            .frame(maxWidth: 700, alignment: .leading)
-            .padding(28)
-            .foregroundStyle(Indigo21.ink)
-            .fixedSize(horizontal: false, vertical: true)
+            GroupedCard {
+                MacSettingLink(icon: "keyboard", title: kfTr("autofill.fillPassword"),
+                               hint: kfTr("desktop.macFillHint"), action: onAutoFill)
+            }
         }
-        .background(Indigo21.bg)
+        .onChange(of: browser) { showFallback = false }
+    }
+
+    private var picker: some View {
+        Picker(kfTr("extension.choose"), selection: $browser) {
+            ForEach(MacExtensionBrowser.allCases, id: \.self) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }.labelsHidden()
+    }
+
+    private var connectionStatus: String? {
+        guard bridge.enabled else { return nil }
+        return kfTr(bridge.connected ? "chrome.channelDesktop" :
+                    (bridge.autoConnectAvailable ? "win.chromePipeWaiting" :
+                     (bridge.available ? "bridge.manualMac" : "extension.registerFailed")))
     }
 
     @ViewBuilder private var installer: some View {

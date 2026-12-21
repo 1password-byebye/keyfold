@@ -1444,6 +1444,10 @@ private fun PasskeyActivityScreen(
                         }
                     }
                 }
+                if (!busy) app.keyfold.android.ui.DeviceUnlockButton(controller, uiState) { ok ->
+                    if (ok) masterPassword = ""
+                    errorMsg = controller.uiState.value.lastErrorMessage
+                }
             }
         } else if (mode == PasskeyFlowMode.CREATE) {
             val context = androidx.compose.ui.platform.LocalContext.current

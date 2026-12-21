@@ -285,6 +285,13 @@ try {
   await popup.click('#submitCode');
   await popup.waitForSelector('#unlockedView:visible');
   await popup.click('[data-tab=Security]');
+  const shortcut = await popup.evaluate(async () =>
+    (await chrome.commands.getAll()).find(command => command.name === '_execute_action')?.shortcut);
+  assert.ok(shortcut, 'Keyfold has a shortcut in a fresh browser profile');
+  assert.equal(await popup.innerText('#browserShortcut'), shortcut);
+  const [settings] = await Promise.all([ctx.waitForEvent('page', { timeout: 5000 }), popup.click('#btnBrowserShortcut')]);
+  await settings.waitForURL('chrome://extensions/shortcuts', { timeout: 5000 });
+  await settings.close();
   await popup.click('#btnReconnectNative');
   await sleep(1400);
   assert.equal(await popup.locator('#unlockedView').isVisible(), true);

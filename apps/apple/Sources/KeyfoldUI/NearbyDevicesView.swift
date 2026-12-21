@@ -100,7 +100,7 @@ struct NearbyDevicesView: View {
                     }
                 } else if !vault.hasLocalRecords {
                     Text("这个身份还没有记录").font(.body.weight(.semibold))
-                    Text("记录在另一台设备上？先在本机开启接收，再到那台设备的「同步」页选择本机代号。")
+                    Text(kfTr("settings.receiveHelp"))
                         .font(.subheadline).foregroundStyle(Indigo21.sub)
                     IndigoPrimaryButton(kfTr("auth.receivePairing"), systemImage: "square.and.arrow.down",
                                         action: onReceiveIdentity)

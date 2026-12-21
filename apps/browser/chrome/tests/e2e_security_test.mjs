@@ -472,6 +472,9 @@ async function testChromeFiveLocaleParity() {
   assert.equal(manifest.default_locale, 'zh_CN');
   assert.equal(manifest.name, '__MSG_extName__');
   assert.equal(manifest.description, '__MSG_extDescription__');
+  assert.deepEqual(manifest.commands._execute_action.suggested_key,
+    { default: 'Ctrl+Shift+9', mac: 'Command+Shift+9' });
+  assert.equal(manifest.action.default_popup, 'popup/popup.html');
 
   const dirs = ['zh_CN', 'zh_TW', 'en', 'ja', 'ru'];
   let baseKeys = null;

@@ -1,31 +1,9 @@
 import KeyfoldCore
 import SwiftUI
 
-/// Top-level tabs. AutoFill preview lives under Security; search is the system search tab,
-/// which iOS 26 and later shows as a separate glass button beside the tab bar.
+/// Settings follows Vault. Search has its own button beside the two tabs.
 public enum KeyfoldTab: Hashable, CaseIterable {
-    case vault
-    case sync
-    case security
-    case search
-
-    var title: String {
-        switch self {
-        case .vault: return kfTr("ui.tabVault")
-        case .sync: return kfTr("sync.tab")
-        case .security: return kfTr("ui.tabSecurity")
-        case .search: return kfTr("app.search")
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .vault: return "key"
-        case .sync: return "arrow.triangle.2.circlepath"
-        case .security: return "lock.shield"
-        case .search: return "magnifyingglass"
-        }
-    }
+    case vault, settings, search
 }
 
 /// Top-level iOS app shell: system `TabView` (Liquid Glass on iOS 26+) and automatic Privacy Shield.
@@ -34,12 +12,13 @@ public struct KeyfoldRootView: View {
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
     @Environment(\.scenePhase) private var scenePhase
 
+    @AppStorage(KeyfoldAppearance.preference) private var appearance = KeyfoldAppearance.system
+    @State private var openPairedSync = false
     @State private var selectedTab: KeyfoldTab = .vault
     @State private var showWelcomeOverride: Bool = false
     @State private var showCreateWizard: Bool = false
     @State private var showImportPairing: Bool = false
     @State private var showImportRecovery: Bool = false
-    @State private var showIdentitySwitcher: Bool = false
 
     public init(vault: VaultController = VaultController(), initialTab: KeyfoldTab = .vault) {
         _vault = StateObject(wrappedValue: vault)
@@ -77,18 +56,7 @@ public struct KeyfoldRootView: View {
         .sheet(isPresented: $showImportRecovery) {
             RecoveryView(vault: vault)
         }
-        .sheet(isPresented: $showIdentitySwitcher) {
-            IdentitySwitcherSheet(
-                vault: vault,
-                isFromUnlockScreen: false,
-                onAddNewIdentity: {
-                    showIdentitySwitcher = false
-                    showWelcomeOverride = true
-                }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
+        .preferredColorScheme(appearance.colorScheme)
         .environment(\.locale, i18n.effectiveFoundationLocale)
         .handleKeyfoldCredentialExchange(vault: vault)
         .task(id: vault.hasLANPeers ? vault.activeProfile?.id : nil) { await vault.prepareForLANSync() }
@@ -96,7 +64,8 @@ public struct KeyfoldRootView: View {
         .onChange(of: vault.lastPairedNotice) { _, notice in
             if notice != nil {
                 showWelcomeOverride = false
-                selectedTab = .sync
+                selectedTab = .settings
+                openPairedSync = true
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -110,11 +79,12 @@ public struct KeyfoldRootView: View {
                     vault.cancelReceivingPairing()
                     showImportPairing = false
                 }
-                if vault.isUnlocked {
+                if vault.isUnlocked || vault.isBusy {
                     vault.lockCurrentSession()
                     vault.isPrivacyShieldActive = true
                 }
             case .active:
+                vault.refreshBiometricQuickUnlockFlag()
                 if !vault.isUnlocked {
                     vault.isPrivacyShieldActive = false
                 }
@@ -145,37 +115,35 @@ public struct KeyfoldRootView: View {
             )
         } else {
             TabView(selection: $selectedTab) {
-                Tab(KeyfoldTab.vault.title, systemImage: KeyfoldTab.vault.symbol, value: KeyfoldTab.vault) {
+                Tab(kfTr("ui.tabVault"), systemImage: "key", value: KeyfoldTab.vault) {
                     VaultHomeView(
                         vault: vault,
-                        onOpenSyncTab: { selectedTab = .sync },
+                        onReceiveIdentity: receiveIdentity,
                         onAddNewIdentity: { showWelcomeOverride = true }
                     )
                 }
-                Tab(KeyfoldTab.sync.title, systemImage: KeyfoldTab.sync.symbol, value: KeyfoldTab.sync) {
-                    SyncHubView(
+                Tab(kfTr("settings.title"), systemImage: "gearshape", value: KeyfoldTab.settings) {
+                    IdentitySettingsView(
                         vault: vault,
+                        openSync: $openPairedSync,
                         onAddNewIdentity: { showWelcomeOverride = true },
                         onReceiveIdentity: receiveIdentity
                     )
                 }
-                Tab(KeyfoldTab.security.title, systemImage: KeyfoldTab.security.symbol, value: KeyfoldTab.security) {
-                    IdentitySettingsView(
-                        vault: vault,
-                        onAddNewIdentity: { showWelcomeOverride = true }
-                    )
-                }
-                Tab(value: KeyfoldTab.search, role: .search) {
+                Tab(kfTr("app.search"), systemImage: "magnifyingglass", value: KeyfoldTab.search) {
                     VaultSearchView(vault: vault)
                 }
             }
+            .environment(\.mobileSelection, $selectedTab)
+            .id(vault.unlockSessionID)
             .tint(Indigo21.brand)
         }
     }
 }
 
 /// Privacy Shield Curtain matching `flows.js` (`screens.privacy`).
-private struct PrivacyShieldScreen: View {
+struct PrivacyShieldScreen: View {
+    var preview = false
     let onReturn: () -> Void
 
     var body: some View {
@@ -192,12 +160,12 @@ private struct PrivacyShieldScreen: View {
                 HStack(spacing: 5) {
                     Image(systemName: "lock")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("保险库已锁定")
+                    Text(preview ? kfTr("settings.shield") : "保险库已锁定")
                         .font(.system(size: 15))
                 }
                 .foregroundStyle(Indigo21.sub)
                 Spacer()
-                Button("返回解锁", action: onReturn)
+                Button(preview ? kfTr("settings.previewDone") : "返回解锁", action: onReturn)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Indigo21.brand)
                     .padding(.bottom, 26)
@@ -206,3 +174,81 @@ private struct PrivacyShieldScreen: View {
         }
     }
 }
+
+extension EnvironmentValues {
+    @Entry var mobileSelection: Binding<KeyfoldTab>? = nil
+}
+
+extension View {
+    /// Attach to the first screen in each stack so a push naturally replaces the dock.
+    func mobileDock(vault: VaultController) -> some View {
+        #if os(iOS)
+        self.toolbar(.hidden, for: .tabBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                MobileDock(alerts: vault.conflicts.count + (vault.activeProfile?.missingParentHex == nil ? 0 : 1))
+            }
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct MobileDock: View {
+    @Environment(\.mobileSelection) private var selection
+    let alerts: Int
+
+    var body: some View {
+        if let selection {
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    tab(.vault, icon: "key", title: kfTr("ui.tabVault"), selection: selection)
+                    tab(.settings, icon: "gearshape", title: kfTr("settings.title"), selection: selection)
+                }
+                .padding(5)
+                .keyfoldGlass(in: Capsule())
+
+                let active = selection.wrappedValue == .search
+                Button { selection.wrappedValue = .search } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(active ? Indigo21.brand : Indigo21.ink)
+                        .frame(width: 64, height: 64)
+                        .background(active ? Indigo21.tint : .clear, in: Circle())
+                        .contentShape(Circle())
+                        .keyfoldGlass(in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(kfTr("app.search"))
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 5)
+            .frame(maxWidth: 460)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func tab(_ target: KeyfoldTab, icon: String, title: String, selection: Binding<KeyfoldTab>) -> some View {
+        let active = selection.wrappedValue == target
+        let badge = target == .settings && alerts > 0
+        return Button { selection.wrappedValue = target } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 21, weight: .medium))
+                    .overlay(alignment: .topTrailing) {
+                        if badge { Circle().fill(Indigo21.danger).frame(width: 9, height: 9).offset(x: 5, y: -2) }
+                    }
+                Text(title).font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(active ? Indigo21.brand : Indigo21.ink)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(active ? Indigo21.tint : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(badge ? "\(alerts)" : "")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+#endif

@@ -10,11 +10,42 @@
 | --- | --- |
 | [core/crypto](../core/crypto/src/) | 密钥派生、密钥包装、对象加密、设备配对、签名、通行密钥与验证码 |
 | [core/sync](../core/sync/src/) | 跟踪已认证的版本和父版本，识别历史缺口、重复版本和并发分支 |
+| [core/shortcuts](../core/shortcuts/src/) | 桌面快捷键的默认组合、保留键和跨操作冲突校验 |
 | [core/migration](../core/migration/src/) | 格式转换、网址和连接参数解析、导入预览、判重、提交及源文件校验 |
 | [core/ffi](../core/ffi/include/keyfold_ffi.h) | 为 Apple 的 Swift 和 Android 的 JNI 封装提供 C 接口 |
 | [Apple](../apps/apple/) · [Android](../apps/android/) · [Windows](../apps/windows/) | 界面、本地化、钥匙串或系统密钥存储、生物识别、凭据提供方、文件选择、持久化和生命周期。Windows 直接依赖 core crate |
 | [浏览器扩展](../apps/browser/chrome/) · [本机消息宿主](../core/native-host/src/) · [命令行](../core/cli/src/) | 扩展经本机消息宿主转发，命令行用独立的本地通道。两者的授权与凭据操作由桌面端处理 |
 | [同步中心](../server/syncd/README.md) | 通过[密文交换接口](../protocol/README.md)列出、读取、追加对象。部署见[群晖](../deploy/synology/README.md)和[容器](../deploy/container/README.md) |
+
+### 本机快速解锁
+
+[共享策略](../core/crypto/src/quick_unlock.rs) 定义验证方式、可选时长、到期判断和本机授权格式。Windows 直接调用，Apple 使用 C ABI，Android 经 JNI 调用同一组 `keyfold_quick_info` 和 `keyfold_quick_action`。设置由控制器按库和本机读取。同步、导出和网页前端不接收快速解锁密钥。
+
+首次启用时把根密钥与随机授权标识交给系统保护。另存带认证标签的本机授权记录，包含同一标识、验证方式、时长和上次主密码验证时间。主密码开库后只能为匹配的记录续期，无需重新访问系统保护的秘密。系统验证后使用当前密码封装和授权记录在 core 取回根密钥，复用主密码开库的状态重建与会话安装流程。
+
+| 端 | 系统接口和存储 |
+| --- | --- |
+| [Apple](../apps/apple/Sources/KeyfoldCore/KeychainStore.swift) | 共享钥匙串访问组，分开存放本机授权记录与受访问控制的秘密。新建 `LAContext` 读取秘密。主应用和自动填充使用同一控制器逻辑 |
+| [Android](../apps/android/app/src/main/java/app/keyfold/android/core/DeviceUnlock.kt) | Android Keystore 的每次认证 AES-GCM 密钥，`BiometricPrompt.CryptoObject` 绑定加解密操作。授权记录、密钥别名标识、IV 和密文用 `AtomicFile` 存在 `noBackupFilesDir` |
+| [Windows](../apps/windows/src/device_unlock.rs) | Microsoft Passport 密钥存储提供程序管理本机 RSA 密钥。CNG 用 OAEP-SHA256 保护秘密。桌面服务只向界面提供设置状态，用当前身份与会话编号约束设置和解锁请求 |
+
+桌面解锁窗口只在前台显示、切回前台或更换身份时请求自动验证。窗口在调用系统前记下本次锁定会话，避免系统弹窗交还焦点时重复验证。刷新、主动锁定、打开偏好设置均不发起验证。手动提交时，已输入的主密码优先，空输入可重试有效的系统验证。
+
+桌面锁屏和休眠走现有锁库逻辑。Mac 监听工作区与锁屏通知，Windows 的原生消息线程接收会话和电源消息并通知窗口清空显示。
+
+### 移动端设置
+
+[iOS](../apps/apple/Sources/KeyfoldUI/RootAppView.swift) 在每个标签的 `NavigationStack` 根页显示底栏。「设置」和保险库状态入口分别压入同一个 `SyncHubView`。[Android](../apps/android/app/src/main/java/app/keyfold/android/ui/KeyfoldAndroidApp.kt) 在当前标签内用 `SettingsNavigation` 保存子页路径，锁定或切换身份时重置。系统返回和页头返回共用同一路径。两端的设置页面都从当前身份和控制器读取状态，外观偏好只写入本机。
+
+### 桌面快捷键
+
+[Mac](../apps/apple/Sources/KeyfoldUI/MacAppViews.swift) 的 `NavigationSplitView` 和 [Windows](../apps/windows/ui/app.js) 的 `workspace` 复用主窗口的中栏和详情栏。左栏入口、应用菜单和快捷键共用设置导航。Mac 用 [MacSettingsPage](../apps/apple/Sources/KeyfoldUI/MacSettingsView.swift) 表示分类，Windows 用 `settingsGroups` 声明可选页面。同步与迁移的直达入口指定对应分类。锁定时清空上次选择，欢迎页和解锁页只能进入本机偏好。切换分类时取消快捷键录入，导入期间继续使用原有操作限制。
+
+语言和外观只写入本机偏好，Mac 使用用户默认设置，Windows 经已认证的 `/api/preferences` 写入 `ui-preferences.json`，避免本地服务重启换端口后丢失选择。
+
+[Mac](../apps/apple/Sources/KeyfoldCore/MacShortcuts.swift) 通过 FFI、[Windows](../apps/windows/src/shortcuts.rs) 直接调用共享规则。窗口内的设置键由 core 保留。全局打开设置的绑定追加在 v1 的末尾，读取旧配置时保留已有按键和清除状态。两端把按键组合保存在本机偏好中，和身份、同步数据分开。录入时只在当前窗口接收按键。系统全局热键由 Mac 的 `RegisterEventHotKey` 和 Windows 的 `RegisterHotKey` 注册。更换绑定时先尝试注册新键，成功后释放旧键。
+
+全局锁定直接调用桌面端已有的会话锁定入口。Windows 原生线程执行锁定后，通过现有桌面服务的已认证长轮询通知各窗口清空界面。浏览器扩展使用 `_execute_action` 打开当前站点的选择界面，按键分配由浏览器管理。
 
 ## 保险库与同步
 

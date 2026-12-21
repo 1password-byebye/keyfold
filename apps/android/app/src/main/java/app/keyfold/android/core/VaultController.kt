@@ -1,5 +1,6 @@
 package app.keyfold.android.core
 
+import android.app.Activity
 import android.content.Context
 import android.os.Build
 import com.google.gson.Gson
@@ -75,6 +76,11 @@ class VaultController(
     private val syncMutex = Mutex()
 
     private var catalogError: Exception? = null
+    @Volatile private var passwordVerifiedAt = 0L
+    internal val canConfigureQuickUnlock get() = passwordVerifiedAt > 0L
+    internal fun deviceUnlock(profile: IdentityProfile): DeviceUnlock? =
+        appContext?.let { DeviceUnlock(it, profile.spaceIDString) }
+
     @Volatile private var activeRootKey: MutableSecretBox? = null
 
     @Synchronized private fun lanIdentities(): List<LanIdentity> {
@@ -660,7 +666,6 @@ class VaultController(
      * at its next operation.
      */
     internal fun beginImport(expectedSessionEpoch: Long): Any {
-        fun sessionEnded() = VaultActionException(VaultActionException.Kind.LOCKED, "Session locked or switched")
         // Under the monitor, so an edit that is half way through its records finishes first.
         val hold = synchronized(this) {
             val profile = activeProfile
@@ -1542,6 +1547,7 @@ class VaultController(
 
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(rootKey)
+            passwordVerifiedAt = QuickPolicy.now()
             Arrays.fill(rootKey, 0)
 
             _uiState.update {
@@ -1580,39 +1586,65 @@ class VaultController(
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
         if (newPassword.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_PASSWORD)
+        val epoch = currentSessionEpoch()
+        val original = storage.loadWrappedRootKey(profile.spaceIDString)
 
         _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
         try {
-            val secretKey = secretStore.loadSecretKey(profile.vaultID)
-            val existingEnvelope = storage.loadWrappedRootKey(profile.spaceIDString)
-
-            val newEnvelope = withContext(Dispatchers.Default) {
-                try {
-                    val unwrapped = try {
-                        RustCryptoCore.unwrapRootKey(existingEnvelope, currentPassword, secretKey, profile.vaultID)
-                    } catch (_: Exception) {
-                        throw VaultActionException(VaultActionException.Kind.WRONG_CURRENT_PASSWORD, "当前主密码验证失败")
-                    }
-                    try {
-                        RustCryptoCore.wrapRootKey(
-                            rootKey = unwrapped.rootKey,
-                            masterPassword = newPassword,
-                            secretKey = secretKey,
-                            vaultId = profile.vaultID,
-                            generation = unwrapped.generation
-                        )
-                    } finally {
-                        Arrays.fill(unwrapped.rootKey, 0)
-                    }
-                } finally {
-                    Arrays.fill(secretKey, 0)
-                }
+            val newEnvelope = withVerifiedMasterPassword(profile, currentPassword) { unwrapped, secretKey ->
+                RustCryptoCore.wrapRootKey(
+                    rootKey = unwrapped.rootKey,
+                    masterPassword = newPassword,
+                    secretKey = secretKey,
+                    vaultId = profile.vaultID,
+                    generation = unwrapped.generation
+                )
             }
-            storage.saveWrappedRootKey(newEnvelope, profile.spaceIDString)
+            synchronized(this) {
+                if (currentProfileIdForSession(epoch) != profile.id ||
+                    !storage.loadWrappedRootKey(profile.spaceIDString).contentEquals(original)) throw sessionEnded()
+                storage.saveWrappedRootKey(newEnvelope, profile.spaceIDString)
+                runCatching { deviceUnlock(profile)?.remove() }
+                passwordVerifiedAt = QuickPolicy.now()
+            }
             _uiState.update { it.copy(isBusy = false) }
         } catch (e: Exception) {
             _uiState.update { it.copy(isBusy = false, lastErrorMessage = e.message) }
             throw e
+        }
+    }
+
+    private suspend fun <T> withVerifiedMasterPassword(
+        profile: IdentityProfile,
+        password: String,
+        action: (UnwrappedRootKey, ByteArray) -> T
+    ): T = withContext(Dispatchers.Default) {
+        val existingEnvelope = storage.loadWrappedRootKey(profile.spaceIDString)
+        val secretKey = secretStore.loadSecretKey(profile.vaultID)
+        try {
+            val unwrapped = try {
+                RustCryptoCore.unwrapRootKey(existingEnvelope, password, secretKey, profile.vaultID)
+            } catch (_: Exception) {
+                throw VaultActionException(VaultActionException.Kind.WRONG_CURRENT_PASSWORD, "当前主密码验证失败")
+            }
+            try {
+                action(unwrapped, secretKey)
+            } finally {
+                Arrays.fill(unwrapped.rootKey, 0)
+            }
+        } finally {
+            Arrays.fill(secretKey, 0)
+        }
+    }
+
+    /** The asynchronous password check only authorizes the session that requested it. */
+    internal suspend fun verifiedEmergencyKit(password: String): EmergencyKitDocumentPayload? {
+        val epoch = currentSessionEpoch()
+        val profile = activeProfile ?: return null
+        if (password.isEmpty() || currentProfileIdForSession(epoch) != profile.id) return null
+        withVerifiedMasterPassword(profile, password) { _, _ -> Unit }
+        return synchronized(this) {
+            if (currentProfileIdForSession(epoch) == profile.id) loadEmergencyKitPayloadForActiveProfile() else null
         }
     }
 
@@ -1705,12 +1737,46 @@ class VaultController(
 
     // MARK: - Stage 2: Multi-Identity Unlock & Strict Wipe on Switch
 
-    suspend fun unlockSelectedIdentity(masterPassword: String): Boolean {
+    private fun sessionEnded() = VaultActionException(VaultActionException.Kind.LOCKED, "Session locked or switched")
+
+    internal suspend fun configureQuickUnlock(activity: Activity, mode: Int, hours: Int) {
+        val epoch = currentSessionEpoch()
+        val profile = activeProfile ?: throw sessionEnded()
+        val store = deviceUnlock(profile) ?: throw sessionEnded()
+        synchronized(this) {
+            if (currentProfileIdForSession(epoch) != profile.id) throw sessionEnded()
+            if (mode == 0) {
+                store.remove()
+                return
+            }
+            check(canConfigureQuickUnlock)
+        }
+        if (Build.VERSION.SDK_INT < 28) throw sessionEnded()
+        val envelope = storage.loadWrappedRootKey(profile.spaceIDString)
+        store.enroll(activity, mode) { seal ->
+            synchronized(this) {
+                if (currentProfileIdForSession(epoch) != profile.id ||
+                    !storage.loadWrappedRootKey(profile.spaceIDString).contentEquals(envelope)) throw sessionEnded()
+                val root = activeRootKey ?: throw sessionEnded()
+                val pair = root.withBytes {
+                    KeyfoldNative.quickAction(1, mode, hours, passwordVerifiedAt, QuickPolicy.now(), byteArrayOf(), it, envelope)
+                }
+                try { seal(pair) } finally { pair.fill(0) }
+            }
+        }
+    }
+
+    suspend fun unlockSelectedIdentity(masterPassword: String): Boolean = unlock(masterPassword, null)
+
+    internal suspend fun unlockWithDevice(activity: Activity): Boolean = unlock(null, activity)
+
+    private suspend fun unlock(masterPassword: String?, activity: Activity?): Boolean {
         val profile = activeProfile ?: run {
             _uiState.update { it.copy(lastErrorMessage = "未选择要解锁的身份") }
             return false
         }
-        if (masterPassword.isEmpty()) {
+        if (_uiState.value.isBusy || _uiState.value.isUnlocked) return false
+        if (masterPassword != null && masterPassword.isEmpty()) {
             _uiState.update { it.copy(lastErrorMessage = "请输入主密码") }
             return false
         }
@@ -1718,40 +1784,50 @@ class VaultController(
         val startedEpoch = sessionEpoch.get()
         val startedProfileId = profile.id
         _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
+        val device = deviceUnlock(profile)
+        val record = if (activity != null) device?.read() else null
+        var pending: ByteArray? = null
         return try {
-            val secretKey = secretStore.loadSecretKey(profile.vaultID)
             val wrappedEnvelope = storage.loadWrappedRootKey(profile.spaceIDString)
-
-            val (rootKey, state) = withContext(Dispatchers.Default) {
+            val unwrapped = if (activity != null) {
+                if (Build.VERSION.SDK_INT < 28 || device == null || record == null) throw sessionEnded()
+                UnwrappedRootKey(device.open(activity, record, wrappedEnvelope), profile.keyGeneration)
+            } else {
+                val secretKey = secretStore.loadSecretKey(profile.vaultID)
                 try {
-                    val unwrapped = RustCryptoCore.unwrapRootKey(
-                        envelope = wrappedEnvelope,
-                        masterPassword = masterPassword,
-                        secretKey = secretKey,
-                        expectedVaultId = profile.vaultID
-                    )
-                    val reconstructed = SyncEngine.reconstructVaultState(
-                        rootKey = unwrapped.rootKey,
-                        vaultId = profile.vaultID,
-                        generation = unwrapped.generation,
-                        spaceId = profile.spaceIDString,
-                        storage = storage
-                    )
-                    unwrapped.rootKey to reconstructed
+                    withContext(Dispatchers.Default) {
+                        RustCryptoCore.unwrapRootKey(wrappedEnvelope, requireNotNull(masterPassword), secretKey, profile.vaultID)
+                            .also { pending = it.rootKey }
+                    }
                 } finally {
-                    Arrays.fill(secretKey, 0)
+                    secretKey.fill(0)
                 }
+            }
+            val rootKey = unwrapped.rootKey
+            pending = rootKey
+            val state = withContext(Dispatchers.Default) {
+                SyncEngine.reconstructVaultState(
+                    rootKey = rootKey, vaultId = profile.vaultID, generation = unwrapped.generation,
+                    spaceId = profile.spaceIDString, storage = storage
+                )
             }
 
             // Atomically verify no lock or identity switch occurred while Argon2id/reconstruction ran.
             val installed = synchronized(this) {
-                if (sessionEpoch.get() != startedEpoch || _uiState.value.selectedProfileId != startedProfileId) {
+                if (sessionEpoch.get() != startedEpoch || _uiState.value.selectedProfileId != startedProfileId ||
+                    !storage.loadWrappedRootKey(profile.spaceIDString).contentEquals(wrappedEnvelope) ||
+                    (record != null && device?.current(record) != true)) {
                     Arrays.fill(rootKey, 0)
-                    _uiState.update { it.copy(isBusy = false) }
+                    if (sessionEpoch.get() == startedEpoch && activeProfile?.id == startedProfileId) {
+                        val message = if (record?.remaining == 0) "quick.expired" else "quick.failed"
+                        _uiState.update { it.copy(isBusy = false, lastErrorMessage = KeyfoldI18n.tr(appContext, message)) }
+                    }
                     false
                 } else {
                     activeRootKey?.wipe()
                     activeRootKey = MutableSecretBox(rootKey)
+                    passwordVerifiedAt = if (masterPassword != null) QuickPolicy.now() else 0L
+                    if (masterPassword != null) runCatching { device?.renew(rootKey, wrappedEnvelope) }
                     Arrays.fill(rootKey, 0)
                     sessionEpoch.incrementAndGet()
 
@@ -1798,20 +1874,20 @@ class VaultController(
             }
             lanServer?.advertise(advertisement())
             true
-        } catch (e: KeyfoldCryptoException) {
-            val msg = if (e.code == KF_ERR_AUTH_FAILED) {
-                KeyfoldI18n.tr(appContext, "auth.errWrongPw")
-            } else {
-                "无法解锁。${e.message}"
-            }
-            _uiState.update { it.copy(isBusy = false, lastErrorMessage = msg) }
-            false
-        } catch (e: KeystoreNotFoundException) {
-            _uiState.update { it.copy(isBusy = false, lastErrorMessage = e.message) }
-            false
         } catch (e: Exception) {
-            _uiState.update { it.copy(isBusy = false, lastErrorMessage = "无法解锁。${e.message}") }
+            val message = when {
+                activity != null -> KeyfoldI18n.tr(appContext, if (record?.remaining == 0) "quick.expired" else "quick.failed")
+                e is KeyfoldCryptoException && e.code == KF_ERR_AUTH_FAILED -> KeyfoldI18n.tr(appContext, "auth.errWrongPw")
+                e is KeystoreNotFoundException -> e.message
+                else -> "无法解锁。${e.message}"
+            }
+            if (sessionEpoch.get() == startedEpoch) {
+                _uiState.update { it.copy(isBusy = false, lastErrorMessage = message) }
+            }
+            if (e is kotlinx.coroutines.CancellationException) throw e
             false
+        } finally {
+            pending?.fill(0)
         }
     }
 
@@ -1832,6 +1908,7 @@ class VaultController(
         manualPeers.value = emptyList()
         activeRootKey?.wipe()
         activeRootKey = null
+        passwordVerifiedAt = 0L
         cancelReceivingPairing()
         _uiState.update {
             it.copy(
@@ -3302,11 +3379,13 @@ class VaultController(
             }
 
             storage.saveWrappedRootKey(wrappedRootKeyEnvelope, profile.spaceIDString)
+            runCatching { deviceUnlock(profile)?.remove() }
             val persistedProfiles = storage.upsertProfileAtomically(secretStore, profile)
 
             if (_uiState.value.selectedProfileId != profile.id) lockCurrentSession()
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(rootKey)
+            passwordVerifiedAt = QuickPolicy.now()
             Arrays.fill(rootKey, 0)
 
             _uiState.update {

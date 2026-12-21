@@ -609,7 +609,7 @@
     "message": "平文読み取り（kf read / --reveal）は毎回確認する"
   },
   "cli_approveBiometry": {
-    "message": "生体認証で承認"
+    "message": "デバイス認証で承認"
   },
   "cli_approvePassword": {
     "message": "確認して承認"
@@ -757,6 +757,105 @@
   },
   "cli_windowEveryTime": {
     "message": "毎回確認"
+  },
+  "desktop_browserHint": {
+    "message": "インストールと接続管理"
+  },
+  "desktop_browserIntro": {
+    "message": "ブラウザを選択して Keyfold への接続を管理します。"
+  },
+  "desktop_browserKeys": {
+    "message": "自動入力のショートカットはブラウザで管理します。"
+  },
+  "desktop_cliHint": {
+    "message": "権限とセッション"
+  },
+  "desktop_collapse": {
+    "message": "閉じる"
+  },
+  "desktop_connect": {
+    "message": "ハブに接続"
+  },
+  "desktop_fillIntro": {
+    "message": "Web サイトやアプリでのログイン情報の入力方法を選択します。"
+  },
+  "desktop_generalIntro": {
+    "message": "このデバイスの Keyfold をカスタマイズします。"
+  },
+  "desktop_hub": {
+    "message": "同期ハブを介して別の時間に暗号化された更新を送受信できます。"
+  },
+  "desktop_hubToken": {
+    "message": "デバイストークン（マスターパスワードは入力しないでください）"
+  },
+  "desktop_identity": {
+    "message": "ID の管理"
+  },
+  "desktop_integrations": {
+    "message": "拡張機能と移行"
+  },
+  "desktop_keysHint": {
+    "message": "グローバルとウインドウ内"
+  },
+  "desktop_kinds": {
+    "message": "種類別"
+  },
+  "desktop_language": {
+    "message": "表示言語"
+  },
+  "desktop_localHint": {
+    "message": "別の端末とペアリングするか、同期ハブに接続できます。"
+  },
+  "desktop_macFillHint": {
+    "message": "システムとブラウザ拡張機能"
+  },
+  "desktop_manageBrowser": {
+    "message": "ブラウザ拡張機能を管理"
+  },
+  "desktop_manageKeys": {
+    "message": "ショートカットを管理"
+  },
+  "desktop_migrationHint": {
+    "message": "項目の読み込みと書き出し"
+  },
+  "desktop_multi": {
+    "message": "複数のアカウント"
+  },
+  "desktop_nearby": {
+    "message": "同じネットワークのデバイス間で直接転送します。"
+  },
+  "desktop_openExtension": {
+    "message": "Keyfold 拡張機能を開く"
+  },
+  "desktop_pair": {
+    "message": "ペアリング"
+  },
+  "desktop_securityHint": {
+    "message": "パスワード、緊急キット、信頼済み端末"
+  },
+  "desktop_securityIntro": {
+    "message": "「{name}」のロック解除、復旧情報、デバイスを管理します。"
+  },
+  "desktop_separate": {
+    "message": "個人と仕事の項目を分けて管理します。"
+  },
+  "desktop_syncHint": {
+    "message": "デバイスのペアリングと同期ハブ"
+  },
+  "desktop_syncIntro": {
+    "message": "デバイス間で項目を同期する方法を選択します。"
+  },
+  "desktop_trusted": {
+    "message": "信頼済みデバイス"
+  },
+  "desktop_unbound": {
+    "message": "接続を解除しました。アクセス権の取り消しは同期ハブで行ってください。"
+  },
+  "desktop_view": {
+    "message": "表示"
+  },
+  "desktop_winFillHint": {
+    "message": "ブラウザの入力ショートカット"
   },
   "dev_apiKeyOptionalHint": {
     "message": "例：AKIA...（単一トークンは空欄可）"
@@ -2086,6 +2185,279 @@
   },
   "perm_mac_screenCapture": {
     "message": "画面の選択範囲からQRコードを読み取ります。処理はMac上で行い、映像を録画したりアップロードしたりしません。"
+  },
+  "quick_android": {
+    "message": "画面ロックのパスワード、PIN、パターン"
+  },
+  "quick_credential": {
+    "message": "デバイスのパスコードで解除"
+  },
+  "quick_either": {
+    "message": "デバイス認証で解除"
+  },
+  "quick_expired": {
+    "message": "期限が切れました。マスターパスワードを入力してください。"
+  },
+  "quick_failed": {
+    "message": "デバイス認証を完了できませんでした。再試行するか、マスターパスワードを使用してください。"
+  },
+  "quick_h168": {
+    "message": "7 日"
+  },
+  "quick_h24": {
+    "message": "1 日"
+  },
+  "quick_h336": {
+    "message": "14 日"
+  },
+  "quick_h720": {
+    "message": "30 日"
+  },
+  "quick_h8": {
+    "message": "8 時間"
+  },
+  "quick_hello": {
+    "message": "Windows Hello"
+  },
+  "quick_helloHint": {
+    "message": "Windows Hello の顔、指紋、PIN を使用します。"
+  },
+  "quick_hint": {
+    "message": "このデバイスの現在のアカウントにのみ適用されます。毎回システム認証が必要です。期限は最後にマスターパスワードを入力した時点から数えます。"
+  },
+  "quick_ios": {
+    "message": "デバイスのパスコード"
+  },
+  "quick_mac": {
+    "message": "Mac のログインパスワード"
+  },
+  "quick_off": {
+    "message": "クイックロック解除をオフにする"
+  },
+  "quick_passwordFirst": {
+    "message": "方法や期限の変更には、一度ロックしてマスターパスワードで解除してください。"
+  },
+  "quick_period": {
+    "message": "マスターパスワードの再入力"
+  },
+  "quick_reason": {
+    "message": "本人確認を行い Keyfold のロックを解除"
+  },
+  "quick_setupFailed": {
+    "message": "設定できません。システムのログインと生体認証の設定を確認してください。"
+  },
+  "quick_title": {
+    "message": "クイックロック解除"
+  },
+  "settings_appearance": {
+    "message": "外観"
+  },
+  "settings_autoLock": {
+    "message": "自動ロック"
+  },
+  "settings_background": {
+    "message": "バックグラウンド時"
+  },
+  "settings_biometric": {
+    "message": "生体認証"
+  },
+  "settings_configure": {
+    "message": "同期を設定"
+  },
+  "settings_current": {
+    "message": "このデバイス"
+  },
+  "settings_dark": {
+    "message": "ダーク"
+  },
+  "settings_data": {
+    "message": "データ管理"
+  },
+  "settings_deviceCount": {
+    "message": "{count} 台"
+  },
+  "settings_devices": {
+    "message": "認証済みデバイス"
+  },
+  "settings_devicesRecords": {
+    "message": "デバイスと項目"
+  },
+  "settings_failed": {
+    "message": "設定を保存できませんでした。もう一度お試しください。"
+  },
+  "settings_fillKeys": {
+    "message": "自動入力とパスキー"
+  },
+  "settings_general": {
+    "message": "一般"
+  },
+  "settings_generalHint": {
+    "message": "言語と外観"
+  },
+  "settings_hubHint": {
+    "message": "同時に接続する必要はありません"
+  },
+  "settings_kit": {
+    "message": "緊急キット"
+  },
+  "settings_kitHint": {
+    "message": "復元用に別の場所に保管してください。"
+  },
+  "settings_lanRetry": {
+    "message": "ローカル同期を利用できません。「設定 → デバイスの同期」から再試行してください。"
+  },
+  "settings_light": {
+    "message": "ライト"
+  },
+  "settings_local": {
+    "message": "このデバイスのみ"
+  },
+  "settings_localShort": {
+    "message": "ローカルのみ"
+  },
+  "settings_lockedHint": {
+    "message": "ロック解除後に変更と競合を確認"
+  },
+  "settings_methods": {
+    "message": "同期方法"
+  },
+  "settings_migration": {
+    "message": "データ移行"
+  },
+  "settings_nearbyHint": {
+    "message": "同じネットワーク内で直接ペアリング"
+  },
+  "settings_noConflict": {
+    "message": "競合なし"
+  },
+  "settings_options": {
+    "message": "同期オプション"
+  },
+  "settings_paired": {
+    "message": "ペアリング済み、初回の同期待ち"
+  },
+  "settings_preferences": {
+    "message": "環境設定"
+  },
+  "settings_previewDone": {
+    "message": "プレビューを終了"
+  },
+  "settings_protection": {
+    "message": "ロック解除と保護"
+  },
+  "settings_quickUnlock": {
+    "message": "{method} でロック解除"
+  },
+  "settings_receiveHelp": {
+    "message": "このデバイスで受信を開始し、もう一方の同期画面でこのデバイスのコードを選択してください。"
+  },
+  "settings_recovery": {
+    "message": "プロフィールの復元"
+  },
+  "settings_securityStatus": {
+    "message": "このデバイスの保護"
+  },
+  "settings_shield": {
+    "message": "プライバシー画面のプレビュー"
+  },
+  "settings_spaceCopied": {
+    "message": "スペース ID をコピーしました"
+  },
+  "settings_summary": {
+    "message": "保管庫 {vaults} 件 · 項目 {items} 件"
+  },
+  "settings_syncSecurity": {
+    "message": "同期とセキュリティ"
+  },
+  "settings_syncSummary": {
+    "message": "同期の概要"
+  },
+  "settings_syncWith": {
+    "message": "{peer} と照合済み"
+  },
+  "settings_title": {
+    "message": "設定"
+  },
+  "settings_transfer": {
+    "message": "読み込みと書き出し"
+  },
+  "settings_vaultCount": {
+    "message": "{count} 個"
+  },
+  "settings_verify": {
+    "message": "認証して表示"
+  },
+  "settings_verifyFailed": {
+    "message": "緊急キットを開けません。プロフィールとマスターパスワードを確認してください。"
+  },
+  "settings_verifyHint": {
+    "message": "緊急キットを表示するには現在のプロフィールのマスターパスワードを入力してください。"
+  },
+  "shortcut_browser": {
+    "message": "ブラウザの自動入力"
+  },
+  "shortcut_browserHint": {
+    "message": "Chrome または Edge で {keys} を押し、Keyfold からアカウントを選択して入力します。ブラウザの「拡張機能 → キーボード ショートカット」で割り当てを確認、変更できます。"
+  },
+  "shortcut_clear": {
+    "message": "ショートカットを消去"
+  },
+  "shortcut_duplicate": {
+    "message": "別の操作に割り当て済みです。他のキーを選ぶか、先に割り当てを解除してください。"
+  },
+  "shortcut_failed": {
+    "message": "読み込みまたは保存ができません。もう一度お試しください。"
+  },
+  "shortcut_global": {
+    "message": "グローバル · Keyfold の起動中"
+  },
+  "shortcut_hint": {
+    "message": "欄を選び、キーの組み合わせを押します。Esc でキャンセルできます。設定はこの端末のみに保存されます。"
+  },
+  "shortcut_invalid": {
+    "message": "修飾キーと英数字、スペース、記号を組み合わせてください。Shift のみは使えません。"
+  },
+  "shortcut_local": {
+    "message": "Keyfold のウインドウ内"
+  },
+  "shortcut_lock": {
+    "message": "Keyfold をロック"
+  },
+  "shortcut_new": {
+    "message": "項目を追加"
+  },
+  "shortcut_occupied": {
+    "message": "このショートカットは登録できません。別の組み合わせを選んでください。"
+  },
+  "shortcut_quick": {
+    "message": "すべての項目をクイック検索"
+  },
+  "shortcut_record": {
+    "message": "キーを押してください…"
+  },
+  "shortcut_reserved": {
+    "message": "システムや編集で使うキーです。別の組み合わせを選んでください。"
+  },
+  "shortcut_reset": {
+    "message": "初期設定に戻す"
+  },
+  "shortcut_settings": {
+    "message": "設定を開く"
+  },
+  "shortcut_show": {
+    "message": "Keyfold を表示"
+  },
+  "shortcut_space": {
+    "message": "スペース"
+  },
+  "shortcut_title": {
+    "message": "キーボードショートカット"
+  },
+  "shortcut_unlock": {
+    "message": "ショートカットを変更するには Keyfold のロックを解除してください。"
+  },
+  "shortcut_unset": {
+    "message": "未設定"
   },
   "sync_auditLog": {
     "message": "最近の同期履歴"

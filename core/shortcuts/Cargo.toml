@@ -1,0 +1,9 @@
+[package]
+name = "keyfold-shortcuts"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+description = "Keyfold desktop shortcut bindings and validation"
+
+[lints]
+workspace = true

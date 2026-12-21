@@ -344,6 +344,12 @@ svg {
 
 .row-gap { display: flex; gap: 8px; align-items: center; }
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.shortcut-link {
+  width: 100%; border: none; border-bottom: 1px solid var(--line); background: transparent;
+  color: var(--ink); cursor: pointer; font: inherit; font-weight: 600; padding: 0 0 10px; margin-bottom: 10px;
+}
+.shortcut-link kbd { color: var(--brand); background: var(--tint); border-radius: 8px; padding: 5px 8px; font: inherit; }
+.shortcut-link:hover { color: var(--brand); }
 
 .seg { display: flex; background: var(--wash); padding: 3px; border-radius: 11px; margin-bottom: 10px; }
 .seg-btn {

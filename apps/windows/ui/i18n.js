@@ -2,10 +2,9 @@
 'use strict';
 
 window.KeyfoldI18n = (() => {
-  const STORAGE_KEY = 'keyfold_ui_locale';
   const SUPPORTED = ['zh-Hans', 'zh-Hant', 'en', 'ja', 'ru'];
   const cache = {};
-  let pref = localStorage.getItem(STORAGE_KEY) || 'system';
+  let pref = 'system';
   let activeLocale = 'zh-Hans';
   let dict = {};
   let fallbackDict = {};
@@ -76,7 +75,8 @@ window.KeyfoldI18n = (() => {
     });
   }
 
-  async function init() {
+  async function init(language) {
+    if (SUPPORTED.includes(language)) pref = language;
     fallbackDict = await fetchLocale('en').catch(() => ({}));
     activeLocale = resolveLocale(pref);
     dict = await fetchLocale(activeLocale).catch(() => fallbackDict);
@@ -90,9 +90,11 @@ window.KeyfoldI18n = (() => {
 
   async function setLocale(nextPref) {
     pref = nextPref === 'system' || SUPPORTED.includes(nextPref) ? nextPref : 'system';
-    localStorage.setItem(STORAGE_KEY, pref);
-    activeLocale = resolveLocale(pref);
-    dict = await fetchLocale(activeLocale).catch(() => fallbackDict);
+    const requested = resolveLocale(pref);
+    const next = await fetchLocale(requested).catch(() => fallbackDict);
+    if (requested !== resolveLocale(pref)) return;
+    activeLocale = requested;
+    dict = next;
     applyDom();
     listeners.forEach((fn) => fn(activeLocale));
   }

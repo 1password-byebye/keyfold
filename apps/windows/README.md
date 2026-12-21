@@ -4,6 +4,7 @@
 
 ## 完整功能一览（对标 macOS 端 + Windows 专属安全增强）
 
+- 点击左栏底部的「设置」或按 `Ctrl+,` 打开**[设置](../../docs/product.md#桌面快捷键)**，在主窗口管理使用偏好、同步与安全、扩展与迁移。可为锁定、快速搜索、显示窗口和打开设置指定全局快捷键。
 - **多身份隔离保险库**：独立随机 `VaultRootKey` + 256-bit Secret Key（Windows DPAPI `KFDP1` 当前用户绑定保护）+ Argon2id 64 MiB + `KFW1` 封装；切换身份或锁定立即清零内存密钥；支持修改主密码与 14 组离线应急卡（`KF1-...`）恢复。
 - **5 类结构化凭据 + 8 类自定义字段**：
   - 网站登录（精确域名多账号聚合、默认填充账号、防重名保护）
@@ -22,7 +23,7 @@
   - 桌面端内置每用户隔离 **Windows 命名管道 (`\\.\pipe\keyfold-desktop-v1-<user>`, `PIPE_REJECT_REMOTE_CLIENTS`)**，采用 `KFNM1`（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM + 6 位 SAS + 单调递增 64-bit 序号）与 `keyfold-native-host.exe` 通讯。
   - 开启「允许 Chrome 扩展共享桌面已解锁会话」后，在 Windows 桌面端解锁一次即可在 Chrome / Edge 直接自动填充；点击锁定立即同步锁定浏览器。
   - 桌面端关闭时停止访问。连接组件只转发加密消息，不会直接读取密码库。每个浏览器配置首次连接时，需要在扩展中输入桌面端显示的 6 位连接码，之后可自动重连。
-  - 工具栏或侧栏打开 **浏览器扩展**，选择 Google Chrome、Microsoft Edge、Brave 或 Chromium。桌面端启动时自动为当前用户配置连接，无需管理员权限。
+  - 从左栏进入 **设置 → 浏览器扩展**，选择 Google Chrome、Microsoft Edge、Brave 或 Chromium。桌面端启动时自动为当前用户配置连接，无需管理员权限。
 
 ## 安装浏览器扩展
 

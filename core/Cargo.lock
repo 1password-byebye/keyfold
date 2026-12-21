@@ -407,6 +407,7 @@ version = "0.1.0"
 dependencies = [
  "keyfold-crypto",
  "keyfold-migration",
+ "keyfold-shortcuts",
  "keyfold-sync",
  "zeroize",
 ]
@@ -435,6 +436,10 @@ dependencies = [
  "windows-sys",
  "zeroize",
 ]
+
+[[package]]
+name = "keyfold-shortcuts"
+version = "0.1.0"
 
 [[package]]
 name = "keyfold-sync"

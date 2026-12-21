@@ -1015,6 +1015,13 @@ async function runGenerator() {
 }
 
 function renderSecurityTab() {
+  // The browser owns extension shortcuts. It can leave a suggested key unassigned.
+  $('browserShortcut').textContent = t('shortcut.unset');
+  chrome.commands?.getAll(commands => {
+    if (!chrome.runtime.lastError) {
+      $('browserShortcut').textContent = commands.find(item => item.name === '_execute_action')?.shortcut || t('shortcut.unset');
+    }
+  });
   const rows = [
     [t('chrome.connectionMode'), t('chrome.channelDesktop')],
     [t('chrome.deviceName'), appState.desktopDeviceName]
@@ -1435,6 +1442,11 @@ $('btnRegenerate').addEventListener('click', runGenerator);
 $('btnCopyGen').addEventListener('click', () => copySecret($('genPreview').textContent, '生成的密码'));
 
 $('btnReconnectNative').onclick = () => refreshState({ retry: true });
+$('btnBrowserShortcut').onclick = async () => {
+  const url = navigator.userAgent.includes('Edg/') ? 'edge://extensions/shortcuts' : 'chrome://extensions/shortcuts';
+  try { await chrome.tabs.create({ url }); }
+  catch { showToast(url); }
+};
 
 $('autoLockSelect').addEventListener('change', async () => {
   await sendBg({ type: 'POPUP_SET_AUTO_LOCK', minutes: Number($('autoLockSelect').value) });

@@ -57,9 +57,11 @@ public struct KeyfoldLanguageSettingsRow: View {
                 Text(kfTr("lang.label"))
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(Indigo21.ink)
+                #if os(macOS)
                 Text("简中 · 繁中 · EN · 日本語 · Русский")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Indigo21.sub)
+                #endif
             }
             Spacer()
             Picker("", selection: $i18n.selectedLocale) {

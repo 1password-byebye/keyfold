@@ -95,7 +95,7 @@ public struct AutoFillProviderView: View {
     @State private var masterPassword: String = ""
     @State private var revealPassword: Bool = false
     @State private var searchText: String = ""
-    @State private var didAttemptAutoBiometry: Bool = false
+    @State private var automaticUnlockSession: UUID?
     @State private var passkeyError: String?
     @State private var selectedSaveTarget: PasskeySaveTarget = .createNew
     @State private var hasUserPickedSaveTarget: Bool = false
@@ -171,10 +171,7 @@ public struct AutoFillProviderView: View {
             if let ref = requestedRecordRef {
                 vault.selectProfile(bySpaceID: ref.spaceID)
             }
-            if !didAttemptAutoBiometry && !vault.isUnlocked && vault.biometricQuickUnlockEnabled {
-                didAttemptAutoBiometry = true
-                Task { await attemptBiometricUnlock() }
-            }
+            requestAutomaticUnlock()
         }
         .onDisappear {
             masterPassword = ""
@@ -222,6 +219,9 @@ public struct AutoFillProviderView: View {
                             selectedSaveTarget = .createNew
                             passkeyError = nil
                             vault.switchIdentity(to: profile.id)
+                            #if os(macOS)
+                            requestAutomaticUnlock()
+                            #endif
                         } label: {
                             Label(profile.displayName, systemImage: profile.glyph.sfSymbol)
                         }
@@ -278,9 +278,12 @@ public struct AutoFillProviderView: View {
                     .padding(.top, 18)
                 }
 
-                if vault.biometricQuickUnlockEnabled {
+                if vault.quickMode != 0 && !vault.biometricQuickUnlockEnabled && vault.lastErrorMessage == nil {
+                    Text(kfTr("quick.expired")).font(.footnote).foregroundStyle(Indigo21.sub)
+                }
+                if showsSeparateDeviceButton {
                     IndigoPrimaryButton(
-                        kfTr("autofill.unlockWithBiometry"),
+                        vault.quickLabel,
                         systemImage: "faceid",
                         isLoading: vault.isBusy
                     ) {
@@ -302,7 +305,7 @@ public struct AutoFillProviderView: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 16))
                         .foregroundStyle(Indigo21.ink)
-                        .onSubmit { Task { await attemptMasterPasswordUnlock() } }
+                        .onSubmit { Task { await submitUnlock() } }
 
                         Button {
                             revealPassword.toggle()
@@ -323,17 +326,17 @@ public struct AutoFillProviderView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                if !vault.biometricQuickUnlockEnabled {
+                if !showsSeparateDeviceButton {
                     IndigoPrimaryButton(
                         kfTr("auth.unlockBtn"),
                         systemImage: "lock.open",
                         isLoading: vault.isBusy
                     ) {
-                        Task { await attemptMasterPasswordUnlock() }
+                        Task { await submitUnlock() }
                     }
                 } else {
                     IndigoSecondaryButton(kfTr("auth.unlockBtn"), systemImage: "lock.open") {
-                        Task { await attemptMasterPasswordUnlock() }
+                        Task { await submitUnlock() }
                     }
                 }
             }
@@ -593,6 +596,24 @@ public struct AutoFillProviderView: View {
 
     // MARK: - Unlock & Direct Delivery
 
+    private var showsSeparateDeviceButton: Bool {
+        #if os(macOS)
+        false
+        #else
+        vault.biometricQuickUnlockEnabled
+        #endif
+    }
+
+    private func requestAutomaticUnlock() {
+        let session = vault.unlockSessionID
+        guard automaticUnlockSession != session, !vault.isUnlocked, vault.biometricQuickUnlockEnabled else { return }
+        automaticUnlockSession = session
+        Task {
+            guard vault.unlockSessionID == session, masterPassword.isEmpty else { return }
+            await attemptBiometricUnlock()
+        }
+    }
+
     private func attemptBiometricUnlock() async {
         let ok = await vault.unlockSelectedIdentityWithBiometry()
         if ok {
@@ -600,7 +621,14 @@ public struct AutoFillProviderView: View {
         }
     }
 
-    private func attemptMasterPasswordUnlock() async {
+    private func submitUnlock() async {
+        guard !vault.isBusy else { return }
+        #if os(macOS)
+        if masterPassword.isEmpty && vault.biometricQuickUnlockEnabled {
+            await attemptBiometricUnlock()
+            return
+        }
+        #endif
         let pwd = masterPassword
         let ok = await vault.unlockSelectedIdentity(masterPassword: pwd)
         if ok {
@@ -967,12 +995,11 @@ public struct AutoFillProviderView: View {
 }
 
 /// Reusable Indigo 21 card for enabling System AutoFill (`ASSettingsHelper`) and
-/// hardware-biometry Quick Unlock inside iOS & macOS Settings screens.
+/// configuring AutoFill inside iOS and macOS Settings screens.
 public struct AutoFillSettingsCard: View {
     @ObservedObject var vault: VaultController
     @State private var systemAutoFillEnabled: Bool = false
     @State private var statusBanner: String?
-    @State private var isErrorBanner: Bool = false
 
     public init(vault: VaultController) {
         self.vault = vault
@@ -1021,48 +1048,10 @@ public struct AutoFillSettingsCard: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 13)
 
-                InsetDivider(leading: 62)
-
-                // Row 2: Face ID / Touch ID Quick Unlock (zero KDF RAM inside AutoFill Extension)
-                HStack(spacing: 12) {
-                    KeyfoldIconTile("faceid")
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(kfTr("autofill.biometryTitle"))
-                            .font(.system(size: 15.5, weight: .medium))
-                            .foregroundStyle(Indigo21.ink)
-                        Text(kfTr("autofill.biometrySub"))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Indigo21.sub)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { vault.biometricQuickUnlockEnabled },
-                            set: { newValue in
-                                do {
-                                    try vault.setBiometricQuickUnlockEnabled(newValue)
-                                    isErrorBanner = false
-                                    statusBanner = nil
-                                } catch {
-                                    isErrorBanner = true
-                                    statusBanner = error.localizedDescription
-                                }
-                            }
-                        )
-                    )
-                    .labelsHidden()
-                    .tint(Indigo21.brand)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-
                 if systemAutoFillEnabled {
                     InsetDivider(leading: 62)
                     Button {
                         vault.scheduleAutoFillIndexSync()
-                        isErrorBanner = false
                         statusBanner = "✓ \(kfTr("autofill.syncIndexNow"))"
                     } label: {
                         HStack(spacing: 12) {
@@ -1083,14 +1072,13 @@ public struct AutoFillSettingsCard: View {
                     InsetDivider(leading: 16)
                     Text(statusBanner)
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(isErrorBanner ? Indigo21.danger : Indigo21.ok)
+                        .foregroundStyle(Indigo21.ok)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                 }
             }
         }
         .task {
-            vault.refreshBiometricQuickUnlockFlag()
             systemAutoFillEnabled = await AutoFillIdentitySync.isSystemAutoFillEnabled()
         }
     }

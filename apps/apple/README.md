@@ -10,7 +10,7 @@
 - `Sources/KeyfoldUI/`：采用 **Indigo 21（21 号靛蓝）**视觉体系、[冰瓷白指纹锁孔徽标](../../brand/)与原色本地平台图标构建的双平台 SwiftUI 界面，同时提供 iOS 移动端壳（`KeyfoldRootView` + 底部浮动磨砂底栏）、macOS 原生三栏桌面壳（`KeyfoldMacRootView` + 并排双父冲突合并工作台 + 双通道同步中心 + 45 秒临时剪贴板自动清空）与双端 AutoFill 扩展界面（`AutoFillProviderView`）。
 - `Keyfold.xcodeproj`（由 `project.yml` 通过 `xcodegen` 生成）：统一 Apple 双端工程，内置 `KeyfoldiOS`（含真钥匙串测试 `KeyfoldiOSTests`）与 `KeyfoldMac` 两个 Target，在 Xcode 顶部直接切换 Scheme 即可在 iOS 与 macOS 间一键运行调试。
 - `KeyfoldiOS/App/`：iPhone / iPad 入口与权限配置。
-- `KeyfoldMac/App/`：macOS 原生三栏桌面端入口与权限配置（支持快捷键 `⌘N` / `⌘L` / `⌘⇧S` 与局域网直连监听）。
+- `KeyfoldMac/App/` 提供原生三栏桌面端入口、权限配置和局域网直连监听。点击左栏底部的「设置」或按 `⌘,` 打开[设置](../../docs/product.md#桌面快捷键)，在主窗口管理使用偏好、同步与安全、扩展与迁移。
 
 ## Mac 浏览器扩展
 

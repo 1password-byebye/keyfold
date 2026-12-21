@@ -35,10 +35,12 @@ public protocol SecretKeyStore: Sendable {
     func deleteSecretKey(forVaultID vaultID: Data) throws
     func hasSecretKey(forVaultID vaultID: Data) -> Bool
 
-    func saveQuickUnlockRootKey(_ rootKey: Data, forVaultID vaultID: Data) throws
-    func loadQuickUnlockRootKey(forVaultID vaultID: Data, localizedReason: String) throws -> Data
+    func saveQuickUnlockSecret(_ secret: Data, ticket: Data, forVaultID vaultID: Data) throws
+    func loadQuickUnlockSecret(forVaultID vaultID: Data, localizedReason: String) throws -> Data
     func deleteQuickUnlockRootKey(forVaultID vaultID: Data) throws
-    func hasQuickUnlockRootKey(forVaultID vaultID: Data) -> Bool
+    func quickTicket(forVaultID vaultID: Data) -> Data?
+    func renewQuickTicket(_ ticket: Data, replacing previous: Data, forVaultID vaultID: Data)
+    func removeLegacyQuickUnlock(forVaultID vaultID: Data)
 }
 
 /// Production Apple Keychain store enforcing `WhenPasscodeSetThisDeviceOnly`,
@@ -237,166 +239,108 @@ public final class AppleKeychainStore: SecretKeyStore, Sendable {
         return false
     }
 
-    // MARK: - Biometry-Gated Quick Unlock Root Key (Zero-KDF-RAM for AutoFill Extensions)
+    // MARK: - Device unlock. Only the non-secret ticket is readable without a prompt.
 
-    public func saveQuickUnlockRootKey(_ rootKey: Data, forVaultID vaultID: Data) throws {
-        let account = accountName(for: vaultID)
-        try? deleteQuickUnlockRootKey(forVaultID: vaultID)
-
-        let laContext = LAContext()
-        var authError: NSError?
-        let hasBiometry = laContext.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &authError)
-        let hasOwnerAuth = laContext.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError)
-
-        #if !targetEnvironment(simulator)
-        guard hasBiometry || hasOwnerAuth else {
-            throw KeychainError.biometryUnavailable
-        }
-        #endif
-
+    private func quickQuery(_ vaultID: Data, _ suffix: String) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: quickUnlockService,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: rootKey,
-            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+            kSecAttrService as String: quickUnlockService + suffix,
+            kSecAttrAccount as String: accountName(for: vaultID),
+            kSecAttrSynchronizable as String: false,
         ]
         applyAccessGroup(to: &query, includeGroup: true)
-
         #if os(macOS)
         query[kSecUseDataProtectionKeychain as String] = true
         #endif
+        return query
+    }
 
-        var cfErr: Unmanaged<CFError>?
-        let flags: SecAccessControlCreateFlags = hasBiometry ? .biometryCurrentSet : .userPresence
-        if let access = SecAccessControlCreateWithFlags(
-            kCFAllocatorDefault,
-            kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-            flags,
-            &cfErr
-        ) {
-            query[kSecAttrAccessControl as String] = access
-        } else {
-            throw KeychainError.accessControlCreationFailed
+    public func saveQuickUnlockSecret(_ secret: Data, ticket: Data, forVaultID vaultID: Data) throws {
+        let context = LAContext()
+        let mode = RustCryptoCore.quickInfo(ticket, 0)
+        if mode & 1 != 0 && !context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) {
+            throw KeychainError.biometryUnavailable
         }
-
-        var status = SecItemAdd(query as CFDictionary, nil)
-        if status == errSecMissingEntitlement {
-            applyAccessGroup(to: &query, includeGroup: false)
-            status = SecItemAdd(query as CFDictionary, nil)
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
+            throw KeychainError.biometryUnavailable
         }
-        #if targetEnvironment(simulator)
-        if status != errSecSuccess && status != errSecMissingEntitlement {
-            query.removeValue(forKey: kSecAttrAccessControl as String)
-            query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            status = SecItemAdd(query as CFDictionary, nil)
+        let flags: SecAccessControlCreateFlags
+        switch mode {
+        case 1: flags = .biometryCurrentSet
+        case 2: flags = .devicePasscode
+        case 3: flags = [.biometryCurrentSet, .or, .devicePasscode]
+        default: throw KeychainError.accessControlCreationFailed
         }
-        #elseif os(macOS)
-        if status == errSecMissingEntitlement || status == errSecParam || status == errSecAuthFailed {
-            query.removeValue(forKey: kSecUseDataProtectionKeychain as String)
-            applyAccessGroup(to: &query, includeGroup: false)
-            query.removeValue(forKey: kSecAttrAccessControl as String)
-            query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            status = SecItemAdd(query as CFDictionary, nil)
-        }
-        #endif
-
-        guard status == errSecSuccess else {
-            throw KeychainError.osStatus(status)
+        guard let access = SecAccessControlCreateWithFlags(
+            kCFAllocatorDefault, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, flags, nil
+        ) else { throw KeychainError.accessControlCreationFailed }
+        var query = quickQuery(vaultID, ".v1")
+        query[kSecAttrAccessControl as String] = access
+        query[kSecValueData as String] = secret
+        try deleteQuickUnlockRootKey(forVaultID: vaultID)
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else { throw KeychainError.osStatus(status) }
+        var metadata = quickQuery(vaultID, ".ticket")
+        metadata[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+        metadata[kSecValueData as String] = ticket
+        let saved = SecItemAdd(metadata as CFDictionary, nil)
+        guard saved == errSecSuccess else {
+            try? deleteQuickUnlockRootKey(forVaultID: vaultID)
+            throw KeychainError.osStatus(saved)
         }
     }
 
-    public func loadQuickUnlockRootKey(forVaultID vaultID: Data, localizedReason: String) throws -> Data {
-        let account = accountName(for: vaultID)
+    public func loadQuickUnlockSecret(forVaultID vaultID: Data, localizedReason: String) throws -> Data {
         let context = LAContext()
+        defer { context.invalidate() }
         context.localizedReason = localizedReason
-
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: quickUnlockService,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-            kSecUseAuthenticationContext as String: context,
-        ]
-        applyAccessGroup(to: &query, includeGroup: true)
-        #if os(macOS)
-        query[kSecUseDataProtectionKeychain as String] = true
-        #endif
-
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        var query = quickQuery(vaultID, ".v1")
+        query[kSecReturnData as String] = true
+        query[kSecUseAuthenticationContext as String] = context
         var result: AnyObject?
-        var status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecMissingEntitlement || status == errSecItemNotFound {
-            applyAccessGroup(to: &query, includeGroup: false)
-            result = nil
-            status = SecItemCopyMatching(query as CFDictionary, &result)
-        }
-        #if os(macOS)
-        if status == errSecMissingEntitlement || status == errSecItemNotFound {
-            query.removeValue(forKey: kSecUseDataProtectionKeychain as String)
-            result = nil
-            status = SecItemCopyMatching(query as CFDictionary, &result)
-        }
-        #endif
-        if status == errSecItemNotFound {
-            throw KeychainError.itemNotFound
-        }
-        guard status == errSecSuccess, let data = result as? Data else {
-            throw KeychainError.osStatus(status)
-        }
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { throw KeychainError.osStatus(status) }
         return data
     }
 
-    public func deleteQuickUnlockRootKey(forVaultID vaultID: Data) throws {
-        let account = accountName(for: vaultID)
-        for includeGroup in [true, false] {
-            var query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: quickUnlockService,
-                kSecAttrAccount as String: account,
-                kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-            ]
-            applyAccessGroup(to: &query, includeGroup: includeGroup)
-            #if os(macOS)
-            query[kSecUseDataProtectionKeychain as String] = true
-            _ = SecItemDelete(query as CFDictionary)
-            query.removeValue(forKey: kSecUseDataProtectionKeychain as String)
-            _ = SecItemDelete(query as CFDictionary)
-            #else
-            _ = SecItemDelete(query as CFDictionary)
-            #endif
-        }
+    public func quickTicket(forVaultID vaultID: Data) -> Data? {
+        var query = quickQuery(vaultID, ".ticket")
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        query[kSecUseAuthenticationContext as String] = context
+        query[kSecReturnData as String] = true
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
     }
 
-    public func hasQuickUnlockRootKey(forVaultID vaultID: Data) -> Bool {
-        let account = accountName(for: vaultID)
-        let nonInteractive = LAContext()
-        nonInteractive.interactionNotAllowed = true
-        for includeGroup in [true, false] {
-            var query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: quickUnlockService,
-                kSecAttrAccount as String: account,
-                kSecReturnAttributes as String: true,
-                kSecMatchLimit as String: kSecMatchLimitOne,
-                kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
-                kSecUseAuthenticationContext as String: nonInteractive,
-            ]
-            applyAccessGroup(to: &query, includeGroup: includeGroup)
-            #if os(macOS)
-            query[kSecUseDataProtectionKeychain as String] = true
-            let s1 = SecItemCopyMatching(query as CFDictionary, nil)
-            if s1 == errSecSuccess || s1 == errSecInteractionNotAllowed { return true }
-            query.removeValue(forKey: kSecUseDataProtectionKeychain as String)
-            let s2 = SecItemCopyMatching(query as CFDictionary, nil)
-            if s2 == errSecSuccess || s2 == errSecInteractionNotAllowed { return true }
-            #else
-            let s = SecItemCopyMatching(query as CFDictionary, nil)
-            if s == errSecSuccess || s == errSecInteractionNotAllowed { return true }
-            #endif
+    public func renewQuickTicket(_ ticket: Data, replacing previous: Data, forVaultID vaultID: Data) {
+        guard quickTicket(forVaultID: vaultID) == previous else { return }
+        let changes = [kSecValueData as String: ticket]
+        _ = SecItemUpdate(quickQuery(vaultID, ".ticket") as CFDictionary, changes as CFDictionary)
+    }
+
+    public func deleteQuickUnlockRootKey(forVaultID vaultID: Data) throws {
+        for suffix in [".ticket", ".v1"] {
+            let status = SecItemDelete(quickQuery(vaultID, suffix) as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw KeychainError.osStatus(status)
+            }
         }
-        return false
+        removeLegacyQuickUnlock(forVaultID: vaultID)
+    }
+
+    // Never load an old unbounded root, including legacy macOS/simulator fallback entries.
+    public func removeLegacyQuickUnlock(forVaultID vaultID: Data) {
+        var query = quickQuery(vaultID, "")
+        _ = SecItemDelete(query as CFDictionary)
+        applyAccessGroup(to: &query, includeGroup: false)
+        _ = SecItemDelete(query as CFDictionary)
+        #if os(macOS)
+        query.removeValue(forKey: kSecUseDataProtectionKeychain as String)
+        _ = SecItemDelete(query as CFDictionary)
+        #endif
     }
 }
 
@@ -405,6 +349,7 @@ public final class InMemoryKeychainStore: SecretKeyStore, @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [Data: Data] = [:]
     private var quickUnlockStorage: [Data: Data] = [:]
+    private var tickets: [Data: Data] = [:]
 
     public init() {}
 
@@ -433,13 +378,14 @@ public final class InMemoryKeychainStore: SecretKeyStore, @unchecked Sendable {
         return storage[vaultID] != nil
     }
 
-    public func saveQuickUnlockRootKey(_ rootKey: Data, forVaultID vaultID: Data) throws {
+    public func saveQuickUnlockSecret(_ secret: Data, ticket: Data, forVaultID vaultID: Data) throws {
         lock.lock()
         defer { lock.unlock() }
-        quickUnlockStorage[vaultID] = rootKey
+        quickUnlockStorage[vaultID] = secret
+        tickets[vaultID] = ticket
     }
 
-    public func loadQuickUnlockRootKey(forVaultID vaultID: Data, localizedReason: String) throws -> Data {
+    public func loadQuickUnlockSecret(forVaultID vaultID: Data, localizedReason: String) throws -> Data {
         lock.lock()
         defer { lock.unlock() }
         guard let data = quickUnlockStorage[vaultID] else { throw KeychainError.itemNotFound }
@@ -450,11 +396,18 @@ public final class InMemoryKeychainStore: SecretKeyStore, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         quickUnlockStorage.removeValue(forKey: vaultID)
+        tickets.removeValue(forKey: vaultID)
     }
 
-    public func hasQuickUnlockRootKey(forVaultID vaultID: Data) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return quickUnlockStorage[vaultID] != nil
+    public func quickTicket(forVaultID vaultID: Data) -> Data? {
+        lock.withLock { tickets[vaultID] }
     }
+
+    public func renewQuickTicket(_ ticket: Data, replacing previous: Data, forVaultID vaultID: Data) {
+        lock.withLock {
+            if tickets[vaultID] == previous { tickets[vaultID] = ticket }
+        }
+    }
+
+    public func removeLegacyQuickUnlock(forVaultID vaultID: Data) {}
 }

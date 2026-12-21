@@ -609,7 +609,7 @@
     "message": "Всегда подтверждать чтение открытого текста (kf read / --reveal)"
   },
   "cli_approveBiometry": {
-    "message": "Подтвердить Touch ID"
+    "message": "Подтвердить на устройстве"
   },
   "cli_approvePassword": {
     "message": "Проверить и разрешить"
@@ -757,6 +757,105 @@
   },
   "cli_windowEveryTime": {
     "message": "Каждый раз"
+  },
+  "desktop_browserHint": {
+    "message": "Установка и подключения"
+  },
+  "desktop_browserIntro": {
+    "message": "Выберите браузер и настройте его подключение к Keyfold."
+  },
+  "desktop_browserKeys": {
+    "message": "Сочетание для автозаполнения настраивается в браузере."
+  },
+  "desktop_cliHint": {
+    "message": "Права доступа и сеансы"
+  },
+  "desktop_collapse": {
+    "message": "Свернуть"
+  },
+  "desktop_connect": {
+    "message": "Подключить"
+  },
+  "desktop_fillIntro": {
+    "message": "Выберите способ заполнения данных на сайтах и в приложениях."
+  },
+  "desktop_generalIntro": {
+    "message": "Настройте Keyfold на этом устройстве."
+  },
+  "desktop_hub": {
+    "message": "Обменивайтесь зашифрованными изменениями, даже если устройства в сети в разное время."
+  },
+  "desktop_hubToken": {
+    "message": "Токен устройства (не вводите мастер-пароль)"
+  },
+  "desktop_identity": {
+    "message": "Управление профилями"
+  },
+  "desktop_integrations": {
+    "message": "Расширения и перенос"
+  },
+  "desktop_keysHint": {
+    "message": "Глобальные и в окне"
+  },
+  "desktop_kinds": {
+    "message": "По типу"
+  },
+  "desktop_language": {
+    "message": "Язык интерфейса"
+  },
+  "desktop_localHint": {
+    "message": "Подключите другое устройство или центр синхронизации."
+  },
+  "desktop_macFillHint": {
+    "message": "Система и расширения"
+  },
+  "desktop_manageBrowser": {
+    "message": "Настроить расширения"
+  },
+  "desktop_manageKeys": {
+    "message": "Настроить сочетания"
+  },
+  "desktop_migrationHint": {
+    "message": "Импорт и экспорт записей"
+  },
+  "desktop_multi": {
+    "message": "Несколько аккаунтов"
+  },
+  "desktop_nearby": {
+    "message": "Передавайте записи напрямую в одной локальной сети."
+  },
+  "desktop_openExtension": {
+    "message": "Открыть расширение Keyfold"
+  },
+  "desktop_pair": {
+    "message": "Сопряжение"
+  },
+  "desktop_securityHint": {
+    "message": "Пароль, карточка и устройства"
+  },
+  "desktop_securityIntro": {
+    "message": "Управляйте разблокировкой, восстановлением и устройствами для «{name}»."
+  },
+  "desktop_separate": {
+    "message": "Храните личные и рабочие записи отдельно."
+  },
+  "desktop_syncHint": {
+    "message": "Сопряжение и центр синхронизации"
+  },
+  "desktop_syncIntro": {
+    "message": "Выберите способ синхронизации записей между устройствами."
+  },
+  "desktop_trusted": {
+    "message": "Доверенные устройства"
+  },
+  "desktop_unbound": {
+    "message": "Связь отключена. Отзовите доступ устройства в центре синхронизации."
+  },
+  "desktop_view": {
+    "message": "Показать"
+  },
+  "desktop_winFillHint": {
+    "message": "Сочетания в браузере"
   },
   "dev_apiKeyOptionalHint": {
     "message": "напр. AKIA... (можно пустым для токена)"
@@ -2086,6 +2185,279 @@
   },
   "perm_mac_screenCapture": {
     "message": "При сканировании экрана Keyfold считывает QR-код из выбранной области на этом Mac. Изображение не записывается и не отправляется."
+  },
+  "quick_android": {
+    "message": "Пароль, PIN-код или графический ключ"
+  },
+  "quick_credential": {
+    "message": "Разблокировать кодом устройства"
+  },
+  "quick_either": {
+    "message": "Разблокировать на устройстве"
+  },
+  "quick_expired": {
+    "message": "Срок быстрой разблокировки истёк. Введите мастер-пароль."
+  },
+  "quick_failed": {
+    "message": "Проверка не завершена. Повторите или введите мастер-пароль."
+  },
+  "quick_h168": {
+    "message": "7 дней"
+  },
+  "quick_h24": {
+    "message": "1 день"
+  },
+  "quick_h336": {
+    "message": "14 дней"
+  },
+  "quick_h720": {
+    "message": "30 дней"
+  },
+  "quick_h8": {
+    "message": "8 часов"
+  },
+  "quick_hello": {
+    "message": "Windows Hello"
+  },
+  "quick_helloHint": {
+    "message": "Вход по лицу, отпечатку пальца или PIN-коду Windows Hello."
+  },
+  "quick_hint": {
+    "message": "Только для этой учётной записи на устройстве. Каждый раз нужна проверка системой. Срок отсчитывается с последнего ввода мастер-пароля."
+  },
+  "quick_ios": {
+    "message": "Код-пароль устройства"
+  },
+  "quick_mac": {
+    "message": "Пароль входа на Mac"
+  },
+  "quick_off": {
+    "message": "Отключить быструю разблокировку"
+  },
+  "quick_passwordFirst": {
+    "message": "Для изменения способа или срока заблокируйте хранилище и откройте его мастер-паролем."
+  },
+  "quick_period": {
+    "message": "Запрашивать мастер-пароль через"
+  },
+  "quick_reason": {
+    "message": "Подтвердите личность для разблокировки Keyfold"
+  },
+  "quick_setupFailed": {
+    "message": "Не удалось настроить быструю разблокировку. Проверьте настройки входа и биометрии."
+  },
+  "quick_title": {
+    "message": "Быстрая разблокировка"
+  },
+  "settings_appearance": {
+    "message": "Оформление"
+  },
+  "settings_autoLock": {
+    "message": "Автоблокировка"
+  },
+  "settings_background": {
+    "message": "В фоновом режиме"
+  },
+  "settings_biometric": {
+    "message": "Биометрия"
+  },
+  "settings_configure": {
+    "message": "Настроить"
+  },
+  "settings_current": {
+    "message": "Это устройство"
+  },
+  "settings_dark": {
+    "message": "Тёмное"
+  },
+  "settings_data": {
+    "message": "Управление данными"
+  },
+  "settings_deviceCount": {
+    "message": "{count}"
+  },
+  "settings_devices": {
+    "message": "Авторизованные устройства"
+  },
+  "settings_devicesRecords": {
+    "message": "Устройства и записи"
+  },
+  "settings_failed": {
+    "message": "Не удалось сохранить настройки. Попробуйте ещё раз."
+  },
+  "settings_fillKeys": {
+    "message": "Автозаполнение и ключи доступа"
+  },
+  "settings_general": {
+    "message": "Основные"
+  },
+  "settings_generalHint": {
+    "message": "Язык и вид"
+  },
+  "settings_hubHint": {
+    "message": "Можно подключаться в разное время"
+  },
+  "settings_kit": {
+    "message": "Аварийный комплект"
+  },
+  "settings_kitHint": {
+    "message": "Для восстановления. Храните отдельно."
+  },
+  "settings_lanRetry": {
+    "message": "Синхронизация по локальной сети недоступна. Повторите попытку в настройках синхронизации устройств."
+  },
+  "settings_light": {
+    "message": "Светлое"
+  },
+  "settings_local": {
+    "message": "Только на устройстве"
+  },
+  "settings_localShort": {
+    "message": "Локально"
+  },
+  "settings_lockedHint": {
+    "message": "Проверка изменений и конфликтов после разблокировки"
+  },
+  "settings_methods": {
+    "message": "Способы синхронизации"
+  },
+  "settings_migration": {
+    "message": "Перенос данных"
+  },
+  "settings_nearbyHint": {
+    "message": "Прямое соединение в локальной сети"
+  },
+  "settings_noConflict": {
+    "message": "Нет"
+  },
+  "settings_options": {
+    "message": "Параметры синхронизации"
+  },
+  "settings_paired": {
+    "message": "Ожидание первой синхронизации"
+  },
+  "settings_preferences": {
+    "message": "Настройки приложения"
+  },
+  "settings_previewDone": {
+    "message": "Закрыть просмотр"
+  },
+  "settings_protection": {
+    "message": "Разблокировка и защита"
+  },
+  "settings_quickUnlock": {
+    "message": "Разблокировка через {method}"
+  },
+  "settings_receiveHelp": {
+    "message": "Начните приём здесь, затем выберите код этого устройства на экране синхронизации другого устройства."
+  },
+  "settings_recovery": {
+    "message": "Восстановление профиля"
+  },
+  "settings_securityStatus": {
+    "message": "Защита устройства"
+  },
+  "settings_shield": {
+    "message": "Посмотреть защитный экран"
+  },
+  "settings_spaceCopied": {
+    "message": "Идентификатор пространства скопирован"
+  },
+  "settings_summary": {
+    "message": "Хранилища {vaults} · Записи {items}"
+  },
+  "settings_syncSecurity": {
+    "message": "Синхронизация и защита"
+  },
+  "settings_syncSummary": {
+    "message": "Сводка"
+  },
+  "settings_syncWith": {
+    "message": "Сверено с {peer}"
+  },
+  "settings_title": {
+    "message": "Настройки"
+  },
+  "settings_transfer": {
+    "message": "Импорт и экспорт"
+  },
+  "settings_vaultCount": {
+    "message": "{count}"
+  },
+  "settings_verify": {
+    "message": "Подтвердить и открыть"
+  },
+  "settings_verifyFailed": {
+    "message": "Не удалось открыть аварийный комплект. Проверьте профиль и мастер-пароль."
+  },
+  "settings_verifyHint": {
+    "message": "Введите мастер-пароль текущего профиля, чтобы открыть аварийный комплект."
+  },
+  "shortcut_browser": {
+    "message": "Автозаполнение в браузере"
+  },
+  "shortcut_browserHint": {
+    "message": "В Chrome и Edge нажмите {keys}, чтобы открыть Keyfold и выбрать аккаунт. Проверьте или измените сочетание в браузере в разделе «Расширения → Быстрые клавиши»."
+  },
+  "shortcut_clear": {
+    "message": "Удалить сочетание"
+  },
+  "shortcut_duplicate": {
+    "message": "Это сочетание уже используется. Выберите другое или удалите прежнее назначение."
+  },
+  "shortcut_failed": {
+    "message": "Не удалось загрузить или сохранить сочетания. Повторите попытку."
+  },
+  "shortcut_global": {
+    "message": "Во всех приложениях, пока запущен Keyfold"
+  },
+  "shortcut_hint": {
+    "message": "Выберите поле и нажмите сочетание клавиш. Esc отменяет ввод. Настройки действуют только на этом устройстве."
+  },
+  "shortcut_invalid": {
+    "message": "Используйте букву, цифру, пробел или знак с модификатором. Одного Shift недостаточно."
+  },
+  "shortcut_local": {
+    "message": "В окне Keyfold"
+  },
+  "shortcut_lock": {
+    "message": "Заблокировать Keyfold"
+  },
+  "shortcut_new": {
+    "message": "Новая запись"
+  },
+  "shortcut_occupied": {
+    "message": "Сочетание недоступно. Выберите другое."
+  },
+  "shortcut_quick": {
+    "message": "Быстрый поиск по всем записям"
+  },
+  "shortcut_record": {
+    "message": "Нажмите клавиши…"
+  },
+  "shortcut_reserved": {
+    "message": "Это сочетание зарезервировано для системы или редактирования. Выберите другое."
+  },
+  "shortcut_reset": {
+    "message": "Сбросить"
+  },
+  "shortcut_settings": {
+    "message": "Открыть настройки"
+  },
+  "shortcut_show": {
+    "message": "Показать Keyfold"
+  },
+  "shortcut_space": {
+    "message": "Пробел"
+  },
+  "shortcut_title": {
+    "message": "Сочетания клавиш"
+  },
+  "shortcut_unlock": {
+    "message": "Разблокируйте Keyfold, чтобы изменить сочетания клавиш."
+  },
+  "shortcut_unset": {
+    "message": "Не задано"
   },
   "sync_auditLog": {
     "message": "История синхронизации"

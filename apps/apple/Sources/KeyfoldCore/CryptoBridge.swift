@@ -147,6 +147,36 @@ public enum RustCryptoCore {
         }
     }
 
+    static var quickNow: Int64 { Int64(Date().timeIntervalSince1970) }
+
+    static func quickInfo(_ ticket: Data = Data(), _ field: Int32, now: Int64 = quickNow) -> Int {
+        ticket.withUnsafeBytes { ptr in
+            Int(keyfold_quick_info(ptr.bindMemory(to: UInt8.self).baseAddress, ticket.count, now, field))
+        }
+    }
+
+    static func quickAction(_ action: Int32, secret: Data, envelope: Data, ticket: Data = Data(),
+                            mode: Int = 0, hours: Int = 0, verified: Int64 = 0,
+                            now: Int64 = quickNow) throws -> Data {
+        guard let mode = Int32(exactly: mode), let hours = Int32(exactly: hours) else {
+            throw KeyfoldCryptoError.invalidLength
+        }
+        var buf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        try ticket.withUnsafeBytes { t in
+            try secret.withUnsafeBytes { s in
+                try envelope.withUnsafeBytes { e in
+                    try check(keyfold_quick_action(
+                        action, mode, hours, verified, now,
+                        t.bindMemory(to: UInt8.self).baseAddress, ticket.count,
+                        s.bindMemory(to: UInt8.self).baseAddress, secret.count,
+                        e.bindMemory(to: UInt8.self).baseAddress, envelope.count, &buf
+                    ))
+                }
+            }
+        }
+        return takeDataAndFree(buf)
+    }
+
     // MARK: - Key Generation & Emergency Kit Encoding
 
     public static func generateSecretKey() throws -> Data {

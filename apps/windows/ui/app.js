@@ -256,16 +256,15 @@ function renderLogo(domainOrList, title, size, kind = 'login') {
 }
 
 function honestStatusText(s) {
-  if (!s) return `${t('sync.state.localOnly')} ›`;
-  switch (s.kind) {
-    case 'queued': return `${t('sync.state.pending', { count: s.count })} ›`;
-    case 'p2pVerified': return `✓ ${t('sync.state.p2pVerified')} (${s.peerName}) ›`;
-    case 'peerDeliveredPendingUnlock': return `${t('sync.state.peerDeliveredPeer', { peer: s.peerName })} ›`;
-    case 'hubUnverified': return `${t('sync.state.hubUnverified')} ›`;
-    case 'hubOffline': return `${t('sync.state.hubOffline')} ›`;
-    case 'concurrentConflict': return `⚠ ${t('sync.state.conflict')} (${s.branchCount}) ›`;
-    case 'historyGapPaused': return `⚠ ${t('sync.state.gap')} ›`;
-    default: return `${t('sync.state.localOnly')} ›`;
+  switch (s?.kind) {
+    case 'queued': return t('sync.state.pending', { count: s.count });
+    case 'p2pVerified': return t('settings.syncWith', { peer: s.peerName });
+    case 'peerDeliveredPendingUnlock': return t('sync.state.peerDeliveredPeer', { peer: s.peerName });
+    case 'hubUnverified': return t('sync.state.hubUnverified');
+    case 'hubOffline': return t('sync.state.hubOffline');
+    case 'concurrentConflict': return t('sync.state.conflict');
+    case 'historyGapPaused': return t('sync.state.gap');
+    default: return t(state.activeProfile?.trustedPeers?.length ? 'settings.paired' : 'settings.local');
   }
 }
 
@@ -291,11 +290,13 @@ function computeQuickCopy(acc) {
 }
 
 let lastSessionEpoch = null;
+let lockGeneration = 0;
 // Covers the round trip before the shared vault has acquired its import hold.
 let localImportSeq = null;
 
 function clearSensitiveUiState() {
   localImportSeq = null;
+  searchText = '';
   setImportOverlay(false);
   copySensitiveSeq += 1;
   otpRenderGen += 1;
@@ -306,6 +307,8 @@ function clearSensitiveUiState() {
   groupsCache = [];
   selectedGroupKey = null;
   selectedAccountId = null;
+  selectedArchivedId = null;
+  selectedTrashId = null;
   lastDetailItemId = null;
   lastLifecycleItemId = null;
   resetDetailRevealState();
@@ -320,11 +323,19 @@ function clearSensitiveUiState() {
 }
 
 async function refreshAll() {
+  const generation = lockGeneration;
   const prevEpoch = lastSessionEpoch;
-  state = await api('/api/state');
+  const fresh = await api('/api/state');
+  // An older refresh can finish after a global lock has already cleared the workspace.
+  if (generation !== lockGeneration || (lastSessionEpoch !== null && fresh.sessionEpoch < lastSessionEpoch)) return;
+  state = fresh;
   copySensitiveSeq = Math.max(copySensitiveSeq, state?.lastCopySequence ?? 0);
   const curEpoch = state?.sessionEpoch ?? null;
   if (!state.isUnlocked || (prevEpoch !== null && curEpoch !== prevEpoch)) {
+    if (prevEpoch !== null && curEpoch !== prevEpoch) {
+      closeSettings();
+      lastSettingsPage = 'syncCenter';
+    }
     clearSensitiveUiState();
   }
   lastSessionEpoch = curEpoch;
@@ -343,7 +354,9 @@ async function refreshAll() {
     }
     const kindFilter = nav.startsWith('kind:') ? nav.slice(5) : null;
     const vaultId = activeVaultFilterId();
-    groupsCache = await api('/api/items/groups', { query: searchText, sortAlphabetical: sortAlpha, kindFilter, vaultId });
+    const groups = await api('/api/items/groups', { query: searchText, sortAlphabetical: sortAlpha, kindFilter, vaultId });
+    if (state !== fresh) return;
+    groupsCache = groups;
   } else {
     groupsCache = [];
   }
@@ -363,6 +376,17 @@ function render() {
     extensionError = '';
   }
 
+  const settings = isSettingsPage();
+  $('workspace').classList.toggle('in-settings', settings);
+  $('workspace').classList.toggle('locked-settings', settings && !state.isUnlocked);
+  if (!state.isUnlocked && settings) {
+    $('welcomeScreen').classList.add('hidden');
+    $('unlockScreen').classList.add('hidden');
+    $('workspace').classList.remove('hidden');
+    renderMiddleColumn();
+    renderDetailColumn();
+    return;
+  }
   if (!state.profiles || state.profiles.length === 0) {
     $('welcomeScreen').classList.remove('hidden');
     $('unlockScreen').classList.add('hidden');
@@ -383,6 +407,7 @@ function render() {
     } else {
       $('unlockPairedNotice').classList.add('hidden');
     }
+    renderDeviceUnlock(state.quickUnlock);
     const activeLocked = state.activeProfile;
     const lockedBox = $('unlockLockedSyncBox');
     if (activeLocked && activeLocked.syncWhileLocked &&
@@ -415,15 +440,15 @@ function render() {
   $('workspace').classList.remove('hidden');
 
   const p = state.activeProfile;
-  const cb = state.chromeBridge || {};
   $('sideAvatar').innerHTML = identityGlyphSvg(p?.glyph);
   $('sideIdName').textContent = p?.displayName || '个人';
   $('sideSpaceId').textContent = p ? t('auth.activeIdentity') : '';
   $('sideIdentitySwitch').innerHTML = state.profiles
-    .map((pr) => `<option value="${esc(pr.id)}" ${pr.id === state.selectedProfileId ? 'selected' : ''}>${esc(pr.displayName)}${pr.id === state.selectedProfileId ? '（当前）' : ''}</option>`)
-    .join('');
-
-  renderConnection(cb);
+    .map((pr) => `<option value="${esc(pr.id)}" ${pr.id === state.selectedProfileId ? 'selected' : ''}>${esc(pr.displayName)}</option>`)
+    .join('') + `<optgroup label="${esc(t('desktop.identity'))}">
+      <option value="create">${esc(t('auth.createNew'))}…</option>
+      <option value="receive">${esc(t('auth.receivePairing'))}…</option>
+    </optgroup>`;
 
   // Sidebar live counts
   const items = state.items || [];
@@ -446,8 +471,14 @@ function render() {
   $('cntConflicts').textContent = confCount;
   $('cntConflicts').classList.toggle('hidden', confCount === 0);
 
-  $('sideHonestStatus').textContent = honestStatusText(state.honestSyncState);
-  $('sideLanPort').textContent = state.lanListeningPort ? t('sync.lanListening', { port: state.lanListeningPort }) : '尚未开启局域网同步';
+  const status = honestStatusText(state.honestSyncState);
+  const localOnly = state.honestSyncState?.kind === 'localOnly' && !p?.trustedPeers?.length;
+  const warning = ['historyGapPaused', 'concurrentConflict', 'hubOffline'].includes(state.honestSyncState?.kind);
+  const syncButton = $('sideSyncCard');
+  syncButton.title = status;
+  syncButton.innerHTML = `${ico(warning ? 'branch' : 'shieldCheck', { color: warning ? 'var(--pending)' : 'var(--ok)' })}
+    <span>${esc(status)}</span>
+    ${localOnly ? `<strong>${esc(t('settings.configure'))}</strong>` : ico('chevronRight')}`;
 
   // Render Vaults list in sidebar
   const vaults = state.vaults || [];
@@ -474,7 +505,9 @@ function render() {
     });
   }
 
-  document.querySelectorAll('.side-item').forEach((el) => el.classList.toggle('active', el.dataset.nav === nav));
+  document.querySelectorAll('.side-item[data-nav]').forEach(el => el.classList.toggle('active', el.dataset.nav === nav));
+  $('sideSettings').classList.toggle('active', settings);
+  $('sideSettings').setAttribute('aria-current', settings ? 'page' : 'false');
 
   renderMiddleColumn();
   renderDetailColumn();
@@ -510,29 +543,7 @@ function renderMiddleColumn() {
     return;
   }
 
-  if (nav === 'chromeBridge') { renderBrowserList(mid); return; }
-  if (nav === 'syncCenter' || nav === 'identitySecurity' || nav === 'migration' || nav === 'cliAgent') {
-    const p = state.activeProfile;
-    mid.innerHTML = `
-      <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <strong style="font-size:16px">${nav === 'syncCenter' ? t('win.navSyncCenter') : nav === 'migration' ? t('migrate.title') : nav === 'cliAgent' ? t('cli.navTitle') : t('win.navSecurity')}</strong>
-        <div class="card">
-          <div class="row-label">${esc(t('auth.activeIdentity'))}</div>
-          <div class="row-value">${esc(p?.displayName || '—')}</div>
-          <div class="row-label" style="margin-top:10px">Windows 本机设备名</div>
-          <div class="row-value mono" style="font-size:12.5px">${esc(state.deviceName)}</div>
-          <div class="row-label" style="margin-top:10px">保险库保存位置</div>
-          <div class="row-value mono" style="font-size:11.5px;color:var(--sub)">${esc(state.vaultDir)}</div>
-          <div class="row-label" style="margin-top:10px">记录总数</div>
-          <div class="row-value">${(state.items || []).length} 条记录</div>
-        </div>
-        <div class="callout ok">
-          <strong class="ico-label">${ico('lockShield')}记录已加密保存在这台电脑上</strong><br/>
-          Windows 会保护本机的解锁信息。切换身份时，之前的保险库会自动锁定。
-        </div>
-      </div>`;
-    return;
-  }
+  if (isSettingsPage()) { renderSettingsList(mid); return; }
 
   const groups = filteredGroups();
   if (!selectedGroupKey || !groups.some((g) => g.domain === selectedGroupKey)) {
@@ -564,7 +575,7 @@ function renderMiddleColumn() {
         </div>
       </div>` : ''}
     <div class="mid-search-bar">
-      <input id="midSearch" class="input" placeholder="${esc(t('win.searchPlaceholder'))}" value="${esc(searchText)}" />
+      <input id="midSearch" class="input" title="${esc(shortcutTitle('find'))}" placeholder="${esc(t('win.searchPlaceholder'))}" value="${esc(searchText)}" />
       <select id="midSort" class="input" style="width:94px;flex:none">
         <option value="recent" ${!sortAlpha ? 'selected' : ''}>最近</option>
         <option value="alpha" ${sortAlpha ? 'selected' : ''}>名称</option>
@@ -635,6 +646,11 @@ function renderDetailColumn() {
   totpTimer = null;
   const det = $('detailColumn');
 
+  if (nav !== 'shortcuts') stopRecordingShortcut();
+  if (nav === 'general') { renderGeneral(det); return; }
+  if (nav === 'shortcuts') { renderShortcutSettings(); return; }
+  if (nav === 'autofill') { renderAutofill(det); return; }
+  if (!state.isUnlocked) return;
   if (nav === 'archive') { renderLifecycleDetailColumn(det, 'archive'); return; }
   if (nav === 'trash') { renderLifecycleDetailColumn(det, 'trash'); return; }
   if (nav === 'conflicts') { renderConflictWorkbench(det); return; }
@@ -1761,69 +1777,91 @@ function pairingTitle() {
 function renderSyncCenter(det) {
   const p = state.activeProfile;
   const hub = p?.synologyHub;
-  det.innerHTML = `
-    <div class="detail-wrap">
-      <div>
-        <h1 class="detail-title">${esc(t('sync.title'))}</h1>
-        <p class="detail-sub">${esc(t('sync.subtitle'))}</p>
+  const status = honestStatusText(state.honestSyncState);
+  const isLocal = state.honestSyncState?.kind === 'localOnly' && !p?.trustedPeers?.length;
+  const devices = t('settings.deviceCount', { count: (p?.trustedPeers?.length || 0) + 1 });
+  const conflicts = state.conflicts?.length || 0;
+  const near = `
+    <div class="setting-row">
+      ${settingLabel('dotRadiowaves', 'sync.lanTitle', t('desktop.nearby'))}
+      <button class="btn primary" data-expand="nearbyOptions" aria-expanded="false" aria-controls="nearbyOptions">
+        ${esc(t(hasLocalRecords() ? 'desktop.pair' : p?.trustedPeers?.length ? 'sync.getRecords' : 'auth.receivePairing'))}
+      </button>
+    </div>
+    <div class="sync-options" id="nearbyOptions" hidden>
+      <div class="row-between">
+        <span class="pill">${esc(t('sync.lanListening', { port: state.lanListeningPort || '—' }))}</span>
+        ${hasLocalRecords() || !p?.trustedPeers?.length ? `<button id="btnOpenPairFromSync" class="btn secondary">${esc(pairingTitle())}</button>` : ''}
       </div>
-      <div class="grid-2">
-        <div class="card">
-          <div class="row-between" style="margin-bottom:10px">
-            <strong class="ico-label">${ico('laptop')}${esc(t('sync.lanTitle'))}</strong>
-            <span class="pill ok">${esc(t('sync.lanListening', { port: state.lanListeningPort || '—' }))}</span>
-          </div>
-          ${hasLocalRecords() || !p?.trustedPeers?.length ? `
-            <button id="btnOpenPairFromSync" class="btn secondary lg">${esc(pairingTitle())}</button>` : ''}
-          <details style="margin-top:12px" ${p?.trustedPeers?.length ? 'open' : ''}>
-            <summary>${esc(t(hasLocalRecords() ? 'sync.lanSyncNow' : 'sync.getRecords'))}</summary>
-            <p style="font-size:12.5px;color:var(--sub)">${esc(t('sync.lanDesc'))}</p>
-            <div class="row-gap">
-              <input id="lanHost" class="input mono" placeholder="192.168.1.10" />
-              <input id="lanPort" class="input mono" placeholder="${esc(t('dev.port'))}" style="width:96px;flex:none" />
-            </div>
-            <button id="btnLanSyncNow" class="btn primary lg" style="margin-top:10px">${esc(t(hasLocalRecords() ? 'sync.tab' : 'sync.getRecords'))}</button>
-          </details>
+      <details ${p?.trustedPeers?.length ? 'open' : ''}>
+        <summary>${esc(t(hasLocalRecords() ? 'sync.lanSyncNow' : 'sync.getRecords'))}</summary>
+        <p>${esc(t('sync.lanDesc'))}</p>
+        <div class="row-gap">
+          <input id="lanHost" class="input mono" placeholder="192.168.1.10" />
+          <input id="lanPort" class="input mono" placeholder="${esc(t('dev.port'))}" />
         </div>
-
-        <div class="card">
-          <div class="row-between" style="margin-bottom:10px">
-            <strong class="ico-label">${ico('serverRack')}${esc(t('sync.hubTitle'))}</strong>
-            ${hub?.isApprovedByDSM ? `<span class="pill warn">${esc(t('sync.hubBound'))}</span>` : `<span class="pill">${esc(t('sync.hubUnbound'))}</span>`}
-          </div>
-          ${hub?.isApprovedByDSM ? `
-            <div class="callout warn" style="margin-bottom:12px">
-              <strong>${esc(hub.isSimulatedOffline ? t('sync.state.hubOffline') : t('sync.state.hubUnverified'))}</strong><br/>
-              <span class="mono" style="font-size:12px">${esc(hub.endpointURL)}</span>
-            </div>
-            <div class="row-gap">
-              <button id="btnHubSyncNow" class="btn primary" style="flex:1">${esc(t('sync.hubSyncNow'))}</button>
-              <button id="btnHubUnbind" class="btn secondary">${esc(t('sync.hubUnbindBtn'))}</button>
-            </div>` : `
-            <p style="font-size:12.5px;color:var(--sub);margin:0 0 10px">${esc(t('sync.hubZeroKnowledge'))}</p>
-            <input id="hubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
-            <input id="hubToken" class="input mono" placeholder="设备令牌（不要填主密码）" style="margin-top:8px" />
-            <button id="btnHubBind" class="btn primary" style="width:100%;margin-top:10px">${esc(t('sync.hubBind'))}</button>`}
-        </div>
-      </div>
-
-      <div class="card">
-        <label class="row-between" style="cursor:pointer;gap:14px">
-          <div>
-            <strong>${esc(t('sync.whileLockedTitle'))}</strong>
-            <div style="font-size:12.5px;color:var(--sub);margin-top:3px">${esc(t('sync.whileLockedSub'))}</div>
-          </div>
-          <input id="chkSyncWhileLocked" type="checkbox" ${p?.syncWhileLocked !== false ? 'checked' : ''} style="width:18px;height:18px;flex:none" />
-        </label>
-      </div>
-
-      ${(state.syncActivityLog || []).length > 0 ? `
-        <div class="card">
-          <div class="row-label">${esc(t('sync.auditLog'))}</div>
-          <div class="code-box">${state.syncActivityLog.map(esc).join('\n')}</div>
-        </div>` : ''}
+        <button id="btnLanSyncNow" class="btn primary">${esc(t(hasLocalRecords() ? 'sync.tab' : 'sync.getRecords'))}</button>
+      </details>
+    </div>`;
+  const center = `
+    <div class="setting-row">
+      ${settingLabel('serverRack', 'sync.hubTitle', hub?.isApprovedByDSM ? hub.endpointURL : t('desktop.hub'))}
+      <button class="btn secondary" data-expand="hubOptions" aria-controls="hubOptions" aria-expanded="false">
+        ${esc(t(hub?.isApprovedByDSM ? 'sync.hubBound' : 'desktop.connect'))}
+      </button>
+    </div>
+    <div class="sync-options" id="hubOptions" hidden>
+      ${hub?.isApprovedByDSM ? `
+        <p>${esc(hub.isSimulatedOffline ? t('sync.state.hubOffline') : t('sync.state.hubUnverified'))}</p>
+        <div class="row-gap">
+          <button id="btnHubSyncNow" class="btn primary">${esc(t('sync.hubSyncNow'))}</button>
+          <button id="btnHubUnbind" class="btn secondary">${esc(t('sync.hubUnbindBtn'))}</button>
+        </div>` : `
+        <p>${esc(t('sync.hubZeroKnowledge'))}</p>
+        <input id="hubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
+        <input id="hubToken" type="password" autocomplete="off" class="input mono" placeholder="${esc(t('desktop.hubToken'))}" />
+        <button id="btnHubBind" class="btn primary">${esc(t('sync.hubBind'))}</button>`}
     </div>`;
 
+  det.innerHTML = `<div class="detail-wrap">
+    ${settingsTitle('win.navSyncCenter', t('desktop.syncIntro'))}
+    <section class="sync-card">
+      <div class="status-copy">
+        <div class="identity-tag">${ico('personFill')}${esc(p?.displayName)}</div>
+        <h3>${esc(status)}</h3>
+        <p>${esc(t('settings.summary', { vaults: state.vaults?.length || 0, items: state.items?.length || 0 }))}</p>
+        ${isLocal ? `<p>${esc(t('desktop.localHint'))}</p>` : ''}
+      </div>
+      <div class="device-art" aria-hidden="true"><div class="display"><i></i></div><div class="outline-link"></div>
+        <div class="orb">${ico('sync')}</div><div class="handset"><i></i></div></div>
+    </section>
+    ${settingsGroup('settings.methods', near + center)}
+    ${settingsGroup('settings.options', `<label class="setting-row" title="${esc(t('sync.whileLockedSub'))}">
+      ${settingLabel('lockShield', 'sync.whileLockedTitle', t('settings.lockedHint'))}
+      <input id="chkSyncWhileLocked" class="setting-switch" type="checkbox" role="switch" ${p?.syncWhileLocked ? 'checked' : ''} />
+    </label>`)}
+    ${settingsGroup('settings.devicesRecords',
+      settingLink('laptop', 'desktop.trusted', 'data-settings-page="identitySecurity"', devices) +
+      settingLink('branch', 'sync.conflictsTitle', 'id="syncConflicts"', conflicts ? String(conflicts) : t('settings.noConflict')))}
+    ${state.syncActivityLog?.length ? settingsGroup('sync.auditLog',
+      `<div class="code-box">${state.syncActivityLog.map(esc).join('\n')}</div>`) : ''}
+  </div>`;
+
+  const expanders = det.querySelectorAll('[data-expand]');
+  expanders.forEach(button => {
+    button.dataset.label = button.textContent.trim();
+    button.onclick = () => {
+      for (const control of expanders) {
+        const content = $(control.dataset.expand);
+        const show = control === button && content.hidden;
+        content.hidden = !show;
+        control.setAttribute('aria-expanded', String(show));
+        control.textContent = show ? t('desktop.collapse') : control.dataset.label;
+        if (show) content.scrollIntoView({ block: 'nearest' });
+      }
+    };
+  });
+  $('syncConflicts').onclick = () => { nav = 'conflicts'; refreshAll(); };
   $('chkSyncWhileLocked')?.addEventListener('change', async (e) => {
     try {
       await api('/api/sync/locked-mode', { enabled: e.target.checked });
@@ -1869,7 +1907,7 @@ function renderSyncCenter(det) {
   });
   $('btnHubUnbind')?.addEventListener('click', async () => {
     await api('/api/sync/synology/unbind', {});
-    showToast('已解除绑定，本机记录已保留。');
+    showToast(t('desktop.unbound'));
     await refreshAll();
   });
 }
@@ -1885,10 +1923,6 @@ let checkingConnection = false;
 function renderConnection(cb) {
   const connected = cb.shareSessionWithBrowser && cb.activeConnections > 0;
   const label = t('win.chromePipeConnected', { count: cb.activeConnections });
-  $('tbChromeBadge').textContent = connected ? label :
-    t(cb.browsers?.some((entry) => entry.installed) ? 'win.navChromeBridge' : 'win.chromeTitle');
-  $('tbChromeBadge').classList.toggle('ok', connected);
-  $('dotChrome').classList.toggle('online', connected);
   const status = $('extensionConnection');
   if (status) {
     status.hidden = !cb.shareSessionWithBrowser;
@@ -1927,7 +1961,7 @@ async function updateConnection() {
       modalCleanup = null;
       closeModal();
     }
-    if (pending && $('modalBackdrop').classList.contains('hidden')) {
+    if (pending && !recordingShortcut && $('modalBackdrop').classList.contains('hidden')) {
       const { request, code, browser, enterInBrowser } = pending;
       let decided = false;
       const decide = (allow) => {
@@ -1974,7 +2008,7 @@ async function pollCliBridge() {
       modalCleanup = null;
       closeModal();
     }
-    if (pending && $('modalBackdrop').classList.contains('hidden')) {
+    if (pending && !recordingShortcut && $('modalBackdrop').classList.contains('hidden')) {
       let decided = false;
       const sendDeny = () => {
         if (decided) return;
@@ -1998,7 +2032,7 @@ async function pollCliBridge() {
          ${winToggle}
          <div class="field-group" style="margin:10px 0">
            <label>${esc(t('cli.masterPasswordHint'))}</label>
-           <input type="password" id="cliMasterPw" placeholder="${esc(t('auth.masterPwPlaceholder'))}">
+           <input type="password" id="cliMasterPw" placeholder="${esc(t('auth.masterPasswordPlaceholder'))}">
          </div>
          <div id="cliApprovalErr" style="color:var(--danger);font-size:12px;margin-bottom:8px"></div>
          <div class="row-between">
@@ -2042,9 +2076,12 @@ setInterval(pollCliBridge, 1000);
 document.addEventListener('visibilitychange', pollCliBridge);
 
 async function renderCliAgentPanel(det) {
-  det.innerHTML = `<div class="detail-wrap"><h2>${esc(t('cli.navTitle'))}</h2><p class="sub">${esc(t('cli.subtitle'))}</p><div id="cliPanelBody" class="card">Loading...</div></div>`;
+  if (nav !== 'cliAgent' || !state?.isUnlocked) return;
+  det.innerHTML = `<div class="detail-wrap">${settingsTitle('cli.navTitle', t('cli.subtitle'))}<div id="cliPanelBody">…</div></div>`;
+  const panel = $('cliPanelBody');
   try {
     const status = await api('/api/cli/status');
+    if (panel !== $('cliPanelBody') || !state?.isUnlocked || nav !== 'cliAgent') return;
     latestCliStatus = status;
     const s = status.settings || {};
     const inst = status.install || {};
@@ -2075,59 +2112,54 @@ async function renderCliAgentPanel(det) {
           <span class="mono">${esc(a.outcome)}</span>
         </div>`).join('');
 
-    $('cliPanelBody').innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:14px">
-        <label style="display:flex;align-items:center;gap:10px;font-weight:600">
-          <input type="checkbox" id="cliEnableToggle" ${s.enabled ? 'checked' : ''}>
-          <span>${esc(t('cli.enableTitle'))}</span>
-        </label>
-        <div class="callout ${s.enabled ? 'ok' : 'neutral'}">${esc(t(s.enabled ? 'cli.statusReady' : 'cli.statusDisabled'))} · <span class="mono" style="font-size:11px">${esc(status.endpoint || '')}</span></div>
-        <div class="field-group">
-          <label>${esc(t('cli.authWindowTitle'))}</label>
+    const statusText = t(s.enabled ? 'cli.statusReady' : 'cli.statusDisabled');
+    const toggle = (id, icon, title, enabled, hint = '') => `<label class="setting-row">
+      ${settingLabel(icon, title, hint)}
+      <input class="setting-switch" type="checkbox" role="switch" id="${id}" ${enabled ? 'checked' : ''}>
+    </label>`;
+    panel.innerHTML = `
+      <section class="card tight">
+        ${toggle('cliEnableToggle', 'terminal', 'cli.enableTitle', s.enabled,
+          status.endpoint ? `${statusText} · ${status.endpoint}` : statusText)}
+        ${toggle('cliAlwaysConfirmRead', 'shieldCheck', 'cli.alwaysConfirmRead', s.alwaysConfirmSecretRead !== false)}
+        <label class="setting-row">
+          ${settingLabel('timer', 'cli.authWindowTitle')}
           <select id="cliWindowSelect">
-            <option value="0" ${s.authWindowSecs === 0 ? 'selected' : ''}>${esc(t('cli.windowEveryTime'))}</option>
-            <option value="300" ${s.authWindowSecs === 300 ? 'selected' : ''}>${esc(t('cli.window5m'))}</option>
-            <option value="600" ${(s.authWindowSecs ?? 600) === 600 ? 'selected' : ''}>${esc(t('cli.window10m'))}</option>
-            <option value="1800" ${s.authWindowSecs === 1800 ? 'selected' : ''}>${esc(t('cli.window30m'))}</option>
+            ${[[0, 'cli.windowEveryTime'], [300, 'cli.window5m'], [600, 'cli.window10m'], [1800, 'cli.window30m']]
+              .map(([secs, key]) => `<option value="${secs}" ${(s.authWindowSecs ?? 600) === secs ? 'selected' : ''}>${esc(t(key))}</option>`).join('')}
           </select>
-        </div>
-        <label style="display:flex;align-items:center;gap:8px">
-          <input type="checkbox" id="cliAlwaysConfirmRead" ${s.alwaysConfirmSecretRead !== false ? 'checked' : ''}>
-          <span>${esc(t('cli.alwaysConfirmRead'))}</span>
         </label>
-        <label style="display:flex;align-items:center;gap:8px">
-          <input type="checkbox" id="cliRestrictVaults" ${s.restrictVaults ? 'checked' : ''}>
-          <span>${esc(t('cli.restrictVaultsTitle'))}</span>
-        </label>
-        <div id="cliVaultList" style="${s.restrictVaults ? '' : 'display:none'};padding-left:18px">${vaultChecks}</div>
-        <div><button id="btnSaveCliSettings" class="btn primary">${esc(t('app.save'))}</button></div>
-        <hr>
-        <div class="row-between">
-          <div>
-            <strong>${esc(t('cli.installTitle'))}</strong>
-            <div class="sub" style="font-size:12px">${esc(t(inst.bundledAvailable ? 'cli.installBundledDesc' : 'cli.installMissingDesc'))}</div>
-            ${inst.installed ? `<div class="mono" style="font-size:11.5px;color:var(--ok);margin-top:4px">${esc(t('cli.installedAt', { path: inst.installedPath || '' }))}</div>` : ''}
-          </div>
-          ${inst.bundledAvailable ? `<button id="btnInstallCli" class="btn primary">${esc(t('cli.installButton'))}</button>` : ''}
+        ${toggle('cliRestrictVaults', 'squareStack', 'cli.restrictVaultsTitle', s.restrictVaults)}
+        <div id="cliVaultList" ${s.restrictVaults ? '' : 'hidden'}>${vaultChecks}</div>
+        <div class="setting-row cli-save"><button id="btnSaveCliSettings" class="btn primary">${esc(t('app.save'))}</button></div>
+      </section>
+      <section class="card tight">
+        <div class="setting-row">
+          ${settingLabel('importTray', 'cli.installTitle', t(inst.bundledAvailable ? 'cli.installBundledDesc' : 'cli.installMissingDesc'))}
+          ${inst.bundledAvailable ? `<button id="btnInstallCli" class="btn secondary">${esc(t('cli.installButton'))}</button>` : ''}
         </div>
-        <hr>
+        ${inst.installed ? `<p class="setting-note mono">${esc(t('cli.installedAt', { path: inst.installedPath || '' }))}</p>` : ''}
+      </section>
+      <section class="card">
         <div class="row-between">
           <strong>${esc(t('cli.activeSessionsTitle'))}</strong>
           ${sessions.length ? `<button id="btnRevokeAllCli" class="btn secondary">${esc(t('cli.revokeAll'))}</button>` : ''}
         </div>
-        <div>${sessRows}</div>
-        <hr>
+        ${sessRows}
+      </section>
+      <section class="card">
         <strong>${esc(t('cli.quickStartTitle'))}</strong>
-        <pre class="mono" style="font-size:12px;background:var(--bg);padding:10px;border-radius:8px;overflow:auto">kf status --json
+        <pre class="code-box mono">kf status --json
 kf run --env-file .env.kf -- pytest
 eval $(kf auth --name "Agent" --vault "Work" --allow list,run --ttl 30m)</pre>
-        <hr>
+      </section>
+      <section class="card">
         <strong>${esc(t('cli.auditLogTitle'))}</strong>
-        <div>${auditRows}</div>
-      </div>`;
+        ${auditRows}
+      </section>`;
 
     $('cliRestrictVaults').onchange = () => {
-      $('cliVaultList').style.display = $('cliRestrictVaults').checked ? '' : 'none';
+      $('cliVaultList').hidden = !$('cliRestrictVaults').checked;
     };
     $('btnSaveCliSettings').onclick = async () => {
       const allowedVaultIds = Array.from(document.querySelectorAll('.cliVaultCb:checked')).map((el) => el.value);
@@ -2161,33 +2193,25 @@ eval $(kf auth --name "Agent" --vault "Work" --allow list,run --ttl 30m)</pre>
       });
     });
   } catch (e) {
-    $('cliPanelBody').textContent = e.message;
+    if (panel === $('cliPanelBody')) panel.textContent = e.message;
   }
 }
 
-function renderBrowserList(mid) {
-  mid.innerHTML = `
-    <div class="mid-search-bar"><strong>${esc(t('extension.choose'))}</strong></div>
-    <div class="mid-list">
-      ${extensionOptions.map((opt) => `
-        <button class="plat-row ${opt.browser === selectedBrowser ? 'active' : ''}" data-browser="${esc(opt.browser)}"
-          aria-pressed="${opt.browser === selectedBrowser}" ${installing ? 'disabled' : ''}>
-          <span class="plat-info">
-            <span class="plat-title">${esc(opt.name)}</span>
-            <span class="plat-sub">${esc(t(opt.detected ? 'extension.detected' : 'extension.notDetected'))}</span>
-          </span>
-          ${opt.browser === selectedBrowser ? ico('check') : ''}
-        </button>`).join('')}
-    </div>`;
-  mid.querySelectorAll('[data-browser]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+function renderBrowserList(container) {
+  container.innerHTML = extensionOptions.map(opt => `
+    <button type="button" class="browser-choice" data-browser="${esc(opt.browser)}"
+      aria-pressed="${opt.browser === selectedBrowser}" ${installing ? 'disabled' : ''}>
+      ${esc(opt.name)}
+      <small>${esc(t(opt.detected ? 'extension.detected' : 'extension.notDetected'))}</small>
+    </button>`).join('');
+  container.querySelectorAll('[data-browser]').forEach(btn => {
+    btn.onclick = () => {
       if (selectedBrowser === btn.dataset.browser) return;
       selectedBrowser = btn.dataset.browser;
       extensionSetup = null;
       extensionError = '';
-      renderMiddleColumn();
       renderDetailColumn();
-    });
+    };
   });
 }
 
@@ -2200,10 +2224,8 @@ function renderChromeBridgePanel(det) {
   const advanced = $('extensionAdvanced')?.open;
   det.innerHTML = `
     <div class="detail-wrap extension-panel">
-      <div>
-        <h1 class="detail-title">${esc(t('win.chromeTitle'))}</h1>
-        <p class="detail-sub">${esc(t('win.chromeSub'))}</p>
-      </div>
+      ${settingsTitle('win.navChromeBridge', t('desktop.browserIntro'))}
+      ${settingsGroup('extension.choose', '<div id="browserChoices"></div>')}
       ${opt ? `
       <section class="card">
         <div class="row-between">
@@ -2261,8 +2283,10 @@ function renderChromeBridgePanel(det) {
         <p>连接组件 · <code>${esc(cb.nativeHostBinary)}</code><br/>
         通信地址 (${esc(cb.ipcTransport)}) · <code>${esc(cb.ipcEndpoint)}</code></p>
       </details>
+      ${settingLink('keyboard', 'shortcut.browser', 'data-settings-page="autofill"', t('shortcut.title'))}
     </div>`;
 
+  renderBrowserList($('browserChoices'));
   renderConnection(cb);
   $('btnInstallExtension')?.addEventListener('click', async () => {
     if (installing) return;
@@ -2325,50 +2349,123 @@ function renderChromeBridgePanel(det) {
 }
 
 // MARK: - Identity & Security Settings
+// Prompt on a foreground visit, never on render or the lock event itself.
+let automaticUnlockSession = null;
+let deviceUnlockPending = false;
+
+function deviceUnlockAvailable() {
+  const quick = state?.quickUnlock;
+  return !state?.isUnlocked && quick?.supported && quick.enabled && quick.remaining > 0;
+}
+
+async function requestDeviceUnlock(automatic = true) {
+  if (!deviceUnlockAvailable() || deviceUnlockPending || $('btnUnlockSubmit').disabled ||
+      document.hidden || !document.hasFocus() || isSettingsPage() ||
+      $('unlockScreen').classList.contains('hidden') || !$('modalBackdrop').classList.contains('hidden') ||
+      $('unlockPassword').value) return;
+  const { selectedProfileId: identityId, sessionEpoch } = state;
+  if (!identityId || $('unlockIdentitySelect').value !== identityId ||
+      (automatic && automaticUnlockSession === sessionEpoch)) return;
+
+  // Windows Hello takes focus. Record the attempt before the native dialog
+  // opens so focus restoration, cancellation or polling cannot open it again.
+  automaticUnlockSession = sessionEpoch;
+  deviceUnlockPending = true;
+  $('btnUnlockSubmit').disabled = true;
+  $('unlockErr').textContent = '';
+  try {
+    await api('/api/identities/device-unlock', { identityId, sessionEpoch });
+    $('unlockPassword').value = '';
+    await refreshAll();
+  } catch (error) {
+    if (state?.sessionEpoch === sessionEpoch && state.selectedProfileId === identityId && !state.isUnlocked) {
+      $('unlockErr').textContent = error.message;
+      $('unlockPassword').focus();
+    }
+  } finally {
+    deviceUnlockPending = false;
+    $('btnUnlockSubmit').disabled = false;
+  }
+}
+
+let deviceExpiryTimer;
+function renderDeviceUnlock(quick) {
+  clearTimeout(deviceExpiryTimer);
+  const enabled = quick?.supported && quick.enabled;
+  $('quickExpired').classList.toggle('hidden', !enabled || quick.remaining > 0);
+  if (enabled && quick.remaining > 0) {
+    // Long periods can exceed setTimeout's signed 32 bit millisecond limit.
+    deviceExpiryTimer = setTimeout(() => {
+      if (!state?.isUnlocked && state?.quickUnlock === quick) refreshAll().catch(() => {});
+    }, Math.min(quick.remaining * 1000, 2147483647));
+  }
+}
+
+function deviceUnlockSettings(quick) {
+  if (!quick?.supported) return '';
+  const choices = quick.periods.map(hours =>
+    `<option value="${hours}" ${hours === quick.hours ? 'selected' : ''}>${esc(t('quick.h' + hours))}</option>`).join('');
+  return settingsGroup('quick.title', `
+    <label class="setting-row">
+      ${settingLabel('lockShield', 'quick.hello', t('quick.helloHint'))}
+      <input id="helloEnabled" class="setting-switch" type="checkbox" role="switch"
+        ${quick.enabled ? 'checked' : ''} ${!quick.editable && !quick.enabled ? 'disabled' : ''}>
+    </label>
+    ${quick.enabled ? `<label class="setting-row">
+      ${settingLabel('timer', 'quick.period')}
+      <select id="helloHours" ${quick.editable ? '' : 'disabled'}>${choices}</select>
+    </label>` : ''}
+    <div class="setting-row"><span class="setting-label"><small>${esc(t(quick.editable ? 'quick.hint' : 'quick.passwordFirst'))}</small></span></div>`);
+}
+
+async function saveDeviceUnlock() {
+  const toggle = $('helloEnabled');
+  const hours = $('helloHours');
+  const epoch = state.sessionEpoch;
+  const identityId = state.activeProfile.id;
+  toggle.disabled = true;
+  if (hours) hours.disabled = true;
+  try {
+    await api('/api/identities/quick-unlock', {
+      identityId, sessionEpoch: epoch, enabled: toggle.checked,
+      hours: hours ? Number(hours.value) : state.quickUnlock.hours
+    });
+  } catch (e) {
+    if (state?.sessionEpoch === epoch) showToast(e.message);
+  } finally {
+    await refreshAll();
+  }
+}
+
 function renderIdentitySecurity(det) {
   const p = state.activeProfile;
-  det.innerHTML = `
-    <div class="detail-wrap">
-      <h1 class="detail-title">${esc(t('win.securityTitle'))}</h1>
-      <div class="card tight">
-        <div class="card-row" style="cursor:pointer" id="secManageVaults">
-          <div class="row-gap" style="gap:12px">${Icons.tile('squareStack', 34)}<div><strong>${esc(t('vault.manage'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('vault.countSub', { count: (state.vaults || []).length }))}</div></div></div>
-          ${ico('chevronRight', { cls: 'row-chevron' })}
-        </div>
-        <div class="card-row" style="cursor:pointer" id="secChangePw">
-          <div class="row-gap" style="gap:12px">${Icons.tile('lockRotation', 34)}<div><strong>${esc(t('auth.changePassword'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.changePasswordSub'))}</div></div></div>
-          ${ico('chevronRight', { cls: 'row-chevron' })}
-        </div>
-        <div class="card-row" style="cursor:pointer" id="secViewKit">
-          <div class="row-gap" style="gap:12px">${Icons.tile('creditcard', 34)}<div><strong>${esc(t('auth.emergencyKit'))}</strong><div style="font-size:12.5px;color:var(--sub)">${esc(t('auth.emergencyKitSub'))}</div></div></div>
-          ${ico('chevronRight', { cls: 'row-chevron' })}
-        </div>
-        <div class="card-row" style="cursor:pointer" id="secOpenPair">
-          <div class="row-gap" style="gap:12px">${Icons.tile('dotRadiowaves', 34)}<strong>${esc(pairingTitle())}</strong></div>
-          ${ico('chevronRight', { cls: 'row-chevron' })}
-        </div>
-        <div class="card-row" style="cursor:pointer" id="secNewId">
-          <div class="row-gap" style="gap:12px">${Icons.tile('personBadgePlus', 34)}<strong>${esc(t('auth.createNew'))}</strong></div>
-          ${ico('chevronRight', { cls: 'row-chevron' })}
-        </div>
+  const lock = shortcutKeys(shortcuts.rows.find(row => row.action === 'lock')?.code);
+  det.innerHTML = `<div class="detail-wrap">
+    ${settingsTitle('win.navSecurity', t('desktop.securityIntro', { name: p.displayName }))}
+    ${deviceUnlockSettings(state.quickUnlock)}
+    ${settingsGroup('settings.protection',
+      settingLink('key', 'auth.changePassword', 'id="secChangePw"', t('app.edit'), t('auth.changePasswordSub')) +
+      settingLink('creditcard', 'settings.kit', 'id="secViewKit"', t('desktop.view'), t('settings.kitHint')))}
+    ${settingsGroup('desktop.trusted', `
+      <div class="setting-row">
+        <span class="settings-icon">${ico('laptop')}</span>
+        <span class="setting-label"><strong>${esc(state.deviceName)}</strong><small>${esc(p.displayName)}</small></span>
+        <span class="current-device">${esc(t('settings.current'))}</span>
       </div>
+      ${(p.trustedPeers || []).map(peer => `<div class="setting-row">
+        <span class="settings-icon">${ico('phone')}</span>
+        <span class="setting-label"><strong>${esc(peer.name)}</strong><small class="mono">${esc(peer.mldsa65Fingerprint)}</small></span>
+      </div>`).join('')}
+      ${settingLink('sync', 'win.navSyncCenter', 'data-settings-page="syncCenter"', t('settings.configure'))}
+      ${settingLink('dotRadiowaves', hasLocalRecords() ? 'sync.pairTabSend' : 'auth.receivePairing', 'id="secOpenPair"')}`)}
+    ${settingsGroup('desktop.identity', `
+      ${settingLink('personBadgePlus', 'auth.createNew', 'id="secNewId"', t('app.add'), t('desktop.separate'))}
+      ${settingLink('squareStack', 'vault.manage', 'id="secManageVaults"', t('settings.vaultCount', {count: state.vaults?.length || 0}), state.vaultDir)}
+      <button id="secLockNow" class="setting-row">${settingLabel('lock', 'app.lockNow')}${keycaps(lock)}</button>`)}
+  </div>`;
 
-      <div class="card">
-        <div class="row-label">${esc(t('win.trustedDevices', { count: (p?.trustedPeers?.length || 0) + 1 }))}</div>
-        <div class="row-between" style="padding:8px 0">
-          <strong class="ico-label">${ico('laptop', { color: 'var(--brand)' })}${esc(state.deviceName)} ${esc(t('win.thisDevice'))}</strong>
-          <span class="pill ok">${esc(t('win.currentSession'))}</span>
-        </div>
-        ${(p?.trustedPeers || []).map((peer) => `
-          <div class="row-between" style="padding:8px 0;border-top:1px solid var(--line)">
-            <span class="ico-label">${ico('phone', { color: 'var(--brand)' })}${esc(peer.name)}</span>
-            <span class="mono" style="font-size:12px;color:var(--sub)">${esc(peer.mldsa65Fingerprint)}</span>
-          </div>`).join('')}
-      </div>
-
-      <button id="secLockNow" class="btn danger" style="max-width:300px">${ico('lock')}${esc(t('app.lockNow'))}</button>
-    </div>`;
-
+  $('helloEnabled')?.addEventListener('change', saveDeviceUnlock);
+  $('helloHours')?.addEventListener('change', saveDeviceUnlock);
   $('secManageVaults')?.addEventListener('click', openVaultManagerModal);
   $('secChangePw')?.addEventListener('click', openChangePasswordModal);
   $('secViewKit')?.addEventListener('click', openEmergencyKitModal);
@@ -3784,11 +3881,8 @@ async function renderMigrationCenter(det) {
   }
 
   det.innerHTML = `
-    <div style="max-width:860px;display:flex;flex-direction:column;gap:16px">
-      <div>
-        <h2 style="margin:0;font-size:24px">${esc(t('migrate.title'))}</h2>
-        <p style="margin:6px 0 0;color:var(--sub);font-size:13.5px">${esc(t('migrate.subtitle'))}</p>
-      </div>
+    <div class="detail-wrap">
+      ${settingsTitle('settings.migration', t('migrate.subtitle'))}
 
       <div class="card">
         <div class="row-label" style="margin-bottom:10px">${esc(t('migrate.sourcesTitle'))}</div>
@@ -4248,7 +4342,7 @@ async function renderMigrationCenter(det) {
 
 // While an import is being committed the vault takes no other write, so the whole window is
 // covered instead of letting each button fail on its own. Locking stays possible (the button
-// on the cover, or Ctrl+L) and ends the import.
+// on the cover, or the configured lock shortcut) and ends the import.
 function importOverlayShown() {
   const el = $('importOverlay');
   return !!el && !el.classList.contains('hidden');
@@ -4262,6 +4356,7 @@ function setImportOverlay(on) {
   const el = $('importOverlay');
   if (!el) return;
   const takeFocus = on && !importOverlayShown();
+  if (takeFocus) stopRecordingShortcut();
   el.classList.toggle('hidden', !on);
   $('workspace').inert = on;
   $('modalBackdrop').inert = on;
@@ -4270,13 +4365,335 @@ function setImportOverlay(on) {
 
 async function doLock() {
   await api('/api/identities/lock', {});
-  closeModal();
-  clearSensitiveUiState();
+  clearLockedWorkspace();
   showToast(t('auth.lockedToast'));
   await refreshAll();
 }
 
-// MARK: - Global Event Wiring & Keyboard Shortcuts (Ctrl+N, Ctrl+L, Ctrl+Shift+S, Ctrl+F)
+function clearLockedWorkspace() {
+  lockGeneration++;
+  closeSettings();
+  lastSettingsPage = 'syncCenter';
+  closeModal();
+  $('modalBody').replaceChildren();
+  clearSensitiveUiState();
+  $('workspace').classList.toggle('hidden', true);
+  state = null;
+  lastSessionEpoch = null;
+}
+
+// MARK: - Desktop settings
+let appearance = 'system';
+let preferenceWrite = Promise.resolve();
+
+function applyAppearance() {
+  const dark = appearance === 'dark' || (appearance === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.body.classList.toggle('dark', dark);
+  document.body.style.colorScheme = dark ? 'dark' : 'light';
+}
+
+function savePreferences() {
+  const prefs = { language: window.KeyfoldI18n.getPreference(), appearance };
+  // A fast series of changes must reach disk in the same order.
+  preferenceWrite = preferenceWrite.then(() => api('/api/preferences', prefs)).catch(() => {
+    showToast(t('settings.failed'));
+  });
+}
+
+const settingsGroups = [
+  ['settings.preferences', [
+    ['general', 'settings.general', 'settings.generalHint', 'sliders'],
+    ['shortcuts', 'shortcut.title', 'desktop.keysHint', 'keyboard'],
+    ['autofill', 'autofill.fillPassword', 'desktop.winFillHint', 'key']
+  ]],
+  ['settings.syncSecurity', [
+    ['syncCenter', 'win.navSyncCenter', 'desktop.syncHint', 'sync'],
+    ['identitySecurity', 'win.navSecurity', 'desktop.securityHint', 'shieldCheck']
+  ]],
+  ['desktop.integrations', [
+    ['chromeBridge', 'win.navChromeBridge', 'desktop.browserHint', 'puzzle'],
+    ['cliAgent', 'cli.navTitle', 'desktop.cliHint', 'terminal'],
+    ['migration', 'migrate.navTitle', 'desktop.migrationHint', 'importTray']
+  ]]
+];
+let lastSettingsPage = 'syncCenter';
+
+function isSettingsPage(page = nav, unlocked = state?.isUnlocked) {
+  return settingsGroups.some(([, pages], index) =>
+    (index === 0 || unlocked) && pages.some(([key]) => key === page));
+}
+
+function openSettings() {
+  if (isSettingsPage()) return;
+  selectSettingsPage(state?.isUnlocked ? lastSettingsPage : 'general');
+}
+
+function selectSettingsPage(page) {
+  if (!state || !isSettingsPage(page) || importOverlayShown() || !$('modalBackdrop').classList.contains('hidden')) return;
+  if (page === nav) return;
+  stopRecordingShortcut();
+  resetDetailRevealState();
+  nav = page;
+  if (state.isUnlocked) lastSettingsPage = page;
+  $('detailColumn').scrollTop = 0;
+  render();
+  if (page === 'chromeBridge') refreshAll();
+}
+
+function closeSettings() {
+  stopRecordingShortcut();
+  if (isSettingsPage(nav, true)) nav = 'all';
+}
+
+function renderSettingsList(mid) {
+  const focused = document.activeElement?.dataset?.settingsPage;
+  const groups = state.isUnlocked ? settingsGroups : settingsGroups.slice(0, 1);
+  const row = ([key, title, hint, icon]) => `
+    <button type="button" class="settings-category" data-settings-page="${key}" ${key === nav ? 'aria-current="page"' : ''}>
+      <span class="settings-icon">${ico(icon)}</span>
+      <span><strong>${esc(t(title))}</strong><small>${esc(t(hint))}</small></span>
+      ${key === nav ? ico('chevronRight') : ''}
+    </button>`;
+  mid.innerHTML = `<nav class="settings-list" aria-label="${esc(t('settings.title'))}">
+    ${state.isUnlocked ? '' : `<button class="btn link" id="backToUnlock">${ico('chevronLeft')}${esc(t('app.back'))}</button>`}
+    <h1>${esc(t('settings.title'))}</h1>
+    ${groups.map(([title, pages]) => `<section><h2>${esc(t(title))}</h2>${pages.map(row).join('')}</section>`).join('')}
+  </nav>`;
+  $('backToUnlock')?.addEventListener('click', () => { closeSettings(); render(); });
+  const selected = mid.querySelector('[aria-current="page"]');
+  if (focused) selected?.focus({ preventScroll: true });
+  selected?.scrollIntoView({ block: 'nearest' });
+}
+
+function settingsTitle(title, subtitle, action = '') {
+  return `<header><div class="row-between"><h1 class="detail-title">${esc(t(title))}</h1>${action}</div>
+    <p class="detail-sub">${esc(subtitle)}</p></header>`;
+}
+
+function settingsGroup(title, content) {
+  return `<section class="settings-group"><h2>${esc(t(title))}</h2><div class="card tight">${content}</div></section>`;
+}
+
+function settingLabel(icon, title, hint = '') {
+  return `<span class="settings-icon">${ico(icon)}</span>
+    <span class="setting-label"><strong>${esc(t(title))}</strong>${hint ? `<small>${esc(hint)}</small>` : ''}</span>`;
+}
+
+function settingLink(icon, title, attrs, value = '', hint = '') {
+  return `<button type="button" class="setting-row" ${attrs}>${settingLabel(icon, title, hint)}
+    <span class="setting-value">${esc(value)}${ico('chevronRight')}</span></button>`;
+}
+
+function keycaps(keys) {
+  return `<span class="settings-keys">${keys.map(key => `<kbd>${esc(key)}</kbd>`).join('')}</span>`;
+}
+
+function fixedSettingsKey() {
+  return `<div class="setting-row">${settingLabel('gear', 'shortcut.settings')}${keycaps(['Ctrl', ','])}</div>`;
+}
+
+function renderGeneral(det) {
+  const theme = (value, label) => `<label>
+    <input type="radio" name="appearance" value="${value}" ${appearance === value ? 'checked' : ''}>
+    <span><span class="theme-preview ${value}"><i></i><i></i></span>${esc(t(label))}</span>
+  </label>`;
+  det.innerHTML = `<div class="detail-wrap">
+    ${settingsTitle('settings.general', t('desktop.generalIntro'))}
+    ${settingsGroup('settings.appearance', `<div class="appearance-options">
+      ${theme('system', 'lang.system')}${theme('light', 'settings.light')}${theme('dark', 'settings.dark')}
+    </div>`)}
+    ${settingsGroup('lang.label', `<label class="setting-row">${settingLabel('globe', 'desktop.language')}
+      <select class="kf-lang-select" id="settingsLanguage"></select></label>`)}
+    ${settingsGroup('shortcut.title', fixedSettingsKey() +
+      settingLink('keyboard', 'shortcut.title', 'data-settings-page="shortcuts"', t('desktop.manageKeys')))}
+  </div>`;
+  window.KeyfoldI18n.applyDom(det);
+  $('settingsLanguage').onchange = e => window.KeyfoldI18n.setLocale(e.target.value);
+  det.querySelectorAll('input[name="appearance"]').forEach(option => {
+    option.onchange = () => {
+      appearance = option.value;
+      applyAppearance();
+      savePreferences();
+    };
+  });
+}
+
+function renderAutofill(det) {
+  det.innerHTML = `<div class="detail-wrap">
+    ${settingsTitle('autofill.fillPassword', t('desktop.winFillHint'))}
+    ${settingsGroup('win.navChromeBridge', `
+      <div class="setting-row">${settingLabel('puzzle', 'desktop.openExtension', 'Chrome / Edge')}${keycaps(['Ctrl', 'Shift', '9'])}</div>
+      <p class="setting-note">${esc(t('shortcut.browserHint', { keys: 'Ctrl+Shift+9' }))}</p>
+      ${state.isUnlocked ? settingLink('globe', 'desktop.manageBrowser', 'data-settings-page="chromeBridge"') : ''}`)}
+  </div>`;
+}
+
+
+// MARK: - Desktop keyboard shortcuts
+const shortcutLabels = {
+  show: ['shortcut.show', 'laptop'], quick: ['shortcut.quick', 'search'], globalLock: ['shortcut.lock', 'lockShield'],
+  settings: ['shortcut.settings', 'gear'],
+  lock: ['app.lockNow', 'lock'], find: ['app.search', 'search'], newItem: ['shortcut.new', 'plus'],
+  sync: ['win.navSyncCenter', 'sync'], newIdentity: ['auth.createNew', 'personBadgePlus'], migration: ['migrate.navTitle', 'importTray']
+};
+let shortcuts = { rows: [], revision: -1 };
+let recordingShortcut = null;
+let shortcutTimeout;
+
+function shortcutCode(event) {
+  // Translate physical keys so Shift, an IME or a non-Latin layout doesn't change the binding.
+  if (event.metaKey || event.isComposing || event.getModifierState?.('AltGraph')) return null;
+  const punctuation = { Space: ' ', Backslash: '\\', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
+    Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/' };
+  const key = /^(Key[A-Z]|Digit[0-9])$/.test(event.code) ? event.code.at(-1) : punctuation[event.code];
+  if (!key) return null;
+  return key.charCodeAt(0) | (event.ctrlKey ? 0x100 : 0) | (event.shiftKey ? 0x200 : 0) | (event.altKey ? 0x400 : 0);
+}
+
+function shortcutKeys(code) {
+  if (!code) return [];
+  const key = String.fromCharCode(code & 255);
+  return [code & 0x100 && 'Ctrl', code & 0x400 && 'Alt', code & 0x200 && 'Shift',
+    key === ' ' ? t('shortcut.space') : key].filter(Boolean);
+}
+
+function shortcutTitle(action) {
+  const title = t(shortcutLabels[action][0]);
+  const keys = shortcutKeys(shortcuts.rows.find(row => row.action === action)?.code).join('+');
+  return keys ? `${title} (${keys})` : title;
+}
+
+function updateShortcutHints() {
+  document.querySelectorAll('[data-open-settings]').forEach(button => {
+    button.title = t('settings.title') + ' (Ctrl+,)';
+    button.setAttribute('aria-label', t('settings.title'));
+  });
+  for (const [id, action] of Object.entries({ btnTbLock: 'lock', btnTbSync: 'sync', btnTbNew: 'newItem', midSearch: 'find' })) {
+    if ($(id)) $(id).title = shortcutTitle(action);
+  }
+}
+
+function shortcutRow({ action, code, unavailable }) {
+  const [label, icon] = shortcutLabels[action];
+  const keys = shortcutKeys(code).map(key => `<kbd>${esc(key)}</kbd>`).join('');
+  const clear = esc(t('shortcut.clear'));
+  return `<div class="card-row shortcut-row">
+    <div class="row-gap">${Icons.tile(icon, 30)}<div>${esc(t(label))}
+      ${unavailable ? `<span class="shortcut-warning">${esc(t('shortcut.occupied'))}</span>` : ''}
+    </div></div>
+    <div class="shortcut-field">
+      <button type="button" data-record="${action}" aria-label="${esc(shortcutTitle(action))}">${keys || esc(t('shortcut.unset'))}</button>
+      ${keys ? `<button type="button" data-clear="${action}" title="${clear}" aria-label="${clear} ${esc(t(label))}">${ico('xmark')}</button>` : ''}
+    </div>
+  </div>`;
+}
+
+function shortcutFocus(recording = false) {
+  api('/api/shortcuts/focus', recording).catch(() => {});
+}
+
+function stopRecordingShortcut() {
+  if (!recordingShortcut) return;
+  clearTimeout(shortcutTimeout);
+  const { button, html } = recordingShortcut;
+  recordingShortcut = null;
+  button.innerHTML = html;
+  button.parentElement.classList.remove('listening');
+  shortcutFocus(false);
+}
+
+function renderShortcutSettings() {
+  stopRecordingShortcut();
+  const panel = $('detailColumn');
+  const localRows = shortcuts.rows.filter(row => !row.global).map(row =>
+    shortcutRow(row) + (row.action === 'lock' ? fixedSettingsKey() : '')).join('');
+  const reset = `<button id="shortcutReset" type="button" class="btn sm secondary">${ico('restore')}${esc(t('shortcut.reset'))}</button>`;
+  panel.innerHTML = `<div class="detail-wrap" id="settingsShortcuts">
+    ${settingsTitle('shortcut.title', t(state?.isUnlocked ? 'shortcut.hint' : 'shortcut.unlock'), reset)}
+    <div id="shortcutError" role="alert" class="err-text">${shortcuts.rows.length ? '' : esc(t('shortcut.failed'))}</div>
+    ${settingsGroup('shortcut.global', shortcuts.rows.filter(row => row.global).map(shortcutRow).join(''))}
+    ${settingsGroup('shortcut.local', localRows)}
+    ${settingLink('puzzle', 'desktop.browserKeys', 'data-settings-page="autofill"', t('autofill.fillPassword'))}
+  </div>`;
+  if (!state?.isUnlocked || !shortcuts.rows.length) {
+    panel.querySelectorAll('#shortcutReset,[data-record],[data-clear]').forEach(button => { button.disabled = true; });
+    return;
+  }
+  $('shortcutReset').onclick = () => saveShortcut('reset', 0);
+  panel.querySelectorAll('[data-clear]').forEach(button => {
+    button.onclick = () => saveShortcut(button.dataset.clear, 0);
+  });
+  panel.querySelectorAll('[data-record]').forEach(button => {
+    button.onblur = stopRecordingShortcut;
+    button.onclick = () => {
+      if (recordingShortcut?.button === button) { stopRecordingShortcut(); return; }
+      stopRecordingShortcut();
+      $('shortcutError').textContent = '';
+      recordingShortcut = { button, action: button.dataset.record, html: button.innerHTML };
+      button.parentElement.classList.add('listening');
+      button.textContent = t('shortcut.record');
+      button.focus();
+      shortcutFocus(true);
+      shortcutTimeout = setTimeout(stopRecordingShortcut, 25000);
+    };
+  });
+}
+
+async function saveShortcut(action, code) {
+  stopRecordingShortcut();
+  const error = $('shortcutError');
+  if (nav !== 'shortcuts' || !state?.isUnlocked || importOverlayShown()) return;
+  try {
+    if (code === null) throw new Error(t('shortcut.invalid'));
+    const result = await api('/api/shortcuts', { action, code, sessionEpoch: state.sessionEpoch });
+    applyShortcuts(result);
+  } catch (e) {
+    error.textContent = e.message || t('shortcut.failed');
+  }
+}
+
+async function focusSearch() {
+  if (!state?.isUnlocked || importOverlayShown() || !$('modalBackdrop').classList.contains('hidden')) return;
+  closeSettings();
+  nav = 'all';
+  searchText = '';
+  await refreshAll();
+  if (state?.isUnlocked && !importOverlayShown()) $('midSearch')?.focus();
+}
+
+function applyShortcuts(next) {
+  if (next.revision <= shortcuts.revision) return;
+  const initial = shortcuts.revision === -1;
+  shortcuts = next;
+  updateShortcutHints();
+  if (initial || next.event === 'changed') {
+    if (nav === 'shortcuts') renderShortcutSettings();
+    if (nav === 'identitySecurity' && state?.isUnlocked) renderDetailColumn();
+  } else if (next.event === 'lock' || (next.event === 'settingsLocked' && state?.isUnlocked)) {
+    // The native thread already locked the session. Remove any visible data before the next fetch.
+    clearLockedWorkspace();
+    if (next.event === 'settingsLocked') refreshAll().then(openSettings);
+    else refreshAll();
+  } else if (next.event === 'settings' || next.event === 'settingsLocked') {
+    openSettings();
+  } else if (next.event === 'quick') {
+    focusSearch();
+  } else if (next.event === 'capture' && recordingShortcut && document.hasFocus()) {
+    saveShortcut(recordingShortcut.action, next.captured);
+  }
+}
+
+async function watchShortcuts() {
+  for (;;) {
+    try {
+      applyShortcuts(await api('/api/shortcuts?after=' + shortcuts.revision));
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+  }
+}
+
+// MARK: - Global event wiring
 Icons.hydrate(document);
 $('btnWelcomeCreate').addEventListener('click', openCreateIdentityModal);
 $('btnWelcomePair').addEventListener('click', openReceivePairing);
@@ -4288,15 +4705,21 @@ $('btnToggleUnlockPw').addEventListener('click', () => {
   const inp = $('unlockPassword');
   inp.type = inp.type === 'password' ? 'text' : 'password';
 });
-$('unlockIdentitySelect').addEventListener('change', async (e) => {
-  await api('/api/identities/switch', { profileId: e.target.value });
+async function switchDesktopIdentity(profileId) {
+  await api('/api/identities/switch', { profileId });
   $('unlockPassword').value = '';
+  $('unlockPassword').type = 'password';
+  $('unlockErr').textContent = '';
   await refreshAll();
-});
+  if (state?.selectedProfileId === profileId) await requestDeviceUnlock();
+}
+$('unlockIdentitySelect').addEventListener('change', e => switchDesktopIdentity(e.target.value));
 $('btnUnlockSubmit').addEventListener('click', async () => {
   $('unlockErr').textContent = '';
   const pw = $('unlockPassword').value;
+  if (!pw && deviceUnlockAvailable()) return requestDeviceUnlock(false);
   if (!pw) { $('unlockErr').textContent = '请输入主密码'; return; }
+  automaticUnlockSession = state.sessionEpoch;
   $('btnUnlockSubmit').disabled = true;
   $('btnUnlockSubmit').textContent = t('auth.unlocking');
   try {
@@ -4320,26 +4743,37 @@ $('btnUnlockSyncHub')?.addEventListener('click', async () => {
   } catch (e) { showToast(e.message); await refreshAll(); }
 });
 
-$('tbChromeBadge').addEventListener('click', async () => { nav = 'chromeBridge'; await refreshAll(); });
-window.addEventListener('focus', updateConnection);
+window.addEventListener('focus', () => {
+  shortcutFocus();
+  updateConnection();
+  requestDeviceUnlock();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) requestDeviceUnlock(); });
+window.addEventListener('blur', stopRecordingShortcut);
 $('btnTbNew').addEventListener('click', () => openItemEditorModal(null));
-$('btnTbSync').addEventListener('click', async () => { nav = 'syncCenter'; await refreshAll(); });
-$('btnTbTheme').addEventListener('click', () => { document.body.classList.toggle('dark'); });
+$('btnTbSync').addEventListener('click', () => { selectSettingsPage('syncCenter'); refreshAll(); });
+document.querySelectorAll('[data-open-settings]').forEach(button => button.addEventListener('click', openSettings));
+$('workspace').addEventListener('click', event => {
+  const target = event.target.closest('[data-settings-page]');
+  if (target) selectSettingsPage(target.dataset.settingsPage);
+});
 $('btnTbLock').addEventListener('click', doLock);
 $('btnImportOverlayLock')?.addEventListener('click', doLock);
 
 $('sideIdentitySwitch').addEventListener('change', async (e) => {
-  await api('/api/identities/switch', { profileId: e.target.value });
-  await refreshAll();
+  const profileId = e.target.value;
+  e.target.value = state.selectedProfileId;
+  if (profileId === 'create') { openCreateIdentityModal(); return; }
+  if (profileId === 'receive') { openReceivePairing(); return; }
+  await switchDesktopIdentity(profileId);
 });
-$('btnSideCreateId').addEventListener('click', openCreateIdentityModal);
-$('btnSidePair').addEventListener('click', openReceivePairing);
 $('btnSideCreateVault')?.addEventListener('click', () => openVaultEditorModal(null));
 $('sideSyncCard').addEventListener('click', async () => {
-  nav = (state?.conflicts?.length > 0) ? 'conflicts' : 'syncCenter';
+  if (state?.conflicts?.length) nav = 'conflicts';
+  else selectSettingsPage('syncCenter');
   await refreshAll();
 });
-document.querySelectorAll('.side-item').forEach((el) => {
+document.querySelectorAll('.side-item[data-nav]').forEach((el) => {
   el.addEventListener('click', async () => {
     nav = el.dataset.nav;
     await refreshAll();
@@ -4350,23 +4784,65 @@ $('btnModalClose').addEventListener('click', closeModal);
 $('modalBackdrop').addEventListener('click', (e) => { if (e.target === $('modalBackdrop')) closeModal(); });
 
 window.addEventListener('keydown', (e) => {
-  if (!state?.isUnlocked) return;
-  if (importOverlayShown()) {
-    // Only locking gets through; Tab would otherwise walk into the covered window.
+  if (!state) return;
+  if (recordingShortcut) {
+    if (e.key === 'Tab') { stopRecordingShortcut(); return; }
     e.preventDefault();
     e.stopPropagation();
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') doLock();
+    if (e.repeat || ['Control', 'Alt', 'Meta', 'Shift'].includes(e.key)) return;
+    if (e.key === 'Escape') { stopRecordingShortcut(); return; }
+    saveShortcut(recordingShortcut.action, ['Delete', 'Backspace'].includes(e.key) ? 0 : shortcutCode(e));
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') { e.preventDefault(); openItemEditorModal(null); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') { e.preventDefault(); doLock(); }
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); nav = 'syncCenter'; refreshAll(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); $('midSearch')?.focus(); }
-  if (e.key === 'Escape') closeModal();
-});
+  const code = shortcutCode(e);
+  if (code && code === shortcuts.settingsKey) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) openSettings();
+    return;
+  }
+  if (!state.isUnlocked) {
+    if (e.key === 'Escape' && isSettingsPage()) { closeSettings(); render(); }
+    return;
+  }
+  const action = shortcuts.rows.find(row => row.code && row.code === code && !row.global)?.action;
+  const blocked = importOverlayShown();
+  if (blocked || action) { e.preventDefault(); e.stopPropagation(); }
+  if (e.repeat) return;
+  if (action === 'lock') { doLock(); return; }
+  if (blocked) return;
+  if (e.key === 'Escape') { closeModal(); return; }
+  if (!$('modalBackdrop').classList.contains('hidden')) return;
+  switch (action) {
+    case 'find': focusSearch(); break;
+    case 'newItem': openItemEditorModal(null); break;
+    case 'sync': selectSettingsPage('syncCenter'); refreshAll(); break;
+    case 'newIdentity': openCreateIdentityModal(); break;
+    case 'migration': selectSettingsPage('migration'); break;
+  }
+}, true);
 
 (async () => {
-  await window.KeyfoldI18n.init();
-  window.KeyfoldI18n.onChange(() => render());
+  const prefs = await api('/api/preferences').catch(() => null);
+  await window.KeyfoldI18n.init(prefs?.language);
+  appearance = prefs?.appearance || 'system';
+  applyAppearance();
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyAppearance);
+  updateShortcutHints();
+  window.KeyfoldI18n.onChange(() => {
+    savePreferences();
+    render();
+    updateShortcutHints();
+  });
+  if (document.hasFocus()) shortcutFocus();
+  watchShortcuts();
   await refreshAll();
+  if (location.hash === '#settings') {
+    history.replaceState(null, '', '/');
+    openSettings();
+  } else if (location.hash === '#search') {
+    history.replaceState(null, '', '/');
+    await focusSearch();
+  }
+  await requestDeviceUnlock();
 })();

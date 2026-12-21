@@ -7,6 +7,19 @@ import UIKit
 import AppKit
 #endif
 
+enum KeyfoldAppearance: String {
+    case system, light, dark
+    static let preference = "app.keyfold.appearance"
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
 /// Keyfold design tokens · 钥孔蓝 (Keyhole Cobalt).
 ///
 /// Every color comes from the app icon: ice-porcelain ground, fingerprint navy ink and the

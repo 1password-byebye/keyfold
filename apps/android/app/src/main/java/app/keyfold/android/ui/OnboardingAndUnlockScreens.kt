@@ -290,6 +290,12 @@ fun UnlockScreen(
                         }
                     }
                 }
+                DeviceUnlockButton(controller, uiState) { ok ->
+                    if (ok) {
+                        masterPassword = ""
+                        controller.clearPairedNotice()
+                    }
+                }
             }
 
             if (profile != null && profile.syncWhileLocked &&

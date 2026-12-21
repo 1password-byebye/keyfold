@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -625,38 +626,22 @@ fun DesignCallout(
 }
 
 @Composable
-fun InlineSyncStatusLink(state: HonestSyncState, onClick: () -> Unit) {
+fun InlineSyncStatusLink(profile: IdentityProfile, onClick: () -> Unit) {
     val palette = LocalIndigo.current
-    val (dotColor, label) = when (state) {
-        is HonestSyncState.LocalOnly -> palette.hint to "仅保存在本机 · 配置同步 ›"
-        is HonestSyncState.Queued -> palette.pending to "有 ${state.count} 项待同步 ›"
-        is HonestSyncState.P2pVerified -> palette.ok to "已与 ${state.peerName} 核对 ›"
-        is HonestSyncState.PeerDeliveredPendingUnlock -> palette.pending to "${kfTr("sync.state.peerDeliveredPeer", "peer" to state.peerName)} ›"
-        is HonestSyncState.HubUnverified -> palette.pending to "已同步，待与其他设备核对›"
-        is HonestSyncState.HubOffline -> palette.pending to "同步中心离线，更改已保存在本机 ›"
-        is HonestSyncState.ConcurrentConflict -> palette.danger to "${state.branchCount} 处版本冲突待处理 ›"
-        is HonestSyncState.HistoryGapPaused -> palette.danger to "记录不完整，同步已暂停 ›"
-    }
+    val warning = profile.hasConflict || profile.missingParentHex != null
     Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick).padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(dotColor)
-        )
-        Text(
-            text = label,
-            color = palette.sub,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
-        )
+        Icon(KeyfoldIcons.LockShield, null, tint = if (warning) palette.danger else palette.ok,
+            modifier = Modifier.size(17.dp))
+        Text(profile.syncDisplayTitle(), color = palette.sub, fontSize = 14.sp,
+            lineHeight = 19.sp, modifier = Modifier.weight(1f))
+        Icon(KeyfoldIcons.SyncArrows, null, tint = palette.brand, modifier = Modifier.size(17.dp))
+        Text(kfTr(if (profile.honestSyncState is HonestSyncState.LocalOnly) "settings.configure" else "sync.tab"),
+            color = palette.brand, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -955,18 +940,16 @@ fun SyncDeviceArt(isNas: Boolean, modifier: Modifier = Modifier) {
 
 // MARK: - Floating Pill Bottom Navigation Bar (4 Tabs)
 
-enum class AppTab(val label: String) {
-    VAULT("保险库"),
-    SYNC("同步"),
-    AUTOFILL("自动填充"),
-    SECURITY("身份安全");
+enum class AppTab(val labelKey: String) {
+    VAULT("ui.tabVault"),
+    AUTOFILL("autofill.fillPassword"),
+    SETTINGS("settings.title");
 
     val icon: ImageVector
         get() = when (this) {
             VAULT -> KeyfoldIcons.Key
-            SYNC -> KeyfoldIcons.SyncArrows
             AUTOFILL -> KeyfoldIcons.KeyViewfinder
-            SECURITY -> KeyfoldIcons.LockShield
+            SETTINGS -> Icons.Outlined.Settings
         }
 }
 
@@ -1017,11 +1000,11 @@ fun FloatingPillBottomBar(
                             Box {
                                 Icon(
                                     imageVector = tab.icon,
-                                    contentDescription = tab.label,
+                                    contentDescription = null,
                                     tint = if (selected) palette.brand else palette.muted,
                                     modifier = Modifier.size(20.dp)
                                 )
-                                if (tab == AppTab.SYNC && syncBadgeCount > 0) {
+                                if (tab == AppTab.SETTINGS && syncBadgeCount > 0) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
@@ -1031,15 +1014,8 @@ fun FloatingPillBottomBar(
                                     )
                                 }
                             }
-                            val tabLabel = when (tab) {
-                                AppTab.VAULT -> kfTr("app.allItems")
-                                AppTab.SYNC -> kfTr("win.navSync")
-                                AppTab.AUTOFILL -> kfTr("chrome.tabSite")
-                                AppTab.SECURITY -> kfTr("win.navSecurity")
-                            }
                             Text(
-                                text = tabLabel,
-                                color = if (selected) palette.brand else palette.muted,
+                                text = kfTr(tab.labelKey),
                                 fontSize = 10.5.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1
@@ -1055,7 +1031,7 @@ fun FloatingPillBottomBar(
 // MARK: - Privacy Shield & Toast Banner
 
 @Composable
-fun PrivacyShieldOverlay() {
+fun PrivacyShieldOverlay(onEndPreview: (() -> Unit)? = null) {
     val palette = LocalIndigo.current
     Box(
         modifier = Modifier
@@ -1069,8 +1045,14 @@ fun PrivacyShieldOverlay() {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             KeyfoldBrandIcon(width = 112.dp)
-            Text("Keyfold 已锁定保护", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("切到后台后，保险库已自动锁定", color = palette.muted, fontSize = 13.sp)
+            if (onEndPreview != null) {
+                androidx.compose.material3.TextButton(onClick = onEndPreview) {
+                    Text(kfTr("settings.previewDone"), color = palette.brand, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                Text("Keyfold 已锁定保护", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("切到后台后，保险库已自动锁定", color = palette.muted, fontSize = 13.sp)
+            }
         }
     }
 }

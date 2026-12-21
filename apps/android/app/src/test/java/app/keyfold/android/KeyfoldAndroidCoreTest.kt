@@ -207,6 +207,24 @@ class KeyfoldAndroidCoreTest {
     }
 
     @Test
+    fun settingsKitRequiresTheCurrentPasswordAndUnlockedSession() = runBlocking {
+        val dir = newTempDir("kf_settings_kit")
+        val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Fixture")
+        try {
+            val password = java.util.UUID.randomUUID().toString()
+            controller.createIdentity("Fixture", IdentityGlyph.USER, password)
+            assertNull(controller.verifiedEmergencyKit(""))
+            assertTrue(runCatching { controller.verifiedEmergencyKit("wrong") }.isFailure)
+            assertTrue(controller.verifiedEmergencyKit(password)?.profileName == "Fixture")
+            controller.lockCurrentSession()
+            assertTrue(controller.verifiedEmergencyKit(password) == null)
+        } finally {
+            controller.lockCurrentSession()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun testMultiIdentityIsolationZeroPlaintextDiskAndPasswordRotation() = runBlocking {
         val dir = newTempDir("kf_android_isolation")
         val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")

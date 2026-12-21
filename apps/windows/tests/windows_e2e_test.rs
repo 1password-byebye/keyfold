@@ -724,6 +724,78 @@ fn test_honest_synology_hub_missing_parent_pause_and_offline_emergency_recovery(
 }
 
 #[test]
+fn desktop_preferences_work_before_unlock_and_survive_a_new_ui_origin() {
+    let dir = TempVaultDir::new("kf-win-preferences");
+    let vault = VaultController::open(dir.path().to_owned(), None, None).unwrap();
+    let ui = start_desktop_ui_server(vault.clone()).unwrap();
+    let cookie = format!("kf_sid={}", ui.session_cookie);
+    let auth = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", ui.csrf_token.as_str())];
+    let endpoint = "/api/preferences";
+    let choice = json!({ "language": "zh-Hant", "appearance": "dark" });
+    let body = choice.to_string();
+    assert_eq!(http_request(ui.port, "GET", endpoint, None, &[], None).status, 401);
+    assert_eq!(http_request(ui.port, "POST", endpoint, None, &[], Some(&body)).status, 401);
+    assert_eq!(http_request(ui.port, "POST", endpoint, None, &auth, Some(&body)).status, 200);
+    for invalid in [
+        json!({ "language": "xx", "appearance": "system" }),
+        json!({ "language": "en", "appearance": "invalid" }),
+        json!({ "language": "system", "appearance": "light", "extra": 0 }),
+    ] {
+        assert_eq!(http_request(ui.port, "POST", endpoint, None, &auth, Some(&invalid.to_string())).status, 400);
+    }
+    let other = start_desktop_ui_server(vault).unwrap();
+    let cookie = format!("kf_sid={}", other.session_cookie);
+    let headers = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", other.csrf_token.as_str())];
+    let saved = http_request(other.port, "GET", endpoint, None, &headers, None);
+    assert_eq!(serde_json::from_str::<Value>(&saved.body).unwrap()["data"], choice);
+}
+
+#[test]
+fn desktop_shortcuts_persist_locally_and_reject_stale_or_conflicting_edits() {
+    let dir = TempVaultDir::new("kf-win-shortcuts");
+    let vault = VaultController::open(dir.path().to_owned(), None, None).unwrap();
+    vault.create_identity("Test", IdentityGlyph::User, "shortcuts-only-test!").unwrap();
+    let epoch = vault.active_unlocked_session_epoch().unwrap();
+    let ui = start_desktop_ui_server(vault.clone()).unwrap();
+    let cookie = format!("kf_sid={}", ui.session_cookie);
+    let auth = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", ui.csrf_token.as_str())];
+    let endpoint = "/api/shortcuts";
+    let edit = |action: &str, code: u16| {
+        let body = json!({ "action": action, "code": code, "sessionEpoch": epoch });
+        let response = http_request(ui.port, "POST", endpoint, None, &auth, Some(&body.to_string()));
+        serde_json::from_str::<Value>(&response.body).unwrap()
+    };
+    assert_eq!(http_request(ui.port, "GET", endpoint, None, &[], None).status, 401);
+    let original = http_request(ui.port, "GET", endpoint, None, &auth, None);
+    let original: Value = serde_json::from_str(&original.body).unwrap();
+    assert_eq!(original["data"]["rows"].as_array().unwrap().len(), 10);
+    assert_eq!(original["data"]["settingsKey"], 0x12c);
+    assert_eq!(original["data"]["rows"][9], json!({
+        "action": "settings", "code": 0, "global": true, "unavailable": false
+    }));
+    assert_eq!(edit("settings", 0x12c)["errorKey"], "shortcut.reserved");
+    assert_eq!(edit("settings", 0x34c)["errorKey"], "shortcut.duplicate");
+    assert_eq!(edit("lock", 0x34c)["errorKey"], "shortcut.duplicate");
+    assert_eq!(edit("lock", 0x143)["errorKey"], "shortcut.reserved");
+    assert_eq!(edit("lock", 0x4c)["errorKey"], "shortcut.invalid");
+    assert_eq!(edit("unknown", 0)["errorKey"], "shortcut.invalid");
+    assert_eq!(edit("lock", 0x54b)["ok"], true);
+    let cleared = edit("newItem", 0);
+    assert_eq!(cleared["data"]["revision"], 2);
+    let other = start_desktop_ui_server(vault.clone()).unwrap();
+    let other_cookie = format!("kf_sid={}", other.session_cookie);
+    let headers = [("Cookie", other_cookie.as_str()), ("X-Keyfold-CSRF", other.csrf_token.as_str())];
+    let saved = http_request(other.port, "GET", endpoint, None, &headers, None);
+    let saved: Value = serde_json::from_str(&saved.body).unwrap();
+    assert_eq!(saved["data"]["rows"], cleared["data"]["rows"]);
+    assert_eq!(edit("reset", 0)["data"]["rows"], original["data"]["rows"]);
+    vault.lock_current_session();
+    assert_eq!(edit("lock", 0)["errorKey"], "extension.locked");
+    vault.unlock_selected_identity(None, "shortcuts-only-test!").unwrap();
+    assert_eq!(edit("lock", 0)["errorKey"], "extension.locked");
+}
+
+#[test]
 fn test_extension_installer_requires_ui_auth_unlock_and_a_known_browser() {
     let dir = TempVaultDir::new("kf-win-extension");
     let vault = VaultController::open(dir.path().to_owned(), None, None).unwrap();
@@ -9464,4 +9536,46 @@ fn editor_validates_the_full_database_address_before_using_credentials() {
     assert_eq!(updated.sections, saved.sections);
     assert!(updated.dev_meta.port.is_empty());
     assert_eq!(updated.dev_meta.database_name, "Reports");
+}
+
+#[test]
+fn desktop_device_unlock_is_session_bound_and_requires_prior_enrollment() {
+    let dir = TempVaultDir::new("kf-device-unlock");
+    let vault = VaultController::open(dir.path().to_owned(), None, None).unwrap();
+    vault.create_identity("Synthetic", IdentityGlyph::User, "device-only-test!").unwrap();
+    let original = vault.snapshot().unwrap();
+    let profile = original.active_profile.unwrap();
+    assert!(!original.quick_unlock.enabled);
+    assert!(original.quick_unlock.editable);
+    assert_eq!(original.quick_unlock.hours, 720);
+
+    let ui = start_desktop_ui_server(vault.clone()).unwrap();
+    let cookie = format!("kf_sid={}", ui.session_cookie);
+    let headers = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", ui.csrf_token.as_str())];
+    let config = "/api/identities/quick-unlock";
+    let unlock = "/api/identities/device-unlock";
+    let change = |id: &str, epoch: u64, enabled: bool, hours: i32| {
+        let body = json!({"identityId": id, "sessionEpoch": epoch, "enabled": enabled, "hours": hours});
+        http_request(ui.port, "POST", config, None, &headers, Some(&body.to_string())).status
+    };
+    for path in [config, unlock] {
+        assert_eq!(http_request(ui.port, "POST", path, None, &[], Some("{}")).status, 401);
+    }
+    let epoch = original.session_epoch;
+    assert_eq!(change(&profile.id, epoch, false, 720), 200);
+    assert_eq!(change("another", epoch, false, 720), 400);
+    assert_eq!(change(&profile.id, epoch, true, 0), 400);
+    assert_eq!(change(&profile.id, epoch, true, 721), 400);
+    #[cfg(not(windows))]
+    assert_eq!(change(&profile.id, epoch, true, 720), 400);
+
+    vault.lock_current_session();
+    assert_eq!(change(&profile.id, epoch, false, 720), 400);
+    let locked = vault.snapshot().unwrap();
+    assert!(!locked.quick_unlock.editable);
+    let body = json!({"identityId": profile.id, "sessionEpoch": locked.session_epoch});
+    assert_eq!(http_request(ui.port, "POST", unlock, None, &headers, Some(&body.to_string())).status, 400);
+    assert!(!vault.is_unlocked());
+    vault.unlock_selected_identity(None, "device-only-test!").unwrap();
+    assert_eq!(change(&profile.id, epoch, false, 720), 400);
 }

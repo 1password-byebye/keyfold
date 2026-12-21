@@ -20,6 +20,14 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+9",
+        "mac": "Command+Shift+9"
+      }
+    }
+  },
   "action": {
     "default_title": "Keyfold · 所有钥匙，一处收纳",
     "default_popup": "popup/popup.html",

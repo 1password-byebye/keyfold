@@ -161,7 +161,7 @@ fun VaultHomeScreen(
                     letterSpacing = (-0.6).sp
                 )
                 if (profile != null) {
-                    InlineSyncStatusLink(state = profile.honestSyncState, onClick = onOpenSyncTab)
+                    InlineSyncStatusLink(profile = profile, onClick = onOpenSyncTab)
                 }
             }
         }

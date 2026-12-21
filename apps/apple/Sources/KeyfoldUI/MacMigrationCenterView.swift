@@ -38,159 +38,145 @@ struct MacMigrationCenterDetailView: View {
     @State private var cachedDuplicateCount: Int = 0
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(kfTr("migrate.title"))
-                        .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(Indigo21.ink)
-                    Text(kfTr("migrate.subtitle"))
-                        .font(.system(size: 13.5))
+        MacSettingsDetail(page: .migration, subtitle: kfTr("migrate.subtitle")) {
+            // 1. Extensible Multi-Platform Provider Registry Cards
+            GroupedCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(kfTr("migrate.sourcesTitle"))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Indigo21.sub)
-                }
 
-                // 1. Extensible Multi-Platform Provider Registry Cards
-                GroupedCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(kfTr("migrate.sourcesTitle"))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Indigo21.sub)
-
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 220), spacing: 10)],
-                            spacing: 10
-                        ) {
-                            ForEach(providers) { provider in
-                                let active = provider.id == selectedProviderId
-                                Button {
-                                    guard !isCommitting, !isShreddingSourceFile else { return }
-                                    selectedProviderId = provider.id
-                                    clearPreviewState()
-                                    errorMessage = nil
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        HStack {
-                                            Text(providerDisplayName(provider))
-                                                .font(.system(size: 14.5, weight: .bold))
-                                                .foregroundStyle(Indigo21.ink)
-                                            Spacer()
-                                            Text(provider.isAvailable ? kfTr("migrate.statusAvailable") : kfTr("migrate.statusComingSoon"))
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(provider.isAvailable ? Indigo21.ok : Indigo21.sub)
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 3)
-                                                .background(
-                                                    (provider.isAvailable ? Indigo21.ok.opacity(0.14) : Indigo21.tray),
-                                                    in: Capsule()
-                                                )
-                                        }
-                                        Text(providerDescription(provider.id))
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Indigo21.sub)
-                                            .multilineTextAlignment(.leading)
-                                            .lineLimit(3)
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 220), spacing: 10)],
+                        spacing: 10
+                    ) {
+                        ForEach(providers) { provider in
+                            let active = provider.id == selectedProviderId
+                            Button {
+                                guard !isCommitting, !isShreddingSourceFile else { return }
+                                selectedProviderId = provider.id
+                                clearPreviewState()
+                                errorMessage = nil
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(providerDisplayName(provider))
+                                            .font(.system(size: 14.5, weight: .bold))
+                                            .foregroundStyle(Indigo21.ink)
+                                        Spacer()
+                                        Text(provider.isAvailable ? kfTr("migrate.statusAvailable") : kfTr("migrate.statusComingSoon"))
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(provider.isAvailable ? Indigo21.ok : Indigo21.sub)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(
+                                                (provider.isAvailable ? Indigo21.ok.opacity(0.14) : Indigo21.tray),
+                                                in: Capsule()
+                                            )
                                     }
-                                    .padding(12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(active ? Indigo21.tint : Indigo21.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .stroke(active ? Indigo21.action : Indigo21.line, lineWidth: active ? 1.5 : 0.8)
-                                    )
-                                    .opacity(provider.isAvailable ? 1.0 : 0.78)
+                                    Text(providerDescription(provider.id))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Indigo21.sub)
+                                        .multilineTextAlignment(.leading)
+                                        .lineLimit(3)
                                 }
-                                .buttonStyle(.plain)
-                                .disabled(isCommitting || isShreddingSourceFile)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(active ? Indigo21.tint : Indigo21.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(active ? Indigo21.action : Indigo21.line, lineWidth: active ? 1.5 : 0.8)
+                                )
+                                .opacity(provider.isAvailable ? 1.0 : 0.78)
                             }
+                            .buttonStyle(.plain)
+                            .disabled(isCommitting || isShreddingSourceFile)
                         }
                     }
-                    .padding(16)
                 }
+                .padding(16)
+            }
 
-                // 2. Active Provider Workspace vs Reserved Coming-Soon Notice
-                if let current = providers.first(where: { $0.id == selectedProviderId }), !current.isAvailable {
-                    DesignCallout(
-                        icon: "clock.badge.checkmark",
-                        title: kfTr("migrate.statusComingSoon"),
-                        message: kfTr("migrate.comingSoonNotice"),
-                        tone: .pending
-                    )
-                } else if selectedProviderId == "onepassword" {
-                    onePasswordImportCard
-                } else {
-                    cxfAndAppleImportCard
-                }
+            // 2. Active Provider Workspace vs Reserved Coming-Soon Notice
+            if let current = providers.first(where: { $0.id == selectedProviderId }), !current.isAvailable {
+                DesignCallout(
+                    icon: "clock.badge.checkmark",
+                    title: kfTr("migrate.statusComingSoon"),
+                    message: kfTr("migrate.comingSoonNotice"),
+                    tone: .pending
+                )
+            } else if selectedProviderId == "onepassword" {
+                onePasswordImportCard
+            } else {
+                cxfAndAppleImportCard
+            }
 
-                // 2b. Export Keyfold Vault via System CXP or Standard CXF v1 File
-                cxfExportCard
+            // 2b. Export Keyfold Vault via System CXP or Standard CXF v1 File
+            cxfExportCard
 
-                if let errorMessage {
-                    DesignCallout(
-                        icon: "exclamationmark.triangle",
-                        title: "Migration Error",
-                        message: errorMessage,
-                        tone: .danger
-                    )
-                }
+            if let errorMessage {
+                DesignCallout(
+                    icon: "exclamationmark.triangle",
+                    title: "Migration Error",
+                    message: errorMessage,
+                    tone: .danger
+                )
+            }
 
-                // 3. Preview, 5-Kind Breakdown, Dedup Policy & One-Click Commit
-                if let preview {
-                    previewCommitCard(preview)
-                }
+            // 3. Preview, 5-Kind Breakdown, Dedup Policy & One-Click Commit
+            if let preview {
+                previewCommitCard(preview)
+            }
 
-                // 4. Completion Summary Banner
-                if let report = lastReport {
-                    let isTotalFailure = report.failedCount > 0 && report.importedCount == 0 && report.skippedCount == 0
-                    let isPartialFailure = (report.failedCount > 0 || report.refreshFailed) && !isTotalFailure
-                    let tone: CalloutTone = isTotalFailure ? .danger : (isPartialFailure ? .pending : .ok)
-                    let title: String = {
-                        if isTotalFailure {
-                            return kfTr("migrate.commitFailed", ["failed": "\(report.failedCount)"])
-                        }
-                        if isPartialFailure {
-                            return kfTr(report.refreshFailed ? "migrate.commitRefreshFailed" : "migrate.commitPartial", [
-                                "imported": "\(report.importedCount)",
-                                "skipped": "\(report.skippedCount)",
-                                "failed": "\(report.failedCount)",
-                            ])
-                        }
-                        return kfTr("migrate.commitSuccess", [
+            // 4. Completion Summary Banner
+            if let report = lastReport {
+                let isTotalFailure = report.failedCount > 0 && report.importedCount == 0 && report.skippedCount == 0
+                let isPartialFailure = (report.failedCount > 0 || report.refreshFailed) && !isTotalFailure
+                let tone: CalloutTone = isTotalFailure ? .danger : (isPartialFailure ? .pending : .ok)
+                let title: String = {
+                    if isTotalFailure {
+                        return kfTr("migrate.commitFailed", ["failed": "\(report.failedCount)"])
+                    }
+                    if isPartialFailure {
+                        return kfTr(report.refreshFailed ? "migrate.commitRefreshFailed" : "migrate.commitPartial", [
                             "imported": "\(report.importedCount)",
                             "skipped": "\(report.skippedCount)",
+                            "failed": "\(report.failedCount)",
                         ])
-                    }()
-                    let details = (
-                        [didShredLastSourceFile ? kfTr("migrate.shredSuccess") : ""]
-                        + report.errors
-                        + lastPreviewWarnings.prefix(8).map(MigrationSummaryDTO.warningMessage)
+                    }
+                    return kfTr("migrate.commitSuccess", [
+                        "imported": "\(report.importedCount)",
+                        "skipped": "\(report.skippedCount)",
+                    ])
+                }()
+                let details = (
+                    [didShredLastSourceFile ? kfTr("migrate.shredSuccess") : ""]
+                    + report.errors
+                    + lastPreviewWarnings.prefix(8).map(MigrationSummaryDTO.warningMessage)
+                )
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                VStack(alignment: .leading, spacing: 10) {
+                    DesignCallout(
+                        icon: isTotalFailure ? "xmark.octagon.fill" : (isPartialFailure ? "exclamationmark.triangle.fill" : "checkmark.shield.fill"),
+                        title: title,
+                        message: details,
+                        tone: tone
                     )
-                        .filter { !$0.isEmpty }
-                        .joined(separator: "\n")
-                    VStack(alignment: .leading, spacing: 10) {
-                        DesignCallout(
-                            icon: isTotalFailure ? "xmark.octagon.fill" : (isPartialFailure ? "exclamationmark.triangle.fill" : "checkmark.shield.fill"),
-                            title: title,
-                            message: details,
-                            tone: tone
-                        )
-                        MigrationWarningDetails(remaining: lastPreviewWarnings.dropFirst(8))
-                        if canShredLastSourceFile && !didShredLastSourceFile {
-                            Button(role: .destructive) {
-                                showShredConfirmAlert = true
-                            } label: {
-                                Label(kfTr("migrate.shredManualBtn"), systemImage: "flame.fill")
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(Indigo21.danger)
-                            .disabled(isShreddingSourceFile || isCommitting)
+                    MigrationWarningDetails(remaining: lastPreviewWarnings.dropFirst(8))
+                    if canShredLastSourceFile && !didShredLastSourceFile {
+                        Button(role: .destructive) {
+                            showShredConfirmAlert = true
+                        } label: {
+                            Label(kfTr("migrate.shredManualBtn"), systemImage: "flame.fill")
                         }
+                        .buttonStyle(.bordered)
+                        .tint(Indigo21.danger)
+                        .disabled(isShreddingSourceFile || isCommitting)
                     }
                 }
             }
-            .padding(28)
-            .frame(maxWidth: 860, alignment: .leading)
         }
-        .background(Indigo21.bg)
         .onAppear {
             if providers.isEmpty {
                 providers = (try? RustMigrationCore.providers()) ?? []

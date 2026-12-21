@@ -490,6 +490,7 @@ public struct DeleteVaultSheet: View {
 /// Full Vault Manager Sheet (iOS & macOS) to inspect, switch, create, edit, and delete vaults.
 public struct VaultManagerSheet: View {
     @ObservedObject var vault: VaultController
+    let embedded: Bool
     public let onSelectVault: ((UUID?) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
@@ -499,27 +500,31 @@ public struct VaultManagerSheet: View {
 
     public init(
         vault: VaultController,
+        embedded: Bool = false,
         onSelectVault: ((UUID?) -> Void)? = nil
     ) {
         self.vault = vault
+        self.embedded = embedded
         self.onSelectVault = onSelectVault
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text(kfTr("vault.manage"))
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(Indigo21.ink)
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Indigo21.sub)
-                        .frame(width: 32, height: 32)
-                        .background(Indigo21.tray, in: Circle())
+            if !embedded {
+                HStack {
+                    Text(kfTr("vault.manage"))
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(Indigo21.ink)
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Indigo21.sub)
+                            .frame(width: 32, height: 32)
+                            .background(Indigo21.tray, in: Circle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
 
             ScrollView {

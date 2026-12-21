@@ -58,13 +58,16 @@ public struct UnlockView: View {
                     }
                     .padding(.bottom, 18)
 
+                    if vault.quickMode != 0 && !vault.biometricQuickUnlockEnabled && vault.lastErrorMessage == nil {
+                        Text(kfTr("quick.expired")).font(.footnote).foregroundStyle(Indigo21.sub)
+                    }
                     if showsPasswordField {
                         passwordField(canSubmit: vault.hasLocalSecretKey(for: active))
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         IndigoPrimaryButton(
-                            kfTr("autofill.unlockWithBiometry"),
-                            systemImage: "faceid",
+                            vault.quickLabel,
+                            systemImage: vault.quickMode == 1 ? "faceid" : "lock.open",
                             isLoading: vault.isBusy
                         ) {
                             Task {
@@ -90,7 +93,7 @@ public struct UnlockView: View {
                                 }
                                 passwordFocused = usePasswordInstead
                             } label: {
-                                Text(usePasswordInstead ? kfTr("autofill.unlockWithBiometry") : kfTr("ui.useMasterPassword"))
+                                Text(usePasswordInstead ? vault.quickLabel : kfTr("ui.useMasterPassword"))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                             }
