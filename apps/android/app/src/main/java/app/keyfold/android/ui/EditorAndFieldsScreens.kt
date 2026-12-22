@@ -17,11 +17,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -224,7 +219,7 @@ fun AddOrEditAccountScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "取消", tint = palette.ink)
+                    Icon(KeyfoldIcons.ChevronLeft, contentDescription = "取消", tint = palette.ink)
                 }
                 Text(
                     when (mode) {
@@ -347,7 +342,7 @@ fun AddOrEditAccountScreen(
                                 domainInputs = next
                                 syncAutoPlatformName(next)
                             }) {
-                                Icon(Icons.Outlined.Delete, contentDescription = kfTr("editor.removeDomain"), tint = palette.muted)
+                                Icon(KeyfoldIcons.Trash, contentDescription = kfTr("editor.removeDomain"), tint = palette.muted)
                             }
                         }
                     }
@@ -356,7 +351,7 @@ fun AddOrEditAccountScreen(
                     onClick = { domainInputs = domainInputs + "" },
                     modifier = Modifier.padding(top = 2.dp)
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.brand)
+                    Icon(KeyfoldIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp), tint = palette.brand)
                     Spacer(modifier = Modifier.size(4.dp))
                     Text(kfTr("editor.addDomain"), color = palette.brand, fontWeight = FontWeight.SemiBold)
                 }
@@ -608,7 +603,7 @@ fun AddOrEditAccountScreen(
                     Text("+ 分组", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 TextButton(onClick = { showTypePicker = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = null, tint = palette.brand)
+                    Icon(KeyfoldIcons.Plus, contentDescription = null, tint = palette.brand)
                     Text("字段", color = palette.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -1057,7 +1052,7 @@ private fun CustomFieldEditorDialog(
             ) {
                 Text("编辑${field.type.title}")
                 IconButton(onClick = { onDelete(field.id) }) {
-                    Icon(Icons.Outlined.Delete, contentDescription = "删除字段", tint = palette.danger)
+                    Icon(KeyfoldIcons.Trash, contentDescription = "删除字段", tint = palette.danger)
                 }
             }
         },
@@ -1168,7 +1163,7 @@ private fun CustomFieldEditorDialog(
                     if (otpPreview != null) {
                         // The localized string carries a text "✓"; draw the verified glyph instead.
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = palette.ok, modifier = Modifier.size(14.dp))
+                            Icon(KeyfoldIcons.CheckCircle, contentDescription = null, tint = palette.ok, modifier = Modifier.size(14.dp))
                             Text(
                                 kfTr("otp.liveValid", "code" to otpPreview.formatted, "seconds" to otpPreview.remainingSeconds)
                                     .removePrefix("✓").trimStart(),

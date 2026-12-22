@@ -23,13 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -138,7 +131,7 @@ fun VaultHomeScreen(
                         color = palette.action
                     ) {
                         Icon(
-                            Icons.Filled.Add,
+                            KeyfoldIcons.Plus,
                             contentDescription = "新增登录",
                             tint = Color.White,
                             modifier = Modifier
@@ -227,13 +220,19 @@ fun VaultHomeScreen(
                     shape = RoundedCornerShape(999.dp),
                     color = palette.tint
                 ) {
-                    Text(
-                        "＋ ${kfTr("vault.create")}",
-                        color = palette.brand,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(KeyfoldIcons.Plus, contentDescription = null, tint = palette.brand, modifier = Modifier.size(14.dp))
+                        Text(
+                            kfTr("vault.create"),
+                            color = palette.brand,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
 
                 Surface(
@@ -259,7 +258,7 @@ fun VaultHomeScreen(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text("搜索网站、AK、服务器 IP、数据库或笔记", fontSize = 14.sp) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = palette.hint) },
+                leadingIcon = { Icon(KeyfoldIcons.Search, contentDescription = null, tint = palette.hint) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -325,7 +324,7 @@ fun VaultHomeScreen(
                                 fontSize = 12.sp
                             )
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.danger)
+                        Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.danger)
                     }
                 }
             }
@@ -474,7 +473,7 @@ fun VaultHomeScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                        Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.hint)
                     }
                     HorizontalDivider(color = palette.line, thickness = 0.6.dp)
                     Row(
@@ -501,7 +500,7 @@ fun VaultHomeScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                        Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.hint)
                     }
                 }
             }
@@ -677,7 +676,7 @@ private fun PlatformGroupRowCard(
                 )
             }
             Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                KeyfoldIcons.ChevronRight,
                 contentDescription = null,
                 tint = palette.hint
             )
@@ -726,7 +725,7 @@ fun PlatformAccountsScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = "返回", tint = palette.ink)
             }
             Row {
                 IconButton(onClick = {
@@ -741,7 +740,7 @@ fun PlatformAccountsScreen(
                     )
                 }
                 IconButton(onClick = { onAddAccountForPlatform(primary.resolvedDomains.ifEmpty { listOf(domain) }, primary.title) }) {
-                    Icon(Icons.Filled.Add, contentDescription = "添加账号", tint = palette.brand)
+                    Icon(KeyfoldIcons.Plus, contentDescription = "添加账号", tint = palette.brand)
                 }
             }
         }
@@ -876,7 +875,7 @@ fun PlatformAccountsScreen(
                                 fontSize = 12.sp
                             )
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                        Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.hint)
                     }
                     if (idx < others.lastIndex) HorizontalDivider(color = palette.line, thickness = 0.6.dp)
                 }
@@ -914,7 +913,7 @@ fun PlatformAccountsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(accLabel, color = palette.ink, fontWeight = FontWeight.Medium)
-                                if (isDef) Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand)
+                                if (isDef) Icon(KeyfoldIcons.Check, contentDescription = null, tint = palette.brand)
                             }
                         }
                     }
@@ -972,7 +971,7 @@ fun AccountDetailScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = "返回", tint = palette.ink)
             }
             Row {
                 IconButton(onClick = {
@@ -987,7 +986,7 @@ fun AccountDetailScreen(
                     )
                 }
                 IconButton(onClick = { onEditAccount(item) }) {
-                    Icon(Icons.Outlined.Edit, contentDescription = "编辑", tint = palette.brand)
+                    Icon(KeyfoldIcons.Pencil, contentDescription = "编辑", tint = palette.brand)
                 }
             }
         }
@@ -1048,7 +1047,7 @@ fun AccountDetailScreen(
                                 VaultIconBadge(icon = target.icon, color = target.color, size = 30.dp)
                                 Text(target.name, color = palette.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
                                 if (isCurrent) {
-                                    Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand)
+                                    Icon(KeyfoldIcons.Check, contentDescription = null, tint = palette.brand)
                                 }
                             }
                         }
@@ -1406,7 +1405,7 @@ fun AccountDetailScreen(
                         fontSize = 11.5.sp
                     )
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.brand)
+                Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.brand)
             }
         }
 

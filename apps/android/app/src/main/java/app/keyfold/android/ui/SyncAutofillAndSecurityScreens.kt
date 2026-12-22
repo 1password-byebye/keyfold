@@ -42,13 +42,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -97,7 +90,7 @@ internal fun HistoryGapActions(controller: VaultController, onToast: (String) ->
     val palette = LocalIndigo.current
     GroupedCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Outlined.Warning, contentDescription = null, tint = palette.danger)
+            Icon(KeyfoldIcons.Warning, contentDescription = null, tint = palette.danger)
             Text("缺少部分更改", color = palette.danger, fontWeight = FontWeight.Bold)
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -505,7 +498,7 @@ fun FaceToFacePairingScreen(
                 controller.cancelReceivingPairing()
                 onBack()
             }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = "返回", tint = palette.ink)
             }
             Column {
                 Text(kfTr(if (receiving) "auth.receivePairing" else "sync.pairTabSend"), color = palette.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
@@ -741,7 +734,7 @@ fun ConflictMergeScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = "返回", tint = palette.ink)
             }
             Column {
                 Text("处理版本冲突", color = palette.ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
@@ -922,7 +915,7 @@ fun AutofillPreviewScreen(
 
                 else -> GroupedCard {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Check, contentDescription = null, tint = palette.ok)
+                        Icon(KeyfoldIcons.Check, contentDescription = null, tint = palette.ok)
                         Text(
                             "找到 ${matchedAccounts.size} 个匹配的账号",
                             color = palette.ok,
@@ -1168,7 +1161,7 @@ internal fun MigrationScreen(
                     Text(kfTr("migrate.fileImportTitle"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(kfTr("migrate.fileImportSub"), color = palette.muted, fontSize = 12.sp)
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.hint)
             }
             HorizontalDivider(color = palette.line, thickness = 0.6.dp, modifier = Modifier.padding(start = 62.dp))
             Row(
@@ -1186,7 +1179,7 @@ internal fun MigrationScreen(
                     Text(kfTr("migrate.exportCxfFileBtn"), color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(kfTr("migrate.exportCxfSub"), color = palette.muted, fontSize = 12.sp)
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+                Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.hint)
             }
         }
     }

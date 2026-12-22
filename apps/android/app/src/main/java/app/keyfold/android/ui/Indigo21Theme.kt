@@ -33,9 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -496,7 +493,7 @@ fun IdentityCapsuleButton(
                 overflow = TextOverflow.Ellipsis
             )
             Icon(
-                imageVector = Icons.Filled.KeyboardArrowDown,
+                imageVector = KeyfoldIcons.ChevronDown,
                 contentDescription = "切换身份",
                 tint = palette.hint,
                 modifier = Modifier.size(16.dp)
@@ -949,7 +946,7 @@ enum class AppTab(val labelKey: String) {
         get() = when (this) {
             VAULT -> KeyfoldIcons.Key
             AUTOFILL -> KeyfoldIcons.KeyViewfinder
-            SETTINGS -> Icons.Outlined.Settings
+            SETTINGS -> KeyfoldIcons.Gear
         }
 }
 

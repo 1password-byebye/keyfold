@@ -322,33 +322,37 @@ function fmt(template, vars = {}) {
 // Shared page chrome
 // ---------------------------------------------------------------------------
 
+// Same drawings as the apps (Windows icons.js, Chrome kit, Android KeyfoldIcons.kt): 24×24, stroke 1.8, round caps and joins.
 const ICONS = {
-  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',
-  cloudOff: '<path d="M7.5 18.5h9.8a3.7 3.7 0 0 0 1.9-6.9"/><path d="M16.6 9.2A5.6 5.6 0 0 0 9 6.4"/><path d="M6.4 8.9a4.8 4.8 0 0 0 1.1 9.6"/><path d="M4 4l16 16"/>',
-  autofill: '<rect x="3" y="6.5" width="18" height="11" rx="2.5"/><path d="M7 10v4"/><path d="M11.5 12h.01M14.5 12h.01M17.5 12h.01"/>',
-  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5"/><path d="M13 14.5h3.5"/>',
-  sync: '<path d="M4 11a8 8 0 0 1 14-4.5L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 13a8 8 0 0 1-14 4.5L4 15.5"/><path d="M4 20v-4.5h4.5"/>',
-  download: '<path d="M12 3.5v11"/><path d="M7.5 10.5l4.5 4.5 4.5-4.5"/><path d="M4.5 17v1.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V17"/>',
-  key: '<circle cx="8" cy="15.5" r="4"/><path d="M10.9 12.6L20 3.5"/><path d="M16.5 7l3 3"/><path d="M13.8 9.7l2 2"/>',
-  fileLock: '<path d="M14 3H7.5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V7.5z"/><path d="M14 3v4.5h4.5"/><rect x="9.25" y="13.5" width="5.5" height="4" rx="1"/><path d="M10.5 13.5v-1a1.5 1.5 0 0 1 3 0v1"/>',
-  atom: '<circle cx="12" cy="12" r="1.3"/><ellipse cx="12" cy="12" rx="9.2" ry="3.7"/><ellipse cx="12" cy="12" rx="9.2" ry="3.7" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9.2" ry="3.7" transform="rotate(120 12 12)"/>',
-  server: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/><path d="M11 7.5h5.5M11 16.5h5.5"/>',
-  ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
-  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="0.8"/><path d="M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3"/>',
-  user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
-  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
-  send: '<path d="M12 15V3.5"/><path d="M7.5 8l4.5-4.5L16.5 8"/><path d="M4.5 17v1.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V17"/>',
-  laptop: '<path d="M5.5 5h13a1.5 1.5 0 0 1 1.5 1.5V16H4V6.5A1.5 1.5 0 0 1 5.5 5z"/><path d="M2 19.5h20"/>',
-  monitor: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20.5h7"/><path d="M12 16.5v4"/>',
-  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5S9.6 5.9 12 3.5z"/>',
-  chevron: '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
-  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
-  lifebuoy: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/><path d="M6 6l3.5 3.5M14.5 14.5L18 18M18 6l-3.5 3.5M9.5 14.5L6 18"/>',
-  book: '<path d="M5 4.5h10.5a2.5 2.5 0 0 1 2.5 2.5v12.5H7.5A2.5 2.5 0 0 1 5 17z"/><path d="M5 17a2.5 2.5 0 0 1 2.5-2.5H18"/>',
+  layers: '<path d="M12.9 3.7a2 2 0 0 0-1.8 0L4.2 7.15a.95.95 0 0 0 0 1.7l6.9 3.45a2 2 0 0 0 1.8 0l6.9-3.45a.95.95 0 0 0 0-1.7zM3.75 12.25l7.35 3.7a2 2 0 0 0 1.8 0l7.35-3.7M3.75 16.25l7.35 3.7a2 2 0 0 0 1.8 0l7.35-3.7"/>',
+  cloudOff: '<path d="M3.75 3.75l16.5 16.5M6.49 6.49A6.5 6.5 0 0 0 9.5 18.75H17a4 4 0 0 0 1.47-.28M10.07 5.77A6.5 6.5 0 0 1 15.82 10.75H17A4 4 0 0 1 20.63 16.44"/>',
+  autofill: '<path d="M3.5 8V6.25A2.75 2.75 0 0 1 6.25 3.5H8M16 3.5h1.75a2.75 2.75 0 0 1 2.75 2.75V8M20.5 16v1.75a2.75 2.75 0 0 1-2.75 2.75H16M8 20.5H6.25a2.75 2.75 0 0 1-2.75-2.75V16"/><circle cx="8.75" cy="12" r="2.25"/><path d="M11 12h5.5v2M14.25 12v1.5"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.75"/><path d="M7.5 9.5 10.25 12 7.5 14.5M12.75 14.5h3.75"/>',
+  sync: '<path d="M4 12A8 8 0 0 1 18.3 7.07M18.52 3.98L18.3 7.07L15.25 6.54"/><path d="M20 12A8 8 0 0 1 5.7 16.93M5.48 20.02L5.7 16.93L8.75 17.46"/>',
+  download: '<path d="M12 3.75v10.5M7.75 10 12 14.25 16.25 10M3.75 14.75v3A2.75 2.75 0 0 0 6.5 20.5h11a2.75 2.75 0 0 0 2.75-2.75v-3"/>',
+  key: '<circle cx="8.25" cy="15.75" r="4.6"/><path d="M11.5 12.5 19.5 4.5M16.75 7.25l2.75 2.75M13.75 10.25l2.25 2.25"/>',
+  fileLock: '<path d="M13.75 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8.25zM13.75 3v3.75a1.5 1.5 0 0 0 1.5 1.5H19"/><rect x="9" y="14" width="6" height="4.75" rx="1.25" fill="currentColor" stroke="none"/><path d="M10.25 14v-1.25a1.75 1.75 0 0 1 3.5 0V14"/>',
+  atom: '<circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M4.22 4.22A11 4.25 45 1 1 19.78 19.78A11 4.25 45 1 1 4.22 4.22zM19.78 4.22A11 4.25 -45 1 1 4.22 19.78A11 4.25 -45 1 1 19.78 4.22z"/>',
+  server: '<rect x="3.5" y="4" width="17" height="7" rx="2.25"/><rect x="3.5" y="13" width="17" height="7" rx="2.25"/><circle cx="7.25" cy="7.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="7.25" cy="16.5" r="1.15" fill="currentColor" stroke="none"/><path d="M11 7.5h5.75M11 16.5h5.75"/>',
+  ban: '<circle cx="12" cy="12" r="8.75"/><path d="M5.81 5.81l12.38 12.38"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1" fill="currentColor" stroke="none"/><path d="M9.25 3v3M14.75 3v3M9.25 18v3M14.75 18v3M3 9.25h3M3 14.75h3M18 9.25h3M18 14.75h3"/>',
+  shieldCheck: '<path d="M12 3 19.25 5.9v5.35c0 4.5-3 8.1-7.25 9.75-4.25-1.65-7.25-5.25-7.25-9.75V5.9z"/><path d="M8.75 12.1 11 14.35l4.25-4.5"/>',
+  user: '<circle cx="12" cy="7.75" r="3.75"/><path d="M4.5 20c.4-3.6 3.5-6.25 7.5-6.25s7.1 2.65 7.5 6.25"/>',
+  phone: '<rect x="6.5" y="2.75" width="11" height="18.5" rx="2.75"/><path d="M10.75 18h2.5"/>',
+  send: '<path d="M12 14.25V3.75M7.75 8 12 3.75 16.25 8M3.75 14.75v3A2.75 2.75 0 0 0 6.5 20.5h11a2.75 2.75 0 0 0 2.75-2.75v-3"/>',
+  laptop: '<rect x="4.5" y="5" width="15" height="10.5" rx="2"/><path d="M2.5 19h19"/>',
+  monitor: '<rect x="3" y="4" width="18" height="12.5" rx="2.75"/><path d="M12 16.5v4M8.25 20.5h7.5"/>',
+  globe: '<circle cx="12" cy="12" r="8.75"/><ellipse cx="12" cy="12" rx="3.6" ry="8.75"/><path d="M3.25 12h17.5"/>',
+  chevron: '<path d="M5.75 9 12 15.25 18.25 9"/>',
+  copy: '<rect x="8.75" y="8.75" width="12.25" height="12.25" rx="2.75"/><path d="M15.25 8.75v-3A2.75 2.75 0 0 0 12.5 3H5.75A2.75 2.75 0 0 0 3 5.75v6.75a2.75 2.75 0 0 0 2.75 2.75h3"/>',
+  lifebuoy: '<circle cx="12" cy="12" r="8.75"/><circle cx="12" cy="12" r="3.5"/><path d="M5.81 5.81l3.72 3.72M14.47 14.47l3.72 3.72M18.19 5.81l-3.72 3.72M9.53 14.47l-3.72 3.72"/>',
+  book: '<path d="M5 18.25V5.75A2.75 2.75 0 0 1 7.75 3H18a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7.75A2.75 2.75 0 0 1 5 18.25a2.75 2.75 0 0 1 2.75-2.75H19"/>',
+  external: '<path d="M7 17 17 7M8.5 7H17v8.5"/>',
+  arrowRight: '<path d="M4.5 12h15M13.5 6l6 6-6 6"/>',
 };
 
-function icon(name) {
-  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ""}</svg>`;
+function icon(name, extraClass = "") {
+  return `<svg class="icon${extraClass ? ` ${extraClass}` : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ""}</svg>`;
 }
 
 /** Relative URL from a page in `fromLang` to `page` ("index" | "privacy") in `toLang`. */
@@ -432,7 +436,7 @@ function renderHeader(ctx, page) {
           <summary aria-label="${escapeHtml(t.nav.language)}">${icon("globe")}<span>${escapeHtml(t.meta.name)}</span>${icon("chevron")}</summary>
           <ul>${languageItems}</ul>
         </details>
-        <a class="header-link" href="${escapeHtml(repoUrl)}">GitHub <span aria-hidden="true">↗</span></a>
+        <a class="header-link" href="${escapeHtml(repoUrl)}">GitHub ${icon("external", "icon-inline")}</a>
       </div>
     </div>
   </header>`;
@@ -455,8 +459,8 @@ function renderFooter(ctx, page) {
         <a href="${page === "index" ? "#download" : "./#download"}">${escapeHtml(t.nav.download)}</a>
         <a href="${page === "index" ? "#support" : "./#support"}">${escapeHtml(t.nav.support)}</a>
         <a href="privacy.html">${escapeHtml(t.nav.privacy)}</a>
-        <a href="${escapeHtml(releasesUrl)}">Releases <span aria-hidden="true">↗</span></a>
-        <a href="${escapeHtml(repoUrl)}">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="${escapeHtml(releasesUrl)}">Releases ${icon("external", "icon-inline")}</a>
+        <a href="${escapeHtml(repoUrl)}">GitHub ${icon("external", "icon-inline")}</a>
         <a href="${root}releases.json">releases.json</a>
       </nav>
     </div>
@@ -512,9 +516,9 @@ function renderHero(ctx, latest) {
     ? `<span class="badge">${fmt(t.hero.latest, { tag: latest.tag })}</span>
           ${latest.prerelease ? `<span class="badge badge-warn">${escapeHtml(t.download.prereleaseBadge)}</span>` : ""}
           ${latest.date ? `<span>${fmt(t.hero.released, { date: latest.date })}</span>` : ""}
-          <a href="${escapeHtml(latest.url)}">${escapeHtml(t.hero.changelog)} <span aria-hidden="true">↗</span></a>`
+          <a href="${escapeHtml(latest.url)}">${escapeHtml(t.hero.changelog)} ${icon("external", "icon-inline")}</a>`
     : `<span class="badge">${escapeHtml(t.hero.pending)}</span>
-          <a href="${escapeHtml(releasesUrl)}">GitHub Releases <span aria-hidden="true">↗</span></a>`;
+          <a href="${escapeHtml(releasesUrl)}">GitHub Releases ${icon("external", "icon-inline")}</a>`;
 
   return `<section class="hero">
       <div class="shell hero-inner">
@@ -648,7 +652,7 @@ function renderSecurity(ctx) {
     [`${blob}/docs/cli-architecture.md`, t.security.docs.cli],
     [repoUrl, t.security.docs.source],
   ]
-    .map(([href, label]) => `<a class="pill" href="${escapeHtml(href)}">${escapeHtml(label)} <span aria-hidden="true">↗</span></a>`)
+    .map(([href, label]) => `<a class="pill" href="${escapeHtml(href)}">${escapeHtml(label)} ${icon("external", "icon-inline")}</a>`)
     .join("\n          ");
 
   return `<section id="security" class="section">
@@ -768,7 +772,7 @@ function renderDownloads(ctx, latest, recent) {
       name: "iPhone / iPad",
       copy: d.ios,
       buttons: opts.appStoreUrl
-        ? `<a class="btn" href="${escapeHtml(opts.appStoreUrl)}">${escapeHtml(d.ios.btn)} <span aria-hidden="true">↗</span></a>`
+        ? `<a class="btn" href="${escapeHtml(opts.appStoreUrl)}">${escapeHtml(d.ios.btn)} ${icon("external", "icon-inline")}</a>`
         : `<span class="btn btn-disabled">${escapeHtml(d.ios.note)}</span>`,
       assets: [],
     }),
@@ -788,7 +792,7 @@ function renderDownloads(ctx, latest, recent) {
       buttons:
         synologyButtons.length > 0
           ? synologyButtons.join("\n          ")
-          : `<a class="btn btn-secondary" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.synology.btnReleases)} <span aria-hidden="true">↗</span></a>`,
+          : `<a class="btn btn-secondary" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.synology.btnReleases)} ${icon("external", "icon-inline")}</a>`,
       assets: [assets.synology_x86_64, assets.synology_armv8],
     }),
   ].join("\n      ");
@@ -802,7 +806,7 @@ function renderDownloads(ctx, latest, recent) {
       ${renderSectionHead(
         escapeHtml(d.title),
         d.lead,
-        `<a class="section-action" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.allReleases)} <span aria-hidden="true">↗</span></a>`
+        `<a class="section-action" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.allReleases)} ${icon("external", "icon-inline")}</a>`
       )}
       <div class="download-grid">
       ${cards}
@@ -810,7 +814,7 @@ function renderDownloads(ctx, latest, recent) {
 
       <div class="callout-grid">
         <div class="callout">
-          ${icon("fileLock")}
+          ${icon("shieldCheck")}
           <div>
             <h3>${escapeHtml(d.verifyTitle)}</h3>
             <p>${fmt(d.verifyBody, { checksumsUrl })}</p>
@@ -836,7 +840,7 @@ Get-FileHash .\\${escapeHtml(winFile)}</code></pre>
             <h3 class="sub-title">${fmt(d.historyTitle, { limit: opts.limit })}</h3>
             <p class="sub-lead">${escapeHtml(d.historyLead)}</p>
           </div>
-          <a class="section-action" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.historyAll)} <span aria-hidden="true">↗</span></a>
+          <a class="section-action" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.historyAll)} ${icon("external", "icon-inline")}</a>
         </div>
         ${renderRecentReleases(ctx, recent, latest)}
       </div>
@@ -874,7 +878,7 @@ function renderRecentReleases(ctx, releases, latest) {
               ${rel.prerelease ? `<span class="badge badge-warn">${escapeHtml(d.prereleaseBadge)}</span>` : ""}
               ${rel.date ? `<span class="history-date">${escapeHtml(rel.date)}</span>` : ""}
             </div>
-            <a href="${escapeHtml(rel.url)}">${escapeHtml(d.releaseNotes)} <span aria-hidden="true">↗</span></a>
+            <a href="${escapeHtml(rel.url)}">${escapeHtml(d.releaseNotes)} ${icon("external", "icon-inline")}</a>
           </div>
           <div class="pill-row">
             ${pills || `<span class="history-date">${escapeHtml(d.noAssets)}</span>`}
@@ -906,7 +910,7 @@ function renderSupport(ctx) {
       ${renderSectionHead(
         escapeHtml(t.support.title),
         t.support.lead,
-        `<a class="section-action" href="privacy.html">${escapeHtml(t.nav.privacy)} <span aria-hidden="true">→</span></a>`
+        `<a class="section-action" href="privacy.html">${escapeHtml(t.nav.privacy)} ${icon("arrowRight", "icon-inline")}</a>`
       )}
       <div class="support-grid">
         <div class="faq-list">

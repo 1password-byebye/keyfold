@@ -19,11 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -214,7 +209,7 @@ fun UnlockScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     KeyfoldLanguagePillButton()
                     TextButton(onClick = onCreateIdentity) {
-                        Icon(Icons.Filled.Add, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp))
+                        Icon(KeyfoldIcons.Plus, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp))
                         Text(kfTr("app.add"), color = palette.brand, fontWeight = FontWeight.SemiBold)
                     }
                 }
@@ -408,7 +403,7 @@ fun CreateIdentityWizardScreen(
         ) {
             if (step < 3) {
                 IconButton(onClick = { if (step == 1) onBack() else step-- }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+                    Icon(KeyfoldIcons.ChevronLeft, contentDescription = "返回", tint = palette.ink)
                 }
             }
             Column {
@@ -708,7 +703,7 @@ fun RecoveryScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = "返回", tint = palette.ink)
             }
             Text("用应急卡恢复", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
@@ -875,7 +870,7 @@ fun ChangeMasterPasswordScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = "返回", tint = palette.ink)
             }
             Text("修改主密码", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
@@ -994,7 +989,7 @@ fun IdentitySwitcherContent(
                                 .background(palette.action),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(KeyfoldIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                         }
                     }
                 }

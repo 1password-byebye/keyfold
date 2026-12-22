@@ -367,14 +367,14 @@ struct MacMigrationCenterDetailView: View {
                 // 5-Kind & TOTP Summary Pills
                 HStack(spacing: 8) {
                     if prev.summary.passkeyCount > 0 {
-                        statPill("🔐 \(kfTr("passkey.badge")): \(prev.summary.passkeyCount)", highlight: true)
+                        statPill(symbol: "person.badge.key", "\(kfTr("passkey.badge")): \(prev.summary.passkeyCount)", highlight: true)
                     }
-                    statPill("🌐 \(VaultItemKind.login.shortTitle): \(prev.summary.loginCount)")
-                    statPill("🔑 \(VaultItemKind.apiCredential.shortTitle): \(prev.summary.apiCredentialCount)")
-                    statPill("🖥️ \(VaultItemKind.server.shortTitle): \(prev.summary.serverCount)")
-                    statPill("🗄️ \(VaultItemKind.database.shortTitle): \(prev.summary.databaseCount)")
-                    statPill("📄 \(VaultItemKind.secureNote.shortTitle): \(prev.summary.secureNoteCount)")
-                    statPill("\(kfTr("otp.labelDefault")) · \(prev.summary.totpCount)", highlight: true)
+                    statPill(symbol: VaultItemKind.login.sfSymbol, "\(VaultItemKind.login.shortTitle): \(prev.summary.loginCount)")
+                    statPill(symbol: VaultItemKind.apiCredential.sfSymbol, "\(VaultItemKind.apiCredential.shortTitle): \(prev.summary.apiCredentialCount)")
+                    statPill(symbol: VaultItemKind.server.sfSymbol, "\(VaultItemKind.server.shortTitle): \(prev.summary.serverCount)")
+                    statPill(symbol: VaultItemKind.database.sfSymbol, "\(VaultItemKind.database.shortTitle): \(prev.summary.databaseCount)")
+                    statPill(symbol: VaultItemKind.secureNote.sfSymbol, "\(VaultItemKind.secureNote.shortTitle): \(prev.summary.secureNoteCount)")
+                    statPill(symbol: "timer", "\(kfTr("otp.labelDefault")) · \(prev.summary.totpCount)", highlight: true)
                     if dupCount > 0 {
                         statPill("DUP: \(dupCount)")
                     }
@@ -505,8 +505,13 @@ struct MacMigrationCenterDetailView: View {
         }
     }
 
-    private func statPill(_ label: String, highlight: Bool = false) -> some View {
-        Text(label)
+    private func statPill(symbol: String? = nil, _ label: String, highlight: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            if let symbol {
+                Image(systemName: symbol).accessibilityHidden(true)
+            }
+            Text(label)
+        }
             .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(highlight ? Indigo21.ok : Indigo21.brand)
             .padding(.horizontal, 9)

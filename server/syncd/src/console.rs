@@ -111,12 +111,29 @@ fn extract_cookie<'a>(header: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
+// Console glyphs, referenced with <use href="#i-…">.
+const ICON_SPRITE: &str = r#"<svg style="display:none" aria-hidden="true">
+<symbol id="i-shieldCheck" viewBox="0 0 24 24"><path d="M12 3 19.25 5.9v5.35c0 4.5-3 8.1-7.25 9.75-4.25-1.65-7.25-5.25-7.25-9.75V5.9z"/><path d="M8.75 12.1 11 14.35l4.25-4.5"/></symbol>
+<symbol id="i-lockShield" viewBox="0 0 24 24"><path d="M12 3 19.25 5.9v5.35c0 4.5-3 8.1-7.25 9.75-4.25-1.65-7.25-5.25-7.25-9.75V5.9z"/><circle cx="12" cy="10.6" r="1.65" fill="currentColor" stroke="none"/><path d="M12 11.5v3.25"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.75" y="10.5" width="14.5" height="10.25" rx="2.75"/><path d="M8.25 10.5V7.75a3.75 3.75 0 0 1 7.5 0v2.75"/></symbol>
+<symbol id="i-warning" viewBox="0 0 24 24"><path d="M10.27 4.75a2 2 0 0 1 3.46 0l7 12.25A2 2 0 0 1 19 20H5a2 2 0 0 1-1.73-3zM12 9.25v4.25"/><circle cx="12" cy="16.6" r="1.1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-checkCircle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.75"/><path d="M8.25 12.25 10.9 14.9l5-5.4"/></symbol>
+<symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4.5" y="5" width="15" height="10.5" rx="2"/><path d="M2.5 19h19"/></symbol>
+<symbol id="i-cylinder" viewBox="0 0 24 24"><ellipse cx="12" cy="6.25" rx="7" ry="2.75"/><path d="M5 6.25v11.5c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75V6.25M5 12c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75"/></symbol>
+<symbol id="i-squareStack" viewBox="0 0 24 24"><path d="M12.9 3.7a2 2 0 0 0-1.8 0L4.2 7.15a.95.95 0 0 0 0 1.7l6.9 3.45a2 2 0 0 0 1.8 0l6.9-3.45a.95.95 0 0 0 0-1.7zM3.75 12.25l7.35 3.7a2 2 0 0 0 1.8 0l7.35-3.7M3.75 16.25l7.35 3.7a2 2 0 0 0 1.8 0l7.35-3.7"/></symbol>
+<symbol id="i-lockDoc" viewBox="0 0 24 24"><path d="M13.75 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8.25zM13.75 3v3.75a1.5 1.5 0 0 0 1.5 1.5H19"/><rect x="9" y="14" width="6" height="4.75" rx="1.25" fill="currentColor" stroke="none"/><path d="M10.25 14v-1.25a1.75 1.75 0 0 1 3.5 0V14"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.75" cy="10.75" r="6.75"/><path d="M15.65 15.65 20.5 20.5"/></symbol>
+<symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.25" cy="15.75" r="4.6"/><path d="M11.5 12.5 19.5 4.5M16.75 7.25l2.75 2.75M13.75 10.25l2.25 2.25"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3.75v10.5M7.75 10 12 14.25 16.25 10M3.75 14.75v3A2.75 2.75 0 0 0 6.5 20.5h11a2.75 2.75 0 0 0 2.75-2.75v-3"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.75" y="8.75" width="12.25" height="12.25" rx="2.75"/><path d="M15.25 8.75v-3A2.75 2.75 0 0 0 12.5 3H5.75A2.75 2.75 0 0 0 3 5.75v6.75a2.75 2.75 0 0 0 2.75 2.75h3"/></symbol>
+</svg>"#;
+
 /// Renders the self-contained 21 号靛蓝 (Indigo 21) Synology DSM Sync Center Console.
 pub fn render_dsm_console_html(admin_enabled: bool, is_private_client: bool) -> String {
     let exposure_banner = if is_private_client {
-        r#"<div class="alert ok"><strong>🔒 网络边界安全：</strong>当前请求来自本机回环 / 私有局域网或 VPN 网段。建议继续配合 DSM 反向代理启用 HTTPS TLS 1.3。</div>"#
+        r##"<div class="alert ok"><svg class="ico" aria-hidden="true"><use href="#i-lockShield"/></svg><strong>网络边界安全：</strong>当前请求来自本机回环 / 私有局域网或 VPN 网段。建议继续配合 DSM 反向代理启用 HTTPS TLS 1.3。</div>"##
     } else {
-        r#"<div class="alert danger"><strong>⚠️ 公网暴露提醒：</strong>检测到来自非内网 IP 的访问。强烈建议仅通过家庭局域网、WireGuard 或 Tailscale 访问群晖同步中心，避免直接暴露端口至公网。</div>"#
+        r##"<div class="alert danger"><svg class="ico" aria-hidden="true"><use href="#i-warning"/></svg><strong>公网暴露提醒：</strong>检测到来自非内网 IP 的访问。强烈建议仅通过家庭局域网、WireGuard 或 Tailscale 访问群晖同步中心，避免直接暴露端口至公网。</div>"##
     };
 
     let brand_icon = include_str!("keyfold.svg");
@@ -178,6 +195,8 @@ code,.mono{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12
 input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px;font-size:13.5px;background:#fff;color:var(--ink)}}
 .form-row{{display:grid;grid-template-columns:1.2fr 1.2fr auto;gap:10px;align-items:end}}
 @media(max-width:720px){{.form-row{{grid-template-columns:1fr}}}}
+.ico{{width:16px;height:16px;flex:none;vertical-align:-3px;margin-right:6px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}}
+.badge .ico{{width:14px;height:14px;margin-right:0}}
 .hidden{{display:none !important}}
 .modal-bg{{position:fixed;inset:0;background:rgba(20,23,29,.55);display:flex;align-items:center;justify-content:center;padding:20px;z-index:99}}
 .modal{{max-width:520px;width:100%;background:#fff;border-radius:20px;padding:22px 24px;box-shadow:0 24px 60px rgba(0,0,0,.3)}}
@@ -186,6 +205,7 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
 </style>
 </head>
 <body>
+{ICON_SPRITE}
 <header class="top">
   <div class="top-inner">
     <div class="brand">
@@ -196,15 +216,15 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
       </div>
     </div>
     <div style="display:flex;gap:10px;align-items:center">
-      <span class="badge ok">● Append-Only 零明文模式</span>
-      <button id="logoutBtn" class="btn secondary hidden" onclick="doLogout()">退出管理会话</button>
+      <span class="badge ok"><svg class="ico" aria-hidden="true"><use href="#i-shieldCheck"/></svg>Append-Only 零明文模式</span>
+      <button id="logoutBtn" class="btn secondary hidden" onclick="doLogout()"><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg>退出管理会话</button>
     </div>
   </div>
 </header>
 
 <div class="zk-bar">
   <div class="zk-bar-inner">
-    <span><strong>🛡️ 绝对安全边界声明：</strong>本套件仅存储经过客户端 AES-256-GCM 认证加密的不可变密文（<code>KFR1</code> / <code>KFW1</code>），<strong>无法查看任何密码、无法重置主密码、无法伪造保险库成员资格</strong>。</span>
+    <span><svg class="ico" aria-hidden="true"><use href="#i-lockShield"/></svg><strong>绝对安全边界声明：</strong>本套件仅存储经过客户端 AES-256-GCM 认证加密的不可变密文（<code>KFR1</code> / <code>KFW1</code>），<strong>无法查看任何密码、无法重置主密码、无法伪造保险库成员资格</strong>。</span>
     <span>无清空/覆写 API · 独立低权限账户运行</span>
   </div>
 </div>
@@ -228,24 +248,24 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
   <!-- Main Authenticated Dashboard -->
   <div id="dashboard" class="hidden">
     <nav class="tabs">
-      <button class="tab-btn active" data-tab="overview" onclick="switchTab('overview')">概览与完整性巡检</button>
-      <button class="tab-btn" data-tab="devices" onclick="switchTab('devices')">设备接入审批与令牌 <span id="pendingCountBadge"></span></button>
-      <button class="tab-btn" data-tab="storage" onclick="switchTab('storage')">盲密文空间、备份与审计</button>
+      <button class="tab-btn active" data-tab="overview" onclick="switchTab('overview')"><svg class="ico" aria-hidden="true"><use href="#i-shieldCheck"/></svg>概览与完整性巡检</button>
+      <button class="tab-btn" data-tab="devices" onclick="switchTab('devices')"><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg>设备接入审批与令牌 <span id="pendingCountBadge"></span></button>
+      <button class="tab-btn" data-tab="storage" onclick="switchTab('storage')"><svg class="ico" aria-hidden="true"><use href="#i-cylinder"/></svg>盲密文空间、备份与审计</button>
     </nav>
 
     <!-- Tab 1: Overview -->
     <section id="tab-overview">
       <div class="grid">
-        <div class="card kpi"><small>匿名保险库空间</small><strong id="kpiSpaces">0</strong><span>仅可见随机 sp_32位十六进制编号</span></div>
-        <div class="card kpi"><small>不可变密文对象 (.kfobj)</small><strong id="kpiObjects">0</strong><span>强制 KFR1 魔数 + SHA-256 校验</span></div>
-        <div class="card kpi"><small>密文存储用量</small><strong id="kpiBytes">0 B</strong><div class="bar"><i id="quotaBar" style="width:2%"></i></div><span id="kpiQuota">单空间限额 256 MiB</span></div>
-        <div class="card kpi"><small>已授权接入设备</small><strong id="kpiDevices">0</strong><span id="kpiPending">0 台待审批</span></div>
+        <div class="card kpi"><small><svg class="ico" aria-hidden="true"><use href="#i-squareStack"/></svg>匿名保险库空间</small><strong id="kpiSpaces">0</strong><span>仅可见随机 sp_32位十六进制编号</span></div>
+        <div class="card kpi"><small><svg class="ico" aria-hidden="true"><use href="#i-lockDoc"/></svg>不可变密文对象 (.kfobj)</small><strong id="kpiObjects">0</strong><span>强制 KFR1 魔数 + SHA-256 校验</span></div>
+        <div class="card kpi"><small><svg class="ico" aria-hidden="true"><use href="#i-cylinder"/></svg>密文存储用量</small><strong id="kpiBytes">0 B</strong><div class="bar"><i id="quotaBar" style="width:2%"></i></div><span id="kpiQuota">单空间限额 256 MiB</span></div>
+        <div class="card kpi"><small><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg>已授权接入设备</small><strong id="kpiDevices">0</strong><span id="kpiPending">0 台待审批</span></div>
       </div>
 
       <div class="card">
         <h2>
           <span>磁盘密文防篡改巡检（SHA-256 + KFR1/KFW1）</span>
-          <button class="btn primary" onclick="runIntegrityScrub()">立即全盘巡检</button>
+          <button class="btn primary" onclick="runIntegrityScrub()"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>立即全盘巡检</button>
         </h2>
         <p style="color:var(--sub);font-size:13.5px;margin:0 0 10px">
           在不接触任何解密密钥的前提下，离线重新计算 NAS 上所有不可变密文对象的 SHA-256 摘要并核验信封头，第一时间发现磁盘静默损坏或篡改。
@@ -277,7 +297,7 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
             <label style="font-size:12px;color:var(--muted)">空间隔离范围（留空或 * 表示全部空间，或填 sp_...）</label>
             <input id="newDevScope" placeholder="* 或 sp_0123456789abcdef0123456789abcdef" />
           </div>
-          <button class="btn primary" onclick="issueDevice()">生成独立令牌</button>
+          <button class="btn primary" onclick="issueDevice()"><svg class="ico" aria-hidden="true"><use href="#i-key"/></svg>生成独立令牌</button>
         </div>
       </div>
 
@@ -303,7 +323,7 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
       <div class="card">
         <h2>
           <span>匿名盲密文空间清单</span>
-          <button class="btn primary" onclick="downloadBackup()">⬇ 导出盲密文归档 (.tar)</button>
+          <button class="btn primary" onclick="downloadBackup()"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>导出盲密文归档 (.tar)</button>
         </h2>
         <p style="color:var(--sub);font-size:13px;margin:0 0 12px">
           导出的 <code>.tar</code> 归档严格只包含加密后的 <code>.kfobj</code> 对象与 <code>root-key.kfwrap</code>，绝不包含设备令牌哈希或审计日志。配合群晖 Hyper Backup 异地备份也无需担心泄露明文。
@@ -325,13 +345,13 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
 <!-- One-time Token Modal -->
 <div id="tokenModal" class="modal-bg hidden">
   <div class="modal">
-    <h3 style="margin:0 0 8px;color:var(--brand)">✓ 已签发设备独立接入令牌</h3>
+    <h3 style="margin:0 0 8px;color:var(--brand)"><svg class="ico" aria-hidden="true"><use href="#i-checkCircle"/></svg>已签发设备独立接入令牌</h3>
     <p style="margin:0;font-size:13px;color:var(--sub)">
       服务端仅持久化此令牌的 <strong>SHA-256 哈希</strong>。关闭此弹窗后将<strong>无法再次查看原文</strong>，请立即粘贴到目标设备的 Keyfold 群晖同步设置中：
     </p>
     <div id="issuedTokenText" class="token-box"></div>
     <div style="display:flex;justify-content:flex-end;gap:10px">
-      <button class="btn secondary" onclick="copyIssuedToken()">复制令牌</button>
+      <button class="btn secondary" onclick="copyIssuedToken()"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg>复制令牌</button>
       <button class="btn primary" onclick="closeTokenModal()">我已保存，关闭</button>
     </div>
   </div>
@@ -340,7 +360,7 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
 <!-- Revoke Honest Security Boundary Modal -->
 <div id="revokeModal" class="modal-bg hidden">
   <div class="modal">
-    <h3 style="margin:0 0 8px;color:var(--danger)">⚠️ 确认取消「<span id="revokeDevName"></span>」的中心访问？</h3>
+    <h3 style="margin:0 0 8px;color:var(--danger)"><svg class="ico" aria-hidden="true"><use href="#i-warning"/></svg>确认取消「<span id="revokeDevName"></span>」的中心访问？</h3>
     <p style="font-size:13px;color:var(--sub)">取消后该设备的 <code>kfd_...</code> 令牌将立即失效，无法再经由本群晖中心拉取或上传密文。</p>
     <div class="alert warn">
       <strong>重要安全边界：</strong>设备是否有权解密由客户端决定。<strong>移除群晖访问令牌不等于撤销该设备本地已持有的 Secret Key 或保险库根密钥。</strong>若该设备已遗失或被盗，请在其他可信客户端中撤销成员并轮换密钥代次。
@@ -500,10 +520,10 @@ async function runIntegrityScrub(){{
   el.classList.remove('warn');
   if(r.healthy){{
     el.classList.add('ok');
-    el.textContent = `✓ 全盘完整性验证通过：共巡检 ${{r.spaces_checked}} 个空间、${{r.objects_checked}} 个密文对象、${{r.root_wraps_checked}} 个根密钥信封，0 处损坏或篡改。`;
+    el.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-checkCircle"/></svg>全盘完整性验证通过：共巡检 ${{r.spaces_checked}} 个空间、${{r.objects_checked}} 个密文对象、${{r.root_wraps_checked}} 个根密钥信封，0 处损坏或篡改。`;
   }}else{{
     el.classList.add('danger');
-    el.textContent = `✗ 发现 ${{r.corrupted.length}} 处异常文件：${{r.corrupted.join(', ')}}`;
+    el.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-warning"/></svg>发现 ${{r.corrupted.length}} 处异常文件：${{esc(r.corrupted.join(', '))}}`;
   }}
 }}
 

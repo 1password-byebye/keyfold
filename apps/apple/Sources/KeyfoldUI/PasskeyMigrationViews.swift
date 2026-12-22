@@ -373,23 +373,23 @@ public struct CredentialExchangeImportSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             if preview.summary.passkeyCount > 0 {
-                                badgePill("🔐 \(kfTr("passkey.count", ["count": "\(preview.summary.passkeyCount)"]))", highlight: true)
+                                badgePill(symbol: "person.badge.key", "\(kfTr("passkey.count", ["count": "\(preview.summary.passkeyCount)"]))", highlight: true)
                             }
-                            badgePill("🌐 \(VaultItemKind.login.shortTitle): \(preview.summary.loginCount)")
+                            badgePill(symbol: VaultItemKind.login.sfSymbol, "\(VaultItemKind.login.shortTitle): \(preview.summary.loginCount)")
                             if preview.summary.totpCount > 0 {
-                                badgePill("⏱ \(kfTr("otp.labelDefault")): \(preview.summary.totpCount)", highlight: true)
+                                badgePill(symbol: "timer", "\(kfTr("otp.labelDefault")): \(preview.summary.totpCount)", highlight: true)
                             }
                             if preview.summary.apiCredentialCount > 0 {
-                                badgePill("🔑 \(VaultItemKind.apiCredential.shortTitle): \(preview.summary.apiCredentialCount)")
+                                badgePill(symbol: VaultItemKind.apiCredential.sfSymbol, "\(VaultItemKind.apiCredential.shortTitle): \(preview.summary.apiCredentialCount)")
                             }
                             if preview.summary.serverCount > 0 {
-                                badgePill("🖥️ \(VaultItemKind.server.shortTitle): \(preview.summary.serverCount)")
+                                badgePill(symbol: VaultItemKind.server.sfSymbol, "\(VaultItemKind.server.shortTitle): \(preview.summary.serverCount)")
                             }
                             if preview.summary.databaseCount > 0 {
-                                badgePill("🗄️ \(VaultItemKind.database.shortTitle): \(preview.summary.databaseCount)")
+                                badgePill(symbol: VaultItemKind.database.sfSymbol, "\(VaultItemKind.database.shortTitle): \(preview.summary.databaseCount)")
                             }
                             if preview.summary.secureNoteCount > 0 {
-                                badgePill("📄 \(VaultItemKind.secureNote.shortTitle): \(preview.summary.secureNoteCount)")
+                                badgePill(symbol: VaultItemKind.secureNote.sfSymbol, "\(VaultItemKind.secureNote.shortTitle): \(preview.summary.secureNoteCount)")
                             }
                             if preview.summary.skippedCount > 0 {
                                 badgePill(kfTr("migrate.previewSkipped", ["count": String(preview.summary.skippedCount)]))
@@ -510,8 +510,13 @@ public struct CredentialExchangeImportSheet: View {
         }
     }
 
-    private func badgePill(_ text: String, highlight: Bool = false) -> some View {
-        Text(text)
+    private func badgePill(symbol: String? = nil, _ text: String, highlight: Bool = false) -> some View {
+        HStack(spacing: 4) {
+            if let symbol {
+                Image(systemName: symbol).accessibilityHidden(true)
+            }
+            Text(text)
+        }
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(highlight ? Indigo21.ok : Indigo21.brand)
             .padding(.horizontal, 10)

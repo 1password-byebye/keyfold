@@ -19,28 +19,30 @@ const $ = (id) => document.getElementById(id);
 // list of extension files, so each context carries its own copy.
 
 // Outline glyphs: 24×24, stroke 1.8, round caps and joins, one color (currentColor).
+// Same drawings as Windows icons.js and Android KeyfoldIcons.kt.
 const KF_GLYPHS = {
-  key: '<path d="M14 14a6 6 0 1 0-4-4l-7 7v4h4v-3h3v-2z"/><circle cx="16.5" cy="7.5" r="1"/>',
-  keyH: '<circle cx="7.5" cy="12" r="4"/><path d="M11.5 12H21v3.2M17.6 12v2.6"/>',
-  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 9.5 2.5 2.5-2.5 2.5M12.5 14.5h4"/>',
-  cylinder: '<ellipse cx="12" cy="6" rx="7" ry="2.75"/><path d="M5 6v12c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75V6M5 12c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75"/>',
-  doc: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v3.5A1.5 1.5 0 0 0 15.5 8H19M8.5 13h7M8.5 16.5h5"/>',
-  rack: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',
-  briefcase: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 12.5h18M12 11.5v2"/>',
-  globe: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
-  dice: '<rect x="4" y="4" width="16" height="16" rx="4"/><path stroke-width="2.6" d="M8.6 8.6h.01M15.4 8.6h.01M12 12h.01M8.6 15.4h.01M15.4 15.4h.01"/>',
-  shieldCheck: '<path d="m12 2.5 7.5 2.8v5.6c0 4.8-3 8.3-7.5 10.6-4.5-2.3-7.5-5.8-7.5-10.6V5.3z"/><path d="m9 12 2 2 4-4"/>',
-  lockShield: '<path d="m12 2.5 7.5 2.8v5.6c0 4.8-3 8.3-7.5 10.6-4.5-2.3-7.5-5.8-7.5-10.6V5.3z"/><rect x="9" y="10.5" width="6" height="5" rx="1.2"/><path d="M10.3 10.5V9.2a1.7 1.7 0 0 1 3.4 0v1.3"/>',
-  lock: '<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
-  copy: '<rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  clipboard: '<path d="M9 5H7.5A2.5 2.5 0 0 0 5 7.5v11A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5v-11A2.5 2.5 0 0 0 16.5 5H15"/><rect x="9" y="3" width="6" height="4" rx="1.2"/>',
-  qr: '<path d="M4 8.5v-2A2.5 2.5 0 0 1 6.5 4h2m7 0h2A2.5 2.5 0 0 1 20 6.5v2m0 7v2a2.5 2.5 0 0 1-2.5 2.5h-2m-7 0h-2A2.5 2.5 0 0 1 4 17.5v-2"/><path d="M8.5 8.5h2.5V11H8.5zM13 8.5h2.5V11H13zM8.5 13h2.5v2.5H8.5zM13.5 13.5h.01M15.5 15.5h.01"/>',
-  photo: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 15-4.2-4.2a1 1 0 0 0-1.4 0L7 18.8"/>',
-  plus: '<path d="M5 12h14M12 5v14"/>',
-  x: '<path d="m6 6 12 12M18 6 6 18"/>',
-  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
-  chevronDown: '<path d="m6 9 6 6 6-6"/>'
+  key: '<circle cx="8.25" cy="15.75" r="4.6"/><path d="M11.5 12.5 19.5 4.5M16.75 7.25l2.75 2.75M13.75 10.25l2.25 2.25"/>',
+  keyH: '<circle cx="7.5" cy="12" r="4.1"/><path d="M11.6 12h8.9v3M17.25 12v2.25"/>',
+  terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.75"/><path d="M7.5 9.5 10.25 12 7.5 14.5M12.75 14.5h3.75"/>',
+  cylinder: '<ellipse cx="12" cy="6.25" rx="7" ry="2.75"/><path d="M5 6.25v11.5c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75V6.25M5 12c0 1.52 3.13 2.75 7 2.75s7-1.23 7-2.75"/>',
+  doc: '<path d="M13.75 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8.25zM13.75 3v3.75a1.5 1.5 0 0 0 1.5 1.5H19"/><path d="M8.75 12.75h6.5M8.75 16.25h4"/>',
+  rack: '<rect x="3.5" y="4" width="17" height="7" rx="2.25"/><rect x="3.5" y="13" width="17" height="7" rx="2.25"/><circle cx="7.25" cy="7.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="7.25" cy="16.5" r="1.15" fill="currentColor" stroke="none"/><path d="M11 7.5h5.75M11 16.5h5.75"/>',
+  briefcase: '<rect x="3" y="7.25" width="18" height="13" rx="2.75"/><path d="M8.75 7.25v-1.5A1.75 1.75 0 0 1 10.5 4h3a1.75 1.75 0 0 1 1.75 1.75v1.5M3 13h18"/>',
+  globe: '<circle cx="12" cy="12" r="8.75"/><ellipse cx="12" cy="12" rx="3.6" ry="8.75"/><path d="M3.25 12h17.5"/>',
+  dice: '<rect x="3.75" y="3.75" width="16.5" height="16.5" rx="3.75"/><circle cx="8.4" cy="8.4" r="1.25" fill="currentColor" stroke="none"/><circle cx="15.6" cy="8.4" r="1.25" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="8.4" cy="15.6" r="1.25" fill="currentColor" stroke="none"/><circle cx="15.6" cy="15.6" r="1.25" fill="currentColor" stroke="none"/>',
+  shieldCheck: '<path d="M12 3 19.25 5.9v5.35c0 4.5-3 8.1-7.25 9.75-4.25-1.65-7.25-5.25-7.25-9.75V5.9z"/><path d="M8.75 12.1 11 14.35l4.25-4.5"/>',
+  lockShield: '<path d="M12 3 19.25 5.9v5.35c0 4.5-3 8.1-7.25 9.75-4.25-1.65-7.25-5.25-7.25-9.75V5.9z"/><circle cx="12" cy="10.6" r="1.65" fill="currentColor" stroke="none"/><path d="M12 11.5v3.25"/>',
+  lock: '<rect x="4.75" y="10.5" width="14.5" height="10.25" rx="2.75"/><path d="M8.25 10.5V7.75a3.75 3.75 0 0 1 7.5 0v2.75"/>',
+  copy: '<rect x="8.75" y="8.75" width="12.25" height="12.25" rx="2.75"/><path d="M15.25 8.75v-3A2.75 2.75 0 0 0 12.5 3H5.75A2.75 2.75 0 0 0 3 5.75v6.75a2.75 2.75 0 0 0 2.75 2.75h3"/>',
+  timer: '<circle cx="12" cy="13.25" r="7.5"/><path d="M10 2.75h4M12 2.75v3M12 13.25V9.5"/>',
+  clipboard: '<path d="M8.75 4.75h-1.5A2.25 2.25 0 0 0 5 7v11.75A2.25 2.25 0 0 0 7.25 21h9.5A2.25 2.25 0 0 0 19 18.75V7a2.25 2.25 0 0 0-2.25-2.25h-1.5"/><rect x="8.75" y="3" width="6.5" height="3.5" rx="1.25"/><path d="M8.75 11.75h6.5M8.75 15.5h4"/>',
+  qr: '<path d="M3.5 8V6.25A2.75 2.75 0 0 1 6.25 3.5H8M16 3.5h1.75a2.75 2.75 0 0 1 2.75 2.75V8M20.5 16v1.75a2.75 2.75 0 0 1-2.75 2.75H16M8 20.5H6.25a2.75 2.75 0 0 1-2.75-2.75V16"/><rect x="7.25" y="7.25" width="3.75" height="3.75" rx="1" fill="currentColor" stroke="none"/><rect x="13" y="7.25" width="3.75" height="3.75" rx="1" fill="currentColor" stroke="none"/><rect x="7.25" y="13" width="3.75" height="3.75" rx="1" fill="currentColor" stroke="none"/><rect x="13" y="13" width="1.75" height="1.75" rx="0.5" fill="currentColor" stroke="none"/><rect x="15" y="15" width="1.75" height="1.75" rx="0.5" fill="currentColor" stroke="none"/>',
+  photo: '<rect x="3" y="4.5" width="18" height="15" rx="2.75"/><circle cx="8.75" cy="9.5" r="1.75"/><path d="M20.75 15.5l-4.4-4.15a1.25 1.25 0 0 0-1.7 0L6.75 19.25"/>',
+  translate: '<path d="M3.5 5.5h9M8 3.5v2M10.75 5.5c-.7 3.7-3 6.55-6.25 8.25M5.75 8.75c1.1 1.75 2.65 3.15 4.6 4.15M12.25 20.5l3.75-9 3.75 9M13.5 17.5h5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  chevronLeft: '<path d="M15 5.75 8.75 12 15 18.25"/>',
+  chevronDown: '<path d="M5.75 9 12 15.25 18.25 9"/>'
 };
 
 function kfIcon(name, size = 18) {
@@ -488,7 +490,7 @@ function renderSiteTab() {
       !shared && acc.title && acc.title !== name ? esc(acc.title) : '',
       multiVault && acc.vaultName ? renderVaultTag(acc.vaultName, acc.vaultColor) : '',
       acc.isDefault && accounts.length > 1 ? esc(t('chrome.defaultAccount')) : '',
-      acc.hasTotp ? `<span class="totp-tag">${kfIcon('clock')}${esc(t('otp.code'))}</span>` : ''
+      acc.hasTotp ? `<span class="totp-tag">${kfIcon('timer')}${esc(t('otp.code'))}</span>` : ''
     ].filter(Boolean);
     return `<div class="site-row">
       <button class="account" data-open-id="${esc(acc.id)}" title="${esc(t('chrome.sheetDetail'))} · ${esc(name)}">

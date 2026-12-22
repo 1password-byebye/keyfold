@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -70,7 +67,7 @@ internal fun SettingsHome(
                     }
                 }
                 SettingsGroup(kfTr("settings.preferences")) {
-                    SettingsRow(Icons.Outlined.Settings, kfTr("settings.general"), kfTr("settings.generalHint")) {
+                    SettingsRow(KeyfoldIcons.Gear, kfTr("settings.general"), kfTr("settings.generalHint")) {
                         onOpen(SettingsPage.GENERAL)
                     }
                     SettingsDivider()
@@ -148,7 +145,7 @@ private fun GeneralSettings(appearance: MutableState<AppAppearance>) {
                 if (i != 0) SettingsDivider()
                 val selected = style == appearance.value
                 SettingsRow(KeyfoldIcons.Appearance, kfTr(style.label), trailing = {
-                    if (selected) Icon(Icons.Filled.Check, null, tint = palette.brand)
+                    if (selected) Icon(KeyfoldIcons.Check, null, tint = palette.brand)
                 }) { appearance.value = style }
             }
         }

@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,7 +66,7 @@ internal fun SettingsHeader(title: String, onLock: () -> Unit, onBack: (() -> Un
     ) {
         if (onBack != null) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = kfTr("app.back"), tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = kfTr("app.back"), tint = palette.ink)
             }
             Spacer(Modifier.width(8.dp))
         }
@@ -143,7 +140,7 @@ internal fun SettingsRow(
             trailing()
         } else if (onClick != null) {
             Spacer(Modifier.width(4.dp))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = palette.hint, modifier = Modifier.size(18.dp))
+            Icon(KeyfoldIcons.ChevronRight, null, tint = palette.hint, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -166,7 +163,7 @@ internal fun RecoveryCard(onClick: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(kfTr("settings.verify"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Icon(KeyfoldIcons.ChevronRight, null, tint = Color.White, modifier = Modifier.size(15.dp))
                 }
             }
             Spacer(Modifier.width(12.dp))

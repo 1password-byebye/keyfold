@@ -181,9 +181,23 @@ code {
   flex: none;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.7;
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* Marks drawn from CSS, from the same icon set. */
+:root {
+  --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+  --icon-chevron-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 5.75 15.25 12 9 18.25'/%3E%3C/svg%3E");
+}
+
+/* Trailing link arrows: sized to the text, a little heavier so they hold up at 14 px. */
+.icon-inline {
+  width: 0.95em;
+  height: 0.95em;
+  stroke-width: 2.1;
+  vertical-align: -0.1em;
 }
 
 /* ---------- Header ---------- */
@@ -333,7 +347,13 @@ code {
 }
 
 .lang-menu li a[aria-current="true"]::after {
-  content: "✓";
+  content: "";
+  width: 1em;
+  height: 1em;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: var(--icon-check) center / contain no-repeat;
+  mask: var(--icon-check) center / contain no-repeat;
 }
 
 /* ---------- Hero ---------- */
@@ -743,13 +763,13 @@ h1 {
 .step:not(:last-child)::after {
   content: "";
   position: absolute;
-  top: 2.05rem;
-  inset-inline-end: -1.05rem;
-  width: 0.6rem;
-  height: 0.6rem;
-  border-top: 2px solid var(--accent);
-  border-right: 2px solid var(--accent);
-  transform: rotate(45deg);
+  top: 1.75rem;
+  inset-inline-end: -1.1rem;
+  width: 1.2rem;
+  height: 1.2rem;
+  background: var(--accent);
+  -webkit-mask: var(--icon-chevron-right) center / contain no-repeat;
+  mask: var(--icon-chevron-right) center / contain no-repeat;
   opacity: 0.6;
 }
 
@@ -888,13 +908,13 @@ h1 {
 .checked li::before {
   content: "";
   position: absolute;
-  inset-inline-start: 0.35rem;
-  top: 0.42rem;
-  width: 0.75rem;
-  height: 0.42rem;
-  border-left: 2px solid var(--accent);
-  border-bottom: 2px solid var(--accent);
-  transform: rotate(-45deg);
+  inset-inline-start: 0.2rem;
+  top: 0.25rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  background: var(--accent);
+  -webkit-mask: var(--icon-check) center / contain no-repeat;
+  mask: var(--icon-check) center / contain no-repeat;
 }
 
 /* ---------- Callouts ---------- */

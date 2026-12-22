@@ -18,10 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -232,7 +228,7 @@ fun VaultEditorDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             if (active) {
-                                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Icon(KeyfoldIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -519,11 +515,11 @@ internal fun VaultManagerContent(
                         )
                     }
                     IconButton(onClick = { editingVault = v }) {
-                        Icon(Icons.Outlined.Edit, contentDescription = kfTr("vault.edit"), tint = palette.brand, modifier = Modifier.size(18.dp))
+                        Icon(KeyfoldIcons.Pencil, contentDescription = kfTr("vault.edit"), tint = palette.brand, modifier = Modifier.size(18.dp))
                     }
                     if (uiState.vaults.size > 1) {
                         IconButton(onClick = { deletingVault = v }) {
-                            Icon(Icons.Outlined.Delete, contentDescription = kfTr("vault.deleteTitle"), tint = palette.danger, modifier = Modifier.size(18.dp))
+                            Icon(KeyfoldIcons.Trash, contentDescription = kfTr("vault.deleteTitle"), tint = palette.danger, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -552,7 +548,9 @@ internal fun VaultManagerContent(
             },
             confirmButton = {
                 TextButton(onClick = { showCreate = true }) {
-                    Text("＋ ${kfTr("vault.create")}", color = palette.brand, fontWeight = FontWeight.Bold)
+                    Icon(KeyfoldIcons.Plus, contentDescription = null, tint = palette.brand, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text(kfTr("vault.create"), color = palette.brand, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

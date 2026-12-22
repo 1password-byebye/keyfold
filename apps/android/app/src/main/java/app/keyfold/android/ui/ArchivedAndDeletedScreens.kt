@@ -1,7 +1,6 @@
 package app.keyfold.android.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,10 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,19 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.KeyfoldI18n
@@ -61,68 +48,6 @@ import app.keyfold.android.core.LoginItem
 import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.VaultItemKind
 import app.keyfold.android.core.VaultUiState
-
-/**
- * Recently Deleted empty-state artwork: stopwatch dial + counter-clockwise curved arrow + lower-left `×` badge.
- */
-@Composable
-fun RecentlyDeletedArtwork(size: Dp = 88.dp) {
-    val palette = LocalIndigo.current
-    Canvas(modifier = Modifier.size(size)) {
-        val s = this.size.minDimension / 100f
-        val strokeColor = palette.ink.copy(alpha = 0.68f)
-        val stroke = Stroke(width = 3.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val thinStroke = Stroke(width = 2.0f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-        // Top button stem & cap
-        drawLine(strokeColor, Offset(56f * s, 17f * s), Offset(58f * s, 10.5f * s), strokeWidth = 3.2f * s, cap = StrokeCap.Round)
-        drawLine(strokeColor, Offset(50.5f * s, 8.5f * s), Offset(65.5f * s, 12.2f * s), strokeWidth = 4.0f * s, cap = StrokeCap.Round)
-
-        // Upper-right side crown
-        drawLine(strokeColor, Offset(78.5f * s, 31f * s), Offset(84.5f * s, 26f * s), strokeWidth = 3.4f * s, cap = StrokeCap.Round)
-        drawLine(strokeColor, Offset(82.5f * s, 22.5f * s), Offset(88.5f * s, 29.5f * s), strokeWidth = 3.8f * s, cap = StrokeCap.Round)
-
-        // Outer & inner dial
-        val center = Offset(54f * s, 54f * s)
-        drawCircle(palette.tray, radius = 32f * s, center = center)
-        drawCircle(strokeColor, radius = 32f * s, center = center, style = stroke)
-        drawCircle(palette.card.copy(alpha = 0.7f), radius = 25.5f * s, center = center)
-        drawCircle(strokeColor.copy(alpha = 0.6f), radius = 25.5f * s, center = center, style = thinStroke)
-
-        // Clock hands & pivot
-        drawLine(strokeColor, center, Offset(60f * s, 34.5f * s), strokeWidth = 3.0f * s, cap = StrokeCap.Round)
-        drawLine(strokeColor, center, Offset(64.5f * s, 69f * s), strokeWidth = 3.0f * s, cap = StrokeCap.Round)
-        drawCircle(palette.tray, radius = 3.8f * s, center = center)
-        drawCircle(strokeColor, radius = 3.8f * s, center = center, style = Stroke(width = 2.8f * s))
-
-        // Counter-clockwise arc & arrowhead on left
-        val arcR = 42f * s
-        drawArc(
-            color = strokeColor,
-            startAngle = -102f,
-            sweepAngle = -74f,
-            useCenter = false,
-            topLeft = Offset(52f * s - arcR, 53f * s - arcR),
-            size = Size(arcR * 2f, arcR * 2f),
-            style = stroke
-        )
-        val arrow = Path().apply {
-            moveTo(4.5f * s, 47f * s)
-            lineTo(10.5f * s, 55.5f * s)
-            lineTo(17.5f * s, 48f * s)
-        }
-        drawPath(arrow, strokeColor, style = stroke)
-
-        // Lower-left × badge
-        val badgeCenter = Offset(27f * s, 76f * s)
-        val badgeR = 13.5f * s
-        drawCircle(palette.bg, radius = badgeR, center = badgeCenter)
-        drawCircle(strokeColor, radius = badgeR, center = badgeCenter, style = stroke)
-        val d = 4.8f * s
-        drawLine(strokeColor, Offset(badgeCenter.x - d, badgeCenter.y - d), Offset(badgeCenter.x + d, badgeCenter.y + d), strokeWidth = 3.2f * s, cap = StrokeCap.Round)
-        drawLine(strokeColor, Offset(badgeCenter.x + d, badgeCenter.y - d), Offset(badgeCenter.x - d, badgeCenter.y + d), strokeWidth = 3.2f * s, cap = StrokeCap.Round)
-    }
-}
 
 @Composable
 fun ArchivedItemsScreen(
@@ -150,7 +75,7 @@ fun ArchivedItemsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = kfTr("app.back"), tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = kfTr("app.back"), tint = palette.ink)
             }
             Text(
                 kfTr("item.archived"),
@@ -195,7 +120,7 @@ fun ArchivedItemsScreen(
                         value = query,
                         onValueChange = { query = it },
                         placeholder = { Text(kfTr("win.searchPlaceholder"), fontSize = 14.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = palette.hint) },
+                        leadingIcon = { Icon(KeyfoldIcons.Search, contentDescription = null, tint = palette.hint) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -259,7 +184,7 @@ fun RecentlyDeletedScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = kfTr("app.back"), tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = kfTr("app.back"), tint = palette.ink)
             }
             Text(
                 kfTr("item.recentlyDeleted"),
@@ -282,7 +207,12 @@ fun RecentlyDeletedScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    RecentlyDeletedArtwork(size = 88.dp)
+                    Icon(
+                        KeyfoldIcons.Hourglass,
+                        contentDescription = null,
+                        tint = palette.brand.copy(alpha = 0.85f),
+                        modifier = Modifier.size(56.dp)
+                    )
                     Text(kfTr("item.recentlyDeleted"), color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(
                         kfTr("item.recentlyDeletedEmptySub"),
@@ -312,7 +242,7 @@ fun RecentlyDeletedScreen(
                         value = query,
                         onValueChange = { query = it },
                         placeholder = { Text(kfTr("win.searchPlaceholder"), fontSize = 14.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = palette.hint) },
+                        leadingIcon = { Icon(KeyfoldIcons.Search, contentDescription = null, tint = palette.hint) },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -528,7 +458,7 @@ private fun LifecycleItemDetailScaffold(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = kfTr("app.back"), tint = palette.ink)
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = kfTr("app.back"), tint = palette.ink)
             }
             Text(title, color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
         }
@@ -803,7 +733,7 @@ private fun LifecycleItemRowCard(
                     )
                 }
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = palette.hint)
+            Icon(KeyfoldIcons.ChevronRight, contentDescription = null, tint = palette.hint)
         }
     }
 }

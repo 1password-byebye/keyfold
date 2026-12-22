@@ -6,127 +6,17 @@ import UIKit
 import AppKit
 #endif
 
-// MARK: - Recently Deleted Artwork (Stopwatch + Counter-Clockwise Arrow + X Badge)
-
-/// Vector emblem matching the Recently Deleted empty state: a stopwatch dial with
-/// a counter-clockwise arrow on the left and a small `×` badge on the lower-left.
-public struct RecentlyDeletedArtworkView: View {
-    public var size: CGFloat = 86
-
-    public init(size: CGFloat = 86) {
-        self.size = size
-    }
-
-    public var body: some View {
-        Canvas { ctx, sz in
-            let s = min(sz.width, sz.height) / 100.0
-            let strokeColor = Indigo21.ink.opacity(0.68)
-            let dialFill = Indigo21.tray
-            let dialInner = Indigo21.card.opacity(0.7)
-            let lw = 3.2 * s
-            let style = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-
-            // 1. Top stopwatch button & stem
-            var stem = Path()
-            stem.move(to: CGPoint(x: 56 * s, y: 17 * s))
-            stem.addLine(to: CGPoint(x: 58 * s, y: 10.5 * s))
-            ctx.stroke(stem, with: .color(strokeColor), style: style)
-
-            var topCap = Path()
-            topCap.move(to: CGPoint(x: 50.5 * s, y: 8.5 * s))
-            topCap.addLine(to: CGPoint(x: 65.5 * s, y: 12.2 * s))
-            ctx.stroke(topCap, with: .color(strokeColor), style: StrokeStyle(lineWidth: 4.0 * s, lineCap: .round))
-
-            // 2. Side stopwatch crown (upper right)
-            var crown = Path()
-            crown.move(to: CGPoint(x: 78.5 * s, y: 31 * s))
-            crown.addLine(to: CGPoint(x: 84.5 * s, y: 26 * s))
-            ctx.stroke(crown, with: .color(strokeColor), style: StrokeStyle(lineWidth: 3.4 * s, lineCap: .round))
-            var crownCap = Path()
-            crownCap.move(to: CGPoint(x: 82.5 * s, y: 22.5 * s))
-            crownCap.addLine(to: CGPoint(x: 88.5 * s, y: 29.5 * s))
-            ctx.stroke(crownCap, with: .color(strokeColor), style: StrokeStyle(lineWidth: 3.8 * s, lineCap: .round))
-
-            // 3. Outer & inner stopwatch dial
-            let center = CGPoint(x: 54 * s, y: 54 * s)
-            let outerR = 32 * s
-            let innerR = 25.5 * s
-            let outerCircle = Path(ellipseIn: CGRect(
-                x: center.x - outerR, y: center.y - outerR,
-                width: outerR * 2, height: outerR * 2
-            ))
-            ctx.fill(outerCircle, with: .color(dialFill))
-            ctx.stroke(outerCircle, with: .color(strokeColor), style: style)
-
-            let innerCircle = Path(ellipseIn: CGRect(
-                x: center.x - innerR, y: center.y - innerR,
-                width: innerR * 2, height: innerR * 2
-            ))
-            ctx.fill(innerCircle, with: .color(dialInner))
-            ctx.stroke(innerCircle, with: .color(strokeColor.opacity(0.6)), style: StrokeStyle(lineWidth: 2.0 * s))
-
-            // 4. Clock hands + center pivot
-            var hands = Path()
-            hands.move(to: center)
-            hands.addLine(to: CGPoint(x: 60 * s, y: 34.5 * s))
-            hands.move(to: center)
-            hands.addLine(to: CGPoint(x: 64.5 * s, y: 69 * s))
-            ctx.stroke(hands, with: .color(strokeColor), style: StrokeStyle(lineWidth: 3.0 * s, lineCap: .round))
-
-            let pivotR = 3.8 * s
-            let pivot = Path(ellipseIn: CGRect(
-                x: center.x - pivotR, y: center.y - pivotR,
-                width: pivotR * 2, height: pivotR * 2
-            ))
-            ctx.fill(pivot, with: .color(dialFill))
-            ctx.stroke(pivot, with: .color(strokeColor), style: StrokeStyle(lineWidth: 2.8 * s))
-
-            // 5. Counter-clockwise curved arrow sweeping down the left side
-            var arc = Path()
-            arc.addArc(
-                center: CGPoint(x: 52 * s, y: 53 * s),
-                radius: 42 * s,
-                startAngle: .degrees(-102),
-                endAngle: .degrees(-176),
-                clockwise: true
-            )
-            ctx.stroke(arc, with: .color(strokeColor), style: style)
-
-            var arrowHead = Path()
-            arrowHead.move(to: CGPoint(x: 4.5 * s, y: 47 * s))
-            arrowHead.addLine(to: CGPoint(x: 10.5 * s, y: 55.5 * s))
-            arrowHead.addLine(to: CGPoint(x: 17.5 * s, y: 48 * s))
-            ctx.stroke(arrowHead, with: .color(strokeColor), style: style)
-
-            // 6. Lower-left circle badge with `×`
-            let badgeCenter = CGPoint(x: 27 * s, y: 76 * s)
-            let badgeR = 13.5 * s
-            let badgeCircle = Path(ellipseIn: CGRect(
-                x: badgeCenter.x - badgeR, y: badgeCenter.y - badgeR,
-                width: badgeR * 2, height: badgeR * 2
-            ))
-            ctx.fill(badgeCircle, with: .color(Indigo21.bg))
-            ctx.stroke(badgeCircle, with: .color(strokeColor), style: style)
-
-            let xDelta = 4.8 * s
-            var xMark = Path()
-            xMark.move(to: CGPoint(x: badgeCenter.x - xDelta, y: badgeCenter.y - xDelta))
-            xMark.addLine(to: CGPoint(x: badgeCenter.x + xDelta, y: badgeCenter.y + xDelta))
-            xMark.move(to: CGPoint(x: badgeCenter.x + xDelta, y: badgeCenter.y - xDelta))
-            xMark.addLine(to: CGPoint(x: badgeCenter.x - xDelta, y: badgeCenter.y + xDelta))
-            ctx.stroke(xMark, with: .color(strokeColor), style: style)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
+// MARK: - Empty States
 
 public struct RecentlyDeletedEmptyStateView: View {
     public init() {}
 
     public var body: some View {
         VStack(spacing: 12) {
-            RecentlyDeletedArtworkView(size: 88)
+            Image(systemName: "hourglass")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(Indigo21.brand.opacity(0.85))
+                .accessibilityHidden(true)
                 .padding(.bottom, 2)
             Text(kfTr("item.recentlyDeleted"))
                 .font(.system(size: 22, weight: .bold))

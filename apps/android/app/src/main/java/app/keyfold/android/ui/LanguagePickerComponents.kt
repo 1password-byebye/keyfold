@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -152,7 +150,7 @@ fun KeyfoldLanguagePillButton(modifier: Modifier = Modifier) {
                         )
                     },
                     trailingIcon = if (loc == current) {
-                        { Icon(Icons.Filled.Check, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp)) }
+                        { Icon(KeyfoldIcons.Check, contentDescription = null, tint = palette.brand, modifier = Modifier.size(18.dp)) }
                     } else null,
                     onClick = {
                         expanded = false
