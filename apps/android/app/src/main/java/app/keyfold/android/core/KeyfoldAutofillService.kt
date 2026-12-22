@@ -828,6 +828,8 @@ class KeyfoldAutofillActivity : ComponentActivity() {
 
     private lateinit var controller: VaultController
     private var backgroundLockTick by mutableIntStateOf(0)
+    @Volatile
+    private var deviceAuthInFlight: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -878,6 +880,7 @@ class KeyfoldAutofillActivity : ComponentActivity() {
                     hasPasswordField = passwordIds.isNotEmpty(),
                     hasOtpField = otpIds.isNotEmpty(),
                     backgroundLockTick = backgroundLockTick,
+                    onAuthInFlightChange = { deviceAuthInFlight = it },
                     onPickItem = { item, onFillError ->
                         val dataset = buildDataset(item, usernameIds, passwordIds, otpIds)
                         if (dataset == null) {
@@ -949,6 +952,9 @@ class KeyfoldAutofillActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (::controller.isInitialized) {
+            if (deviceAuthInFlight && !controller.uiState.value.isUnlocked) {
+                return
+            }
             backgroundLockTick++
             controller.lockCurrentSession()
         }
@@ -972,6 +978,7 @@ private fun AutofillUnlockAndPickScreen(
     hasPasswordField: Boolean,
     hasOtpField: Boolean,
     backgroundLockTick: Int,
+    onAuthInFlightChange: (Boolean) -> Unit,
     onPickItem: (LoginItem, (String) -> Unit) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -1167,6 +1174,16 @@ private fun AutofillUnlockAndPickScreen(
                         }
                     }
                 }
+                if (!busy) app.keyfold.android.ui.DeviceUnlockButton(
+                    controller = controller,
+                    state = uiState,
+                    autoPrompt = true,
+                    hasTypedPassword = masterPassword.isNotEmpty(),
+                    onAuthInFlightChange = onAuthInFlightChange
+                ) { ok ->
+                    if (ok) masterPassword = ""
+                    errorMsg = controller.uiState.value.lastErrorMessage
+                }
             }
         } else {
             if (!errorMsg.isNullOrBlank()) {
@@ -1304,6 +1321,8 @@ class KeyfoldAutofillSaveActivity : ComponentActivity() {
 
     private lateinit var controller: VaultController
     private var backgroundLockTick by mutableIntStateOf(0)
+    @Volatile
+    private var deviceAuthInFlight: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1341,6 +1360,7 @@ class KeyfoldAutofillSaveActivity : ComponentActivity() {
                     payload = payload,
                     defaultTitle = defaultTitle,
                     backgroundLockTick = backgroundLockTick,
+                    onAuthInFlightChange = { deviceAuthInFlight = it },
                     onDone = {
                         sessionVm.payload = null
                         controller.lockCurrentSession()
@@ -1361,6 +1381,9 @@ class KeyfoldAutofillSaveActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (::controller.isInitialized) {
+            if (deviceAuthInFlight && !controller.uiState.value.isUnlocked) {
+                return
+            }
             backgroundLockTick++
             controller.lockCurrentSession()
         }
@@ -1380,6 +1403,7 @@ private fun AutofillSaveConfirmScreen(
     payload: PendingAutofillSavePayload,
     defaultTitle: String,
     backgroundLockTick: Int,
+    onAuthInFlightChange: (Boolean) -> Unit,
     onDone: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -1512,6 +1536,16 @@ private fun AutofillSaveConfirmScreen(
                                 ?: KeyfoldI18n.tr(context, "auth.errWrongPw")
                         }
                     }
+                }
+                if (!busy) app.keyfold.android.ui.DeviceUnlockButton(
+                    controller = controller,
+                    state = uiState,
+                    autoPrompt = true,
+                    hasTypedPassword = masterPassword.isNotEmpty(),
+                    onAuthInFlightChange = onAuthInFlightChange
+                ) { ok ->
+                    if (ok) masterPassword = ""
+                    errorMsg = controller.uiState.value.lastErrorMessage
                 }
             }
         } else if (resolution is AutofillSaveResolution.ExactDuplicate && !forceCreateNew) {

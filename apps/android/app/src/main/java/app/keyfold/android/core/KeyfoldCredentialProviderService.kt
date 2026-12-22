@@ -1745,7 +1745,12 @@ private fun PasskeyActivityScreen(
                         }
                     }
                 }
-                if (!busy) app.keyfold.android.ui.DeviceUnlockButton(controller, uiState) { ok ->
+                if (!busy) app.keyfold.android.ui.DeviceUnlockButton(
+                    controller = controller,
+                    state = uiState,
+                    autoPrompt = true,
+                    hasTypedPassword = masterPassword.isNotEmpty()
+                ) { ok ->
                     if (ok) masterPassword = ""
                     errorMsg = controller.uiState.value.lastErrorMessage
                 }

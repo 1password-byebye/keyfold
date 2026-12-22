@@ -12,6 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.keyfold.android.core.IdentityProfile
 import app.keyfold.android.core.QuickPolicy
 import app.keyfold.android.core.VaultController
@@ -19,6 +22,69 @@ import app.keyfold.android.core.VaultUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Pure state gate controlling when Android quick unlock (biometric / device credential)
+ * should auto-prompt on a locked screen without causing cancel/resume loops.
+ */
+internal class QuickUnlockAutoPromptGate(
+    initiallySuppressed: Boolean = false
+) {
+    private var armed: Boolean = !initiallySuppressed
+    private var suppressedAfterManualLock: Boolean = initiallySuppressed
+    private var inFlight: Boolean = false
+    private var lastProfileId: String? = null
+
+    fun onProfileObserved(profileId: String?) {
+        if (profileId != lastProfileId) {
+            val hadPrior = lastProfileId != null
+            lastProfileId = profileId
+            if (hadPrior) {
+                suppressedAfterManualLock = false
+                armed = true
+            }
+        }
+    }
+
+    fun onManualLockSuppressed() {
+        suppressedAfterManualLock = true
+        armed = false
+    }
+
+    fun onBackgrounded() {
+        // Ignore ON_STOP triggered while BiometricPrompt / ConfirmDeviceCredential is open
+        // so cancelling a system PIN screen never re-arms into an infinite prompt loop.
+        if (inFlight) return
+        suppressedAfterManualLock = false
+        armed = true
+    }
+
+    fun shouldAutoPrompt(
+        profileId: String?,
+        hasValidRecord: Boolean,
+        isUnlocked: Boolean,
+        isBusy: Boolean,
+        hasTypedPassword: Boolean,
+        blockedByModal: Boolean
+    ): Boolean {
+        onProfileObserved(profileId)
+        if (!armed || suppressedAfterManualLock || inFlight) return false
+        if (profileId.isNullOrBlank() || !hasValidRecord) return false
+        if (isUnlocked || isBusy || hasTypedPassword || blockedByModal) return false
+        return true
+    }
+
+    fun onPromptStarted(profileId: String?) {
+        lastProfileId = profileId
+        armed = false
+        suppressedAfterManualLock = false
+        inFlight = true
+    }
+
+    fun onPromptFinished() {
+        inFlight = false
+    }
+}
 
 @Composable
 internal fun DeviceUnlockSettings(controller: VaultController, profile: IdentityProfile) {
@@ -92,19 +158,106 @@ internal fun DeviceUnlockSettings(controller: VaultController, profile: Identity
 }
 
 @Composable
-internal fun DeviceUnlockButton(controller: VaultController, state: VaultUiState, onComplete: (Boolean) -> Unit) {
+internal fun DeviceUnlockButton(
+    controller: VaultController,
+    state: VaultUiState,
+    autoPrompt: Boolean = false,
+    suppressAutoPrompt: Boolean = false,
+    hasTypedPassword: Boolean = false,
+    blockedByModal: Boolean = false,
+    onAuthInFlightChange: ((Boolean) -> Unit)? = null,
+    onComplete: (Boolean) -> Unit
+) {
     val activity = LocalActivity.current ?: return
     if (Build.VERSION.SDK_INT < 28) return
     val profile = state.activeProfile ?: return
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val record = remember(profile.id, state.isBusy) { controller.deviceUnlock(profile)?.read() } ?: return
     var remaining by remember(record) { mutableIntStateOf(record.remaining) }
+    val gate = remember { QuickUnlockAutoPromptGate(initiallySuppressed = suppressAutoPrompt) }
+    var isResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val currentOnComplete by rememberUpdatedState(onComplete)
+    val currentOnAuthInFlightChange by rememberUpdatedState(onAuthInFlightChange)
+
+    LaunchedEffect(suppressAutoPrompt) {
+        if (suppressAutoPrompt) {
+            gate.onManualLockSuppressed()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isResumed = true
+                    resumeTick += 1
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    isResumed = false
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    isResumed = false
+                    gate.onBackgrounded()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            currentOnAuthInFlightChange?.invoke(false)
+        }
+    }
+
+    fun launchDeviceUnlock() {
+        gate.onPromptStarted(profile.id)
+        currentOnAuthInFlightChange?.invoke(true)
+        scope.launch {
+            try {
+                currentOnComplete(controller.unlockWithDevice(activity))
+            } finally {
+                gate.onPromptFinished()
+                currentOnAuthInFlightChange?.invoke(false)
+            }
+        }
+    }
+
     LaunchedEffect(record) {
         while (remaining > 0) {
             delay(remaining * 1000L)
             remaining = record.remaining
         }
     }
+
+    LaunchedEffect(
+        autoPrompt,
+        isResumed,
+        resumeTick,
+        profile.id,
+        remaining > 0,
+        state.isUnlocked,
+        state.isBusy,
+        hasTypedPassword,
+        blockedByModal
+    ) {
+        if (!autoPrompt || !isResumed) return@LaunchedEffect
+        if (gate.shouldAutoPrompt(
+                profileId = profile.id,
+                hasValidRecord = remaining > 0,
+                isUnlocked = state.isUnlocked,
+                isBusy = state.isBusy,
+                hasTypedPassword = hasTypedPassword,
+                blockedByModal = blockedByModal
+            )
+        ) {
+            launchDeviceUnlock()
+        }
+    }
+
     Spacer(Modifier.height(12.dp))
     if (remaining <= 0) {
         if (state.lastErrorMessage == null) Text(kfTr("quick.expired"), color = LocalIndigo.current.sub, fontSize = 13.sp)
@@ -115,7 +268,7 @@ internal fun DeviceUnlockButton(controller: VaultController, state: VaultUiState
             else -> kfTr("quick.either")
         }
         IndigoSecondaryButton(text = label, icon = KeyfoldIcons.LockShield) {
-            scope.launch { onComplete(controller.unlockWithDevice(activity)) }
+            launchDeviceUnlock()
         }
     }
 }

@@ -387,6 +387,8 @@ class KeyfoldCredentialExportActivity : ComponentActivity() {
     private lateinit var controller: VaultController
     private var completed: Boolean = false
     private var exportInFlight: Boolean = false
+    @Volatile
+    private var deviceAuthInFlight: Boolean = false
     private var exportJob: Job? = null
     private var backgroundLockTick by mutableIntStateOf(0)
 
@@ -438,6 +440,7 @@ class KeyfoldCredentialExportActivity : ComponentActivity() {
                     profileName = matchedProfile.displayName,
                     importerLabel = importerLabel,
                     backgroundLockTick = backgroundLockTick,
+                    onAuthInFlightChange = { deviceAuthInFlight = it },
                     onConfirmExport = { expectedEpoch, onError ->
                         performExport(providerReq, expectedEpoch, onError)
                     },
@@ -539,6 +542,9 @@ class KeyfoldCredentialExportActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (::controller.isInitialized && !completed) {
+            if (deviceAuthInFlight && !controller.uiState.value.isUnlocked) {
+                return
+            }
             exportJob?.cancel()
             exportJob = null
             exportInFlight = false
@@ -563,6 +569,7 @@ private fun CredentialExportConsentScreen(
     profileName: String,
     importerLabel: String,
     backgroundLockTick: Int,
+    onAuthInFlightChange: (Boolean) -> Unit,
     onConfirmExport: (Long, (String) -> Unit) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -652,6 +659,16 @@ private fun CredentialExportConsentScreen(
                                 ?: KeyfoldI18n.tr(context, "auth.errWrongPw")
                         }
                     }
+                }
+                if (!busy) app.keyfold.android.ui.DeviceUnlockButton(
+                    controller = controller,
+                    state = uiState,
+                    autoPrompt = true,
+                    hasTypedPassword = masterPassword.isNotEmpty(),
+                    onAuthInFlightChange = onAuthInFlightChange
+                ) { ok ->
+                    if (ok) masterPassword = ""
+                    errorMsg = controller.uiState.value.lastErrorMessage
                 }
             }
         } else {
