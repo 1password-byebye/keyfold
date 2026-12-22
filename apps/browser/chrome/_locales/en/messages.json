@@ -2363,51 +2363,6 @@
   "quick_title": {
     "message": "Quick unlock"
   },
-  "security_androidProtectionTitle": {
-    "message": "Android Device Protection"
-  },
-  "security_cloudBackup": {
-    "message": "System Cloud Backup"
-  },
-  "security_cloudBackupExcluded": {
-    "message": "Excludes vault data"
-  },
-  "security_deviceUnlockKey": {
-    "message": "Device Unlock Key"
-  },
-  "security_emergencyKitSub": {
-    "message": "Use when switching devices or recovering your vault"
-  },
-  "security_encryptedAtRest": {
-    "message": "Encrypted on device"
-  },
-  "security_fullSpaceIdTapCopy": {
-    "message": "Full Space ID: {id} (tap to copy)"
-  },
-  "security_localVault": {
-    "message": "Local Vault"
-  },
-  "security_missingKeyShort": {
-    "message": "Missing (recover with emergency kit)"
-  },
-  "security_noTrustedPeers": {
-    "message": "No paired devices yet. Add one in Sync."
-  },
-  "security_protectedByAndroid": {
-    "message": "Protected by Android"
-  },
-  "security_screenProtection": {
-    "message": "Screen Protection"
-  },
-  "security_screenProtectionVal": {
-    "message": "Screenshots blocked, auto-locks in background"
-  },
-  "security_switchBtn": {
-    "message": "Switch"
-  },
-  "security_unpaired": {
-    "message": "Unpaired"
-  },
   "settings_appearance": {
     "message": "Appearance"
   },

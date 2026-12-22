@@ -2363,51 +2363,6 @@
   "quick_title": {
     "message": "快速解鎖"
   },
-  "security_androidProtectionTitle": {
-    "message": "Android 本機防護狀態"
-  },
-  "security_cloudBackup": {
-    "message": "系統雲端備份"
-  },
-  "security_cloudBackupExcluded": {
-    "message": "不包含保險庫資料"
-  },
-  "security_deviceUnlockKey": {
-    "message": "本機解鎖資訊"
-  },
-  "security_emergencyKitSub": {
-    "message": "換裝置或復原記錄時使用"
-  },
-  "security_encryptedAtRest": {
-    "message": "加密儲存"
-  },
-  "security_fullSpaceIdTapCopy": {
-    "message": "完整空間編號：{id}（點擊複製）"
-  },
-  "security_localVault": {
-    "message": "本機記錄"
-  },
-  "security_missingKeyShort": {
-    "message": "缺失（需應急卡復原）"
-  },
-  "security_noTrustedPeers": {
-    "message": "還沒有配對的裝置。請在「同步」中新增。"
-  },
-  "security_protectedByAndroid": {
-    "message": "由 Android 保護"
-  },
-  "security_screenProtection": {
-    "message": "螢幕保護"
-  },
-  "security_screenProtectionVal": {
-    "message": "禁止截圖，切到背景自動鎖定"
-  },
-  "security_switchBtn": {
-    "message": "切換"
-  },
-  "security_unpaired": {
-    "message": "未配對"
-  },
   "settings_appearance": {
     "message": "外觀"
   },

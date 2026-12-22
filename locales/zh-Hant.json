@@ -6,7 +6,6 @@
   "lang.en": "English",
   "lang.ja": "日本語",
   "lang.ru": "Русский",
-
   "app.name": "Keyfold",
   "app.tagline": "所有鑰匙，一處收納。",
   "app.save": "儲存",
@@ -40,7 +39,6 @@
   "app.yes": "是",
   "app.no": "否",
   "app.savedEncrypted": "已加密儲存",
-
   "settings.title": "設定",
   "settings.appearance": "外觀",
   "settings.light": "淺色",
@@ -110,7 +108,6 @@
   "settings.securityStatus": "本機防護狀態",
   "settings.receiveHelp": "先在本機開啟接收，再在另一部裝置的同步裝置頁選擇本機代號。",
   "settings.lanRetry": "區域網路同步暫時無法使用，請在「設定 → 同步裝置」中重試。",
-
   "desktop.integrations": "擴充功能與移轉",
   "desktop.keysHint": "全域與視窗內快速鍵",
   "desktop.macFillHint": "系統與瀏覽器擴充功能",
@@ -144,7 +141,6 @@
   "desktop.kinds": "依類型",
   "desktop.multi": "多帳號平台",
   "desktop.hubToken": "裝置權杖（請勿填寫主密碼）",
-
   "shortcut.settings": "開啟設定",
   "shortcut.unlock": "解鎖 Keyfold 後即可修改快速鍵。",
   "shortcut.title": "鍵盤快速鍵",
@@ -167,11 +163,9 @@
   "shortcut.failed": "無法讀取或儲存快速鍵，請再試一次。",
   "shortcut.browser": "瀏覽器自動填寫",
   "shortcut.browserHint": "在 Chrome 或 Edge 按 {keys} 開啟 Keyfold，選擇帳號填寫。可在瀏覽器的「擴充功能 → 鍵盤快速鍵」查看或修改實際按鍵。",
-
   "ext.name": "Keyfold 密碼管理器",
   "ext.shortName": "Keyfold",
   "ext.description": "儲存和填寫密碼，產生兩步驟驗證所需的驗證碼。支援多網域與同網站子網域自動比對，同時攔截仿冒網域。",
-
   "perm.ios.camera": "用相機掃描兩步驟驗證的 QR Code。畫面只在本機處理，不會錄製或上傳。",
   "perm.ios.faceId": "用 Face ID 解鎖 Keyfold，省去每次輸入主密碼的步驟。",
   "perm.ios.localNetwork": "尋找同一網路上的其他裝置，方便配對和同步密碼。",
@@ -180,7 +174,6 @@
   "perm.android.screenQrChannel": "螢幕掃碼",
   "perm.android.screenQrTitle": "正在辨識螢幕上的 QR Code",
   "perm.android.screenQrBody": "辨識後自動停止，不儲存畫面。",
-
   "auth.welcomeMeta": "無需註冊帳號，密碼會加密儲存在這台裝置上。",
   "auth.welcomeWinMeta": "無需註冊帳號，密碼會加密儲存在這台裝置上。",
   "auth.createFirst": "建立第一個身分",
@@ -217,7 +210,6 @@
   "auth.creating": "正在建立身分…",
   "auth.passwordChanged": "主密碼已更新，應急卡仍然有效。",
   "auth.missingKey": "這台裝置缺少解鎖資訊，請用應急卡復原。",
-
   "kind.login": "網站登入",
   "kind.loginShort": "登入",
   "kind.apiCredential": "API 金鑰 / AK·SK",
@@ -230,25 +222,21 @@
   "kind.secureNoteShort": "筆記",
   "kind.isolationNotice": "這類記錄不會自動填入網頁。",
   "kind.domainExactNotice": "支援多個網域，自動比對同網站子網域，不要求精確比對；仍攔截仿冒網域。",
-
   "kind.userLabel.login": "使用者名稱 / 電子郵件",
   "kind.userLabel.apiCredential": "Access Key (AK) / Key ID",
   "kind.userLabel.server": "SSH 使用者名稱",
   "kind.userLabel.database": "資料庫使用者名稱",
   "kind.userLabel.secureNote": "識別標籤（選填）",
-
   "kind.pwLabel.login": "密碼",
   "kind.pwLabel.apiCredential": "Secret Key (SK) / API Token",
   "kind.pwLabel.server": "登入密碼 / 私鑰密碼（選填）",
   "kind.pwLabel.database": "資料庫密碼",
   "kind.pwLabel.secureNote": "補充金鑰（選填）",
-
   "kind.titleHint.login": "例如：GitHub、Google、阿里雲主控台",
   "kind.titleHint.apiCredential": "例如：阿里雲正式環境 OSS / AWS / OpenAI Key",
   "kind.titleHint.server": "例如：香港正式機 prod-01",
   "kind.titleHint.database": "例如：訂單主庫 PostgreSQL",
   "kind.titleHint.secureNote": "例如：正式環境 .env / TLS 憑證 / 授權碼",
-
   "field.question": "安全問題",
   "field.password": "密碼",
   "field.otp": "動態驗證碼",
@@ -276,7 +264,6 @@
   "field.moveDown": "下移欄位",
   "field.removeField": "移除欄位",
   "field.customSectionHeader": "更多資訊",
-
   "dev.apiSection": "API 金鑰設定",
   "dev.provider": "雲端服務商 / 平台",
   "dev.endpoint": "Region / Endpoint",
@@ -309,7 +296,6 @@
   "dev.quickCopyNote": "複製加密本文",
   "dev.sshPemHidden": "已加密隱藏（點擊「顯示」或直接「複製私鑰」）",
   "dev.copySshPem": "複製 SSH 私鑰 PEM",
-
   "otp.sectionTitle": "加入動態驗證碼",
   "otp.labelDefault": "動態驗證碼",
   "otp.fieldPlaceholder": "輸入設定金鑰或連結，也可以掃碼",
@@ -376,7 +362,6 @@
   "otp.rawSecretLabel": "OTP 金鑰",
   "otp.errRevealRawSecret": "無法計算動態驗證碼，請先點擊顯示後再複製原始金鑰",
   "otp.errComputeRetry": "無法計算動態驗證碼，請稍後重試",
-
   "gen.title": "密碼產生器",
   "gen.random": "隨機字元",
   "gen.passphrase": "易記詞組",
@@ -385,7 +370,6 @@
   "gen.words": "詞數：{count} 詞 + 4 位數字",
   "gen.usePassword": "填入密碼",
   "gen.copyPassword": "複製密碼",
-
   "sync.tab": "同步",
   "sync.getRecords": "取回記錄",
   "sync.now": "立即同步",
@@ -433,7 +417,6 @@
   "sync.pairFetchOffer": "連接並核對",
   "sync.pairConfirmSend": "核對碼一致，允許同步",
   "sync.resolved": "所選版本已儲存",
-
   "win.navVault": "保險庫分類",
   "win.navSync": "同步與安全",
   "win.navSyncCenter": "同步裝置",
@@ -462,7 +445,6 @@
   "win.saveEncrypted": "加密儲存",
   "win.emptySelectTitle": "選擇一筆記錄查看詳細資訊",
   "win.emptySelectSub": "帳號、密碼和筆記都會加密儲存在這台裝置上。",
-
   "extension.choose": "選擇瀏覽器",
   "extension.detected": "已偵測到瀏覽器",
   "extension.notDetected": "未偵測到瀏覽器",
@@ -486,13 +468,10 @@
   "extension.macSystem": "Safari 可直接使用 Mac 保險庫中的密碼。開啟系統自動填寫後選擇 Keyfold 即可，不必另裝擴充功能。",
   "extension.macLocal": "安裝後，在擴充功能中輸入 Mac 上顯示的 6 位連線碼。日後解鎖 Keyfold 就會自動連線。",
   "extension.missingBundle": "找不到內建擴充功能，請重新安裝完整的 Keyfold 應用程式。",
-
   "extension.newTab": "複製下方網址。按 {mod}+T 新增分頁，按 {mod}+V 貼上，再按 Enter。",
-
   "extension.reopen": "重新開啟指南",
   "extension.steps": "安裝步驟",
   "extension.fallbackMac": "無法拖放？按一下「載入未封裝項目」，在檔案選取視窗按 ⌘⇧G，貼上下方路徑。",
-
   "bridge.allowTitle": "允許 {browser} 使用你的密碼嗎？",
   "bridge.compare": "請核對兩邊的數字。只有在你發起連線且數字相同時，才按「允許」。",
   "bridge.allow": "允許",
@@ -596,7 +575,6 @@
   "chrome.desktopCode": "桌面版核對碼",
   "chrome.reconnectFallback": "未連接到本機應用程式，將繼續使用瀏覽器保險庫。",
   "chrome.deviceName": "已連接的裝置",
-
   "migrate.navTitle": "從 1Password 遷移",
   "migrate.title": "一鍵遷移中心",
   "migrate.subtitle": "先預覽要匯入的記錄，確認後再加密儲存到目前的保險庫。",
@@ -709,7 +687,6 @@
   "migrate.shredFailed": "無法安全粉碎來源檔案（可能已移動、被修改或工作階段已切換）。",
   "migrate.clearPreview": "重新選擇檔案",
   "migrate.comingSoonNotice": "目前只支援從 1Password 匯入。",
-
   "autofill.sectionTitle": "系統自動填寫與擴充解鎖",
   "autofill.systemStatus": "系統密碼自動填寫",
   "autofill.enabled": "已開啟",
@@ -748,7 +725,6 @@
   "autofill.saveNewBtn": "儲存為新登入項目",
   "autofill.saveAsNewInstead": "改為另存為新項目",
   "autofill.usernameLabel": "使用者名稱",
-
   "vault.sectionTitle": "保險庫",
   "vault.allVaults": "全部保險庫",
   "vault.defaultName": "個人",
@@ -783,7 +759,6 @@
   "vault.errDuplicateName": "已存在同名保險庫，請換一個名稱",
   "vault.errLastVault": "至少需要保留一個保險庫，無法刪除最後一個",
   "vault.errInvalidTarget": "請選擇有效的目標保險庫",
-
   "migrate.vaultModeLabel": "目標保險庫歸屬",
   "migrate.vaultModePreserve": "依原保險庫自動分組建立（推薦）",
   "migrate.vaultModeSingle": "全部匯入至指定保險庫",
@@ -795,7 +770,6 @@
   "migrate.errTargetMissing": "目標項目不存在或已被刪除",
   "migrate.errStoreUnreadable": "保險庫狀態讀取失敗",
   "migrate.errSessionClosed": "遷移工作階段已結束，已中止其餘遷移寫入",
-
   "kit.savePdf": "儲存應急卡 PDF",
   "kit.copySecret": "安全複製（45 秒清空）",
   "kit.pdfSavedToast": "已儲存應急卡 PDF",
@@ -814,7 +788,6 @@
   "kit.pdfMasterPwBlank": "主密碼（基於安全考量不寫入此 PDF，列印後可手寫於下方並分開封存）：",
   "kit.pdfRecoveryHint": "離線恢復需同時具備：1) 上方 14 組應急卡字元；2) 你設定的主密碼；3) 加密備份（同步中心或 root-key.kfwrap）。",
   "kit.pdfCreatedAt": "建立時間：{date}",
-
   "ui.tabVault": "保險庫",
   "ui.tabSecurity": "安全",
   "ui.switchVault": "切換保險庫",
@@ -835,7 +808,6 @@
   "ui.favorite": "收藏",
   "ui.unfavorite": "取消收藏",
   "ui.syncSpaceID": "同步空間 ID",
-
   "cli.navTitle": "命令列與 Agent",
   "cli.subtitle": "透過加密本機通道（KFCLI1）安全接入 kf 命令列與 AI Agent，主密碼永不經過終端。",
   "cli.enableTitle": "啟用命令列（kf）整合",
@@ -888,7 +860,6 @@
   "cli.installSelectFolder": "安裝到此處",
   "cli.installFolderHint": "請選擇 PATH 中的目錄（建議 ~/.local/bin）以建立 kf 符號連結。",
   "cli.installFailed": "安裝 kf 命令列失敗，請檢查目錄權限或改用上方軟連結指令",
-
   "editor.platformName": "平台名稱",
   "editor.itemName": "項目名稱",
   "editor.domains": "網站網域",
@@ -901,7 +872,6 @@
   "editor.invalidServerAddress": "伺服器位址或連接埠無效。請檢查主機名稱和連接埠號碼。",
   "editor.invalidDatabaseAddress": "資料庫位址或連接埠無效。請檢查主機名稱和連接埠號碼。",
   "editor.invalidDomain": "請輸入有效網域或網址（不支援偽裝網域），留空亦可儲存",
-
   "item.archive": "封存",
   "item.archived": "已封存",
   "item.unarchive": "取消封存",
@@ -1006,21 +976,6 @@
   "migrate.cxpExportConfirmTitle": "確認向其他應用傳輸憑證",
   "migrate.cxpExportConfirmBody": "「{app}」正在請求匯入目前身份下所有未封存、未刪除的密碼、驗證碼與通行密鑰。",
   "migrate.cxpExportConfirmAction": "確認並傳送憑證",
-  "security.switchBtn": "切換",
-  "security.fullSpaceIdTapCopy": "完整空間編號：{id}（點擊複製）",
-  "security.androidProtectionTitle": "Android 本機防護狀態",
-  "security.deviceUnlockKey": "本機解鎖資訊",
-  "security.protectedByAndroid": "由 Android 保護",
-  "security.missingKeyShort": "缺失（需應急卡復原）",
-  "security.screenProtection": "螢幕保護",
-  "security.screenProtectionVal": "禁止截圖，切到背景自動鎖定",
-  "security.cloudBackup": "系統雲端備份",
-  "security.cloudBackupExcluded": "不包含保險庫資料",
-  "security.localVault": "本機記錄",
-  "security.encryptedAtRest": "加密儲存",
-  "security.emergencyKitSub": "換裝置或復原記錄時使用",
-  "security.noTrustedPeers": "還沒有配對的裝置。請在「同步」中新增。",
-  "security.unpaired": "未配對",
   "autofill.testDomainTitle": "測試網站是否符合",
   "autofill.testDomainLabel": "輸入網站網域",
   "autofill.invalidDomainTitle": "請檢查網站網域",

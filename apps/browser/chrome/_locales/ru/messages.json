@@ -2363,51 +2363,6 @@
   "quick_title": {
     "message": "Быстрая разблокировка"
   },
-  "security_androidProtectionTitle": {
-    "message": "Защита устройства Android"
-  },
-  "security_cloudBackup": {
-    "message": "Облачная копия системы"
-  },
-  "security_cloudBackupExcluded": {
-    "message": "Данные хранилища исключены"
-  },
-  "security_deviceUnlockKey": {
-    "message": "Ключ разблокировки"
-  },
-  "security_emergencyKitSub": {
-    "message": "Используется при смене устройства или восстановлении"
-  },
-  "security_encryptedAtRest": {
-    "message": "Зашифровано на устройстве"
-  },
-  "security_fullSpaceIdTapCopy": {
-    "message": "Полный ID пространства: {id} (нажмите, чтобы скопировать)"
-  },
-  "security_localVault": {
-    "message": "Локальное хранилище"
-  },
-  "security_missingKeyShort": {
-    "message": "Отсутствует (восстановите по аварийному набору)"
-  },
-  "security_noTrustedPeers": {
-    "message": "Пока нет сопряжённых устройств. Добавьте их во вкладке «Синхр.»."
-  },
-  "security_protectedByAndroid": {
-    "message": "Защищено Android"
-  },
-  "security_screenProtection": {
-    "message": "Защита экрана"
-  },
-  "security_screenProtectionVal": {
-    "message": "Скриншоты запрещены, автоблокировка в фоне"
-  },
-  "security_switchBtn": {
-    "message": "Сменить"
-  },
-  "security_unpaired": {
-    "message": "Не сопряжено"
-  },
   "settings_appearance": {
     "message": "Оформление"
   },

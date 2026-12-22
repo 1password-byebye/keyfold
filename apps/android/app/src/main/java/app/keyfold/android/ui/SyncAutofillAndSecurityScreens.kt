@@ -963,7 +963,7 @@ fun AutofillPreviewScreen(
                 OutlinedTextField(
                     value = testDomain,
                     onValueChange = { testDomain = it },
-                    label = { Text("输入网站域名") },
+                    label = { Text(kfTr("autofill.testDomainLabel")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -991,20 +991,20 @@ fun AutofillPreviewScreen(
         item {
             when {
                 hasNonAscii -> DesignCallout(
-                    title = "已阻止自动填充",
-                    body = "“$cleanTest”中有不支持的字符，可能与其他网址看起来很像。请仔细核对网址。",
+                    title = kfTr("autofill.blockedTitle"),
+                    body = kfTr("autofill.blockedBody"),
                     tone = CalloutTone.DANGER
                 )
 
                 !validFormat -> DesignCallout(
-                    title = "请检查网站域名",
-                    body = "请输入有效的网站域名或网址，例如 apple.com 或 https://account.apple.com。",
+                    title = kfTr("autofill.invalidDomainTitle"),
+                    body = kfTr("autofill.invalidDomainBody"),
                     tone = CalloutTone.DANGER
                 )
 
                 matchedAccounts.isEmpty() -> DesignCallout(
-                    title = "没有找到 $cleanTest 的登录记录",
-                    body = "为避免填错密码，Keyfold 不会在这里填写其他网站的账号，即使两个网址很像。",
+                    title = kfTr("autofill.noMatchTitle", "domain" to cleanTest),
+                    body = kfTr("autofill.noMatchBody"),
                     tone = CalloutTone.NEUTRAL
                 )
 
@@ -1012,7 +1012,7 @@ fun AutofillPreviewScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(KeyfoldIcons.Check, contentDescription = null, tint = palette.ok)
                         Text(
-                            "找到 ${matchedAccounts.size} 个匹配的账号",
+                            kfTr("autofill.matchedCount", "count" to matchedAccounts.size),
                             color = palette.ok,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.5.sp

@@ -2363,51 +2363,6 @@
   "quick_title": {
     "message": "クイックロック解除"
   },
-  "security_androidProtectionTitle": {
-    "message": "Android 端末の保護状態"
-  },
-  "security_cloudBackup": {
-    "message": "システムクラウドバックアップ"
-  },
-  "security_cloudBackupExcluded": {
-    "message": "保管庫データは除外"
-  },
-  "security_deviceUnlockKey": {
-    "message": "端末のロック解除鍵"
-  },
-  "security_emergencyKitSub": {
-    "message": "端末の移行や保管庫の復元時に使用します"
-  },
-  "security_encryptedAtRest": {
-    "message": "暗号化して保存"
-  },
-  "security_fullSpaceIdTapCopy": {
-    "message": "完全なスペース ID：{id}（タップしてコピー）"
-  },
-  "security_localVault": {
-    "message": "端末内データ"
-  },
-  "security_missingKeyShort": {
-    "message": "欠落（緊急キットで復元）"
-  },
-  "security_noTrustedPeers": {
-    "message": "ペアリング済み端末はありません。「同期」から追加できます。"
-  },
-  "security_protectedByAndroid": {
-    "message": "Android により保護"
-  },
-  "security_screenProtection": {
-    "message": "画面保護"
-  },
-  "security_screenProtectionVal": {
-    "message": "スクショ禁止・バックグラウンド時に自動ロック"
-  },
-  "security_switchBtn": {
-    "message": "切替"
-  },
-  "security_unpaired": {
-    "message": "未ペアリング"
-  },
   "settings_appearance": {
     "message": "外観"
   },

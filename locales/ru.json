@@ -6,7 +6,6 @@
   "lang.en": "English",
   "lang.ja": "日本語",
   "lang.ru": "Русский",
-
   "app.name": "Keyfold",
   "app.tagline": "Все ваши ключи в одном защищённом месте.",
   "app.save": "Сохранить",
@@ -40,7 +39,6 @@
   "app.yes": "Да",
   "app.no": "Нет",
   "app.savedEncrypted": "Запись зашифрована и сохранена",
-
   "settings.title": "Настройки",
   "settings.appearance": "Оформление",
   "settings.light": "Светлое",
@@ -110,7 +108,6 @@
   "settings.securityStatus": "Защита устройства",
   "settings.receiveHelp": "Начните приём здесь, затем выберите код этого устройства на экране синхронизации другого устройства.",
   "settings.lanRetry": "Синхронизация по локальной сети недоступна. Повторите попытку в настройках синхронизации устройств.",
-
   "desktop.integrations": "Расширения и перенос",
   "desktop.keysHint": "Глобальные и в окне",
   "desktop.macFillHint": "Система и расширения",
@@ -144,7 +141,6 @@
   "desktop.kinds": "По типу",
   "desktop.multi": "Несколько аккаунтов",
   "desktop.hubToken": "Токен устройства (не вводите мастер-пароль)",
-
   "shortcut.settings": "Открыть настройки",
   "shortcut.unlock": "Разблокируйте Keyfold, чтобы изменить сочетания клавиш.",
   "shortcut.title": "Сочетания клавиш",
@@ -167,11 +163,9 @@
   "shortcut.failed": "Не удалось загрузить или сохранить сочетания. Повторите попытку.",
   "shortcut.browser": "Автозаполнение в браузере",
   "shortcut.browserHint": "В Chrome и Edge нажмите {keys}, чтобы открыть Keyfold и выбрать аккаунт. Проверьте или измените сочетание в браузере в разделе «Расширения → Быстрые клавиши».",
-
   "ext.name": "Менеджер паролей Keyfold",
   "ext.shortName": "Keyfold",
   "ext.description": "Сохраняйте пароли и получайте коды подтверждения. Поддерживает несколько доменов и поддомены одного сайта, блокируя фишинг.",
-
   "perm.ios.camera": "Камера нужна для сканирования QR-кода двухэтапной проверки. Видео обрабатывается на устройстве, не записывается и не отправляется.",
   "perm.ios.faceId": "Используйте Face ID для разблокировки Keyfold, чтобы каждый раз не вводить мастер-пароль.",
   "perm.ios.localNetwork": "Поиск ваших устройств в этой сети для сопряжения и синхронизации паролей.",
@@ -180,7 +174,6 @@
   "perm.android.screenQrChannel": "Сканирование экрана",
   "perm.android.screenQrTitle": "Поиск QR-кода на экране",
   "perm.android.screenQrBody": "После распознавания сканирование остановится. Изображения не сохраняются.",
-
   "auth.welcomeMeta": "Пароли хранятся на этом устройстве в зашифрованном виде. Регистрация не нужна.",
   "auth.welcomeWinMeta": "Пароли хранятся на этом устройстве в зашифрованном виде. Регистрация не нужна.",
   "auth.createFirst": "Создать первый профиль",
@@ -217,7 +210,6 @@
   "auth.creating": "Создание профиля…",
   "auth.passwordChanged": "Мастер-пароль изменён. Аварийная карта по-прежнему действует.",
   "auth.missingKey": "На устройстве нет данных для разблокировки. Воспользуйтесь аварийной картой.",
-
   "kind.login": "Веб-вход",
   "kind.loginShort": "Вход",
   "kind.apiCredential": "API-ключ / AK·SK",
@@ -230,25 +222,21 @@
   "kind.secureNoteShort": "Заметка",
   "kind.isolationNotice": "Такие записи не используются для автозаполнения на сайтах.",
   "kind.domainExactNotice": "Поддерживает несколько доменов и поддомены одного сайта; похожие фишинговые домены блокируются.",
-
   "kind.userLabel.login": "Логин / Email",
   "kind.userLabel.apiCredential": "Access Key (AK) / Key ID",
   "kind.userLabel.server": "SSH-пользователь",
   "kind.userLabel.database": "Пользователь БД",
   "kind.userLabel.secureNote": "Метка / тег (необязательно)",
-
   "kind.pwLabel.login": "Пароль",
   "kind.pwLabel.apiCredential": "Secret Key (SK) / API-токен",
   "kind.pwLabel.server": "Пароль / парольная фраза ключа (необяз.)",
   "kind.pwLabel.database": "Пароль БД",
   "kind.pwLabel.secureNote": "Доп. секрет (необязательно)",
-
   "kind.titleHint.login": "Напр.: GitHub, Google, AWS Console",
   "kind.titleHint.apiCredential": "Напр.: Prod OSS / AWS / OpenAI Key",
   "kind.titleHint.server": "Напр.: Продакшн-узел prod-01",
   "kind.titleHint.database": "Напр.: Основная БД PostgreSQL",
   "kind.titleHint.secureNote": "Напр.: Продакшн .env / TLS-сертификат / лицензия",
-
   "field.question": "Секретный вопрос",
   "field.password": "Пароль",
   "field.otp": "Код подтверждения",
@@ -276,7 +264,6 @@
   "field.moveDown": "Ниже",
   "field.removeField": "Удалить поле",
   "field.customSectionHeader": "Дополнительные сведения",
-
   "dev.apiSection": "Настройки ключа API",
   "dev.provider": "Облако / провайдер",
   "dev.endpoint": "Region / Endpoint",
@@ -309,7 +296,6 @@
   "dev.quickCopyNote": "Копировать зашифрованный текст",
   "dev.sshPemHidden": "Скрыто и зашифровано (нажмите «Показать» или «Копировать ключ»)",
   "dev.copySshPem": "Копировать приватный ключ SSH PEM",
-
   "otp.sectionTitle": "Добавить код подтверждения",
   "otp.labelDefault": "Одноразовый код",
   "otp.fieldPlaceholder": "Введите ключ или ссылку либо отсканируйте QR-код",
@@ -376,7 +362,6 @@
   "otp.rawSecretLabel": "Секрет OTP",
   "otp.errRevealRawSecret": "Не удалось вычислить код. Сначала нажмите «Показать», чтобы скопировать исходный секрет.",
   "otp.errComputeRetry": "Не удалось вычислить код подтверждения. Повторите попытку позже.",
-
   "gen.title": "Генератор паролей",
   "gen.random": "Случайный",
   "gen.passphrase": "Парольная фраза",
@@ -385,7 +370,6 @@
   "gen.words": "Слов: {count} + 4 цифры",
   "gen.usePassword": "Использовать пароль",
   "gen.copyPassword": "Копировать пароль",
-
   "sync.tab": "Синхр.",
   "sync.getRecords": "Получить записи",
   "sync.now": "Синхронизировать",
@@ -433,7 +417,6 @@
   "sync.pairFetchOffer": "Подключить и сверить код",
   "sync.pairConfirmSend": "Коды совпадают. Разрешить синхронизацию",
   "sync.resolved": "Выбранная версия сохранена",
-
   "win.navVault": "Категории хранилища",
   "win.navSync": "Синхронизация и защита",
   "win.navSyncCenter": "Синхронизация устройств",
@@ -462,7 +445,6 @@
   "win.saveEncrypted": "Зашифровать и сохранить",
   "win.emptySelectTitle": "Выберите запись для просмотра",
   "win.emptySelectSub": "Логины, пароли и заметки хранятся на этом устройстве в зашифрованном виде.",
-
   "extension.choose": "Выберите браузер",
   "extension.detected": "Браузер обнаружен",
   "extension.notDetected": "Браузер не обнаружен",
@@ -486,13 +468,10 @@
   "extension.macSystem": "Для доступа к паролям Mac в Safari включите системное автозаполнение и выберите Keyfold. Отдельное расширение не требуется.",
   "extension.macLocal": "Введите в расширении 6-значный код с экрана Mac. В дальнейшем достаточно разблокировать Keyfold.",
   "extension.missingBundle": "Расширение не найдено. Переустановите полную версию Keyfold.",
-
   "extension.newTab": "Скопируйте адрес ниже. Откройте новую вкладку с помощью {mod}+T, затем нажмите {mod}+V и Enter.",
-
   "extension.reopen": "Открыть инструкцию",
   "extension.steps": "Порядок установки",
   "extension.fallbackMac": "Не удаётся перетащить папку? Нажмите «Загрузить распакованное расширение», нажмите ⌘⇧G в окне выбора файла и вставьте путь.",
-
   "bridge.allowTitle": "Разрешить {browser} использовать ваши пароли?",
   "bridge.compare": "Нажмите «Разрешить», только если вы начали подключение и оба кода совпадают.",
   "bridge.allow": "Разрешить",
@@ -596,7 +575,6 @@
   "chrome.desktopCode": "Код приложения",
   "chrome.reconnectFallback": "Нет подключения к приложению. Используется хранилище браузера.",
   "chrome.deviceName": "Подключённое устройство",
-
   "migrate.navTitle": "Миграция из 1Password",
   "migrate.title": "Центр миграции в один клик",
   "migrate.subtitle": "Проверьте записи перед сохранением в текущем хранилище. Они будут зашифрованы.",
@@ -709,7 +687,6 @@
   "migrate.shredFailed": "Не удалось безопасно уничтожить исходный файл (возможно, он был перемещён, изменён или сеанс сменился).",
   "migrate.clearPreview": "Выбрать другой файл",
   "migrate.comingSoonNotice": "Пока доступен только импорт из 1Password.",
-
   "autofill.sectionTitle": "Системное автозаполнение и быстрая разблокировка",
   "autofill.systemStatus": "Системное автозаполнение паролей",
   "autofill.enabled": "Включено",
@@ -748,7 +725,6 @@
   "autofill.saveNewBtn": "Сохранить как новый вход",
   "autofill.saveAsNewInstead": "Сохранить как новую запись",
   "autofill.usernameLabel": "Имя пользователя",
-
   "vault.sectionTitle": "Хранилища",
   "vault.allVaults": "Все хранилища",
   "vault.defaultName": "Личное",
@@ -783,7 +759,6 @@
   "vault.errDuplicateName": "Хранилище с таким названием уже существует",
   "vault.errLastVault": "Нельзя удалить последнее хранилище",
   "vault.errInvalidTarget": "Выберите корректное целевое хранилище",
-
   "migrate.vaultModeLabel": "Целевые хранилища",
   "migrate.vaultModePreserve": "Автоматически воссоздать исходные хранилища (Рекомендуется)",
   "migrate.vaultModeSingle": "Импортировать всё в одно хранилище",
@@ -795,7 +770,6 @@
   "migrate.errTargetMissing": "Запись не существует или была удалена.",
   "migrate.errStoreUnreadable": "Не удалось прочитать хранилище.",
   "migrate.errSessionClosed": "Сеанс импорта завершён. Оставшиеся записи не сохранены.",
-
   "kit.savePdf": "Сохранить PDF аварийной карты",
   "kit.copySecret": "Скопировать безопасно (45с)",
   "kit.pdfSavedToast": "PDF аварийной карты сохранён",
@@ -814,7 +788,6 @@
   "kit.pdfMasterPwBlank": "Мастер-пароль (не включается в PDF ради безопасности — впишите от руки после печати и храните отдельно):",
   "kit.pdfRecoveryHint": "Для офлайн-восстановления нужны: 1) 14 групп аварийного ключа выше; 2) мастер-пароль; 3) зашифрованная резервная копия (Sync Hub или root-key.kfwrap).",
   "kit.pdfCreatedAt": "Создано: {date}",
-
   "ui.tabVault": "Хранилище",
   "ui.tabSecurity": "Безопасность",
   "ui.switchVault": "Сменить хранилище",
@@ -835,7 +808,6 @@
   "ui.favorite": "В избранное",
   "ui.unfavorite": "Убрать из избранного",
   "ui.syncSpaceID": "ID пространства синхронизации",
-
   "cli.navTitle": "CLI и Agent",
   "cli.subtitle": "Безопасное подключение CLI kf и ИИ-агентов по зашифрованному локальному каналу (KFCLI1). Мастер-пароль никогда не попадает в терминал.",
   "cli.enableTitle": "Включить интеграцию CLI (kf)",
@@ -888,7 +860,6 @@
   "cli.installSelectFolder": "Установить сюда",
   "cli.installFolderHint": "Выберите каталог из PATH (рекомендуется ~/.local/bin) для создания символической ссылки kf.",
   "cli.installFailed": "Не удалось установить kf; проверьте права каталога или выполните команду выше",
-
   "editor.platformName": "Название сервиса",
   "editor.itemName": "Название",
   "editor.domains": "Домены сайта",
@@ -901,7 +872,6 @@
   "editor.invalidServerAddress": "Неверный адрес или порт сервера. Проверьте имя хоста и номер порта.",
   "editor.invalidDatabaseAddress": "Неверный адрес или порт базы данных. Проверьте имя хоста и номер порта.",
   "editor.invalidDomain": "Введите корректный домен или URL (фишинговые домены блокируются) или оставьте пустым",
-
   "item.archive": "В архив",
   "item.archived": "Архив",
   "item.unarchive": "Разархивировать",
@@ -1006,21 +976,6 @@
   "migrate.cxpExportConfirmTitle": "Подтвердите передачу данных",
   "migrate.cxpExportConfirmBody": "Приложение «{app}» запрашивает все активные пароли, коды OTP и ключи доступа из этого профиля.",
   "migrate.cxpExportConfirmAction": "Подтвердить и отправить",
-  "security.switchBtn": "Сменить",
-  "security.fullSpaceIdTapCopy": "Полный ID пространства: {id} (нажмите, чтобы скопировать)",
-  "security.androidProtectionTitle": "Защита устройства Android",
-  "security.deviceUnlockKey": "Ключ разблокировки",
-  "security.protectedByAndroid": "Защищено Android",
-  "security.missingKeyShort": "Отсутствует (восстановите по аварийному набору)",
-  "security.screenProtection": "Защита экрана",
-  "security.screenProtectionVal": "Скриншоты запрещены, автоблокировка в фоне",
-  "security.cloudBackup": "Облачная копия системы",
-  "security.cloudBackupExcluded": "Данные хранилища исключены",
-  "security.localVault": "Локальное хранилище",
-  "security.encryptedAtRest": "Зашифровано на устройстве",
-  "security.emergencyKitSub": "Используется при смене устройства или восстановлении",
-  "security.noTrustedPeers": "Пока нет сопряжённых устройств. Добавьте их во вкладке «Синхр.».",
-  "security.unpaired": "Не сопряжено",
   "autofill.testDomainTitle": "Проверка совпадения сайта",
   "autofill.testDomainLabel": "Введите домен сайта",
   "autofill.invalidDomainTitle": "Проверьте домен сайта",
