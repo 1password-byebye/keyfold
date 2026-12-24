@@ -74,6 +74,26 @@ fn load_or_generate_admin_secret(data_dir: &Path) -> Option<String> {
 }
 
 fn main() {
+    let args = env::args_os().skip(1).collect::<Vec<_>>();
+    if let Some(flag) = args.first()
+        && (flag == "--export-backup" || flag == "--restore-backup")
+    {
+        let [_, from, to] = args.as_slice() else {
+            eprintln!("Usage: keyfold-syncd --export-backup OFFLINE_DIR NEW.tar | --restore-backup BACKUP.tar NEW_DIR");
+            std::process::exit(2);
+        };
+        let action = if flag == "--export-backup" {
+            keyfold_syncd::archive::export_offline
+        } else {
+            keyfold_syncd::archive::restore_offline
+        };
+        if let Err(err) = action(Path::new(from), Path::new(to)) {
+            eprintln!("Backup operation failed ({})", err.kind());
+            std::process::exit(1);
+        }
+        println!("Ciphertext inventory verified. Check freshness and decrypt on a trusted device.");
+        return;
+    }
     let bind = env::var("KEYFOLD_BIND").unwrap_or_else(|_| "127.0.0.1:8443".to_string());
     if env::args().any(|a| a == "--healthcheck") {
         if run_healthcheck(&bind) {

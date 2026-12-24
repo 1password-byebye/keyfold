@@ -876,6 +876,8 @@
     <string name="kf_sync_hubUnbindBtn">接続解除</string>
     <string name="kf_sync_hubUnbound">未接続</string>
     <string name="kf_sync_hubZeroKnowledge">サーバーには暗号化したデータのみが保存され、パスワードを読み取ることはできません。</string>
+    <string name="kf_sync_invalidHistory">履歴に矛盾があるため同期を一時停止しました。別の端末またはバックアップと照合してください。</string>
+    <string name="kf_sync_inventoryLimit">履歴の件数またはページ数が同期の上限を超えています。端末のデータを残し、オフラインでバックアップしてください。</string>
     <string name="kf_sync_lanDesc">両方の端末を同じネットワークに接続し、もう一方の端末に表示されるIPアドレスとポートを入力してください。</string>
     <string name="kf_sync_lanListening">この端末のポート {port}</string>
     <string name="kf_sync_lanSyncNow">手動で接続</string>
@@ -892,6 +894,7 @@
     <string name="kf_sync_pairTabRecv">ほかのデバイスから受け取る</string>
     <string name="kf_sync_pairTabSend">ほかのデバイスに同期</string>
     <string name="kf_sync_resolved">選択したバージョンを保存しました</string>
+    <string name="kf_sync_restoreIncomplete">ロックを解除しましたが、レコードの復元は未完了です。バックアップを残し、同期先を確認してください。</string>
     <string name="kf_sync_state_conflict">異なるバージョンを確認</string>
     <string name="kf_sync_state_gap">一部の変更がないため同期を一時停止しました</string>
     <string name="kf_sync_state_hubOffline">サーバーはオフラインです。変更はこの端末に保存されています。</string>
@@ -904,8 +907,10 @@
     <string name="kf_sync_subtitle">同じネットワークの端末と直接同期するか、自分の同期サーバーを使えます。</string>
     <string name="kf_sync_tab">同期</string>
     <string name="kf_sync_title">同期</string>
+    <string name="kf_sync_unsupportedRecord">未対応のレコード形式です。Keyfold を更新して再試行してください。元のデータは保持されています。</string>
     <string name="kf_sync_whileLockedSub">ロック中でもペアリング済み端末や同期サーバーと暗号文のみを自動送受信します。保管庫の鍵はメモリに読み込まれず、次回のロック解除時に復号・検証されます。</string>
     <string name="kf_sync_whileLockedTitle">ロック中も暗号化データを同期</string>
+    <string name="kf_sync_wrapConflict">同期先とロック解除情報が異なります。同期を一時停止しました。パスワードの変更とバックアップを確認してください。</string>
     <string name="kf_sync_xwingPair">デバイスのペアリング</string>
     <string name="kf_ui_accountOptions">アカウントのオプション</string>
     <string name="kf_ui_autofillPreview">自動入力をプレビュー</string>

@@ -828,7 +828,11 @@ public struct RecoveryView: View {
                 synologyEndpoint: cleanURL,
                 synologyToken: token
             )
-            _ = try await vault.syncWithTransport(client, channel: .synologyHub)
+            let summary = try await vault.syncWithTransport(client, channel: .synologyHub)
+            guard summary.missingParentHex == nil, !vault.vaults.isEmpty else {
+                statusText = kfTr("sync.restoreIncomplete")
+                return
+            }
             dismiss()
         } catch {
             statusText = "恢复失败：\(error.localizedDescription)"

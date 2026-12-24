@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod wire;
+pub mod graph;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -203,5 +204,31 @@ mod tests {
             );
         }
         assert_eq!(h.heads(), &BTreeSet::from([A]));
+    }
+}
+
+/// The preferred *display* head never resolves a conflict. Compare raw IDs,
+/// independent of locale, arrival order and text encoding.
+pub fn head_order(left: (i64, &[u8; 32]), right: (i64, &[u8; 32])) -> std::cmp::Ordering {
+    right.0.cmp(&left.0).then_with(|| left.1.cmp(right.1))
+}
+
+/// Allow a full locked-space inventory (50k IDs at 100 per hub page), still
+/// bounding a peer that emits very small pages or many duplicate IDs.
+pub const MAX_INVENTORY_PAGES: usize = 512;
+pub const MAX_INVENTORY_IDS: usize = 50_000;
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+    #[test]
+    fn equal_time_compares_binary_ids_not_base64() {
+        let a = [5; 32];
+        let b = [225; 32];
+        assert!(head_order((1, &a), (1, &b)).is_lt());
+        assert!(head_order((1, &b), (1, &a)).is_gt());
+        assert!(head_order((1, &a), (2, &b)).is_gt());
+        assert!(head_order((2, &a), (2, &a)).is_eq());
+        assert!(MAX_INVENTORY_IDS.div_ceil(100) <= MAX_INVENTORY_PAGES);
     }
 }

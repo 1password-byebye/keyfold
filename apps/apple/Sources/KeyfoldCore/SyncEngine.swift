@@ -8,6 +8,7 @@ public enum SyncEngineError: LocalizedError, Equatable, Sendable {
     case busy
     case paginationLoopDetected
     case tooManyPages
+    case wrapConflict
     case remoteObjectRejected(String)
     case historyGapDetected(missingParentHex: String)
 
@@ -19,8 +20,9 @@ public enum SyncEngineError: LocalizedError, Equatable, Sendable {
             return "正在同步，请稍后再试"
         case .paginationLoopDetected:
             return "一直收到相同的数据，已停止同步。请稍后再试。"
+        case .wrapConflict: return kfTr("sync.wrapConflict")
         case .tooManyPages:
-            return "收到的数据过多，同步已暂停。"
+            return kfTr("sync.inventoryLimit")
         case .remoteObjectRejected(let reason):
             return "收到的记录未通过安全检查，已拒绝保存。（\(reason)）"
         case .historyGapDetected(let missing):
@@ -93,9 +95,9 @@ public enum CheckpointOutcome: Sendable, Equatable {
 /// 5. Honest status classification (hub sync NEVER claims "verified latest").
 public enum SyncEngine {
     public static let maxObjectBytes: Int = 4 * 1024 * 1024 // 4 MiB
-    public static let maxPaginationPages: Int = 256
+    public static let maxPaginationPages = RustCryptoCore.inventoryPages
     public static let maxLockedSpaceBytes: UInt64 = 256 * 1024 * 1024 // 256 MiB
-    public static let maxLockedObjectCount: Int = 50_000
+    public static let maxLockedObjectCount = RustCryptoCore.inventoryIDs
 
     /// Validates canonical encrypted `KFR1` framing, header `vault_id`, `key_generation`,
     /// and exact `SHA-256` content addressing WITHOUT ever touching `VaultRootKey`.
@@ -167,6 +169,7 @@ public enum SyncEngine {
             for oid in page.ids {
                 let hex = oid.digest.hexLowercased
                 if seenRemoteHex.insert(hex).inserted {
+                    guard remoteIDs.count < RustCryptoCore.inventoryIDs else { throw SyncEngineError.tooManyPages }
                     remoteIDs.append(oid)
                 }
             }
@@ -177,6 +180,9 @@ public enum SyncEngine {
             cursor = nextCursor
         }
 
+        guard localIDSet.union(seenRemoteHex).count <= RustCryptoCore.inventoryIDs else {
+            throw SyncEngineError.tooManyPages
+        }
         var uploadedCount = 0
         var skippedCount = 0
         for hexID in localObjectIDs {
@@ -203,6 +209,8 @@ public enum SyncEngine {
         var currentBytes = storage.totalObjectsBytes(spaceID: spaceID)
         var currentCount = localObjectIDs.count
 
+        var batch = try storage.beginBatch(spaceID: spaceID)
+        defer { batch.discardUnpublished() }
         for oid in missingRemoteIDs {
             try Task.checkCancellation()
             let hex = oid.digest.hexLowercased
@@ -218,7 +226,7 @@ public enum SyncEngine {
                 throw SyncEngineError.remoteObjectRejected("locked_storage_quota_exceeded")
             }
             if !storage.hasSealedObject(objectIDHex: hex, spaceID: spaceID) {
-                try storage.saveSealedObject(obj.bytes, objectIDHex: hex, spaceID: spaceID)
+                try storage.stage(obj.bytes, id: hex, in: &batch)
                 currentBytes = nextBytes
                 currentCount += 1
                 downloadedCount += 1
@@ -230,6 +238,7 @@ public enum SyncEngine {
             }
         }
 
+        try storage.commit(batch)
         try storage.saveSyncState(syncState, spaceID: spaceID)
         let digest = try storage.objectsDigest(spaceID: spaceID)
         return (uploadedCount, downloadedCount, skippedCount, digest)
@@ -314,6 +323,7 @@ public enum SyncEngine {
             for oid in page.ids {
                 let hex = oid.digest.hexLowercased
                 if seenRemoteHex.insert(hex).inserted {
+                    guard remoteIDs.count < RustCryptoCore.inventoryIDs else { throw SyncEngineError.tooManyPages }
                     remoteIDs.append(oid)
                 }
             }
@@ -326,6 +336,9 @@ public enum SyncEngine {
             cursor = nextCursor
         }
 
+        guard localIDSet.union(seenRemoteHex).count <= RustCryptoCore.inventoryIDs else {
+            throw SyncEngineError.tooManyPages
+        }
         var uploadedCount = 0
         var skippedCount = 0
 
@@ -426,8 +439,10 @@ public enum SyncEngine {
 
         // Persist authenticated remote objects atomically now that history is verified.
         try Task.checkCancellation()
+        var batch = try storage.beginBatch(spaceID: spaceID)
+        defer { batch.discardUnpublished() }
         for (hex, bytes) in fetchedVerified {
-            try storage.saveSealedObject(bytes, objectIDHex: hex, spaceID: spaceID)
+            try storage.stage(bytes, id: hex, in: &batch)
             if channel == .peerDirect {
                 syncState.uploadedPeerObjectIDs.insert(hex)
             } else {
@@ -435,6 +450,7 @@ public enum SyncEngine {
             }
         }
 
+        try storage.commit(batch)
         if reconstructed.conflicts.isEmpty {
             logs.append("[3/4] 已检查 \(reconstructed.items.count) 条记录，没有版本冲突。")
         } else {
@@ -497,6 +513,15 @@ public enum SyncEngine {
                 sealedBytes: bytes
             )
             guard Data(SHA256.hash(data: bytes)).hexLowercased == objHex else { throw TransportError.mismatchedContent }
+            if let known = byRevision[opened.revisionID] {
+                guard known.objectIDHex == objHex else {
+                    throw SyncEngineError.remoteObjectRejected(kfTr("sync.invalidHistory"))
+                }
+                continue
+            }
+            guard RustCryptoCore.supportsRecord(opened.plaintext) else {
+                throw SyncEngineError.remoteObjectRejected(kfTr("sync.unsupportedRecord"))
+            }
             let env = try decoder.decode(RecordEnvelopeDiscriminator.self, from: opened.plaintext)
             let payload: DecodedPayload
             switch env.recordType {
@@ -534,74 +559,23 @@ public enum SyncEngine {
         records: [AuthenticatedRecord],
         scope: Data
     ) throws -> DAGResult {
-        let byRev = Dictionary(uniqueKeysWithValues: records.map { ($0.revisionID, $0) })
-
-        for rec in records {
-            for parentRev in rec.parents where byRev[parentRev] == nil {
-                return .missingParent(shortHex: "rev_" + parentRev.prefix(4).hexLowercased)
-            }
+        var graph = scope
+        for record in records {
+            graph.append(record.revisionID)
+            graph.append(UInt8(record.parents.count))
+            for parent in record.parents { graph.append(parent) }
         }
-
-        let roots = records
-            .filter { $0.parents.isEmpty }
-            .sorted { $0.revisionID.hexLowercased < $1.revisionID.hexLowercased }
-
-        guard let genesis = roots.first else {
-            if let firstParent = records.first?.parents.first {
-                return .missingParent(shortHex: "rev_" + firstParent.prefix(4).hexLowercased)
-            }
-            return .resolved(headIDs: [])
+        let output = try RustCryptoCore.graphHeads(graph)
+        if output.first == 1, output.count == 33 {
+            return .missingParent(shortHex: "rev_" + output.dropFirst().prefix(4).hexLowercased)
         }
-
-        let history = try RustSyncHistory(scope: scope, checkpoint: genesis.revisionID)
-        var observed: Set<Data> = [genesis.revisionID]
-        var remaining = records.filter { $0.revisionID != genesis.revisionID }
-
-        var extraRoots: [AuthenticatedRecord] = []
-        remaining.removeAll { rec in
-            if rec.parents.isEmpty {
-                extraRoots.append(rec)
-                return true
-            }
-            return false
+        guard output.first == 0, output.count % 32 == 1 else {
+            throw SyncEngineError.remoteObjectRejected(kfTr("sync.invalidHistory"))
         }
-
-        while !remaining.isEmpty {
-            var progressed = false
-            var nextRemaining: [AuthenticatedRecord] = []
-
-            for rec in remaining {
-                if rec.parents.allSatisfy({ observed.contains($0) }) {
-                    do {
-                        _ = try history.observeAuthenticated(
-                            scope: scope,
-                            revisionID: rec.revisionID,
-                            parents: rec.parents
-                        )
-                        observed.insert(rec.revisionID)
-                        progressed = true
-                    } catch HistoryObserveError.missingParent(let missing) {
-                        return .missingParent(shortHex: "rev_" + missing.prefix(4).hexLowercased)
-                    }
-                } else {
-                    nextRemaining.append(rec)
-                }
-            }
-
-            if !progressed {
-                if let missing = nextRemaining.first?.parents.first(where: { !observed.contains($0) }) {
-                    return .missingParent(shortHex: "rev_" + missing.prefix(4).hexLowercased)
-                }
-                break
-            }
-            remaining = nextRemaining
+        let heads = stride(from: 1, to: output.count, by: 32).map {
+            output.subdata(in: $0..<($0 + 32))
         }
-
-        var headIDs = try history.heads()
-        for extra in extraRoots where !headIDs.contains(extra.revisionID) {
-            headIDs.append(extra.revisionID)
-        }
-        return .resolved(headIDs: headIDs)
+        return .resolved(headIDs: heads)
     }
 
     private static func evaluateHistory(
@@ -652,8 +626,7 @@ public enum SyncEngine {
                         return v
                     }
                     .sorted { a, b in
-                        if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
-                        return a.revisionID.hexLowercased < b.revisionID.hexLowercased
+                        RustCryptoCore.headFirst(a.updatedAt, a.revisionID, b.updatedAt, b.revisionID)
                     }
                 if var primary = headVaults.first, !primary.isDeleted {
                     primary.headRevisionIDs = headIDs
@@ -665,8 +638,6 @@ public enum SyncEngine {
         resolvedVaults.sort { a, b in
             if a.isDefault != b.isDefault { return a.isDefault && !b.isDefault }
             if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
-            let cmp = a.name.localizedCompare(b.name)
-            if cmp != .orderedSame { return cmp == .orderedAscending }
             return a.id.uuidString.lowercased() < b.id.uuidString.lowercased()
         }
 
@@ -698,8 +669,7 @@ public enum SyncEngine {
                         return it
                     }
                     .sorted { a, b in
-                        if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
-                        return a.revisionID.hexLowercased < b.revisionID.hexLowercased
+                        RustCryptoCore.headFirst(a.updatedAt, a.revisionID, b.updatedAt, b.revisionID)
                     }
 
                 guard !headItems.isEmpty else { continue }

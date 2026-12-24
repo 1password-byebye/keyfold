@@ -1,6 +1,9 @@
 package app.keyfold.android
 
 import app.keyfold.android.core.EncryptedVaultStorage
+import app.keyfold.android.core.KeyfoldNative
+import app.keyfold.android.core.toHexLower
+import app.keyfold.android.core.TransportException
 import app.keyfold.android.core.ExtraFieldType
 import app.keyfold.android.core.IdentityProfile
 import app.keyfold.android.core.InMemorySecretStore
@@ -17,6 +20,69 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProfileAndInteropTest {
+    @Test
+    fun restartFinishesPartialBatch() {
+        val root = Files.createTempDirectory("keyfold-restart").toFile()
+        try {
+            val store = EncryptedVaultStorage(root)
+            val batch = store.IncomingBatch("fixture")
+            for (value in listOf("first", "second")) {
+                val bytes = value.toByteArray()
+                batch.stage(bytes, java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexLower())
+            }
+            assertTrue(store.listSealedObjectIdsStrict("fixture").isEmpty())
+            val marker = KeyfoldNative.batchManifest(batch.ids.joinToString("\n").toByteArray(), false)
+            File(batch.dir, "commit").writeBytes(marker)
+            val name = batch.ids.first() + ".kfobj"
+            Files.move(File(batch.dir, name).toPath(), File(batch.dir.parentFile, name).toPath())
+            val reopened = EncryptedVaultStorage(root)
+            assertEquals(batch.ids.sorted(), reopened.listSealedObjectIdsStrict("fixture"))
+            assertEquals(2, reopened.loadAllSealedObjectsStrict("fixture").size)
+            assertFalse(batch.dir.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun authenticatedHistoryAndUpgradeGuardsUseRust() {
+        val a = ByteArray(32) { 5 }
+        val b = ByteArray(32) { 225.toByte() }
+        assertTrue(KeyfoldNative.headFirst(12, a, 12, b))
+        assertFalse(KeyfoldNative.headFirst(12, b, 12, a))
+        val scope = ByteArray(32)
+        val child = b + byteArrayOf(1) + a
+        val root = a + byteArrayOf(0)
+        assertTrue(KeyfoldNative.graphHeads(scope + child).contentEquals(byteArrayOf(1) + a))
+        assertTrue(KeyfoldNative.graphHeads(scope + child + root).contentEquals(byteArrayOf(0) + b))
+        val history = KeyfoldNative.wrapHistory(byteArrayOf(), a, b)
+        assertEquals(66, KeyfoldNative.wrapHistory(history, b, byteArrayOf()).size)
+        assertTrue(KeyfoldNative.wrapHistory(history, a, byteArrayOf()).isEmpty())
+        assertTrue(KeyfoldNative.recordSupported("""{"recordType":"item"}""".toByteArray()))
+        assertThrows(TransportException::class.java) {
+            SyncEngine.decodeItem("""{"recordType":"item","futureLabel":"v2"}""".toByteArray())
+        }
+        assertThrows(TransportException::class.java) {
+            SyncEngine.decodeVault("""{"recordType":"vault","schemaVersion":1,"minWriterVersion":2}""".toByteArray())
+        }
+    }
+
+    @Test
+    fun failedAtomicReplaceLeavesOriginalAndRemovesTemp() {
+        val root = Files.createTempDirectory("keyfold-rename").toFile()
+        try {
+            val store = EncryptedVaultStorage(root)
+            val target = File(root, "spaces/test/root-key.kfwrap")
+            target.mkdirs()
+            val marker = File(target, "marker").apply { writeText("previous") }
+            assertThrows(java.io.IOException::class.java) { store.saveWrappedRootKey(byteArrayOf(1), "test") }
+            assertTrue(marker.readText() == "previous")
+            assertEquals(1, target.parentFile?.list()?.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun appleItemPreservesDatesFieldsAndHistoryID() {
         val data = """

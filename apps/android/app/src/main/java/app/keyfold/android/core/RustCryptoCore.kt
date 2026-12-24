@@ -166,6 +166,15 @@ internal object KeyfoldNative {
         parent2: ByteArray?,
         outMissingParent: ByteArray
     ): Int
+    @JvmStatic external fun headFirst(a: Long, left: ByteArray, b: Long, right: ByteArray): Boolean
+    @JvmStatic external fun inventoryPages(): Int
+    @JvmStatic external fun inventoryIds(): Int
+    @JvmStatic external fun recordVersion(): Long
+    @JvmStatic external fun wrapMatchesSpace(data: ByteArray, space: ByteArray): Boolean
+    @JvmStatic external fun batchManifest(data: ByteArray, reading: Boolean): ByteArray
+    @JvmStatic external fun graphHeads(data: ByteArray): ByteArray
+    @JvmStatic external fun recordSupported(bytes: ByteArray): Boolean
+    @JvmStatic external fun wrapHistory(history: ByteArray, current: ByteArray, next: ByteArray): ByteArray
     @JvmStatic external fun historyHeads(handle: Long): ByteArray
 
     @JvmStatic external fun wireEncodeFrame(headerJson: ByteArray, payload: ByteArray): ByteArray

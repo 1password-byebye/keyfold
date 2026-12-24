@@ -318,9 +318,100 @@ public final class EncryptedVaultStorage: Sendable {
         try writeProtected(envelope, to: url)
     }
 
+    private func history(for space: String) throws -> Data {
+        let path = try spaceDir(for: space).appendingPathComponent("wrap-history")
+        do { return try Data(contentsOf: path) }
+        catch CocoaError.fileReadNoSuchFile { return Data() }
+    }
+
+    func rewrap(space: String, current: Data, next: Data) throws {
+        let updated = try RustCryptoCore.wrapHistory(history(for: space), current: current, next: next)
+        try writeProtected(updated, to: spaceDir(for: space).appendingPathComponent("wrap-history"))
+        try saveWrappedRootKey(next, spaceID: space)
+    }
+
+    func uploadWrap(space: String, client: SynologyHubClient) async throws {
+        let envelope = try loadWrappedRootKey(spaceID: space)
+        let tags = try RustCryptoCore.wrapHistory(history(for: space), current: envelope)
+        try await client.putRootWrap(envelope, predecessors: String(decoding: tags, as: UTF8.self))
+    }
+
     public func loadWrappedRootKey(spaceID: String) throws -> Data {
         let url = try spaceDir(for: spaceID).appendingPathComponent("root-key.kfwrap")
         return try Data(contentsOf: url)
+    }
+
+    struct IncomingBatch {
+        let directory: URL
+        var ids: [String] = []
+
+        func discardUnpublished() {
+            // A published batch must remain available for replay.
+            let commit = directory.appendingPathComponent("commit")
+            do {
+                _ = try Data(contentsOf: commit)
+            } catch CocoaError.fileReadNoSuchFile {
+                try? FileManager.default.removeItem(at: directory)
+            } catch { }
+        }
+    }
+
+    func beginBatch(spaceID: String) throws -> IncomingBatch {
+        let dir = try objectsDir(for: spaceID).appendingPathComponent(".batch-" + UUID().uuidString, isDirectory: true)
+        return IncomingBatch(directory: dir)
+    }
+
+    func stage(_ data: Data, id: String, in batch: inout IncomingBatch) throws {
+        guard Data(SHA256.hash(data: data)).hexLowercased == id else { throw KeyfoldCryptoError.malformedEncoding }
+        if batch.ids.isEmpty {
+            try FileManager.default.createDirectory(at: batch.directory, withIntermediateDirectories: false)
+            try excludeFromBackup(batch.directory)
+        }
+        try writeProtected(data, to: batch.directory.appendingPathComponent(id + ".kfobj"))
+        batch.ids.append(id)
+    }
+
+    func commit(_ batch: IncomingBatch) throws {
+        guard !batch.ids.isEmpty else { return }
+        let ids = Data(batch.ids.joined(separator: "\n").utf8)
+        let marker = try RustCryptoCore.batchManifest(ids, reading: false)
+        try writeProtected(marker, to: batch.directory.appendingPathComponent("commit"))
+        try resumeBatch(batch.directory)
+    }
+
+    private func resumeBatch(_ batch: URL) throws {
+        let fm = FileManager.default
+        let marker = batch.appendingPathComponent("commit")
+        let raw: Data
+        do { raw = try Data(contentsOf: marker) } catch CocoaError.fileReadNoSuchFile { return }
+        let ids = try RustCryptoCore.batchManifest(raw, reading: true)
+        for id in String(decoding: ids, as: UTF8.self).components(separatedBy: "\n") {
+            let src = batch.appendingPathComponent(id + ".kfobj")
+            let dst = batch.deletingLastPathComponent().appendingPathComponent(id + ".kfobj")
+            let exists = fm.fileExists(atPath: dst.path)
+            let bytes = try Data(contentsOf: exists ? dst : src)
+            guard Data(SHA256.hash(data: bytes)).hexLowercased == id else { throw KeyfoldCryptoError.malformedEncoding }
+            if !exists {
+                try fm.moveItem(at: src, to: dst)
+            } else if fm.fileExists(atPath: src.path) {
+                try fm.removeItem(at: src)
+            }
+        }
+        try fm.removeItem(at: marker)
+        try? fm.removeItem(at: batch)
+    }
+
+    private func inventoryFiles(in dir: URL) throws -> [URL] {
+        let fm = FileManager.default
+        let files = try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        let batches = files.filter { $0.lastPathComponent.hasPrefix(".batch-") }
+        if batches.isEmpty { return files }
+        for batch in batches {
+            let attrs = try batch.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard attrs.isDirectory == true, attrs.isSymbolicLink == false else { throw KeyfoldCryptoError.malformedEncoding }
+            try resumeBatch(batch)
+        }
+        return try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
     }
 
     public func saveSealedObject(_ bytes: Data, objectIDHex: String, spaceID: String) throws {
@@ -332,7 +423,7 @@ public final class EncryptedVaultStorage: Sendable {
 
     public func loadAllSealedObjects(spaceID: String) throws -> [(objectIDHex: String, bytes: Data)] {
         let dir = try objectsDir(for: spaceID)
-        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        let files = try inventoryFiles(in: dir)
         return try files
             .filter { $0.pathExtension == "kfobj" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -345,7 +436,7 @@ public final class EncryptedVaultStorage: Sendable {
 
     public func listSealedObjectIDs(spaceID: String) throws -> [String] {
         let dir = try objectsDir(for: spaceID)
-        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        let files = try inventoryFiles(in: dir)
         return files
             .filter { $0.pathExtension == "kfobj" }
             .map { $0.deletingPathExtension().lastPathComponent.lowercased() }

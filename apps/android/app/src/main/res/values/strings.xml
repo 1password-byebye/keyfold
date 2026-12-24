@@ -876,6 +876,8 @@
     <string name="kf_sync_hubUnbindBtn">Unbind</string>
     <string name="kf_sync_hubUnbound">Unbound</string>
     <string name="kf_sync_hubZeroKnowledge">The server stores encrypted data and can’t read your passwords.</string>
+    <string name="kf_sync_invalidHistory">Record history is inconsistent. Sync paused. Check another device or a backup.</string>
+    <string name="kf_sync_inventoryLimit">The history or page count exceeds the sync limit. Keep your local copy and make an offline backup.</string>
     <string name="kf_sync_lanDesc">Connect both devices to the same network and enter the IP address and port shown on the other device.</string>
     <string name="kf_sync_lanListening">This device’s port {port}</string>
     <string name="kf_sync_lanSyncNow">Connect manually</string>
@@ -892,6 +894,7 @@
     <string name="kf_sync_pairTabRecv">Receive from Another Device</string>
     <string name="kf_sync_pairTabSend">Sync to Another Device</string>
     <string name="kf_sync_resolved">Selected version saved</string>
+    <string name="kf_sync_restoreIncomplete">Identity unlocked. Record recovery is incomplete. Keep your backup and check the hub.</string>
     <string name="kf_sync_state_conflict">Review different versions</string>
     <string name="kf_sync_state_gap">Missing changes. Sync paused.</string>
     <string name="kf_sync_state_hubOffline">Server offline. Changes saved on this device.</string>
@@ -904,8 +907,10 @@
     <string name="kf_sync_subtitle">Sync directly with other devices on this network or use your own sync server.</string>
     <string name="kf_sync_tab">Sync</string>
     <string name="kf_sync_title">Sync</string>
+    <string name="kf_sync_unsupportedRecord">Unsupported record format. Update Keyfold and try again. Original data was retained.</string>
     <string name="kf_sync_whileLockedSub">Let paired devices and your sync server exchange immutable ciphertext while locked. Your vault key stays unloaded and updates verify when you unlock.</string>
     <string name="kf_sync_whileLockedTitle">Sync encrypted data while locked</string>
+    <string name="kf_sync_wrapConflict">Unlock information differs from the hub. Sync paused. Check password changes and backups.</string>
     <string name="kf_sync_xwingPair">Pair Devices</string>
     <string name="kf_ui_accountOptions">Account Options</string>
     <string name="kf_ui_autofillPreview">Preview AutoFill</string>

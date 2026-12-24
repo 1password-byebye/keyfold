@@ -209,6 +209,22 @@ int32_t keyfold_compute_totp(
 );
 
 /* ---- Sync Revision History DAG (keyfold_sync) ---- */
+/* Returns 1 if left is preferred for display. Both IDs must be 32 bytes. */
+int32_t keyfold_wrap_matches_space(const uint8_t *data, size_t len, const uint8_t *space, size_t space_len);
+/* reading=0: newline-separated object IDs -> commit marker. reading=1: validate and unpack. */
+int32_t keyfold_batch_manifest(const uint8_t *data, size_t len, uint8_t reading, KeyfoldBuffer *out);
+/* Authenticated scope[32], repeated (rev[32], count, parents[count][32]).
+ * Returns 0 + sorted heads, or 1 + missing parent. Invalid graphs fail. */
+int32_t keyfold_graph_heads(const uint8_t *data, size_t len, KeyfoldBuffer *out);
+int32_t keyfold_head_first(int64_t left_ms, const uint8_t left[32], int64_t right_ms, const uint8_t right[32]);
+uint32_t keyfold_inventory_pages(void);
+uint32_t keyfold_inventory_ids(void);
+int64_t keyfold_record_version(void);
+int32_t keyfold_record_supported(const uint8_t *data, size_t len);
+/* next_len == 0 returns the If-Match header. Otherwise return updated local history. */
+int32_t keyfold_wrap_history(const uint8_t *history, size_t history_len,
+    const uint8_t *current, size_t current_len, const uint8_t *next, size_t next_len, KeyfoldBuffer *out);
+
 KeyfoldHistoryHandle *keyfold_history_new(const uint8_t scope[32], const uint8_t checkpoint[32]);
 void keyfold_history_free(KeyfoldHistoryHandle *handle);
 int32_t keyfold_history_observe(

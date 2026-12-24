@@ -71,7 +71,13 @@ pub fn evaluate_network_safety(url_str: &str) -> SynologyNetworkSafety {
     }
 }
 
-#[derive(Clone, Debug)]
+impl std::fmt::Debug for SynologyHubClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SynologyHubClient").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
 pub struct SynologyHubClient {
     base_url: Url,
     space_id: String,
@@ -120,6 +126,11 @@ impl SynologyHubClient {
         body: &[u8],
         max_resp_bytes: usize,
     ) -> Result<(u16, Vec<u8>), String> {
+        self.request_with_validator(method, path_and_query, body, max_resp_bytes, "")
+    }
+
+    fn request_with_validator(&self, method: &str, path_and_query: &str, body: &[u8],
+        max_resp_bytes: usize, validator: &str) -> Result<(u16, Vec<u8>), String> {
         let scheme = self.base_url.scheme();
         let host = self
             .base_url
@@ -141,6 +152,9 @@ impl SynologyHubClient {
             "{method} {full_path} HTTP/1.1\r\nHost: {host_header}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n",
             self.auth_token
         );
+        if !validator.is_empty() {
+            req_head.push_str(&format!("If-Match: {validator}\r\n"));
+        }
         if !body.is_empty() || method == "PUT" {
             req_head.push_str(&format!(
                 "Content-Type: application/octet-stream\r\nContent-Length: {}\r\n",
@@ -214,14 +228,19 @@ impl SynologyHubClient {
     }
 
     pub fn put_root_wrap(&self, envelope: &[u8]) -> Result<(), String> {
-        let (code, _) = self.http_request(
+        self.put_root_wrap_if_match(envelope, "")
+    }
+
+    pub(crate) fn put_root_wrap_if_match(&self, envelope: &[u8], tags: &str) -> Result<(), String> {
+        let (code, _) = self.request_with_validator(
             "PUT",
             &format!("/v0/spaces/{}/root-wrap", self.space_id),
             envelope,
-            4096,
+            4096, tags,
         )?;
         match code {
             200 | 201 | 204 => Ok(()),
+            412 => Err("sync.wrapConflict".into()),
             401 | 403 => Err(format!("自建中心设备凭证未授权 ({code})")),
             _ => Err(format!("上传加密根密钥封装失败 (HTTP {code})")),
         }
@@ -238,6 +257,9 @@ impl SynologyHubClient {
             return Err("自建中心尚无该身份的 root-wrap".to_string());
         }
         validate_status(code)?;
+        if !keyfold_crypto::wrap_history::matches_space(&body, &self.space_id) {
+            return Err("sync.invalidHistory".to_owned());
+        }
         Ok(body)
     }
 }

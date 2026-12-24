@@ -238,7 +238,7 @@ fn default_item_record_type() -> String {
 }
 
 /// Encrypted, DAG-synced vault container belonging to an account (`IdentityProfile`).
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultRecord {
     #[serde(default = "default_vault_record_type")]
@@ -295,7 +295,7 @@ pub struct TrustedPeer {
     pub pending_versions: usize,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SynologyHubConfig {
     #[serde(rename = "endpointURL")]
@@ -329,7 +329,7 @@ impl SynologyHubConfig {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityProfile {
     pub id: String,
@@ -544,7 +544,7 @@ impl ExtraFieldType {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtraField {
     #[serde(default = "new_uuid")]
@@ -561,7 +561,7 @@ pub struct ExtraField {
     pub postal: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldSection {
     #[serde(default = "new_uuid")]
@@ -610,7 +610,7 @@ impl VaultItemKind {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DevCredentialMeta {
     #[serde(default)]
@@ -803,7 +803,7 @@ pub struct ResolvedEndpointDTO {
     pub db_host_prefix: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginItem {
     #[serde(default = "default_item_record_type")]
@@ -854,7 +854,7 @@ pub struct LoginItem {
     pub author_device_name: String,
     #[serde(default = "default_key_gen")]
     pub key_generation: u32,
-    #[serde(default = "default_true")]
+    #[serde(skip_deserializing, default)]
     pub dual_signature_verified: bool,
     /// Runtime-only DAG head revision IDs populated by `sync::evaluate_history`.
     #[serde(skip)]
@@ -1171,7 +1171,7 @@ impl PlatformGroup {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictBranch {
     pub id: String,
@@ -1221,7 +1221,7 @@ pub struct SyncPersistenceState {
     pub last_verified_head_hexes: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedIdentityReceipt {
     pub profile: IdentityProfile,
@@ -1429,3 +1429,21 @@ mod tests {
         }
     }
 }
+
+macro_rules! redact_debug {
+    ($($model:ty),+ $(,)?) => {
+        $(
+            impl std::fmt::Debug for $model {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str(concat!(stringify!($model), "([REDACTED])"))
+                }
+            }
+        )+
+    };
+}
+
+pub(crate) use redact_debug;
+redact_debug!(
+    LoginItem, IdentityProfile, SynologyHubConfig, VaultRecord, ExtraField, FieldSection,
+    DevCredentialMeta, ConflictBranch, CreatedIdentityReceipt,
+);

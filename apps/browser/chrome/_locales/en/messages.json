@@ -2630,6 +2630,12 @@
   "sync_hubZeroKnowledge": {
     "message": "The server stores encrypted data and can’t read your passwords."
   },
+  "sync_invalidHistory": {
+    "message": "Record history is inconsistent. Sync paused. Check another device or a backup."
+  },
+  "sync_inventoryLimit": {
+    "message": "The history or page count exceeds the sync limit. Keep your local copy and make an offline backup."
+  },
   "sync_lanDesc": {
     "message": "Connect both devices to the same network and enter the IP address and port shown on the other device."
   },
@@ -2678,6 +2684,9 @@
   "sync_resolved": {
     "message": "Selected version saved"
   },
+  "sync_restoreIncomplete": {
+    "message": "Identity unlocked. Record recovery is incomplete. Keep your backup and check the hub."
+  },
   "sync_state_conflict": {
     "message": "Review different versions"
   },
@@ -2714,11 +2723,17 @@
   "sync_title": {
     "message": "Sync"
   },
+  "sync_unsupportedRecord": {
+    "message": "Unsupported record format. Update Keyfold and try again. Original data was retained."
+  },
   "sync_whileLockedSub": {
     "message": "Let paired devices and your sync server exchange immutable ciphertext while locked. Your vault key stays unloaded and updates verify when you unlock."
   },
   "sync_whileLockedTitle": {
     "message": "Sync encrypted data while locked"
+  },
+  "sync_wrapConflict": {
+    "message": "Unlock information differs from the hub. Sync paused. Check password changes and backups."
   },
   "sync_xwingPair": {
     "message": "Pair Devices"

@@ -114,16 +114,18 @@ public final class SynologyHubClient: CiphertextTransport, Sendable {
     }
 
     /// Uploads the encrypted 115-byte `KFW1` wrapped root key envelope (still blind ciphertext).
-    public func putRootWrap(_ envelope: Data) async throws {
+    public func putRootWrap(_ envelope: Data, predecessors: String = "") async throws {
         let url = baseURL.appendingPathComponent("v0/spaces/\(spaceID)/root-wrap")
         var req = URLRequest(url: url)
         req.httpMethod = "PUT"
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(try await deviceAuthTokenProvider())", forHTTPHeaderField: "Authorization")
+        if !predecessors.isEmpty { req.setValue(predecessors, forHTTPHeaderField: "If-Match") }
         req.httpBody = envelope
         let (_, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw SynologyHubError.malformedResponse }
         if http.statusCode == 201 || http.statusCode == 204 { return }
+        if http.statusCode == 412 { throw SyncEngineError.wrapConflict }
         if http.statusCode == 401 || http.statusCode == 403 { throw SynologyHubError.unauthorized }
         throw SynologyHubError.httpStatus(http.statusCode)
     }
@@ -139,6 +141,7 @@ public final class SynologyHubClient: CiphertextTransport, Sendable {
         if http.statusCode == 404 { throw TransportError.missingObject }
         try validateHTTP(resp)
         guard data.count <= 256 else { throw SynologyHubError.payloadExceedsLimit }
+        guard RustCryptoCore.wrapMatchesSpace(data, space: spaceID) else { throw TransportError.mismatchedContent }
         return data
     }
 

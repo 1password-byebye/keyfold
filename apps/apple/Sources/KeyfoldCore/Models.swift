@@ -152,7 +152,7 @@ public struct VaultRecord: Identifiable, Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case recordType
+        case recordType, schemaVersion, minWriterVersion
         case id
         case name
         case icon
@@ -203,6 +203,8 @@ public struct VaultRecord: Identifiable, Codable, Sendable, Equatable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode("vault", forKey: .recordType)
+        try c.encode(RustCryptoCore.recordVersion, forKey: .schemaVersion)
+        try c.encode(RustCryptoCore.recordVersion, forKey: .minWriterVersion)
         try c.encode(id.uuidString.lowercased(), forKey: .id)
         try c.encode(name, forKey: .name)
         try c.encode(icon, forKey: .icon)
@@ -1036,7 +1038,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         objectIDHex: String = "",
         authorDeviceName: String = "本机",
         keyGeneration: UInt32 = 1,
-        dualSignatureVerified: Bool = true,
+        dualSignatureVerified: Bool = false,
         headRevisionIDs: [Data] = []
     ) {
         self.id = id
@@ -1099,7 +1101,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         objectIDHex: String = "",
         authorDeviceName: String = "本机",
         keyGeneration: UInt32 = 1,
-        dualSignatureVerified: Bool = true,
+        dualSignatureVerified: Bool = false,
         headRevisionIDs: [Data] = []
     ) {
         let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1134,7 +1136,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case recordType
+        case recordType, schemaVersion, minWriterVersion
         case id
         case vaultId
         case isDeleted
@@ -1221,13 +1223,15 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         self.objectIDHex = (try? c.decode(String.self, forKey: .objectIDHex)) ?? ""
         self.authorDeviceName = (try? c.decode(String.self, forKey: .authorDeviceName)) ?? "本机"
         self.keyGeneration = (try? c.decode(UInt32.self, forKey: .keyGeneration)) ?? 1
-        self.dualSignatureVerified = (try? c.decode(Bool.self, forKey: .dualSignatureVerified)) ?? true
+        self.dualSignatureVerified = false // A saved flag is never verification evidence.
         self.headRevisionIDs = [revData]
     }
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode("item", forKey: .recordType)
+        try c.encode(RustCryptoCore.recordVersion, forKey: .schemaVersion)
+        try c.encode(RustCryptoCore.recordVersion, forKey: .minWriterVersion)
         try c.encode(id.uuidString.lowercased(), forKey: .id)
         try c.encode(vaultID.uuidString.lowercased(), forKey: .vaultId)
         try c.encode(isDeleted, forKey: .isDeleted)
@@ -1261,7 +1265,7 @@ public struct LoginItem: Identifiable, Codable, Sendable, Equatable {
         try c.encode(objectIDHex, forKey: .objectIDHex)
         try c.encode(authorDeviceName, forKey: .authorDeviceName)
         try c.encode(keyGeneration, forKey: .keyGeneration)
-        try c.encode(dualSignatureVerified, forKey: .dualSignatureVerified)
+        try c.encode(false, forKey: .dualSignatureVerified)
     }
 
     public func isExpiredInRecentlyDeleted(at now: Date = Date()) -> Bool {
@@ -1479,4 +1483,44 @@ public final class MutableSecretBox: @unchecked Sendable {
     deinit {
         wipe()
     }
+}
+
+extension LoginItem: CustomDebugStringConvertible {
+    public var debugDescription: String { "LoginItem([REDACTED])" }
+}
+
+extension SynologyHubConfig: CustomDebugStringConvertible {
+    public var debugDescription: String { "SynologyHubConfig([REDACTED])" }
+}
+
+extension VaultRecord: CustomDebugStringConvertible {
+    public var debugDescription: String { "VaultRecord([REDACTED])" }
+}
+
+extension ExtraField: CustomDebugStringConvertible {
+    public var debugDescription: String { "ExtraField([REDACTED])" }
+}
+
+extension FieldSection: CustomDebugStringConvertible {
+    public var debugDescription: String { "FieldSection([REDACTED])" }
+}
+
+extension DevCredentialMeta: CustomDebugStringConvertible {
+    public var debugDescription: String { "DevCredentialMeta([REDACTED])" }
+}
+
+extension ConflictBranch: CustomDebugStringConvertible {
+    public var debugDescription: String { "ConflictBranch([REDACTED])" }
+}
+
+extension CreatedIdentityReceipt: CustomDebugStringConvertible {
+    public var debugDescription: String { "CreatedIdentityReceipt([REDACTED])" }
+}
+
+extension IdentityProfile: CustomDebugStringConvertible {
+    public var debugDescription: String { "IdentityProfile([REDACTED])" }
+}
+
+extension EmergencyKitDocumentPayload: CustomDebugStringConvertible {
+    public var debugDescription: String { "EmergencyKitDocumentPayload([REDACTED])" }
 }

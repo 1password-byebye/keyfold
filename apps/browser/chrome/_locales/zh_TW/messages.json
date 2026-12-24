@@ -2630,6 +2630,12 @@
   "sync_hubZeroKnowledge": {
     "message": "同步中心只儲存加密後的資料，無法查看你的密碼。"
   },
+  "sync_invalidHistory": {
+    "message": "記錄歷史不一致。同步已暫停，請核對其他裝置或備份。"
+  },
+  "sync_inventoryLimit": {
+    "message": "歷史物件或分頁數量已達同步上限。請保留本機副本，先做離線備份。"
+  },
   "sync_lanDesc": {
     "message": "將兩台裝置連上同一網路，輸入另一台裝置上顯示的 IP 位址和連接埠。"
   },
@@ -2678,6 +2684,9 @@
   "sync_resolved": {
     "message": "所選版本已儲存"
   },
+  "sync_restoreIncomplete": {
+    "message": "身分已解鎖，記錄尚未完整復原。請保留備份並核對同步中心。"
+  },
   "sync_state_conflict": {
     "message": "有不同版本待確認"
   },
@@ -2714,11 +2723,17 @@
   "sync_title": {
     "message": "同步"
   },
+  "sync_unsupportedRecord": {
+    "message": "記錄格式不受支援。請更新 Keyfold 後重試，原始資料已保留。"
+  },
   "sync_whileLockedSub": {
     "message": "允許已配對裝置與同步中心在鎖定時雙向收發不可變密文。主金鑰不會載入記憶體，所有更新將在下次解鎖時完成解密與衝突核驗。"
   },
   "sync_whileLockedTitle": {
     "message": "鎖定時仍同步加密資料"
+  },
+  "sync_wrapConflict": {
+    "message": "本機與同步中心的解鎖資訊不同。同步已暫停，請核對改密記錄和備份。"
   },
   "sync_xwingPair": {
     "message": "裝置配對"

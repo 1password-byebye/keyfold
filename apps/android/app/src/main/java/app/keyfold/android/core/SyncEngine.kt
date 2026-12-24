@@ -75,8 +75,8 @@ data class BlindSyncResult(
 object SyncEngine {
     const val MAX_OBJECT_BYTES = 4 * 1024 * 1024
     const val MAX_LOCKED_SPACE_BYTES = 256L * 1024L * 1024L
-    const val MAX_LOCKED_OBJECT_COUNT = 50_000
-    private const val MAX_PAGES = 256
+    val MAX_LOCKED_OBJECT_COUNT = KeyfoldNative.inventoryIds()
+    private val MAX_PAGES = KeyfoldNative.inventoryPages()
     private val gson = Gson()
 
     /**
@@ -139,7 +139,7 @@ object SyncEngine {
         storage: EncryptedVaultStorage
     ): BlindSyncResult {
         val syncState = storage.loadSyncState(spaceId)
-        val localIds = storage.listSealedObjectIds(spaceId)
+        val localIds = storage.listSealedObjectIdsStrict(spaceId)
         val localSet = localIds.toSet()
         val uploadedSet = if (channel == SyncChannelKind.PEER_DIRECT) {
             syncState.uploadedPeerObjectIDs
@@ -154,11 +154,14 @@ object SyncEngine {
         var pageCount = 0
         while (true) {
             pageCount++
-            if (pageCount > MAX_PAGES) throw TransportException("远端分页超过安全上限，已暂停同步")
+            if (pageCount > MAX_PAGES) throw TransportException("sync.inventoryLimit")
             val page = transport.list(cursor)
             for (id in page.ids) {
                 val lower = id.lowercase()
-                if (seenRemote.add(lower)) remoteIds.add(lower)
+                if (seenRemote.add(lower)) {
+                    if (remoteIds.size >= MAX_LOCKED_OBJECT_COUNT) throw TransportException("sync.inventoryLimit")
+                    remoteIds.add(lower)
+                }
             }
             val next = page.next
             if (next.isNullOrEmpty()) break
@@ -166,6 +169,7 @@ object SyncEngine {
             cursor = next
         }
 
+        if ((localSet union seenRemote).size > MAX_LOCKED_OBJECT_COUNT) throw TransportException("sync.inventoryLimit")
         var uploadedCount = 0
         var skippedCount = 0
         for (hex in localIds) {
@@ -173,7 +177,7 @@ object SyncEngine {
                 skippedCount++
                 continue
             }
-            val raw = storage.loadSealedObject(hex, spaceId) ?: continue
+            val raw = storage.loadSealedObject(hex, spaceId) ?: throw TransportException("sync.invalidHistory")
             if (!validateBlindKFR1(raw, vaultId, generation, hex)) {
                 throw TransportException("本机记录未通过完整性检查，同步已暂停。")
             }
@@ -188,30 +192,33 @@ object SyncEngine {
         var currentBytes = storage.totalObjectsBytes(spaceId)
         var currentCount = localIds.size
 
-        for (id in missingIds) {
-            currentCoroutineContext().ensureActive()
-            if (currentCount >= MAX_LOCKED_OBJECT_COUNT) {
-                throw TransportException("锁定同步对象数量超出安全配额")
+        storage.IncomingBatch(spaceId).use { batch ->
+            for (id in missingIds) {
+                currentCoroutineContext().ensureActive()
+                if (currentCount >= MAX_LOCKED_OBJECT_COUNT) {
+                    throw TransportException("锁定同步对象数量超出安全配额")
+                }
+                val obj = transport.fetchMatching(id, MAX_OBJECT_BYTES)
+                if (!validateBlindKFR1(obj.bytes, vaultId, generation, id)) {
+                    throw TransportException("收到的密文信封格式或空间不匹配，已拒绝保存。")
+                }
+                val nextBytes = currentBytes + obj.bytes.size.toLong()
+                if (nextBytes > MAX_LOCKED_SPACE_BYTES) {
+                    throw TransportException("锁定同步存储容量超出安全配额")
+                }
+                if (storage.loadSealedObject(obj.idHex, spaceId) == null) {
+                    batch.stage(obj.bytes, obj.idHex)
+                    currentBytes = nextBytes
+                    currentCount++
+                    downloadedCount++
+                }
+                uploadedSet.add(obj.idHex)
             }
-            val obj = transport.fetchMatching(id, MAX_OBJECT_BYTES)
-            if (!validateBlindKFR1(obj.bytes, vaultId, generation, id)) {
-                throw TransportException("收到的密文信封格式或空间不匹配，已拒绝保存。")
-            }
-            val nextBytes = currentBytes + obj.bytes.size.toLong()
-            if (nextBytes > MAX_LOCKED_SPACE_BYTES) {
-                throw TransportException("锁定同步存储容量超出安全配额")
-            }
-            if (storage.loadSealedObject(obj.idHex, spaceId) == null) {
-                storage.saveSealedObject(obj.bytes, obj.idHex, spaceId)
-                currentBytes = nextBytes
-                currentCount++
-                downloadedCount++
-            }
-            uploadedSet.add(obj.idHex)
+            batch.commit()
         }
 
         storage.saveSyncState(syncState, spaceId)
-        val digest = storage.objectsDigest(spaceId)
+        val digest = storage.objectsDigestStrict(spaceId)
         return BlindSyncResult(uploadedCount, downloadedCount, skippedCount, digest)
     }
 
@@ -257,7 +264,7 @@ object SyncEngine {
 
         // Upload history is shared by channel, not by destination. Compare
         // this peer's current inventory even if another peer already has a copy.
-        val localIds = storage.listSealedObjectIds(spaceId)
+        val localIds = storage.listSealedObjectIdsStrict(spaceId)
         val localSet = localIds.toSet()
         val uploadedSet = if (channel == SyncChannelKind.PEER_DIRECT) {
             syncState.uploadedPeerObjectIDs
@@ -272,11 +279,14 @@ object SyncEngine {
         var pageCount = 0
         while (true) {
             pageCount++
-            if (pageCount > MAX_PAGES) throw TransportException("远端分页超过安全上限，已暂停同步")
+            if (pageCount > MAX_PAGES) throw TransportException("sync.inventoryLimit")
             val page = transport.list(cursor)
             for (id in page.ids) {
                 val lower = id.lowercase()
-                if (seenRemote.add(lower)) remoteIds.add(lower)
+                if (seenRemote.add(lower)) {
+                    if (remoteIds.size >= MAX_LOCKED_OBJECT_COUNT) throw TransportException("sync.inventoryLimit")
+                    remoteIds.add(lower)
+                }
             }
             val next = page.next
             if (next.isNullOrEmpty()) break
@@ -284,6 +294,7 @@ object SyncEngine {
             cursor = next
         }
 
+        if ((localSet union seenRemote).size > MAX_LOCKED_OBJECT_COUNT) throw TransportException("sync.inventoryLimit")
         var uploadedCount = 0
         var skippedCount = 0
         for (hex in localIds) {
@@ -291,7 +302,7 @@ object SyncEngine {
                 skippedCount++
                 continue
             }
-            val raw = storage.loadSealedObject(hex, spaceId) ?: continue
+            val raw = storage.loadSealedObject(hex, spaceId) ?: throw TransportException("sync.invalidHistory")
             val sealedObj = SealedObject.verified(raw, MAX_OBJECT_BYTES)
             if (sealedObj.idHex != hex) throw TransportException("本机记录未通过完整性检查，同步已暂停。")
             transport.put(sealedObj)
@@ -337,9 +348,12 @@ object SyncEngine {
 
         // Persist authenticated remote objects atomically now that history is validated.
         currentCoroutineContext().ensureActive()
-        for ((hex, bytes) in verifiedRemote) {
-            storage.saveSealedObject(bytes, hex, spaceId)
-            uploadedSet.add(hex)
+        storage.IncomingBatch(spaceId).use { batch ->
+            for ((hex, bytes) in verifiedRemote) {
+                batch.stage(bytes, hex)
+                uploadedSet.add(hex)
+            }
+            batch.commit()
         }
 
         if (reconstructed.conflicts.isEmpty()) {
@@ -351,7 +365,7 @@ object SyncEngine {
         var checkpointVerified = false
         var peerLockedDelivered = false
         val updatedState = if (channel == SyncChannelKind.PEER_DIRECT) {
-            val localDigest = storage.objectsDigest(spaceId)
+            val localDigest = storage.objectsDigestStrict(spaceId)
             val outcome = checkpointVerifier?.invoke(reconstructed.headRevisionHexes, localDigest)
                 ?: CheckpointOutcome.MISMATCH
             when (outcome) {
@@ -391,6 +405,7 @@ object SyncEngine {
     }
 
     internal fun decodeVault(plaintext: ByteArray): VaultRecord {
+        if (!KeyfoldNative.recordSupported(plaintext)) throw TransportException("sync.unsupportedRecord")
         val json = JsonParser.parseString(plaintext.toString(Charsets.UTF_8)).asJsonObject
         val type = json.get("recordType")?.asString
         if (type != "vault") throw TransportException("无效的保险库记录类型。")
@@ -399,6 +414,7 @@ object SyncEngine {
     }
 
     internal fun decodeItem(plaintext: ByteArray): LoginItem {
+        if (!KeyfoldNative.recordSupported(plaintext)) throw TransportException("sync.unsupportedRecord")
         val json = JsonParser.parseString(plaintext.toString(Charsets.UTF_8)).asJsonObject
         val type = json.get("recordType")?.asString
         if (type != "item") throw TransportException("无效的条目记录类型。")
@@ -419,6 +435,13 @@ object SyncEngine {
             if (RustCryptoCore.sha256(bytes).toHexLower() != objHex) {
                 throw TransportException("本机记录未通过完整性检查。")
             }
+            val revHex = opened.revisionId.toHexLower()
+            val known = byRevHex[revHex]
+            if (known != null) {
+                if (known.objectIdHex != objHex) throw TransportException("sync.invalidHistory")
+                continue
+            }
+            if (!KeyfoldNative.recordSupported(opened.plaintext)) throw TransportException("sync.unsupportedRecord")
             val revB64 = java.util.Base64.getEncoder().encodeToString(opened.revisionId)
             val json = JsonParser.parseString(opened.plaintext.toString(Charsets.UTF_8)).asJsonObject
             val payload: DecodedPayload = when (json.get("recordType")?.asString) {
@@ -437,7 +460,7 @@ object SyncEngine {
                 }
                 else -> throw TransportException("无法识别的记录类型。")
             }
-            byRevHex[opened.revisionId.toHexLower()] = AuthenticatedRecord(
+            byRevHex[revHex] = AuthenticatedRecord(
                 objectIdHex = objHex,
                 sealedBytes = bytes,
                 payload = payload,
@@ -457,69 +480,25 @@ object SyncEngine {
         entityRecs: List<AuthenticatedRecord>,
         scope: ByteArray
     ): DagOutcome {
-        val byRevHex = entityRecs.associateBy { it.revisionId.toHexLower() }
-        for (rec in entityRecs) {
-            for (p in rec.parents) {
-                if (!byRevHex.containsKey(p.toHexLower())) {
-                    return DagOutcome.MissingParent("rev_" + p.take(4).toByteArray().toHexLower())
-                }
-            }
+        val graph = java.io.ByteArrayOutputStream()
+        graph.write(scope)
+        for (record in entityRecs) {
+            graph.write(record.revisionId)
+            graph.write(record.parents.size)
+            record.parents.forEach { graph.write(it) }
         }
-        val roots = entityRecs.filter { it.parents.isEmpty() }.sortedBy { it.revisionId.toHexLower() }
-        val genesis = roots.firstOrNull() ?: run {
-            val missing = entityRecs.firstOrNull()?.parents?.firstOrNull()
-            return if (missing != null) {
-                DagOutcome.MissingParent("rev_" + missing.take(4).toByteArray().toHexLower())
-            } else {
-                DagOutcome.Resolved(emptyList())
-            }
+        val output = KeyfoldNative.graphHeads(graph.toByteArray())
+        if (output.size == 33 && output[0] == 1.toByte()) {
+            return DagOutcome.MissingParent("rev_" + output.copyOfRange(1, 5).toHexLower())
         }
+        if (output.size % 32 != 1 || output[0] != 0.toByte()) throw TransportException("sync.invalidHistory")
+        return DagOutcome.Resolved((1 until output.size step 32).map { output.copyOfRange(it, it + 32).toHexLower() })
+    }
 
-        val headHexes = mutableListOf<String>()
-        RustSyncHistory(scope, genesis.revisionId).use { history ->
-            val observed = mutableSetOf(genesis.revisionId.toHexLower())
-            val extraRoots = mutableListOf<AuthenticatedRecord>()
-            var remaining = entityRecs.filter { it.revisionId.toHexLower() != genesis.revisionId.toHexLower() }
-                .filter { rec ->
-                    if (rec.parents.isEmpty()) {
-                        extraRoots.add(rec)
-                        false
-                    } else true
-                }
-
-            while (remaining.isNotEmpty()) {
-                var progressed = false
-                val nextRemaining = mutableListOf<AuthenticatedRecord>()
-                for (rec in remaining) {
-                    if (rec.parents.all { observed.contains(it.toHexLower()) }) {
-                        try {
-                            history.observeAuthenticated(scope, rec.revisionId, rec.parents)
-                            observed.add(rec.revisionId.toHexLower())
-                            progressed = true
-                        } catch (e: HistoryObserveException.MissingParent) {
-                            return DagOutcome.MissingParent("rev_" + e.missingParentId.take(4).toByteArray().toHexLower())
-                        }
-                    } else {
-                        nextRemaining.add(rec)
-                    }
-                }
-                if (!progressed) {
-                    val missing = nextRemaining.firstOrNull()?.parents?.firstOrNull { !observed.contains(it.toHexLower()) }
-                    if (missing != null) {
-                        return DagOutcome.MissingParent("rev_" + missing.take(4).toByteArray().toHexLower())
-                    }
-                    break
-                }
-                remaining = nextRemaining
-            }
-
-            history.heads().forEach { headHexes.add(it.toHexLower()) }
-            extraRoots.forEach { r ->
-                val h = r.revisionId.toHexLower()
-                if (!headHexes.contains(h)) headHexes.add(h)
-            }
-        }
-        return DagOutcome.Resolved(headHexes)
+    private fun compareHeads(a: Long, left: ByteArray, b: Long, right: ByteArray): Int = when {
+        KeyfoldNative.headFirst(a, left, b, right) -> -1
+        KeyfoldNative.headFirst(b, right, a, left) -> 1
+        else -> 0
     }
 
     private fun evaluateHistory(
@@ -567,10 +546,9 @@ object SyncEngine {
                     allHeads.addAll(outcome.headHexes)
                     val headVaults = outcome.headHexes.mapNotNull { hex ->
                         (byRevHex[hex]?.payload as? DecodedPayload.Vault)?.vault
-                    }.sortedWith(
-                        compareByDescending<VaultRecord> { it.updatedAtMs }
-                            .thenBy { it.revisionID.toHexLower() }
-                    )
+                    }.sortedWith { a, b ->
+                        compareHeads(a.updatedAtMs, a.revisionID, b.updatedAtMs, b.revisionID)
+                    }
                     val primary = headVaults.firstOrNull()
                     if (primary != null && !primary.isDeleted) {
                         val headRevBytes = outcome.headHexes.mapNotNull { byRevHex[it]?.revisionId }
@@ -583,7 +561,6 @@ object SyncEngine {
         resolvedVaults.sortWith(
             compareByDescending<VaultRecord> { it.isDefault }
                 .thenBy { it.createdAtMs }
-                .thenBy { it.name.lowercase() }
                 .thenBy { it.id }
         )
 
@@ -615,10 +592,9 @@ object SyncEngine {
                     }
                     val headItems = outcome.headHexes.mapNotNull { hex ->
                         (byRevHex[hex]?.payload as? DecodedPayload.Item)?.item
-                    }.sortedWith(
-                        compareByDescending<LoginItem> { it.updatedAtMs }
-                            .thenBy { it.revisionID.toHexLower() }
-                    )
+                    }.sortedWith { a, b ->
+                        compareHeads(a.updatedAtMs, a.revisionID, b.updatedAtMs, b.revisionID)
+                    }
                     if (headItems.isEmpty()) continue
                     val activeHeads = headItems.filter { !it.isDeleted && !it.isPermanentlyDeleted && !it.isArchived }
                     val archivedHeads = headItems.filter { !it.isDeleted && !it.isPermanentlyDeleted && it.isArchived }

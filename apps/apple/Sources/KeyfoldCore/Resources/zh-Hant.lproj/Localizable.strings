@@ -873,6 +873,8 @@
 "sync.hubUnbindBtn" = "解除綁定";
 "sync.hubUnbound" = "未綁定";
 "sync.hubZeroKnowledge" = "同步中心只儲存加密後的資料，無法查看你的密碼。";
+"sync.invalidHistory" = "記錄歷史不一致。同步已暫停，請核對其他裝置或備份。";
+"sync.inventoryLimit" = "歷史物件或分頁數量已達同步上限。請保留本機副本，先做離線備份。";
 "sync.lanDesc" = "將兩台裝置連上同一網路，輸入另一台裝置上顯示的 IP 位址和連接埠。";
 "sync.lanListening" = "本機連接埠 {port}";
 "sync.lanSyncNow" = "手動連接裝置";
@@ -889,6 +891,7 @@
 "sync.pairTabRecv" = "從其他裝置接收";
 "sync.pairTabSend" = "同步至其他裝置";
 "sync.resolved" = "所選版本已儲存";
+"sync.restoreIncomplete" = "身分已解鎖，記錄尚未完整復原。請保留備份並核對同步中心。";
 "sync.state.conflict" = "有不同版本待確認";
 "sync.state.gap" = "缺少部分記錄，同步已暫停";
 "sync.state.hubOffline" = "同步中心離線，變更已儲存在本機";
@@ -901,8 +904,10 @@
 "sync.subtitle" = "可以直接與同一網路上的裝置同步，也可以使用自己的同步中心。";
 "sync.tab" = "同步";
 "sync.title" = "同步";
+"sync.unsupportedRecord" = "記錄格式不受支援。請更新 Keyfold 後重試，原始資料已保留。";
 "sync.whileLockedSub" = "允許已配對裝置與同步中心在鎖定時雙向收發不可變密文。主金鑰不會載入記憶體，所有更新將在下次解鎖時完成解密與衝突核驗。";
 "sync.whileLockedTitle" = "鎖定時仍同步加密資料";
+"sync.wrapConflict" = "本機與同步中心的解鎖資訊不同。同步已暫停，請核對改密記錄和備份。";
 "sync.xwingPair" = "裝置配對";
 "ui.accountOptions" = "帳號選項";
 "ui.autofillPreview" = "預覽自動填入";

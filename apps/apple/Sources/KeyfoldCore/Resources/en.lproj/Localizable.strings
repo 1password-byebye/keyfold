@@ -873,6 +873,8 @@
 "sync.hubUnbindBtn" = "Unbind";
 "sync.hubUnbound" = "Unbound";
 "sync.hubZeroKnowledge" = "The server stores encrypted data and can’t read your passwords.";
+"sync.invalidHistory" = "Record history is inconsistent. Sync paused. Check another device or a backup.";
+"sync.inventoryLimit" = "The history or page count exceeds the sync limit. Keep your local copy and make an offline backup.";
 "sync.lanDesc" = "Connect both devices to the same network and enter the IP address and port shown on the other device.";
 "sync.lanListening" = "This device’s port {port}";
 "sync.lanSyncNow" = "Connect manually";
@@ -889,6 +891,7 @@
 "sync.pairTabRecv" = "Receive from Another Device";
 "sync.pairTabSend" = "Sync to Another Device";
 "sync.resolved" = "Selected version saved";
+"sync.restoreIncomplete" = "Identity unlocked. Record recovery is incomplete. Keep your backup and check the hub.";
 "sync.state.conflict" = "Review different versions";
 "sync.state.gap" = "Missing changes. Sync paused.";
 "sync.state.hubOffline" = "Server offline. Changes saved on this device.";
@@ -901,8 +904,10 @@
 "sync.subtitle" = "Sync directly with other devices on this network or use your own sync server.";
 "sync.tab" = "Sync";
 "sync.title" = "Sync";
+"sync.unsupportedRecord" = "Unsupported record format. Update Keyfold and try again. Original data was retained.";
 "sync.whileLockedSub" = "Let paired devices and your sync server exchange immutable ciphertext while locked. Your vault key stays unloaded and updates verify when you unlock.";
 "sync.whileLockedTitle" = "Sync encrypted data while locked";
+"sync.wrapConflict" = "Unlock information differs from the hub. Sync paused. Check password changes and backups.";
 "sync.xwingPair" = "Pair Devices";
 "ui.accountOptions" = "Account Options";
 "ui.autofillPreview" = "Preview AutoFill";

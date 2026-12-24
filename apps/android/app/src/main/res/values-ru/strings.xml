@@ -876,6 +876,8 @@
     <string name="kf_sync_hubUnbindBtn">Отвязать</string>
     <string name="kf_sync_hubUnbound">Не подключён</string>
     <string name="kf_sync_hubZeroKnowledge">Сервер хранит зашифрованные данные и не может прочитать ваши пароли.</string>
+    <string name="kf_sync_invalidHistory">История записей противоречива. Синхронизация приостановлена. Сверьте данные с другим устройством или резервной копией.</string>
+    <string name="kf_sync_inventoryLimit">Число версий или страниц превысило лимит синхронизации. Сохраните локальную копию и создайте автономную резервную копию.</string>
     <string name="kf_sync_lanDesc">Подключите оба устройства к одной сети. Введите IP-адрес и порт с другого устройства.</string>
     <string name="kf_sync_lanListening">Порт устройства {port}</string>
     <string name="kf_sync_lanSyncNow">Подключить вручную</string>
@@ -892,6 +894,7 @@
     <string name="kf_sync_pairTabRecv">Получить с другого устройства</string>
     <string name="kf_sync_pairTabSend">Синхронизировать с другим устройством</string>
     <string name="kf_sync_resolved">Выбранная версия сохранена</string>
+    <string name="kf_sync_restoreIncomplete">Профиль разблокирован, но записи восстановлены не полностью. Сохраните резервную копию и проверьте центр синхронизации.</string>
     <string name="kf_sync_state_conflict">Выберите версию</string>
     <string name="kf_sync_state_gap">Не хватает изменений. Синхронизация приостановлена.</string>
     <string name="kf_sync_state_hubOffline">Сервер недоступен. Изменения сохранены на устройстве.</string>
@@ -904,8 +907,10 @@
     <string name="kf_sync_subtitle">Синхронизируйте устройства в одной сети напрямую или через свой сервер.</string>
     <string name="kf_sync_tab">Синхр.</string>
     <string name="kf_sync_title">Синхронизация</string>
+    <string name="kf_sync_unsupportedRecord">Формат записи не поддерживается. Обновите Keyfold и повторите попытку. Исходные данные сохранены.</string>
     <string name="kf_sync_whileLockedSub">Разрешает обмен неизменяемым шифротекстом с сопряжёнными устройствами и сервером без разблокировки. Ключ хранилища не загружается в память; расшифровка и проверка выполнятся при разблокировке.</string>
     <string name="kf_sync_whileLockedTitle">Синхронизировать шифротекст при блокировке</string>
+    <string name="kf_sync_wrapConflict">Данные разблокировки отличаются от данных центра. Синхронизация приостановлена. Проверьте смену пароля и резервные копии.</string>
     <string name="kf_sync_xwingPair">Сопряжение устройств</string>
     <string name="kf_ui_accountOptions">Параметры аккаунта</string>
     <string name="kf_ui_autofillPreview">Предпросмотр автозаполнения</string>

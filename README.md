@@ -15,8 +15,8 @@ Every cryptographic primitive, revision-history state machine, cross-platform wi
 - **No Cloud Account, No Central Custody**: Create multiple isolated local identities completely offline; your Master Password and Secret Key are never uploaded to any third-party service.
 - **Mandatory Two-Factor Unlock (`P + K`)**: Unwrapping the vault root key requires both your **Master Password (`P`)** and your device's 256-bit **Secret Key (`K`)**. Neither stolen ciphertext nor a guessed password alone can decrypt anything offline.
 - **Per-Revision Subkeys & Zero Plaintext on Disk**: The root key never directly encrypts vault items. Every save generates a fresh 32-byte `revision_id` and derives a dedicated HKDF subkey. Titles, domains, usernames, passwords, TOTP seeds, API keys, SSH private keys, notes, and custom fields are all sealed inside content-addressed `<sha256>.kfobj` blobs.
-- **Post-Quantum Hybrid Pairing & Dual Signatures**: Face-to-face device pairing uses **X-Wing HPKE (`ML-KEM-768 + X25519`)**, and device authorization/checkpoints require **ECDSA P-256 + FIPS 204 ML-DSA-65 dual signatures**, defending against "harvest now, decrypt later" attacks.
-- **Honest Sync Assurance & Deterministic History**: A self-hosted or Synology sync center is treated strictly as an untrusted append-only blind ciphertext relay and is **never** displayed as "verified latest" on its own. Concurrent offline edits preserve all branches (`PreserveBranches`) instead of silently overwriting by clock timestamps; history gaps (`MissingParent`) halt sync immediately while keeping your verified local copy intact.
+- **Pairing a new device** Pairing uses X-Wing HPKE. Compare the fingerprint on both devices before transferring key material.
+- The hub stores ciphertext. Clients check the records they receive and pause if a parent is missing. An entire branch can be absent without leaving a gap. Compare with another trusted device or backup.
 - **Strict Autofill Isolation for Developer Credentials**: API keys (`AK/SK`), Server/SSH keys, Database credentials, and Secure Notes are strictly excluded from browser web autofill.
 - **Memory Hygiene & Fail-Closed Design**: Core crates enforce `#![forbid(unsafe_code)]` and forbid `unwrap` / `expect` / `panic`. Secret buffers implement `ZeroizeOnDrop`, backgrounding/locking immediately wipes in-memory root keys, and authentication failures uniformly return `AuthenticationFailed`.
 
@@ -47,7 +47,7 @@ All cryptographic primitives are implemented in [`core/crypto`](core/crypto/) an
 | **AES-256-GCM**<br>NIST SP 800-38D | Authenticated encryption (AEAD) | ① Wraps 32B `VaultRootKey` into 115B `KFW1`<br>② Seals per-item revision payload into `KFR1` | Rebuilds structured AAD and verifies 128-bit GHASH tag **before** releasing plaintext | 256-bit key · fresh 12B CSPRNG nonce · 16B tag<br>AAD binds version, vault ID, generation, KDF/parents & author |
 | **HKDF-SHA-256**<br>RFC 5869 | Domain-separated key hierarchy | Derives unique 32B `SubKey` per write from `VaultRootKey` using `Salt(vault_id ‖ gen)` and `Info(purpose ‖ rev_id)` | Deterministically re-derives `SubKey` from authenticated `KFR1` header and zeroizes after use | 4 isolated domains: `ItemRevision`, `AttachmentChunk`, `LocalIndex`, `BackupArchive` |
 | **X-Wing HPKE**<br>ML-KEM-768 + X25519 + SHA3-256 | Post-quantum hybrid pairing KEM | Existing device seals `Secret Key` + `KFW1` to the new device's ephemeral public key once | New device checks TTL and single-use lock, opens payload, then **destroys** ephemeral seed | PK `1216 B` · Enc `1120 B`<br>Byte-compatible with Apple CryptoKit `XWingMLKEM768X25519` |
-| **ECDSA P-256 + ML-DSA-65**<br>FIPS 186 / FIPS 204 | Classical + post-quantum dual signatures | Signs device grants, membership changes & checkpoints with both keys | Requires **both signatures** and exact domain-separation `context` to verify | P-256 hardware-backed where available; ML-DSA-65 PK `1952 B`, Sig `3309 B` |
+| **ECDSA P-256 + ML-DSA-65**<br>FIPS 186 / FIPS 204 | Dual-signature verification in the core | The verifier checks both signatures and their context. | Enforcement for device authorization and checkpoints still needs end-to-end verification. | P-256 hardware-backed where available; ML-DSA-65 PK `1952 B`, Sig `3309 B` |
 | **`KFNM1` Bridge**<br>ECDH P-256 + HKDF + AES-256-GCM | Browser ↔ Native Host / Desktop tunnel | Ephemeral P-256 handshake + monotonic 64-bit `seq` | One-time pairing code, mutual reconnect proofs, exact domain match | Windows named pipe, Mac loopback or Unix socket |
 | **SHA-256**<br>FIPS 180-4 | Content addressing & checksums | ① `ObjectId = SHA-256(KFR1)`<br>② 24-bit Emergency Kit checksum<br>③ 6-group pairing fingerprint | Verifies `SHA-256(bytes) == ObjectId` before opening; detects any 1-char typo in `KF1-...` | 32B digest; unambiguous 32-char alphabet (omits `0/O/1/I/L`) |
 | **TOTP (HMAC-SHA1/256)**<br>RFC 6238 | Offline 2FA codes | Base32 seed sealed inside `KFR1` alongside account fields | Computed strictly offline in RAM after unlock | 30s period, zero network calls |
@@ -145,8 +145,8 @@ flowchart TB
     OK -->|Relay only| H2
 ```
 
-- **Even a Fully Compromised Sync Hub Cannot Decrypt, Forge, or Silently Withhold Data**: `server/syncd` only verifies a constant-time device service token, stores opaque `sp_...` directories and immutable `.kfobj` blobs (append-only `PUT`, no overwrite/delete), and never receives your Master Password or Secret Key. Any bit flip fails `SHA-256` or GCM AAD; omitted intermediate revisions trigger `MissingParent`; hub-only sync is always honestly shown as **"Synced via Hub · Unverified"** until verified directly with a trusted peer.
-- **No Silent Last-Write-Wins (LWW) Data Loss**: Concurrent offline edits on two devices always produce `PreserveBranches` regardless of arrival order, letting you compare fields side-by-side and write an explicit 2-parent merge revision (`parents = [revA, revB]`).
+- **Before upgrading** back up the data directory and update the hub first. A different key envelope pauses sync unless it follows a known local password change. Changing a password does not revoke a device. See [offline backup and restore](server/syncd/README.md).
+- Concurrent item edits retain their branches. Tied timestamps use raw revision IDs to choose the initial view. Confirm a merge to resolve a conflict.
 
 ---
 
@@ -155,7 +155,7 @@ flowchart TB
 | Compromise Scenario | What an Attacker Obtains | Why Secrets & Integrity Remain Protected |
 | :--- | :--- | :--- |
 | **Local sandbox / vault directory copied** | `root-key.kfwrap`, `objects/<sha256>.kfobj`, local display name | All records are AES-256-GCM ciphertext with hashed filenames; missing both `P` and OS-protected `K` |
-| **Synology NAS / self-hosted hub compromised** | Opaque `sp_...` IDs, immutable `.kfobj` blobs, device relay token | Hub has no `P`, `K`, or `VRK`; tampering fails GCM; withheld history triggers `MissingParent` and fails peer checkpoint verification |
+| **Synology NAS / self-hosted hub compromised** | Opaque `sp_...` IDs, immutable `.kfobj` blobs, device relay token | The hub stores ciphertext. Clients check the records they receive and pause if a parent is missing. An entire branch can be absent without leaving a gap. Compare with another trusted device or backup. |
 | **LAN traffic sniffed or replayed** | `KFS1` ciphertext frames, one-time `X-Wing HPKE` payload | End-to-end encrypted; pairing requires 6-group fingerprint check, short TTL, single-use lock & post-quantum KEM |
 | **Master Password `P` alone guessed/leaked** | Master Password `P` | Cannot derive `UnlockKey` without the 256-bit `Secret Key (K)` |
 | **Paper Emergency Kit (`KF1-...`) alone lost** | 256-bit `Secret Key (K)` | Contains neither Master Password `P` nor vault ciphertext |

@@ -1296,7 +1296,7 @@ class VaultController(
         revisionIDBase64 = Base64.getEncoder().encodeToString(RustCryptoCore.generateRootKey()),
         authorDeviceName = currentDeviceDisplayName(),
         keyGeneration = activeProfile?.keyGeneration ?: oldItem.keyGeneration,
-        dualSignatureVerified = true
+        dualSignatureVerified = false
     )
 
     private fun mergeParentsForItem(item: LoginItem): List<ByteArray> {
@@ -1603,7 +1603,7 @@ class VaultController(
             synchronized(this) {
                 if (currentProfileIdForSession(epoch) != profile.id ||
                     !storage.loadWrappedRootKey(profile.spaceIDString).contentEquals(original)) throw sessionEnded()
-                storage.saveWrappedRootKey(newEnvelope, profile.spaceIDString)
+                storage.rewrap(profile.spaceIDString, original, newEnvelope)
                 runCatching { deviceUnlock(profile)?.remove() }
                 passwordVerifiedAt = QuickPolicy.now()
             }
@@ -2209,7 +2209,7 @@ class VaultController(
             revisionIDBase64 = Base64.getEncoder().encodeToString(revBytes),
             authorDeviceName = currentDeviceDisplayName(),
             keyGeneration = profile.keyGeneration,
-            dualSignatureVerified = true
+            dualSignatureVerified = false
         )
 
         return persistSealedUpdate(
@@ -3226,7 +3226,7 @@ class VaultController(
             revisionIDBase64 = Base64.getEncoder().encodeToString(revBytes),
             authorDeviceName = currentDeviceDisplayName(),
             keyGeneration = profile.keyGeneration,
-            dualSignatureVerified = true
+            dualSignatureVerified = false
         )
 
         val saved = persistSealedUpdate(
@@ -3437,7 +3437,10 @@ class VaultController(
             synologyEndpoint = endpointUrl.trim(),
             synologyToken = authToken
         )
-        syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB)
+        val summary = syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB)
+        if (summary.missingParentHex != null || _uiState.value.vaults.isEmpty()) {
+            throw TransportException(localizedText("sync.restoreIncomplete"))
+        }
         return profile
     }
 
@@ -3481,12 +3484,16 @@ class VaultController(
             authTokenProvider = { hub.authToken }
         )
         try {
-            runCatching { storage.loadWrappedRootKey(profile.spaceIDString) }.getOrNull()?.let { wrap ->
-                client.putRootWrap(wrap)
-            }
+            storage.uploadWrap(profile.spaceIDString, client)
+            if (!_uiState.value.isUnlocked || activeProfile?.id != profile.id) return
             syncWithTransport(client, SyncChannelKind.SYNOLOGY_HUB)
         } catch (e: Exception) {
             if (!_uiState.value.isUnlocked || activeProfile?.id != profile.id) return
+            if (e.message in setOf("sync.wrapConflict", "sync.unsupportedRecord", "sync.invalidHistory", "sync.inventoryLimit")) {
+                val message = localizedText(e.message.orEmpty())
+                _uiState.update { it.copy(lastErrorMessage = message, syncActivityLog = listOf(message)) }
+                return
+            }
             updateProfileFields(profile.id) { latest ->
                 val latestHub = latest.synologyHub ?: return@updateProfileFields latest
                 latest.copy(synologyHub = latestHub.copy(isSimulatedOffline = true))
@@ -3527,6 +3534,7 @@ class VaultController(
                 storage.loadProfiles(secretStore).firstOrNull { it.id == profile.id }?.pendingHubCount
             }.getOrNull() ?: profile.pendingHubCount
             val localDigest = storage.objectsDigest(profile.spaceIDString)
+            storage.uploadWrap(profile.spaceIDString, client)
             val summary = runCatching { client.fetchSummary() }.getOrNull()
             if (summary != null && summary.object_digest == localDigest && summary.has_root_wrap) {
                 if (_uiState.value.isUnlocked) return@withLock null
@@ -3543,9 +3551,6 @@ class VaultController(
                 val notice = KeyfoldI18n.tr(appContext, "sync.lockedSyncDone", "up" to 0, "down" to 0)
                 _uiState.update { it.copy(lockedSyncNotice = notice) }
                 return@withLock (0 to 0)
-            }
-            runCatching { storage.loadWrappedRootKey(profile.spaceIDString) }.getOrNull()?.let { wrap ->
-                client.putRootWrap(wrap)
             }
             val result = SyncEngine.syncBlindWhileLocked(
                 transport = client,
@@ -3575,7 +3580,11 @@ class VaultController(
             )
             _uiState.update { it.copy(lockedSyncNotice = notice) }
             result.uploaded to result.downloaded
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e.message == "sync.wrapConflict" && !_uiState.value.isUnlocked && activeProfile?.id == profile.id) {
+                _uiState.update { it.copy(lockedSyncNotice = localizedText("sync.wrapConflict")) }
+                return@withLock null
+            }
             if (!_uiState.value.isUnlocked) {
                 updateProfileFields(profile.id) { latest ->
                     val latestHub = latest.synologyHub ?: return@updateProfileFields latest

@@ -44,6 +44,10 @@ use crate::sync::{
 };
 use crate::synology::SynologyHubClient;
 
+crate::models::redact_debug!(
+    SaveItemInput, OtpImportResult, StoredMigrationPreview, CommittedMigrationSource, VaultSnapshot,
+);
+
 /// Lightweight public metadata for passkey discovery queries (`F323`), avoiding O(N^2)
 /// full `LoginItem` deep cloning and keeping passwords / private keys out of query results.
 #[derive(Clone, Debug)]
@@ -115,7 +119,7 @@ impl Drop for SyncRunGuard<'_> {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveItemInput {
     pub existing_id: Option<String>,
@@ -190,7 +194,7 @@ pub(crate) struct LiveTotp {
     expires_at_ms: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OtpImportResult {
     pub secret: String,
@@ -204,7 +208,7 @@ pub struct OtpImportResult {
     pub remaining_seconds: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultSnapshot {
     pub quick_unlock: device_unlock::Status,
@@ -256,7 +260,7 @@ impl VaultSnapshot {
 
 /// Server-side session-bound migration preview stored strictly in Rust RAM so Passkey
 /// private keys never enter WebView JS and stale previews cannot cross lock/identity switch.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct StoredMigrationPreview {
     pub preview_id: String,
     selection_id: String,
@@ -273,7 +277,7 @@ pub struct StoredMigrationPreview {
 /// active unlocked session, bound to its exact path, SHA-256 digest, OS file identity (`F851`),
 /// session epoch, and profile. Cleared on lock, identity switch, new preview request, preview
 /// clear, next commit, or manual shred.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CommittedMigrationSource {
     pub shred_token: String,
     pub session_epoch: u64,
@@ -409,6 +413,20 @@ impl Drop for MigrationPreviewRequest<'_> {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredRecord<'a, T> {
+    schema_version: i64,
+    min_writer_version: i64,
+    #[serde(flatten)]
+    value: &'a T,
+}
+
+fn stored_bytes<T: serde::Serialize>(value: &T) -> serde_json::Result<Vec<u8>> {
+    let version = keyfold_migration::stored::VERSION;
+    serde_json::to_vec(&StoredRecord { schema_version: version, min_writer_version: version, value })
+}
+
 impl VaultController {
     pub fn open(
         vault_dir: PathBuf,
@@ -416,7 +434,7 @@ impl VaultController {
         ipc_endpoint_override: Option<String>,
     ) -> Result<Arc<Self>, String> {
         let storage = EncryptedVaultStorage::open(vault_dir.clone())?;
-        let profiles = storage.load_profiles().unwrap_or_default();
+        let profiles = storage.load_profiles()?;
         let selected = profiles.first().map(|p| p.id.clone());
         let ipc_endpoint = ipc_endpoint_override.unwrap_or_else(|| {
             keyfold_native_host::desktop_ipc::default_desktop_ipc_endpoint(&vault_dir)
@@ -1775,7 +1793,7 @@ impl VaultController {
         {
             return Err(device_unlock::FAILED.into());
         }
-        self.storage.save_wrapped_root_key(&space_id, &out_bytes)?;
+        self.storage.rewrap(&space_id, &existing_bytes, &out_bytes)?;
         let _ = device_unlock::remove(self.storage.root_dir(), &vid);
         st.password_verified_at = device_unlock::now();
         Ok(())
@@ -2616,7 +2634,7 @@ impl VaultController {
             object_id_hex: String::new(),
             author_device_name: self.device_name.clone(),
             key_generation: profile.key_generation,
-            dual_signature_verified: true,
+            dual_signature_verified: false,
             head_revision_ids: Vec::new(),
             resolved_endpoint: None,
         })
@@ -2645,7 +2663,7 @@ impl VaultController {
             parents,
             author: DeviceId(dev_id),
         };
-        let payload = serde_json::to_vec(record).map_err(|e| format!("序列化保险库失败：{e}"))?;
+        let payload = stored_bytes(record).map_err(|e| format!("序列化保险库失败：{e}"))?;
         let sealed = SealedRecord::seal(root_key, header, &payload)
             .map_err(|e| format!("加密封装保险库失败：{e:?}"))?;
         let sealed_bytes = sealed.to_bytes().map_err(|e| format!("无法保存加密记录（{e:?}）。"))?;
@@ -2683,7 +2701,7 @@ impl VaultController {
             parents,
             author: DeviceId(dev_id),
         };
-        let payload = serde_json::to_vec(item).map_err(|e| format!("序列化条目失败：{e}"))?;
+        let payload = stored_bytes(item).map_err(|e| format!("序列化条目失败：{e}"))?;
         let sealed = SealedRecord::seal(root_key, header, &payload)
             .map_err(|e| format!("加密封装条目失败：{e:?}"))?;
         let sealed_bytes = sealed.to_bytes().map_err(|e| format!("无法保存加密记录（{e:?}）。"))?;
@@ -3222,7 +3240,7 @@ impl VaultController {
         updated.object_id_hex = String::new();
         updated.author_device_name = self.device_name.clone();
         updated.key_generation = profile.key_generation;
-        updated.dual_signature_verified = true;
+        updated.dual_signature_verified = false;
         updated.head_revision_ids = Vec::new();
 
         self.persist_sealed_update_locked(
@@ -3570,7 +3588,7 @@ impl VaultController {
             object_id_hex: String::new(),
             author_device_name: self.device_name.clone(),
             key_generation: profile.key_generation,
-            dual_signature_verified: true,
+            dual_signature_verified: false,
             head_revision_ids: Vec::new(),
             resolved_endpoint: None,
         };
@@ -3918,7 +3936,7 @@ impl VaultController {
             ex.object_id_hex = String::new();
             ex.author_device_name = self.device_name.clone();
             ex.key_generation = profile.key_generation;
-            ex.dual_signature_verified = true;
+            ex.dual_signature_verified = false;
             ex.head_revision_ids = Vec::new();
             (ex, prev)
         } else {
@@ -3959,7 +3977,7 @@ impl VaultController {
                 object_id_hex: String::new(),
                 author_device_name: self.device_name.clone(),
                 key_generation: profile.key_generation,
-                dual_signature_verified: true,
+                dual_signature_verified: false,
                 head_revision_ids: Vec::new(),
                 resolved_endpoint: None,
             };
@@ -4092,7 +4110,7 @@ impl VaultController {
         item.object_id_hex = String::new();
         item.author_device_name = self.device_name.clone();
         item.key_generation = profile.key_generation;
-        item.dual_signature_verified = true;
+        item.dual_signature_verified = false;
         item.head_revision_ids = Vec::new();
         self.persist_sealed_update_locked(
             &mut st,
@@ -4235,7 +4253,7 @@ impl VaultController {
         item.object_id_hex = String::new();
         item.author_device_name = self.device_name.clone();
         item.key_generation = profile.key_generation;
-        item.dual_signature_verified = true;
+        item.dual_signature_verified = false;
         item.head_revision_ids = Vec::new();
         self.persist_sealed_update_locked(&mut st, item, prev_rev, None, true, None)
     }
@@ -4501,7 +4519,7 @@ impl VaultController {
             author: DeviceId(dev_id),
         };
         let payload =
-            serde_json::to_vec(&input).map_err(|e| format!("序列化条目失败：{e}"))?;
+            stored_bytes(&input).map_err(|e| format!("序列化条目失败：{e}"))?;
         let sealed = SealedRecord::seal(root_key, header, &payload)
             .map_err(|e| format!("加密封装条目失败：{e:?}"))?;
         let sealed_bytes = sealed
@@ -5165,7 +5183,7 @@ impl VaultController {
                 parents: RecordParents::Edit(RevisionId(base_rev)),
                 author: DeviceId(local_dev),
             },
-            &serde_json::to_vec(&local_branch).map_err(|e| e.to_string())?,
+            &stored_bytes(&local_branch).map_err(|e| e.to_string())?,
         )
         .map_err(|e| format!("封装分支 A 失败：{e:?}"))?;
         let sealed_b = SealedRecord::seal(
@@ -5178,7 +5196,7 @@ impl VaultController {
                 parents: RecordParents::Edit(RevisionId(base_rev)),
                 author: DeviceId(remote_dev),
             },
-            &serde_json::to_vec(&remote_branch).map_err(|e| e.to_string())?,
+            &stored_bytes(&remote_branch).map_err(|e| e.to_string())?,
         )
         .map_err(|e| format!("封装分支 B 失败：{e:?}"))?;
 
@@ -5336,7 +5354,7 @@ impl VaultController {
             object_id_hex: String::new(),
             author_device_name: self.device_name.clone(),
             key_generation: profile.key_generation,
-            dual_signature_verified: true,
+            dual_signature_verified: false,
             head_revision_ids: Vec::new(),
             resolved_endpoint: None,
         };
@@ -5493,13 +5511,16 @@ impl VaultController {
             Some(endpoint_url.trim().to_string()),
             Some(auth_token.to_string()),
         )?;
-        let _ = self.sync_with_transport::<_, fn(&[String], &str) -> Result<CheckpointOutcome, String>>(
+        let summary = self.sync_with_transport::<_, fn(&[String], &str) -> Result<CheckpointOutcome, String>>(
             &client,
             SyncChannelKind::SynologyHub,
             None,
             None,
             None,
-        );
+        )?;
+        if summary.missing_parent_hex.is_some() || self.snapshot()?.vaults.is_empty() {
+            return Err("sync.restoreIncomplete".into());
+        }
         Ok(profile)
     }
 
@@ -5556,9 +5577,7 @@ impl VaultController {
             (p, h, st.session_epoch)
         };
         let client = SynologyHubClient::new(&hub.endpoint_url, &profile.space_id(), &hub.auth_token)?;
-        if let Ok(wrap) = self.storage.load_wrapped_root_key(&profile.space_id()) {
-            let _ = client.put_root_wrap(&wrap);
-        }
+        self.storage.upload_wrap(&profile.space_id(), &client)?;
         match self.sync_with_transport::<_, fn(&[String], &str) -> Result<CheckpointOutcome, String>>(
             &client,
             SyncChannelKind::SynologyHub,
@@ -5630,6 +5649,7 @@ impl VaultController {
         let run_res: Result<BlindSyncResult, String> = (|| {
             let client = client?;
             let local_digest = self.storage.objects_digest_hex(&space_id);
+            self.storage.upload_wrap(&space_id, &client)?;
             if let Ok(summary) = client.fetch_summary()
                 && summary.object_digest == local_digest
                 && summary.has_root_wrap
@@ -5640,9 +5660,6 @@ impl VaultController {
                     skipped: summary.object_count,
                     object_digest: local_digest,
                 });
-            }
-            if let Ok(wrap) = self.storage.load_wrapped_root_key(&space_id) {
-                let _ = client.put_root_wrap(&wrap);
             }
             run_blind_sync_while_locked(
                 &client,
@@ -6088,13 +6105,16 @@ fn active_profile_mut(st: &mut VaultState) -> Option<&mut IdentityProfile> {
 }
 
 fn merge_parents_for_vault(vault: &VaultRecord) -> RecordParents {
+    if let Some(primary) = vault.revision_id_bytes() {
+        if let Some(other) = vault.head_revision_ids.iter().find(|h| **h != primary) {
+            return RecordParents::Merge(RevisionId(primary), RevisionId(*other));
+        }
+        return RecordParents::Edit(RevisionId(primary));
+    }
     match vault.head_revision_ids.as_slice() {
         [a, b, ..] if a != b => RecordParents::Merge(RevisionId(*a), RevisionId(*b)),
         [a, ..] => RecordParents::Edit(RevisionId(*a)),
-        [] => vault
-            .revision_id_bytes()
-            .map(|r| RecordParents::Edit(RevisionId(r)))
-            .unwrap_or(RecordParents::Genesis),
+        [] => RecordParents::Genesis,
     }
 }
 

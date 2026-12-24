@@ -120,16 +120,18 @@ class SynologyHubClient(
         }
     }
 
-    suspend fun putRootWrap(envelope: ByteArray) = withContext(Dispatchers.IO) {
+    suspend fun putRootWrap(envelope: ByteArray, predecessors: String = "") = withContext(Dispatchers.IO) {
         val token = authTokenProvider()
         val req = Request.Builder()
             .url("$normalizedBase/v0/spaces/$spaceId/root-wrap")
             .header("Authorization", "Bearer $token")
+            .apply { if (predecessors.isNotEmpty()) header("If-Match", predecessors) }
             .put(envelope.toRequestBody(octetStream))
             .build()
         httpClient.newCall(req).execute().use { resp ->
             when (resp.code) {
                 201, 204 -> Unit
+                412 -> throw SynologyHubException(412, "sync.wrapConflict")
                 401, 403 -> throw SynologyHubException(resp.code, "自建中心设备凭证未授权 (${resp.code})")
                 else -> throw SynologyHubException(resp.code, "上传加密根密钥封装失败 (HTTP ${resp.code})")
             }
@@ -147,6 +149,7 @@ class SynologyHubClient(
             if (resp.code == 404) throw TransportException("自建中心尚无该身份的 root-wrap")
             validateHttp(resp.code)
             val body = readCapped(resp, 256)
+            if (!KeyfoldNative.wrapMatchesSpace(body, spaceId.toByteArray())) throw TransportException("sync.invalidHistory")
             body
         }
     }

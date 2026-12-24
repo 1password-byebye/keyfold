@@ -5,10 +5,11 @@
 //! - Master Password + 256-bit Secret Key -> Argon2id v1.3 (mandatory secret K) -> Ephemeral Unlock Key
 //! - Unlock Key -> AES-256-GCM authenticated unwrap -> 256-bit random Vault Root Key
 //! - Vault Root Key -> HKDF-SHA-256 purpose/generation/revision isolation -> AES-256-GCM records
-//! - Device authorization & record provenance -> Dual Signature (P-256 + FIPS 204 ML-DSA-65)
+//! - Dual-signature primitives (P-256 + FIPS 204 ML-DSA-65) require explicit protocol integration.
 //! - Face-to-face device pairing -> X-Wing HPKE (X25519 + ML-KEM-768 + SHA-256 + AES-256-GCM)
 //! - All secret buffers zeroize on drop and print `[REDACTED]` in `Debug`.
 
+pub mod batch;
 pub mod codec;
 pub mod envelope;
 pub mod error;
@@ -21,6 +22,7 @@ mod psl_rules;
 pub mod quick_unlock;
 pub mod signing;
 pub mod totp;
+pub mod wrap_history;
 
 pub use envelope::{RecordHeader, RecordKind, RecordParents, SealedRecord, WrappedRootKey};
 pub use error::CryptoError;
@@ -178,6 +180,8 @@ mod tests {
 
         let encoded = wrapped.to_bytes().unwrap();
         let decoded = WrappedRootKey::from_bytes(&encoded).unwrap();
+        assert!(wrap_history::matches_space(&encoded, &vault_id.to_space_id_string()));
+        assert!(!wrap_history::matches_space(&encoded, &other_vault.to_space_id_string()));
         let opened = decoded
             .open_with_password("origami-cedar-vault-2026!", &sk, vault_id)
             .unwrap();

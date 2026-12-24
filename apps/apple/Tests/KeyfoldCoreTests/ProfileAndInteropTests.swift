@@ -1,5 +1,6 @@
+import CryptoKit
 import Foundation
-import KeyfoldCore
+@testable import KeyfoldCore
 import Testing
 
 @Test func androidItemPreservesDatesAndCustomFields() throws {
@@ -74,4 +75,45 @@ import Testing
     #expect(loaded.first?.synologyHub == hub)
     #expect(loaded.first?.defaultAccountIDs == profile.defaultAccountIDs)
     #expect(try storage.listSealedObjectIDs(spaceID: profile.spaceIDString).isEmpty)
+}
+
+@Test func authenticatedHistoryAndUpgradeGuardsUseRust() throws {
+    let a = Data(repeating: 5, count: 32)
+    let b = Data(repeating: 225, count: 32)
+    let date = Date(timeIntervalSince1970: 1_700_000_000.123)
+    #expect(RustCryptoCore.headFirst(date, a, date, b))
+    #expect(!RustCryptoCore.headFirst(date, b, date, a))
+    let scope = Data(count: 32)
+    let child = b + Data([1]) + a
+    let root = a + Data([0])
+    #expect(try RustCryptoCore.graphHeads(scope + child) == Data([1]) + a)
+    #expect(try RustCryptoCore.graphHeads(scope + child + root) == Data([0]) + b)
+    #expect(throws: (any Error).self) { try RustCryptoCore.graphHeads(scope + root + root) }
+    let history = try RustCryptoCore.wrapHistory(Data(), current: a, next: b)
+    #expect(try RustCryptoCore.wrapHistory(history, current: b).count == 66)
+    #expect(try RustCryptoCore.wrapHistory(history, current: a).isEmpty)
+    #expect(RustCryptoCore.supportsRecord(Data(#"{"recordType":"item"}"#.utf8)))
+    #expect(!RustCryptoCore.supportsRecord(Data(#"{"recordType":"item","futureLabel":"v2"}"#.utf8)))
+    #expect(!RustCryptoCore.supportsRecord(Data(#"{"recordType":"vault","schemaVersion":1,"minWriterVersion":2}"#.utf8)))
+}
+
+@Test func restartFinishesPartialObjectBatch() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try EncryptedVaultStorage(rootDirectory: root)
+    var batch = try store.beginBatch(spaceID: "fixture")
+    for text in ["first", "second"] {
+        let data = Data(text.utf8)
+        try store.stage(data, id: Data(SHA256.hash(data: data)).hexLowercased, in: &batch)
+    }
+    #expect(try store.listSealedObjectIDs(spaceID: "fixture").isEmpty)
+    let marker = try RustCryptoCore.batchManifest(Data(batch.ids.joined(separator: "\n").utf8), reading: false)
+    try marker.write(to: batch.directory.appendingPathComponent("commit"), options: .atomic)
+    let name = try #require(batch.ids.first) + ".kfobj"
+    try FileManager.default.moveItem(at: batch.directory.appendingPathComponent(name),
+        to: batch.directory.deletingLastPathComponent().appendingPathComponent(name))
+    let reopened = try EncryptedVaultStorage(rootDirectory: root)
+    #expect(try reopened.listSealedObjectIDs(spaceID: "fixture") == batch.ids.sorted())
+    #expect(try reopened.loadAllSealedObjects(spaceID: "fixture").count == 2)
+    #expect(!FileManager.default.fileExists(atPath: batch.directory.path))
 }

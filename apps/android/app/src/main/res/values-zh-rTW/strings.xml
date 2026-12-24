@@ -876,6 +876,8 @@
     <string name="kf_sync_hubUnbindBtn">解除綁定</string>
     <string name="kf_sync_hubUnbound">未綁定</string>
     <string name="kf_sync_hubZeroKnowledge">同步中心只儲存加密後的資料，無法查看你的密碼。</string>
+    <string name="kf_sync_invalidHistory">記錄歷史不一致。同步已暫停，請核對其他裝置或備份。</string>
+    <string name="kf_sync_inventoryLimit">歷史物件或分頁數量已達同步上限。請保留本機副本，先做離線備份。</string>
     <string name="kf_sync_lanDesc">將兩台裝置連上同一網路，輸入另一台裝置上顯示的 IP 位址和連接埠。</string>
     <string name="kf_sync_lanListening">本機連接埠 {port}</string>
     <string name="kf_sync_lanSyncNow">手動連接裝置</string>
@@ -892,6 +894,7 @@
     <string name="kf_sync_pairTabRecv">從其他裝置接收</string>
     <string name="kf_sync_pairTabSend">同步至其他裝置</string>
     <string name="kf_sync_resolved">所選版本已儲存</string>
+    <string name="kf_sync_restoreIncomplete">身分已解鎖，記錄尚未完整復原。請保留備份並核對同步中心。</string>
     <string name="kf_sync_state_conflict">有不同版本待確認</string>
     <string name="kf_sync_state_gap">缺少部分記錄，同步已暫停</string>
     <string name="kf_sync_state_hubOffline">同步中心離線，變更已儲存在本機</string>
@@ -904,8 +907,10 @@
     <string name="kf_sync_subtitle">可以直接與同一網路上的裝置同步，也可以使用自己的同步中心。</string>
     <string name="kf_sync_tab">同步</string>
     <string name="kf_sync_title">同步</string>
+    <string name="kf_sync_unsupportedRecord">記錄格式不受支援。請更新 Keyfold 後重試，原始資料已保留。</string>
     <string name="kf_sync_whileLockedSub">允許已配對裝置與同步中心在鎖定時雙向收發不可變密文。主金鑰不會載入記憶體，所有更新將在下次解鎖時完成解密與衝突核驗。</string>
     <string name="kf_sync_whileLockedTitle">鎖定時仍同步加密資料</string>
+    <string name="kf_sync_wrapConflict">本機與同步中心的解鎖資訊不同。同步已暫停，請核對改密記錄和備份。</string>
     <string name="kf_sync_xwingPair">裝置配對</string>
     <string name="kf_ui_accountOptions">帳號選項</string>
     <string name="kf_ui_autofillPreview">預覽自動填入</string>

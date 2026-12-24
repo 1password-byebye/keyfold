@@ -469,7 +469,7 @@ fn parse_json<T: DeserializeOwned>(req: &HttpRequest) -> Result<T, HttpResponse>
 fn api_result<T: serde::Serialize>(res: Result<T, String>) -> HttpResponse {
     match res {
         Ok(data) => HttpResponse::json_val(200, "OK", &json!({ "ok": true, "data": data })),
-        Err(err) if err.starts_with("shortcut.") || err == "extension.locked" || err == "settings.failed"
+        Err(err) if err.starts_with("sync.") || err.starts_with("shortcut.") || err == "extension.locked" || err == "settings.failed"
             || matches!(err.as_str(), crate::device_unlock::FAILED | crate::device_unlock::SETUP
                 | crate::device_unlock::EXPIRED | "quick.passwordFirst")
             || err == crate::vault::INVALID_DATABASE_ADDRESS || err == crate::vault::INVALID_SERVER_ADDRESS => HttpResponse::json_val(

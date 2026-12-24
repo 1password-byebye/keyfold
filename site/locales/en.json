@@ -141,12 +141,12 @@
         "body": "Domains, titles and usernames are encrypted too. File names are hashes of the ciphertext and reveal no website, account or item type."
       },
       {
-        "title": "Post-quantum pairing and dual signatures",
-        "body": "Device pairing uses X-Wing HPKE, and device authorization is signed with both ECDSA P-256 and ML-DSA-65, guarding against capture now and decryption by a quantum computer later."
+        "title": "Pairing a new device",
+        "body": "Pairing uses X-Wing HPKE. Compare the fingerprint on both devices before transferring key material."
       },
       {
         "title": "The sync server is untrusted",
-        "body": "A compromised NAS or server still cannot read plaintext. Tampering is rejected by hashing and authenticated encryption, and hidden history is caught by revision checks."
+        "body": "The hub stores ciphertext. Clients check the records they receive and pause if a parent is missing. An entire branch can be absent without leaving a gap. Compare with another trusted device or backup."
       },
       {
         "title": "Developer credentials stay out of AutoFill",
@@ -164,7 +164,7 @@
       ["AES-256-GCM<br><small>NIST SP 800-38D</small>", "Wrapping the root key and sealing every item revision", "256-bit key, a fresh random nonce each time, verify before decrypt"],
       ["HKDF-SHA-256<br><small>RFC 5869</small>", "Deriving an independent subkey for every write", "Separated by vault, key generation, purpose and revision"],
       ["X-Wing HPKE<br><small>ML-KEM-768 + X25519</small>", "Delivering key material when pairing a new device", "One-time key pair, valid for 3 minutes, destroyed after use"],
-      ["ECDSA P-256 + ML-DSA-65<br><small>FIPS 186 / FIPS 204</small>", "Dual signatures on device authorization and checkpoints", "Both signatures must verify"],
+      ["ECDSA P-256 + ML-DSA-65<br><small>FIPS 186 / FIPS 204</small>", "Dual-signature verification in the core", "The verifier checks both signatures and their context. Enforcement for device authorization and checkpoints still needs end-to-end verification."],
       ["ECDH P-256 + HKDF + AES-256-GCM", "Local encrypted tunnel between the browser extension, the <code>kf</code> command line and the desktop app", "No localhost port open, with anti-replay sequence numbers and a 6-digit verification code"],
       ["SHA-256<br><small>FIPS 180-4</small>", "Content addressing of ciphertext, emergency kit checksum, pairing fingerprints", "Received ciphertext is checked against its digest before processing"],
       ["TOTP<br><small>RFC 6238</small>", "Computing verification codes offline", "The seed is encrypted with the item, and codes are computed without any network access"]
@@ -173,7 +173,7 @@
     "threatCols": ["What is compromised", "What the attacker gets", "Why plaintext still stays out of reach"],
     "threats": [
       ["The whole vault folder is copied", "The encrypted root key wrap, ciphertext objects, local display names", "Everything is AES-256-GCM ciphertext under hashed file names, and both the master password and the system-protected Secret Key are missing"],
-      ["The Synology NAS or self-hosted server is breached", "Anonymous space identifiers, ciphertext objects, device access tokens", "The server has no master password, Secret Key or root key. Tampering is stopped by authenticated encryption, and dropped or hidden objects are exposed by history checks and direct device-to-device verification"],
+      ["The Synology NAS or self-hosted server is breached", "Anonymous space identifiers, ciphertext objects, device access tokens", "The hub stores ciphertext. Clients check the records they receive and pause if a parent is missing. An entire branch can be absent without leaving a gap. Compare with another trusted device or backup."],
       ["Local network traffic is intercepted or replayed", "Encrypted sync frames, one-time pairing ciphertext", "Data is end-to-end encrypted. Pairing uses a six-group fingerprint check against man-in-the-middle attacks, and the pairing code is short-lived and works once"],
       ["The master password leaks or is guessed", "The master password", "Without the 256-bit Secret Key the unlock key cannot be computed"],
       ["The paper emergency kit is lost", "The Secret Key", "The emergency kit holds neither the master password nor the ciphertext vault, so it cannot decrypt anything alone"],

@@ -1659,7 +1659,7 @@ mod tests {
             object_id_hex: String::new(),
             author_device_name: "Windows".into(),
             key_generation: 1,
-            dual_signature_verified: true,
+            dual_signature_verified: false,
             head_revision_ids: Vec::new(),
             resolved_endpoint: None,
         };

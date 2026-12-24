@@ -1298,7 +1298,7 @@ public final class VaultController: ObservableObject {
             revisionID: try RustCryptoCore.generateRootKey(),
             authorDeviceName: currentDeviceDisplayName(),
             keyGeneration: activeProfile?.keyGeneration ?? oldItem.keyGeneration,
-            dualSignatureVerified: true
+            dualSignatureVerified: false
         )
     }
 
@@ -1807,7 +1807,7 @@ public final class VaultController: ObservableObject {
               try storage.loadWrappedRootKey(spaceID: profile.spaceIDString) == existingEnvelope else {
             throw VaultActionError.locked
         }
-        try storage.saveWrappedRootKey(newEnvelope, spaceID: profile.spaceIDString)
+        try storage.rewrap(space: profile.spaceIDString, current: existingEnvelope, next: newEnvelope)
         try? keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
         passwordVerifiedAt = RustCryptoCore.quickNow
         refreshBiometricQuickUnlockFlag()
@@ -2311,7 +2311,7 @@ public final class VaultController: ObservableObject {
             revisionID: revBytes,
             authorDeviceName: currentDeviceDisplayName(),
             keyGeneration: profile.keyGeneration,
-            dualSignatureVerified: true
+            dualSignatureVerified: false
         )
 
         return try persistSealedUpdate(item, previousRevision: oldItem?.revisionID, deferRefresh: deferRefresh)
@@ -3168,7 +3168,7 @@ public final class VaultController: ObservableObject {
             revisionID: revBytes,
             authorDeviceName: currentDeviceDisplayName(),
             keyGeneration: profile.keyGeneration,
-            dualSignatureVerified: true
+            dualSignatureVerified: false
         )
 
         let saved = try persistSealedUpdate(
@@ -3391,10 +3391,13 @@ public final class VaultController: ObservableObject {
 
         do {
             // Upload encrypted 115B `KFW1` root wrap envelope (zero plaintext) so recovery works from hub.
-            if let wrappedRoot = try? storage.loadWrappedRootKey(spaceID: profile.spaceIDString) {
-                try await client.putRootWrap(wrappedRoot)
-            }
+            try await storage.uploadWrap(space: profile.spaceIDString, client: client)
+            guard isUnlocked, activeProfile?.id == profile.id else { return }
             _ = try await syncWithTransport(client, channel: .synologyHub)
+        } catch SyncEngineError.wrapConflict {
+            guard isUnlocked, activeProfile?.id == profile.id else { return }
+            lastErrorMessage = kfTr("sync.wrapConflict")
+            syncActivityLog = [kfTr("sync.wrapConflict")]
         } catch SyncEngineError.busy {
             lastErrorMessage = SyncEngineError.busy.localizedDescription
         } catch {
@@ -3446,6 +3449,7 @@ public final class VaultController: ObservableObject {
             let vaultStorage = try self.storage
             let preHubPending = (try? vaultStorage.loadProfiles(using: keychain).first(where: { $0.id == profile.id })?.pendingHubCount) ?? profile.pendingHubCount
             let localDigest = try vaultStorage.objectsDigest(spaceID: profile.spaceIDString)
+            try await vaultStorage.uploadWrap(space: profile.spaceIDString, client: client)
             if let summary = try? await client.fetchSummary(),
                summary.objectDigest == localDigest,
                summary.hasRootWrap {
@@ -3462,9 +3466,6 @@ public final class VaultController: ObservableObject {
                 }
                 lockedSyncNotice = kfTr("sync.lockedSyncDone", ["up": "0", "down": "0"])
                 return (0, 0)
-            }
-            if let wrappedRoot = try? vaultStorage.loadWrappedRootKey(spaceID: profile.spaceIDString) {
-                try await client.putRootWrap(wrappedRoot)
             }
             let result = try await SyncEngine.syncBlindWhileLocked(
                 transport: client,
@@ -3491,6 +3492,9 @@ public final class VaultController: ObservableObject {
                 "down": String(result.downloaded)
             ])
             return (result.uploaded, result.downloaded)
+        } catch SyncEngineError.wrapConflict {
+            if !isUnlocked, activeProfile?.id == profile.id { lockedSyncNotice = kfTr("sync.wrapConflict") }
+            return nil
         } catch {
             guard !isUnlocked else { return nil }
             updateProfileFields(profile.id) { latest in

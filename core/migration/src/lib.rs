@@ -15,6 +15,7 @@
 pub mod csv_parser;
 pub mod domain;
 pub mod json;
+pub mod stored;
 pub mod merge;
 pub mod providers;
 pub mod zip_inflate;

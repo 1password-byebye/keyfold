@@ -25,7 +25,9 @@ data class EmergencyKitDocumentPayload(
     val emergencyKitString: String,
     val groups: List<String>,
     val createdAtMs: Long = System.currentTimeMillis()
-)
+) {
+    override fun toString(): String = "EmergencyKitDocumentPayload([REDACTED])"
+}
 
 /**
  * Renders a printable A4 Indigo-21 offline Emergency Kit PDF using native Android `PdfDocument`.

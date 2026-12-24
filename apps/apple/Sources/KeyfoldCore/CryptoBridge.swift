@@ -131,6 +131,70 @@ public extension Data {
 
 /// Safe Swift 6 facade over the audited Rust `keyfold-crypto` & `keyfold-sync` core.
 public enum RustCryptoCore {
+    static let inventoryPages = Int(keyfold_inventory_pages())
+    static let inventoryIDs = Int(keyfold_inventory_ids())
+    static let recordVersion = keyfold_record_version()
+
+    static func supportsRecord(_ bytes: Data) -> Bool {
+        bytes.withUnsafeBytes { keyfold_record_supported($0.bindMemory(to: UInt8.self).baseAddress, bytes.count) == 1 }
+    }
+
+    static func headFirst(_ a: Date, _ left: Data, _ b: Date, _ right: Data) -> Bool {
+        guard left.count == 32, right.count == 32,
+              let first = Int64(exactly: (a.timeIntervalSince1970 * 1000).rounded()),
+              let second = Int64(exactly: (b.timeIntervalSince1970 * 1000).rounded()) else { return false }
+        return left.withUnsafeBytes { l in
+            right.withUnsafeBytes { r in
+                keyfold_head_first(first,
+                    l.bindMemory(to: UInt8.self).baseAddress,
+                    second,
+                    r.bindMemory(to: UInt8.self).baseAddress) == 1
+            }
+        }
+    }
+
+    static func wrapMatchesSpace(_ envelope: Data, space: String) -> Bool {
+        envelope.withUnsafeBytes { data in
+            Data(space.utf8).withUnsafeBytes { name in
+                keyfold_wrap_matches_space(data.bindMemory(to: UInt8.self).baseAddress, data.count,
+                    name.bindMemory(to: UInt8.self).baseAddress, name.count) == 1
+            }
+        }
+    }
+
+    static func batchManifest(_ data: Data, reading: Bool) throws -> Data {
+        var output = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let code = data.withUnsafeBytes {
+            keyfold_batch_manifest($0.bindMemory(to: UInt8.self).baseAddress, $0.count, reading ? 1 : 0, &output)
+        }
+        try check(code)
+        return takeDataAndFree(output)
+    }
+
+    static func graphHeads(_ input: Data) throws -> Data {
+        var output = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let code = input.withUnsafeBytes {
+            keyfold_graph_heads($0.bindMemory(to: UInt8.self).baseAddress, $0.count, &output)
+        }
+        try check(code)
+        return takeDataAndFree(output)
+    }
+
+    static func wrapHistory(_ history: Data, current: Data, next: Data = Data()) throws -> Data {
+        var result = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        let code = history.withUnsafeBytes { h in
+            current.withUnsafeBytes { old in
+                next.withUnsafeBytes { new in
+                    keyfold_wrap_history(h.bindMemory(to: UInt8.self).baseAddress, h.count,
+                        old.bindMemory(to: UInt8.self).baseAddress, old.count,
+                        new.bindMemory(to: UInt8.self).baseAddress, new.count, &result)
+                }
+            }
+        }
+        try check(code)
+        return takeDataAndFree(result)
+    }
+
     public static let recommendedMemoryKiB: UInt32 = 65_536 // 64 MiB (RFC 9106 §4)
     public static let recommendedIterations: UInt32 = 3
     public static let recommendedLanes: UInt32 = 4

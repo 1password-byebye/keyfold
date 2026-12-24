@@ -85,6 +85,11 @@ data class VaultRecord(
     val keyGeneration: Int = 1,
     @Transient val headRevisionIDs: List<ByteArray> = emptyList()
 ) {
+    override fun toString(): String = "VaultRecord([REDACTED])"
+
+    private val schemaVersion = KeyfoldNative.recordVersion()
+    private val minWriterVersion = schemaVersion
+
     val revisionID: ByteArray get() = Base64.getDecoder().decode(revisionIDBase64)
 
     @Suppress("USELESS_ELVIS")
@@ -120,6 +125,8 @@ data class SynologyHubConfig(
     val isSimulatedOffline: Boolean = false,
     val lastSyncedAtMs: Long? = null
 ) {
+    override fun toString(): String = "SynologyHubConfig([REDACTED])"
+
     val hostDisplay: String
         get() = try {
             val u = URI(endpointURL)
@@ -153,6 +160,8 @@ data class IdentityProfile(
     @Transient internal val lanLinks: Map<String, String>? = null,
     internal val sealedLocalSettings: String? = null
 ) {
+    override fun toString(): String = "IdentityProfile([REDACTED])"
+
     val syncWhileLocked: Boolean get() = syncWhileLockedRaw != false
     val vaultID: ByteArray get() = Base64.getDecoder().decode(vaultIDBase64)
     val localDeviceID: ByteArray get() = Base64.getDecoder().decode(localDeviceIDBase64)
@@ -244,6 +253,8 @@ data class ExtraField(
     val region: String = "",
     val postal: String = ""
 ) {
+    override fun toString(): String = "ExtraField([REDACTED])"
+
     fun editedValue(input: String): String = if (RustCryptoCore.preservesWhitespace(this)) input else input.trim()
 
     val displayPreview: String
@@ -263,6 +274,8 @@ data class FieldSection(
     val name: String = "",
     val fields: List<ExtraField> = emptyList()
 ) {
+    override fun toString(): String = "FieldSection([REDACTED])"
+
     val isUngrouped: Boolean get() = name.trim().isEmpty()
 }
 
@@ -305,6 +318,8 @@ data class DevCredentialMeta(
     val sslMode: String = "",
     val noteFormat: String = ""
 ) {
+    override fun toString(): String = "DevCredentialMeta([REDACTED])"
+
     @Suppress("USELESS_ELVIS")
     fun safe(): DevCredentialMeta = DevCredentialMeta(
         provider = provider ?: "",
@@ -433,9 +448,14 @@ data class LoginItem(
     val objectIDHex: String = "",
     val authorDeviceName: String = "Android",
     val keyGeneration: Int = 1,
-    val dualSignatureVerified: Boolean = true,
+    val dualSignatureVerified: Boolean = false,
     @Transient val headRevisionIDsBase64: List<String> = emptyList()
 ) {
+    override fun toString(): String = "LoginItem([REDACTED])"
+
+    private val schemaVersion = KeyfoldNative.recordVersion()
+    private val minWriterVersion = schemaVersion
+
     companion object {
         const val RECENTLY_DELETED_RETENTION_DAYS = 30
         const val RECENTLY_DELETED_RETENTION_MS = RECENTLY_DELETED_RETENTION_DAYS * 24L * 60L * 60L * 1000L
@@ -479,6 +499,7 @@ data class LoginItem(
         recordType = "item",
         id = id.lowercase(),
         vaultId = (vaultId ?: "").lowercase(),
+        dualSignatureVerified = false,
         itemKind = resolvedItemKind,
         domains = resolvedDomains,
         username = username ?: "",
@@ -628,7 +649,9 @@ data class ConflictBranch(
     val itemTitle: String,
     val domain: String,
     val branches: List<LoginItem>
-)
+) {
+    override fun toString(): String = "ConflictBranch([REDACTED])"
+}
 
 enum class SyncChannelKind { PEER_DIRECT, SYNOLOGY_HUB }
 
@@ -682,7 +705,9 @@ data class CreatedIdentityReceipt(
     val profile: IdentityProfile,
     val emergencyKitString: String,
     val emergencyKitGroups: List<String>
-)
+) {
+    override fun toString(): String = "CreatedIdentityReceipt([REDACTED])"
+}
 
 /**
  * Holds sensitive key bytes strictly in memory and zeroes them explicitly on lock/wipe.

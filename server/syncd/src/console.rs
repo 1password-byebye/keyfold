@@ -326,7 +326,7 @@ input,select{{width:100%;padding:10px 12px;border:1px solid var(--line);border-r
           <button class="btn primary" onclick="downloadBackup()"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>导出盲密文归档 (.tar)</button>
         </h2>
         <p style="color:var(--sub);font-size:13px;margin:0 0 12px">
-          导出的 <code>.tar</code> 归档严格只包含加密后的 <code>.kfobj</code> 对象与 <code>root-key.kfwrap</code>，绝不包含设备令牌哈希或审计日志。配合群晖 Hyper Backup 异地备份也无需担心泄露明文。
+          网页备份上限为 128 MiB，包含所有空间的密文对象、根密钥包和清单。较大备份请停服或使用只读快照，通过 <code>keyfold-syncd --export-backup</code> 导出。保留上次成功的备份，另行保存对应的主密码和应急卡，定期在新目录试恢复。
         </p>
         <table>
           <thead><tr><th>匿名空间 ID</th><th>根密钥信封 (KFW1)</th><th>不可变密文对象</th><th>空间密文摘要</th><th>占用容量</th></tr></thead>
@@ -520,10 +520,10 @@ async function runIntegrityScrub(){{
   el.classList.remove('warn');
   if(r.healthy){{
     el.classList.add('ok');
-    el.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-checkCircle"/></svg>全盘完整性验证通过：共巡检 ${{r.spaces_checked}} 个空间、${{r.objects_checked}} 个密文对象、${{r.root_wraps_checked}} 个根密钥信封，0 处损坏或篡改。`;
+    el.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-checkCircle"/></svg>密文结构检查通过，共巡检 ${{r.spaces_checked}} 个空间、${{r.objects_checked}} 个密文对象、${{r.root_wraps_checked}} 个根密钥信封。请在可信设备上解密并核对最新版本。`;
   }}else{{
     el.classList.add('danger');
-    el.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-warning"/></svg>发现 ${{r.corrupted.length}} 处异常文件：${{esc(r.corrupted.join(', '))}}`;
+    el.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-warning"/></svg>发现 ${{r.corrupted.length}} 个异常位置，需核对 ${{esc(r.corrupted.join(', '))}}`;
   }}
 }}
 

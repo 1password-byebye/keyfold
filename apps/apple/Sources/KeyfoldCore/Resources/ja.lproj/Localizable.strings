@@ -873,6 +873,8 @@
 "sync.hubUnbindBtn" = "接続解除";
 "sync.hubUnbound" = "未接続";
 "sync.hubZeroKnowledge" = "サーバーには暗号化したデータのみが保存され、パスワードを読み取ることはできません。";
+"sync.invalidHistory" = "履歴に矛盾があるため同期を一時停止しました。別の端末またはバックアップと照合してください。";
+"sync.inventoryLimit" = "履歴の件数またはページ数が同期の上限を超えています。端末のデータを残し、オフラインでバックアップしてください。";
 "sync.lanDesc" = "両方の端末を同じネットワークに接続し、もう一方の端末に表示されるIPアドレスとポートを入力してください。";
 "sync.lanListening" = "この端末のポート {port}";
 "sync.lanSyncNow" = "手動で接続";
@@ -889,6 +891,7 @@
 "sync.pairTabRecv" = "ほかのデバイスから受け取る";
 "sync.pairTabSend" = "ほかのデバイスに同期";
 "sync.resolved" = "選択したバージョンを保存しました";
+"sync.restoreIncomplete" = "ロックを解除しましたが、レコードの復元は未完了です。バックアップを残し、同期先を確認してください。";
 "sync.state.conflict" = "異なるバージョンを確認";
 "sync.state.gap" = "一部の変更がないため同期を一時停止しました";
 "sync.state.hubOffline" = "サーバーはオフラインです。変更はこの端末に保存されています。";
@@ -901,8 +904,10 @@
 "sync.subtitle" = "同じネットワークの端末と直接同期するか、自分の同期サーバーを使えます。";
 "sync.tab" = "同期";
 "sync.title" = "同期";
+"sync.unsupportedRecord" = "未対応のレコード形式です。Keyfold を更新して再試行してください。元のデータは保持されています。";
 "sync.whileLockedSub" = "ロック中でもペアリング済み端末や同期サーバーと暗号文のみを自動送受信します。保管庫の鍵はメモリに読み込まれず、次回のロック解除時に復号・検証されます。";
 "sync.whileLockedTitle" = "ロック中も暗号化データを同期";
+"sync.wrapConflict" = "同期先とロック解除情報が異なります。同期を一時停止しました。パスワードの変更とバックアップを確認してください。";
 "sync.xwingPair" = "デバイスのペアリング";
 "ui.accountOptions" = "アカウントのオプション";
 "ui.autofillPreview" = "自動入力をプレビュー";

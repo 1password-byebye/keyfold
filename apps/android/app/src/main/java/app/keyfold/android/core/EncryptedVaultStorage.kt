@@ -32,11 +32,18 @@ class EncryptedVaultStorage(private val rootDir: File) {
     }
 
     private fun atomicWrite(target: File, data: ByteArray) {
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeBytes(data)
-        if (!tmp.renameTo(target)) {
-            target.writeBytes(data)
+        val parent = requireNotNull(target.parentFile)
+        parent.mkdirs()
+        val tmp = File.createTempFile("kf-", ".tmp", parent)
+        try {
+            tmp.outputStream().use { stream ->
+                stream.write(data)
+                stream.fd.sync()
+            }
+            // Same-directory atomic replacement. Propagate failure without touching the old file.
+            java.nio.file.Files.move(tmp.toPath(), target.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
             tmp.delete()
         }
     }
@@ -160,8 +167,74 @@ class EncryptedVaultStorage(private val rootDir: File) {
         atomicWrite(File(spaceDir(spaceId), "root-key.kfwrap"), envelope)
     }
 
+    private fun wrapHistory(space: String): ByteArray {
+        val path = File(spaceDir(space), "wrap-history")
+        return if (path.exists()) path.readBytes() else byteArrayOf()
+    }
+
+    internal fun rewrap(space: String, current: ByteArray, next: ByteArray) {
+        val history = KeyfoldNative.wrapHistory(wrapHistory(space), current, next)
+        atomicWrite(File(spaceDir(space), "wrap-history"), history)
+        saveWrappedRootKey(next, space)
+    }
+
+    internal suspend fun uploadWrap(space: String, client: SynologyHubClient) {
+        val envelope = loadWrappedRootKey(space)
+        val tags = KeyfoldNative.wrapHistory(wrapHistory(space), envelope, byteArrayOf())
+        client.putRootWrap(envelope, String(tags, Charsets.US_ASCII))
+    }
+
     fun loadWrappedRootKey(spaceId: String): ByteArray =
         File(spaceDir(spaceId), "root-key.kfwrap").readBytes()
+
+    internal inner class IncomingBatch(space: String) : java.io.Closeable {
+        val dir = File(objectsDir(space), ".batch-" + java.util.UUID.randomUUID())
+        val ids = mutableListOf<String>()
+        private var published = false
+
+        fun stage(bytes: ByteArray, id: String) {
+            if (RustCryptoCore.sha256(bytes).toHexLower() != id) throw TransportException("sync.invalidHistory")
+            if (ids.isEmpty() && !dir.mkdir()) throw java.io.IOException("settings.failed")
+            atomicWrite(File(dir, "$id.kfobj"), bytes)
+            ids.add(id)
+        }
+
+        fun commit() {
+            if (ids.isEmpty()) return
+            val marker = KeyfoldNative.batchManifest(ids.joinToString("\n").toByteArray(), false)
+            atomicWrite(File(dir, "commit"), marker)
+            published = true
+            resumeBatch(dir)
+        }
+
+        override fun close() {
+            if (!published) dir.deleteRecursively()
+        }
+    }
+
+    private fun resumeBatch(batch: File) {
+        val marker = File(batch, "commit").toPath()
+        val raw = try {
+            java.nio.file.Files.readAllBytes(marker)
+        } catch (_: java.nio.file.NoSuchFileException) {
+            return
+        }
+        val ids = KeyfoldNative.batchManifest(raw, true).toString(Charsets.US_ASCII).split('\n')
+        for (id in ids) {
+            val src = File(batch, "$id.kfobj")
+            val dst = File(batch.parentFile, "$id.kfobj")
+            val exists = dst.exists()
+            val bytes = (if (exists) dst else src).readBytes()
+            if (RustCryptoCore.sha256(bytes).toHexLower() != id) throw TransportException("sync.invalidHistory")
+            if (!exists) {
+                java.nio.file.Files.move(src.toPath(), dst.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } else {
+                java.nio.file.Files.deleteIfExists(src.toPath())
+            }
+        }
+        java.nio.file.Files.delete(marker)
+        batch.delete()
+    }
 
     fun saveSealedObject(bytes: ByteArray, objectIdHex: String, spaceId: String) {
         val target = File(objectsDir(spaceId), "$objectIdHex.kfobj")
@@ -182,17 +255,25 @@ class EncryptedVaultStorage(private val rootDir: File) {
      * - Propagates `AccessDeniedException` / `NotDirectoryException` / `IOException` when the objects directory
      *   or any parent directory is unreadable/untraversable OR when `.kfobj` attribute lookup fails.
      */
-    private fun listStrictKfobjPaths(spaceId: String): List<java.nio.file.Path> {
+    private fun listStrictKfobjPaths(spaceId: String, replay: Boolean = true): List<java.nio.file.Path> {
         val dirPath = File(File(File(rootDir, "spaces"), spaceId), "objects").toPath()
         val stream = try {
             java.nio.file.Files.newDirectoryStream(dirPath)
         } catch (_: java.nio.file.NoSuchFileException) {
             return emptyList()
         }
+        var rescan = false
         val paths = mutableListOf<java.nio.file.Path>()
         stream.use { ds ->
             for (entry in ds) {
                 val name = entry.fileName?.toString() ?: continue
+                if (replay && name.startsWith(".batch-")) {
+                    if (!java.nio.file.Files.isDirectory(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                        throw TransportException("sync.invalidHistory")
+                    }
+                    resumeBatch(entry.toFile())
+                    rescan = true
+                }
                 if (!name.endsWith(".kfobj")) continue
                 val attrs = java.nio.file.Files.readAttributes(
                     entry,
@@ -203,6 +284,7 @@ class EncryptedVaultStorage(private val rootDir: File) {
                 }
             }
         }
+        if (rescan) return listStrictKfobjPaths(spaceId, replay = false)
         paths.sortBy { it.fileName.toString() }
         return paths
     }

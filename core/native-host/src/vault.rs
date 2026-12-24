@@ -25,7 +25,7 @@ use keyfold_migration::domain::{
     domains_match_rank, normalize_domains, registrable_domain, suggest_platform_name,
     validate_normalized_host,
 };
-use keyfold_sync::{History, Parents as SyncParents, RevisionId as SyncRevision, Scope as SyncScope};
+use keyfold_sync::Scope as SyncScope;
 use sha2::{Digest, Sha256};
 
 use crate::json::{JsonValue, jstr, obj, parse_json};
@@ -88,6 +88,8 @@ impl BridgeVault {
 
     fn to_record_json(&self) -> JsonValue {
         obj(vec![
+            ("schemaVersion", JsonValue::Number(keyfold_migration::stored::VERSION)),
+            ("minWriterVersion", JsonValue::Number(keyfold_migration::stored::VERSION)),
             ("recordType", jstr("vault")),
             ("id", jstr(self.id.clone())),
             ("name", jstr(self.name.clone())),
@@ -106,7 +108,13 @@ impl BridgeVault {
     }
 }
 
-#[derive(Clone, Debug)]
+impl std::fmt::Debug for BridgeLoginItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BridgeLoginItem").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
 pub struct BridgeLoginItem {
     pub id: String,
     pub vault_id: String,
@@ -249,6 +257,8 @@ impl BridgeLoginItem {
         ])]);
 
         obj(vec![
+            ("schemaVersion", JsonValue::Number(keyfold_migration::stored::VERSION)),
+            ("minWriterVersion", JsonValue::Number(keyfold_migration::stored::VERSION)),
             ("recordType", jstr("item")),
             ("id", jstr(self.id.clone())),
             ("vaultId", jstr(self.vault_id.clone())),
@@ -359,9 +369,11 @@ impl VaultBridge {
             return;
         };
         let digest = compute_objects_dir_digest(&self.root_dir, &profile.space_id());
-        if digest != self.last_objects_digest
-            && let Ok((vaults, items)) = reconstruct_state(&self.root_dir, &profile, root_key)
-        {
+        if digest != self.last_objects_digest {
+            let Ok((vaults, items)) = reconstruct_state(&self.root_dir, &profile, root_key) else {
+                self.lock();
+                return;
+            };
             self.vaults = vaults;
             self.items = items;
             self.last_objects_digest = digest;
@@ -963,8 +975,10 @@ fn reconstruct_state(
     root_key: &VaultRootKey,
 ) -> Result<(Vec<BridgeVault>, Vec<BridgeLoginItem>), &'static str> {
     let obj_dir = root_dir.join("spaces").join(profile.space_id()).join("objects");
-    let Ok(entries) = fs::read_dir(&obj_dir) else {
-        return Ok((Vec::new(), Vec::new()));
+    let entries = match fs::read_dir(&obj_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), Vec::new())),
+        Err(_) => return Err("sync.invalidHistory"),
     };
 
     let vid = VaultId(profile.vault_id);
@@ -983,19 +997,33 @@ fn reconstruct_state(
 
     let mut by_vault: BTreeMap<String, Vec<OpenedVaultRec>> = BTreeMap::new();
     let mut by_item: BTreeMap<String, Vec<OpenedItemRec>> = BTreeMap::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
+    let mut revisions = std::collections::BTreeSet::new();
+    for entry in entries {
+        let path = entry.map_err(|_| "sync.invalidHistory")?.path();
+        if path.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with(".batch-"))
+            && path.join("commit").try_exists().map_err(|_| "sync.invalidHistory")?
+        {
+            // Only the desktop storage owner may resume a published transaction.
+            return Err("sync.invalidHistory");
+        }
         if path.extension().and_then(|s| s.to_str()) != Some("kfobj") {
             continue;
         }
-        let Some(oid_hex) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
-            continue;
-        };
-        let Ok(bytes) = fs::read(&path) else { continue };
-        let Ok(sealed) = SealedRecord::from_bytes(&bytes) else { continue };
-        let Ok(plain) = sealed.open(root_key, vid, key_gen) else { continue };
-        let Ok(text) = std::str::from_utf8(&plain) else { continue };
-        let Some(val) = parse_json(text) else { continue };
+        let oid_hex = path.file_stem().and_then(|s| s.to_str()).ok_or("sync.invalidHistory")?.to_owned();
+        let bytes = fs::read(&path).map_err(|_| "sync.invalidHistory")?;
+        if bytes_to_hex(&Sha256::digest(&bytes)) != oid_hex {
+            return Err("sync.invalidHistory");
+        }
+        let sealed = SealedRecord::from_bytes(&bytes).map_err(|_| "sync.invalidHistory")?;
+        let plain = sealed.open(root_key, vid, key_gen).map_err(|_| "sync.invalidHistory")?;
+        if !revisions.insert(*sealed.header.revision_id.as_bytes()) {
+            return Err("sync.invalidHistory");
+        }
+        if !keyfold_migration::stored::supported(&plain) {
+            return Err("sync.unsupportedRecord");
+        }
+        let text = std::str::from_utf8(&plain).map_err(|_| "sync.invalidHistory")?;
+        let val = parse_json(text).ok_or("sync.invalidHistory")?;
 
         match val.get_str("recordType") {
             Some("vault") => {
@@ -1087,14 +1115,15 @@ fn reconstruct_state(
         let heads = resolve_dag_heads(
             scope,
             &recs.iter().map(|r| (r.rev, r.parents)).collect::<Vec<_>>(),
-        );
+        )?;
         let head_recs: Vec<BridgeVault> = recs
             .into_iter()
             .filter(|r| heads.contains(&r.rev))
             .map(|r| r.vault)
             .collect();
-        let active: Vec<BridgeVault> = head_recs.into_iter().filter(|v| !v.is_deleted).collect();
-        if let Some(best) = active.into_iter().max_by_key(|v| v.updated_at_ms) {
+        if let Some(best) = head_recs.into_iter().min_by(|a, b| keyfold_sync::head_order(
+            (a.updated_at_ms as i64, &a.revision_id), (b.updated_at_ms as i64, &b.revision_id)
+        )) && !best.is_deleted {
             resolved_vaults.push(best);
         }
     }
@@ -1102,21 +1131,10 @@ fn reconstruct_state(
         b.is_default
             .cmp(&a.is_default)
             .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
     });
-    if !resolved_vaults.is_empty() && !resolved_vaults.iter().any(|v| v.is_default) {
-        if let Some(first) = resolved_vaults.first_mut() {
-            first.is_default = true;
-        }
-    } else if resolved_vaults.iter().filter(|v| v.is_default).count() > 1 {
-        let winner_id = resolved_vaults
-            .iter()
-            .filter(|v| v.is_default)
-            .max_by_key(|v| v.updated_at_ms)
-            .map(|v| v.id.clone());
-        for v in &mut resolved_vaults {
-            v.is_default = Some(v.id.as_str()) == winner_id.as_deref();
-        }
+    for (index, vault) in resolved_vaults.iter_mut().enumerate() {
+        vault.is_default = index == 0;
     }
     let default_vault_id = resolved_vaults
         .iter()
@@ -1129,7 +1147,7 @@ fn reconstruct_state(
         let heads = resolve_dag_heads(
             scope,
             &recs.iter().map(|r| (r.rev, r.parents)).collect::<Vec<_>>(),
-        );
+        )?;
         let head_recs: Vec<BridgeLoginItem> = recs
             .into_iter()
             .filter(|r| heads.contains(&r.rev))
@@ -1139,7 +1157,9 @@ fn reconstruct_state(
             .into_iter()
             .filter(|i| !i.is_deleted && !i.is_archived && !i.is_permanently_deleted)
             .collect();
-        if let Some(mut best) = active.into_iter().max_by_key(|i| i.updated_at_ms) {
+        if let Some(mut best) = active.into_iter().min_by(|a, b| keyfold_sync::head_order(
+            (a.updated_at_ms as i64, &a.revision_id), (b.updated_at_ms as i64, &b.revision_id)
+        )) {
             if !resolved_vaults.iter().any(|v| v.id == best.vault_id)
                 && let Some(ref fallback) = default_vault_id
             {
@@ -1153,66 +1173,29 @@ fn reconstruct_state(
     Ok((resolved_vaults, resolved_items))
 }
 
-fn resolve_dag_heads(scope: SyncScope, nodes: &[([u8; 32], RecordParents)]) -> Vec<[u8; 32]> {
-    let Some((gen_rev, _)) = nodes
-        .iter()
-        .find(|(_, p)| matches!(p, RecordParents::Genesis))
-    else {
-        return nodes.iter().map(|(rev, _)| *rev).collect();
-    };
-    let mut hist = History::from_checkpoint(scope, SyncRevision(*gen_rev));
-    let mut observed: Vec<[u8; 32]> = vec![*gen_rev];
-    let mut remaining: Vec<([u8; 32], RecordParents)> = nodes
-        .iter()
-        .copied()
-        .filter(|(rev, _)| rev != gen_rev)
-        .collect();
-
-    while !remaining.is_empty() {
-        let mut progressed = false;
-        let mut next = Vec::new();
-        for (rev, parents) in remaining {
-            let ready = match parents {
-                RecordParents::Genesis => true,
-                RecordParents::Edit(p) => observed.contains(p.as_bytes()),
-                RecordParents::Merge(a, b) => {
-                    observed.contains(a.as_bytes()) && observed.contains(b.as_bytes())
-                }
-            };
-            if ready {
-                match parents {
-                    RecordParents::Edit(p) => {
-                        let _ = hist.observe_authenticated(
-                            scope,
-                            SyncRevision(rev),
-                            SyncParents::Edit(SyncRevision(*p.as_bytes())),
-                        );
-                    }
-                    RecordParents::Merge(a, b) => {
-                        let _ = hist.observe_authenticated(
-                            scope,
-                            SyncRevision(rev),
-                            SyncParents::Merge(
-                                SyncRevision(*a.as_bytes()),
-                                SyncRevision(*b.as_bytes()),
-                            ),
-                        );
-                    }
-                    RecordParents::Genesis => {}
-                }
-                observed.push(rev);
-                progressed = true;
-            } else {
-                next.push((rev, parents));
+fn resolve_dag_heads(
+    scope: SyncScope,
+    nodes: &[([u8; 32], RecordParents)],
+) -> Result<std::collections::BTreeSet<[u8; 32]>, &'static str> {
+    let mut graph = Vec::new();
+    for (id, parents) in nodes {
+        graph.extend(id);
+        match parents {
+            RecordParents::Genesis => graph.push(0),
+            RecordParents::Edit(p) => {
+                graph.push(1);
+                graph.extend(p.as_bytes());
+            }
+            RecordParents::Merge(a, b) => {
+                graph.push(2);
+                graph.extend(a.as_bytes());
+                graph.extend(b.as_bytes());
             }
         }
-        if !progressed {
-            break;
-        }
-        remaining = next;
     }
-
-    hist.heads().iter().map(|h| h.0).collect()
+    keyfold_sync::graph::resolve_authenticated(scope, &graph)
+        .map(|heads| heads.into_iter().map(|id| id.0).collect())
+        .map_err(|_| "sync.invalidHistory")
 }
 
 fn format_uuid_v4(raw: &[u8; 16]) -> String {
@@ -1288,8 +1271,22 @@ fn load_profiles(root: &Path) -> Vec<BridgeProfile> {
 }
 
 fn save_profiles(root: &Path, profiles: &[BridgeProfile]) -> Result<(), &'static str> {
-    let arr = JsonValue::Array(profiles.iter().map(BridgeProfile::to_json).collect());
-    atomic_write(&profiles_path(root), arr.to_json_string().as_bytes())
+    // Desktop records include opaque sealed settings that this bridge does not own.
+    let path = profiles_path(root);
+    let mut entries = match fs::read_to_string(&path) {
+        Ok(raw) => match parse_json(&raw) {
+            Some(JsonValue::Array(values)) => values,
+            _ => return Err("disk_write_failed"),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return Err("disk_write_failed"),
+    };
+    for p in profiles {
+        if !entries.iter().any(|item| item.get_str("id") == Some(p.id.as_str())) {
+            entries.push(p.to_json());
+        }
+    }
+    atomic_write(&path, JsonValue::Array(entries).to_json_string().as_bytes())
 }
 
 fn secret_key_path(root: &Path, vault_id: &[u8; 16]) -> PathBuf {
@@ -1361,17 +1358,25 @@ fn save_sealed_object(
 }
 
 fn atomic_write(target: &Path, data: &[u8]) -> Result<(), &'static str> {
-    let tmp = target.with_extension("tmp");
+    let mut random = [0u8; 16];
+    fill_random(&mut random).map_err(|_| "disk_write_failed")?;
+    let tmp = target.with_extension(format!("{}.tmp", bytes_to_hex(&random)));
     let mut f = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .open(&tmp)
         .map_err(|_| "disk_write_failed")?;
-    f.write_all(data).map_err(|_| "disk_write_failed")?;
-    f.sync_all().map_err(|_| "disk_sync_failed")?;
     enforce_private_file(&tmp);
-    fs::rename(&tmp, target).map_err(|_| "disk_rename_failed")?;
+    let result = (|| {
+        f.write_all(data).map_err(|_| "disk_write_failed")?;
+        f.sync_all().map_err(|_| "disk_sync_failed")?;
+        drop(f);
+        fs::rename(&tmp, target).map_err(|_| "disk_rename_failed")
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result?;
     enforce_private_file(target);
     Ok(())
 }

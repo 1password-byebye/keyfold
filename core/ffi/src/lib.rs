@@ -1576,3 +1576,113 @@ pub extern "C" fn keyfold_display_dev_endpoint(
         Ok(KF_OK)
     })
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_wrap_matches_space(
+    data: *const u8, len: usize, space: *const u8, space_len: usize,
+) -> i32 {
+    ffi_guard(|| {
+        let wrap = unsafe { read_slice(data, len)? };
+        let space = std::str::from_utf8(unsafe { read_slice(space, space_len)? })
+            .map_err(|_| KF_ERR_MALFORMED_ENCODING)?;
+        Ok(i32::from(keyfold_crypto::wrap_history::matches_space(wrap, space)))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_batch_manifest(
+    data: *const u8, len: usize, reading: u8, out: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_crypto::batch;
+    ffi_guard(|| {
+        let input = unsafe { read_slice(data, len)? };
+        let result = match reading {
+            0 => batch::marker(input),
+            1 => batch::inventory(input).map(<[u8]>::to_vec),
+            _ => None,
+        }.ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        unsafe { write_buffer(out, result)? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_graph_heads(data: *const u8, len: usize, out: *mut KeyfoldBuffer) -> i32 {
+    ffi_guard(|| {
+        let bytes = unsafe { read_slice(data, len)? };
+        let (scope, nodes) = bytes.split_first_chunk::<32>().ok_or(KF_ERR_INVALID_LENGTH)?;
+        let result = match keyfold_sync::graph::resolve_authenticated(keyfold_sync::Scope(*scope), nodes) {
+            Ok(heads) => {
+                let mut bytes = vec![0u8];
+                for id in heads {
+                    bytes.extend(id.0);
+                }
+                bytes
+            }
+            Err(keyfold_sync::Problem::MissingParent(id)) => {
+                let mut bytes = vec![1u8];
+                bytes.extend(id.0);
+                bytes
+            }
+            Err(_) => return Err(KF_ERR_MALFORMED_ENCODING),
+        };
+        unsafe { write_buffer(out, result)? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_head_first(
+    left_ms: i64, left: *const u8, right_ms: i64, right: *const u8,
+) -> i32 {
+    ffi_guard(|| {
+        let a = unsafe { read_fixed::<32>(left)? };
+        let b = unsafe { read_fixed::<32>(right)? };
+        Ok(i32::from(keyfold_sync::head_order((left_ms, &a), (right_ms, &b)).is_lt()))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_inventory_pages() -> u32 {
+    keyfold_sync::MAX_INVENTORY_PAGES as u32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_inventory_ids() -> u32 {
+    keyfold_sync::MAX_INVENTORY_IDS as u32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_record_version() -> i64 {
+    keyfold_migration::stored::VERSION
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_record_supported(data: *const u8, len: usize) -> i32 {
+    ffi_guard(|| {
+        let bytes = unsafe { read_slice(data, len)? };
+        Ok(i32::from(keyfold_migration::stored::supported(bytes)))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_wrap_history(
+    history: *const u8, history_len: usize,
+    current: *const u8, current_len: usize,
+    next: *const u8, next_len: usize,
+    out: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_crypto::wrap_history;
+    ffi_guard(|| {
+        let history = unsafe { read_slice(history, history_len)? };
+        let current = unsafe { read_slice(current, current_len)? };
+        let result = if next_len == 0 {
+            wrap_history::predecessors(history, current).into_bytes()
+        } else {
+            let next = unsafe { read_slice(next, next_len)? };
+            wrap_history::record_change(history, current, next)
+        };
+        unsafe { write_buffer(out, result)? };
+        Ok(KF_OK)
+    })
+}

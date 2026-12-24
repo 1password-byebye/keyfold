@@ -5,7 +5,7 @@
 //! - `#![forbid(unsafe_code)]`, zero panics (`unwrap`/`expect`/`panic` denied by clippy).
 //! - Strict zero-plaintext enforcement: EVERY stored object MUST start with canonical
 //!   `KFR1` magic and match exact `SHA-256(body) == id`; every root wrap MUST start with `KFW1`.
-//! - Append-only immutability: NO delete, truncate, or overwrite API exists anywhere.
+//! - Immutable object storage. Same-generation key envelopes use conditional replacement.
 //! - Per-device independent 256-bit `kfd_...` Bearer credentials (only SHA-256 stored on disk,
 //!   chmod `0600`) with optional per-space isolation, DSM approval queue, and instant revocation.
 //! - Brute-force sliding-window rate limiting (`429 Too Many Requests`), concurrent connection
@@ -773,6 +773,9 @@ fn route_admin_api(req: &HttpRequest, path: &str, state: &StoreState) -> HttpRes
             }
         }
         ("POST", ["admin", "api", "verify"]) => {
+            let Ok(_snapshot) = state.write_lock.lock() else {
+                return HttpResponse::empty(500, "Internal Server Error");
+            };
             let report = scrub_ciphertext_integrity(&state.config.data_dir);
             state.audit.record(
                 &req.client_ip.to_string(),
@@ -801,6 +804,9 @@ fn route_admin_api(req: &HttpRequest, path: &str, state: &StoreState) -> HttpRes
             HttpResponse::json(200, "OK", json)
         }
         ("GET", ["admin", "api", "backup.tar"]) => {
+            let Ok(_snapshot) = state.write_lock.lock() else {
+                return HttpResponse::empty(500, "Internal Server Error");
+            };
             match build_ciphertext_backup_tar(&state.config.data_dir, MAX_BACKUP_TAR_BYTES) {
                 Ok(tar_bytes) => {
                     state.audit.record(
@@ -823,6 +829,8 @@ fn route_admin_api(req: &HttpRequest, path: &str, state: &StoreState) -> HttpRes
                         body: tar_bytes,
                     }
                 }
+                Err(err) if err.kind() == std::io::ErrorKind::FileTooLarge =>
+                    HttpResponse::json(413, "Content Too Large", r#"{"error":"backup_export_failed"}"#.to_string()),
                 Err(_) => HttpResponse::json(
                     500,
                     "Internal Server Error",
@@ -1245,6 +1253,7 @@ fn handle_put_object(
             .open(&tmp)?;
         f.write_all(body)?;
         f.sync_all()?;
+        drop(f);
         enforce_private_file_mode(&tmp);
         fs::rename(&tmp, &target)?;
         enforce_private_file_mode(&target);
@@ -1331,10 +1340,22 @@ fn handle_put_root_wrap(
         }
         enforce_private_dir_mode(parent);
     }
-    if let Ok(existing) = fs::read(&path)
-        && existing == body
-    {
-        return HttpResponse::empty(204, "No Content");
+    // Legacy clients may create or retry, but never replace a different wrap.
+    // The validator is supplied from a locally verified password transition.
+    match fs::read(&path) {
+        Ok(existing) if existing == body => return HttpResponse::empty(204, "No Content"),
+        Ok(existing) => {
+            let tag = format!("\"{}\"", sha256_hex(&existing));
+            let matches = req.headers.get("if-match")
+                .is_some_and(|tags| tags.split(',').any(|t| t.trim() == tag));
+            if !matches || validate_kfw1_for_space(&existing, space).is_err()
+                || existing.get(21..25) != body.get(21..25)
+            {
+                return HttpResponse::empty(412, "Precondition Failed");
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return HttpResponse::empty(500, "Internal Server Error"),
     }
 
     let tmp = path.with_extension("kfwrap.tmp");
@@ -1346,6 +1367,7 @@ fn handle_put_root_wrap(
             .open(&tmp)?;
         f.write_all(body)?;
         f.sync_all()?;
+        drop(f);
         enforce_private_file_mode(&tmp);
         fs::rename(&tmp, &path)?;
         enforce_private_file_mode(&path);
@@ -1484,6 +1506,59 @@ mod tests {
         out.extend_from_slice(&48u16.to_be_bytes()); // ct_len (32 + 16 GCM tag)
         out.extend_from_slice(&[0x44u8; 48]); // ct
         out
+    }
+
+    #[test]
+    fn backup_requires_wrap_and_complete_matching_objects() -> std::io::Result<()> {
+        let dir = temp_dir("archive");
+        let space = "sp_01010101010101010101010101010101";
+        let objects = space_objects_dir(&dir, space);
+        fs::create_dir_all(&objects)?;
+        let record = make_test_kfr1(space, 3);
+        let file = objects.join(format!("{}.kfobj", sha256_hex(&record)));
+        fs::write(&file, &record)?;
+        let backup = || build_ciphertext_backup_tar(&dir, MAX_BACKUP_TAR_BYTES);
+        assert!(backup().is_err());
+        assert!(!scrub_ciphertext_integrity(&dir).is_healthy());
+        let wrap = space_root_wrap_path(&dir, space);
+        fs::write(&wrap, make_test_kfw1(space))?;
+        let full = backup()?;
+        let tar = dir.join("cold.tar");
+        let fresh = dir.join("restored");
+        archive::export_offline(&dir, &tar)?;
+        assert!(archive::export_offline(&dir, &tar).is_err());
+        archive::restore_offline(&tar, &fresh)?;
+        assert!(archive::restore_offline(&tar, &fresh).is_err());
+        assert!(scrub_ciphertext_integrity(&fresh).is_healthy());
+        assert_eq!(fs::read(space_root_wrap_path(&fresh, space))?, fs::read(&wrap)?);
+        let broken = dir.join("broken.tar");
+        let rejected = dir.join("rejected");
+        let mut changed = full.clone();
+        if let Some(pos) = changed.windows(7).position(|w| w == b"Keyfold")
+            && let Some(byte) = changed.get_mut(pos)
+        {
+            *byte ^= 1;
+        }
+        for bytes in [full.get(..full.len() - 1).unwrap_or_default(), &changed, &[full.as_slice(), &[0]].concat()] {
+            fs::write(&broken, bytes)?;
+            assert!(archive::restore_offline(&broken, &rejected).is_err());
+            assert!(!rejected.exists());
+        }
+        assert!(build_ciphertext_backup_tar(&dir, full.len() - 1).is_err());
+        fs::write(&file, make_test_kfr1(space, 4))?;
+        assert!(backup().is_err());
+        fs::remove_file(&file)?;
+        assert!(backup().is_err());
+        let mut child = make_test_kfr1(space, 4);
+        child[58] = 1;
+        child.splice(59..59, [3u8; 32]);
+        fs::write(objects.join(format!("{}.kfobj", sha256_hex(&child))), child)?;
+        assert!(backup().is_err());
+        fs::write(&file, &record)?;
+        assert!(backup().is_ok());
+        fs::write(wrap, b"short")?;
+        assert!(backup().is_err());
+        fs::remove_dir_all(dir)
     }
 
     #[test]
@@ -1758,6 +1833,19 @@ mod tests {
         assert_eq!(st, 200);
         assert_eq!(got_wrap.as_slice(), valid_wrap.as_slice());
 
+        // Offline edits may cite more than one locally known predecessor.
+        let mut changed = valid_wrap.clone();
+        changed[38] ^= 1;
+        let wrap_url = format!("/v0/spaces/{space_a}/root-wrap");
+        let tag = format!("\"{}\"", sha256_hex(&valid_wrap));
+        for (value, expected) in [("*", 412), (&format!("\"other\", {tag}"), 201)] {
+            assert_eq!(http_call(sync_addr, "PUT", &wrap_url,
+                &[("Authorization", &mac_auth), ("If-Match", value)], &changed).0, expected);
+        }
+        assert_eq!(http_call(sync_addr, "PUT", &wrap_url, &[("Authorization", &mac_auth)], &changed).0, 204);
+        assert_eq!(http_call(sync_addr, "PUT", &wrap_url, &[("Authorization", &mac_auth)], &valid_wrap).0, 412);
+        assert_eq!(http_call(sync_addr, "GET", &wrap_url, &[("Authorization", &mac_auth)], &[]).2, changed);
+
         // 1. Client self-enrollment on Sync port -> enters Pending queue, token NOT active yet!
         let (st, _, enroll_body) = http_call(
             sync_addr,
@@ -1853,6 +1941,13 @@ mod tests {
         assert!(!tar_lossy.contains(&dev_token));
         assert!(!tar_lossy.contains(admin_secret));
 
+        let wrap_path = space_root_wrap_path(&dir, space_a);
+        assert!(fs::remove_file(&wrap_path).is_ok());
+        let (status, _, error) = http_call(admin_addr, "GET", "/admin/api/backup.tar", &[("Cookie", &cookie)], &[]);
+        assert_eq!(status, 500);
+        assert!(String::from_utf8_lossy(&error).contains("backup_export_failed"));
+        assert!(fs::write(&wrap_path, &changed).is_ok());
+
         // 4. Audit log NEVER leaks raw Bearer tokens or admin secret!
         let (st, _, audit_body) = http_call(
             admin_addr,
@@ -1900,6 +1995,7 @@ mod tests {
         );
         assert_eq!(st, 200);
         assert!(String::from_utf8_lossy(&scrub2).contains(r#""healthy":false"#));
+        assert_eq!(http_call(admin_addr, "GET", "/admin/api/backup.tar", &[("Cookie", &cookie)], &[]).0, 500);
 
         server.stop();
         let _ = fs::remove_dir_all(&dir);

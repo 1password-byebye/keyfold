@@ -2630,6 +2630,12 @@
   "sync_hubZeroKnowledge": {
     "message": "サーバーには暗号化したデータのみが保存され、パスワードを読み取ることはできません。"
   },
+  "sync_invalidHistory": {
+    "message": "履歴に矛盾があるため同期を一時停止しました。別の端末またはバックアップと照合してください。"
+  },
+  "sync_inventoryLimit": {
+    "message": "履歴の件数またはページ数が同期の上限を超えています。端末のデータを残し、オフラインでバックアップしてください。"
+  },
   "sync_lanDesc": {
     "message": "両方の端末を同じネットワークに接続し、もう一方の端末に表示されるIPアドレスとポートを入力してください。"
   },
@@ -2678,6 +2684,9 @@
   "sync_resolved": {
     "message": "選択したバージョンを保存しました"
   },
+  "sync_restoreIncomplete": {
+    "message": "ロックを解除しましたが、レコードの復元は未完了です。バックアップを残し、同期先を確認してください。"
+  },
   "sync_state_conflict": {
     "message": "異なるバージョンを確認"
   },
@@ -2714,11 +2723,17 @@
   "sync_title": {
     "message": "同期"
   },
+  "sync_unsupportedRecord": {
+    "message": "未対応のレコード形式です。Keyfold を更新して再試行してください。元のデータは保持されています。"
+  },
   "sync_whileLockedSub": {
     "message": "ロック中でもペアリング済み端末や同期サーバーと暗号文のみを自動送受信します。保管庫の鍵はメモリに読み込まれず、次回のロック解除時に復号・検証されます。"
   },
   "sync_whileLockedTitle": {
     "message": "ロック中も暗号化データを同期"
+  },
+  "sync_wrapConflict": {
+    "message": "同期先とロック解除情報が異なります。同期を一時停止しました。パスワードの変更とバックアップを確認してください。"
   },
   "sync_xwingPair": {
     "message": "デバイスのペアリング"
