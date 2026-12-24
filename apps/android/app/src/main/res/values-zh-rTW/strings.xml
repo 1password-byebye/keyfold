@@ -96,12 +96,15 @@
     <string name="kf_autofill_invalidDomainTitle">請檢查網站網域</string>
     <string name="kf_autofill_matchedCount">找到 {count} 個符合的帳號</string>
     <string name="kf_autofill_matchedSection">符合網站（{domain}）</string>
-    <string name="kf_autofill_noMatchBody">為避免填錯密碼，Keyfold 不會在這裡填寫其他網站的帳號，即使兩個網址很像。</string>
+    <string name="kf_autofill_noMatchBody">為避免填錯密碼，Keyfold 不會自動比對其他網站的帳號，即使兩個網址很像。手動選擇其他網站的帳號時，需要你再確認一次。</string>
     <string name="kf_autofill_noMatchTitle">沒有找到 {domain} 的登入記錄</string>
     <string name="kf_autofill_noMatchingLogins">找不到目前網站的登入帳號，可在下方搜尋或切換至其他身分。</string>
     <string name="kf_autofill_noProfiles">請先開啟 Keyfold，建立一個身分。</string>
     <string name="kf_autofill_openCredentialManagerSettings">管理通行密鑰與系統憑證提供者</string>
     <string name="kf_autofill_openSettings">前往系統自動填寫設定</string>
+    <string name="kf_autofill_otherSiteBody">「{title}」儲存的網址與目前網站 {domain} 不符。釣魚網站的網址可能和真網站很像，請先核對網址再填寫。</string>
+    <string name="kf_autofill_otherSiteConfirm">仍要填寫</string>
+    <string name="kf_autofill_otherSiteTitle">這不是目前網站的帳號</string>
     <string name="kf_autofill_pickTextSection">選擇要插入的欄位內容</string>
     <string name="kf_autofill_saveAsNewInstead">改為另存為新項目</string>
     <string name="kf_autofill_saveDuplicateBody">「{title}」中已儲存完全相同的帳號與密碼，無需重複儲存。</string>

@@ -48,6 +48,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -339,6 +340,13 @@ internal object AutofillFieldClassifier {
             }
         }
     }
+
+    /**
+     * A login picked by hand on a verified website needs a second confirmation when none of its
+     * saved domains match that site. Native apps carry no verified domain to compare against.
+     */
+    fun needsOtherSiteConfirmation(item: LoginItem, verifiedDomain: String?): Boolean =
+        verifiedDomain != null && !item.matchesDomain(verifiedDomain)
 
     fun primaryOtpSecret(item: LoginItem): String? =
         item.sections
@@ -990,6 +998,9 @@ private fun AutofillUnlockAndPickScreen(
     var searchQuery by remember(backgroundLockTick) { mutableStateOf("") }
     var busy by remember(backgroundLockTick) { mutableStateOf(false) }
     var errorMsg by remember(uiState.selectedProfileId, backgroundLockTick) { mutableStateOf<String?>(null) }
+    var otherSitePick by remember(uiState.selectedProfileId, uiState.isUnlocked, backgroundLockTick) {
+        mutableStateOf<LoginItem?>(null)
+    }
 
     BackHandler { onCancel() }
 
@@ -1036,6 +1047,48 @@ private fun AutofillUnlockAndPickScreen(
                 }
             }
         }
+    }
+
+    val pickItem: (LoginItem) -> Unit = { item ->
+        if (AutofillFieldClassifier.needsOtherSiteConfirmation(item, verifiedDomain)) {
+            otherSitePick = item
+        } else {
+            onPickItem(item) { msg -> errorMsg = msg }
+        }
+    }
+
+    val confirmItem = otherSitePick
+    if (confirmItem != null && verifiedDomain != null) {
+        AlertDialog(
+            onDismissRequest = { otherSitePick = null },
+            title = { Text(kfTr("autofill.otherSiteTitle"), fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    kfTr(
+                        "autofill.otherSiteBody",
+                        "title" to confirmItem.title.ifBlank { confirmItem.domain.ifBlank { confirmItem.username } },
+                        "domain" to verifiedDomain
+                    ),
+                    color = palette.sub,
+                    fontSize = 13.5.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        otherSitePick = null
+                        onPickItem(confirmItem) { msg -> errorMsg = msg }
+                    }
+                ) {
+                    Text(kfTr("autofill.otherSiteConfirm"), color = palette.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { otherSitePick = null }) {
+                    Text(kfTr("app.cancel"), color = palette.sub)
+                }
+            }
+        )
     }
 
     Column(
@@ -1213,7 +1266,7 @@ private fun AutofillUnlockAndPickScreen(
                             } else {
                                 kfTr("autofill.fillPassword")
                             },
-                            onClick = { onPickItem(item) { msg -> errorMsg = msg } }
+                            onClick = { pickItem(item) }
                         )
                         if (idx < eligibleMatched.lastIndex) {
                             HorizontalDivider(color = palette.line, thickness = 0.5.dp)
@@ -1244,7 +1297,7 @@ private fun AutofillUnlockAndPickScreen(
                             } else {
                                 kfTr("autofill.fillPassword")
                             },
-                            onClick = { onPickItem(item) { msg -> errorMsg = msg } }
+                            onClick = { pickItem(item) }
                         )
                         if (idx < eligibleAll.lastIndex) {
                             HorizontalDivider(color = palette.line, thickness = 0.5.dp)

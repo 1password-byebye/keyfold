@@ -93,12 +93,15 @@
 "autofill.invalidDomainTitle" = "ドメインを確認してください";
 "autofill.matchedCount" = "{count} 件の一致するアカウントが見つかりました";
 "autofill.matchedSection" = "一致するサイト（{domain}）";
-"autofill.noMatchBody" = "誤入力を防ぐため、URL が似ていても別サイトのログイン情報は入力されません。";
+"autofill.noMatchBody" = "誤入力を防ぐため、URL が似ていても別サイトのログイン情報は自動では一致しません。別サイトのログインを自分で選んだ場合は、入力前に確認します。";
 "autofill.noMatchTitle" = "{domain} のログイン情報が見つかりません";
 "autofill.noMatchingLogins" = "このドメインに一致するログインがありません。検索するか ID を切り替えてください。";
 "autofill.noProfiles" = "先にKeyfoldを開き、プロフィールを作成してください。";
 "autofill.openCredentialManagerSettings" = "パスキーと認証情報プロバイダーを管理";
 "autofill.openSettings" = "自動入力設定を開く";
+"autofill.otherSiteBody" = "「{title}」に保存された URL は、現在のサイト {domain} と一致しません。フィッシングサイトの URL は本物とよく似ていることがあります。入力する前に URL を確認してください。";
+"autofill.otherSiteConfirm" = "それでも入力";
+"autofill.otherSiteTitle" = "別のサイトのログインです";
 "autofill.pickTextSection" = "挿入する項目を選択";
 "autofill.saveAsNewInstead" = "代わりに新規項目として保存";
 "autofill.saveDuplicateBody" = "「{title}」に同じユーザー名とパスワードがすでに保存されています。";

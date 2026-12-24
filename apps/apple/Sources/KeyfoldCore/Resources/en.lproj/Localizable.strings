@@ -93,12 +93,15 @@
 "autofill.invalidDomainTitle" = "Check Website Domain";
 "autofill.matchedCount" = "Found {count} matching account(s)";
 "autofill.matchedSection" = "Matched for {domain}";
-"autofill.noMatchBody" = "To prevent filling on the wrong site, Keyfold never fills logins from lookalike or different domains.";
+"autofill.noMatchBody" = "To prevent filling on the wrong site, Keyfold never matches logins from lookalike or different domains. If you pick one yourself, you will be asked to confirm.";
 "autofill.noMatchTitle" = "No logins found for {domain}";
 "autofill.noMatchingLogins" = "No login saved for this domain. Search below or switch identity.";
 "autofill.noProfiles" = "Open Keyfold and create a profile first.";
 "autofill.openCredentialManagerSettings" = "Manage Passkeys & Credential Provider";
 "autofill.openSettings" = "Open AutoFill Settings";
+"autofill.otherSiteBody" = "The addresses saved in “{title}” do not match {domain}. Phishing sites can look like the real one, so check the address before filling.";
+"autofill.otherSiteConfirm" = "Fill Anyway";
+"autofill.otherSiteTitle" = "This login is for another site";
 "autofill.pickTextSection" = "Choose Field to Insert";
 "autofill.saveAsNewInstead" = "Save as a new login instead";
 "autofill.saveDuplicateBody" = "\"{title}\" already has the exact same username and password.";

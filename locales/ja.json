@@ -981,6 +981,9 @@
   "autofill.invalidDomainTitle": "ドメインを確認してください",
   "autofill.invalidDomainBody": "有効なドメインまたは URL（例：apple.com、https://account.apple.com）を入力してください。",
   "autofill.noMatchTitle": "{domain} のログイン情報が見つかりません",
-  "autofill.noMatchBody": "誤入力を防ぐため、URL が似ていても別サイトのログイン情報は入力されません。",
+  "autofill.noMatchBody": "誤入力を防ぐため、URL が似ていても別サイトのログイン情報は自動では一致しません。別サイトのログインを自分で選んだ場合は、入力前に確認します。",
+  "autofill.otherSiteTitle": "別のサイトのログインです",
+  "autofill.otherSiteBody": "「{title}」に保存された URL は、現在のサイト {domain} と一致しません。フィッシングサイトの URL は本物とよく似ていることがあります。入力する前に URL を確認してください。",
+  "autofill.otherSiteConfirm": "それでも入力",
   "autofill.matchedCount": "{count} 件の一致するアカウントが見つかりました"
 }

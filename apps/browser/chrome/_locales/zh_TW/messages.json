@@ -291,7 +291,7 @@
     "message": "符合網站（{domain}）"
   },
   "autofill_noMatchBody": {
-    "message": "為避免填錯密碼，Keyfold 不會在這裡填寫其他網站的帳號，即使兩個網址很像。"
+    "message": "為避免填錯密碼，Keyfold 不會自動比對其他網站的帳號，即使兩個網址很像。手動選擇其他網站的帳號時，需要你再確認一次。"
   },
   "autofill_noMatchTitle": {
     "message": "沒有找到 {domain} 的登入記錄"
@@ -307,6 +307,15 @@
   },
   "autofill_openSettings": {
     "message": "前往系統自動填寫設定"
+  },
+  "autofill_otherSiteBody": {
+    "message": "「{title}」儲存的網址與目前網站 {domain} 不符。釣魚網站的網址可能和真網站很像，請先核對網址再填寫。"
+  },
+  "autofill_otherSiteConfirm": {
+    "message": "仍要填寫"
+  },
+  "autofill_otherSiteTitle": {
+    "message": "這不是目前網站的帳號"
   },
   "autofill_pickTextSection": {
     "message": "選擇要插入的欄位內容"

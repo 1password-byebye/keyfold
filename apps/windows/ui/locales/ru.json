@@ -981,6 +981,9 @@
   "autofill.invalidDomainTitle": "Проверьте домен сайта",
   "autofill.invalidDomainBody": "Введите корректный домен или URL, например apple.com или https://account.apple.com.",
   "autofill.noMatchTitle": "Нет записей для {domain}",
-  "autofill.noMatchBody": "Чтобы не подставить пароль на чужой сайт, Keyfold никогда не заполняет похожие или другие домены.",
+  "autofill.noMatchBody": "Чтобы не подставить пароль на чужой сайт, Keyfold никогда не подбирает логины похожих или других доменов. Если выбрать такой логин вручную, потребуется подтверждение.",
+  "autofill.otherSiteTitle": "Это логин другого сайта",
+  "autofill.otherSiteBody": "Адреса, сохранённые в «{title}», не совпадают с {domain}. Фишинговые сайты бывают похожи на настоящие, поэтому проверьте адрес перед заполнением.",
+  "autofill.otherSiteConfirm": "Всё равно заполнить",
   "autofill.matchedCount": "Найдено совпадений: {count}"
 }

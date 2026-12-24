@@ -96,12 +96,15 @@
     <string name="kf_autofill_invalidDomainTitle">Проверьте домен сайта</string>
     <string name="kf_autofill_matchedCount">Найдено совпадений: {count}</string>
     <string name="kf_autofill_matchedSection">Совпадения для {domain}</string>
-    <string name="kf_autofill_noMatchBody">Чтобы не подставить пароль на чужой сайт, Keyfold никогда не заполняет похожие или другие домены.</string>
+    <string name="kf_autofill_noMatchBody">Чтобы не подставить пароль на чужой сайт, Keyfold никогда не подбирает логины похожих или других доменов. Если выбрать такой логин вручную, потребуется подтверждение.</string>
     <string name="kf_autofill_noMatchTitle">Нет записей для {domain}</string>
     <string name="kf_autofill_noMatchingLogins">Для этого домена логинов нет. Воспользуйтесь поиском или смените профиль.</string>
     <string name="kf_autofill_noProfiles">Сначала откройте Keyfold и создайте профиль.</string>
     <string name="kf_autofill_openCredentialManagerSettings">Ключи доступа и поставщик учётных данных</string>
     <string name="kf_autofill_openSettings">Открыть настройки автозаполнения</string>
+    <string name="kf_autofill_otherSiteBody">Адреса, сохранённые в «{title}», не совпадают с {domain}. Фишинговые сайты бывают похожи на настоящие, поэтому проверьте адрес перед заполнением.</string>
+    <string name="kf_autofill_otherSiteConfirm">Всё равно заполнить</string>
+    <string name="kf_autofill_otherSiteTitle">Это логин другого сайта</string>
     <string name="kf_autofill_pickTextSection">Выберите поле для вставки</string>
     <string name="kf_autofill_saveAsNewInstead">Сохранить как новую запись</string>
     <string name="kf_autofill_saveDuplicateBody">В записи «{title}» уже сохранён точно такой же логин и пароль.</string>

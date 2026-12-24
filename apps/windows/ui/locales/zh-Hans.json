@@ -981,6 +981,9 @@
   "autofill.invalidDomainTitle": "请检查网站域名",
   "autofill.invalidDomainBody": "请输入有效的网站域名或网址，例如 apple.com 或 https://account.apple.com。",
   "autofill.noMatchTitle": "没有找到 {domain} 的登录记录",
-  "autofill.noMatchBody": "为避免填错密码，Keyfold 不会在这里填写其他网站的账号，即使两个网址很像。",
+  "autofill.noMatchBody": "为避免填错密码，Keyfold 不会自动匹配其他网站的账号，即使两个网址很像。手动选择其他网站的账号时，需要你再确认一次。",
+  "autofill.otherSiteTitle": "这不是当前网站的账号",
+  "autofill.otherSiteBody": "「{title}」保存的网址与当前网站 {domain} 不匹配。钓鱼网站的网址可能和真网站很像，请先核对网址再填充。",
+  "autofill.otherSiteConfirm": "仍要填充",
   "autofill.matchedCount": "找到 {count} 个匹配的账号"
 }

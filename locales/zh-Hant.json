@@ -981,6 +981,9 @@
   "autofill.invalidDomainTitle": "請檢查網站網域",
   "autofill.invalidDomainBody": "請輸入有效的網站網域或網址，例如 apple.com 或 https://account.apple.com。",
   "autofill.noMatchTitle": "沒有找到 {domain} 的登入記錄",
-  "autofill.noMatchBody": "為避免填錯密碼，Keyfold 不會在這裡填寫其他網站的帳號，即使兩個網址很像。",
+  "autofill.noMatchBody": "為避免填錯密碼，Keyfold 不會自動比對其他網站的帳號，即使兩個網址很像。手動選擇其他網站的帳號時，需要你再確認一次。",
+  "autofill.otherSiteTitle": "這不是目前網站的帳號",
+  "autofill.otherSiteBody": "「{title}」儲存的網址與目前網站 {domain} 不符。釣魚網站的網址可能和真網站很像，請先核對網址再填寫。",
+  "autofill.otherSiteConfirm": "仍要填寫",
   "autofill.matchedCount": "找到 {count} 個符合的帳號"
 }

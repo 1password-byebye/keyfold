@@ -291,7 +291,7 @@
     "message": "Matched for {domain}"
   },
   "autofill_noMatchBody": {
-    "message": "To prevent filling on the wrong site, Keyfold never fills logins from lookalike or different domains."
+    "message": "To prevent filling on the wrong site, Keyfold never matches logins from lookalike or different domains. If you pick one yourself, you will be asked to confirm."
   },
   "autofill_noMatchTitle": {
     "message": "No logins found for {domain}"
@@ -307,6 +307,15 @@
   },
   "autofill_openSettings": {
     "message": "Open AutoFill Settings"
+  },
+  "autofill_otherSiteBody": {
+    "message": "The addresses saved in “{title}” do not match {domain}. Phishing sites can look like the real one, so check the address before filling."
+  },
+  "autofill_otherSiteConfirm": {
+    "message": "Fill Anyway"
+  },
+  "autofill_otherSiteTitle": {
+    "message": "This login is for another site"
   },
   "autofill_pickTextSection": {
     "message": "Choose Field to Insert"

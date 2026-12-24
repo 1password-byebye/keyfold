@@ -96,12 +96,15 @@
     <string name="kf_autofill_invalidDomainTitle">ドメインを確認してください</string>
     <string name="kf_autofill_matchedCount">{count} 件の一致するアカウントが見つかりました</string>
     <string name="kf_autofill_matchedSection">一致するサイト（{domain}）</string>
-    <string name="kf_autofill_noMatchBody">誤入力を防ぐため、URL が似ていても別サイトのログイン情報は入力されません。</string>
+    <string name="kf_autofill_noMatchBody">誤入力を防ぐため、URL が似ていても別サイトのログイン情報は自動では一致しません。別サイトのログインを自分で選んだ場合は、入力前に確認します。</string>
     <string name="kf_autofill_noMatchTitle">{domain} のログイン情報が見つかりません</string>
     <string name="kf_autofill_noMatchingLogins">このドメインに一致するログインがありません。検索するか ID を切り替えてください。</string>
     <string name="kf_autofill_noProfiles">先にKeyfoldを開き、プロフィールを作成してください。</string>
     <string name="kf_autofill_openCredentialManagerSettings">パスキーと認証情報プロバイダーを管理</string>
     <string name="kf_autofill_openSettings">自動入力設定を開く</string>
+    <string name="kf_autofill_otherSiteBody">「{title}」に保存された URL は、現在のサイト {domain} と一致しません。フィッシングサイトの URL は本物とよく似ていることがあります。入力する前に URL を確認してください。</string>
+    <string name="kf_autofill_otherSiteConfirm">それでも入力</string>
+    <string name="kf_autofill_otherSiteTitle">別のサイトのログインです</string>
     <string name="kf_autofill_pickTextSection">挿入する項目を選択</string>
     <string name="kf_autofill_saveAsNewInstead">代わりに新規項目として保存</string>
     <string name="kf_autofill_saveDuplicateBody">「{title}」に同じユーザー名とパスワードがすでに保存されています。</string>
