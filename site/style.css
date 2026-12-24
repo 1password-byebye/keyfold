@@ -558,6 +558,17 @@ h1 {
   color: var(--warn-ink);
 }
 
+.preview-notice {
+  margin: 1rem 0;
+  padding: 0.8rem 1rem;
+  border-inline-start: 3px solid var(--warn-line);
+  border-radius: 0.5rem;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
 .pill-row {
   display: flex;
   flex-wrap: wrap;

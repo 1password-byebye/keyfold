@@ -510,6 +510,11 @@ function renderTable(cols, rows, className = "") {
 // Home page sections
 // ---------------------------------------------------------------------------
 
+function renderPreviewNotice(t, release) {
+  if (!release?.prerelease) return "";
+  return `<p class="preview-notice">${escapeHtml(t.download.previewNotice)}</p>`;
+}
+
 function renderHero(ctx, latest) {
   const { t, base, releasesUrl } = ctx;
   const meta = latest
@@ -526,6 +531,7 @@ function renderHero(ctx, latest) {
           <p class="eyebrow">${escapeHtml(t.hero.eyebrow)}</p>
           <h1>${escapeHtml(t.hero.title)}</h1>
           <p class="lead">${t.hero.lead}</p>
+          ${renderPreviewNotice(t, latest)}
           <ul class="chips">
             ${t.hero.chips.map((chip) => `<li>${escapeHtml(chip)}</li>`).join("")}
           </ul>
@@ -808,6 +814,7 @@ function renderDownloads(ctx, latest, recent) {
         d.lead,
         `<a class="section-action" href="${escapeHtml(releasesUrl)}">${escapeHtml(d.allReleases)} ${icon("external", "icon-inline")}</a>`
       )}
+      ${renderPreviewNotice(t, latest)}
       <div class="download-grid">
       ${cards}
       </div>
@@ -880,6 +887,7 @@ function renderRecentReleases(ctx, releases, latest) {
             </div>
             <a href="${escapeHtml(rel.url)}">${escapeHtml(d.releaseNotes)} ${icon("external", "icon-inline")}</a>
           </div>
+          ${isLatest ? "" : renderPreviewNotice(t, rel)}
           <div class="pill-row">
             ${pills || `<span class="history-date">${escapeHtml(d.noAssets)}</span>`}
             ${checksumPill}

@@ -109,7 +109,7 @@ git tag -a v0.1.0 -m "Release v0.1.0"
 git push origin v0.1.0
 ```
 
-如需发布测试版，打带连字符后缀的标签即可（自动标记为 GitHub Pre-release，不会覆盖官网“最新版本”稳定推荐）：
+发布测试版时使用带连字符后缀的标签。工作流会标记为 GitHub Pre-release，并公开安装包。官网优先推荐稳定版。尚无稳定版时，预发布版会进入主下载区，首屏和下载区会提示只用虚构数据体验。历史列表中其他预发布版的下载链接前也会显示提示。
 
 ```bash
 git tag -a v0.2.0-beta.1 -m "Beta release v0.2.0-beta.1"

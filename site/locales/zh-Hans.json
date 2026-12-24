@@ -264,6 +264,7 @@
     "historyEmpty": "暂时没有已发布的版本。",
     "latestBadge": "最新",
     "prereleaseBadge": "预发布",
+    "previewNotice": "技术预览仅供虚构数据测试。独立安全评审尚未完成，请勿导入或保存真实密码、通行密钥或其他凭据。",
     "releaseNotes": "发布说明",
     "noAssets": "暂无附件"
   },

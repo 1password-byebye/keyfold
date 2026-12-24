@@ -264,6 +264,7 @@
     "historyEmpty": "目前沒有已發佈的版本。",
     "latestBadge": "最新",
     "prereleaseBadge": "預先發佈",
+    "previewNotice": "技術預覽僅供虛構資料測試。獨立安全審查尚未完成，請勿匯入或儲存真實密碼、通行密鑰或其他憑證。",
     "releaseNotes": "版本說明",
     "noAssets": "尚無附件"
   },

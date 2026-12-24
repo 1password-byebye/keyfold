@@ -264,6 +264,7 @@
     "historyEmpty": "No releases have been published yet.",
     "latestBadge": "Latest",
     "prereleaseBadge": "Pre-release",
+    "previewNotice": "Use fictional data only in this technical preview. The independent security review is incomplete. Do not import or save real passwords, passkeys or other credentials.",
     "releaseNotes": "Release notes",
     "noAssets": "No files attached"
   },
