@@ -230,14 +230,10 @@ pub(super) fn known_non_passkey_cred_carries_passkey_private_key(
             }
         }
     }
-    if (has_passkey_tag || (has_rp && has_cred_or_handle))
+    (has_passkey_tag || (has_rp && has_cred_or_handle))
         && (value_contains_private_key_material(payload, 0)
             || wrapper_extras
                 .is_some_and(|wrapper| wrapper.values().any(|v| value_contains_private_key_material(v, 0))))
-    {
-        return true;
-    }
-    false
 }
 
 /// Calls `note` with every member name in `val`, and with every text a member named `label`
