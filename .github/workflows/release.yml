@@ -138,6 +138,10 @@ jobs:
       - name: Rebuild Rust KeyfoldCoreFFI.xcframework (macOS arm64)
         run: ./scripts/build-apple-core.sh --mac-only
 
+      - name: Build the CLI used by the macOS bridge tests
+        working-directory: core
+        run: cargo build --locked -p keyfold-cli --bin kf
+
       - name: Run Apple SwiftPM tests
         working-directory: apps/apple
         run: swift test
