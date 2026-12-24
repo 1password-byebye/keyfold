@@ -283,4 +283,18 @@ class KeyfoldAutofillAndPasswordCredentialTest {
         )
         assertEquals(listOf("parent"), filteredByAllowed.map { it.id })
     }
+
+    @Test
+    fun pickingLoginFromAnotherSiteNeedsConfirmation() {
+        val saved = sampleLogin(id = "gh", domains = listOf("github.com"), username = "alice", password = "p1")
+        val noDomain = sampleLogin(id = "none", domains = emptyList(), username = "bob", password = "p2")
+
+        assertFalse(AutofillFieldClassifier.needsOtherSiteConfirmation(saved, "github.com"))
+        assertFalse(AutofillFieldClassifier.needsOtherSiteConfirmation(saved, "login.github.com"))
+        assertTrue(AutofillFieldClassifier.needsOtherSiteConfirmation(saved, "evil-github.com"))
+        assertTrue(AutofillFieldClassifier.needsOtherSiteConfirmation(saved, "github.com.evil.com"))
+        assertTrue(AutofillFieldClassifier.needsOtherSiteConfirmation(noDomain, "github.com"))
+        // Native apps have no verified site to compare against.
+        assertFalse(AutofillFieldClassifier.needsOtherSiteConfirmation(saved, null))
+    }
 }

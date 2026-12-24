@@ -93,12 +93,15 @@
 "autofill.invalidDomainTitle" = "Проверьте домен сайта";
 "autofill.matchedCount" = "Найдено совпадений: {count}";
 "autofill.matchedSection" = "Совпадения для {domain}";
-"autofill.noMatchBody" = "Чтобы не подставить пароль на чужой сайт, Keyfold никогда не заполняет похожие или другие домены.";
+"autofill.noMatchBody" = "Чтобы не подставить пароль на чужой сайт, Keyfold никогда не подбирает логины похожих или других доменов. Если выбрать такой логин вручную, потребуется подтверждение.";
 "autofill.noMatchTitle" = "Нет записей для {domain}";
 "autofill.noMatchingLogins" = "Для этого домена логинов нет. Воспользуйтесь поиском или смените профиль.";
 "autofill.noProfiles" = "Сначала откройте Keyfold и создайте профиль.";
 "autofill.openCredentialManagerSettings" = "Ключи доступа и поставщик учётных данных";
 "autofill.openSettings" = "Открыть настройки автозаполнения";
+"autofill.otherSiteBody" = "Адреса, сохранённые в «{title}», не совпадают с {domain}. Фишинговые сайты бывают похожи на настоящие, поэтому проверьте адрес перед заполнением.";
+"autofill.otherSiteConfirm" = "Всё равно заполнить";
+"autofill.otherSiteTitle" = "Это логин другого сайта";
 "autofill.pickTextSection" = "Выберите поле для вставки";
 "autofill.saveAsNewInstead" = "Сохранить как новую запись";
 "autofill.saveDuplicateBody" = "В записи «{title}» уже сохранён точно такой же логин и пароль.";

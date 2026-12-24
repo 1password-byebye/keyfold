@@ -981,6 +981,9 @@
   "autofill.invalidDomainTitle": "Check Website Domain",
   "autofill.invalidDomainBody": "Enter a valid website domain or URL, such as apple.com or https://account.apple.com.",
   "autofill.noMatchTitle": "No logins found for {domain}",
-  "autofill.noMatchBody": "To prevent filling on the wrong site, Keyfold never fills logins from lookalike or different domains.",
+  "autofill.noMatchBody": "To prevent filling on the wrong site, Keyfold never matches logins from lookalike or different domains. If you pick one yourself, you will be asked to confirm.",
+  "autofill.otherSiteTitle": "This login is for another site",
+  "autofill.otherSiteBody": "The addresses saved in “{title}” do not match {domain}. Phishing sites can look like the real one, so check the address before filling.",
+  "autofill.otherSiteConfirm": "Fill Anyway",
   "autofill.matchedCount": "Found {count} matching account(s)"
 }

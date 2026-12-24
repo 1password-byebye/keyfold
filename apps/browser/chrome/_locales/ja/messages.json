@@ -291,7 +291,7 @@
     "message": "一致するサイト（{domain}）"
   },
   "autofill_noMatchBody": {
-    "message": "誤入力を防ぐため、URL が似ていても別サイトのログイン情報は入力されません。"
+    "message": "誤入力を防ぐため、URL が似ていても別サイトのログイン情報は自動では一致しません。別サイトのログインを自分で選んだ場合は、入力前に確認します。"
   },
   "autofill_noMatchTitle": {
     "message": "{domain} のログイン情報が見つかりません"
@@ -307,6 +307,15 @@
   },
   "autofill_openSettings": {
     "message": "自動入力設定を開く"
+  },
+  "autofill_otherSiteBody": {
+    "message": "「{title}」に保存された URL は、現在のサイト {domain} と一致しません。フィッシングサイトの URL は本物とよく似ていることがあります。入力する前に URL を確認してください。"
+  },
+  "autofill_otherSiteConfirm": {
+    "message": "それでも入力"
+  },
+  "autofill_otherSiteTitle": {
+    "message": "別のサイトのログインです"
   },
   "autofill_pickTextSection": {
     "message": "挿入する項目を選択"

@@ -96,12 +96,15 @@
     <string name="kf_autofill_invalidDomainTitle">请检查网站域名</string>
     <string name="kf_autofill_matchedCount">找到 {count} 个匹配的账号</string>
     <string name="kf_autofill_matchedSection">匹配站点（{domain}）</string>
-    <string name="kf_autofill_noMatchBody">为避免填错密码，Keyfold 不会在这里填写其他网站的账号，即使两个网址很像。</string>
+    <string name="kf_autofill_noMatchBody">为避免填错密码，Keyfold 不会自动匹配其他网站的账号，即使两个网址很像。手动选择其他网站的账号时，需要你再确认一次。</string>
     <string name="kf_autofill_noMatchTitle">没有找到 {domain} 的登录记录</string>
     <string name="kf_autofill_noMatchingLogins">未找到当前站点的登录账号，可在下方搜索或切换到其他身份。</string>
     <string name="kf_autofill_noProfiles">请先打开 Keyfold，创建一个身份。</string>
     <string name="kf_autofill_openCredentialManagerSettings">管理通行密钥与系统凭据提供方</string>
     <string name="kf_autofill_openSettings">前往系统自动填充设置</string>
+    <string name="kf_autofill_otherSiteBody">「{title}」保存的网址与当前网站 {domain} 不匹配。钓鱼网站的网址可能和真网站很像，请先核对网址再填充。</string>
+    <string name="kf_autofill_otherSiteConfirm">仍要填充</string>
+    <string name="kf_autofill_otherSiteTitle">这不是当前网站的账号</string>
     <string name="kf_autofill_pickTextSection">选择要插入的字段内容</string>
     <string name="kf_autofill_saveAsNewInstead">改为另存为新条目</string>
     <string name="kf_autofill_saveDuplicateBody">「{title}」中已保存完全相同的账号与密码，无需重复保存。</string>

@@ -93,12 +93,15 @@
 "autofill.invalidDomainTitle" = "请检查网站域名";
 "autofill.matchedCount" = "找到 {count} 个匹配的账号";
 "autofill.matchedSection" = "匹配站点（{domain}）";
-"autofill.noMatchBody" = "为避免填错密码，Keyfold 不会在这里填写其他网站的账号，即使两个网址很像。";
+"autofill.noMatchBody" = "为避免填错密码，Keyfold 不会自动匹配其他网站的账号，即使两个网址很像。手动选择其他网站的账号时，需要你再确认一次。";
 "autofill.noMatchTitle" = "没有找到 {domain} 的登录记录";
 "autofill.noMatchingLogins" = "未找到当前站点的登录账号，可在下方搜索或切换到其他身份。";
 "autofill.noProfiles" = "请先打开 Keyfold，创建一个身份。";
 "autofill.openCredentialManagerSettings" = "管理通行密钥与系统凭据提供方";
 "autofill.openSettings" = "前往系统自动填充设置";
+"autofill.otherSiteBody" = "「{title}」保存的网址与当前网站 {domain} 不匹配。钓鱼网站的网址可能和真网站很像，请先核对网址再填充。";
+"autofill.otherSiteConfirm" = "仍要填充";
+"autofill.otherSiteTitle" = "这不是当前网站的账号";
 "autofill.pickTextSection" = "选择要插入的字段内容";
 "autofill.saveAsNewInstead" = "改为另存为新条目";
 "autofill.saveDuplicateBody" = "「{title}」中已保存完全相同的账号与密码，无需重复保存。";
