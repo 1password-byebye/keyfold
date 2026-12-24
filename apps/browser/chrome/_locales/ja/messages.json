@@ -236,6 +236,9 @@
   "autofill_allLoginsSection": {
     "message": "その他の Web ログイン"
   },
+  "autofill_androidServiceSub": {
+    "message": "アプリやブラウザでユーザー名・パスワード・確認コードを自動入力し、新規ログインを保存します。"
+  },
   "autofill_biometryNotEnabled": {
     "message": "先に Keyfold 本体の「ID とセキュリティ」で生体認証クイック解除を有効にするか、マスターパスワードで解除してください"
   },
@@ -247,6 +250,15 @@
   },
   "autofill_biometryTitle": {
     "message": "Face ID / Touch ID クイック解除"
+  },
+  "autofill_blockedBody": {
+    "message": "非対応のスキームまたは偽装ドメインの可能性があるため、自動入力を停止しました。"
+  },
+  "autofill_blockedTitle": {
+    "message": "自動入力をブロックしました"
+  },
+  "autofill_deviceUnsupportedNotice": {
+    "message": "この環境では Android 自動入力サービスを利用できません。アプリ内からコピーして使用できます。"
   },
   "autofill_disabled": {
     "message": "未設定"
@@ -266,8 +278,23 @@
   "autofill_fillPassword": {
     "message": "自動入力"
   },
+  "autofill_invalidDomainBody": {
+    "message": "有効なドメインまたは URL（例：apple.com、https://account.apple.com）を入力してください。"
+  },
+  "autofill_invalidDomainTitle": {
+    "message": "ドメインを確認してください"
+  },
+  "autofill_matchedCount": {
+    "message": "{count} 件の一致するアカウントが見つかりました"
+  },
   "autofill_matchedSection": {
     "message": "一致するサイト（{domain}）"
+  },
+  "autofill_noMatchBody": {
+    "message": "誤入力を防ぐため、URL が似ていても別サイトのログイン情報は入力されません。"
+  },
+  "autofill_noMatchTitle": {
+    "message": "{domain} のログイン情報が見つかりません"
   },
   "autofill_noMatchingLogins": {
     "message": "このドメインに一致するログインがありません。検索するか ID を切り替えてください。"
@@ -275,14 +302,47 @@
   "autofill_noProfiles": {
     "message": "先にKeyfoldを開き、プロフィールを作成してください。"
   },
+  "autofill_openCredentialManagerSettings": {
+    "message": "パスキーと認証情報プロバイダーを管理"
+  },
   "autofill_openSettings": {
     "message": "自動入力設定を開く"
   },
   "autofill_pickTextSection": {
     "message": "挿入する項目を選択"
   },
+  "autofill_saveAsNewInstead": {
+    "message": "代わりに新規項目として保存"
+  },
+  "autofill_saveDuplicateBody": {
+    "message": "「{title}」に同じユーザー名とパスワードがすでに保存されています。"
+  },
+  "autofill_saveDuplicateTitle": {
+    "message": "保存済みです"
+  },
+  "autofill_saveNewBtn": {
+    "message": "新しいログインとして保存"
+  },
+  "autofill_saveTitle": {
+    "message": "Keyfold に保存"
+  },
+  "autofill_saveUnavailable": {
+    "message": "現在このログインを保存できません。もう一度お試しください。"
+  },
+  "autofill_saveUpdateBtn": {
+    "message": "パスワードを更新"
+  },
+  "autofill_saveUpdateHint": {
+    "message": "既存のログイン「{title}」のパスワードを更新します。"
+  },
+  "autofill_searchLogins": {
+    "message": "ログインを検索"
+  },
   "autofill_sectionTitle": {
     "message": "システム自動入力とクイック解除"
+  },
+  "autofill_settingsUnavailable": {
+    "message": "この端末ではシステム自動入力の設定を開けません。"
   },
   "autofill_syncIndexNow": {
     "message": "自動入力インデックスを更新"
@@ -290,8 +350,23 @@
   "autofill_systemStatus": {
     "message": "システムパスワード自動入力"
   },
+  "autofill_testDomainLabel": {
+    "message": "サイトのドメインを入力"
+  },
+  "autofill_testDomainTitle": {
+    "message": "サイトの一致をテスト"
+  },
+  "autofill_unlockForDomain": {
+    "message": "ロック解除して {domain} に入力"
+  },
+  "autofill_unlockToFill": {
+    "message": "Keyfold のロックを解除して自動入力"
+  },
   "autofill_unlockWithBiometry": {
     "message": "Face ID / Touch ID で解除"
+  },
+  "autofill_usernameLabel": {
+    "message": "ユーザー名"
   },
   "bridge_allow": {
     "message": "許可"
@@ -1484,6 +1559,36 @@
   "migrate_credentialSkipped": {
     "message": "一部の認証情報を取り込めませんでした。元のファイルを保管し、以下の内容を確認してください。"
   },
+  "migrate_cxpAndroidImportSub": {
+    "message": "1Password など端末内のパスワードマネージャーから、平文ファイルを作らずにパスワード・ワンタイムコード・パスキーを直接取り込みます。"
+  },
+  "migrate_cxpAndroidUnavailableSub": {
+    "message": "対応する Google Play 開発者サービスが検出されませんでした。下のファイルインポートをご利用ください。"
+  },
+  "migrate_cxpBadgeUnavailable": {
+    "message": "非対応"
+  },
+  "migrate_cxpDialogFailedTitle": {
+    "message": "認証情報交換が完了しませんでした"
+  },
+  "migrate_cxpDialogNoSourceTitle": {
+    "message": "移行元のアプリが見つかりません"
+  },
+  "migrate_cxpDialogUnavailableTitle": {
+    "message": "システム認証情報交換は利用できません"
+  },
+  "migrate_cxpExportConfirmAction": {
+    "message": "確認して送信"
+  },
+  "migrate_cxpExportConfirmBody": {
+    "message": "「{app}」がこのIDのアーカイブ・削除されていないすべてのパスワード、ワンタイムコード、パスキーの転送を要求しています。"
+  },
+  "migrate_cxpExportConfirmTitle": {
+    "message": "他アプリへの認証情報転送を確認"
+  },
+  "migrate_cxpFallbackFileImport": {
+    "message": "ファイルからインポート"
+  },
   "migrate_cxpImportSub": {
     "message": "1Password や Apple パスワードから「書き出し → Keyfold」を選ぶと、平文ファイルを作らずパスキーとパスワードを移行できます。"
   },
@@ -1514,8 +1619,17 @@
   "migrate_emptyPasswordConflict": {
     "message": "「{title}」に空のパスワードと入力済みのパスワードがあります。保存されたパスワードを確認してください。"
   },
+  "migrate_errCxpFailed": {
+    "message": "認証情報交換に失敗しました。何もインポートされていません。再試行するかファイルからインポートしてください。"
+  },
   "migrate_errCxpImport": {
     "message": "他のアプリから受け取ったデータを読み取れませんでした。何もインポートされていません。もう一度エクスポートしてください。"
+  },
+  "migrate_errCxpNoSource": {
+    "message": "移行元として利用できるパスワードマネージャーが見つかりません。1Password 等がインストール・最新化され、アカウントにログイン済みであることを確認するか、ファイルからインポートしてください。"
+  },
+  "migrate_errCxpUnavailable": {
+    "message": "この端末では Android のシステム認証情報交換を利用できません（対応する Google Play 開発者サービス 25.38 以降が必要です）。代わりにファイルからインポートできます。"
   },
   "migrate_errFileImport": {
     "message": "ファイルをインポートできません。形式と内容を確認してください。"

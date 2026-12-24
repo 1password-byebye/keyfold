@@ -987,7 +987,7 @@ fun FloatingPillBottomBar(
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (selected) palette.tint else Color.Transparent)
                             .clickable { onSelect(tab) }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -1015,7 +1015,9 @@ fun FloatingPillBottomBar(
                                 text = kfTr(tab.labelKey),
                                 fontSize = 10.5.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

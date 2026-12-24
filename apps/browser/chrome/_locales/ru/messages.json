@@ -236,6 +236,9 @@
   "autofill_allLoginsSection": {
     "message": "Другие веб-логины"
   },
+  "autofill_androidServiceSub": {
+    "message": "Подставляйте логины, пароли и коды 2FA в приложениях и браузерах и сохраняйте новые входы."
+  },
   "autofill_biometryNotEnabled": {
     "message": "Сначала включите быструю разблокировку в приложении Keyfold или введите мастер-пароль"
   },
@@ -247,6 +250,15 @@
   },
   "autofill_biometryTitle": {
     "message": "Быстрая разблокировка Face ID / Touch ID"
+  },
+  "autofill_blockedBody": {
+    "message": "Этот сайт использует неподдерживаемую схему или похожий поддельный домен. Автозаполнение остановлено."
+  },
+  "autofill_blockedTitle": {
+    "message": "Автозаполнение заблокировано"
+  },
+  "autofill_deviceUnsupportedNotice": {
+    "message": "Служба автозаполнения Android не поддерживается в этой среде. Вы по-прежнему можете копировать данные в приложении."
   },
   "autofill_disabled": {
     "message": "Отключено"
@@ -266,8 +278,23 @@
   "autofill_fillPassword": {
     "message": "Заполнить"
   },
+  "autofill_invalidDomainBody": {
+    "message": "Введите корректный домен или URL, например apple.com или https://account.apple.com."
+  },
+  "autofill_invalidDomainTitle": {
+    "message": "Проверьте домен сайта"
+  },
+  "autofill_matchedCount": {
+    "message": "Найдено совпадений: {count}"
+  },
   "autofill_matchedSection": {
     "message": "Совпадения для {domain}"
+  },
+  "autofill_noMatchBody": {
+    "message": "Чтобы не подставить пароль на чужой сайт, Keyfold никогда не заполняет похожие или другие домены."
+  },
+  "autofill_noMatchTitle": {
+    "message": "Нет записей для {domain}"
   },
   "autofill_noMatchingLogins": {
     "message": "Для этого домена логинов нет. Воспользуйтесь поиском или смените профиль."
@@ -275,14 +302,47 @@
   "autofill_noProfiles": {
     "message": "Сначала откройте Keyfold и создайте профиль."
   },
+  "autofill_openCredentialManagerSettings": {
+    "message": "Ключи доступа и поставщик учётных данных"
+  },
   "autofill_openSettings": {
     "message": "Открыть настройки автозаполнения"
   },
   "autofill_pickTextSection": {
     "message": "Выберите поле для вставки"
   },
+  "autofill_saveAsNewInstead": {
+    "message": "Сохранить как новую запись"
+  },
+  "autofill_saveDuplicateBody": {
+    "message": "В записи «{title}» уже сохранён точно такой же логин и пароль."
+  },
+  "autofill_saveDuplicateTitle": {
+    "message": "Уже сохранено"
+  },
+  "autofill_saveNewBtn": {
+    "message": "Сохранить как новый вход"
+  },
+  "autofill_saveTitle": {
+    "message": "Сохранить в Keyfold"
+  },
+  "autofill_saveUnavailable": {
+    "message": "Сейчас не удалось сохранить учётные данные. Повторите попытку."
+  },
+  "autofill_saveUpdateBtn": {
+    "message": "Обновить пароль"
+  },
+  "autofill_saveUpdateHint": {
+    "message": "Будет обновлён пароль в существующей записи «{title}»."
+  },
+  "autofill_searchLogins": {
+    "message": "Поиск логинов"
+  },
   "autofill_sectionTitle": {
     "message": "Системное автозаполнение и быстрая разблокировка"
+  },
+  "autofill_settingsUnavailable": {
+    "message": "Настройки системного автозаполнения недоступны на этом устройстве."
   },
   "autofill_syncIndexNow": {
     "message": "Обновить индекс автозаполнения"
@@ -290,8 +350,23 @@
   "autofill_systemStatus": {
     "message": "Системное автозаполнение паролей"
   },
+  "autofill_testDomainLabel": {
+    "message": "Введите домен сайта"
+  },
+  "autofill_testDomainTitle": {
+    "message": "Проверка совпадения сайта"
+  },
+  "autofill_unlockForDomain": {
+    "message": "Разблокируйте для заполнения {domain}"
+  },
+  "autofill_unlockToFill": {
+    "message": "Разблокируйте Keyfold для автозаполнения"
+  },
   "autofill_unlockWithBiometry": {
     "message": "Разблокировать по Face ID / Touch ID"
+  },
+  "autofill_usernameLabel": {
+    "message": "Имя пользователя"
   },
   "bridge_allow": {
     "message": "Разрешить"
@@ -1484,6 +1559,36 @@
   "migrate_credentialSkipped": {
     "message": "Часть учётных данных не удалось импортировать. Сохраните исходный файл и проверьте сообщения ниже."
   },
+  "migrate_cxpAndroidImportSub": {
+    "message": "Прямой перенос паролей, кодов OTP и ключей доступа из 1Password и других установленных менеджеров без открытых файлов."
+  },
+  "migrate_cxpAndroidUnavailableSub": {
+    "message": "Поддерживаемые сервисы Google Play не обнаружены. Используйте импорт файла ниже."
+  },
+  "migrate_cxpBadgeUnavailable": {
+    "message": "Недоступно"
+  },
+  "migrate_cxpDialogFailedTitle": {
+    "message": "Обмен данными не завершён"
+  },
+  "migrate_cxpDialogNoSourceTitle": {
+    "message": "Источник данных не найден"
+  },
+  "migrate_cxpDialogUnavailableTitle": {
+    "message": "Системный обмен недоступен"
+  },
+  "migrate_cxpExportConfirmAction": {
+    "message": "Подтвердить и отправить"
+  },
+  "migrate_cxpExportConfirmBody": {
+    "message": "Приложение «{app}» запрашивает все активные пароли, коды OTP и ключи доступа из этого профиля."
+  },
+  "migrate_cxpExportConfirmTitle": {
+    "message": "Подтвердите передачу данных"
+  },
+  "migrate_cxpFallbackFileImport": {
+    "message": "Импортировать из файла"
+  },
   "migrate_cxpImportSub": {
     "message": "В 1Password, Apple Passwords или Google Password Manager выберите «Экспорт → Keyfold» для переноса ключей доступа без открытых файлов."
   },
@@ -1514,8 +1619,17 @@
   "migrate_emptyPasswordConflict": {
     "message": "В записи «{title}» одно поле пароля пустое, а другое заполнено. Проверьте сохранённый пароль."
   },
+  "migrate_errCxpFailed": {
+    "message": "Не удалось выполнить обмен учётными данными. Ничего не импортировано. Повторите попытку или используйте импорт файла."
+  },
   "migrate_errCxpImport": {
     "message": "Не удалось прочитать данные из другого приложения. Ничего не импортировано. Повторите экспорт."
+  },
+  "migrate_errCxpNoSource": {
+    "message": "Не найдено доступного приложения-источника. Убедитесь, что 1Password или другой поддерживаемый менеджер установлен, обновлён и выполнен вход в аккаунт, либо используйте импорт файла."
+  },
+  "migrate_errCxpUnavailable": {
+    "message": "Системный обмен учётными данными недоступен на этом устройстве (требуются поддерживаемые сервисы Google Play 25.38 или новее). Вместо этого можно выполнить импорт из файла."
   },
   "migrate_errFileImport": {
     "message": "Не удалось импортировать файл. Проверьте формат и содержимое."

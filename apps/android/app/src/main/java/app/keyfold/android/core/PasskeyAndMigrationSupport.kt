@@ -462,7 +462,7 @@ fun VaultController.parseMigrationBytes(
 }
 
 internal const val PICKED_FILE_MAX_MIB = 25
-private class PickedFileTooLarge : IOException()
+internal class PickedFileTooLarge : IOException()
 
 internal fun readPickedMigrationFile(input: InputStream?): ByteArray {
     val stream = input ?: throw IOException()

@@ -155,6 +155,9 @@ fun WelcomeScreen(
 fun UnlockScreen(
     uiState: VaultUiState,
     controller: VaultController,
+    suppressAutoQuickUnlock: Boolean = false,
+    identityPickerOpen: Boolean = false,
+    onDeviceAuthInFlightChange: ((Boolean) -> Unit)? = null,
     onOpenIdentityPicker: () -> Unit,
     onCreateIdentity: () -> Unit,
     onRecoverEmergencyKit: () -> Unit,
@@ -285,7 +288,15 @@ fun UnlockScreen(
                         }
                     }
                 }
-                DeviceUnlockButton(controller, uiState) { ok ->
+                DeviceUnlockButton(
+                    controller = controller,
+                    state = uiState,
+                    autoPrompt = true,
+                    suppressAutoPrompt = suppressAutoQuickUnlock,
+                    hasTypedPassword = masterPassword.isNotEmpty(),
+                    blockedByModal = identityPickerOpen,
+                    onAuthInFlightChange = onDeviceAuthInFlightChange
+                ) { ok ->
                     if (ok) {
                         masterPassword = ""
                         controller.clearPairedNotice()

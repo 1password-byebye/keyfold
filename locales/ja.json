@@ -6,7 +6,6 @@
   "lang.en": "English",
   "lang.ja": "日本語",
   "lang.ru": "Русский",
-
   "app.name": "Keyfold",
   "app.tagline": "すべての鍵を、ひとつに安全収納。",
   "app.save": "保存",
@@ -40,7 +39,6 @@
   "app.yes": "はい",
   "app.no": "いいえ",
   "app.savedEncrypted": "暗号化して保存しました",
-
   "settings.title": "設定",
   "settings.appearance": "外観",
   "settings.light": "ライト",
@@ -110,7 +108,6 @@
   "settings.securityStatus": "このデバイスの保護",
   "settings.receiveHelp": "このデバイスで受信を開始し、もう一方の同期画面でこのデバイスのコードを選択してください。",
   "settings.lanRetry": "ローカル同期を利用できません。「設定 → デバイスの同期」から再試行してください。",
-
   "desktop.integrations": "拡張機能と移行",
   "desktop.keysHint": "グローバルとウインドウ内",
   "desktop.macFillHint": "システムとブラウザ拡張機能",
@@ -144,7 +141,6 @@
   "desktop.kinds": "種類別",
   "desktop.multi": "複数のアカウント",
   "desktop.hubToken": "デバイストークン（マスターパスワードは入力しないでください）",
-
   "shortcut.settings": "設定を開く",
   "shortcut.unlock": "ショートカットを変更するには Keyfold のロックを解除してください。",
   "shortcut.title": "キーボードショートカット",
@@ -167,11 +163,9 @@
   "shortcut.failed": "読み込みまたは保存ができません。もう一度お試しください。",
   "shortcut.browser": "ブラウザの自動入力",
   "shortcut.browserHint": "Chrome または Edge で {keys} を押し、Keyfold からアカウントを選択して入力します。ブラウザの「拡張機能 → キーボード ショートカット」で割り当てを確認、変更できます。",
-
   "ext.name": "Keyfold パスワードマネージャー",
   "ext.shortName": "Keyfold",
   "ext.description": "パスワードの保存、ログイン情報の自動入力、確認コードの生成ができます。複数ドメインとサブドメインに自動一致し、なりすましサイトをブロックします。",
-
   "perm.ios.camera": "2段階認証用のQRコードを読み取ります。映像はこの端末でのみ処理し、録画やアップロードはしません。",
   "perm.ios.faceId": "Face IDでKeyfoldのロックを解除すると、毎回マスターパスワードを入力する必要がありません。",
   "perm.ios.localNetwork": "同じネットワーク上の端末を見つけてペアリングし、パスワードを同期します。",
@@ -180,7 +174,6 @@
   "perm.android.screenQrChannel": "画面の読み取り",
   "perm.android.screenQrTitle": "画面のQRコードを読み取り中",
   "perm.android.screenQrBody": "読み取ると自動的に停止します。画像は保存しません。",
-
   "auth.welcomeMeta": "アカウント登録は不要です。パスワードはこの端末に暗号化して保存されます。",
   "auth.welcomeWinMeta": "アカウント登録は不要です。パスワードはこの端末に暗号化して保存されます。",
   "auth.createFirst": "最初のプロフィールを作成",
@@ -217,7 +210,6 @@
   "auth.creating": "プロフィールを作成中…",
   "auth.passwordChanged": "マスターパスワードを変更しました。緊急キットは引き続き使えます。",
   "auth.missingKey": "この端末にロック解除に必要な情報がありません。緊急キットで復元してください。",
-
   "kind.login": "Web ログイン",
   "kind.loginShort": "ログイン",
   "kind.apiCredential": "API キー / AK·SK",
@@ -230,25 +222,21 @@
   "kind.secureNoteShort": "ノート",
   "kind.isolationNotice": "この種類の項目はウェブページに自動入力されません。",
   "kind.domainExactNotice": "複数ドメインとサブドメインに自動一致します（なりすましドメインはブロック）。",
-
   "kind.userLabel.login": "ユーザー名 / メール",
   "kind.userLabel.apiCredential": "Access Key (AK) / Key ID",
   "kind.userLabel.server": "SSH ユーザー名",
   "kind.userLabel.database": "DB ユーザー名",
   "kind.userLabel.secureNote": "ラベル / タグ（任意）",
-
   "kind.pwLabel.login": "パスワード",
   "kind.pwLabel.apiCredential": "Secret Key (SK) / API Token",
   "kind.pwLabel.server": "パスワード / 秘密鍵パスフレーズ（任意）",
   "kind.pwLabel.database": "DB パスワード",
   "kind.pwLabel.secureNote": "追加シークレット（任意）",
-
   "kind.titleHint.login": "例：GitHub、Google、AWS コンソール",
   "kind.titleHint.apiCredential": "例：本番 OSS / AWS / OpenAI API キー",
   "kind.titleHint.server": "例：本番ノード prod-01",
   "kind.titleHint.database": "例：注文プライマリ PostgreSQL",
   "kind.titleHint.secureNote": "例：本番 .env / TLS 証明書 / ライセンスキー",
-
   "field.question": "秘密の質問",
   "field.password": "パスワード",
   "field.otp": "確認コード",
@@ -276,7 +264,6 @@
   "field.moveDown": "下へ移動",
   "field.removeField": "フィールドを削除",
   "field.customSectionHeader": "その他の情報",
-
   "dev.apiSection": "APIキー設定",
   "dev.provider": "クラウド / プロバイダー",
   "dev.endpoint": "Region / Endpoint",
@@ -309,7 +296,6 @@
   "dev.quickCopyNote": "暗号化本文をコピー",
   "dev.sshPemHidden": "暗号化済み・非表示（「表示」または「秘密鍵をコピー」）",
   "dev.copySshPem": "SSH 秘密鍵 PEM をコピー",
-
   "otp.sectionTitle": "確認コードを追加",
   "otp.labelDefault": "ワンタイムコード",
   "otp.fieldPlaceholder": "設定キーかリンクを入力、またはQRコードをスキャン",
@@ -376,7 +362,6 @@
   "otp.rawSecretLabel": "OTP シークレット",
   "otp.errRevealRawSecret": "確認コードを計算できませんでした。元のシークレットをコピーするには先に「表示」を押してください。",
   "otp.errComputeRetry": "確認コードを計算できませんでした。しばらくしてからもう一度お試しください。",
-
   "gen.title": "パスワード生成",
   "gen.random": "ランダム文字",
   "gen.passphrase": "パスフレーズ",
@@ -385,7 +370,6 @@
   "gen.words": "単語数：{count} 語 + 数字 4 桁",
   "gen.usePassword": "このパスワードを使用",
   "gen.copyPassword": "パスワードをコピー",
-
   "sync.tab": "同期",
   "sync.getRecords": "データを取得",
   "sync.now": "今すぐ同期",
@@ -433,7 +417,6 @@
   "sync.pairFetchOffer": "接続してコードを確認",
   "sync.pairConfirmSend": "コードの一致を確認して同期を許可",
   "sync.resolved": "選択したバージョンを保存しました",
-
   "win.navVault": "保管庫カテゴリ",
   "win.navSync": "同期とセキュリティ",
   "win.navSyncCenter": "端末を同期",
@@ -462,7 +445,6 @@
   "win.saveEncrypted": "暗号化して保存",
   "win.emptySelectTitle": "項目を選択すると詳細を表示します",
   "win.emptySelectSub": "アカウント、パスワード、メモはこの端末に暗号化して保存されます。",
-
   "extension.choose": "ブラウザを選択",
   "extension.detected": "ブラウザを検出しました",
   "extension.notDetected": "ブラウザが見つかりません",
@@ -486,13 +468,10 @@
   "extension.macSystem": "Safari ではシステムの自動入力を有効にし、Keyfold を選ぶだけで Mac の保管庫を使用できます。追加の拡張機能は不要です。",
   "extension.macLocal": "Mac に表示された 6 桁のコードを拡張機能に入力してください。次回からは Keyfold のロックを解除すると自動接続します。",
   "extension.missingBundle": "同梱の拡張機能が見つかりません。Keyfold を再インストールしてください。",
-
   "extension.newTab": "次のアドレスをコピーします。{mod}+T で新しいタブを開き、{mod}+V で貼り付けて Enter キーを押します。",
-
   "extension.reopen": "ガイドを再表示",
   "extension.steps": "インストール手順",
   "extension.fallbackMac": "ドラッグできない場合は「パッケージ化されていない拡張機能を読み込む」を選び、ファイル選択画面で ⌘⇧G を押してパスを貼り付けます。",
-
   "bridge.allowTitle": "{browser} にパスワードの使用を許可しますか？",
   "bridge.compare": "自分で接続を開始し、両方の数字が一致した場合のみ「許可」を選んでください。",
   "bridge.allow": "許可",
@@ -596,7 +575,6 @@
   "chrome.desktopCode": "デスクトップ照合コード",
   "chrome.reconnectFallback": "アプリに接続できないため、ブラウザの保管庫を引き続き使います。",
   "chrome.deviceName": "接続中の端末",
-
   "migrate.navTitle": "1Password から移行",
   "migrate.title": "ワンクリック移行センター",
   "migrate.subtitle": "取り込む項目を確認してから、現在の保管庫に暗号化して保存できます。",
@@ -709,7 +687,6 @@
   "migrate.shredFailed": "元のファイルを完全消去できませんでした（移動・変更されたか、セッションが切り替わりました）。",
   "migrate.clearPreview": "別のファイルを選択",
   "migrate.comingSoonNotice": "現在は1Passwordからの取り込みにのみ対応しています。",
-
   "autofill.sectionTitle": "システム自動入力とクイック解除",
   "autofill.systemStatus": "システムパスワード自動入力",
   "autofill.enabled": "有効",
@@ -730,7 +707,24 @@
   "autofill.fillOtp": "コードを入力",
   "autofill.fillPassword": "自動入力",
   "autofill.syncIndexNow": "自動入力インデックスを更新",
-
+  "autofill.androidServiceSub": "アプリやブラウザでユーザー名・パスワード・確認コードを自動入力し、新規ログインを保存します。",
+  "autofill.settingsUnavailable": "この端末ではシステム自動入力の設定を開けません。",
+  "autofill.openCredentialManagerSettings": "パスキーと認証情報プロバイダーを管理",
+  "autofill.deviceUnsupportedNotice": "この環境では Android 自動入力サービスを利用できません。アプリ内からコピーして使用できます。",
+  "autofill.unlockForDomain": "ロック解除して {domain} に入力",
+  "autofill.unlockToFill": "Keyfold のロックを解除して自動入力",
+  "autofill.blockedTitle": "自動入力をブロックしました",
+  "autofill.blockedBody": "非対応のスキームまたは偽装ドメインの可能性があるため、自動入力を停止しました。",
+  "autofill.searchLogins": "ログインを検索",
+  "autofill.saveTitle": "Keyfold に保存",
+  "autofill.saveUnavailable": "現在このログインを保存できません。もう一度お試しください。",
+  "autofill.saveDuplicateTitle": "保存済みです",
+  "autofill.saveDuplicateBody": "「{title}」に同じユーザー名とパスワードがすでに保存されています。",
+  "autofill.saveUpdateHint": "既存のログイン「{title}」のパスワードを更新します。",
+  "autofill.saveUpdateBtn": "パスワードを更新",
+  "autofill.saveNewBtn": "新しいログインとして保存",
+  "autofill.saveAsNewInstead": "代わりに新規項目として保存",
+  "autofill.usernameLabel": "ユーザー名",
   "vault.sectionTitle": "保管庫",
   "vault.allVaults": "すべての保管庫",
   "vault.defaultName": "パーソナル",
@@ -765,7 +759,6 @@
   "vault.errDuplicateName": "同じ名前の保管庫がすでにあります",
   "vault.errLastVault": "最低 1 つの保管庫が必要なため削除できません",
   "vault.errInvalidTarget": "有効な移動先保管庫を選んでください",
-
   "migrate.vaultModeLabel": "移行先の保管庫",
   "migrate.vaultModePreserve": "元の保管庫ごとに自動で作成（推奨）",
   "migrate.vaultModeSingle": "すべて指定した保管庫へ取り込む",
@@ -777,7 +770,6 @@
   "migrate.errTargetMissing": "対象の項目は存在しないか、削除されています。",
   "migrate.errStoreUnreadable": "保管庫の状態を読み取れませんでした。",
   "migrate.errSessionClosed": "移行セッションが終了したため、残りの書き込みを中止しました。",
-
   "kit.savePdf": "緊急キットをPDFで保存",
   "kit.copySecret": "安全にコピー（45秒消去）",
   "kit.pdfSavedToast": "緊急キットPDFを保存しました",
@@ -796,7 +788,6 @@
   "kit.pdfMasterPwBlank": "マスターパスワード（安全のためPDFには記載しません。印刷後に手書きして別保管してください）：",
   "kit.pdfRecoveryHint": "オフライン復旧には次の3つが必要です：1) 上記14組の緊急キー、2) マスターパスワード、3) 暗号化バックアップ（同期ハブまたは root-key.kfwrap）。",
   "kit.pdfCreatedAt": "作成日時：{date}",
-
   "ui.tabVault": "保管庫",
   "ui.tabSecurity": "セキュリティ",
   "ui.switchVault": "保管庫を切り替え",
@@ -817,7 +808,6 @@
   "ui.favorite": "お気に入り",
   "ui.unfavorite": "お気に入りから削除",
   "ui.syncSpaceID": "同期スペース ID",
-
   "cli.navTitle": "CLI と Agent",
   "cli.subtitle": "暗号化ローカルチャネル（KFCLI1）経由で kf CLI と AI Agent を安全に連携します。マスターパスワードはターミナルを通過しません。",
   "cli.enableTitle": "CLI（kf）連携を有効にする",
@@ -870,7 +860,6 @@
   "cli.installSelectFolder": "ここにインストール",
   "cli.installFolderHint": "PATH 上のディレクトリ（推奨：~/.local/bin）を選択して kf のシンボリックリンクを作成します。",
   "cli.installFailed": "kf のインストールに失敗しました。権限を確認するか上のコマンドを実行してください",
-
   "editor.platformName": "プラットフォーム名",
   "editor.itemName": "項目名",
   "editor.domains": "Webサイトドメイン",
@@ -883,7 +872,6 @@
   "editor.invalidServerAddress": "サーバーのアドレスまたはポートが無効です。ホスト名とポート番号を確認してください。",
   "editor.invalidDatabaseAddress": "データベースのアドレスまたはポートが無効です。ホスト名とポート番号を確認してください。",
   "editor.invalidDomain": "有効なドメインまたはURLを入力してください（空欄も可）",
-
   "item.archive": "アーカイブ",
   "item.archived": "アーカイブ済み",
   "item.unarchive": "アーカイブ解除",
@@ -974,5 +962,25 @@
   "migrate.commitPartial": "一部完了：新規 {imported} 件・スキップ {skipped} 件、失敗 {failed} 件。",
   "migrate.commitFailed": "インポート失敗：{failed} 件を保存できませんでした。下のエラーを確認してください。",
   "migrate.errTitle": "移行エラー",
-  "migrate.exportCxfTargetPlaceholder": "空欄のままにするとシステムの保存ダイアログが開きます（または .cxf の保存先を入力）"
+  "migrate.exportCxfTargetPlaceholder": "空欄のままにするとシステムの保存ダイアログが開きます（または .cxf の保存先を入力）",
+  "migrate.cxpAndroidImportSub": "1Password など端末内のパスワードマネージャーから、平文ファイルを作らずにパスワード・ワンタイムコード・パスキーを直接取り込みます。",
+  "migrate.cxpBadgeUnavailable": "非対応",
+  "migrate.cxpAndroidUnavailableSub": "対応する Google Play 開発者サービスが検出されませんでした。下のファイルインポートをご利用ください。",
+  "migrate.cxpDialogUnavailableTitle": "システム認証情報交換は利用できません",
+  "migrate.cxpDialogNoSourceTitle": "移行元のアプリが見つかりません",
+  "migrate.cxpDialogFailedTitle": "認証情報交換が完了しませんでした",
+  "migrate.cxpFallbackFileImport": "ファイルからインポート",
+  "migrate.errCxpUnavailable": "この端末では Android のシステム認証情報交換を利用できません（対応する Google Play 開発者サービス 25.38 以降が必要です）。代わりにファイルからインポートできます。",
+  "migrate.errCxpNoSource": "移行元として利用できるパスワードマネージャーが見つかりません。1Password 等がインストール・最新化され、アカウントにログイン済みであることを確認するか、ファイルからインポートしてください。",
+  "migrate.errCxpFailed": "認証情報交換に失敗しました。何もインポートされていません。再試行するかファイルからインポートしてください。",
+  "migrate.cxpExportConfirmTitle": "他アプリへの認証情報転送を確認",
+  "migrate.cxpExportConfirmBody": "「{app}」がこのIDのアーカイブ・削除されていないすべてのパスワード、ワンタイムコード、パスキーの転送を要求しています。",
+  "migrate.cxpExportConfirmAction": "確認して送信",
+  "autofill.testDomainTitle": "サイトの一致をテスト",
+  "autofill.testDomainLabel": "サイトのドメインを入力",
+  "autofill.invalidDomainTitle": "ドメインを確認してください",
+  "autofill.invalidDomainBody": "有効なドメインまたは URL（例：apple.com、https://account.apple.com）を入力してください。",
+  "autofill.noMatchTitle": "{domain} のログイン情報が見つかりません",
+  "autofill.noMatchBody": "誤入力を防ぐため、URL が似ていても別サイトのログイン情報は入力されません。",
+  "autofill.matchedCount": "{count} 件の一致するアカウントが見つかりました"
 }

@@ -61,6 +61,7 @@
 ## 凭据接入
 
 - **浏览器。** [页面脚本](../apps/browser/chrome/src/webauthn_page.js)只能决定是否接管、转发请求和还原结果，无法确定时交回浏览器。后台核对请求上下文，桌面端调用 core 处理来源、`rpId` 和签名。命令行走[独立的本地通道](cli-architecture.md)。
+- **Android 系统自动填充与凭据提供方。** [KeyfoldAutofillService.kt](../apps/android/app/src/main/java/app/keyfold/android/core/KeyfoldAutofillService.kt) 接入 `AutofillService`（含 Android 11+ 键盘内联建议、登录保存/更新确认与单次内存令牌交接），[KeyfoldCredentialProviderService.kt](../apps/android/app/src/main/java/app/keyfold/android/core/KeyfoldCredentialProviderService.kt) 在 Android 14+ 同时声明 `TYPE_PUBLIC_KEY_CREDENTIAL` 与 `TYPE_PASSWORD_CREDENTIAL`；锁定时均不向系统暴露明文元数据。
 - **单条验证码。** [parse_single_otp_import](../core/crypto/src/totp.rs) 最多剥离一对匹配的外层分隔符（`<...>`、`"..."`、`'...'`、`(...)`、`[...]`），复用无损解析并要求恰好一条 TOTP。Apple 系统凭据导出通过 `keyfold_parse_exchange_otps` 解析，`PasskeySupport.swift` 负责转换系统对象。
 
 以下两处仍有平台实现，改动时要一起核对。
@@ -113,7 +114,7 @@
 3. 平台只响应五种操作，即 `load`、`checkpoint`、`createVault`、`saveItem` 和对新条目执行的 `setFavorite`。创建来源库失败时相关条目计为失败，不改投默认库。写入过期不重试，星标失败也计入失败。
 4. core 返回计数和稳定的错误码。`merge.passkey_conflict`、`merge.target_changed`、`merge.target_missing`、`merge.store_unreadable` 和 `merge.session_closed` 由平台映射到 `locales/*.json` 中的 `migrate.err*`。
 
-Windows 的 [migration_bridge.rs](../apps/windows/src/migration_bridge.rs) 直接实现 `MergeStore`。Apple 的 [MigrationBridge.swift](../apps/apple/Sources/KeyfoldCore/MigrationBridge.swift) 和 Android 的 [MigrationMergeStore.kt](../apps/android/app/src/main/java/app/keyfold/android/core/MigrationMergeStore.kt) 通过 `keyfold_merge_begin`、`keyfold_merge_step`、`keyfold_merge_free` 用 JSON 驱动同一引擎。操作与回复格式见 [FFI 头文件](../core/ffi/include/keyfold_ffi.h)。
+Windows 的 [migration_bridge.rs](../apps/windows/src/migration_bridge.rs) 直接实现 `MergeStore`。Apple 的 [MigrationBridge.swift](../apps/apple/Sources/KeyfoldCore/MigrationBridge.swift) 和 Android 的 [MigrationMergeStore.kt](../apps/android/app/src/main/java/app/keyfold/android/core/MigrationMergeStore.kt) 通过 `keyfold_merge_begin`、`keyfold_merge_step`、`keyfold_merge_free` 用 JSON 驱动同一引擎。Android 系统凭据交换（CXP）由 [AndroidCredentialExchange.kt](../apps/android/app/src/main/java/app/keyfold/android/core/AndroidCredentialExchange.kt) 接入 `androidx.credentials.providerevents`，收到的 CXF 报文直接交由同一套 Rust 预览与提交引擎处理。操作与回复格式见 [FFI 头文件](../core/ffi/include/keyfold_ffi.h)。
 
 ### 写入独占与测试
 

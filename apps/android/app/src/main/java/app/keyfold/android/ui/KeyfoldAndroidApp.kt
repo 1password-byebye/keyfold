@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.keyfold.android.core.AndroidCredentialExchange
 import app.keyfold.android.core.ConflictBranch
 import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.VaultController
@@ -42,7 +43,10 @@ private sealed class ModalRoute {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KeyfoldAndroidApp(controller: VaultController) {
+fun KeyfoldAndroidApp(
+    controller: VaultController,
+    onDeviceAuthInFlightChange: ((Boolean) -> Unit)? = null
+) {
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         KeyfoldI18n.init(context)
@@ -54,6 +58,13 @@ fun KeyfoldAndroidApp(controller: VaultController) {
     var modalRoute by remember { mutableStateOf<ModalRoute>(ModalRoute.None) }
     var showIdentitySheet by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
+    var suppressedManualLockProfileId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.isUnlocked, uiState.selectedProfileId) {
+        if (uiState.isUnlocked || uiState.selectedProfileId != suppressedManualLockProfileId) {
+            suppressedManualLockProfileId = null
+        }
+    }
 
     LaunchedEffect(
         uiState.isUnlocked,
@@ -66,6 +77,10 @@ fun KeyfoldAndroidApp(controller: VaultController) {
         } else {
             runCatching { controller.prepareLockedPassiveSync() }
         }
+    }
+
+    LaunchedEffect(uiState.profiles.map { "${it.id}:${it.displayName}" }) {
+        AndroidCredentialExchange.syncExportRegistration(context, uiState.profiles)
     }
 
     LaunchedEffect(toastMessage) {
@@ -90,6 +105,7 @@ fun KeyfoldAndroidApp(controller: VaultController) {
     val open: (SettingsPage) -> Unit = { settings = settings.open(it) }
     val back: () -> Unit = { settings = settings.back() }
     val lock: () -> Unit = {
+        suppressedManualLockProfileId = uiState.selectedProfileId
         controller.lockCurrentSession()
         toastMessage = KeyfoldI18n.tr(context, "auth.lockedToast")
     }
@@ -230,6 +246,9 @@ fun KeyfoldAndroidApp(controller: VaultController) {
                         !uiState.isUnlocked -> UnlockScreen(
                             uiState = uiState,
                             controller = controller,
+                            suppressAutoQuickUnlock = suppressedManualLockProfileId != null && suppressedManualLockProfileId == uiState.selectedProfileId,
+                            identityPickerOpen = showIdentitySheet,
+                            onDeviceAuthInFlightChange = onDeviceAuthInFlightChange,
                             onOpenIdentityPicker = { showIdentitySheet = true },
                             onCreateIdentity = { modalRoute = ModalRoute.CreateIdentity },
                             onRecoverEmergencyKit = { modalRoute = ModalRoute.RecoverEmergencyKit },

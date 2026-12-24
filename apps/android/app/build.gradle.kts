@@ -102,6 +102,9 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview:1.9.5")
     implementation("androidx.compose.foundation:foundation:1.9.5")
     implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.autofill:autofill:1.3.0")
+    implementation("androidx.credentials.providerevents:providerevents:1.0.0-beta01")
+    implementation("androidx.credentials.providerevents:providerevents-play-services:1.0.0-beta01")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

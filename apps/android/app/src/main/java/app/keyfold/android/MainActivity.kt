@@ -21,6 +21,8 @@ import java.io.File
  */
 class MainActivity : ComponentActivity() {
     private lateinit var controller: VaultController
+    @Volatile
+    private var deviceAuthInFlight: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,7 +40,10 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            KeyfoldAndroidApp(controller = controller)
+            KeyfoldAndroidApp(
+                controller = controller,
+                onDeviceAuthInFlightChange = { deviceAuthInFlight = it }
+            )
         }
     }
 
@@ -50,6 +55,9 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (controller.consumeTransientSystemCaptureLockBypass()) {
+            return
+        }
+        if (deviceAuthInFlight && !controller.uiState.value.isUnlocked) {
             return
         }
         controller.setPrivacyShield(true)

@@ -6,7 +6,6 @@
   "lang.en": "English",
   "lang.ja": "日本語",
   "lang.ru": "Русский",
-
   "app.name": "Keyfold",
   "app.tagline": "All your keys, folded in one place.",
   "app.save": "Save",
@@ -40,7 +39,6 @@
   "app.yes": "Yes",
   "app.no": "No",
   "app.savedEncrypted": "Saved and encrypted",
-
   "settings.title": "Settings",
   "settings.appearance": "Appearance",
   "settings.light": "Light",
@@ -110,7 +108,6 @@
   "settings.securityStatus": "Device protection",
   "settings.receiveHelp": "Start receiving here, then choose this device’s code on the other device’s sync screen.",
   "settings.lanRetry": "Local sync is unavailable. Try again in Settings → Sync devices.",
-
   "desktop.integrations": "Extensions & migration",
   "desktop.keysHint": "Global and in-app shortcuts",
   "desktop.macFillHint": "System and browser extensions",
@@ -144,7 +141,6 @@
   "desktop.kinds": "By category",
   "desktop.multi": "Multiple accounts",
   "desktop.hubToken": "Device token (never your master password)",
-
   "shortcut.settings": "Open settings",
   "shortcut.unlock": "Unlock Keyfold to edit keyboard shortcuts.",
   "shortcut.title": "Keyboard shortcuts",
@@ -167,11 +163,9 @@
   "shortcut.failed": "Couldn’t load or save shortcuts. Try again.",
   "shortcut.browser": "Browser AutoFill",
   "shortcut.browserHint": "In Chrome or Edge, try {keys} to open Keyfold and choose an account to fill. Check or change the shortcut under Extensions → Keyboard shortcuts in your browser.",
-
   "ext.name": "Keyfold Password Manager",
   "ext.shortName": "Keyfold",
   "ext.description": "Save passwords, fill logins and generate verification codes. Supports multiple domains and same-site subdomains while blocking lookalike sites.",
-
   "perm.ios.camera": "Scan a QR code to set up two-step verification. Keyfold processes the image on this device without recording or uploading it.",
   "perm.ios.faceId": "Use Face ID to unlock Keyfold without typing your master password every time.",
   "perm.ios.localNetwork": "Find your other devices on this network to pair them and sync your passwords.",
@@ -180,7 +174,6 @@
   "perm.android.screenQrChannel": "Screen scanning",
   "perm.android.screenQrTitle": "Scanning your screen for a QR code",
   "perm.android.screenQrBody": "Scanning stops when a code is found. No images are saved.",
-
   "auth.welcomeMeta": "Your passwords are encrypted on this device. No sign-up required.",
   "auth.welcomeWinMeta": "Your passwords are encrypted on this device. No sign-up required.",
   "auth.createFirst": "Create your first profile",
@@ -217,7 +210,6 @@
   "auth.creating": "Creating profile…",
   "auth.passwordChanged": "Master password changed. Your emergency kit still works.",
   "auth.missingKey": "This device is missing the information needed to unlock. Use your emergency kit to recover access.",
-
   "kind.login": "Web Login",
   "kind.loginShort": "Login",
   "kind.apiCredential": "API Key / AK·SK",
@@ -230,25 +222,21 @@
   "kind.secureNoteShort": "Note",
   "kind.isolationNotice": "These items won’t be filled into web pages.",
   "kind.domainExactNotice": "Supports multiple domains and matches same-site subdomains; lookalike domains are blocked.",
-
   "kind.userLabel.login": "Username / Email",
   "kind.userLabel.apiCredential": "Access Key (AK) / Key ID",
   "kind.userLabel.server": "SSH Username",
   "kind.userLabel.database": "Database Username",
   "kind.userLabel.secureNote": "Label / Tag (Optional)",
-
   "kind.pwLabel.login": "Password",
   "kind.pwLabel.apiCredential": "Secret Key (SK) / API Token",
   "kind.pwLabel.server": "Password / Key Passphrase (Optional)",
   "kind.pwLabel.database": "Database Password",
   "kind.pwLabel.secureNote": "Additional Secret (Optional)",
-
   "kind.titleHint.login": "e.g. GitHub, Google, Aliyun Console",
   "kind.titleHint.apiCredential": "e.g. Aliyun Prod OSS / AWS / OpenAI Key",
   "kind.titleHint.server": "e.g. Hong Kong Prod Node prod-01",
   "kind.titleHint.database": "e.g. Orders Primary PostgreSQL",
   "kind.titleHint.secureNote": "e.g. Production .env / TLS Cert / License Key",
-
   "field.question": "Security Question",
   "field.password": "Password",
   "field.otp": "Verification code",
@@ -276,7 +264,6 @@
   "field.moveDown": "Move Down",
   "field.removeField": "Remove Field",
   "field.customSectionHeader": "Additional details",
-
   "dev.apiSection": "API key settings",
   "dev.provider": "Cloud Provider / Service",
   "dev.endpoint": "Region / Endpoint",
@@ -309,7 +296,6 @@
   "dev.quickCopyNote": "Copy Encrypted Content",
   "dev.sshPemHidden": "Hidden & Encrypted (click Show or Copy Private Key)",
   "dev.copySshPem": "Copy SSH Private Key PEM",
-
   "otp.sectionTitle": "Add a verification code",
   "otp.labelDefault": "One-Time Code",
   "otp.fieldPlaceholder": "Enter a setup key or link, or scan a QR code",
@@ -376,7 +362,6 @@
   "otp.rawSecretLabel": "OTP Secret",
   "otp.errRevealRawSecret": "Couldn’t compute a live code. Show the raw secret first to copy it.",
   "otp.errComputeRetry": "Couldn’t compute a live verification code. Please try again.",
-
   "gen.title": "Password generator",
   "gen.random": "Random",
   "gen.passphrase": "Passphrase",
@@ -385,7 +370,6 @@
   "gen.words": "Words: {count} words + 4 digits",
   "gen.usePassword": "Use Password",
   "gen.copyPassword": "Copy Password",
-
   "sync.tab": "Sync",
   "sync.getRecords": "Get Records",
   "sync.now": "Sync Now",
@@ -433,7 +417,6 @@
   "sync.pairFetchOffer": "Connect and compare codes",
   "sync.pairConfirmSend": "Codes match. Allow sync",
   "sync.resolved": "Selected version saved",
-
   "win.navVault": "Vault Categories",
   "win.navSync": "Sync & Security",
   "win.navSyncCenter": "Sync devices",
@@ -462,7 +445,6 @@
   "win.saveEncrypted": "Save and encrypt",
   "win.emptySelectTitle": "Select an item to see its details",
   "win.emptySelectSub": "Your logins, passwords and notes are encrypted on this device.",
-
   "extension.choose": "Choose a browser",
   "extension.detected": "Browser detected",
   "extension.notDetected": "Browser not detected",
@@ -486,13 +468,10 @@
   "extension.macSystem": "Use your Mac vault in Safari. Enable system AutoFill and select Keyfold. No separate extension is required.",
   "extension.macLocal": "Enter the 6-digit code shown on your Mac in the extension. After that, unlock Keyfold to reconnect automatically.",
   "extension.missingBundle": "Bundled extension not found. Reinstall the full Keyfold app.",
-
   "extension.newTab": "Copy the address below. Press {mod}+T to open a new tab, then {mod}+V and Enter.",
-
   "extension.reopen": "Reopen guide",
   "extension.steps": "Installation steps",
   "extension.fallbackMac": "Can’t drag the folder? Choose Load unpacked, press ⌘⇧G in the file picker, then paste this path.",
-
   "bridge.allowTitle": "Allow {browser} to use your passwords?",
   "bridge.compare": "Choose Allow only if you started this connection and both codes match.",
   "bridge.allow": "Allow",
@@ -596,7 +575,6 @@
   "chrome.desktopCode": "Desktop code",
   "chrome.reconnectFallback": "No local app connection. You’re still using the browser vault.",
   "chrome.deviceName": "Connected device",
-
   "migrate.navTitle": "Migrate from 1Password",
   "migrate.title": "One-Click Migration Center",
   "migrate.subtitle": "Review your items before saving them encrypted in this vault.",
@@ -709,7 +687,6 @@
   "migrate.shredFailed": "Could not securely shred the source file (it may have been moved, modified, or the session changed).",
   "migrate.clearPreview": "Choose Another File",
   "migrate.comingSoonNotice": "Only 1Password imports are available right now.",
-
   "autofill.sectionTitle": "System AutoFill & Quick Unlock",
   "autofill.systemStatus": "System Password AutoFill",
   "autofill.enabled": "Enabled",
@@ -730,7 +707,24 @@
   "autofill.fillOtp": "Fill Code",
   "autofill.fillPassword": "AutoFill",
   "autofill.syncIndexNow": "Refresh AutoFill Index",
-
+  "autofill.androidServiceSub": "Fill usernames, passwords, and TOTP codes in apps and browsers, and save new logins.",
+  "autofill.settingsUnavailable": "System AutoFill settings are unavailable on this device.",
+  "autofill.openCredentialManagerSettings": "Manage Passkeys & Credential Provider",
+  "autofill.deviceUnsupportedNotice": "Android AutoFill service is not supported in this environment. You can still copy credentials in-app.",
+  "autofill.unlockForDomain": "Unlock to fill {domain}",
+  "autofill.unlockToFill": "Unlock Keyfold to AutoFill",
+  "autofill.blockedTitle": "AutoFill Blocked",
+  "autofill.blockedBody": "This site uses an unsupported scheme or a lookalike domain. Keyfold blocked AutoFill.",
+  "autofill.searchLogins": "Search logins",
+  "autofill.saveTitle": "Save to Keyfold",
+  "autofill.saveUnavailable": "Unable to save this login right now. Please try again.",
+  "autofill.saveDuplicateTitle": "Already Saved",
+  "autofill.saveDuplicateBody": "\"{title}\" already has the exact same username and password.",
+  "autofill.saveUpdateHint": "This will update the password in \"{title}\".",
+  "autofill.saveUpdateBtn": "Update Password",
+  "autofill.saveNewBtn": "Save New Login",
+  "autofill.saveAsNewInstead": "Save as a new login instead",
+  "autofill.usernameLabel": "Username",
   "vault.sectionTitle": "Vaults",
   "vault.allVaults": "All Vaults",
   "vault.defaultName": "Personal",
@@ -765,7 +759,6 @@
   "vault.errDuplicateName": "A vault with this name already exists",
   "vault.errLastVault": "You must keep at least one vault",
   "vault.errInvalidTarget": "Please select a valid destination vault",
-
   "migrate.vaultModeLabel": "Destination Vaults",
   "migrate.vaultModePreserve": "Recreate source vaults automatically (Recommended)",
   "migrate.vaultModeSingle": "Import all into one vault",
@@ -777,7 +770,6 @@
   "migrate.errTargetMissing": "The item no longer exists or has been deleted.",
   "migrate.errStoreUnreadable": "The vault could not be read.",
   "migrate.errSessionClosed": "The import session ended. The remaining items were not written.",
-
   "kit.savePdf": "Save Emergency Kit PDF",
   "kit.copySecret": "Copy securely (45s)",
   "kit.pdfSavedToast": "Emergency Kit PDF saved",
@@ -796,7 +788,6 @@
   "kit.pdfMasterPwBlank": "Master Password (omitted from this PDF for security — write by hand after printing and store separately):",
   "kit.pdfRecoveryHint": "Offline recovery requires all three: 1) The 14-group Emergency Key above; 2) Your Master Password; 3) Your encrypted backup (Sync Hub or root-key.kfwrap).",
   "kit.pdfCreatedAt": "Created: {date}",
-
   "ui.tabVault": "Vault",
   "ui.tabSecurity": "Security",
   "ui.switchVault": "Switch Vault",
@@ -817,7 +808,6 @@
   "ui.favorite": "Favorite",
   "ui.unfavorite": "Remove from Favorites",
   "ui.syncSpaceID": "Sync Space ID",
-
   "cli.navTitle": "CLI & Agent",
   "cli.subtitle": "Connect the kf CLI and AI agents over an encrypted local tunnel (KFCLI1). Your Master Password never enters the terminal.",
   "cli.enableTitle": "Enable CLI (kf) integration",
@@ -870,7 +860,6 @@
   "cli.installSelectFolder": "Install Here",
   "cli.installFolderHint": "Choose a directory on your PATH (recommended: ~/.local/bin) to symlink kf.",
   "cli.installFailed": "Could not install kf; check folder permissions or run the symlink command above",
-
   "editor.platformName": "Platform Name",
   "editor.itemName": "Item Name",
   "editor.domains": "Website Domains",
@@ -883,7 +872,6 @@
   "editor.invalidServerAddress": "The server address or port is invalid. Check the host name and port number.",
   "editor.invalidDatabaseAddress": "The database address or port is invalid. Check the host name and port number.",
   "editor.invalidDomain": "Enter a valid domain or URL (lookalike domains are blocked), or leave blank",
-
   "item.archive": "Archive",
   "item.archived": "Archived",
   "item.unarchive": "Unarchive",
@@ -974,5 +962,25 @@
   "migrate.commitPartial": "Partially imported: {imported} added, {skipped} skipped, {failed} failed.",
   "migrate.commitFailed": "Import failed: {failed} items could not be saved. Review the errors below.",
   "migrate.errTitle": "Migration Error",
-  "migrate.exportCxfTargetPlaceholder": "Leave blank to open the system save dialog (or enter a .cxf file path)"
+  "migrate.exportCxfTargetPlaceholder": "Leave blank to open the system save dialog (or enter a .cxf file path)",
+  "migrate.cxpAndroidImportSub": "Pull passwords, OTP codes, and passkeys directly from 1Password or another installed password manager with zero plaintext files.",
+  "migrate.cxpBadgeUnavailable": "Unavailable",
+  "migrate.cxpAndroidUnavailableSub": "Supported Google Play services were not detected on this device. Use file import below instead.",
+  "migrate.cxpDialogUnavailableTitle": "System Credential Exchange Unavailable",
+  "migrate.cxpDialogNoSourceTitle": "No Source Password Manager Ready",
+  "migrate.cxpDialogFailedTitle": "Credential Exchange Didn't Complete",
+  "migrate.cxpFallbackFileImport": "Import from a File Instead",
+  "migrate.errCxpUnavailable": "System credential exchange isn't available on this device (requires supported Google Play services 25.38 or newer; environments without GMS aren't supported). You can import from an exported file instead.",
+  "migrate.errCxpNoSource": "No compatible source password manager was found. Make sure 1Password or another supported app is installed, up to date, and signed in, or use file import instead.",
+  "migrate.errCxpFailed": "Credential exchange failed. Nothing was imported. Try again or use file import.",
+  "migrate.cxpExportConfirmTitle": "Confirm Credential Transfer",
+  "migrate.cxpExportConfirmBody": "\"{app}\" is requesting all active, non-archived passwords, OTP codes, and passkeys from this identity.",
+  "migrate.cxpExportConfirmAction": "Confirm and Send Credentials",
+  "autofill.testDomainTitle": "Test Website Matching",
+  "autofill.testDomainLabel": "Enter website domain",
+  "autofill.invalidDomainTitle": "Check Website Domain",
+  "autofill.invalidDomainBody": "Enter a valid website domain or URL, such as apple.com or https://account.apple.com.",
+  "autofill.noMatchTitle": "No logins found for {domain}",
+  "autofill.noMatchBody": "To prevent filling on the wrong site, Keyfold never fills logins from lookalike or different domains.",
+  "autofill.matchedCount": "Found {count} matching account(s)"
 }

@@ -236,6 +236,9 @@
   "autofill_allLoginsSection": {
     "message": "Other Website Logins"
   },
+  "autofill_androidServiceSub": {
+    "message": "Fill usernames, passwords, and TOTP codes in apps and browsers, and save new logins."
+  },
   "autofill_biometryNotEnabled": {
     "message": "Enable Face ID / Touch ID Quick Unlock in the Keyfold app first, or unlock with your Master Password"
   },
@@ -247,6 +250,15 @@
   },
   "autofill_biometryTitle": {
     "message": "Face ID / Touch ID Quick Unlock"
+  },
+  "autofill_blockedBody": {
+    "message": "This site uses an unsupported scheme or a lookalike domain. Keyfold blocked AutoFill."
+  },
+  "autofill_blockedTitle": {
+    "message": "AutoFill Blocked"
+  },
+  "autofill_deviceUnsupportedNotice": {
+    "message": "Android AutoFill service is not supported in this environment. You can still copy credentials in-app."
   },
   "autofill_disabled": {
     "message": "Not Enabled"
@@ -266,8 +278,23 @@
   "autofill_fillPassword": {
     "message": "AutoFill"
   },
+  "autofill_invalidDomainBody": {
+    "message": "Enter a valid website domain or URL, such as apple.com or https://account.apple.com."
+  },
+  "autofill_invalidDomainTitle": {
+    "message": "Check Website Domain"
+  },
+  "autofill_matchedCount": {
+    "message": "Found {count} matching account(s)"
+  },
   "autofill_matchedSection": {
     "message": "Matched for {domain}"
+  },
+  "autofill_noMatchBody": {
+    "message": "To prevent filling on the wrong site, Keyfold never fills logins from lookalike or different domains."
+  },
+  "autofill_noMatchTitle": {
+    "message": "No logins found for {domain}"
   },
   "autofill_noMatchingLogins": {
     "message": "No login saved for this domain. Search below or switch identity."
@@ -275,14 +302,47 @@
   "autofill_noProfiles": {
     "message": "Open Keyfold and create a profile first."
   },
+  "autofill_openCredentialManagerSettings": {
+    "message": "Manage Passkeys & Credential Provider"
+  },
   "autofill_openSettings": {
     "message": "Open AutoFill Settings"
   },
   "autofill_pickTextSection": {
     "message": "Choose Field to Insert"
   },
+  "autofill_saveAsNewInstead": {
+    "message": "Save as a new login instead"
+  },
+  "autofill_saveDuplicateBody": {
+    "message": "\"{title}\" already has the exact same username and password."
+  },
+  "autofill_saveDuplicateTitle": {
+    "message": "Already Saved"
+  },
+  "autofill_saveNewBtn": {
+    "message": "Save New Login"
+  },
+  "autofill_saveTitle": {
+    "message": "Save to Keyfold"
+  },
+  "autofill_saveUnavailable": {
+    "message": "Unable to save this login right now. Please try again."
+  },
+  "autofill_saveUpdateBtn": {
+    "message": "Update Password"
+  },
+  "autofill_saveUpdateHint": {
+    "message": "This will update the password in \"{title}\"."
+  },
+  "autofill_searchLogins": {
+    "message": "Search logins"
+  },
   "autofill_sectionTitle": {
     "message": "System AutoFill & Quick Unlock"
+  },
+  "autofill_settingsUnavailable": {
+    "message": "System AutoFill settings are unavailable on this device."
   },
   "autofill_syncIndexNow": {
     "message": "Refresh AutoFill Index"
@@ -290,8 +350,23 @@
   "autofill_systemStatus": {
     "message": "System Password AutoFill"
   },
+  "autofill_testDomainLabel": {
+    "message": "Enter website domain"
+  },
+  "autofill_testDomainTitle": {
+    "message": "Test Website Matching"
+  },
+  "autofill_unlockForDomain": {
+    "message": "Unlock to fill {domain}"
+  },
+  "autofill_unlockToFill": {
+    "message": "Unlock Keyfold to AutoFill"
+  },
   "autofill_unlockWithBiometry": {
     "message": "Unlock with Face ID / Touch ID"
+  },
+  "autofill_usernameLabel": {
+    "message": "Username"
   },
   "bridge_allow": {
     "message": "Allow"
@@ -1484,6 +1559,36 @@
   "migrate_credentialSkipped": {
     "message": "Some credentials could not be imported. Keep the source file and review the details below."
   },
+  "migrate_cxpAndroidImportSub": {
+    "message": "Pull passwords, OTP codes, and passkeys directly from 1Password or another installed password manager with zero plaintext files."
+  },
+  "migrate_cxpAndroidUnavailableSub": {
+    "message": "Supported Google Play services were not detected on this device. Use file import below instead."
+  },
+  "migrate_cxpBadgeUnavailable": {
+    "message": "Unavailable"
+  },
+  "migrate_cxpDialogFailedTitle": {
+    "message": "Credential Exchange Didn't Complete"
+  },
+  "migrate_cxpDialogNoSourceTitle": {
+    "message": "No Source Password Manager Ready"
+  },
+  "migrate_cxpDialogUnavailableTitle": {
+    "message": "System Credential Exchange Unavailable"
+  },
+  "migrate_cxpExportConfirmAction": {
+    "message": "Confirm and Send Credentials"
+  },
+  "migrate_cxpExportConfirmBody": {
+    "message": "\"{app}\" is requesting all active, non-archived passwords, OTP codes, and passkeys from this identity."
+  },
+  "migrate_cxpExportConfirmTitle": {
+    "message": "Confirm Credential Transfer"
+  },
+  "migrate_cxpFallbackFileImport": {
+    "message": "Import from a File Instead"
+  },
   "migrate_cxpImportSub": {
     "message": "In 1Password, Apple Passwords, or Google Password Manager, choose Export → Keyfold to transfer passkeys and passwords with zero plaintext files."
   },
@@ -1514,8 +1619,17 @@
   "migrate_emptyPasswordConflict": {
     "message": "“{title}” has both a blank password and a filled one. Check the saved password."
   },
+  "migrate_errCxpFailed": {
+    "message": "Credential exchange failed. Nothing was imported. Try again or use file import."
+  },
   "migrate_errCxpImport": {
     "message": "Keyfold could not read the data from the other app. Nothing was imported. Try exporting again."
+  },
+  "migrate_errCxpNoSource": {
+    "message": "No compatible source password manager was found. Make sure 1Password or another supported app is installed, up to date, and signed in, or use file import instead."
+  },
+  "migrate_errCxpUnavailable": {
+    "message": "System credential exchange isn't available on this device (requires supported Google Play services 25.38 or newer; environments without GMS aren't supported). You can import from an exported file instead."
   },
   "migrate_errFileImport": {
     "message": "Could not import this file. Check its format and contents."
