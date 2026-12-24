@@ -79,6 +79,8 @@ gh secret set ANDROID_KEY_PASSWORD
 
 ### 2. macOS Developer ID 签名与 Apple 公证（可选）
 
+发布任务使用 GitHub 的 `xcode-27` ARM64 构建机和 Xcode 27.2。SwiftPM 测试和 DMG 构建使用同一套工具链，具体版本见任务日志。手动重建已存在的标签时，从 `main` 运行发布工作流并填写标签名，所有平台均检出该标签的源码。
+
 macOS 不上架 Mac App Store，采用 DMG 直接分发：
 - **未配置下列 Secret 时**：工作流仍可正常出包（ad-hoc 签名，Apple Silicon 可直接运行；用户首次打开按 Gatekeeper 提示右键打开即可）。
 - **配置证书 Secret 后**：自动使用 `Developer ID Application` + Hardened Runtime 签名；若再配置公证 API Key，会自动向 Apple Notary Service 提交公证并 `stapler staple` 装订票据，用户双击即可无拦截打开。

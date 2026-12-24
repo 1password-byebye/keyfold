@@ -109,7 +109,9 @@ jobs:
   build-macos:
     name: Build macOS DMG (with bundled extension & kf CLI)
     needs: prepare
-    runs-on: macos-26
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     outputs:
       signing_mode: ${{ steps.build.outputs.signing_mode }}
     steps:
@@ -117,6 +119,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Show Apple toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
 
       - name: Set up Rust (aarch64-apple-darwin)
         uses: dtolnay/rust-toolchain@stable
@@ -453,6 +460,7 @@ jobs:
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           MACOS_SIGNING_MODE: ${{ needs.build-macos.outputs.signing_mode }}
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: |
@@ -474,8 +482,17 @@ jobs:
               ;;
           esac
 
+          PREVIEW_NOTE=""
+          if [ "$PRERELEASE" = "true" ]; then
+            PREVIEW_NOTE="> **技术预览，仅使用虚构数据。** 独立安全评审尚未完成，请勿导入或保存真实密码、通行密钥或其他凭据。保留现有密码管理器和独立备份。
+          >
+          > **Technical preview. Use fictional data only.** Independent security review is incomplete. Do not import or save real credentials."
+          fi
+
           cat > ../release-notes.md <<EOF
           ## Keyfold ${TAG}
+
+          ${PREVIEW_NOTE}
 
           官网下载页与完整校验值：${PAGES_URL}
 
