@@ -31,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,7 +132,8 @@ fun VaultEditorDialog(
 ) {
     val palette = LocalIndigo.current
     val isEditing = editingVault != null
-    val currentCount = controller.uiState.value.vaults.size
+    val editorState by controller.uiState.collectAsState()
+    val currentCount = editorState.vaults.size
     var name by remember { mutableStateOf(editingVault?.name ?: "") }
     var notes by remember { mutableStateOf(editingVault?.notes ?: "") }
     var icon by remember { mutableStateOf(editingVault?.icon ?: VaultIcon.FOLDER) }

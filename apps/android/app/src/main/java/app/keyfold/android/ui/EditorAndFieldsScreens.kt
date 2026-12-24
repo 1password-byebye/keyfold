@@ -31,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,12 +81,13 @@ fun AddOrEditAccountScreen(
     val palette = LocalIndigo.current
     val initialItem = (mode as? AccountEditorMode.EditAccount)?.item
     val initialMeta = initialItem?.resolvedDevMeta ?: DevCredentialMeta()
-    val availableVaults = controller.uiState.value.vaults
+    val editorState by controller.uiState.collectAsState()
+    val availableVaults = editorState.vaults
     var selectedVaultId by remember {
         mutableStateOf(
             initialItem?.vaultId
-                ?: controller.uiState.value.selectedVaultId
-                ?: controller.uiState.value.defaultVault?.id
+                ?: editorState.selectedVaultId
+                ?: editorState.defaultVault?.id
         )
     }
 

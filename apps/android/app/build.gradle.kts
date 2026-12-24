@@ -79,7 +79,8 @@ android {
 
     testOptions {
         unitTests.all {
-            it.systemProperty("keyfold.host.jni.dir", layout.buildDirectory.dir("host-jni").get().asFile.absolutePath)
+            // Only the host test JVM needs a library path outside the APK.
+            it.systemProperty("java.library.path", layout.buildDirectory.dir("host-jni").get().asFile.absolutePath)
         }
     }
 }

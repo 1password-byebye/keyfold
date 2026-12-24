@@ -1,7 +1,6 @@
 package app.keyfold.android.core
 
 import java.io.Closeable
-import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -66,18 +65,7 @@ sealed class HistoryObserveException(message: String) : Exception(message) {
 
 internal object KeyfoldNative {
     init {
-        val hostDir = System.getProperty("keyfold.host.jni.dir")
-        if (!hostDir.isNullOrBlank()) {
-            val dylib = File(hostDir, "libkeyfold_jni.dylib")
-            val so = File(hostDir, "libkeyfold_jni.so")
-            when {
-                dylib.exists() -> System.load(dylib.absolutePath)
-                so.exists() -> System.load(so.absolutePath)
-                else -> System.loadLibrary("keyfold_jni")
-            }
-        } else {
-            System.loadLibrary("keyfold_jni")
-        }
+        System.loadLibrary("keyfold_jni")
     }
 
     @JvmStatic external fun generateSecretKey(): ByteArray
