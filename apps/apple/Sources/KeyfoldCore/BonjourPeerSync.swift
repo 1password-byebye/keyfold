@@ -311,13 +311,8 @@ private enum FrameCodec {
 
     static func receiveBody(over connection: NWConnection, limit: Int) async throws -> Data {
         let lenBytes = try await receiveExact(4, over: connection)
-        let base = lenBytes.startIndex
-        let totalLen = Int(
-            (UInt32(lenBytes[base]) << 24)
-            | (UInt32(lenBytes[base + 1]) << 16)
-            | (UInt32(lenBytes[base + 2]) << 8)
-            | UInt32(lenBytes[base + 3])
-        )
+        // The four-byte frame length is in network byte order.
+        let totalLen = lenBytes.reduce(0) { ($0 << 8) | Int($1) }
         guard totalLen >= 4, totalLen <= limit else { throw LANPeerError.frameTooLarge }
         return try await receiveExact(totalLen, over: connection)
     }
