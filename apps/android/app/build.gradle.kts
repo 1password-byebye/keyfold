@@ -17,6 +17,9 @@ android {
         versionCode = (project.findProperty("keyfoldVersionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("keyfoldVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0"
 
+        manifestPlaceholders["appLabel"] = "Keyfold"
+        buildConfigField("String", "LAN_SERVICE_TYPE", "\"_keyfold._tcp.\"")
+
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -53,6 +56,12 @@ android {
     }
 
     buildTypes {
+        // Installs next to the release with its own data, and only discovers other debug builds.
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Keyfold Debug"
+            buildConfigField("String", "LAN_SERVICE_TYPE", "\"_keyfold-debug._tcp.\"")
+        }
         release {
             isMinifyEnabled = false
             if (hasReleaseSigning) {
@@ -75,6 +84,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

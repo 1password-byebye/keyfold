@@ -13,7 +13,7 @@ enum CLISocket {
 
     static var path: String {
         URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Library/Caches/kf-cli.sock")
+            .appendingPathComponent("Library/Caches/\(KeyfoldBuild.socketPrefix)-cli.sock")
             .path
     }
 

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use base64ct::{Base64, Encoding};
+use keyfold_native_host::DEBUG_BUILD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -104,8 +105,17 @@ struct Distribution {
 
 impl Distribution {
     fn bundled() -> Result<Self, String> {
-        serde_json::from_str(include_str!("../../browser/distribution.json"))
-            .map_err(|e| e.to_string())
+        Self::load(DEBUG_BUILD)
+    }
+
+    /// The debug extension has its own ID, so a browser can hold both without mixing storage.
+    fn load(debug: bool) -> Result<Self, String> {
+        serde_json::from_str(if debug {
+            include_str!("../../browser/distribution.debug.json")
+        } else {
+            include_str!("../../browser/distribution.json")
+        })
+        .map_err(|e| e.to_string())
     }
 
     fn listing(&self, browser: Browser) -> Result<Option<(&str, String)>, String> {
@@ -185,14 +195,31 @@ const GUIDE: &[(&str, &[u8])] = &[
     ),
 ];
 
-fn unpack(root: &Path, distribution: &Distribution) -> Result<PathBuf, String> {
+/// The scripts are the same in both builds. They read `version_name` to choose the desktop.
+/// The Mac app makes the same changes in `apps/apple/project.yml`.
+fn extension_manifest(distribution: &Distribution, debug: bool) -> Result<Vec<u8>, String> {
+    let mut source = include_str!("../../browser/chrome/manifest.json").to_owned();
+    if debug {
+        source = source.replace("127.0.0.1:42851", "127.0.0.1:42852");
+    }
+    let mut manifest: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&source).map_err(|e| e.to_string())?;
     // Inject the development key only into this copy. Existing source installs keep
     // their original ID and browser storage. Store packages get their own IDs.
-    let mut manifest: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(include_str!("../../browser/chrome/manifest.json"))
-            .map_err(|e| e.to_string())?;
     manifest.insert("key".into(), distribution.unpacked_key.clone().into());
-    let manifest = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    if debug {
+        let version = manifest.get("version").and_then(|v| v.as_str()).unwrap_or_default();
+        let version = format!("{version}-debug");
+        manifest.insert("version_name".into(), version.into());
+        for field in ["name", "short_name"] {
+            manifest.insert(field.into(), "Keyfold Debug".into());
+        }
+    }
+    serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())
+}
+
+fn unpack(root: &Path, distribution: &Distribution) -> Result<PathBuf, String> {
+    let manifest = extension_manifest(distribution, DEBUG_BUILD)?;
     let guide = root.join("browser").join("setup");
     fs::create_dir_all(&guide).map_err(|e| e.to_string())?;
     for (file, contents) in GUIDE {
@@ -409,13 +436,37 @@ mod tests {
     }
 
     #[test]
+    fn debug_extension_differs_from_the_release_only_in_its_manifest() {
+        let read = |debug| -> serde_json::Value {
+            let config = Distribution::load(debug).unwrap();
+            serde_json::from_slice(&extension_manifest(&config, debug).unwrap()).unwrap()
+        };
+        let (release, mut debug) = (read(false), read(true));
+        assert!(release.get("version_name").is_none());
+        assert!(release["content_security_policy"]["extension_pages"].as_str().unwrap().contains("127.0.0.1:42851;"));
+        assert!(debug["content_security_policy"]["extension_pages"].as_str().unwrap().contains("127.0.0.1:42852;"));
+        assert_eq!(debug["version_name"], format!("{}-debug", release["version"].as_str().unwrap()));
+        assert_eq!(debug["name"], "Keyfold Debug");
+        assert_ne!(debug["key"], release["key"]);
+        for field in ["key", "name", "short_name", "content_security_policy"] {
+            debug[field] = release[field].clone();
+        }
+        debug.as_object_mut().unwrap().remove("version_name");
+        assert_eq!(debug, release);
+        // The store never carries a debug build.
+        let config = Distribution::load(true).unwrap();
+        assert!(Browser::ALL.into_iter().all(|browser| config.listing(browser).unwrap().is_none()));
+    }
+
+    #[test]
     fn bundled_extension_is_complete_and_matches_native_origin() {
         let config = Distribution::bundled().unwrap();
         let root = std::env::temp_dir().join(format!("Keyfold 浏览器 {}", uuid::Uuid::new_v4()));
         let dir = unpack(&root, &config).unwrap();
         let id = config.unpacked_id().unwrap();
         // Also verified by loading this bundle in Chrome for Testing.
-        assert_eq!(id, "iiadcfjnhmhmbjamboifjhnkagcefpgm");
+        assert_eq!(Distribution::load(false).unwrap().unpacked_id().unwrap(), "iiadcfjnhmhmbjamboifjhnkagcefpgm");
+        assert_eq!(Distribution::load(true).unwrap().unpacked_id().unwrap(), "pcjamkpedlooankhfnbdjpgpailiijhn");
         let json_file =
             |p| serde_json::from_slice::<serde_json::Value>(&fs::read(p).unwrap()).unwrap();
         let manifest = json_file(dir.join("manifest.json"));

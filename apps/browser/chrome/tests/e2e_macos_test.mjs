@@ -22,10 +22,11 @@ const port = placeholder.address().port;
 for (const name of ['manifest.json', 'src/shared/desktop_link.js']) {
   const file = path.join(extension, name);
   const text = fs.readFileSync(file, 'utf8');
-  assert(text.includes('127.0.0.1:42851'));
-  fs.writeFileSync(file, text.replaceAll('127.0.0.1:42851', '127.0.0.1:' + port));
+  assert.match(text, /127\.0\.0\.1:4285[12]/);
+  fs.writeFileSync(file, text.replaceAll(/127\.0\.0\.1:4285[12]/g, '127.0.0.1:' + port));
 }
-const key = JSON.parse(fs.readFileSync(path.join(extension, 'manifest.json'))).key;
+const { key, version_name: versionName } = JSON.parse(fs.readFileSync(path.join(extension, 'manifest.json')));
+const hostName = versionName?.endsWith('-debug') ? 'app.keyfold.debug.native_host' : 'app.keyfold.native_host';
 const id = createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex').slice(0, 32)
   .replace(/./g, (n) => String.fromCharCode(97 + parseInt(n, 16)));
 const origin = 'chrome-extension://' + id + '/';
@@ -33,7 +34,7 @@ const profile = path.join(home, 'Library/Application Support/Google/Chrome');
 const hosts = path.join(profile, 'NativeMessagingHosts');
 fs.mkdirSync(hosts, { recursive: true });
 fs.symlinkSync(profile, path.join(path.dirname(profile), 'ChromeForTesting'), 'dir');
-const manifest = path.join(hosts, 'app.keyfold.native_host.json');
+const manifest = path.join(hosts, hostName + '.json');
 const server = createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html');
   res.end('<form><input autocomplete=username><input type=password autocomplete=current-password></form>');
@@ -93,6 +94,7 @@ try {
     path: path.join(process.env.KEYFOLD_TEST_SCREENSHOTS, name + '.png'), clip: { x: 0, y: 0, width: 392, height: 496 }
   });
   await popup.waitForSelector('#unlockedView:visible');
+  assert.equal(await popup.innerText('.brand-title'), versionName ? 'Keyfold Debug' : 'Keyfold');
   await popup.click('[data-tab=Security]');
   await popup.click('#btnReconnectNative');
   await sleep(1100);
@@ -122,7 +124,7 @@ try {
   }
   // A pre-existing Native Messaging registration can also reuse the same grant.
   fs.writeFileSync(manifest, JSON.stringify({ type: 'stdio', path: executable, description: 'Keyfold',
-    name: 'app.keyfold.native_host', allowed_origins: [origin] }));
+    name: hostName, allowed_origins: [origin] }));
   await popup.click('#btnReconnectNative');
   await sleep(1300);
   await popup.waitForSelector('#unlockedView:visible');

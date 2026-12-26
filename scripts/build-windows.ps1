@@ -5,11 +5,16 @@
 
 .EXAMPLE
     .\scripts\build-windows.ps1
+
+.EXAMPLE
+    # Debug build with its own vaults, browser extension and kf-debug. Runs next to a release.
+    .\scripts\build-windows.ps1 -Dev
 #>
 
 [CmdletBinding()]
 param(
     [switch]$Offline,
+    [switch]$Dev,
     [string]$OutputExeName = "keyfold-windows.exe"
 )
 
@@ -19,14 +24,19 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $CoreDir = Join-Path $RepoRoot "core"
 $WinDir = Join-Path $RepoRoot "apps\windows"
-$OutDir = Join-Path $RepoRoot "dist\windows"
+# The desktop, native host and kf only find each other when built with the same profile.
+$BuildProfile = if ($Dev) { "debug" } else { "release" }
+$OutDir = Join-Path $RepoRoot $(if ($Dev) { "dist\windows-debug" } else { "dist\windows" })
 
-$CargoArgs = @("--release", "--locked")
+$CargoArgs = @("--locked")
+if (-not $Dev) {
+    $CargoArgs += "--release"
+}
 if ($Offline) {
     $CargoArgs += "--offline"
 }
 
-Write-Host "==> [1/3] Building keyfold-native-host.exe and kf.exe (release)..." -ForegroundColor Cyan
+Write-Host "==> [1/3] Building keyfold-native-host.exe and kf.exe ($BuildProfile)..." -ForegroundColor Cyan
 Push-Location $CoreDir
 try {
     cargo build @CargoArgs -p keyfold-native-host --bin keyfold-native-host
@@ -38,12 +48,12 @@ try {
     Pop-Location
 }
 
-$NativeHostBin = Join-Path $CoreDir "target\release\keyfold-native-host.exe"
-$CliBin = Join-Path $CoreDir "target\release\kf.exe"
+$NativeHostBin = Join-Path $CoreDir "target\$BuildProfile\keyfold-native-host.exe"
+$CliBin = Join-Path $CoreDir "target\$BuildProfile\kf.exe"
 if (-not (Test-Path $NativeHostBin)) { throw "Missing native host binary: $NativeHostBin" }
 if (-not (Test-Path $CliBin)) { throw "Missing kf CLI binary: $CliBin" }
 
-Write-Host "==> [2/3] Building keyfold-windows.exe (release) with embedded extension, native host & kf CLI..." -ForegroundColor Cyan
+Write-Host "==> [2/3] Building keyfold-windows.exe ($BuildProfile) with embedded extension, native host & kf CLI..." -ForegroundColor Cyan
 $PreviousBundledHost = $env:KEYFOLD_BUNDLED_HOST
 $PreviousBundledCli = $env:KEYFOLD_BUNDLED_CLI
 Push-Location $WinDir
@@ -58,9 +68,9 @@ try {
     Pop-Location
 }
 
-Write-Host "==> [3/3] Packaging dist\windows\..." -ForegroundColor Cyan
+Write-Host "==> [3/3] Packaging $OutDir..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$BuiltExe = Join-Path $WinDir "target\release\keyfold-windows.exe"
+$BuiltExe = Join-Path $WinDir "target\$BuildProfile\keyfold-windows.exe"
 if (-not (Test-Path $BuiltExe)) { throw "Missing Windows executable: $BuiltExe" }
 
 $TargetExe = Join-Path $OutDir $OutputExeName
@@ -70,10 +80,13 @@ if ($OutputExeName -ne "keyfold-windows.exe") {
 }
 Copy-Item -Path $CliBin -Destination (Join-Path $OutDir "kf.exe") -Force
 Copy-Item -Path $NativeHostBin -Destination (Join-Path $OutDir "keyfold-native-host.exe") -Force
-Copy-Item -Path (Join-Path $RepoRoot "scripts\install-chrome-native-host.ps1") -Destination (Join-Path $OutDir "install-chrome-native-host.ps1") -Force
+if (-not $Dev) {
+    # Registers the release host. The debug desktop registers its own on startup.
+    Copy-Item -Path (Join-Path $RepoRoot "scripts\install-chrome-native-host.ps1") -Destination (Join-Path $OutDir "install-chrome-native-host.ps1") -Force
+}
 
 $ExeSize = (Get-Item $TargetExe).Length
 Write-Host ""
 Write-Host "✓ Keyfold for Windows bundle ready at: $TargetExe ($([math]::Round($ExeSize / 1MB, 2)) MB)" -ForegroundColor Green
 Write-Host "  - $OutputExeName (standalone, embeds browser extension, native host & kf.exe CLI)"
-Write-Host "  - kf.exe / keyfold-native-host.exe / install-chrome-native-host.ps1 also copied for local development"
+Write-Host "  - kf.exe and keyfold-native-host.exe also copied for local development"

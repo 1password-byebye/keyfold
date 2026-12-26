@@ -36,6 +36,15 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     # The bundled Rust XCFramework ships only an arm64 slice for macOS.
     "EXCLUDED_ARCHS[sdk=macosx*]": x86_64
+    KEYFOLD_ID_SUFFIX: ""
+    KEYFOLD_DISPLAY_NAME: Keyfold
+    KEYFOLD_BONJOUR_TYPE: _keyfold._tcp
+  configs:
+    # Debug installs next to a release with its own vaults. Keep in step with KeyfoldBuild.swift.
+    Debug:
+      KEYFOLD_ID_SUFFIX: .debug
+      KEYFOLD_DISPLAY_NAME: Keyfold Debug
+      KEYFOLD_BONJOUR_TYPE: _keyfold-debug._tcp
 
 packages:
   KeyfoldApple:
@@ -55,7 +64,7 @@ targets:
         AppStore:
           "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": Keyfold iOS App Store
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold$(KEYFOLD_ID_SUFFIX)
         INFOPLIST_FILE: KeyfoldiOS/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldiOS/App/KeyfoldiOS.entitlements
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
@@ -84,7 +93,7 @@ targets:
         AppStore:
           "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": Keyfold AutoFill iOS App Store
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.autofill
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold$(KEYFOLD_ID_SUFFIX).autofill
         INFOPLIST_FILE: KeyfoldiOS/AutoFillExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldiOS/AutoFillExtension/KeyfoldiOSAutoFill.entitlements
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
@@ -115,18 +124,30 @@ targets:
           - "$(SRCROOT)/../browser/chrome"
           - "$(SRCROOT)/../browser/distribution.json"
           - "$(SRCROOT)/../browser/setup"
+          - "$(SRCROOT)/../browser/distribution.debug.json"
         outputFiles:
           - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Browser"
         script: |
           set -eu
           dest="$SCRIPT_OUTPUT_FILE_0"
           mkdir -p "$dest/Keyfold"
-          cp "$SCRIPT_INPUT_FILE_1" "$dest/distribution.json"
+          distribution="$SCRIPT_INPUT_FILE_1"
+          if [ -n "${KEYFOLD_ID_SUFFIX:-}" ]; then distribution="$SCRIPT_INPUT_FILE_3"; fi
+          cp "$distribution" "$dest/distribution.json"
           /usr/bin/rsync -a --delete --exclude='.*' "$SCRIPT_INPUT_FILE_2/" "$dest/setup/"
           cd "$SCRIPT_INPUT_FILE_0"
           /usr/bin/rsync -a --delete --exclude='.*' manifest.json icons _locales popup src "$dest/Keyfold/"
-          key=$(/usr/bin/plutil -extract unpackedKey raw -o - "$SCRIPT_INPUT_FILE_1")
+          key=$(/usr/bin/plutil -extract unpackedKey raw -o - "$distribution")
           /usr/bin/plutil -insert key -string "$key" "$dest/Keyfold/manifest.json"
+          # Same changes as `extension_manifest` in apps/windows/src/extension.rs.
+          if [ -n "${KEYFOLD_ID_SUFFIX:-}" ]; then
+            manifest="$dest/Keyfold/manifest.json"
+            version=$(plutil -extract version raw -o - "$manifest")
+            plutil -replace name -string "$KEYFOLD_DISPLAY_NAME" "$manifest"
+            plutil -replace short_name -string "$KEYFOLD_DISPLAY_NAME" "$manifest"
+            plutil -replace version_name -string "$version-debug" "$manifest"
+            sed -i '' 's/127\.0\.0\.1:42851/127.0.0.1:42852/g' "$manifest"
+          fi
       - name: Bundle Keyfold CLI (kf)
         basedOnDependencyAnalysis: false
         outputFiles:
@@ -140,19 +161,24 @@ targets:
 
           SRC_BIN="${KEYFOLD_CLI_BIN:-}"
           if [ -z "$SRC_BIN" ] || [ ! -f "$SRC_BIN" ]; then
-            if [ -f "$CORE_DIR/target/aarch64-apple-darwin/release/kf" ]; then
+            if [ -n "${KEYFOLD_ID_SUFFIX:-}" ]; then
+              # A release kf would look for the installed release. Cargo also refreshes an old build.
+              if command -v cargo >/dev/null 2>&1; then
+                (cd "$CORE_DIR" && cargo build --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)
+              fi
+              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/debug/kf"
+            elif [ -f "$CORE_DIR/target/aarch64-apple-darwin/release/kf" ]; then
               SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kf"
             elif [ -f "$CORE_DIR/target/release/kf" ]; then
               SRC_BIN="$CORE_DIR/target/release/kf"
             elif command -v cargo >/dev/null 2>&1; then
               (cd "$CORE_DIR" && cargo build --release --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)
               SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kf"
-            elif [ -f "$CORE_DIR/target/debug/kf" ]; then
-              SRC_BIN="$CORE_DIR/target/debug/kf"
-            else
-              echo "error: kf CLI binary not found and cargo unavailable" >&2
-              exit 1
             fi
+          fi
+          if [ ! -f "$SRC_BIN" ]; then
+            echo "error: kf CLI binary not found and cargo unavailable" >&2
+            exit 1
           fi
 
           cp -f "$SRC_BIN" "$DEST"
@@ -167,7 +193,7 @@ targets:
       # macOS distributes as a direct DMG (not Mac App Store) so the bundled `kf` CLI
       # can execute unsandboxed user commands (`kf run -- <cmd>`) cleanly.
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold$(KEYFOLD_ID_SUFFIX)
         INFOPLIST_FILE: KeyfoldMac/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldMac/App/KeyfoldMac.entitlements
         SWIFT_VERSION: "6.0"
@@ -195,7 +221,7 @@ targets:
         AppStore:
           PROVISIONING_PROFILE_SPECIFIER: Keyfold AutoFill macOS App Store
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold.autofill
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold$(KEYFOLD_ID_SUFFIX).autofill
         INFOPLIST_FILE: KeyfoldMac/AutoFillExtension/Info.plist
         CODE_SIGN_ENTITLEMENTS: KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements
         SWIFT_VERSION: "6.0"

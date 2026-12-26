@@ -17,6 +17,28 @@
 | [浏览器扩展](../apps/browser/chrome/) · [本机消息宿主](../core/native-host/src/) · [命令行](../core/cli/src/) | 扩展经本机消息宿主转发，命令行用独立的本地通道。两者的授权与凭据操作由桌面端处理 |
 | [同步中心](../server/syncd/README.md) | 通过[密文交换接口](../protocol/README.md)列出、读取、追加对象。部署见[群晖](../deploy/synology/README.md)和[容器](../deploy/container/README.md) |
 
+### 开发版与正式版
+
+调试构建使用一套独立的名称，可以和正式版装在同一台设备上同时运行，互相看不到数据。名称在编译时确定，运行时无法切换。正式版沿用原有名称，已有数据不迁移。
+
+| 项目 | 正式版 | 开发版 |
+| --- | --- | --- |
+| 判断依据 | Xcode `Release`、`AppStore`，Cargo `--release`，Gradle `release` | Xcode `Debug`，Cargo 默认配置，Gradle `debug` |
+| 应用 ID | `app.keyfold` | `app.keyfold.debug` |
+| Apple App Group 与钥匙串组 | 以 `app.keyfold` 结尾 | 以 `app.keyfold.debug` 结尾 |
+| Windows 数据目录 | `%LOCALAPPDATA%\Keyfold` | `%LOCALAPPDATA%\Keyfold Debug` |
+| 浏览器扩展 ID | `iiadcfjnhmhmbjamboifjhnkagcefpgm` | `pcjamkpedlooankhfnbdjpgpailiijhn` |
+| Native Messaging 名称 | `app.keyfold.native_host` | `app.keyfold.debug.native_host` |
+| Mac 自动发现端口 | `42851` | `42852` |
+| 局域网服务 | `_keyfold._tcp` | `_keyfold-debug._tcp` |
+| 安装的命令行 | `kf` | `kf-debug` |
+
+名称定义在 [KeyfoldBuild.swift](../apps/apple/Sources/KeyfoldCore/KeyfoldBuild.swift)、[project.yml](../apps/apple/project.yml)、[native-host/lib.rs](../core/native-host/src/lib.rs)、[platform_win.rs](../apps/windows/src/platform_win.rs) 和 [build.gradle.kts](../apps/android/app/build.gradle.kts)，修改时一起核对。Windows 的桌面端、连接组件和 `kf` 须用同一种配置构建，否则互相找不到。
+
+默认的全局快捷键两版相同，同时运行时会互相争用，可在开发版设置中改用其他组合。
+
+两版扩展的脚本相同，只有清单不同。打包开发版时换用 [distribution.debug.json](../apps/browser/distribution.debug.json) 中的公钥，并写入带 `-debug` 后缀的 `version_name`，扩展据此选择要连接的桌面端。
+
 ### 本机快速解锁
 
 [共享策略](../core/crypto/src/quick_unlock.rs) 定义验证方式、可选时长、到期判断和本机授权格式。Windows 直接调用，Apple 使用 C ABI，Android 经 JNI 调用同一组 `keyfold_quick_info` 和 `keyfold_quick_action`。设置由控制器按库和本机读取。同步、导出和网页前端不接收快速解锁密钥。

@@ -20,7 +20,7 @@
 
 ## 构建与检查
 
-从仓库根目录按改动范围执行。修改 core 后先重建 Apple 和 Android 预编译库，再跑平台测试。Windows 在编译时嵌入扩展，改扩展脚本后也要重跑 Windows 测试。
+从仓库根目录按改动范围执行。调试构建[使用独立数据](docs/architecture.md#开发版与正式版)，不要用 Release 配置做日常测试。修改 core 后先重建 Apple 和 Android 预编译库，再跑平台测试。Windows 在编译时嵌入扩展，改扩展脚本后也要重跑 Windows 测试。
 
 ```bash
 # Rust core

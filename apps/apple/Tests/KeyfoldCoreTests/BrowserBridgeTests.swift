@@ -180,7 +180,7 @@ func macBrowserChromiumRoundTrip() async throws {
         password: "local-test-only")
     let grants = TestGrants()
     let bridge = MacBrowserBridge(grants: grants)
-    try bridge.start(vault, at: home.appendingPathComponent("Library/Caches/kf-browser.sock").path)
+    try bridge.start(vault, at: home.appendingPathComponent("Library/Caches/\(KeyfoldBuild.socketPrefix)-browser.sock").path)
     let test = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("../../../browser/chrome/tests/e2e_macos_test.mjs").standardizedFileURL
     let process = Process()

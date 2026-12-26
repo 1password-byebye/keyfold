@@ -10,12 +10,12 @@ import Security
 /// extensions (`app.keyfold.autofill`).
 public enum KeyfoldAppGroup {
     public static let teamID = "K92KF5CD2Z"
-    public static let keychainAccessGroup = "\(teamID).app.keyfold"
+    public static let keychainAccessGroup = "\(teamID).app.keyfold\(KeyfoldBuild.idSuffix)"
 
     #if os(macOS)
-    public static let identifier = "\(teamID).group.app.keyfold"
+    public static let identifier = "\(teamID).group.app.keyfold\(KeyfoldBuild.idSuffix)"
     #else
-    public static let identifier = "group.app.keyfold"
+    public static let identifier = "group.app.keyfold\(KeyfoldBuild.idSuffix)"
     #endif
 
     /// Resolves the shared App Group container directory (`.../Keyfold`) when the
@@ -43,7 +43,7 @@ public enum KeyfoldAppGroup {
             appropriateFor: nil,
             create: true
         )
-        return appSupport.appendingPathComponent("Keyfold", isDirectory: true)
+        return appSupport.appendingPathComponent(KeyfoldBuild.displayName, isDirectory: true)
     }
 }
 

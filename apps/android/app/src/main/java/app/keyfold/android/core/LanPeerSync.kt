@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import app.keyfold.android.BuildConfig
 import com.google.gson.Gson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,7 @@ data class DiscoveredLanPeer(
  */
 class NsdPeerLocator(private val context: Context?) {
     companion object {
-        const val SERVICE_TYPE = "_keyfold._tcp."
+        const val SERVICE_TYPE = BuildConfig.LAN_SERVICE_TYPE
     }
 
     private val _discoveredPeers = MutableStateFlow<List<DiscoveredLanPeer>>(emptyList())

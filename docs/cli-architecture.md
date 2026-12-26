@@ -78,3 +78,4 @@ kf://<vault>/<item>/<section>/<field>
 
 - macOS 的 [DMG 构建脚本](../scripts/build-mac-dmg.sh)将沙盒外运行的 `kf` 放入 `Keyfold.app/Contents/Resources/bin/kf`。桌面端可创建 `~/.local/bin/kf` 软链接。客户端通过可执行文件的实际路径定位同包的 `Contents/MacOS/KeyfoldMac`。
 - Windows 的[构建脚本](../scripts/build-windows.ps1)通过 `KEYFOLD_BUNDLED_CLI` 将 `kf.exe` 嵌入桌面程序，同时输出独立文件。安装时释放至 `%LOCALAPPDATA%\Keyfold\bin\kf.exe`，更新当前用户的 `Path`。
+- 开发版安装为 `kf-debug`，只连接开发版桌面端。直接运行 Cargo 调试构建的 `kf` 时，不会查找「应用程序」中的正式版，Mac 上需用 `--app` 指定开发版应用。

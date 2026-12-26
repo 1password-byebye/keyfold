@@ -19,10 +19,17 @@ use json::{JsonValue, jstr, obj};
 /// Chrome Native Messaging specification hard cap (1 MiB).
 pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
 
+/// A debug build runs next to an installed release and never opens its vaults. The desktop,
+/// this host and `kf` find each other through these names, so build all three alike.
+pub const DEBUG_BUILD: bool = cfg!(debug_assertions);
+pub const APP_NAME: &str = if DEBUG_BUILD { "Keyfold Debug" } else { "Keyfold" };
+
 /// Resolves the canonical cross-platform vault directory shared by Desktop App and Native Host:
 /// - Windows: `%LOCALAPPDATA%\Keyfold`
 /// - macOS:   `~/Library/Application Support/Keyfold`
 /// - Linux:   `~/.local/share/keyfold`
+///
+/// Debug builds use `Keyfold Debug` (`keyfold-debug` on Linux).
 pub fn default_vault_dir() -> PathBuf {
     if let Ok(explicit) = env::var("KEYFOLD_VAULT_DIR")
         && !explicit.trim().is_empty()
@@ -34,7 +41,7 @@ pub fn default_vault_dir() -> PathBuf {
         if let Ok(local_app_data) = env::var("LOCALAPPDATA")
             && !local_app_data.trim().is_empty()
         {
-            return PathBuf::from(local_app_data).join("Keyfold");
+            return PathBuf::from(local_app_data).join(APP_NAME);
         }
         if let Ok(profile) = env::var("USERPROFILE")
             && !profile.trim().is_empty()
@@ -42,7 +49,7 @@ pub fn default_vault_dir() -> PathBuf {
             return PathBuf::from(profile)
                 .join("AppData")
                 .join("Local")
-                .join("Keyfold");
+                .join(APP_NAME);
         }
     }
     if let Ok(home) = env::var("HOME") {
@@ -51,11 +58,11 @@ pub fn default_vault_dir() -> PathBuf {
             return PathBuf::from(home)
                 .join("Library")
                 .join("Application Support")
-                .join("Keyfold");
+                .join(APP_NAME);
         }
         #[cfg(not(target_os = "macos"))]
         {
-            return PathBuf::from(home).join(".local").join("share").join("keyfold");
+            return PathBuf::from(home).join(".local").join("share").join(if DEBUG_BUILD { "keyfold-debug" } else { "keyfold" });
         }
     }
     PathBuf::from("./keyfold-vault")
@@ -134,6 +141,17 @@ fn error_frame(code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_build_has_its_own_vault_directory() {
+        if env::var_os("KEYFOLD_VAULT_DIR").is_some() {
+            return;
+        }
+        let dir = default_vault_dir();
+        let name = dir.file_name().unwrap_or_default().to_string_lossy().to_lowercase().replace('-', " ");
+        assert_eq!(name, if cfg!(debug_assertions) { "keyfold debug" } else { "keyfold" });
+    }
+
     #[test]
     fn no_desktop_never_opens_a_vault() {
         let dir = env::temp_dir().join(format!("missing-keyfold-{}", std::process::id()));

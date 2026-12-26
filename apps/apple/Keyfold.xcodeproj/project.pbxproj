@@ -499,7 +499,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nexport PATH=\"$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\nCORE_DIR=\"$SRCROOT/../../core\"\nDEST=\"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$(dirname \"$DEST\")\"\n\nSRC_BIN=\"${KEYFOLD_CLI_BIN:-}\"\nif [ -z \"$SRC_BIN\" ] || [ ! -f \"$SRC_BIN\" ]; then\n  if [ -f \"$CORE_DIR/target/aarch64-apple-darwin/release/kf\" ]; then\n    SRC_BIN=\"$CORE_DIR/target/aarch64-apple-darwin/release/kf\"\n  elif [ -f \"$CORE_DIR/target/release/kf\" ]; then\n    SRC_BIN=\"$CORE_DIR/target/release/kf\"\n  elif command -v cargo >/dev/null 2>&1; then\n    (cd \"$CORE_DIR\" && cargo build --release --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)\n    SRC_BIN=\"$CORE_DIR/target/aarch64-apple-darwin/release/kf\"\n  elif [ -f \"$CORE_DIR/target/debug/kf\" ]; then\n    SRC_BIN=\"$CORE_DIR/target/debug/kf\"\n  else\n    echo \"error: kf CLI binary not found and cargo unavailable\" >&2\n    exit 1\n  fi\nfi\n\ncp -f \"$SRC_BIN\" \"$DEST\"\nchmod 0755 \"$DEST\"\n\n# Sign kf with Hardened Runtime (without App Sandbox) when code signing is active.\nif [ \"${CODE_SIGNING_ALLOWED:-NO}\" = \"YES\" ] && [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ] && [ \"${EXPANDED_CODE_SIGN_IDENTITY}\" != \"-\" ]; then\n  /usr/bin/codesign --force --options runtime --timestamp=none --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$DEST\"\nfi\n";
+			shellScript = "set -eu\nexport PATH=\"$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\nCORE_DIR=\"$SRCROOT/../../core\"\nDEST=\"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$(dirname \"$DEST\")\"\n\nSRC_BIN=\"${KEYFOLD_CLI_BIN:-}\"\nif [ -z \"$SRC_BIN\" ] || [ ! -f \"$SRC_BIN\" ]; then\n  if [ -n \"${KEYFOLD_ID_SUFFIX:-}\" ]; then\n    # A release kf would look for the installed release. Cargo also refreshes an old build.\n    if command -v cargo >/dev/null 2>&1; then\n      (cd \"$CORE_DIR\" && cargo build --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)\n    fi\n    SRC_BIN=\"$CORE_DIR/target/aarch64-apple-darwin/debug/kf\"\n  elif [ -f \"$CORE_DIR/target/aarch64-apple-darwin/release/kf\" ]; then\n    SRC_BIN=\"$CORE_DIR/target/aarch64-apple-darwin/release/kf\"\n  elif [ -f \"$CORE_DIR/target/release/kf\" ]; then\n    SRC_BIN=\"$CORE_DIR/target/release/kf\"\n  elif command -v cargo >/dev/null 2>&1; then\n    (cd \"$CORE_DIR\" && cargo build --release --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)\n    SRC_BIN=\"$CORE_DIR/target/aarch64-apple-darwin/release/kf\"\n  fi\nfi\nif [ ! -f \"$SRC_BIN\" ]; then\n  echo \"error: kf CLI binary not found and cargo unavailable\" >&2\n  exit 1\nfi\n\ncp -f \"$SRC_BIN\" \"$DEST\"\nchmod 0755 \"$DEST\"\n\n# Sign kf with Hardened Runtime (without App Sandbox) when code signing is active.\nif [ \"${CODE_SIGNING_ALLOWED:-NO}\" = \"YES\" ] && [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ] && [ \"${EXPANDED_CODE_SIGN_IDENTITY}\" != \"-\" ]; then\n  /usr/bin/codesign --force --options runtime --timestamp=none --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$DEST\"\nfi\n";
 		};
 		B6F672AC23B5C69CEA852E5A /* Bundle Keyfold browser extension */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -513,6 +513,7 @@
 				"$(SRCROOT)/../browser/chrome",
 				"$(SRCROOT)/../browser/distribution.json",
 				"$(SRCROOT)/../browser/setup",
+				"$(SRCROOT)/../browser/distribution.debug.json",
 			);
 			name = "Bundle Keyfold browser extension";
 			outputFileListPaths = (
@@ -522,7 +523,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\ndest=\"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$dest/Keyfold\"\ncp \"$SCRIPT_INPUT_FILE_1\" \"$dest/distribution.json\"\n/usr/bin/rsync -a --delete --exclude='.*' \"$SCRIPT_INPUT_FILE_2/\" \"$dest/setup/\"\ncd \"$SCRIPT_INPUT_FILE_0\"\n/usr/bin/rsync -a --delete --exclude='.*' manifest.json icons _locales popup src \"$dest/Keyfold/\"\nkey=$(/usr/bin/plutil -extract unpackedKey raw -o - \"$SCRIPT_INPUT_FILE_1\")\n/usr/bin/plutil -insert key -string \"$key\" \"$dest/Keyfold/manifest.json\"\n";
+			shellScript = "set -eu\ndest=\"$SCRIPT_OUTPUT_FILE_0\"\nmkdir -p \"$dest/Keyfold\"\ndistribution=\"$SCRIPT_INPUT_FILE_1\"\nif [ -n \"${KEYFOLD_ID_SUFFIX:-}\" ]; then distribution=\"$SCRIPT_INPUT_FILE_3\"; fi\ncp \"$distribution\" \"$dest/distribution.json\"\n/usr/bin/rsync -a --delete --exclude='.*' \"$SCRIPT_INPUT_FILE_2/\" \"$dest/setup/\"\ncd \"$SCRIPT_INPUT_FILE_0\"\n/usr/bin/rsync -a --delete --exclude='.*' manifest.json icons _locales popup src \"$dest/Keyfold/\"\nkey=$(/usr/bin/plutil -extract unpackedKey raw -o - \"$distribution\")\n/usr/bin/plutil -insert key -string \"$key\" \"$dest/Keyfold/manifest.json\"\n# Same changes as `extension_manifest` in apps/windows/src/extension.rs.\nif [ -n \"${KEYFOLD_ID_SUFFIX:-}\" ]; then\n  manifest=\"$dest/Keyfold/manifest.json\"\n  version=$(plutil -extract version raw -o - \"$manifest\")\n  plutil -replace name -string \"$KEYFOLD_DISPLAY_NAME\" \"$manifest\"\n  plutil -replace short_name -string \"$KEYFOLD_DISPLAY_NAME\" \"$manifest\"\n  plutil -replace version_name -string \"$version-debug\" \"$manifest\"\n  sed -i '' 's/127\\.0\\.0\\.1:42851/127.0.0.1:42852/g' \"$manifest\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -630,7 +631,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX).autofill";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 6.0;
@@ -653,7 +654,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX)";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Keyfold iOS App Store";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
@@ -676,7 +677,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX)";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};
@@ -697,7 +698,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX)";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -720,7 +721,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX).autofill";
 				PROVISIONING_PROFILE_SPECIFIER = "Keyfold AutoFill macOS App Store";
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -742,7 +743,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX)";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};
@@ -802,6 +803,9 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				KEYFOLD_BONJOUR_TYPE = "_keyfold-debug._tcp";
+				KEYFOLD_DISPLAY_NAME = "Keyfold Debug";
+				KEYFOLD_ID_SUFFIX = .debug;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
@@ -829,7 +833,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX).autofill";
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 6.0;
@@ -871,7 +875,7 @@
 					"@executable_path/../Frameworks",
 					"@executable_path/../../../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX).autofill";
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 6.0;
@@ -926,6 +930,9 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				KEYFOLD_BONJOUR_TYPE = _keyfold._tcp;
+				KEYFOLD_DISPLAY_NAME = Keyfold;
+				KEYFOLD_ID_SUFFIX = "";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
@@ -972,7 +979,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX)";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -995,7 +1002,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX).autofill";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "Keyfold AutoFill iOS App Store";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -1019,7 +1026,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold.autofill;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX).autofill";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 6.0;
@@ -1041,7 +1048,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.keyfold;
+				PRODUCT_BUNDLE_IDENTIFIER = "app.keyfold$(KEYFOLD_ID_SUFFIX)";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 			};
@@ -1095,6 +1102,9 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				KEYFOLD_BONJOUR_TYPE = _keyfold._tcp;
+				KEYFOLD_DISPLAY_NAME = Keyfold;
+				KEYFOLD_ID_SUFFIX = "";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;

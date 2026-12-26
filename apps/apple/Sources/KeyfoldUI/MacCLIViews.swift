@@ -237,7 +237,7 @@ struct MacCLISettingsView: View {
 
     private var symlinkCommand: String {
         let target = bundledCLIBinary?.path ?? "/Applications/Keyfold.app/Contents/Resources/bin/kf"
-        return "mkdir -p ~/.local/bin && ln -sf \"\(target)\" ~/.local/bin/kf"
+        return "mkdir -p ~/.local/bin && ln -sf \"\(target)\" ~/.local/bin/\(KeyfoldBuild.cliName)"
     }
 
     var body: some View {
@@ -455,7 +455,7 @@ struct MacCLISettingsView: View {
             let scoped = dir.startAccessingSecurityScopedResource()
             defer { if scoped { dir.stopAccessingSecurityScopedResource() } }
 
-            let linkURL = dir.appendingPathComponent("kf")
+            let linkURL = dir.appendingPathComponent(KeyfoldBuild.cliName)
             do {
                 if FileManager.default.fileExists(atPath: linkURL.path)
                     || (try? FileManager.default.attributesOfItem(atPath: linkURL.path)) != nil

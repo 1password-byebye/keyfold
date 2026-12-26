@@ -124,11 +124,11 @@ public enum MacExtensionRegistration {
         guard try directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
         else { throw URLError(.noPermissionsToReadFile) }
         let manifest: [String: Any] = [
-            "name": "app.keyfold.native_host", "description": "Keyfold", "type": "stdio",
+            "name": KeyfoldBuild.nativeHostName, "description": "Keyfold", "type": "stdio",
             "path": executable.path, "allowed_origins": ["chrome-extension://\(id)/"]
         ]
         try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .withoutEscapingSlashes])
-            .write(to: directory.appending(path: "app.keyfold.native_host.json"), options: .atomic)
+            .write(to: directory.appending(path: KeyfoldBuild.nativeHostName + ".json"), options: .atomic)
         return true
     }
 }

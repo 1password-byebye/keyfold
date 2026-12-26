@@ -57,6 +57,14 @@ export async function callConnectedDesktop(link, op, params) {
   return link.tunnel.call(op, params);
 }
 
+// A debug desktop bundles these scripts with a manifest that marks the version. Each build
+// has its own host name and port, so this extension never reaches the other desktop.
+export function desktopEndpoints({ version_name: version } = chrome.runtime.getManifest()) {
+  return version?.endsWith('-debug')
+    ? { host: 'app.keyfold.debug.native_host', local: 'ws://127.0.0.1:42852/' }
+    : { host: 'app.keyfold.native_host', local: 'ws://127.0.0.1:42851/' };
+}
+
 export class DesktopLink {
   #link;
   #queue = Promise.resolve();
@@ -73,7 +81,7 @@ export class DesktopLink {
   }
 
   async #openNative() {
-    const port = chrome.runtime.connectNative('app.keyfold.native_host');
+    const port = chrome.runtime.connectNative(desktopEndpoints().host);
     const tunnel = new Kfnm1TunnelClient((frame) => port.postMessage(frame));
     port.onMessage.addListener((frame) => tunnel.onHostFrame(frame));
     port.onDisconnect.addListener(() => {
@@ -85,7 +93,7 @@ export class DesktopLink {
   }
 
   async #openLocal() {
-    const socket = new WebSocket('ws://127.0.0.1:42851/', 'keyfold.kfnm1.v1');
+    const socket = new WebSocket(desktopEndpoints().local, 'keyfold.kfnm1.v1');
     const tunnel = new Kfnm1TunnelClient((frame) => socket.send(JSON.stringify(frame)));
     this.#link = { tunnel, local: true, close: () => socket.close() };
     socket.onmessage = ({ data }) => {

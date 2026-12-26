@@ -1484,6 +1484,8 @@ for (const type of ['pointerdown', 'keydown', 'wheel']) {
 }
 
 (async () => {
+  const { name, version_name: version } = chrome.runtime.getManifest();
+  if (version?.endsWith('-debug')) document.querySelector('.brand-title').textContent = name;
   await initI18n();
   onLocaleChange(() => {
     if (appState) render();

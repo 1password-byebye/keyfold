@@ -15,7 +15,7 @@ private struct MacBrowserGrants: BrowserGrantStore {
     private var base: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecUseDataProtectionKeychain as String: true,
-         kSecAttrService as String: "app.keyfold.browser-grant.v1"]
+         kSecAttrService as String: KeyfoldBuild.keychainService("browser-grant.v1")]
     }
 
     func read(_ client: String) throws -> SymmetricKey? {

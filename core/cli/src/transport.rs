@@ -18,6 +18,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
 use keyfold_native_host::default_vault_dir;
+#[cfg(target_os = "macos")]
+use keyfold_native_host::DEBUG_BUILD;
 use keyfold_native_host::desktop_ipc::{DesktopRelay, default_cli_ipc_endpoint};
 #[cfg(target_os = "macos")]
 use keyfold_native_host::desktop_ipc::{read_frame, write_frame};
@@ -509,6 +511,10 @@ fn locate_macos_keyfold_binary(explicit_app: Option<&str>) -> Option<PathBuf> {
             candidates.push(contents_dir.join("MacOS/KeyfoldMac"));
         }
     }
+    // The paths below belong to an installed release. A debug `kf` needs `--app` instead.
+    if DEBUG_BUILD {
+        return candidates.into_iter().find(|p| p.is_file());
+    }
     candidates.push(PathBuf::from("/Applications/Keyfold.app/Contents/MacOS/KeyfoldMac"));
     candidates.push(PathBuf::from("/Applications/KeyfoldMac.app/Contents/MacOS/KeyfoldMac"));
     if let Ok(home) = env::var("HOME") {
@@ -565,5 +571,17 @@ fn friendly_error_hint(code: &str) -> &'static str {
         "ambiguous_reference" => "Reference matched multiple vaults or items; use a UUID or specify --vault.",
         "rate_limited" => "Secret access rate limit exceeded; try again shortly.",
         _ => "Keyfold host rejected the request.",
+    }
+}
+
+#[cfg(all(test, target_os = "macos", debug_assertions))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_kf_ignores_an_installed_release() {
+        if env::var_os("KEYFOLD_APP").is_none() {
+            assert_eq!(locate_macos_keyfold_binary(None), None);
+        }
     }
 }

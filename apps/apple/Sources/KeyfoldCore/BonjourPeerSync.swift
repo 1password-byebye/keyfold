@@ -15,7 +15,7 @@ public struct DiscoveredBonjourPeer: Identifiable, Sendable, Equatable {
     public init(
         id: String,
         displayName: String,
-        serviceType: String = "_keyfold._tcp",
+        serviceType: String = KeyfoldBuild.bonjourType,
         discoveredAt: Date = Date(),
         endpoint: NWEndpoint? = nil
     ) {
@@ -39,7 +39,7 @@ public struct DiscoveredBonjourPeer: Identifiable, Sendable, Equatable {
 /// and sync exchanges authenticated immutable ciphertext objects.
 @MainActor
 public final class BonjourPeerLocator: ObservableObject {
-    public nonisolated static let serviceType = "_keyfold._tcp"
+    public nonisolated static let serviceType = KeyfoldBuild.bonjourType
 
     @Published public private(set) var discoveredPeers: [DiscoveredBonjourPeer] = [] {
         didSet { onResultsChanged?(discoveredPeers) }

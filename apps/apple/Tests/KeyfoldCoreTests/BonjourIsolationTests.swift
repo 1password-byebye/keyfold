@@ -32,7 +32,7 @@ func localBonjourCrowdAndEndpointReplacement() async throws {
     func publish(_ name: String, _ port: UInt16) throws -> DNSServiceRef {
         var child: DNSServiceRef? = shared
         let result = DNSServiceRegister(&child, DNSServiceFlags(kDNSServiceFlagsShareConnection),
-            kDNSServiceInterfaceIndexLocalOnly, name, "_keyfold._tcp", "local.", nil,
+            kDNSServiceInterfaceIndexLocalOnly, name, BonjourPeerLocator.serviceType, "local.", nil,
             port.bigEndian, 0, nil, nil, nil)
         try #require(result == 0)
         return try #require(child)

@@ -23,12 +23,12 @@ use keyfold_crypto::{
 use keyfold_native_host::NativeHostServer;
 use keyfold_native_host::tunnel::PendingClientHandshake;
 use keyfold_windows::chrome_bridge::start_chrome_bridge_server;
-use keyfold_windows::desktop_server::start_desktop_ui_server;
+use keyfold_windows::desktop_server::{SESSION_COOKIE, start_desktop_ui_server};
 use keyfold_windows::models::{
     DevCredentialMeta, ExtraField, ExtraFieldType, FieldSection, HonestSyncState, IdentityGlyph,
     SyncChannelKind, VaultColor, VaultDeleteStrategy, VaultIcon, VaultItemKind, bytes_to_hex,
 };
-use keyfold_windows::platform_win::{build_native_host_manifest, is_valid_chrome_extension_id};
+use keyfold_windows::platform_win::{NATIVE_HOST_NAME, build_native_host_manifest, is_valid_chrome_extension_id};
 use keyfold_windows::sync::{CiphertextTransport, ObjectPage, VerifiedSealedObject};
 use keyfold_windows::synology::{SynologyNetworkSafety, evaluate_network_safety};
 use keyfold_windows::vault::{SaveItemInput, VaultController};
@@ -728,7 +728,7 @@ fn desktop_preferences_work_before_unlock_and_survive_a_new_ui_origin() {
     let dir = TempVaultDir::new("kf-win-preferences");
     let vault = VaultController::open(dir.path().to_owned(), None, None).unwrap();
     let ui = start_desktop_ui_server(vault.clone()).unwrap();
-    let cookie = format!("kf_sid={}", ui.session_cookie);
+    let cookie = format!("{SESSION_COOKIE}={}", ui.session_cookie);
     let auth = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", ui.csrf_token.as_str())];
     let endpoint = "/api/preferences";
     let choice = json!({ "language": "zh-Hant", "appearance": "dark" });
@@ -744,7 +744,7 @@ fn desktop_preferences_work_before_unlock_and_survive_a_new_ui_origin() {
         assert_eq!(http_request(ui.port, "POST", endpoint, None, &auth, Some(&invalid.to_string())).status, 400);
     }
     let other = start_desktop_ui_server(vault).unwrap();
-    let cookie = format!("kf_sid={}", other.session_cookie);
+    let cookie = format!("{SESSION_COOKIE}={}", other.session_cookie);
     let headers = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", other.csrf_token.as_str())];
     let saved = http_request(other.port, "GET", endpoint, None, &headers, None);
     assert_eq!(serde_json::from_str::<Value>(&saved.body).unwrap()["data"], choice);
@@ -757,7 +757,7 @@ fn desktop_shortcuts_persist_locally_and_reject_stale_or_conflicting_edits() {
     vault.create_identity("Test", IdentityGlyph::User, "shortcuts-only-test!").unwrap();
     let epoch = vault.active_unlocked_session_epoch().unwrap();
     let ui = start_desktop_ui_server(vault.clone()).unwrap();
-    let cookie = format!("kf_sid={}", ui.session_cookie);
+    let cookie = format!("{SESSION_COOKIE}={}", ui.session_cookie);
     let auth = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", ui.csrf_token.as_str())];
     let endpoint = "/api/shortcuts";
     let edit = |action: &str, code: u16| {
@@ -783,7 +783,7 @@ fn desktop_shortcuts_persist_locally_and_reject_stale_or_conflicting_edits() {
     let cleared = edit("newItem", 0);
     assert_eq!(cleared["data"]["revision"], 2);
     let other = start_desktop_ui_server(vault.clone()).unwrap();
-    let other_cookie = format!("kf_sid={}", other.session_cookie);
+    let other_cookie = format!("{SESSION_COOKIE}={}", other.session_cookie);
     let headers = [("Cookie", other_cookie.as_str()), ("X-Keyfold-CSRF", other.csrf_token.as_str())];
     let saved = http_request(other.port, "GET", endpoint, None, &headers, None);
     let saved: Value = serde_json::from_str(&saved.body).unwrap();
@@ -800,7 +800,7 @@ fn test_extension_installer_requires_ui_auth_unlock_and_a_known_browser() {
     let dir = TempVaultDir::new("kf-win-extension");
     let vault = VaultController::open(dir.path().to_owned(), None, None).unwrap();
     let ui = start_desktop_ui_server(vault.clone()).unwrap();
-    let cookie = format!("kf_sid={}", ui.session_cookie);
+    let cookie = format!("{SESSION_COOKIE}={}", ui.session_cookie);
     let auth = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", ui.csrf_token.as_str())];
     let install = |headers: &[(&str, &str)], body: &str| {
         http_request(ui.port, "POST", "/api/chrome/install", None, headers, Some(body))
@@ -1534,7 +1534,7 @@ fn test_chrome_manifest_validation_and_extension_id_guard() {
     )
     .unwrap();
     let parsed: Value = serde_json::from_str(&manifest).unwrap();
-    assert_eq!(parsed["name"], "app.keyfold.native_host");
+    assert_eq!(parsed["name"], NATIVE_HOST_NAME);
     assert_eq!(parsed["type"], "stdio");
     assert_eq!(
         parsed["allowed_origins"][0],
@@ -1683,7 +1683,7 @@ fn test_multi_vault_crud_move_delete_http_api_and_preserve_migration() {
         .to_string();
     let boot = http_request(srv.port, "GET", &boot_path, None, &[], None);
     assert_eq!(boot.status, 200);
-    let cookie = format!("kf_sid={}", srv.session_cookie);
+    let cookie = format!("{SESSION_COOKIE}={}", srv.session_cookie);
     let auth = [
         ("Cookie", cookie.as_str()),
         ("X-Keyfold-CSRF", srv.csrf_token.as_str()),
@@ -1957,7 +1957,7 @@ fn test_emergency_kit_encrypted_vault_storage_api_and_autofill_isolation() {
         .unwrap();
 
     let srv = start_desktop_ui_server(std::sync::Arc::clone(&vc)).unwrap();
-    let cookie = format!("kf_sid={}", srv.session_cookie);
+    let cookie = format!("{SESSION_COOKIE}={}", srv.session_cookie);
     let auth = [
         ("Cookie", cookie.as_str()),
         ("X-Keyfold-CSRF", srv.csrf_token.as_str()),
@@ -2740,7 +2740,7 @@ fn test_archive_recently_deleted_30_day_retention_http_api_and_p2p_sync() {
         .1
         .to_string();
     assert_eq!(http_request(srv.port, "GET", &boot_path, None, &[], None).status, 200);
-    let cookie = format!("kf_sid={}", srv.session_cookie);
+    let cookie = format!("{SESSION_COOKIE}={}", srv.session_cookie);
     let auth = [
         ("Cookie", cookie.as_str()),
         ("X-Keyfold-CSRF", srv.csrf_token.as_str()),
@@ -9550,7 +9550,7 @@ fn desktop_device_unlock_is_session_bound_and_requires_prior_enrollment() {
     assert_eq!(original.quick_unlock.hours, 720);
 
     let ui = start_desktop_ui_server(vault.clone()).unwrap();
-    let cookie = format!("kf_sid={}", ui.session_cookie);
+    let cookie = format!("{SESSION_COOKIE}={}", ui.session_cookie);
     let headers = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", ui.csrf_token.as_str())];
     let config = "/api/identities/quick-unlock";
     let unlock = "/api/identities/device-unlock";

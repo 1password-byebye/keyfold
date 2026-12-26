@@ -34,6 +34,10 @@ use crate::platform_win;
 use crate::synology::evaluate_network_safety;
 use crate::vault::{MigrationPreviewRequest, SaveItemInput, VaultController};
 
+/// Cookies ignore the port, so a debug window must not overwrite the session of a release window.
+pub const SESSION_COOKIE: &str =
+    if keyfold_native_host::DEBUG_BUILD { "kf_sid_debug" } else { "kf_sid" };
+
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 const STYLES_CSS: &str = include_str!("../ui/styles.css");
 const I18N_JS: &str = include_str!("../ui/i18n.js");
@@ -452,7 +456,7 @@ fn verify_api_auth(req: &HttpRequest, state: &UiServerState) -> Result<(), HttpR
             &json!({ "ok": false, "error": "invalid_host" }),
         ));
     }
-    let cookie_ok = extract_cookie(&req.headers, "kf_sid")
+    let cookie_ok = extract_cookie(&req.headers, SESSION_COOKIE)
         .is_some_and(|c| ct_eq(&c, &state.session_cookie));
     let csrf_ok = req
         .headers
@@ -503,7 +507,7 @@ fn serve_index(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
         return HttpResponse::text(403, "Forbidden", "text/plain; charset=utf-8", "Invalid Host");
     }
 
-    let has_valid_cookie = extract_cookie(&req.headers, "kf_sid")
+    let has_valid_cookie = extract_cookie(&req.headers, SESSION_COOKIE)
         .is_some_and(|c| ct_eq(&c, &state.session_cookie));
 
     let mut set_cookie_header: Option<String> = None;
@@ -527,12 +531,14 @@ fn serve_index(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             );
         }
         set_cookie_header = Some(format!(
-            "kf_sid={}; HttpOnly; SameSite=Strict; Path=/",
+            "{SESSION_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
             state.session_cookie
         ));
     }
 
-    let html = INDEX_HTML.replace("__KEYFOLD_CSRF__", &state.csrf_token);
+    let html = INDEX_HTML
+        .replace("Keyfold for Windows", crate::platform_win::WINDOW_TITLE)
+        .replace("__KEYFOLD_CSRF__", &state.csrf_token);
     let mut resp = HttpResponse::text(200, "OK", "text/html; charset=utf-8", html)
         .with_header("Content-Security-Policy", CSP_HEADER);
     if let Some(cookie) = set_cookie_header {

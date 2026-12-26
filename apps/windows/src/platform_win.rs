@@ -14,12 +14,17 @@ use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::time::Duration;
 
+use keyfold_native_host::DEBUG_BUILD;
 use zeroize::Zeroizing;
 
 use crate::extension::Browser;
 use crate::models::ChromeBrowserRegistration;
 
-pub const NATIVE_HOST_NAME: &str = "app.keyfold.native_host";
+pub const NATIVE_HOST_NAME: &str =
+    if DEBUG_BUILD { "app.keyfold.debug.native_host" } else { "app.keyfold.native_host" };
+/// The hotkey thread finds its own window by this title.
+pub const WINDOW_TITLE: &str =
+    if DEBUG_BUILD { "Keyfold Debug for Windows" } else { "Keyfold for Windows" };
 const BUNDLED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/native-host.bin"));
 const BUNDLED_CLI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cli.bin"));
 
@@ -133,8 +138,9 @@ pub fn cli_install_dir(vault_dir: &Path) -> PathBuf {
 }
 
 pub fn cli_binary_path(vault_dir: &Path) -> PathBuf {
-    let exe_name = if cfg!(windows) { "kf.exe" } else { "kf" };
-    cli_install_dir(vault_dir).join(exe_name)
+    // Both builds may be on PATH, so a debug install must not answer to `kf`.
+    let name = if DEBUG_BUILD { "kf-debug" } else { "kf" };
+    cli_install_dir(vault_dir).join(format!("{name}{}", env::consts::EXE_SUFFIX))
 }
 
 fn find_sibling_cli_binary() -> Option<PathBuf> {
@@ -259,9 +265,9 @@ fn browser_manifest_path(vault_dir: &Path, browser: Browser) -> PathBuf {
 /// Leave a working, manually selected host (including custom builds) alone.
 #[cfg(windows)]
 pub(crate) fn has_custom_host(root: &Path, browser: Browser) -> bool {
-    WIN_BROWSER_KEYS.iter()
+    win_host_keys()
         .find(|(name, _)| *name == browser.name())
-        .and_then(|(_, key)| windows_registry::CURRENT_USER.open(*key).ok())
+        .and_then(|(_, key)| windows_registry::CURRENT_USER.open(key).ok())
         .and_then(|entry| entry.get_string("").ok())
         .is_some_and(|value| {
             let path = Path::new(&value);
@@ -294,16 +300,16 @@ pub(crate) fn register_browser_host(
     }
     #[cfg(windows)]
     {
-        let (_, key) = WIN_BROWSER_KEYS.iter()
+        let (_, key) = win_host_keys()
             .find(|(name, _)| *name == browser.name())
             .ok_or("extension.registerFailed")?;
-        if windows_registry::CURRENT_USER.open(*key)
+        if windows_registry::CURRENT_USER.open(&key)
             .and_then(|entry| entry.get_string(""))
             .is_ok_and(|value| Path::new(&value) == path)
         {
             return Ok(());
         }
-        windows_registry::CURRENT_USER.create(*key)
+        windows_registry::CURRENT_USER.create(&key)
             .and_then(|entry| entry.set_string("", path.to_string_lossy().as_ref()))
             .map_err(|_| "extension.registerFailed")?;
     }
@@ -398,23 +404,18 @@ pub fn inspect_chrome_registrations(vault_dir: &Path) -> Vec<ChromeBrowserRegist
 
 #[cfg(windows)]
 const WIN_BROWSER_KEYS: &[(&str, &str)] = &[
-    (
-        "Google Chrome",
-        r"Software\Google\Chrome\NativeMessagingHosts\app.keyfold.native_host",
-    ),
-    (
-        "Microsoft Edge",
-        r"Software\Microsoft\Edge\NativeMessagingHosts\app.keyfold.native_host",
-    ),
-    (
-        "Brave Browser",
-        r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\app.keyfold.native_host",
-    ),
-    (
-        "Chromium",
-        r"Software\Chromium\NativeMessagingHosts\app.keyfold.native_host",
-    ),
+    ("Google Chrome", r"Software\Google\Chrome"),
+    ("Microsoft Edge", r"Software\Microsoft\Edge"),
+    ("Brave Browser", r"Software\BraveSoftware\Brave-Browser"),
+    ("Chromium", r"Software\Chromium"),
 ];
+
+/// Each browser's registry key for this build's Native Messaging host.
+#[cfg(windows)]
+fn win_host_keys() -> impl Iterator<Item = (&'static str, String)> {
+    WIN_BROWSER_KEYS.iter()
+        .map(|(browser, root)| (*browser, format!(r"{root}\NativeMessagingHosts\{NATIVE_HOST_NAME}")))
+}
 
 #[cfg(windows)]
 fn win_register_hkcu_hosts(manifest_path: &Path) -> Result<Vec<ChromeBrowserRegistration>, String> {
@@ -422,13 +423,13 @@ fn win_register_hkcu_hosts(manifest_path: &Path) -> Result<Vec<ChromeBrowserRegi
 
     let manifest_str = manifest_path.to_string_lossy().to_string();
     let mut results = Vec::new();
-    for (browser, subkey) in WIN_BROWSER_KEYS {
-        let ok = match CURRENT_USER.create(subkey) {
+    for (browser, subkey) in win_host_keys() {
+        let ok = match CURRENT_USER.create(&subkey) {
             Ok(key) => key.set_string("", &manifest_str).is_ok(),
             Err(_) => false,
         };
         results.push(ChromeBrowserRegistration {
-            browser: (*browser).to_string(),
+            browser: browser.to_string(),
             target_path: format!(r"HKCU\{subkey}"),
             installed: ok,
         });
@@ -441,10 +442,10 @@ fn win_unregister_hkcu_hosts() -> Result<Vec<ChromeBrowserRegistration>, String>
     use windows_registry::CURRENT_USER;
 
     let mut results = Vec::new();
-    for (browser, subkey) in WIN_BROWSER_KEYS {
-        let _ = CURRENT_USER.remove_tree(subkey);
+    for (browser, subkey) in win_host_keys() {
+        let _ = CURRENT_USER.remove_tree(&subkey);
         results.push(ChromeBrowserRegistration {
-            browser: (*browser).to_string(),
+            browser: browser.to_string(),
             target_path: format!(r"HKCU\{subkey}"),
             installed: false,
         });
@@ -456,16 +457,15 @@ fn win_unregister_hkcu_hosts() -> Result<Vec<ChromeBrowserRegistration>, String>
 fn win_inspect_hkcu_hosts() -> Vec<ChromeBrowserRegistration> {
     use windows_registry::CURRENT_USER;
 
-    WIN_BROWSER_KEYS
-        .iter()
+    win_host_keys()
         .map(|(browser, subkey)| {
             let installed = CURRENT_USER
-                .open(subkey)
+                .open(&subkey)
                 .and_then(|k| k.get_string(""))
                 .map(|val| !val.trim().is_empty() && Path::new(&val).exists())
                 .unwrap_or(false);
             ChromeBrowserRegistration {
-                browser: (*browser).to_string(),
+                browser: browser.to_string(),
                 target_path: format!(r"HKCU\{subkey}"),
                 installed,
             }

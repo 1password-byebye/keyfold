@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Kfnm1TunnelClient } from '../src/shared/kfnm1.js';
-import { callConnectedDesktop } from '../src/shared/desktop_link.js';
+import { callConnectedDesktop, desktopEndpoints } from '../src/shared/desktop_link.js';
 import { LocalEncryptedVault } from '../src/shared/local_vault.js';
 import {
   accountsForFill,
@@ -1850,6 +1850,14 @@ await testWebAuthnPlainDataGateAndPolicy();
   assert.deepEqual(accountsForFill(accounts, false).map(a => a.id), ['password', 'mixed']);
   assert.deepEqual(accountsForFill(accounts, true).map(a => a.id), ['code', 'mixed']);
   assert.equal(accountsForFill([{ id: 'legacy' }], false).length, 1);
+}
+
+{
+  const release = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url)));
+  assert.equal(release.version_name, undefined, 'version_name marks a debug build');
+  assert.deepEqual(desktopEndpoints(release), { host: 'app.keyfold.native_host', local: 'ws://127.0.0.1:42851/' });
+  assert.deepEqual(desktopEndpoints({ ...release, version_name: release.version + '-debug' }),
+    { host: 'app.keyfold.debug.native_host', local: 'ws://127.0.0.1:42852/' });
 }
 
 console.log('ALL_CHROME_EXTENSION_SECURITY_TESTS_PASSED');

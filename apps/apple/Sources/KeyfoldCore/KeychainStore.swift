@@ -67,8 +67,8 @@ public final class AppleKeychainStore: SecretKeyStore, Sendable {
     }
 
     public init(
-        service: String = "app.keyfold.vault.secret-key",
-        quickUnlockService: String = "app.keyfold.vault.quick-unlock-root-key",
+        service: String = KeyfoldBuild.keychainService("vault.secret-key"),
+        quickUnlockService: String = KeyfoldBuild.keychainService("vault.quick-unlock-root-key"),
         accessGroup: String? = KeyfoldAppGroup.keychainAccessGroup
     ) {
         self.service = service

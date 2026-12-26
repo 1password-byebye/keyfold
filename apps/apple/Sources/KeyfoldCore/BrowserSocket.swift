@@ -8,7 +8,7 @@ enum BrowserSocket {
     private static let limit = 1_048_576
 
     static var path: String {
-        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches/kf-browser.sock").path
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches/\(KeyfoldBuild.socketPrefix)-browser.sock").path
     }
 
     static func socket(at path: String, listening: Bool) throws -> Int32 {

@@ -62,7 +62,7 @@ fn window_pid(window: HWND) -> Option<u32> {
         GetWindowThreadProcessId(window, &mut pid);
         GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32);
     }
-    (pid != 0 && String::from_utf16_lossy(&title).starts_with("Keyfold for Windows")).then_some(pid)
+    (pid != 0 && String::from_utf16_lossy(&title).starts_with(crate::platform_win::WINDOW_TITLE)).then_some(pid)
 }
 
 pub(super) fn foreground() -> usize {

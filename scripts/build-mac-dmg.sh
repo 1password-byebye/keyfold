@@ -113,6 +113,7 @@ sign_app_for_direct_distribution() {
       sed \
         -e "s|\$(TeamIdentifierPrefix)|${TEAM_ID}.|g" \
         -e "s|\$(AppIdentifierPrefix)|${TEAM_ID}.|g" \
+        -e "s|\$(KEYFOLD_ID_SUFFIX)||g" \
         "$APPLE_DIR/KeyfoldMac/App/KeyfoldMac.entitlements" > "$app_ent"
       /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string ${TEAM_ID}.app.keyfold" "$app_ent"
       /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string ${TEAM_ID}" "$app_ent"
@@ -124,6 +125,7 @@ sign_app_for_direct_distribution() {
           sed \
             -e "s|\$(TeamIdentifierPrefix)|${TEAM_ID}.|g" \
             -e "s|\$(AppIdentifierPrefix)|${TEAM_ID}.|g" \
+            -e "s|\$(KEYFOLD_ID_SUFFIX)||g" \
             "$APPLE_DIR/KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements" > "$ext_ent"
           /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string ${TEAM_ID}.app.keyfold.autofill" "$ext_ent"
           /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string ${TEAM_ID}" "$ext_ent"

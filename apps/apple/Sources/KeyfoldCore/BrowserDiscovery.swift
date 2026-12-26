@@ -7,7 +7,7 @@ import Network
 /// exclusively on IPv4 loopback. An Origin is a filter, never a grant.
 @MainActor
 final class BrowserDiscovery {
-    static let port: UInt16 = 42851
+    static let port = KeyfoldBuild.discoveryPort
     private let listener: NWListener
     private weak var bridge: MacBrowserBridge?
     private var peers: [UUID: NWConnection] = [:]
