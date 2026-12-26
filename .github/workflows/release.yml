@@ -107,7 +107,7 @@ jobs:
         run: node apps/browser/chrome/tests/e2e_security_test.mjs
 
   build-macos:
-    name: Build macOS DMG (with bundled extension & kf CLI)
+    name: Build macOS DMG (with bundled extension & kfold CLI)
     needs: prepare
     runs-on: xcode-27
     env:
@@ -140,7 +140,7 @@ jobs:
 
       - name: Build the CLI used by the macOS bridge tests
         working-directory: core
-        run: cargo build --locked -p keyfold-cli --bin kf
+        run: cargo build --locked -p keyfold-cli --bin kfold
 
       - name: Run Apple SwiftPM tests
         working-directory: apps/apple
@@ -231,7 +231,7 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    name: Build Windows Portable EXE (with bundled extension & kf.exe)
+    name: Build Windows Portable EXE (with bundled extension & kfold.exe)
     needs: prepare
     runs-on: windows-latest
     steps:
@@ -256,7 +256,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           Push-Location core
           cargo test --locked
-          cargo build --locked -p keyfold-cli --bin kf -p keyfold-native-host --bin keyfold-native-host
+          cargo build --locked -p keyfold-cli --bin kfold -p keyfold-native-host --bin keyfold-native-host
           Pop-Location
           Push-Location apps\windows
           cargo test --locked
@@ -504,8 +504,8 @@ jobs:
 
           | 平台 | 文件 | 说明 |
           | :--- | :--- | :--- |
-          | **macOS (Apple Silicon)** | \`Keyfold-${VERSION}-macOS-arm64.dmg\` | 非 App Store 直发 DMG；已内置浏览器扩展与 \`kf\` CLI（\`Keyfold.app/Contents/Resources/bin/kf\`）。${MAC_SIGN_NOTE} |
-          | **Windows (x64)** | \`Keyfold-${VERSION}-Windows-x64.exe\` | 单文件免安装便携版；已内嵌浏览器扩展、Native Messaging 宿主与 \`kf.exe\` CLI（应用内一键配置）。 |
+          | **macOS (Apple Silicon)** | \`Keyfold-${VERSION}-macOS-arm64.dmg\` | 非 App Store 直发 DMG；已内置浏览器扩展与 \`kfold\` CLI（\`Keyfold.app/Contents/Resources/bin/kfold\`）。${MAC_SIGN_NOTE} |
+          | **Windows (x64)** | \`Keyfold-${VERSION}-Windows-x64.exe\` | 单文件免安装便携版；已内嵌浏览器扩展、Native Messaging 宿主与 \`kfold.exe\` CLI（应用内一键配置）。 |
           | **Android (arm64-v8a + x86_64)** | \`Keyfold-${VERSION}-Android.apk\` | 正式签名通用 APK（Android 8.0+）。 |
           | **Synology DSM 7.x** | \`keyfold-sync-*.spk\` | 群晖 NAS 零明文盲密文同步中心套件（Intel/AMD \`x86_64\` 与 ARM64 \`armv8\`）。 |
 

@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Build Keyfold for macOS (arm64) as a self-contained direct-distribution DMG with
-# BOTH the browser extension AND the `kf` CLI bundled inside `Keyfold.app`.
+# BOTH the browser extension AND the `kfold` CLI bundled inside `Keyfold.app`.
 #
-# macOS distributes directly via DMG (not Mac App Store) so `kf` runs unsandboxed in
+# macOS distributes directly via DMG (not Mac App Store) so `kfold` runs unsandboxed in
 # the user's shell while communicating with Keyfold.app over the encrypted `KFCLI1`
 # relay (`KeyfoldMac --cli-relay`).
 #
@@ -44,15 +44,15 @@ if [ "${KEYFOLD_REBUILD_CORE:-0}" = "1" ]; then
   "$ROOT_DIR/scripts/build-apple-core.sh" --mac-only
 fi
 
-echo "==> [1/4] Building kf CLI (release, aarch64-apple-darwin)..."
+echo "==> [1/4] Building kfold CLI (release, aarch64-apple-darwin)..."
 (
   cd "$CORE_DIR"
-  cargo build "${CARGO_FLAGS[@]}" -p keyfold-cli --bin kf --target aarch64-apple-darwin
+  cargo build "${CARGO_FLAGS[@]}" -p keyfold-cli --bin kfold --target aarch64-apple-darwin
 )
-KF_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kf"
+KF_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kfold"
 test -x "$KF_BIN"
 
-echo "==> [2/4] Building KeyfoldMac.app (Release) with bundled browser extension & kf CLI..."
+echo "==> [2/4] Building KeyfoldMac.app (Release) with bundled browser extension & kfold CLI..."
 rm -rf "$BUILD_DIR" "$STAGE_DIR"
 mkdir -p "$(dirname "$DMG_PATH")" "$OUT_DIR" "$STAGE_DIR"
 
@@ -83,7 +83,8 @@ xcodebuild "${XCODE_ARGS[@]}" build
 
 APP_SRC="$BUILD_DIR/Release/KeyfoldMac.app"
 test -d "$APP_SRC"
-test -x "$APP_SRC/Contents/Resources/bin/kf"
+test -x "$APP_SRC/Contents/Resources/bin/kfold"
+test -d "$APP_SRC/Contents/XPCServices/KeyfoldMacCLIInstaller.xpc"
 test -f "$APP_SRC/Contents/Resources/Browser/Keyfold/manifest.json"
 
 echo "==> [3/4] Preparing & signing Keyfold.app..."
@@ -96,14 +97,16 @@ sign_app_for_direct_distribution() {
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' RETURN
 
-  local kf_dest="$APP_DEST/Contents/Resources/bin/kf"
+  local kf_dest="$APP_DEST/Contents/Resources/bin/kfold"
+  local cli_installer="$APP_DEST/Contents/XPCServices/KeyfoldMacCLIInstaller.xpc"
   local autofill_appex="$APP_DEST/Contents/PlugIns/KeyfoldMacAutoFill.appex"
 
   if [ -n "$SIGN_IDENTITY" ]; then
     echo "  • Signing with Developer ID identity: $SIGN_IDENTITY"
 
-    # 1. Sign bundled unsandboxed kf CLI with Hardened Runtime + secure timestamp.
+    # 1. Sign the unsandboxed kfold CLI and its installer service with Hardened Runtime + secure timestamp.
     codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$kf_dest"
+    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$cli_installer"
 
     if [ -n "$APP_PROFILE" ] && [ -f "$APP_PROFILE" ]; then
       echo "  • Embedding Developer ID provisioning profile(s) with full App Group / AutoFill entitlements..."
@@ -169,6 +172,7 @@ EOF
   else
     echo "  • KEYFOLD_MAC_SIGN_IDENTITY not set; applying clean ad-hoc signature (arm64 compatible)."
     codesign --force --sign - "$kf_dest"
+    codesign --force --sign - "$cli_installer"
     if [ -d "$autofill_appex" ]; then
       codesign --force --sign - "$autofill_appex"
     fi
@@ -179,8 +183,8 @@ EOF
 
 sign_app_for_direct_distribution
 
-# Verify bundled kf executes cleanly and browser extension payload is present.
-BUNDLED_VER="$("$APP_DEST/Contents/Resources/bin/kf" --version)"
+# Verify bundled kfold executes cleanly and browser extension payload is present.
+BUNDLED_VER="$("$APP_DEST/Contents/Resources/bin/kfold" --version)"
 echo "  ✓ Verified bundled CLI: $BUNDLED_VER"
 echo "  ✓ Verified bundled browser extension: $APP_DEST/Contents/Resources/Browser/Keyfold/manifest.json"
 
@@ -216,4 +220,4 @@ fi
 
 echo ""
 echo "✓ Keyfold macOS DMG ready: $DMG_PATH ($(ls -lh "$DMG_PATH" | awk '{print $5}'))"
-echo "  Includes: Keyfold.app + bundled browser extension + bundled CLI at Keyfold.app/Contents/Resources/bin/kf"
+echo "  Includes: Keyfold.app + bundled browser extension + bundled CLI at Keyfold.app/Contents/Resources/bin/kfold"

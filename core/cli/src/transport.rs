@@ -1,11 +1,11 @@
 //! `KFCLI1` Encrypted Local IPC Client & Two-Phase Approval Transport.
 //!
-//! Connects `kf` to the running Keyfold Desktop Host without ever touching vault files
+//! Connects `kfold` to the running Keyfold Desktop Host without ever touching vault files
 //! or opening a localhost TCP/HTTP port:
 //! - Explicit `--endpoint` / `KEYFOLD_CLI_IPC`: direct Unix Socket / Windows Named Pipe.
 //! - macOS default: spawns `Keyfold.app/Contents/MacOS/KeyfoldMac --cli-relay` as a blind
 //!   stdio relay into Keyfold's App Sandbox container (`kf-cli.sock`), avoiding TCC prompts
-//!   and keeping `kf` unsandboxed so `kf run -- <cmd>` works in any project directory.
+//!   and keeping `kfold` unsandboxed so `kfold run -- <cmd>` works in any project directory.
 //! - Windows default: connects directly to per-user Named Pipe `\\.\pipe\keyfold-cli-v1-...`.
 
 use std::env;
@@ -499,7 +499,7 @@ fn locate_macos_keyfold_binary(explicit_app: Option<&str>) -> Option<PathBuf> {
             candidates.push(raw.join("Contents/MacOS/KeyfoldMac"));
         }
     }
-    // If `kf` is bundled inside `<Keyfold>.app/Contents/Resources/bin/kf` (even via symlink),
+    // If `kfold` is bundled inside `<Keyfold>.app/Contents/Resources/bin/kfold` (even via symlink),
     // resolve the sibling `Contents/MacOS/KeyfoldMac` inside the exact same app bundle first!
     if let Ok(exe) = env::current_exe() {
         let resolved = exe.canonicalize().unwrap_or(exe);
@@ -511,7 +511,7 @@ fn locate_macos_keyfold_binary(explicit_app: Option<&str>) -> Option<PathBuf> {
             candidates.push(contents_dir.join("MacOS/KeyfoldMac"));
         }
     }
-    // The paths below belong to an installed release. A debug `kf` needs `--app` instead.
+    // The paths below belong to an installed release. A debug `kfold` needs `--app` instead.
     if DEBUG_BUILD {
         return candidates.into_iter().find(|p| p.is_file());
     }

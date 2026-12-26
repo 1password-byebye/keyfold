@@ -732,7 +732,7 @@
     "message": "アクティブなセッションと Agent リース"
   },
   "cli_alwaysConfirmRead": {
-    "message": "平文読み取り（kf read / --reveal）は毎回確認する"
+    "message": "平文読み取り（kfold read / --reveal）は毎回確認する"
   },
   "cli_approveBiometry": {
     "message": "デバイス認証で承認"
@@ -749,11 +749,8 @@
   "cli_authWindowTitle": {
     "message": "認証後の再確認省略ウィンドウ"
   },
-  "cli_copyLinkCmd": {
-    "message": "リンク作成コマンドをコピー"
-  },
   "cli_enableTitle": {
-    "message": "CLI（kf）連携を有効にする"
+    "message": "CLI（kfold）連携を有効にする"
   },
   "cli_errAuthFailed": {
     "message": "生体認証またはシステム認証に失敗しました"
@@ -782,26 +779,41 @@
   "cli_grantWindowToggle": {
     "message": "承認後 {minutes} 分間は同範囲の再確認を省略する"
   },
+  "cli_installAdminHint": {
+    "message": "{path} にインストールします。macOS が管理者パスワードを一度求める場合があります。完了後、新しいターミナルウインドウで使えます。"
+  },
   "cli_installBundledDesc": {
-    "message": "kf CLI はデスクトップアプリ本体に同梱されており、npm や Homebrew での別途インストールは不要です。"
+    "message": "kfold CLI はデスクトップアプリ本体に同梱されており、npm や Homebrew での別途インストールは不要です。"
   },
   "cli_installButton": {
     "message": "コマンドラインにインストール"
   },
+  "cli_installChooseFolder": {
+    "message": "別のフォルダを選択…"
+  },
+  "cli_installConflict": {
+    "message": "{path} は別のプログラムが使用しているため、変更しませんでした"
+  },
   "cli_installFailed": {
-    "message": "kf のインストールに失敗しました。権限を確認するか上のコマンドを実行してください"
+    "message": "kfold をインストールできませんでした。権限を確認して、もう一度お試しください"
   },
   "cli_installFolderHint": {
-    "message": "PATH 上のディレクトリ（推奨：~/.local/bin）を選択して kf のシンボリックリンクを作成します。"
+    "message": "PATH 上のディレクトリ（推奨：~/.local/bin）を選択して kfold のシンボリックリンクを作成します。"
   },
   "cli_installMissingDesc": {
-    "message": "このプレビュービルドには kf が同梱されていません。リリースパッケージまたは core/cli ビルドをご利用ください。"
+    "message": "このプレビュービルドには kfold が同梱されていません。リリースパッケージまたは core/cli ビルドをご利用ください。"
+  },
+  "cli_installMoveApp": {
+    "message": "Keyfold を「アプリケーション」フォルダに移動して開き直してから、kfold をインストールしてください"
+  },
+  "cli_installPrompt": {
+    "message": "{name} コマンドを {path} にインストールするには、許可が必要です。"
   },
   "cli_installSelectFolder": {
     "message": "ここにインストール"
   },
   "cli_installTitle": {
-    "message": "内蔵 kf CLI のインストール"
+    "message": "内蔵 kfold CLI のインストール"
   },
   "cli_installedAt": {
     "message": "{path} にインストールしました"
@@ -861,13 +873,13 @@
     "message": "無効（外部 CLI 接続はデフォルトで拒否されます）"
   },
   "cli_statusReady": {
-    "message": "ローカル暗号化ブリッジは kf の接続を待機中です"
+    "message": "ローカル暗号化ブリッジは kfold の接続を待機中です"
   },
   "cli_statusUnavailable": {
     "message": "ローカルブリッジを利用できません。スイッチを入れ直すかアプリを再起動してください"
   },
   "cli_subtitle": {
-    "message": "暗号化ローカルチャネル（KFCLI1）経由で kf CLI と AI Agent を安全に連携します。マスターパスワードはターミナルを通過しません。"
+    "message": "暗号化ローカルチャネル（KFCLI1）経由で kfold CLI と AI Agent を安全に連携します。マスターパスワードはターミナルを通過しません。"
   },
   "cli_useMasterPassword": {
     "message": "マスターパスワードを使用"

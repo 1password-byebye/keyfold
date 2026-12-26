@@ -46,8 +46,8 @@
         "body": "iPhone、iPad 和 Mac 接入系统自动填充；桌面端随包附带 Chrome / Edge / Brave 扩展，只在精确匹配的 HTTPS 域名上填充。"
       },
       {
-        "title": "给开发者和 AI Agent 的 kf 命令行",
-        "body": "<code>kf run</code> 把凭据只注入子进程的环境变量，并在输出中自动脱敏。主密码和生物识别确认始终在桌面应用里完成，不经过终端。"
+        "title": "给开发者和 AI Agent 的 kfold 命令行",
+        "body": "<code>kfold run</code> 把凭据只注入子进程的环境变量，并在输出中自动脱敏。主密码和生物识别确认始终在桌面应用里完成，不经过终端。"
       },
       {
         "title": "多设备同步，由你掌控",
@@ -63,8 +63,8 @@
     "platformCols": ["平台", "主要能力", "本机保护"],
     "platforms": [
       ["iPhone / iPad", "系统自动填充、相机与屏幕扫码添加验证码、局域网与同步中心同步", "Apple 钥匙串（仅限本机，不随 iCloud 同步）与文件完整保护"],
-      ["Mac", "原生桌面端、浏览器扩展、<code>kf</code> 命令行、1Password 迁移", "Apple 钥匙串（仅限本机）"],
-      ["Windows", "原生 Rust 桌面端、浏览器扩展、<code>kf.exe</code> 命令行、1Password 迁移", "Windows DPAPI；与浏览器之间使用命名管道，不开放 localhost 端口"],
+      ["Mac", "原生桌面端、浏览器扩展、<code>kfold</code> 命令行、1Password 迁移", "Apple 钥匙串（仅限本机）"],
+      ["Windows", "原生 Rust 桌面端、浏览器扩展、<code>kfold.exe</code> 命令行、1Password 迁移", "Windows DPAPI；与浏览器之间使用命名管道，不开放 localhost 端口"],
       ["Android", "Jetpack Compose 原生客户端、扫码添加验证码、局域网与同步中心同步", "Android Keystore 硬件封装，禁止截屏与系统备份"],
       ["Chrome / Edge / Brave", "精确域名自动填充、保存与更新登录信息", "与桌面端之间的加密隧道，配对时核对 6 位数字"],
       ["群晖 DSM 7 / 自建服务器", "只追加的密文同步中心", "只保存匿名空间与密文，不接触任何密钥"]
@@ -165,7 +165,7 @@
       ["HKDF-SHA-256<br><small>RFC 5869</small>", "为每次写入派生独立子密钥", "按保险库、密钥代次、用途和版本隔离"],
       ["X-Wing HPKE<br><small>ML-KEM-768 + X25519</small>", "新设备配对时交付密钥材料", "一次性密钥对，3 分钟内有效，用后即毁"],
       ["ECDSA P-256 + ML-DSA-65<br><small>FIPS 186 / FIPS 204</small>", "核心库的双签名验证", "验证函数核对两枚签名及上下文。设备授权和检查点是否全程强制验签，仍需端到端验证。"],
-      ["ECDH P-256 + HKDF + AES-256-GCM", "浏览器扩展、<code>kf</code> 命令行与桌面端之间的本地加密隧道", "不开放 localhost 端口，带防重放序号和 6 位核对码"],
+      ["ECDH P-256 + HKDF + AES-256-GCM", "浏览器扩展、<code>kfold</code> 命令行与桌面端之间的本地加密隧道", "不开放 localhost 端口，带防重放序号和 6 位核对码"],
       ["SHA-256<br><small>FIPS 180-4</small>", "密文内容寻址、应急卡校验、配对指纹", "收到的密文先核对摘要再处理"],
       ["TOTP<br><small>RFC 6238</small>", "离线计算动态验证码", "种子随条目一起加密，计算过程不联网"]
     ],
@@ -188,13 +188,13 @@
       "crypto": "加密与设备解锁方案",
       "architecture": "安全架构与信任边界",
       "protocol": "密文同步协议 v0",
-      "cli": "kf 命令行安全架构",
+      "cli": "kfold 命令行安全架构",
       "source": "在 GitHub 查看源代码"
     }
   },
   "download": {
     "title": "下载",
-    "lead": "安装包托管在 GitHub Releases，并附 SHA-256 校验值。桌面端已内置浏览器扩展和 <code>kf</code> 命令行，无需单独下载。",
+    "lead": "安装包托管在 GitHub Releases，并附 SHA-256 校验值。桌面端已内置浏览器扩展和 <code>kfold</code> 命令行，无需单独下载。",
     "allReleases": "全部 GitHub Releases",
     "pendingBtn": "等待首个正式版本发布",
     "yourDevice": "当前设备",
@@ -202,21 +202,21 @@
     "copied": "已复制",
     "mac": {
       "badge": "Apple Silicon · DMG",
-      "desc": "直接分发的 DMG，内含原生桌面端、浏览器扩展和 <code>kf</code> 命令行。",
+      "desc": "直接分发的 DMG，内含原生桌面端、浏览器扩展和 <code>kfold</code> 命令行。",
       "list": [
         "需要 macOS 15 或更高版本（Apple Silicon）",
         "在应用内一键安装 Chrome / Edge / Brave 扩展",
-        "在应用内一键把 <code>kf</code> 加入 <code>PATH</code>"
+        "在应用内一键把 <code>kfold</code> 加入 <code>PATH</code>"
       ],
       "btn": "下载 macOS 版"
     },
     "win": {
       "badge": "Windows 10 / 11 · x64",
-      "desc": "单个免安装的可执行文件，内含浏览器扩展、原生消息宿主和 <code>kf.exe</code> 命令行。",
+      "desc": "单个免安装的可执行文件，内含浏览器扩展、原生消息宿主和 <code>kfold.exe</code> 命令行。",
       "list": [
         "需要 64 位 Windows 10 或 11",
         "配置浏览器扩展不需要管理员权限",
-        "在应用内一键释放 <code>kf.exe</code> 并加入当前用户的 <code>PATH</code>"
+        "在应用内一键释放 <code>kfold.exe</code> 并加入当前用户的 <code>PATH</code>"
       ],
       "btn": "下载 Windows 版"
     },
@@ -257,7 +257,7 @@
     "verifyTitle": "校验下载文件",
     "verifyBody": "下载后计算文件的 SHA-256，与卡片上的数值或 <a href=\"{checksumsUrl}\">SHA256SUMS.txt</a> 逐位比对。",
     "macNoteTitle": "macOS 首次打开",
-    "macNoteBody": "macOS 版以 DMG 直接分发，不上架 Mac App Store，这样内置的 <code>kf</code> 才能在终端里正常运行。如果某个构建没有附带 Apple 公证，系统提示“无法验证开发者”，请在访达中右键点按 <code>Keyfold.app</code> 并选择“打开”，或在“系统设置 → 隐私与安全性”中点击“仍要打开”。",
+    "macNoteBody": "macOS 版以 DMG 直接分发，不上架 Mac App Store，这样内置的 <code>kfold</code> 才能在终端里正常运行。如果某个构建没有附带 Apple 公证，系统提示“无法验证开发者”，请在访达中右键点按 <code>Keyfold.app</code> 并选择“打开”，或在“系统设置 → 隐私与安全性”中点击“仍要打开”。",
     "historyTitle": "最近 {limit} 个版本",
     "historyLead": "更早的版本请到 GitHub Releases 查看。",
     "historyAll": "查看全部历史版本",

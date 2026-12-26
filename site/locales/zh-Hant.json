@@ -46,8 +46,8 @@
         "body": "iPhone、iPad 和 Mac 接入系統自動填寫；桌面版隨附 Chrome / Edge / Brave 擴充功能，只在精確相符的 HTTPS 網域上填寫。"
       },
       {
-        "title": "給開發者和 AI Agent 的 kf 命令列",
-        "body": "<code>kf run</code> 把憑據只注入子行程的環境變數，並在輸出中自動遮蔽。主密碼和生物辨識確認始終在桌面應用程式裡完成，不經過終端。"
+        "title": "給開發者和 AI Agent 的 kfold 命令列",
+        "body": "<code>kfold run</code> 把憑據只注入子行程的環境變數，並在輸出中自動遮蔽。主密碼和生物辨識確認始終在桌面應用程式裡完成，不經過終端。"
       },
       {
         "title": "多裝置同步，由你掌控",
@@ -63,8 +63,8 @@
     "platformCols": ["平台", "主要功能", "本機保護"],
     "platforms": [
       ["iPhone / iPad", "系統自動填寫、相機與螢幕掃碼加入驗證碼、區域網路與同步中心同步", "Apple 鑰匙圈（僅限本機，不隨 iCloud 同步）與檔案完整保護"],
-      ["Mac", "原生桌面版、瀏覽器擴充功能、<code>kf</code> 命令列、1Password 遷移", "Apple 鑰匙圈（僅限本機）"],
-      ["Windows", "原生 Rust 桌面版、瀏覽器擴充功能、<code>kf.exe</code> 命令列、1Password 遷移", "Windows DPAPI；與瀏覽器之間使用具名管道，不開放 localhost 連接埠"],
+      ["Mac", "原生桌面版、瀏覽器擴充功能、<code>kfold</code> 命令列、1Password 遷移", "Apple 鑰匙圈（僅限本機）"],
+      ["Windows", "原生 Rust 桌面版、瀏覽器擴充功能、<code>kfold.exe</code> 命令列、1Password 遷移", "Windows DPAPI；與瀏覽器之間使用具名管道，不開放 localhost 連接埠"],
       ["Android", "Jetpack Compose 原生用戶端、掃碼加入驗證碼、區域網路與同步中心同步", "Android Keystore 硬體封裝，禁止截圖與系統備份"],
       ["Chrome / Edge / Brave", "精確網域自動填寫、儲存與更新登入資料", "與桌面版之間的加密通道，配對時核對 6 位數字"],
       ["群暉 DSM 7 / 自架伺服器", "僅能附加的密文同步中心", "只儲存匿名空間與密文，不接觸任何金鑰"]
@@ -165,7 +165,7 @@
       ["HKDF-SHA-256<br><small>RFC 5869</small>", "為每次寫入衍生獨立子金鑰", "依保險庫、金鑰世代、用途和版本隔離"],
       ["X-Wing HPKE<br><small>ML-KEM-768 + X25519</small>", "新裝置配對時交付金鑰材料", "一次性金鑰對，3 分鐘內有效，用後即毀"],
       ["ECDSA P-256 + ML-DSA-65<br><small>FIPS 186 / FIPS 204</small>", "核心程式庫的雙簽章驗證", "驗證函式核對兩枚簽章與上下文。裝置授權與檢查點是否全程強制驗證簽章，仍需端對端驗證。"],
-      ["ECDH P-256 + HKDF + AES-256-GCM", "瀏覽器擴充功能、<code>kf</code> 命令列與桌面版之間的本機加密通道", "不開放 localhost 連接埠，帶防重放序號和 6 位核對碼"],
+      ["ECDH P-256 + HKDF + AES-256-GCM", "瀏覽器擴充功能、<code>kfold</code> 命令列與桌面版之間的本機加密通道", "不開放 localhost 連接埠，帶防重放序號和 6 位核對碼"],
       ["SHA-256<br><small>FIPS 180-4</small>", "密文內容定址、應急卡校驗、配對指紋", "收到的密文先核對摘要再處理"],
       ["TOTP<br><small>RFC 6238</small>", "離線計算動態驗證碼", "種子隨項目一起加密，計算過程不連網"]
     ],
@@ -188,13 +188,13 @@
       "crypto": "加密與裝置解鎖方案",
       "architecture": "安全架構與信任邊界",
       "protocol": "密文同步協定 v0",
-      "cli": "kf 命令列安全架構",
+      "cli": "kfold 命令列安全架構",
       "source": "在 GitHub 查看原始碼"
     }
   },
   "download": {
     "title": "下載",
-    "lead": "安裝檔託管在 GitHub Releases，並附 SHA-256 校驗值。桌面版已內建瀏覽器擴充功能和 <code>kf</code> 命令列，無需另外下載。",
+    "lead": "安裝檔託管在 GitHub Releases，並附 SHA-256 校驗值。桌面版已內建瀏覽器擴充功能和 <code>kfold</code> 命令列，無需另外下載。",
     "allReleases": "全部 GitHub Releases",
     "pendingBtn": "等待首個正式版本發佈",
     "yourDevice": "目前裝置",
@@ -202,21 +202,21 @@
     "copied": "已複製",
     "mac": {
       "badge": "Apple Silicon · DMG",
-      "desc": "直接發行的 DMG，內含原生桌面版、瀏覽器擴充功能和 <code>kf</code> 命令列。",
+      "desc": "直接發行的 DMG，內含原生桌面版、瀏覽器擴充功能和 <code>kfold</code> 命令列。",
       "list": [
         "需要 macOS 15 或以上版本（Apple Silicon）",
         "在應用程式內一鍵安裝 Chrome / Edge / Brave 擴充功能",
-        "在應用程式內一鍵把 <code>kf</code> 加入 <code>PATH</code>"
+        "在應用程式內一鍵把 <code>kfold</code> 加入 <code>PATH</code>"
       ],
       "btn": "下載 macOS 版"
     },
     "win": {
       "badge": "Windows 10 / 11 · x64",
-      "desc": "單一免安裝的執行檔，內含瀏覽器擴充功能、原生訊息主機和 <code>kf.exe</code> 命令列。",
+      "desc": "單一免安裝的執行檔，內含瀏覽器擴充功能、原生訊息主機和 <code>kfold.exe</code> 命令列。",
       "list": [
         "需要 64 位元 Windows 10 或 11",
         "設定瀏覽器擴充功能不需要系統管理員權限",
-        "在應用程式內一鍵安裝 <code>kf.exe</code> 並加入目前使用者的 <code>PATH</code>"
+        "在應用程式內一鍵安裝 <code>kfold.exe</code> 並加入目前使用者的 <code>PATH</code>"
       ],
       "btn": "下載 Windows 版"
     },
@@ -257,7 +257,7 @@
     "verifyTitle": "校驗下載檔案",
     "verifyBody": "下載後計算檔案的 SHA-256，與卡片上的數值或 <a href=\"{checksumsUrl}\">SHA256SUMS.txt</a> 逐位比對。",
     "macNoteTitle": "macOS 首次打開",
-    "macNoteBody": "macOS 版以 DMG 直接發行，不上架 Mac App Store，這樣內建的 <code>kf</code> 才能在終端裡正常執行。如果某個建置版本沒有附帶 Apple 公證，系統提示「無法驗證開發者」，請在 Finder 中對 <code>Keyfold.app</code> 按右鍵並選擇「打開」，或在「系統設定 → 隱私權與安全性」中按一下「強制打開」。",
+    "macNoteBody": "macOS 版以 DMG 直接發行，不上架 Mac App Store，這樣內建的 <code>kfold</code> 才能在終端裡正常執行。如果某個建置版本沒有附帶 Apple 公證，系統提示「無法驗證開發者」，請在 Finder 中對 <code>Keyfold.app</code> 按右鍵並選擇「打開」，或在「系統設定 → 隱私權與安全性」中按一下「強制打開」。",
     "historyTitle": "最近 {limit} 個版本",
     "historyLead": "更早的版本請到 GitHub Releases 查看。",
     "historyAll": "查看全部歷史版本",

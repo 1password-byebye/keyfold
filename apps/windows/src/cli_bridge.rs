@@ -1,4 +1,4 @@
-//! Dedicated `KFCLI1` Encrypted Local IPC Bridge Server for the `kf` CLI.
+//! Dedicated `KFCLI1` Encrypted Local IPC Bridge Server for the `kfold` CLI.
 //!
 //! Strictly isolated from `chrome_bridge.rs`:
 //! - Separate OS endpoint (`\\.\pipe\keyfold-cli-v1-<user>-<tag>` on Windows,
@@ -1422,8 +1422,8 @@ fn item_detail_json(item: &LoginItem, vault_names: &BTreeMap<&str, &str>, reveal
         .unwrap_or(&item.vault_id);
     let make_ref = |field: &str, section: Option<&str>| -> Value {
         let uri = match section {
-            Some(s) if !s.is_empty() => format!("kf://{vname}/{}/{s}/{field}", item.title),
-            _ => format!("kf://{vname}/{}/{field}", item.title),
+            Some(s) if !s.is_empty() => format!("kfold://{vname}/{}/{s}/{field}", item.title),
+            _ => format!("kfold://{vname}/{}/{field}", item.title),
         };
         json!({ "field": field, "uri": uri })
     };
@@ -1814,10 +1814,10 @@ mod tests {
         assert_eq!(detail["devMeta"]["host"], srv_env["DB_HOST"]);
         assert_eq!(detail["devMeta"]["port"], "");
         assert_eq!(detail["devMeta"]["dbScheme"], "mongodb+srv");
-        let host_ref = CliSecretRef::parse("kf://test/item/host").unwrap();
+        let host_ref = CliSecretRef::parse("kfold://test/item/host").unwrap();
         assert_eq!(resolve_field_value(&host_ref, &special).ok().as_deref(), Some("cluster.example"));
-        let name_ref = CliSecretRef::parse("kf://test/item/database").unwrap();
-        let engine_ref = CliSecretRef::parse("kf://test/item/engine").unwrap();
+        let name_ref = CliSecretRef::parse("kfold://test/item/database").unwrap();
+        let engine_ref = CliSecretRef::parse("kfold://test/item/engine").unwrap();
         assert_eq!(resolve_field_value(&name_ref, &special).ok().as_deref(), Some("Analytics"));
         assert_eq!(resolve_field_value(&engine_ref, &special).ok().as_deref(), Some("MongoDB"));
         special.dev_meta.host = "rediss://cache.example/2".into();

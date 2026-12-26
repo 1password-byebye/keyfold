@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import KeyfoldCLIInstall
 import KeyfoldCore
 import SwiftUI
 
@@ -229,15 +230,16 @@ struct MacCLISettingsView: View {
     ]
 
     private var bundledCLIBinary: URL? {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("bin/kf"),
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("bin/kfold"),
               FileManager.default.isExecutableFile(atPath: url.path)
         else { return nil }
         return url
     }
 
     private var symlinkCommand: String {
-        let target = bundledCLIBinary?.path ?? "/Applications/Keyfold.app/Contents/Resources/bin/kf"
-        return "mkdir -p ~/.local/bin && ln -sf \"\(target)\" ~/.local/bin/\(KeyfoldBuild.cliName)"
+        let target = bundledCLIBinary?.path ?? "/Applications/Keyfold.app/Contents/Resources/bin/kfold"
+        let folder = CLIInstall.systemDirectory
+        return "sudo mkdir -p \(folder) && sudo ln -sfh \"\(target)\" \(folder)/\(KeyfoldBuild.cliName)"
     }
 
     var body: some View {
@@ -284,7 +286,7 @@ struct MacCLISettingsView: View {
             }
             .toggleStyle(.switch).tint(Indigo21.action)
 
-            // 2. Bundled CLI (`kf`) one-click install (DMG bundle includes bin/kf)
+            // 2. Bundled CLI (`kfold`) one-click install (DMG bundle includes bin/kfold)
             GroupedCard {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(kfTr("cli.installTitle"))
@@ -294,18 +296,18 @@ struct MacCLISettingsView: View {
                         .foregroundStyle(Indigo21.sub)
 
                     if let bundled = bundledCLIBinary {
+                        Text(kfTr("cli.installAdminHint", ["path": CLIInstall.systemDirectory]))
+                            .font(.callout)
+                            .foregroundStyle(Indigo21.sub)
                         HStack(spacing: 10) {
                             IndigoPrimaryButton(kfTr("cli.installButton"), systemImage: "arrow.down.circle") {
-                                installBundledCLI(source: bundled)
+                                installToSystem()
                             }
-                            .disabled(installingCLI)
-
-                            IndigoSecondaryButton(kfTr("cli.copyLinkCmd")) {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(symlinkCommand, forType: .string)
-                                onToast(kfTr("app.copied", ["label": "kf"]))
+                            IndigoSecondaryButton(kfTr("cli.installChooseFolder")) {
+                                installToChosenFolder(source: bundled)
                             }
                         }
+                        .disabled(installingCLI)
                         if let installedCLIPath {
                             Text(kfTr("cli.installedAt", ["path": installedCLIPath]))
                                 .font(.caption.monospaced())
@@ -317,6 +319,7 @@ struct MacCLISettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
             }
+            .task { installedCLIPath = await MacCLIInstaller.installedPath() }
 
             // 3. Active sessions & Agent Kill Switch
             GroupedCard {
@@ -366,9 +369,9 @@ struct MacCLISettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(kfTr("cli.quickStartTitle"))
                         .font(.headline)
-                    commandRow("kf status --json")
-                    commandRow("kf run --env-file .env.kf -- pytest")
-                    commandRow("eval $(kf auth --name \"Agent\" --vault \"Work\" --allow list,run --ttl 30m)")
+                    commandRow("kfold status --json")
+                    commandRow("kfold run --env-file .env.kfold -- pytest")
+                    commandRow("eval $(kfold auth --name \"Agent\" --vault \"Work\" --allow list,run --ttl 30m)")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
@@ -421,14 +424,36 @@ struct MacCLISettingsView: View {
             Button(kfTr("app.copy")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(cmd, forType: .string)
-                onToast(kfTr("app.copied", ["label": "kf"]))
+                onToast(kfTr("app.copied", ["label": "kfold"]))
             }
         }
         .padding(8)
         .background(Indigo21.bg, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func installBundledCLI(source: URL) {
+    private func installToSystem() {
+        guard !installingCLI else { return }
+        installingCLI = true
+        let path = "\(CLIInstall.systemDirectory)/\(KeyfoldBuild.cliName)"
+        Task {
+            defer { installingCLI = false }
+            let result = await MacCLIInstaller.install(
+                prompt: kfTr("cli.installPrompt", ["name": KeyfoldBuild.cliName, "path": CLIInstall.systemDirectory])
+            )
+            switch result {
+            case .installed:
+                installedCLIPath = path
+                onToast(kfTr("cli.installedAt", ["path": path]))
+            case .cancelled: break
+            case .conflict: onToast(kfTr("cli.installConflict", ["path": path]))
+            case .appNotInstalled: onToast(kfTr("cli.installMoveApp"))
+            case .sourceMissing, .failed: onToast(kfTr("cli.installFailed"))
+            }
+        }
+    }
+
+    /// For accounts without administrator rights.
+    private func installToChosenFolder(source: URL) {
         guard !installingCLI else { return }
         installingCLI = true
         Task {
@@ -456,6 +481,10 @@ struct MacCLISettingsView: View {
             defer { if scoped { dir.stopAccessingSecurityScopedResource() } }
 
             let linkURL = dir.appendingPathComponent(KeyfoldBuild.cliName)
+            guard CLIInstall.canReplace(linkURL.path) else {
+                onToast(kfTr("cli.installConflict", ["path": linkURL.path]))
+                return
+            }
             do {
                 if FileManager.default.fileExists(atPath: linkURL.path)
                     || (try? FileManager.default.attributesOfItem(atPath: linkURL.path)) != nil
@@ -468,6 +497,34 @@ struct MacCLISettingsView: View {
             } catch {
                 onToast(kfTr("cli.installFailed"))
             }
+        }
+    }
+}
+
+/// Talks to the unsandboxed service in `Contents/XPCServices`.
+@MainActor private enum MacCLIInstaller {
+    static func installedPath() async -> String? {
+        await call(fallback: nil) { $0.installedPath(reply: $1) }
+    }
+
+    static func install(prompt: String) async -> CLIInstallResult {
+        let code = await call(fallback: CLIInstallResult.failed.rawValue) { $0.install(prompt: prompt, reply: $1) }
+        return CLIInstallResult(rawValue: code) ?? .failed
+    }
+
+    /// XPC calls either the reply or the error handler, exactly once.
+    private static func call<Value: Sendable>(
+        fallback: Value, _ body: (CLIInstallerService, @escaping @Sendable (Value) -> Void) -> Void
+    ) async -> Value {
+        guard let app = Bundle.main.bundleIdentifier else { return fallback }
+        let connection = NSXPCConnection(serviceName: app + CLIInstall.serviceSuffix)
+        connection.remoteObjectInterface = NSXPCInterface(with: CLIInstallerService.self)
+        connection.resume()
+        defer { connection.invalidate() }
+        return await withCheckedContinuation { continuation in
+            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: fallback) }
+            guard let service = proxy as? CLIInstallerService else { return continuation.resume(returning: fallback) }
+            body(service) { continuation.resume(returning: $0) }
         }
     }
 }

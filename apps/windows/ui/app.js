@@ -2149,9 +2149,9 @@ async function renderCliAgentPanel(det) {
       </section>
       <section class="card">
         <strong>${esc(t('cli.quickStartTitle'))}</strong>
-        <pre class="code-box mono">kf status --json
-kf run --env-file .env.kf -- pytest
-eval $(kf auth --name "Agent" --vault "Work" --allow list,run --ttl 30m)</pre>
+        <pre class="code-box mono">kfold status --json
+kfold run --env-file .env.kfold -- pytest
+eval $(kfold auth --name "Agent" --vault "Work" --allow list,run --ttl 30m)</pre>
       </section>
       <section class="card">
         <strong>${esc(t('cli.auditLogTitle'))}</strong>

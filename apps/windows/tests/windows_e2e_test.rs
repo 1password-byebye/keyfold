@@ -2355,12 +2355,12 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
     use std::process::Command;
 
     let kf_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "../../core/target/debug/kf{}",
+        "../../core/target/debug/kfold{}",
         std::env::consts::EXE_SUFFIX
     ));
     assert!(
         kf_bin.is_file(),
-        "Build core/target/debug/kf first (`cd core && cargo build -p keyfold-cli --bin kf`)"
+        "Build core/target/debug/kfold first (`cd core && cargo build -p keyfold-cli --bin kfold`)"
     );
 
     let tmp = TempVaultDir::new("cli-e2e");
@@ -2482,7 +2482,7 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
     assert!(!list_stdout.contains(api_secret));
     assert!(vault.is_unlocked());
 
-    // 4. Inside auth window: `kf item get` redacts secrets & `kf run` masks stdout!
+    // 4. Inside auth window: `kfold item get` redacts secrets & `kfold run` masks stdout!
     let get_out = Command::new(&kf_bin)
         .args(["--endpoint", &ep, "--json", "item", "get", "OpenAI Dev", "--vault", "Agent-Dev"])
         .env_remove("KEYFOLD_SESSION")
@@ -2547,7 +2547,7 @@ fn test_kf_cli_cross_process_kfcli1_approval_masking_and_agent_lease_isolation()
     assert!(token.starts_with("kfs_"));
 
     let read_blocked = Command::new(&kf_bin)
-        .args(["--endpoint", &ep, "--json", "read", "kf://Agent-Dev/OpenAI%20Dev/secret_key"])
+        .args(["--endpoint", &ep, "--json", "read", "kfold://Agent-Dev/OpenAI%20Dev/secret_key"])
         .env("KEYFOLD_SESSION", &token)
         .output()
         .unwrap();

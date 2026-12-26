@@ -33,7 +33,7 @@ fn main() -> std::io::Result<()> {
         let cli = PathBuf::from(cli).canonicalize()?;
         println!("cargo:rerun-if-changed={}", cli.display());
         if fs::copy(cli, cli_dest)? == 0 {
-            return Err(std::io::Error::other("Empty Keyfold CLI (kf) binary"));
+            return Err(std::io::Error::other("Empty Keyfold CLI (kfold) binary"));
         }
     } else {
         fs::write(cli_dest, [])?;

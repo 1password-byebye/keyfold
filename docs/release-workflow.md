@@ -37,8 +37,8 @@ python3 -m http.server --directory dist/pages 8080
 
 | 文件 | 平台 | 包含内容 |
 | :--- | :--- | :--- |
-| `Keyfold-<ver>-macOS-arm64.dmg` | macOS (Apple Silicon) | 非 App Store 直发 DMG；`Keyfold.app` 内置 Chrome/Edge/Brave 扩展与 `Contents/Resources/bin/kf` CLI |
-| `Keyfold-<ver>-Windows-x64.exe` | Windows 10/11 (x64) | 单文件便携程序；内嵌浏览器扩展、`keyfold-native-host.exe` 与 `kf.exe` CLI（应用内一键安装） |
+| `Keyfold-<ver>-macOS-arm64.dmg` | macOS (Apple Silicon) | 非 App Store 直发 DMG；`Keyfold.app` 内置 Chrome/Edge/Brave 扩展与 `Contents/Resources/bin/kfold` CLI |
+| `Keyfold-<ver>-Windows-x64.exe` | Windows 10/11 (x64) | 单文件便携程序；内嵌浏览器扩展、`keyfold-native-host.exe` 与 `kfold.exe` CLI（应用内一键安装） |
 | `Keyfold-<ver>-Android.apk` | Android 8.0+ | 正式签名的通用 APK（含 `arm64-v8a` + `x86_64` Rust JNI 核心） |
 | `keyfold-sync-<ver>-<build>-x86_64.spk` | 群晖 DSM 7.x (Intel/AMD) | 零明文盲密文同步中心套件 |
 | `keyfold-sync-<ver>-<build>-armv8.spk` | 群晖 DSM 7.x (ARM64) | 零明文盲密文同步中心套件 |

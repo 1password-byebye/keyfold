@@ -732,7 +732,7 @@
     "message": "活躍工作階段與 Agent 租約"
   },
   "cli_alwaysConfirmRead": {
-    "message": "明文讀取（kf read / --reveal）每次重新確認"
+    "message": "明文讀取（kfold read / --reveal）每次重新確認"
   },
   "cli_approveBiometry": {
     "message": "透過裝置驗證核准"
@@ -749,11 +749,8 @@
   "cli_authWindowTitle": {
     "message": "驗證後的免重複確認視窗"
   },
-  "cli_copyLinkCmd": {
-    "message": "複製軟連結指令"
-  },
   "cli_enableTitle": {
-    "message": "啟用命令列（kf）整合"
+    "message": "啟用命令列（kfold）整合"
   },
   "cli_errAuthFailed": {
     "message": "生物辨識或系統密碼驗證未通過"
@@ -782,26 +779,41 @@
   "cli_grantWindowToggle": {
     "message": "核准後 {minutes} 分鐘內同範圍免重複驗證"
   },
+  "cli_installAdminHint": {
+    "message": "安裝到 {path}，macOS 可能會要求輸入一次管理員密碼。安裝後開啟新的終端機視窗即可使用。"
+  },
   "cli_installBundledDesc": {
-    "message": "執行套件已內建 kf 執行檔，無需透過 npm 或 Homebrew 另行安裝。"
+    "message": "執行套件已內建 kfold 執行檔，無需透過 npm 或 Homebrew 另行安裝。"
   },
   "cli_installButton": {
     "message": "一鍵安裝到命令列"
   },
+  "cli_installChooseFolder": {
+    "message": "選擇其他檔案夾…"
+  },
+  "cli_installConflict": {
+    "message": "{path} 已被其他程式佔用，未作變更"
+  },
   "cli_installFailed": {
-    "message": "安裝 kf 命令列失敗，請檢查目錄權限或改用上方軟連結指令"
+    "message": "安裝 kfold 命令列失敗，請檢查權限後重試"
   },
   "cli_installFolderHint": {
-    "message": "請選擇 PATH 中的目錄（建議 ~/.local/bin）以建立 kf 符號連結。"
+    "message": "請選擇 PATH 中的目錄（建議 ~/.local/bin）以建立 kfold 符號連結。"
   },
   "cli_installMissingDesc": {
-    "message": "目前預覽建置未內建 kf，請使用桌面發行套件或從原始碼編譯 core/cli。"
+    "message": "目前預覽建置未內建 kfold，請使用桌面發行套件或從原始碼編譯 core/cli。"
+  },
+  "cli_installMoveApp": {
+    "message": "請先將 Keyfold 移到「應用程式」檔案夾並重新開啟，再安裝 kfold"
+  },
+  "cli_installPrompt": {
+    "message": "Keyfold 需要你的授權，才能將 {name} 命令列安裝到 {path}。"
   },
   "cli_installSelectFolder": {
     "message": "安裝到此處"
   },
   "cli_installTitle": {
-    "message": "安裝內建 kf 命令列"
+    "message": "安裝內建 kfold 命令列"
   },
   "cli_installedAt": {
     "message": "已安裝到 {path}"
@@ -861,13 +873,13 @@
     "message": "已關閉（預設禁止外部命令列連線）"
   },
   "cli_statusReady": {
-    "message": "本機加密通道已就緒，等待 kf 連線"
+    "message": "本機加密通道已就緒，等待 kfold 連線"
   },
   "cli_statusUnavailable": {
     "message": "本機通道未就緒，請重新開啟開關或重啟應用"
   },
   "cli_subtitle": {
-    "message": "透過加密本機通道（KFCLI1）安全接入 kf 命令列與 AI Agent，主密碼永不經過終端。"
+    "message": "透過加密本機通道（KFCLI1）安全接入 kfold 命令列與 AI Agent，主密碼永不經過終端。"
   },
   "cli_useMasterPassword": {
     "message": "改用主密碼"

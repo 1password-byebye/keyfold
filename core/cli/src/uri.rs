@@ -1,8 +1,8 @@
-//! Strict `kf://` Secret Reference URI parser.
+//! Strict `kfold://` Secret Reference URI parser.
 //!
 //! Syntax:
-//! - `kf://<vault>/<item>/<field>`
-//! - `kf://<vault>/<item>/<section>/<field>`
+//! - `kfold://<vault>/<item>/<field>`
+//! - `kfold://<vault>/<item>/<section>/<field>`
 //!
 //! Supports standard percent-encoding (e.g. `%20` for spaces) as well as literal spaces
 //! when passed inside shell quotes. Rejects control characters, empty segments, and
@@ -20,7 +20,7 @@ pub struct SecretRef {
 impl SecretRef {
     pub fn parse(input: &str) -> Result<Self, &'static str> {
         let trimmed = input.trim();
-        let Some(rest) = trimmed.strip_prefix("kf://") else {
+        let Some(rest) = trimmed.strip_prefix("kfold://") else {
             return Err("invalid_reference_scheme");
         };
         if rest.is_empty() || rest.bytes().any(|b| b < 0x20 || b == 0x7f) {
@@ -58,7 +58,7 @@ impl SecretRef {
     }
 
     pub fn is_secret_ref(input: &str) -> bool {
-        input.trim().starts_with("kf://")
+        input.trim().starts_with("kfold://")
     }
 }
 
@@ -95,7 +95,7 @@ fn hex_nibble(b: u8) -> Result<u8, &'static str> {
     }
 }
 
-/// Extracts all `{{ kf://... }}` spans in a template string as `(start, end, normalized_ref)`.
+/// Extracts all `{{ kfold://... }}` spans in a template string as `(start, end, normalized_ref)`.
 pub fn find_template_refs(template: &str) -> Result<Vec<(usize, usize, SecretRef)>, &'static str> {
     let mut found = Vec::new();
     let bytes = template.as_bytes();
@@ -120,7 +120,7 @@ pub fn find_template_refs(template: &str) -> Result<Vec<(usize, usize, SecretRef
             .ok_or("invalid_template_bounds")?
             .trim();
         let abs_end = inner_start + rel_end + 2;
-        if inner.starts_with("kf://") {
+        if inner.starts_with("kfold://") {
             let parsed = SecretRef::parse(inner)?;
             found.push((abs_start, abs_end, parsed));
         }
@@ -135,11 +135,11 @@ mod tests {
 
     #[test]
     fn parses_three_and_four_segment_uris_with_percent_encoding() {
-        let r3 = SecretRef::parse("kf://Agent-Dev/Stripe%20Test/secret_key");
+        let r3 = SecretRef::parse("kfold://Agent-Dev/Stripe%20Test/secret_key");
         assert_eq!(
             r3,
             Ok(SecretRef {
-                raw: "kf://Agent-Dev/Stripe%20Test/secret_key".to_string(),
+                raw: "kfold://Agent-Dev/Stripe%20Test/secret_key".to_string(),
                 vault: "Agent-Dev".to_string(),
                 item: "Stripe Test".to_string(),
                 section: None,
@@ -147,11 +147,11 @@ mod tests {
             })
         );
 
-        let r4 = SecretRef::parse("kf://Work/Prod DB/Credentials/API Token");
+        let r4 = SecretRef::parse("kfold://Work/Prod DB/Credentials/API Token");
         assert_eq!(
             r4,
             Ok(SecretRef {
-                raw: "kf://Work/Prod DB/Credentials/API Token".to_string(),
+                raw: "kfold://Work/Prod DB/Credentials/API Token".to_string(),
                 vault: "Work".to_string(),
                 item: "Prod DB".to_string(),
                 section: Some("Credentials".to_string()),
@@ -163,15 +163,15 @@ mod tests {
     #[test]
     fn rejects_malformed_uris() {
         assert!(SecretRef::parse("op://Work/Item/password").is_err());
-        assert!(SecretRef::parse("kf://Work/Item").is_err());
-        assert!(SecretRef::parse("kf://Work//password").is_err());
-        assert!(SecretRef::parse("kf://Work/Item/Sec/Field/Extra").is_err());
-        assert!(SecretRef::parse("kf://Work/Item/bad%00ctrl").is_err());
+        assert!(SecretRef::parse("kfold://Work/Item").is_err());
+        assert!(SecretRef::parse("kfold://Work//password").is_err());
+        assert!(SecretRef::parse("kfold://Work/Item/Sec/Field/Extra").is_err());
+        assert!(SecretRef::parse("kfold://Work/Item/bad%00ctrl").is_err());
     }
 
     #[test]
     fn finds_template_references() {
-        let tpl = "key={{ kf://Dev/OpenAI/secret_key }}\nother={{ not_kf }}\ndsn={{kf://Dev/PG/dsn}}";
+        let tpl = "key={{ kfold://Dev/OpenAI/secret_key }}\nother={{ not_kf }}\ndsn={{kfold://Dev/PG/dsn}}";
         let refs = find_template_refs(tpl);
         assert!(refs.is_ok());
         if let Ok(list) = refs {

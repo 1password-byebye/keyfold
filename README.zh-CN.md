@@ -28,9 +28,9 @@ Keyfold 是一款**本地优先（Local-First）、零云账号、端到端加�
 | 端 | 核心能力 | 本机安全存储与系统防护 |
 | :--- | :--- | :--- |
 | **iOS / iPadOS**（`apps/apple/KeyfoldiOS`） | 多身份隔离、5 类凭据、8 类自定义字段、TOTP（相机扫码 / 剪贴板文图 / ReplayKit 与截屏屏幕窗口扫码）、Bonjour 局域网与群晖双通道同步、双父冲突合并 | Apple Keychain（`kSecAttrSynchronizable = false`、`WhenPasscodeSetThisDeviceOnly` / Face ID）+ `.completeFileProtection` + 排除 iCloud 整机备份 |
-| **macOS**（`apps/apple/KeyfoldMac`，DMG 直接分发） | 原生三栏桌面端、5 类凭据、TOTP（剪贴板文图 + 交互式截屏扫码）、局域网与群晖同步、**内置 `kf` 命令行与 Agent 安全桥接（`KFCLI1`）**、**1Password 一键迁移（`.1pux` / `.csv` / `op` CLI 零落盘直连）** | Apple Keychain（`ThisDeviceOnly`）+ 零明文 `.kfobj` 本地存储 + DMG 内置 `kf`（非 App Store） |
+| **macOS**（`apps/apple/KeyfoldMac`，DMG 直接分发） | 原生三栏桌面端、5 类凭据、TOTP（剪贴板文图 + 交互式截屏扫码）、局域网与群晖同步、**内置 `kfold` 命令行与 Agent 安全桥接（`KFCLI1`）**、**1Password 一键迁移（`.1pux` / `.csv` / `op` CLI 零落盘直连）** | Apple Keychain（`ThisDeviceOnly`）+ 零明文 `.kfobj` 本地存储 + DMG 内置 `kfold`（非 App Store） |
 | **Android**（`apps/android`） | Jetpack Compose 原生客户端、Rust JNI 核心（`arm64-v8a` / `x86_64`）、5 类凭据、TOTP（Camera2 + ZXing 扫码 / 剪贴板文图 / MediaProjection 屏幕窗口扫码）、局域网与群晖同步 | Android Keystore 硬件 AES-256-GCM 封装 + `FLAG_SECURE` 防截屏 + `allowBackup=false` |
-| **Windows**（`apps/windows`） | 原生 Rust 桌面端、加固本地 UI 服务（一次性引导令牌、`HttpOnly` Cookie、CSRF、严格 Host/CSP）、TOTP 剪贴板文本与 DIB 位图识别、**Chrome 命名管道加密桥接（`KFNM1`）**、**内置 `kf.exe` 命令行与一键加 PATH（`KFCLI1`）**、**1Password 一键迁移** | Windows DPAPI（`CryptProtectData`，`KFDP1`）+ OS 隔离命名管道（零 localhost 端口暴露） |
+| **Windows**（`apps/windows`） | 原生 Rust 桌面端、加固本地 UI 服务（一次性引导令牌、`HttpOnly` Cookie、CSRF、严格 Host/CSP）、TOTP 剪贴板文本与 DIB 位图识别、**Chrome 命名管道加密桥接（`KFNM1`）**、**内置 `kfold.exe` 命令行与一键加 PATH（`KFCLI1`）**、**1Password 一键迁移** | Windows DPAPI（`CryptProtectData`，`KFDP1`）+ OS 隔离命名管道（零 localhost 端口暴露） |
 | **Chrome / Edge MV3**（`apps/browser/chrome`） | 严格精确 HTTPS 域名自动填充（阻断明文 HTTP、Punycode 同形异义与跨源 iframe）、Closed Shadow DOM 隔离 UI、智能保存/更新捕获、TOTP 剪贴板与当前标签页扫码、本机桌面授权与旧库导入 | 原生消息 stdio + **`KFNM1`（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM）**加密隧道与 6 位 SAS 核对码 |
 | **群晖 DSM 7.x / 自建中心**（`server/syncd`、`deploy/synology`） | Protocol v0 只追加盲密文同步中心 + 群晖 DSM 7.x 原生 `.spk` 套件与 Docker Compose | 仅存储匿名 `sp_...` 空间与不可变 `.kfobj` 密文，绝不接触主密码、Secret Key 与根密钥 |
 

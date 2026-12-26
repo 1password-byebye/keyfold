@@ -148,10 +148,10 @@ targets:
             plutil -replace version_name -string "$version-debug" "$manifest"
             sed -i '' 's/127\.0\.0\.1:42851/127.0.0.1:42852/g' "$manifest"
           fi
-      - name: Bundle Keyfold CLI (kf)
+      - name: Bundle Keyfold CLI (kfold)
         basedOnDependencyAnalysis: false
         outputFiles:
-          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/kf"
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/kfold"
         script: |
           set -eu
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -162,36 +162,36 @@ targets:
           SRC_BIN="${KEYFOLD_CLI_BIN:-}"
           if [ -z "$SRC_BIN" ] || [ ! -f "$SRC_BIN" ]; then
             if [ -n "${KEYFOLD_ID_SUFFIX:-}" ]; then
-              # A release kf would look for the installed release. Cargo also refreshes an old build.
+              # A release kfold would look for the installed release. Cargo also refreshes an old build.
               if command -v cargo >/dev/null 2>&1; then
-                (cd "$CORE_DIR" && cargo build --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)
+                (cd "$CORE_DIR" && cargo build --offline -p keyfold-cli --bin kfold --target aarch64-apple-darwin)
               fi
-              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/debug/kf"
-            elif [ -f "$CORE_DIR/target/aarch64-apple-darwin/release/kf" ]; then
-              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kf"
-            elif [ -f "$CORE_DIR/target/release/kf" ]; then
-              SRC_BIN="$CORE_DIR/target/release/kf"
+              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/debug/kfold"
+            elif [ -f "$CORE_DIR/target/aarch64-apple-darwin/release/kfold" ]; then
+              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kfold"
+            elif [ -f "$CORE_DIR/target/release/kfold" ]; then
+              SRC_BIN="$CORE_DIR/target/release/kfold"
             elif command -v cargo >/dev/null 2>&1; then
-              (cd "$CORE_DIR" && cargo build --release --offline -p keyfold-cli --bin kf --target aarch64-apple-darwin)
-              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kf"
+              (cd "$CORE_DIR" && cargo build --release --offline -p keyfold-cli --bin kfold --target aarch64-apple-darwin)
+              SRC_BIN="$CORE_DIR/target/aarch64-apple-darwin/release/kfold"
             fi
           fi
           if [ ! -f "$SRC_BIN" ]; then
-            echo "error: kf CLI binary not found and cargo unavailable" >&2
+            echo "error: kfold CLI binary not found and cargo unavailable" >&2
             exit 1
           fi
 
           cp -f "$SRC_BIN" "$DEST"
           chmod 0755 "$DEST"
 
-          # Sign kf with Hardened Runtime (without App Sandbox) when code signing is active.
+          # Sign kfold with Hardened Runtime (without App Sandbox) when code signing is active.
           if [ "${CODE_SIGNING_ALLOWED:-NO}" = "YES" ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${EXPANDED_CODE_SIGN_IDENTITY}" != "-" ]; then
             /usr/bin/codesign --force --options runtime --timestamp=none --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$DEST"
           fi
     settings:
       groups: [KeyfoldSigning]
-      # macOS distributes as a direct DMG (not Mac App Store) so the bundled `kf` CLI
-      # can execute unsandboxed user commands (`kf run -- <cmd>`) cleanly.
+      # macOS distributes as a direct DMG (not Mac App Store) so the bundled `kfold` CLI
+      # can execute unsandboxed user commands (`kfold run -- <cmd>`) cleanly.
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.keyfold$(KEYFOLD_ID_SUFFIX)
         INFOPLIST_FILE: KeyfoldMac/App/Info.plist
@@ -201,6 +201,7 @@ targets:
         COMBINE_HIDPI_IMAGES: YES
     dependencies:
       - target: KeyfoldMacAutoFill
+      - target: KeyfoldMacCLIInstaller
       - package: KeyfoldApple
         product: KeyfoldCore
       - package: KeyfoldApple
@@ -235,6 +236,25 @@ targets:
         product: KeyfoldUI
       - package: KeyfoldApple
         product: KeyfoldTransport
+
+  # No entitlements file on purpose: outside the sandbox macOS can show its administrator prompt.
+  KeyfoldMacCLIInstaller:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: KeyfoldMac/CLIInstaller
+    settings:
+      groups: [KeyfoldSigning]
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.keyfold$(KEYFOLD_ID_SUFFIX).cli-installer
+        INFOPLIST_FILE: KeyfoldMac/CLIInstaller/Info.plist
+        ENABLE_HARDENED_RUNTIME: YES
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: KeyfoldApple
+        product: KeyfoldCLIInstall
 
   KeyfoldiOSTests:
     type: bundle.unit-test

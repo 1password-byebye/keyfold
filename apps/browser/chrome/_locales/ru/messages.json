@@ -732,7 +732,7 @@
     "message": "Активные сессии и аренды Agent"
   },
   "cli_alwaysConfirmRead": {
-    "message": "Всегда подтверждать чтение открытого текста (kf read / --reveal)"
+    "message": "Всегда подтверждать чтение открытого текста (kfold read / --reveal)"
   },
   "cli_approveBiometry": {
     "message": "Подтвердить на устройстве"
@@ -749,11 +749,8 @@
   "cli_authWindowTitle": {
     "message": "Окно кэширования авторизации"
   },
-  "cli_copyLinkCmd": {
-    "message": "Скопировать команду ссылки"
-  },
   "cli_enableTitle": {
-    "message": "Включить интеграцию CLI (kf)"
+    "message": "Включить интеграцию CLI (kfold)"
   },
   "cli_errAuthFailed": {
     "message": "Ошибка биометрической или системной проверки"
@@ -782,26 +779,41 @@
   "cli_grantWindowToggle": {
     "message": "Не спрашивать повторно {minutes} мин в пределах этой области"
   },
+  "cli_installAdminHint": {
+    "message": "Команда будет установлена в {path}. macOS может один раз запросить пароль администратора. Затем откройте новое окно терминала."
+  },
   "cli_installBundledDesc": {
-    "message": "Исполняемый файл kf встроен прямо в приложение Keyfold — установка через npm или Homebrew не требуется."
+    "message": "Исполняемый файл kfold встроен прямо в приложение Keyfold — установка через npm или Homebrew не требуется."
   },
   "cli_installButton": {
-    "message": "Установить kf в PATH"
+    "message": "Установить kfold в PATH"
+  },
+  "cli_installChooseFolder": {
+    "message": "Выбрать другую папку…"
+  },
+  "cli_installConflict": {
+    "message": "{path} занят другой программой, изменения не внесены"
   },
   "cli_installFailed": {
-    "message": "Не удалось установить kf; проверьте права каталога или выполните команду выше"
+    "message": "Не удалось установить kfold. Проверьте права доступа и повторите попытку"
   },
   "cli_installFolderHint": {
-    "message": "Выберите каталог из PATH (рекомендуется ~/.local/bin) для создания символической ссылки kf."
+    "message": "Выберите каталог из PATH (рекомендуется ~/.local/bin) для создания символической ссылки kfold."
   },
   "cli_installMissingDesc": {
-    "message": "В этой тестовой сборке kf не встроен; используйте релизный пакет или соберите core/cli."
+    "message": "В этой тестовой сборке kfold не встроен; используйте релизный пакет или соберите core/cli."
+  },
+  "cli_installMoveApp": {
+    "message": "Переместите Keyfold в папку «Программы» и откройте снова, затем установите kfold"
+  },
+  "cli_installPrompt": {
+    "message": "Keyfold требуется ваше разрешение, чтобы установить команду {name} в {path}."
   },
   "cli_installSelectFolder": {
     "message": "Установить сюда"
   },
   "cli_installTitle": {
-    "message": "Установка встроенного CLI kf"
+    "message": "Установка встроенного CLI kfold"
   },
   "cli_installedAt": {
     "message": "Установлено в {path}"
@@ -861,13 +873,13 @@
     "message": "Отключено (подключения CLI по умолчанию запрещены)"
   },
   "cli_statusReady": {
-    "message": "Локальный зашифрованный мост готов к подключениям kf"
+    "message": "Локальный зашифрованный мост готов к подключениям kfold"
   },
   "cli_statusUnavailable": {
     "message": "Локальный мост недоступен; переключите тумблер или перезапустите приложение"
   },
   "cli_subtitle": {
-    "message": "Безопасное подключение CLI kf и ИИ-агентов по зашифрованному локальному каналу (KFCLI1). Мастер-пароль никогда не попадает в терминал."
+    "message": "Безопасное подключение CLI kfold и ИИ-агентов по зашифрованному локальному каналу (KFCLI1). Мастер-пароль никогда не попадает в терминал."
   },
   "cli_useMasterPassword": {
     "message": "Использовать мастер-пароль"

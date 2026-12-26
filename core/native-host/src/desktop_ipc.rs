@@ -59,7 +59,7 @@ pub fn default_desktop_ipc_endpoint(vault_dir: &Path) -> String {
     }
 }
 
-/// Resolves the OS-isolated per-user local IPC endpoint dedicated to the `kf` CLI (`KFCLI1`).
+/// Resolves the OS-isolated per-user local IPC endpoint dedicated to the `kfold` CLI (`KFCLI1`).
 /// Strictly separate from the browser extension endpoint (`default_desktop_ipc_endpoint`).
 pub fn default_cli_ipc_endpoint(vault_dir: &Path) -> String {
     if let Ok(explicit) = env::var("KEYFOLD_CLI_IPC")

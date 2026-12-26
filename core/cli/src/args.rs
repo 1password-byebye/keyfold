@@ -1,4 +1,4 @@
-//! Zero-dependency `op`-style command line parser for `kf`.
+//! Zero-dependency `op`-style command line parser for `kfold`.
 
 use std::path::PathBuf;
 
@@ -155,7 +155,7 @@ pub fn parse_args(raw_args: &[String]) -> Result<ParsedCli, String> {
         "auth" => parse_auth(rest)?,
         "session" => parse_session(rest)?,
         "password" => parse_password(rest)?,
-        other => return Err(format!("Unknown command '{other}'. Run 'kf --help' for usage.")),
+        other => return Err(format!("Unknown command '{other}'. Run 'kfold --help' for usage.")),
     };
 
     Ok(ParsedCli {
@@ -168,7 +168,7 @@ pub fn parse_args(raw_args: &[String]) -> Result<ParsedCli, String> {
 fn parse_vault(args: &[String]) -> Result<CliCommand, String> {
     match args.first().map(String::as_str) {
         Some("list" | "ls") => Ok(CliCommand::VaultList),
-        _ => Err("Usage: kf vault list [--json]".to_string()),
+        _ => Err("Usage: kfold vault list [--json]".to_string()),
     }
 }
 
@@ -192,7 +192,7 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                         query = Some(other.to_string());
                         i += 1;
                     }
-                    other => return Err(format!("Unknown flag for 'kf item list': {other}")),
+                    other => return Err(format!("Unknown flag for 'kfold item list': {other}")),
                 }
             }
             Ok(CliCommand::ItemList { vault, kind, query })
@@ -213,10 +213,10 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                         item = Some(other.to_string());
                         i += 1;
                     }
-                    other => return Err(format!("Unknown argument for 'kf item get': {other}")),
+                    other => return Err(format!("Unknown argument for 'kfold item get': {other}")),
                 }
             }
-            let item = item.ok_or_else(|| "Usage: kf item get <item> [--vault <vault>] [--reveal]".to_string())?;
+            let item = item.ok_or_else(|| "Usage: kfold item get <item> [--vault <vault>] [--reveal]".to_string())?;
             Ok(CliCommand::ItemGet {
                 item,
                 vault,
@@ -269,11 +269,11 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                     "--port" => port = next_val(rest, &mut i, "--port")?,
                     "--db-engine" => db_engine = next_val(rest, &mut i, "--db-engine")?,
                     "--database" => database_name = next_val(rest, &mut i, "--database")?,
-                    other => return Err(format!("Unknown flag for 'kf item create': {other}")),
+                    other => return Err(format!("Unknown flag for 'kfold item create': {other}")),
                 }
             }
             if title.trim().is_empty() && domains.is_empty() {
-                return Err("Usage: kf item create --title <title> [--domain <domain>...] [--kind api|login|server|db|note] [--password-stdin]".to_string());
+                return Err("Usage: kfold item create --title <title> [--domain <domain>...] [--kind api|login|server|db|note] [--password-stdin]".to_string());
             }
             if password_stdin && notes_stdin {
                 return Err("Cannot combine --password-stdin and --notes-stdin.".to_string());
@@ -295,7 +295,7 @@ fn parse_item(args: &[String]) -> Result<CliCommand, String> {
                 database_name,
             })
         }
-        _ => Err("Usage: kf item <list|get|create> ...".to_string()),
+        _ => Err("Usage: kfold item <list|get|create> ...".to_string()),
     }
 }
 
@@ -304,9 +304,9 @@ fn parse_read(args: &[String]) -> Result<CliCommand, String> {
         .first()
         .cloned()
         .filter(|s| !s.starts_with('-'))
-        .ok_or_else(|| "Usage: kf read kf://<vault>/<item>/<field>".to_string())?;
+        .ok_or_else(|| "Usage: kfold read kfold://<vault>/<item>/<field>".to_string())?;
     if args.len() > 1 {
-        return Err("Unexpected extra arguments for 'kf read'.".to_string());
+        return Err("Unexpected extra arguments for 'kfold read'.".to_string());
     }
     Ok(CliCommand::Read { reference })
 }
@@ -322,10 +322,10 @@ fn parse_totp(args: &[String]) -> Result<CliCommand, String> {
                 item = Some(other.to_string());
                 i += 1;
             }
-            other => return Err(format!("Unknown argument for 'kf totp': {other}")),
+            other => return Err(format!("Unknown argument for 'kfold totp': {other}")),
         }
     }
-    let item = item.ok_or_else(|| "Usage: kf totp <item> [--vault <vault>]".to_string())?;
+    let item = item.ok_or_else(|| "Usage: kfold totp <item> [--vault <vault>]".to_string())?;
     Ok(CliCommand::Totp { item, vault })
 }
 
@@ -363,11 +363,11 @@ fn parse_run(args: &[String]) -> Result<CliCommand, String> {
             other if !other.starts_with('-') => {
                 break;
             }
-            other => return Err(format!("Unknown flag for 'kf run': {other}")),
+            other => return Err(format!("Unknown flag for 'kfold run': {other}")),
         }
     }
     let Some(program) = args.get(i).cloned() else {
-        return Err("Usage: kf run [--env-file .env.kf] [--item Vault/Item] -- <command> [args...]".to_string());
+        return Err("Usage: kfold run [--env-file .env.kfold] [--item Vault/Item] -- <command> [args...]".to_string());
     };
     let cmd_args = args.get(i + 1..).unwrap_or(&[]).to_vec();
     Ok(CliCommand::Run(RunOptions {
@@ -396,7 +396,7 @@ fn parse_inject(args: &[String]) -> Result<CliCommand, String> {
                 opts.force = true;
                 i += 1;
             }
-            other => return Err(format!("Unknown flag for 'kf inject': {other}")),
+            other => return Err(format!("Unknown flag for 'kfold inject': {other}")),
         }
     }
     Ok(CliCommand::Inject(opts))
@@ -459,7 +459,7 @@ fn parse_auth(args: &[String]) -> Result<CliCommand, String> {
                 shell = false;
                 i += 1;
             }
-            other => return Err(format!("Unknown flag for 'kf auth': {other}")),
+            other => return Err(format!("Unknown flag for 'kfold auth': {other}")),
         }
     }
 
@@ -492,11 +492,11 @@ fn parse_session(args: &[String]) -> Result<CliCommand, String> {
                 } else if !a.starts_with('-') && id.is_none() {
                     id = Some(a.clone());
                 } else {
-                    return Err(format!("Unknown argument for 'kf session revoke': {a}"));
+                    return Err(format!("Unknown argument for 'kfold session revoke': {a}"));
                 }
             }
             if !all && id.is_none() {
-                return Err("Usage: kf session revoke <session-id | --all>".to_string());
+                return Err("Usage: kfold session revoke <session-id | --all>".to_string());
             }
             Ok(CliCommand::SessionRevoke {
                 session_id: id,
@@ -504,7 +504,7 @@ fn parse_session(args: &[String]) -> Result<CliCommand, String> {
             })
         }
         "create" => parse_auth(rest),
-        _ => Err("Usage: kf session <create|list|revoke> ...".to_string()),
+        _ => Err("Usage: kfold session <create|list|revoke> ...".to_string()),
     }
 }
 
@@ -543,7 +543,7 @@ fn parse_password(args: &[String]) -> Result<CliCommand, String> {
                 include_symbols = false;
                 i += 1;
             }
-            other => return Err(format!("Unknown flag for 'kf password generate': {other}")),
+            other => return Err(format!("Unknown flag for 'kfold password generate': {other}")),
         }
     }
     Ok(CliCommand::PasswordGenerate {
@@ -601,10 +601,10 @@ fn next_val(args: &[String], idx: &mut usize, flag: &str) -> Result<String, Stri
 }
 
 pub fn help_text() -> &'static str {
-    r#"Keyfold CLI (kf) — Agent-safe local host client over KFCLI1 encrypted IPC
+    r#"Keyfold CLI (kfold) — Agent-safe local host client over KFCLI1 encrypted IPC
 
 USAGE:
-  kf [GLOBAL OPTIONS] <COMMAND> [ARGS...]
+  kfold [GLOBAL OPTIONS] <COMMAND> [ARGS...]
 
 COMMANDS:
   status                       Show desktop host, unlock state, identity, and allowed vaults
@@ -612,18 +612,18 @@ COMMANDS:
   item list [--vault V] [--kind K] [--query Q]
                                List items (metadata only, never exposes secrets)
   item get <item> [--vault V] [--reveal]
-                               Show item fields & kf:// references (secrets redacted unless --reveal)
+                               Show item fields & kfold:// references (secrets redacted unless --reveal)
   item create --title T [--vault V] [--kind api|login|server|db|note] [--password-stdin]
                                Create a new encrypted item via host approval
-  read kf://<vault>/<item>/[section/]<field>
+  read kfold://<vault>/<item>/[section/]<field>
                                Read a single secret field (subject to host approval)
   totp <item> [--vault V]      Compute live 6-digit TOTP code without exposing seed
   run [--env-file F]... [--item V/I]... [--no-masking] -- <cmd> [args...]
-                               Inject kf:// secrets into child env with live stdout/stderr masking
+                               Inject kfold:// secrets into child env with live stdout/stderr masking
   inject [-i FILE] [-o FILE] [-f]
-                               Render {{ kf://... }} template (output file written 0600)
+                               Render {{ kfold://... }} template (output file written 0600)
   auth [--name N] [--vault V] [--allow list,run] [--allow-cmd CMD] [--ttl 30m]
-                               Mint a scoped in-memory Agent lease (use: eval $(kf auth ...))
+                               Mint a scoped in-memory Agent lease (use: eval $(kfold auth ...))
   session list | revoke <ID|--all>
                                Inspect or revoke active Agent leases
   password generate [--length N] [--no-symbols] [--passphrase] [--words N]
@@ -655,7 +655,7 @@ mod tests {
             "--json",
             "run",
             "--env-file",
-            ".env.kf",
+            ".env.kfold",
             "--",
             "pytest",
             "-q",

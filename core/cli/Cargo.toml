@@ -3,10 +3,10 @@ name = "keyfold-cli"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
-description = "Keyfold CLI (kf) — op-style agent-safe command-line client over KFCLI1 encrypted host IPC"
+description = "Keyfold CLI (kfold) — op-style agent-safe command-line client over KFCLI1 encrypted host IPC"
 
 [[bin]]
-name = "kf"
+name = "kfold"
 path = "src/main.rs"
 
 [lints]

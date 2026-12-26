@@ -548,7 +548,7 @@ impl CliAccess {
     }
 }
 
-/// Parsed `kf://<vault>/<item>/[<section>/]<field>` URI.
+/// Parsed `kfold://<vault>/<item>/[<section>/]<field>` URI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliSecretRef {
     pub raw: String,
@@ -561,7 +561,7 @@ pub struct CliSecretRef {
 impl CliSecretRef {
     pub fn parse(input: &str) -> Result<Self, &'static str> {
         let trimmed = input.trim();
-        let Some(rest) = trimmed.strip_prefix("kf://") else {
+        let Some(rest) = trimmed.strip_prefix("kfold://") else {
             return Err("invalid_reference");
         };
         if rest.is_empty() || rest.bytes().any(|b| b < 0x20 || b == 0x7f) {

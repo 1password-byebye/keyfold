@@ -1,13 +1,13 @@
 ﻿<#
 .SYNOPSIS
     Build Keyfold for Windows with the browser extension, Native Messaging host,
-    and `kf.exe` CLI embedded. Only keyfold-windows.exe is required for normal use.
+    and `kfold.exe` CLI embedded. Only keyfold-windows.exe is required for normal use.
 
 .EXAMPLE
     .\scripts\build-windows.ps1
 
 .EXAMPLE
-    # Debug build with its own vaults, browser extension and kf-debug. Runs next to a release.
+    # Debug build with its own vaults, browser extension and kfold-debug. Runs next to a release.
     .\scripts\build-windows.ps1 -Dev
 #>
 
@@ -24,7 +24,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $CoreDir = Join-Path $RepoRoot "core"
 $WinDir = Join-Path $RepoRoot "apps\windows"
-# The desktop, native host and kf only find each other when built with the same profile.
+# The desktop, native host and kfold only find each other when built with the same profile.
 $BuildProfile = if ($Dev) { "debug" } else { "release" }
 $OutDir = Join-Path $RepoRoot $(if ($Dev) { "dist\windows-debug" } else { "dist\windows" })
 
@@ -36,24 +36,24 @@ if ($Offline) {
     $CargoArgs += "--offline"
 }
 
-Write-Host "==> [1/3] Building keyfold-native-host.exe and kf.exe ($BuildProfile)..." -ForegroundColor Cyan
+Write-Host "==> [1/3] Building keyfold-native-host.exe and kfold.exe ($BuildProfile)..." -ForegroundColor Cyan
 Push-Location $CoreDir
 try {
     cargo build @CargoArgs -p keyfold-native-host --bin keyfold-native-host
     if ($LASTEXITCODE -ne 0) { throw "keyfold-native-host build failed" }
 
-    cargo build @CargoArgs -p keyfold-cli --bin kf
-    if ($LASTEXITCODE -ne 0) { throw "kf CLI build failed" }
+    cargo build @CargoArgs -p keyfold-cli --bin kfold
+    if ($LASTEXITCODE -ne 0) { throw "kfold CLI build failed" }
 } finally {
     Pop-Location
 }
 
 $NativeHostBin = Join-Path $CoreDir "target\$BuildProfile\keyfold-native-host.exe"
-$CliBin = Join-Path $CoreDir "target\$BuildProfile\kf.exe"
+$CliBin = Join-Path $CoreDir "target\$BuildProfile\kfold.exe"
 if (-not (Test-Path $NativeHostBin)) { throw "Missing native host binary: $NativeHostBin" }
-if (-not (Test-Path $CliBin)) { throw "Missing kf CLI binary: $CliBin" }
+if (-not (Test-Path $CliBin)) { throw "Missing kfold CLI binary: $CliBin" }
 
-Write-Host "==> [2/3] Building keyfold-windows.exe ($BuildProfile) with embedded extension, native host & kf CLI..." -ForegroundColor Cyan
+Write-Host "==> [2/3] Building keyfold-windows.exe ($BuildProfile) with embedded extension, native host & kfold CLI..." -ForegroundColor Cyan
 $PreviousBundledHost = $env:KEYFOLD_BUNDLED_HOST
 $PreviousBundledCli = $env:KEYFOLD_BUNDLED_CLI
 Push-Location $WinDir
@@ -78,7 +78,7 @@ Copy-Item -Path $BuiltExe -Destination $TargetExe -Force
 if ($OutputExeName -ne "keyfold-windows.exe") {
     Copy-Item -Path $BuiltExe -Destination (Join-Path $OutDir "keyfold-windows.exe") -Force
 }
-Copy-Item -Path $CliBin -Destination (Join-Path $OutDir "kf.exe") -Force
+Copy-Item -Path $CliBin -Destination (Join-Path $OutDir "kfold.exe") -Force
 Copy-Item -Path $NativeHostBin -Destination (Join-Path $OutDir "keyfold-native-host.exe") -Force
 if (-not $Dev) {
     # Registers the release host. The debug desktop registers its own on startup.
@@ -88,5 +88,5 @@ if (-not $Dev) {
 $ExeSize = (Get-Item $TargetExe).Length
 Write-Host ""
 Write-Host "✓ Keyfold for Windows bundle ready at: $TargetExe ($([math]::Round($ExeSize / 1MB, 2)) MB)" -ForegroundColor Green
-Write-Host "  - $OutputExeName (standalone, embeds browser extension, native host & kf.exe CLI)"
-Write-Host "  - kf.exe and keyfold-native-host.exe also copied for local development"
+Write-Host "  - $OutputExeName (standalone, embeds browser extension, native host & kfold.exe CLI)"
+Write-Host "  - kfold.exe and keyfold-native-host.exe also copied for local development"

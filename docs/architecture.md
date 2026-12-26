@@ -31,9 +31,9 @@
 | Native Messaging 名称 | `app.keyfold.native_host` | `app.keyfold.debug.native_host` |
 | Mac 自动发现端口 | `42851` | `42852` |
 | 局域网服务 | `_keyfold._tcp` | `_keyfold-debug._tcp` |
-| 安装的命令行 | `kf` | `kf-debug` |
+| 安装的命令行 | `kfold` | `kfold-debug` |
 
-名称定义在 [KeyfoldBuild.swift](../apps/apple/Sources/KeyfoldCore/KeyfoldBuild.swift)、[project.yml](../apps/apple/project.yml)、[native-host/lib.rs](../core/native-host/src/lib.rs)、[platform_win.rs](../apps/windows/src/platform_win.rs) 和 [build.gradle.kts](../apps/android/app/build.gradle.kts)，修改时一起核对。Windows 的桌面端、连接组件和 `kf` 须用同一种配置构建，否则互相找不到。
+名称定义在 [KeyfoldBuild.swift](../apps/apple/Sources/KeyfoldCore/KeyfoldBuild.swift)、[project.yml](../apps/apple/project.yml)、[native-host/lib.rs](../core/native-host/src/lib.rs)、[platform_win.rs](../apps/windows/src/platform_win.rs) 和 [build.gradle.kts](../apps/android/app/build.gradle.kts)，修改时一起核对。Windows 的桌面端、连接组件和 `kfold` 须用同一种配置构建，否则互相找不到。
 
 默认的全局快捷键两版相同，同时运行时会互相争用，可在开发版设置中改用其他组合。
 

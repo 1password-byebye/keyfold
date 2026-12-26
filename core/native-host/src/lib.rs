@@ -20,7 +20,7 @@ use json::{JsonValue, jstr, obj};
 pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
 
 /// A debug build runs next to an installed release and never opens its vaults. The desktop,
-/// this host and `kf` find each other through these names, so build all three alike.
+/// this host and `kfold` find each other through these names, so build all three alike.
 pub const DEBUG_BUILD: bool = cfg!(debug_assertions);
 pub const APP_NAME: &str = if DEBUG_BUILD { "Keyfold Debug" } else { "Keyfold" };
 

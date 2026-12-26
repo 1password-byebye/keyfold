@@ -1,4 +1,4 @@
-//! `kf` — Keyfold CLI entrypoint.
+//! `kfold` — Keyfold CLI entrypoint.
 
 use std::env;
 use std::io::{self, Read, Write};
@@ -53,13 +53,13 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
         CliCommand::Version => {
             if parsed.json {
                 let v = obj(vec![
-                    ("name", jstr("kf")),
+                    ("name", jstr("kfold")),
                     ("version", jstr(env!("CARGO_PKG_VERSION"))),
                     ("protocol", jstr("KFCLI1")),
                 ]);
                 let _ = writeln!(io::stdout(), "{}", v.to_json_string());
             } else {
-                let _ = writeln!(io::stdout(), "kf {} (KFCLI1)", env!("CARGO_PKG_VERSION"));
+                let _ = writeln!(io::stdout(), "kfold {} (KFCLI1)", env!("CARGO_PKG_VERSION"));
             }
             return Ok(0);
         }
@@ -374,7 +374,7 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
             } else {
                 let token = data.get_str("token").unwrap_or("");
                 if *shell {
-                    // Single-quote safe export for `eval $(kf auth ...)`
+                    // Single-quote safe export for `eval $(kfold auth ...)`
                     let escaped = token.replace('\'', "'\\''");
                     let _ = writeln!(io::stdout(), "export KEYFOLD_SESSION='{escaped}'");
                 } else {

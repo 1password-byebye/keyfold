@@ -46,7 +46,7 @@ public struct CLIError: Error, Sendable {
     }
 }
 
-/// Parsed `kf://<vault>/<item>/[<section>/]<field>` secret reference.
+/// Parsed `kfold://<vault>/<item>/[<section>/]<field>` secret reference.
 struct CLISecretRef: Sendable, Equatable {
     let raw: String
     let vault: String
@@ -56,16 +56,17 @@ struct CLISecretRef: Sendable, Equatable {
 
     static func parse(_ input: String) throws -> CLISecretRef {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("kf://") else {
-            throw CLIError.simple(.invalidReference, "Reference must start with kf://")
+        let scheme = "kfold://"
+        guard trimmed.hasPrefix(scheme) else {
+            throw CLIError.simple(.invalidReference, "Reference must start with \(scheme)")
         }
-        let rest = String(trimmed.dropFirst(5))
+        let rest = String(trimmed.dropFirst(scheme.count))
         guard !rest.isEmpty, !rest.utf8.contains(where: { $0 < 0x20 || $0 == 0x7f }) else {
             throw CLIError.simple(.invalidReference, "Reference contains invalid control characters")
         }
         let parts = rest.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3 || parts.count == 4 else {
-            throw CLIError.simple(.invalidReference, "Expected kf://<vault>/<item>/[section/]<field>")
+            throw CLIError.simple(.invalidReference, "Expected kfold://<vault>/<item>/[section/]<field>")
         }
         func decode(_ seg: String) throws -> String {
             guard let decoded = seg.removingPercentEncoding else {
@@ -374,9 +375,9 @@ extension VaultController {
             let uri: String
             if let section, !section.isEmpty {
                 let sSeg = section.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? section
-                uri = "kf://\(vaultSeg)/\(itemSeg)/\(sSeg)/\(fSeg)"
+                uri = "kfold://\(vaultSeg)/\(itemSeg)/\(sSeg)/\(fSeg)"
             } else {
-                uri = "kf://\(vaultSeg)/\(itemSeg)/\(fSeg)"
+                uri = "kfold://\(vaultSeg)/\(itemSeg)/\(fSeg)"
             }
             return ["field": field, "uri": uri]
         }

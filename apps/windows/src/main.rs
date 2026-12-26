@@ -42,14 +42,14 @@ fn main() {
         }
     };
 
-    // 2b. Start isolated KFCLI1 encrypted IPC bridge for `kf` CLI & AI Agents (opt-in disabled by default).
+    // 2b. Start isolated KFCLI1 encrypted IPC bridge for `kfold` CLI & AI Agents (opt-in disabled by default).
     let _cli_bridge = match start_cli_bridge_server(vault.clone()) {
         Ok(handle) => {
-            eprintln!("✓ kf CLI 加密桥接管道已就绪: {}", handle.endpoint);
+            eprintln!("✓ kfold CLI 加密桥接管道已就绪: {}", handle.endpoint);
             Some(handle)
         }
         Err(e) => {
-            eprintln!("警告：kf CLI 加密桥接管道启动失败 ({e})");
+            eprintln!("警告：kfold CLI 加密桥接管道启动失败 ({e})");
             None
         }
     };

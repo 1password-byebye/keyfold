@@ -1,6 +1,6 @@
 # Keyfold 命令行设计
 
-[命令行客户端](../core/cli/src/) `kf` 通过本机加密通道请求桌面端执行操作。桌面端管理解锁会话、发起审批和解析凭据。用户行为见[命令行](product.md#命令行)，授权分级、限速、脱敏和吊销条件见[命令行授权](security.md#命令行授权)。
+[命令行客户端](../core/cli/src/) `kfold` 通过本机加密通道请求桌面端执行操作。桌面端管理解锁会话、发起审批和解析凭据。用户行为见[命令行](product.md#命令行)，授权分级、限速、脱敏和吊销条件见[命令行授权](security.md#命令行授权)。
 
 ## 本地传输
 
@@ -8,8 +8,8 @@
 
 | 平台 | 传输链路 | 隔离方式 |
 | --- | --- | --- |
-| macOS | `kf` 启动 `Keyfold.app/Contents/MacOS/KeyfoldMac --cli-relay`，经标准输入输出转发到沙盒容器中的 `Library/Caches/kf-cli.sock` | 套接字权限 `0600`。转发进程只传递帧，`kf` 在沙盒外执行用户命令 |
-| Windows | `kf.exe` 连接 `\\.\pipe\keyfold-cli-v1-<user>-<tag>` | `PIPE_REJECT_REMOTE_CLIENTS`、当前用户 SID 的 DACL 和 `GetNamedPipeClientProcessId` 校验 |
+| macOS | `kfold` 启动 `Keyfold.app/Contents/MacOS/KeyfoldMac --cli-relay`，经标准输入输出转发到沙盒容器中的 `Library/Caches/kf-cli.sock` | 套接字权限 `0600`。转发进程只传递帧，`kfold` 在沙盒外执行用户命令 |
+| Windows | `kfold.exe` 连接 `\\.\pipe\keyfold-cli-v1-<user>-<tag>` | `PIPE_REJECT_REMOTE_CLIENTS`、当前用户 SID 的 DACL 和 `GetNamedPipeClientProcessId` 校验 |
 | Linux 测试 | `$XDG_RUNTIME_DIR/kf-cli-<tag>.sock`，或用 `KEYFOLD_CLI_IPC` 指定 Unix 套接字 | 套接字权限 `0600` |
 
 ## KFCLI1 握手与帧
@@ -38,7 +38,7 @@ sas_code    = u32_be(HKDF-Expand(info = "keyfold/kfcli1/sas-code", len = 4)) % 1
 
 ## 审批和租约
 
-操作需要确认时，宿主先发加密的等待通知。`kf` 向 `stderr` 提示等待，按审批窗口延长读取超时，把 `stdout` 留给命令结果。
+操作需要确认时，宿主先发加密的等待通知。`kfold` 向 `stderr` 提示等待，按审批窗口延长读取超时，把 `stdout` 留给命令结果。
 
 ```json
 {"id":"r_1","pending":true,"state":"awaiting_approval","timeoutSec":60,"reason":"biometric_or_password"}
@@ -46,15 +46,15 @@ sas_code    = u32_be(HKDF-Expand(info = "keyfold/kfcli1/sas-code", len = 4)) % 1
 
 审批结束后，宿主发送同一请求 ID 的结果。成功响应携带 `ok=true` 和 `data`，拒绝响应携带 `ok=false` 和 `error`。连接中断时取消待处理的审批。
 
-`kf auth` 通过 `create_session` 请求短期租约。请求包含 `vaults`、`items`、`allow`、`allowCommands` 和 `ttlSec`。宿主在内存中维护租约，批准后向调用方返回 `kfs_<64-hex>` 格式的令牌。客户端通过 `KEYFOLD_SESSION` 将令牌带入后续请求。桌面端可列出和吊销租约。
+`kfold auth` 通过 `create_session` 请求短期租约。请求包含 `vaults`、`items`、`allow`、`allowCommands` 和 `ttlSec`。宿主在内存中维护租约，批准后向调用方返回 `kfs_<64-hex>` 格式的令牌。客户端通过 `KEYFOLD_SESSION` 将令牌带入后续请求。桌面端可列出和吊销租约。
 
 需要授权的操作成功后，宿主重新开始桌面端的[空闲计时](architecture.md#桌面空闲锁定与浏览器解锁请求)。`status`、`lock`、`generate_password`、`list_sessions`、`revoke_session` 和失败的请求不计。空闲到期后保险库锁定，授权窗口和租约一并清除，下次请求需要重新授权。
 
 ## 字段引用
 
 ```text
-kf://<vault>/<item>/<field>
-kf://<vault>/<item>/<section>/<field>
+kfold://<vault>/<item>/<field>
+kfold://<vault>/<item>/<section>/<field>
 ```
 
 保险库和条目可使用名称或 UUID。路径支持百分号编码，空格可写为 `%20` 或在双引号内保留。自定义字段按 `<section>/<label>` 或唯一的 `<label>` 匹配。
@@ -68,7 +68,7 @@ kf://<vault>/<item>/<section>/<field>
 
 ### 数据库连接
 
-[数据库参数解析](../core/migration/src/providers/database.rs)为 `kf --json item get`、`kf://` 引用和环境变量提供同一份主连接数据。`devMeta.host` 和 `devMeta.port` 分别对应主机与端口，`devMeta.dbScheme` 单独记录协议。`rediss://cache.example:6380/2` 对应 `cache.example`、`6380` 和 `rediss`。多主机地址保留各自端口，和 `mongodb+srv` 一样不设置全局端口。
+[数据库参数解析](../core/migration/src/providers/database.rs)为 `kfold --json item get`、`kfold://` 引用和环境变量提供同一份主连接数据。`devMeta.host` 和 `devMeta.port` 分别对应主机与端口，`devMeta.dbScheme` 单独记录协议。`rediss://cache.example:6380/2` 对应 `cache.example`、`6380` 和 `rediss`。多主机地址保留各自端口，和 `mongodb+srv` 一样不设置全局端口。
 
 - 优先使用用户明确写出的协议。无法识别时，`dbScheme`、`dsn` 和 `DATABASE_URL` 保留原协议，不补默认端口，不沿用旧的隐藏引擎。仅当未指定协议且无法从引擎确定时，`dbScheme` 才留空，命令行沿用 `postgresql` 兜底值。
 - 授权读取 `dsn` 或注入 `DATABASE_URL`、`DB_PORT` 和 `DB_NAME` 时，按[连接规则](product.md#导入连接)补齐受保护的主连接参数。备用地址和未确定主次的配置不参与补全。
@@ -76,6 +76,7 @@ kf://<vault>/<item>/<section>/<field>
 
 ## 桌面端分发
 
-- macOS 的 [DMG 构建脚本](../scripts/build-mac-dmg.sh)将沙盒外运行的 `kf` 放入 `Keyfold.app/Contents/Resources/bin/kf`。桌面端可创建 `~/.local/bin/kf` 软链接。客户端通过可执行文件的实际路径定位同包的 `Contents/MacOS/KeyfoldMac`。
-- Windows 的[构建脚本](../scripts/build-windows.ps1)通过 `KEYFOLD_BUNDLED_CLI` 将 `kf.exe` 嵌入桌面程序，同时输出独立文件。安装时释放至 `%LOCALAPPDATA%\Keyfold\bin\kf.exe`，更新当前用户的 `Path`。
-- 开发版安装为 `kf-debug`，只连接开发版桌面端。直接运行 Cargo 调试构建的 `kf` 时，不会查找「应用程序」中的正式版，Mac 上需用 `--app` 指定开发版应用。
+- macOS 的 [DMG 构建脚本](../scripts/build-mac-dmg.sh)将沙盒外运行的 `kfold` 放入 `Keyfold.app/Contents/Resources/bin/kfold`。桌面端一键安装时创建 `/usr/local/bin/kfold` 软链接，这个目录默认就在 PATH 中。客户端通过可执行文件的实际路径定位同包的 `Contents/MacOS/KeyfoldMac`。
+- Mac 主应用在沙盒内，不能申请管理员权限，链接由应用内的 [XPC 服务](../apps/apple/KeyfoldMac/CLIInstaller/main.swift)创建。目录不可写时由 macOS 请求管理员密码。安装规则在 [CLIInstall.swift](../apps/apple/Sources/KeyfoldCLIInstall/CLIInstall.swift)，不依赖 `KeyfoldCore`。没有管理员权限的用户可改选其他文件夹。权限约束见[安全规则](security.md#命令行授权)。
+- Windows 的[构建脚本](../scripts/build-windows.ps1)通过 `KEYFOLD_BUNDLED_CLI` 将 `kfold.exe` 嵌入桌面程序，同时输出独立文件。安装时释放至 `%LOCALAPPDATA%\Keyfold\bin\kfold.exe`，更新当前用户的 `Path`。
+- 开发版安装为 `kfold-debug`，只连接开发版桌面端。直接运行 Cargo 调试构建的 `kfold` 时，不会查找「应用程序」中的正式版，Mac 上需用 `--app` 指定开发版应用。

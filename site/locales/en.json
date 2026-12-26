@@ -46,8 +46,8 @@
         "body": "iPhone, iPad and Mac plug into system AutoFill. The desktop apps ship with an extension for Chrome, Edge and Brave that fills only on exactly matching HTTPS domains."
       },
       {
-        "title": "The kf command line for developers and AI agents",
-        "body": "<code>kf run</code> injects credentials only into the child process's environment variables and masks them in its output. Master password and biometric prompts always happen in the desktop app, never in the terminal."
+        "title": "The kfold command line for developers and AI agents",
+        "body": "<code>kfold run</code> injects credentials only into the child process's environment variables and masks them in its output. Master password and biometric prompts always happen in the desktop app, never in the terminal."
       },
       {
         "title": "Multi-device sync under your control",
@@ -63,8 +63,8 @@
     "platformCols": ["Platform", "What it does", "On-device protection"],
     "platforms": [
       ["iPhone / iPad", "System AutoFill, adding verification codes by camera or screen scan, sync over the local network and sync server", "Apple Keychain (this device only, not synced with iCloud) and complete file protection"],
-      ["Mac", "Native desktop app, browser extension, <code>kf</code> command line, 1Password migration", "Apple Keychain (this device only)"],
-      ["Windows", "Native Rust desktop app, browser extension, <code>kf.exe</code> command line, 1Password migration", "Windows DPAPI; talks to the browser over a named pipe with no localhost port open"],
+      ["Mac", "Native desktop app, browser extension, <code>kfold</code> command line, 1Password migration", "Apple Keychain (this device only)"],
+      ["Windows", "Native Rust desktop app, browser extension, <code>kfold.exe</code> command line, 1Password migration", "Windows DPAPI; talks to the browser over a named pipe with no localhost port open"],
       ["Android", "Native Jetpack Compose client, adding verification codes by scan, sync over the local network and sync server", "Hardware-backed Android Keystore wrapping, with screenshots and system backup disabled"],
       ["Chrome / Edge / Brave", "Exact-domain AutoFill, saving and updating logins", "Encrypted tunnel to the desktop app, confirmed with a 6-digit code when pairing"],
       ["Synology DSM 7 / self-hosted server", "Append-only ciphertext sync server", "Stores only anonymous spaces and ciphertext and never touches any key"]
@@ -165,7 +165,7 @@
       ["HKDF-SHA-256<br><small>RFC 5869</small>", "Deriving an independent subkey for every write", "Separated by vault, key generation, purpose and revision"],
       ["X-Wing HPKE<br><small>ML-KEM-768 + X25519</small>", "Delivering key material when pairing a new device", "One-time key pair, valid for 3 minutes, destroyed after use"],
       ["ECDSA P-256 + ML-DSA-65<br><small>FIPS 186 / FIPS 204</small>", "Dual-signature verification in the core", "The verifier checks both signatures and their context. Enforcement for device authorization and checkpoints still needs end-to-end verification."],
-      ["ECDH P-256 + HKDF + AES-256-GCM", "Local encrypted tunnel between the browser extension, the <code>kf</code> command line and the desktop app", "No localhost port open, with anti-replay sequence numbers and a 6-digit verification code"],
+      ["ECDH P-256 + HKDF + AES-256-GCM", "Local encrypted tunnel between the browser extension, the <code>kfold</code> command line and the desktop app", "No localhost port open, with anti-replay sequence numbers and a 6-digit verification code"],
       ["SHA-256<br><small>FIPS 180-4</small>", "Content addressing of ciphertext, emergency kit checksum, pairing fingerprints", "Received ciphertext is checked against its digest before processing"],
       ["TOTP<br><small>RFC 6238</small>", "Computing verification codes offline", "The seed is encrypted with the item, and codes are computed without any network access"]
     ],
@@ -188,13 +188,13 @@
       "crypto": "Encryption and device unlock design",
       "architecture": "Security architecture and trust boundaries",
       "protocol": "Ciphertext sync protocol v0",
-      "cli": "kf command line security architecture",
+      "cli": "kfold command line security architecture",
       "source": "View the source code on GitHub"
     }
   },
   "download": {
     "title": "Download",
-    "lead": "Installers are hosted on GitHub Releases with SHA-256 checksums. The desktop apps include the browser extension and the <code>kf</code> command line, so there is nothing else to download.",
+    "lead": "Installers are hosted on GitHub Releases with SHA-256 checksums. The desktop apps include the browser extension and the <code>kfold</code> command line, so there is nothing else to download.",
     "allReleases": "All GitHub Releases",
     "pendingBtn": "Waiting for the first release",
     "yourDevice": "This device",
@@ -202,21 +202,21 @@
     "copied": "Copied",
     "mac": {
       "badge": "Apple Silicon · DMG",
-      "desc": "A directly distributed DMG containing the native desktop app, the browser extension and the <code>kf</code> command line.",
+      "desc": "A directly distributed DMG containing the native desktop app, the browser extension and the <code>kfold</code> command line.",
       "list": [
         "Requires macOS 15 or later (Apple Silicon)",
         "Install the Chrome / Edge / Brave extension from inside the app",
-        "Add <code>kf</code> to your <code>PATH</code> from inside the app"
+        "Add <code>kfold</code> to your <code>PATH</code> from inside the app"
       ],
       "btn": "Download for macOS"
     },
     "win": {
       "badge": "Windows 10 / 11 · x64",
-      "desc": "A single executable with no installer, containing the browser extension, the native messaging host and the <code>kf.exe</code> command line.",
+      "desc": "A single executable with no installer, containing the browser extension, the native messaging host and the <code>kfold.exe</code> command line.",
       "list": [
         "Requires 64-bit Windows 10 or 11",
         "Setting up the browser extension needs no administrator rights",
-        "Extract <code>kf.exe</code> and add it to your user <code>PATH</code> from inside the app"
+        "Extract <code>kfold.exe</code> and add it to your user <code>PATH</code> from inside the app"
       ],
       "btn": "Download for Windows"
     },
@@ -257,7 +257,7 @@
     "verifyTitle": "Verify your download",
     "verifyBody": "After downloading, compute the file's SHA-256 and compare it character by character with the value on the card or in <a href=\"{checksumsUrl}\">SHA256SUMS.txt</a>.",
     "macNoteTitle": "Opening on macOS for the first time",
-    "macNoteBody": "The macOS app is distributed directly as a DMG rather than through the Mac App Store, so that the bundled <code>kf</code> can run normally in a terminal. If a build is not notarized by Apple and macOS says the developer cannot be verified, Control-click <code>Keyfold.app</code> in Finder and choose Open, or click Open Anyway in System Settings → Privacy &amp; Security.",
+    "macNoteBody": "The macOS app is distributed directly as a DMG rather than through the Mac App Store, so that the bundled <code>kfold</code> can run normally in a terminal. If a build is not notarized by Apple and macOS says the developer cannot be verified, Control-click <code>Keyfold.app</code> in Finder and choose Open, or click Open Anyway in System Settings → Privacy &amp; Security.",
     "historyTitle": "Last {limit} releases",
     "historyLead": "Find earlier versions on GitHub Releases.",
     "historyAll": "View all past releases",

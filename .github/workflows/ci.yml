@@ -86,7 +86,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           Push-Location core
-          cargo build --locked -p keyfold-cli --bin kf -p keyfold-native-host --bin keyfold-native-host
+          cargo build --locked -p keyfold-cli --bin kfold -p keyfold-native-host --bin keyfold-native-host
           Pop-Location
 
       - name: Test & lint apps/windows

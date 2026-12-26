@@ -732,7 +732,7 @@
     "message": "活跃会话与 Agent 租约"
   },
   "cli_alwaysConfirmRead": {
-    "message": "明文读取（kf read / --reveal）每次重新确认"
+    "message": "明文读取（kfold read / --reveal）每次重新确认"
   },
   "cli_approveBiometry": {
     "message": "通过设备验证批准"
@@ -749,11 +749,8 @@
   "cli_authWindowTitle": {
     "message": "验证后的免重复确认窗口"
   },
-  "cli_copyLinkCmd": {
-    "message": "复制软链命令"
-  },
   "cli_enableTitle": {
-    "message": "启用命令行（kf）集成"
+    "message": "启用命令行（kfold）集成"
   },
   "cli_errAuthFailed": {
     "message": "生物识别或系统密码验证未通过"
@@ -782,26 +779,41 @@
   "cli_grantWindowToggle": {
     "message": "批准后 {minutes} 分钟内同范围免重复验证"
   },
+  "cli_installAdminHint": {
+    "message": "安装到 {path}，macOS 可能会要求输入一次管理员密码。装好后新开终端窗口即可使用。"
+  },
   "cli_installBundledDesc": {
-    "message": "运行包已内置 kf 二进制，无需通过 npm 或 Homebrew 另行安装。"
+    "message": "运行包已内置 kfold 二进制，无需通过 npm 或 Homebrew 另行安装。"
   },
   "cli_installButton": {
     "message": "一键安装到命令行"
   },
+  "cli_installChooseFolder": {
+    "message": "选择其他文件夹…"
+  },
+  "cli_installConflict": {
+    "message": "{path} 已被其他程序占用，未作改动"
+  },
   "cli_installFailed": {
-    "message": "安装 kf 命令行失败，请检查目录权限或改用上方软链命令"
+    "message": "安装 kfold 命令行失败，请检查权限后重试"
   },
   "cli_installFolderHint": {
-    "message": "请选择 PATH 中的目录（推荐 ~/.local/bin）以创建 kf 符号链接。"
+    "message": "请选择 PATH 中的目录（推荐 ~/.local/bin）以创建 kfold 符号链接。"
   },
   "cli_installMissingDesc": {
-    "message": "当前预览构建未内置 kf，请使用桌面发布包或从源码编译 core/cli。"
+    "message": "当前预览构建未内置 kfold，请使用桌面发布包或从源码编译 core/cli。"
+  },
+  "cli_installMoveApp": {
+    "message": "请先把 Keyfold 移到「应用程序」文件夹并重新打开，再安装 kfold"
+  },
+  "cli_installPrompt": {
+    "message": "Keyfold 需要你的授权，才能把 {name} 命令行安装到 {path}。"
   },
   "cli_installSelectFolder": {
     "message": "安装到此处"
   },
   "cli_installTitle": {
-    "message": "安装内置 kf 命令行"
+    "message": "安装内置 kfold 命令行"
   },
   "cli_installedAt": {
     "message": "已安装到 {path}"
@@ -861,13 +873,13 @@
     "message": "已关闭（默认禁止外部命令行连接）"
   },
   "cli_statusReady": {
-    "message": "本地加密通道已就绪，等待 kf 连接"
+    "message": "本地加密通道已就绪，等待 kfold 连接"
   },
   "cli_statusUnavailable": {
     "message": "本地通道未就绪，请重新打开开关或重启应用"
   },
   "cli_subtitle": {
-    "message": "通过加密本地信道（KFCLI1）安全接入 kf 命令行与 AI Agent，主密码永不经过终端。"
+    "message": "通过加密本地信道（KFCLI1）安全接入 kfold 命令行与 AI Agent，主密码永不经过终端。"
   },
   "cli_useMasterPassword": {
     "message": "改用主密码"

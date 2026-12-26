@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "KeyfoldTransport", targets: ["KeyfoldTransport"]),
         .library(name: "KeyfoldCore", targets: ["KeyfoldCore"]),
         .library(name: "KeyfoldUI", targets: ["KeyfoldUI"]),
+        .library(name: "KeyfoldCLIInstall", targets: ["KeyfoldCLIInstall"]),
     ],
     targets: [
         .binaryTarget(
@@ -17,6 +18,9 @@ let package = Package(
         ),
         .target(
             name: "KeyfoldTransport"
+        ),
+        .target(
+            name: "KeyfoldCLIInstall"
         ),
         .target(
             name: "KeyfoldCore",
@@ -31,6 +35,7 @@ let package = Package(
         .target(
             name: "KeyfoldUI",
             dependencies: [
+                "KeyfoldCLIInstall",
                 "KeyfoldCore",
                 "KeyfoldTransport",
             ],
@@ -44,7 +49,7 @@ let package = Package(
         ),
         .testTarget(
             name: "KeyfoldCoreTests",
-            dependencies: ["KeyfoldCore", "KeyfoldTransport"]
+            dependencies: ["KeyfoldCLIInstall", "KeyfoldCore", "KeyfoldTransport"]
         ),
     ]
 )

@@ -732,7 +732,7 @@
     "message": "Active Sessions & Agent Leases"
   },
   "cli_alwaysConfirmRead": {
-    "message": "Always confirm plaintext reads (kf read / --reveal)"
+    "message": "Always confirm plaintext reads (kfold read / --reveal)"
   },
   "cli_approveBiometry": {
     "message": "Approve with device authentication"
@@ -749,11 +749,8 @@
   "cli_authWindowTitle": {
     "message": "Authorization cache window"
   },
-  "cli_copyLinkCmd": {
-    "message": "Copy symlink command"
-  },
   "cli_enableTitle": {
-    "message": "Enable CLI (kf) integration"
+    "message": "Enable CLI (kfold) integration"
   },
   "cli_errAuthFailed": {
     "message": "Biometric or system authentication failed"
@@ -782,26 +779,41 @@
   "cli_grantWindowToggle": {
     "message": "Allow matching requests for {minutes} min without prompting again"
   },
+  "cli_installAdminHint": {
+    "message": "Installs to {path}. macOS may ask once for an administrator password. Open a new terminal window afterwards."
+  },
   "cli_installBundledDesc": {
-    "message": "The kf CLI binary is bundled directly inside Keyfold — no npm or Homebrew install needed."
+    "message": "The kfold CLI binary is bundled directly inside Keyfold — no npm or Homebrew install needed."
   },
   "cli_installButton": {
-    "message": "Install kf to PATH"
+    "message": "Install kfold to PATH"
+  },
+  "cli_installChooseFolder": {
+    "message": "Choose Another Folder…"
+  },
+  "cli_installConflict": {
+    "message": "{path} belongs to another program and was left unchanged"
   },
   "cli_installFailed": {
-    "message": "Could not install kf; check folder permissions or run the symlink command above"
+    "message": "Could not install kfold. Check your permissions and try again"
   },
   "cli_installFolderHint": {
-    "message": "Choose a directory on your PATH (recommended: ~/.local/bin) to symlink kf."
+    "message": "Choose a directory on your PATH (recommended: ~/.local/bin) to symlink kfold."
   },
   "cli_installMissingDesc": {
-    "message": "This preview build does not embed kf; use the release package or build core/cli from source."
+    "message": "This preview build does not embed kfold; use the release package or build core/cli from source."
+  },
+  "cli_installMoveApp": {
+    "message": "Move Keyfold to the Applications folder and reopen it before installing kfold"
+  },
+  "cli_installPrompt": {
+    "message": "Keyfold needs your permission to install the {name} command in {path}."
   },
   "cli_installSelectFolder": {
     "message": "Install Here"
   },
   "cli_installTitle": {
-    "message": "Install Bundled kf CLI"
+    "message": "Install Bundled kfold CLI"
   },
   "cli_installedAt": {
     "message": "Installed at {path}"
@@ -861,13 +873,13 @@
     "message": "Disabled (external CLI connections are blocked by default)"
   },
   "cli_statusReady": {
-    "message": "Encrypted local bridge is ready for kf connections"
+    "message": "Encrypted local bridge is ready for kfold connections"
   },
   "cli_statusUnavailable": {
     "message": "Local bridge is unavailable; toggle the switch or reopen Keyfold"
   },
   "cli_subtitle": {
-    "message": "Connect the kf CLI and AI agents over an encrypted local tunnel (KFCLI1). Your Master Password never enters the terminal."
+    "message": "Connect the kfold CLI and AI agents over an encrypted local tunnel (KFCLI1). Your Master Password never enters the terminal."
   },
   "cli_useMasterPassword": {
     "message": "Use Master Password"

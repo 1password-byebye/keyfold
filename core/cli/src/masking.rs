@@ -1,4 +1,4 @@
-//! Streaming Secret Scrubber for `kf run`.
+//! Streaming Secret Scrubber for `kfold run`.
 //!
 //! Protects LLM context windows, agent transcripts, and terminal logs by redacting
 //! injected secrets (plus common encodings: standard Base64, Base64-unpadded,

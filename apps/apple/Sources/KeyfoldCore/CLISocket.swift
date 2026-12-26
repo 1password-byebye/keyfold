@@ -2,7 +2,7 @@
 import Darwin
 import Foundation
 
-/// Sandboxed Unix Domain Socket & full-duplex stdio relay dedicated to the `kf` CLI (`KFCLI1`).
+/// Sandboxed Unix Domain Socket & full-duplex stdio relay dedicated to the `kfold` CLI (`KFCLI1`).
 ///
 /// Unlike `BrowserSocket.relay`, `CLISocket.relay` forwards full-duplex in both directions
 /// concurrently so the host can emit a two-phase `awaiting_approval` frame followed later by

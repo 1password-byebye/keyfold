@@ -16,7 +16,7 @@ public enum KeyfoldBuild {
     /// Unsigned builds have no container of their own, so the file name has to differ too.
     /// Short because a socket path is limited to 104 bytes.
     static let socketPrefix = isDebug ? "kfd" : "kf"
-    public static let cliName = isDebug ? "kf-debug" : "kf"
+    public static let cliName = isDebug ? "kfold-debug" : "kfold"
 
     /// The access group separates signed builds. Unsigned builds fall back to the login
     /// keychain, which has no groups.

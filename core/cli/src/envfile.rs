@@ -1,4 +1,4 @@
-//! Minimal `.env` / `.env.kf` parser for `kf run --env-file`.
+//! Minimal `.env` / `.env.kfold` parser for `kfold run --env-file`.
 
 use std::fs;
 use std::path::Path;
@@ -86,8 +86,8 @@ mod tests {
     fn parses_dotenv_lines_and_quotes() {
         let content = r#"
 # comment
-export STRIPE_KEY="kf://Agent-Dev/Stripe/secret_key"
-DB_DSN='kf://Agent-Dev/Prod DB/dsn'
+export STRIPE_KEY="kfold://Agent-Dev/Stripe/secret_key"
+DB_DSN='kfold://Agent-Dev/Prod DB/dsn'
 PLAIN=hello # inline note
 "#;
         let parsed = parse_env_str(content);
@@ -96,11 +96,11 @@ PLAIN=hello # inline note
             Ok(vec![
                 EnvEntry {
                     key: "STRIPE_KEY".to_string(),
-                    value: "kf://Agent-Dev/Stripe/secret_key".to_string(),
+                    value: "kfold://Agent-Dev/Stripe/secret_key".to_string(),
                 },
                 EnvEntry {
                     key: "DB_DSN".to_string(),
-                    value: "kf://Agent-Dev/Prod DB/dsn".to_string(),
+                    value: "kfold://Agent-Dev/Prod DB/dsn".to_string(),
                 },
                 EnvEntry {
                     key: "PLAIN".to_string(),

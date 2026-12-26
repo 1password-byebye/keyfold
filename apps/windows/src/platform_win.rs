@@ -138,13 +138,13 @@ pub fn cli_install_dir(vault_dir: &Path) -> PathBuf {
 }
 
 pub fn cli_binary_path(vault_dir: &Path) -> PathBuf {
-    // Both builds may be on PATH, so a debug install must not answer to `kf`.
-    let name = if DEBUG_BUILD { "kf-debug" } else { "kf" };
+    // Both builds may be on PATH, so a debug install must not answer to `kfold`.
+    let name = if DEBUG_BUILD { "kfold-debug" } else { "kfold" };
     cli_install_dir(vault_dir).join(format!("{name}{}", env::consts::EXE_SUFFIX))
 }
 
 fn find_sibling_cli_binary() -> Option<PathBuf> {
-    let exe_name = if cfg!(windows) { "kf.exe" } else { "kf" };
+    let exe_name = if cfg!(windows) { "kfold.exe" } else { "kfold" };
     if let Ok(current_exe) = env::current_exe()
         && let Some(dir) = current_exe.parent()
     {
@@ -171,7 +171,7 @@ pub fn inspect_cli_install(vault_dir: &Path) -> serde_json::Value {
     })
 }
 
-/// Installs the bundled `kf` CLI into `<vault_dir>/bin/kf[.exe]` and (on Windows)
+/// Installs the bundled `kfold` CLI into `<vault_dir>/bin/kfold[.exe]` and (on Windows)
 /// adds that directory to the current user's `HKCU\Environment\Path` without admin rights.
 pub fn install_cli_binary(vault_dir: &Path) -> Result<serde_json::Value, String> {
     let target = cli_binary_path(vault_dir);
@@ -184,17 +184,17 @@ pub fn install_cli_binary(vault_dir: &Path) -> Result<serde_json::Value, String>
             crate::storage::atomic_write(&target, BUNDLED_CLI)?;
         }
     } else if let Some(sibling) = find_sibling_cli_binary() {
-        let bytes = fs::read(&sibling).map_err(|e| format!("读取随附 kf 失败：{e}"))?;
+        let bytes = fs::read(&sibling).map_err(|e| format!("读取随附 kfold 失败：{e}"))?;
         crate::storage::atomic_write(&target, &bytes)?;
     } else {
-        return Err("当前开发构建未内嵌 kf，请使用 build-windows.ps1 打包或先编译 core/cli".into());
+        return Err("当前开发构建未内嵌 kfold，请使用 build-windows.ps1 打包或先编译 core/cli".into());
     }
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("设置 kf 执行权限失败：{e}"))?;
+            .map_err(|e| format!("设置 kfold 执行权限失败：{e}"))?;
     }
 
     #[cfg(windows)]

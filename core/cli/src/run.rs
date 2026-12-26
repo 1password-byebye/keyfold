@@ -1,4 +1,4 @@
-//! `kf run` — secret-less subprocess execution with streaming stdout/stderr redaction.
+//! `kfold run` — secret-less subprocess execution with streaming stdout/stderr redaction.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -30,7 +30,7 @@ pub fn execute_run(client: &mut CliClient, opts: &RunOptions) -> Result<i32, Cli
     let mut env_overrides: BTreeMap<String, String> = BTreeMap::new();
     let mut ref_set: BTreeSet<String> = BTreeSet::new();
 
-    // 1. Scan inherited environment variables for `kf://` references.
+    // 1. Scan inherited environment variables for `kfold://` references.
     for (k, v) in env::vars() {
         if SecretRef::is_secret_ref(&v) {
             let parsed = SecretRef::parse(&v).map_err(|e| {

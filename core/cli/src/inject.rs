@@ -1,4 +1,4 @@
-//! `kf inject` — resolves `{{ kf://Vault/Item/Field }}` templates with 0600 file safety.
+//! `kfold inject` — resolves `{{ kfold://Vault/Item/Field }}` templates with 0600 file safety.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};

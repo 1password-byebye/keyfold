@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import KeyfoldCore
 
-/// End-to-end security & interoperability tests verifying the real compiled Rust `kf` CLI
+/// End-to-end security & interoperability tests verifying the real compiled Rust `kfold` CLI
 /// speaking `KFCLI1` (ECDH P-256 + HKDF-SHA-256 + AES-256-GCM) against macOS `MacCLIBridge`.
 @MainActor
 @Test func macCLIBridgeRealBinaryRoundTripAndSecurityInvariants() async throws {
@@ -13,10 +13,10 @@ import Testing
         .deletingLastPathComponent() // apple
         .deletingLastPathComponent() // apps
         .deletingLastPathComponent() // repo root
-    let kfBinary = repoRoot.appendingPathComponent("core/target/debug/kf")
+    let kfBinary = repoRoot.appendingPathComponent("core/target/debug/kfold")
     try #require(
         FileManager.default.isExecutableFile(atPath: kfBinary.path),
-        "Build core/target/debug/kf first (`cd core && cargo build --offline -p keyfold-cli --bin kf`)"
+        "Build core/target/debug/kfold first (`cd core && cargo build --offline -p keyfold-cli --bin kfold`)"
     )
 
     let tmpRoot = URL(fileURLWithPath: "/tmp/kfcli-" + UUID().uuidString.prefix(8))
@@ -149,7 +149,7 @@ import Testing
         )
     }
 
-    // 1. `kf status --json` works cleanly while locked without triggering an approval popup.
+    // 1. `kfold status --json` works cleanly while locked without triggering an approval popup.
     let stLocked = try await runKF(["--json", "status"])
     #expect(stLocked.exitCode == 0)
     #expect(stLocked.stdout.contains("\"unlocked\":false"))
@@ -171,11 +171,11 @@ import Testing
     #expect(!listOut.stdout.contains(stripeSecret))
     #expect(!listOut.stdout.contains("Bank"))
 
-    // 3. Inside interactive auth window, `kf item get` succeeds with ZERO popup and REDACTS password by default!
+    // 3. Inside interactive auth window, `kfold item get` succeeds with ZERO popup and REDACTS password by default!
     let getRedacted = try await runKF(["--json", "item", "get", "Stripe Test", "--vault", "Agent-Dev"])
     #expect(getRedacted.exitCode == 0)
     #expect(getRedacted.stdout.contains("[REDACTED]"))
-    #expect(getRedacted.stdout.contains("kf://Agent-Dev/Stripe%20Test/secret_key"))
+    #expect(getRedacted.stdout.contains("kfold://Agent-Dev/Stripe%20Test/secret_key"))
     #expect(!getRedacted.stdout.contains(stripeSecret))
 
     // An approved command counts as use of the vault. `status` needs no approval and does not.
@@ -195,11 +195,11 @@ import Testing
     try #require(dbCreate.exitCode == 0, "\(dbCreate.stderr)")
     let dbGet = try await runKF(["--json", "item", "get", "LiteralDB", "--vault", "Agent-Dev"])
     #expect(dbGet.stdout.contains("Sales%20Europe"))
-    let dbRead = try await runKF(["read", "kf://Agent-Dev/LiteralDB/database_name"]) { _ in
+    let dbRead = try await runKF(["read", "kfold://Agent-Dev/LiteralDB/database_name"]) { _ in
         bridge.approvePendingForTesting(grantWindow: false)
     }
     #expect(dbRead.stdout.trimmingCharacters(in: .newlines) == "Sales%20Europe")
-    let dsn = try await runKF(["read", "kf://Agent-Dev/LiteralDB/dsn"]) { _ in
+    let dsn = try await runKF(["read", "kfold://Agent-Dev/LiteralDB/dsn"]) { _ in
         bridge.approvePendingForTesting(grantWindow: false)
     }
     #expect(dsn.stdout.trimmingCharacters(in: .newlines).hasSuffix("/Sales%2520Europe"))
@@ -232,10 +232,10 @@ import Testing
     #expect(ambig.stdout.contains("ambiguous_reference"))
     #expect(ambig.stdout.contains("candidates"))
 
-    // 5. `kf run` injects secret into child env AND scrubs leaked raw + base64 secret from stdout!
+    // 5. `kfold run` injects secret into child env AND scrubs leaked raw + base64 secret from stdout!
     let runOut = try await runKF(
         ["run", "--", "/bin/sh", "-c", "printf 'raw=%s len=%d\\n' \"$STRIPE_KEY\" \"${#STRIPE_KEY}\""],
-        extraEnv: ["STRIPE_KEY": "kf://Agent-Dev/Stripe%20Test/secret_key"]
+        extraEnv: ["STRIPE_KEY": "kfold://Agent-Dev/Stripe%20Test/secret_key"]
     )
     #expect(runOut.exitCode == 0)
     #expect(runOut.stdout.contains("raw=<concealed by keyfold>"))
@@ -264,7 +264,7 @@ import Testing
     #expect(sessionToken.hasPrefix("kfs_"))
 
     // 7. Scoped Agent lease enforcement:
-    // 7a. Allowed: `kf run -- /bin/sh` against Agent-Dev works with ZERO popup & strips KEYFOLD_SESSION from child!
+    // 7a. Allowed: `kfold run -- /bin/sh` against Agent-Dev works with ZERO popup & strips KEYFOLD_SESSION from child!
     let agentRun = try await runKF(
         ["run", "--item", "Agent-Dev/Stripe Test", "--", "/bin/sh", "-c", "printf 'ak=%s sk=%s sess=%s\\n' \"$STRIPE_ACCESS_KEY_ID\" \"$STRIPE_SECRET_ACCESS_KEY\" \"$KEYFOLD_SESSION\""],
         extraEnv: ["KEYFOLD_SESSION": sessionToken]
@@ -277,7 +277,7 @@ import Testing
 
     // 7b. Blocked: Agent cannot bare-read plaintext (`scope_denied`)!
     let agentReadDenied = try await runKF(
-        ["--json", "read", "kf://Agent-Dev/Stripe%20Test/secret_key"],
+        ["--json", "read", "kfold://Agent-Dev/Stripe%20Test/secret_key"],
         extraEnv: ["KEYFOLD_SESSION": sessionToken]
     )
     #expect(agentReadDenied.exitCode != 0)
@@ -308,18 +308,18 @@ import Testing
     #expect(agentEscalation.exitCode != 0)
     #expect(agentEscalation.stdout.contains("scope_denied"))
 
-    // 8. Denial cooldown on L2 `kf read` (alwaysConfirmSecretRead == true).
-    let readDenied = try await runKF(["--json", "read", "kf://Agent-Dev/Staging%20PG/dsn"]) { _ in
+    // 8. Denial cooldown on L2 `kfold read` (alwaysConfirmSecretRead == true).
+    let readDenied = try await runKF(["--json", "read", "kfold://Agent-Dev/Staging%20PG/dsn"]) { _ in
         bridge.denyPending()
     }
     #expect(readDenied.exitCode != 0)
     #expect(readDenied.stdout.contains("approval_denied"))
 
-    let readCooldown = try await runKF(["--json", "read", "kf://Agent-Dev/Staging%20PG/dsn"])
+    let readCooldown = try await runKF(["--json", "read", "kfold://Agent-Dev/Staging%20PG/dsn"])
     #expect(readCooldown.exitCode != 0)
     #expect(readCooldown.stdout.contains("approval_cooldown"))
 
-    // 9. `kf lock` wipes vault and invalidates all active Agent leases immediately.
+    // 9. `kfold lock` wipes vault and invalidates all active Agent leases immediately.
     let lockOut = try await runKF(["--json", "lock"])
     #expect(lockOut.exitCode == 0)
     #expect(!vault.isUnlocked)
