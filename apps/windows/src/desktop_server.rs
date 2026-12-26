@@ -217,6 +217,18 @@ pub fn start_ui_server(vault: Arc<VaultController>, desktop: bool) -> Result<Des
     let running = Arc::new(AtomicBool::new(true));
     let running_bg = Arc::clone(&running);
 
+    // Lives in this process, so the vault locks on time with every window closed or asleep.
+    let idle = Arc::downgrade(&state);
+    let running_idle = Arc::clone(&running);
+    thread::spawn(move || {
+        while running_idle.load(Ordering::SeqCst) {
+            let Some(state) = idle.upgrade() else { break };
+            state.shortcuts.lock_if_idle();
+            drop(state);
+            thread::sleep(Duration::from_secs(1));
+        }
+    });
+
     thread::spawn(move || {
         while running_bg.load(Ordering::SeqCst) {
             match listener.accept() {
@@ -615,6 +627,12 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             }
             Err(r) => r,
         },
+        // The page reports keys, clicks and scrolling. Its own polling never keeps the vault open.
+        ("POST", "/api/activity") => api_result(Ok(state.vault.stay_unlocked(true))),
+        ("POST", "/api/auto-lock") => match parse_json::<AutoLockReq>(req) {
+            Ok(body) => api_result(state.vault.set_auto_lock(body.minutes, body.session_epoch)),
+            Err(r) => r,
+        },
         ("POST", "/api/identities/create") => match parse_json::<CreateIdentityReq>(req) {
             Ok(body) => {
                 let glyph = IdentityGlyph::from_raw(&body.glyph);
@@ -633,15 +651,13 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Err(r) => r,
         },
         ("POST", "/api/identities/device-unlock") => match parse_json::<DeviceSessionReq>(req) {
-            Ok(body) => api_result(state.vault.unlock_with_device(&body.identity_id, body.session_epoch)),
+            Ok(body) => api_result(state.shortcuts.unlock(true, ||
+                state.vault.unlock_with_device(&body.identity_id, body.session_epoch))),
             Err(r) => r,
         },
         ("POST", "/api/identities/unlock") => match parse_json::<UnlockReq>(req) {
-            Ok(body) => api_result(
-                state
-                    .vault
-                    .unlock_selected_identity(body.identity_id.as_deref(), &body.master_password),
-            ),
+            Ok(body) => api_result(state.shortcuts.unlock(false, ||
+                state.vault.unlock_selected_identity(body.identity_id.as_deref(), &body.master_password))),
             Err(r) => r,
         },
         ("POST", "/api/identities/switch") => match parse_json::<SwitchReq>(req) {
@@ -1330,6 +1346,13 @@ struct CreateIdentityReq {
 #[serde(rename_all = "camelCase")]
 struct DeviceSessionReq {
     identity_id: String,
+    session_epoch: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AutoLockReq {
+    minutes: i32,
     session_epoch: u64,
 }
 

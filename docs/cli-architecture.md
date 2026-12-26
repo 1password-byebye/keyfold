@@ -48,6 +48,8 @@ sas_code    = u32_be(HKDF-Expand(info = "keyfold/kfcli1/sas-code", len = 4)) % 1
 
 `kf auth` 通过 `create_session` 请求短期租约。请求包含 `vaults`、`items`、`allow`、`allowCommands` 和 `ttlSec`。宿主在内存中维护租约，批准后向调用方返回 `kfs_<64-hex>` 格式的令牌。客户端通过 `KEYFOLD_SESSION` 将令牌带入后续请求。桌面端可列出和吊销租约。
 
+需要授权的操作成功后，宿主重新开始桌面端的[空闲计时](architecture.md#桌面空闲锁定与浏览器解锁请求)。`status`、`lock`、`generate_password`、`list_sessions`、`revoke_session` 和失败的请求不计。空闲到期后保险库锁定，授权窗口和租约一并清除，下次请求需要重新授权。
+
 ## 字段引用
 
 ```text

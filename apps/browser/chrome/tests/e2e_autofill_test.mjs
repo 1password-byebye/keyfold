@@ -200,6 +200,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'keyfold-login-'));
 const vault = path.join(home, 'vault');
 const profile = path.join(home, 'Library/Application Support/Google/Chrome');
 const env = { ...process.env, HOME: home, KEYFOLD_VAULT_DIR: vault };
+const masterPassword = randomBytes(24).toString('hex');
 const out = process.env.KEYFOLD_TEST_SCREENSHOTS;
 let desktop, admin, ctx;
 try {
@@ -227,9 +228,9 @@ try {
       if (record === records[0]) await api('/api/items/default-account', { accountId: saved.id, domain });
     }
     await refreshAll();
-  }, { records: accounts.map(({ username, password, totpSecret }) => ({ username, password, totpSecret })),
-    masterPassword: randomBytes(24).toString('hex') });
-  await app.click('#tbChromeBadge');
+  }, { records: accounts.map(({ username, password, totpSecret }) => ({ username, password, totpSecret })), masterPassword });
+  await app.click('#sideSettings');
+  await app.click('[data-settings-page=chromeBridge]');
   await app.click('[data-browser=chrome]');
   await app.click('#btnInstallExtension');
   await app.waitForSelector('#copyExtensionPath');
@@ -241,6 +242,15 @@ try {
   });
   const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const popupUrl = new URL('../popup/popup.html', worker.url()).href;
+  // Chrome can report the title but not the icon, so record the icon that the worker sets.
+  await worker.evaluate(() => {
+    const { setIcon } = chrome.action;
+    chrome.action.setIcon = (details) => { globalThis.toolbarIcon = details.path[16]; return setIcon.call(chrome.action, details); };
+  });
+  const toolbarShows = (icon, title) => until(async () => {
+    const shown = await worker.evaluate(async () => [globalThis.toolbarIcon, await chrome.action.getTitle({})]);
+    return shown[0] === '/icons/' + icon && title.test(shown[1]);
+  }, 'The toolbar should show ' + icon);
   const welcome = await until(() => ctx.pages().find((p) => p.url() === popupUrl + '#connect'),
     'Installation must open a connection page');
   welcome.setDefaultTimeout(9500);
@@ -274,6 +284,7 @@ try {
   await popup.fill('#pairInput', code);
   await popup.click('#submitCode');
   await popup.waitForSelector('#unlockedView:visible');
+  await toolbarShows('icon16.png', /^Keyfold$/);
   await app.waitForSelector('#extensionConnection.ok');
   await app.waitForSelector('#desktopCode', { state: 'hidden' });
   await app.evaluate(() => api('/api/chrome/forget', {}));
@@ -444,16 +455,58 @@ try {
   await until(showsAccounts, 'Expected an open account picker');
   await app.evaluate(() => api('/api/identities/lock', {}));
   await until(async () => !await showsAccounts(), 'Lock did not clear the open picker');
-  await checkUnavailable(site, /已锁定|is locked/);
+  await toolbarShows('locked16.png', /已锁定/);
+  await checkUnavailable(site, /解锁后即可使用/);
   console.log('PASS different hostname, open picker on lock, and locked vault do not offer an account');
-  const locked = await ctx.newPage();
-  await locked.goto(popupUrl);
+
+  // Unlock from the page. The browser only asks, and the password is typed in the desktop app.
+  const unlockDesktop = async () => {
+    await app.waitForFunction(() => document.activeElement?.id === 'unlockPassword');
+    await app.fill('#unlockPassword', masterPassword);
+    await app.press('#unlockPassword', 'Enter');
+    await app.waitForFunction(() => state?.isUnlocked);
+  };
+  await app.evaluate(() => document.activeElement?.blur());
+  const unlockButton = await until(async () => (await cdp.send('Accessibility.getFullAXTree')).nodes
+    .find((node) => node.role?.value === 'button' && /^解锁 Keyfold$/.test(node.name?.value)), 'Missing the unlock button');
+  if (out) await page.screenshot({ path: path.join(out, 'locked-picker.png') });
+  await clickButton(page, cdp, unlockButton);
+  await unlockDesktop();
+  await until(showsAccounts, 'The open picker should list the accounts after the unlock');
+  await toolbarShows('icon16.png', /^Keyfold$/);
+  console.log('PASS unlock from the page through the desktop, then the same picker shows the accounts');
+
+  // Opening the popup on a locked vault asks at once. It never offers a password field.
+  await app.evaluate(() => api('/api/identities/lock', {}).then(refreshAll));
+  await toolbarShows('locked16.png', /已锁定/);
+  await app.evaluate(() => document.activeElement?.blur());
+  const locked = await toolbar();
   await locked.waitForSelector('#lockedView:visible');
+  await until(async () => /桌面端输入主密码/.test(await locked.innerText('#lockedTitle')), 'The popup should point to the desktop');
   assert.equal(await locked.locator('input:visible').count(), 0);
   if (out) await locked.screenshot({ path: path.join(out, 'locked.png'), clip: { x: 0, y: 0, width: 392, height: 496 } });
+  await unlockDesktop();
+  await locked.waitForSelector('#unlockedView:visible');
+  console.log('PASS the popup asks for an unlock and opens by itself afterwards');
+
+  // One idle period for both sides. Use in the browser alone keeps the desktop open.
+  await app.evaluate(() => api('/api/auto-lock', { minutes: 1, sessionEpoch: state.sessionEpoch }));
+  await sleep(40000);
+  await locked.click('[data-tab=Security]');
+  assert.match(await locked.innerText('#autoLockValue'), /^1 /);
+  const used = Date.now();
+  await sleep(35000);
+  assert.equal(await app.evaluate(async () => (await api('/api/state')).isUnlocked), true, 'Use in the browser must restart the timer');
+  await locked.waitForSelector('#lockedView:visible', { timeout: 40000 });
+  assert(Date.now() - used > 58000, 'Polling must neither extend nor shorten the idle period');
+  await app.waitForSelector('#unlockScreen:not(.hidden)');
+  await toolbarShows('locked16.png', /已锁定/);
+  assert.equal(await locked.locator('input:visible').count(), 0);
+  console.log('PASS use in the browser restarts the idle timer, then both sides lock together');
   desktop.kill();
   await until(async () => /打开电脑上的|Open Keyfold/.test(await locked.innerText('#lockedTitle')),
     'Closing desktop did not switch to the offline screen');
+  await toolbarShows('locked16.png', /没有运行/);
   assert.equal(await locked.locator('input:visible').count(), 0);
   if (out) await locked.screenshot({ path: path.join(out, 'offline.png'), clip: { x: 0, y: 0, width: 392, height: 496 } });
 } finally {

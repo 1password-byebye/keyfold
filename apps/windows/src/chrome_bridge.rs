@@ -338,7 +338,7 @@ fn dispatch_bridge_rpc(
         vault.connect_browser(connection, session, req)
     } else {
         vault
-            .check_browser(connection)
+            .check_browser(connection, req["active"] == true)
             .and_then(|_| dispatch_authorized(vault, req, op))
     };
     match res {

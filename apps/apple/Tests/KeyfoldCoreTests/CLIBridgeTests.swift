@@ -178,6 +178,13 @@ import Testing
     #expect(getRedacted.stdout.contains("kf://Agent-Dev/Stripe%20Test/secret_key"))
     #expect(!getRedacted.stdout.contains(stripeSecret))
 
+    // An approved command counts as use of the vault. `status` needs no approval and does not.
+    vault.lastActive = .now - .seconds(200)
+    _ = try await runKF(["--json", "status"])
+    #expect(vault.lastActive.duration(to: .now) >= .seconds(200))
+    _ = try await runKF(["--json", "item", "get", "Stripe Test", "--vault", "Agent-Dev"])
+    #expect(vault.lastActive.duration(to: .now) < .seconds(100))
+
     let dbCreate = try await runKF([
         "--json", "item", "create", "--kind", "db", "--title", "LiteralDB",
         "--host", "db.example", "--database", "Sales%20Europe", "--vault", "Agent-Dev"

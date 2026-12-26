@@ -6,11 +6,14 @@
 | --- | --- | --- |
 | 应用图标 | [标准版](keyfold.svg) | 大于 24 px 时用三圈指纹，保留冰瓷白底与钴蓝锁孔 |
 | 小图标 | [小图版](keyfold-small.svg) | 16–24 px 用两圈指纹，按显示尺寸选择，Retina 屏按点数选择 |
+| 扩展锁定状态 | [标准版](keyfold-locked.svg) · [小图版](keyfold-locked-small.svg) | 浏览器扩展未就绪时使用。工具栏各尺寸用小图版，弹窗用标准版 |
 | 透明底标志 | [标准版](keyfold-mark.svg) · [小图版](keyfold-mark-small.svg) | 在浅底直接使用，深色底可用其透明度蒙版显示纯白图形 |
 | 横版标志 | [浅色背景](keyfold-horizontal.svg) · [深色背景](keyfold-horizontal-dark.svg) | 保留图标与字标之间的距离，等比缩放 |
 | 独立字标 | [Keyfold](keyfold-wordmark.svg) | 文字已转为路径，无需安装字体 |
 
 指纹由 `#53678D` 经过 `#1B3459` 渐变至 `#0D1B38`，锁孔用 `#1865FA`。冰瓷白底从 `#FFFFFF` 经过 `#F2F6FF` 和 `#DCE8FC` 过渡至 `#B6CCEF`。
+
+锁定状态的指纹淡化为 `#8B9AB4`，去掉锁孔，右下角加一把 `#0D1B38` 挂锁，底板从 `#FFFFFF` 经过 `#F3F5F9` 过渡至 `#D5DCE8`。扩展管理页和其他平台不使用这组图标。
 
 iOS 主屏幕的深色与着色图标由标准版去掉底板后重新着色，底色交给系统绘制。深色版指纹从 `#F2F6FF` 渐变至 `#A9C0E6`，锁孔用 `#3D7FFF`。着色版是灰度图，锁孔为纯白，因此系统着色时锁孔最亮。
 
@@ -18,7 +21,7 @@ macOS 使用 Icon Composer 文档 `apps/apple/KeyfoldMac/App/AppIcon.icon`，指
 
 ## 更新资源
 
-编辑 `keyfold.svg`、`keyfold-small.svg` 和 `keyfold-wordmark.svg` 三份母版。保留指纹、锁孔和底板的路径 ID。在仓库根目录运行以下命令，Sharp 只用于生成资源。
+编辑 `keyfold.svg`、`keyfold-small.svg`、`keyfold-wordmark.svg`，以及 `keyfold-locked.svg` 和 `keyfold-locked-small.svg` 这五份母版。保留指纹、锁孔和底板的路径 ID。在仓库根目录运行以下命令，Sharp 只用于生成资源。
 
 ```sh
 tools_dir=$(mktemp -d)

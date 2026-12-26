@@ -616,12 +616,15 @@ public final class MacCLIBridge: ObservableObject {
             }
         }
 
-        guard vault.isUnlocked else {
+        guard vault.stayUnlocked(active: false) else {
             throw CLIError.simple(.vaultLocked)
         }
 
         let scope = effectiveScope(lease: activeLease)
-        return try executeAuthorizedVaultOp(vault: vault, op: op, request: request, scope: scope, actor: actorLabel)
+        let data = try executeAuthorizedVaultOp(vault: vault, op: op, request: request, scope: scope, actor: actorLabel)
+        // An approved command or agent is at work, so its successful reads count as use.
+        vault.stayUnlocked(active: true)
+        return data
     }
 
     private func classifyOperation(op: String, request: BrowserJSON) -> (CLIOperationTier, String) {

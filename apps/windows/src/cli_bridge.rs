@@ -578,12 +578,15 @@ fn dispatch_cli_rpc<W: Write>(
         vault.touch_cli_interactive();
     }
 
-    if !vault.is_unlocked() {
+    if !vault.stay_unlocked(false) {
         return Err(CliRpcErr::code("vault_locked"));
     }
 
     let scope = vault.effective_cli_scope(active_lease.as_ref());
-    execute_vault_op(vault, op, req, &scope, &actor)
+    let data = execute_vault_op(vault, op, req, &scope, &actor)?;
+    // An approved command or agent is at work, so its successful reads count as use.
+    vault.stay_unlocked(true);
+    Ok(data)
 }
 
 fn classify_op(op: &str, req: &Value) -> (CliTier, &'static str) {
@@ -1626,6 +1629,43 @@ mod tests {
         assert_eq!(env["DB_NAME"], "Sales%20Europe");
         assert!(env["DATABASE_URL"].ends_with("/Sales%2520Europe"));
         assert_eq!(detail["devMeta"]["databaseName"], env["DB_NAME"]);
+    }
+
+    #[test]
+    fn approved_commands_restart_the_idle_period_and_status_does_not() {
+        let dir = std::env::temp_dir().join(format!("kf-cli-idle-{}", uuid::Uuid::new_v4()));
+        let vault = VaultController::open(dir.clone(), None, None).unwrap();
+        vault.create_identity("CLI", crate::models::IdentityGlyph::User, "win-cli-idle-pw-2026!").unwrap();
+        vault.update_cli_settings(crate::cli_access::CliSettings { enabled: true, ..Default::default() }).unwrap();
+        let hello = keyfold_native_host::tunnel::PendingClientHandshake::initiate_cli().unwrap();
+        let mut session = TunnelSession::accept_cli_handshake(&hello.client_epk_b64, &hello.client_nonce_b64)
+            .unwrap().session;
+        let mut call = |op: &str, extra: Value| {
+            let mut req = json!({"op": op});
+            for (key, value) in extra.as_object().unwrap() { req[key] = value.clone(); }
+            dispatch_cli_rpc(&vault, &req, "1", op, &mut session, &mut Vec::new(), None).map_err(|e| e.code)
+        };
+        vault.grant_cli_interactive_window(600, true);
+
+        vault.set_idle_secs(200);
+        call("status", json!({})).unwrap();
+        call("item_get", json!({"item": "missing"})).unwrap_err();
+        assert!(vault.idle_secs() >= 200);
+        call("item_list", json!({})).unwrap();
+        assert!(vault.idle_secs() < 5);
+
+        // The same holds for an agent lease, which ends with the session once it is idle.
+        let (token, _) = vault.create_cli_lease("agent".into(), None, None,
+            ["list".to_string()].into(), std::collections::BTreeSet::new(), 3600).unwrap();
+        vault.set_idle_secs(200);
+        call("item_list", json!({"sessionToken": token})).unwrap();
+        assert!(vault.idle_secs() < 5);
+        vault.set_idle_secs(300);
+        assert_eq!(call("item_list", json!({"sessionToken": token})).unwrap_err(), "vault_locked");
+        assert_eq!(call("item_list", json!({"sessionToken": token})).unwrap_err(), "session_invalid");
+        assert!(!vault.is_unlocked());
+        drop(vault);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

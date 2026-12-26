@@ -9,7 +9,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <img src="../icons/icon128.png" alt="" class="brand-icon" />
+      <img id="brandIcon" src="../icons/locked128.png" alt="" class="brand-icon" />
       <div>
         <div class="brand-title">Keyfold</div>
         <div id="channelPill" class="channel-pill" data-i18n="chrome.channelChecking">正在检查连接…</div>
@@ -33,11 +33,15 @@
 
   <main id="lockedView" class="view hidden" aria-live="polite">
     <div class="hero">
-      <img src="../icons/icon128.png" alt="" class="hero-icon" />
+      <img src="../icons/locked128.png" alt="" class="hero-icon" />
       <h1 id="lockedTitle"></h1>
       <p id="lockedSub"></p>
     </div>
-    <div class="card connect-card">
+    <div id="unlockActions" class="hidden">
+      <button id="btnUnlock" class="btn primary" data-i18n="app.unlock">解锁</button>
+      <button id="btnUnlockPassword" class="btn link" data-i18n="bridge.unlockWithPassword">用主密码解锁</button>
+    </div>
+    <div id="connectCard" class="card connect-card">
       <div id="pairCode" class="hidden" aria-live="polite"></div>
       <form id="pairForm" class="hidden" autocomplete="off">
         <input id="pairInput" class="input" type="text" inputmode="numeric" autocomplete="off"
@@ -152,13 +156,9 @@
         </button>
         <div class="row-between">
           <span class="field-label" style="margin:0" data-i18n="chrome.autoLock">空闲自动锁定</span>
-          <select id="autoLockSelect" class="input" style="width:120px;padding:6px 8px">
-            <option value="1">1 min</option>
-            <option value="5">5 min</option>
-            <option value="15">15 min</option>
-            <option value="30">30 min</option>
-          </select>
+          <strong id="autoLockValue"></strong>
         </div>
+        <p id="autoLockHelp" class="muted-sm" data-i18n="chrome.autoLockDesktop">到桌面端的「身份与安全」中更改时长。</p>
         <button id="btnLockNow" class="btn danger" style="margin-top:12px" data-i18n="app.lockNow">立即锁定</button>
       </div>
     </section>

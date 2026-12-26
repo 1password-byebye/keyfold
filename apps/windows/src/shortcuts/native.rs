@@ -10,7 +10,7 @@ use serde_json::Value;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey,
+    INPUT, INPUT_MOUSE, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, SendInput, UnregisterHotKey,
     VK_OEM_1, VK_OEM_2, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7,
     VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS,
 };
@@ -65,6 +65,24 @@ fn window_pid(window: HWND) -> Option<u32> {
     (pid != 0 && String::from_utf16_lossy(&title).starts_with("Keyfold for Windows")).then_some(pid)
 }
 
+pub(super) fn foreground() -> usize {
+    unsafe { GetForegroundWindow() as usize }
+}
+
+/// Windows lets a process take the foreground only right after it handled input. A request from
+/// the browser arrives over a pipe, so send an empty mouse event first. It moves and clicks nothing.
+/// If Windows still refuses, the taskbar button flashes and the window waits for the user.
+pub(super) fn activate(window: usize) {
+    let window = window as HWND;
+    // SAFETY: Win32 validates the handle. INPUT is plain data, and zero is a valid mouse event.
+    unsafe {
+        let input = INPUT { r#type: INPUT_MOUSE, ..std::mem::zeroed() };
+        SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
+        if IsIconic(window) != 0 { ShowWindowAsync(window, SW_RESTORE); }
+        SetForegroundWindow(window);
+    }
+}
+
 impl Window {
     pub(super) fn focus(&mut self, recording: bool) {
         self.recording = None;
@@ -81,13 +99,9 @@ impl Window {
             && self.handle == unsafe { GetForegroundWindow() } as usize
     }
 
-    fn show(&self, port: u16, suffix: &str) {
-        let window = self.handle as HWND;
-        if self.handle != 0 && window_pid(window) == Some(self.pid) {
-            unsafe {
-                if IsIconic(window) != 0 { ShowWindowAsync(window, SW_RESTORE); }
-                SetForegroundWindow(window);
-            }
+    pub(super) fn show(&self, port: u16, suffix: &str) {
+        if self.handle != 0 && window_pid(self.handle as HWND) == Some(self.pid) {
+            activate(self.handle);
         } else {
             // A reopened app must still present its existing cookie. Never replay the bootstrap.
             crate::platform_win::launch_desktop_window(&format!("http://127.0.0.1:{port}/{suffix}"));

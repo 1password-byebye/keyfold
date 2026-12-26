@@ -561,6 +561,7 @@
   let popoverMode = null; // 'strip' while collapsed to one suggestion, 'list' when expanded
   let popoverHtml = '';
   let pickerRequest = 0;
+  let awaitingUnlock = false; // the list says that the desktop is verifying the user
   let sessionTimer;
   let capture = null; // the save or update offer on screen
 
@@ -609,6 +610,7 @@
     popoverOpen = false;
     popoverMode = null;
     popoverHtml = '';
+    awaitingUnlock = false;
     badgeBtn.setAttribute('aria-expanded', 'false');
     dismiss(popoverEl);
   }
@@ -669,6 +671,36 @@
     return filled ? 'filled' : 'noFields';
   }
 
+  function popoverHead(domain) {
+    return `<div class="kf-pop-head">${SMALL_ICON_SVG}<span>${escHtml(domain || 'Keyfold')}</span></div>`;
+  }
+
+  // The desktop verifies the user in its own window. A web page could imitate a password
+  // field, so Keyfold never shows one here.
+  function renderLocked({ domain, state, canUnlock, unlock }) {
+    awaitingUnlock = Boolean(unlock);
+    const message = state !== 'locked' ? tr('bridge_openPopup', '请点击工具栏中的 Keyfold 连接电脑')
+      : unlock === 'prompting' ? tr('bridge_unlockPromptingHint', '请在系统窗口中确认。')
+      : unlock === 'window' ? tr('bridge_unlockWindow', '请在桌面端输入主密码')
+      : canUnlock ? tr('bridge_unlockHint', '解锁后即可使用已保存的账号。')
+      : tr('chrome_content_lockedHint', '请在电脑上解锁 Keyfold');
+    renderPopover('list', `${popoverHead(domain)}<div class="kf-note" role="status">${escHtml(message)}</div>
+      ${canUnlock && !unlock ? `<div class="kf-pop-foot">
+        <button class="kf-gen-btn" type="button" data-action="unlock">
+          ${kfIcon('lock', 18)}
+          ${escHtml(tr('bridge_unlockAction', '解锁 Keyfold'))}
+        </button>
+      </div>` : ''}`);
+  }
+
+  async function unlockDesktop() {
+    const request = ++pickerRequest;
+    const { data } = await sendBg({ type: 'CONTENT_UNLOCK', userGesture: true });
+    if (request !== pickerRequest || !popoverOpen) return;
+    if (data?.locked === false) return openPopoverForActiveInput();
+    renderLocked({ domain: location.hostname, state: 'locked', unlock: data?.unlock });
+  }
+
   async function openPopoverForActiveInput(compact = false) {
     const input = activeInput;
     if (!isVisibleInput(input)) return;
@@ -676,7 +708,7 @@
     clearTimeout(toastTimer);
     dismiss(toastEl);
     const otpOnly = isOtpInput(input);
-    const resp = await sendBg({ type: 'CONTENT_QUERY_DOMAIN', otpOnly });
+    const resp = await sendBg({ type: 'CONTENT_QUERY_DOMAIN', otpOnly, userGesture: !compact });
     if (request !== pickerRequest || input !== activeInput || !isVisibleInput(input)) return;
 
     const data = resp.data || {};
@@ -685,13 +717,12 @@
     // the fill button or an account before any secret leaves the worker.
     if (compact && !accounts.length) return closePopover();
 
-    const head = `<div class="kf-pop-head">${SMALL_ICON_SVG}<span>${escHtml(data.domain || 'Keyfold')}</span></div>`;
-    if (!resp.ok || data.blocked || data.locked) {
-      const message = data.locked ? (data.state === 'locked'
-        ? tr('chrome_content_lockedHint', '请在电脑上解锁 Keyfold')
-        : tr('bridge_openPopup', '请点击工具栏中的 Keyfold 连接电脑')) : data.message || resp.error;
-      return renderPopover('list', `${head}<div class="kf-note${data.locked ? '' : ' danger'}">${escHtml(message)}</div>`);
+    if (data.locked) return renderLocked(data);
+    const head = popoverHead(data.domain);
+    if (!resp.ok || data.blocked) {
+      return renderPopover('list', `${head}<div class="kf-note danger">${escHtml(data.message || resp.error)}</div>`);
     }
+    awaitingUnlock = false;
 
     watchSession(data.viewToken);
     const continuing = data.previousId && (otpOnly || !findPairedUsernameInput(input));
@@ -779,6 +810,7 @@
     const input = activeInput;
     const { itemId, action } = button.dataset;
     if (!(itemId || action) || !isVisibleInput(input)) return;
+    if (action === 'unlock') return unlockDesktop();
     closePopover();
     if (action === 'generate') return fillGeneratedPassword(input);
     try {
@@ -1062,6 +1094,10 @@
         return true;
       }
       sendResponse({ otpOnly });
+      return false;
+    }
+    if (msg?.type === 'KEYFOLD_UNLOCK_ENDED') {
+      if (awaitingUnlock) openPopoverForActiveInput();
       return false;
     }
     if (msg?.type === 'KEYFOLD_FILL_FROM_POPUP' && msg.origin === location.origin) {

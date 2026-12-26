@@ -524,6 +524,30 @@
   "bridge_setup": {
     "message": "在桌面端打开「浏览器扩展」，选择这个浏览器，按提示完成安装。"
   },
+  "bridge_unlockAction": {
+    "message": "解锁 Keyfold"
+  },
+  "bridge_unlockHint": {
+    "message": "解锁后即可使用已保存的账号。"
+  },
+  "bridge_unlockPrompting": {
+    "message": "正在等待验证"
+  },
+  "bridge_unlockPromptingHint": {
+    "message": "请在系统窗口中确认。"
+  },
+  "bridge_unlockTitle": {
+    "message": "Keyfold 已锁定"
+  },
+  "bridge_unlockWindow": {
+    "message": "请在桌面端输入主密码"
+  },
+  "bridge_unlockWindowHint": {
+    "message": "Keyfold 窗口已打开。"
+  },
+  "bridge_unlockWithPassword": {
+    "message": "用主密码解锁"
+  },
   "bridge_unverified": {
     "message": "无法确认连接"
   },
@@ -538,6 +562,12 @@
   },
   "chrome_autoLock": {
     "message": "空闲自动锁定"
+  },
+  "chrome_autoLockDesktop": {
+    "message": "到桌面端的「身份与安全」中更改时长。"
+  },
+  "chrome_autoLockHint": {
+    "message": "电脑、浏览器和命令行都没有使用 Keyfold，到时间就会自动锁定。"
   },
   "chrome_autoLockMin": {
     "message": "{count} 分钟"
@@ -679,6 +709,18 @@
   },
   "chrome_tabVault": {
     "message": "保险库"
+  },
+  "chrome_tipAccounts": {
+    "message": "Keyfold，此网站有 {count} 个账号"
+  },
+  "chrome_tipConnect": {
+    "message": "Keyfold 尚未连接桌面端"
+  },
+  "chrome_tipLocked": {
+    "message": "Keyfold 已锁定，点按解锁"
+  },
+  "chrome_tipOffline": {
+    "message": "Keyfold 桌面端没有运行"
   },
   "chrome_unavailable": {
     "message": "此页面无法填写"

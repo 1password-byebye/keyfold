@@ -2352,6 +2352,7 @@ function renderChromeBridgePanel(det) {
 // Prompt on a foreground visit, never on render or the lock event itself.
 let automaticUnlockSession = null;
 let deviceUnlockPending = false;
+let browserUnlockSession = null; // a paired browser asked for Windows Hello in this session
 
 function deviceUnlockAvailable() {
   const quick = state?.quickUnlock;
@@ -2370,6 +2371,7 @@ async function requestDeviceUnlock(automatic = true) {
   // Windows Hello takes focus. Record the attempt before the native dialog
   // opens so focus restoration, cancellation or polling cannot open it again.
   automaticUnlockSession = sessionEpoch;
+  browserUnlockSession = null;
   deviceUnlockPending = true;
   $('btnUnlockSubmit').disabled = true;
   $('unlockErr').textContent = '';
@@ -2385,6 +2387,21 @@ async function requestDeviceUnlock(automatic = true) {
   } finally {
     deviceUnlockPending = false;
     $('btnUnlockSubmit').disabled = false;
+  }
+}
+
+// The window may still be on its way to the front, so the prompt waits for focus.
+async function showBrowserUnlock(device) {
+  if (state?.isUnlocked) clearLockedWorkspace();
+  else closeSettings();
+  await refreshAll();
+  if (!state || state.isUnlocked) return;
+  automaticUnlockSession = state.sessionEpoch;
+  if (device) {
+    browserUnlockSession = state.sessionEpoch;
+    await requestDeviceUnlock(false);
+  } else {
+    $('unlockPassword').focus();
   }
 }
 
@@ -2418,6 +2435,28 @@ function deviceUnlockSettings(quick) {
     <div class="setting-row"><span class="setting-label"><small>${esc(t(quick.editable ? 'quick.hint' : 'quick.passwordFirst'))}</small></span></div>`);
 }
 
+function autoLockSettings() {
+  const choices = state.autoLockChoices.map(count =>
+    `<option value="${count}" ${count === state.autoLockMinutes ? 'selected' : ''}>${esc(t('chrome.autoLockMin', { count }))}</option>`).join('');
+  return `<label class="setting-row">
+    ${settingLabel('timer', 'chrome.autoLock', t('chrome.autoLockHint'))}
+    <select id="autoLockMinutes">${choices}</select>
+  </label>`;
+}
+
+async function saveAutoLock() {
+  const select = $('autoLockMinutes');
+  const { sessionEpoch } = state;
+  select.disabled = true;
+  try {
+    await api('/api/auto-lock', { minutes: Number(select.value), sessionEpoch });
+  } catch (e) {
+    if (state?.sessionEpoch === sessionEpoch) showToast(e.message);
+  } finally {
+    await refreshAll();
+  }
+}
+
 async function saveDeviceUnlock() {
   const toggle = $('helloEnabled');
   const hours = $('helloHours');
@@ -2443,7 +2482,7 @@ function renderIdentitySecurity(det) {
   det.innerHTML = `<div class="detail-wrap">
     ${settingsTitle('win.navSecurity', t('desktop.securityIntro', { name: p.displayName }))}
     ${deviceUnlockSettings(state.quickUnlock)}
-    ${settingsGroup('settings.protection',
+    ${settingsGroup('settings.protection', autoLockSettings() +
       settingLink('key', 'auth.changePassword', 'id="secChangePw"', t('app.edit'), t('auth.changePasswordSub')) +
       settingLink('creditcard', 'settings.kit', 'id="secViewKit"', t('desktop.view'), t('settings.kitHint')))}
     ${settingsGroup('desktop.trusted', `
@@ -2466,6 +2505,7 @@ function renderIdentitySecurity(det) {
 
   $('helloEnabled')?.addEventListener('change', saveDeviceUnlock);
   $('helloHours')?.addEventListener('change', saveDeviceUnlock);
+  $('autoLockMinutes')?.addEventListener('change', saveAutoLock);
   $('secManageVaults')?.addEventListener('click', openVaultManagerModal);
   $('secChangePw')?.addEventListener('click', openChangePasswordModal);
   $('secViewKit')?.addEventListener('click', openEmergencyKitModal);
@@ -4676,6 +4716,8 @@ function applyShortcuts(next) {
     else refreshAll();
   } else if (next.event === 'settings' || next.event === 'settingsLocked') {
     openSettings();
+  } else if (next.event === 'unlock' || next.event === 'unlockPassword') {
+    showBrowserUnlock(next.event === 'unlock');
   } else if (next.event === 'quick') {
     focusSearch();
   } else if (next.event === 'capture' && recordingShortcut && document.hasFocus()) {
@@ -4743,12 +4785,24 @@ $('btnUnlockSyncHub')?.addEventListener('click', async () => {
   } catch (e) { showToast(e.message); await refreshAll(); }
 });
 
+const resumeDeviceUnlock = () =>
+  requestDeviceUnlock(!browserUnlockSession || browserUnlockSession !== state?.sessionEpoch);
 window.addEventListener('focus', () => {
   shortcutFocus();
   updateConnection();
-  requestDeviceUnlock();
+  resumeDeviceUnlock();
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) requestDeviceUnlock(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeDeviceUnlock(); });
+
+// The desktop process owns the idle timer. Report real use at most every 10 seconds.
+let reportedAt = 0;
+for (const type of ['pointerdown', 'keydown', 'wheel']) {
+  window.addEventListener(type, event => {
+    if (!event.isTrusted || !state?.isUnlocked || Date.now() - reportedAt < 10000) return;
+    reportedAt = Date.now();
+    api('/api/activity', {}).catch(() => {});
+  }, { capture: true, passive: true });
+}
 window.addEventListener('blur', stopRecordingShortcut);
 $('btnTbNew').addEventListener('click', () => openItemEditorModal(null));
 $('btnTbSync').addEventListener('click', () => { selectSettingsPage('syncCenter'); refreshAll(); });
@@ -4843,6 +4897,9 @@ window.addEventListener('keydown', (e) => {
   } else if (location.hash === '#search') {
     history.replaceState(null, '', '/');
     await focusSearch();
+  } else if (location.hash === '#password') {
+    history.replaceState(null, '', '/');
+    await showBrowserUnlock(false);
   }
   await requestDeviceUnlock();
 })();

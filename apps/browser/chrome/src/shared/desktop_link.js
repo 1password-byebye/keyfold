@@ -135,14 +135,16 @@ export class DesktopLink {
     return task;
   }
 
-  async #check({ request = false, retry = false, reset = false, code, attempt } = {}) {
+  // `unlock` asks the desktop to verify the user: 'device' or 'password'. `active` marks a
+  // request made by the user, which restarts the desktop's idle timer. Polls set neither.
+  async #check({ request = false, retry = false, reset = false, code, attempt, unlock, active } = {}) {
     if (retry) {
       this.#close();
       if (reset) await pairingStore((store) => store.delete('desktop'));
     }
     try {
       if (!this.#link?.tunnel.connected) {
-        if (!retry && !request && Date.now() < this.#retryAt) return { locked: true, state: this.#state };
+        if (!retry && !request && !unlock && Date.now() < this.#retryAt) return { locked: true, state: this.#state };
         this.#close();
         await this.#open();
       }
@@ -151,7 +153,7 @@ export class DesktopLink {
       // authorized tunnel needs no further reads from the system keychain.
       if (this.#link.authorized) {
         try {
-          const status = await tunnel.call('status');
+          const status = await tunnel.call('status', active ? { active } : {});
           if (status.desktopBridge === true && status.locked === false) {
             this.#link.supportsEndpointAddressEdit = status.supportsEndpointAddressEdit === true;
             return { ...status, state: 'ready' };
@@ -169,7 +171,8 @@ export class DesktopLink {
       const tag = confirm ? bytesToBase64(new Uint8Array(
         await crypto.subtle.sign('HMAC', key, this.#link.signing))) : proof;
       const reply = await tunnel.call('connect', {
-        clientId: profile.clientId, browser, proof: tag, request, pairByCode: true, confirm
+        clientId: profile.clientId, browser, proof: tag, request, pairByCode: true, confirm,
+        ...(unlock && profile.saved ? { unlock } : {})
       });
       if (reply.state !== 'ready') {
         const state = ['locked', 'pair', 'pending', 'disabled', 'revoked', 'denied', 'code', 'incorrect', 'cooldown']
@@ -186,7 +189,12 @@ export class DesktopLink {
           if (this.#link.local || profile.byCode) throw new Error('unverified');
           if (request) profile.requested = true;
         }
-        return { locked: true, state, sasCode: state === 'pending' ? tunnel.sasCode : null };
+        return {
+          locked: true, state, sasCode: state === 'pending' ? tunnel.sasCode : null,
+          canUnlock: state === 'locked' && Boolean(profile.saved),
+          // Older desktop apps ignore the request and leave this empty.
+          unlock: state === 'locked' && ['prompting', 'window'].includes(reply.unlock) ? reply.unlock : null
+        };
       }
       if (!profile.saved && !confirm && (!profile.requested || profile.byCode || this.#link.local)) {
         throw new Error('unverified');

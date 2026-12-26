@@ -20,6 +20,7 @@ pub mod passkey;
 pub mod password_gen;
 mod psl_rules;
 pub mod quick_unlock;
+pub mod session_lock;
 pub mod signing;
 pub mod totp;
 pub mod wrap_history;

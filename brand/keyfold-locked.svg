@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-labelledby="title description">
+  <title id="title">Keyfold 已锁定</title>
+  <desc id="description">淡化的指纹，右下角是一把合上的挂锁。</desc>
+  <defs>
+    <path id="tile" d="M82 0H174C200 0 212 0 225 6.6A56 56 0 0 1 249.4 31C256 44 256 56 256 82V174C256 200 256 212 249.4 225A56 56 0 0 1 225 249.4C212 256 200 256 174 256H82C56 256 44 256 31 249.4A56 56 0 0 1 6.6 225C0 212 0 200 0 174V82C0 56 0 44 6.6 31A56 56 0 0 1 31 6.6C44 0 56 0 82 0Z"/>
+    <path id="print" d="M35.33 137A96.5 96.5 0 0 0 36.5 122A91.5 91.5 0 0 1 202.03 68.22 M215.02 93.72A91.5 91.5 0 0 1 219.5 122A189.5 189.5 0 0 1 209.75 182 M49.09 172A120 120 0 0 0 60 122A68 68 0 0 1 163.02 63.71 M183.7 83A68 68 0 0 1 196 122A166 166 0 0 1 173.18 206 M62.34 197A143.5 143.5 0 0 0 83.5 122A44.5 44.5 0 0 1 172.5 122A142.5 142.5 0 0 1 132.01 221.5 M86 212C94 199 108 192 124 192"/>
+    <linearGradient id="bg" x1=".3" x2=".68" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset=".45" stop-color="#f3f5f9"/>
+      <stop offset="1" stop-color="#d5dce8"/>
+    </linearGradient>
+    <mask id="gap">
+      <rect width="256" height="256" fill="#fff"/>
+      <g fill="#000" stroke="#000" stroke-width="26" stroke-linejoin="round"><rect x="128" y="160" width="112" height="80" rx="18"/></g>
+      <path d="M155 164V142a29 29 0 0 1 58 0v22" fill="#000" stroke="#000" stroke-width="48"/>
+      <path d="M176 76H256V256H176Z" fill="#000"/>
+    </mask>
+  </defs>
+  <use href="#tile" fill="url(#bg)"/>
+  <use href="#print" mask="url(#gap)" stroke="#8b9ab4" stroke-width="12.5" stroke-linecap="round" fill="none"/>
+  <g id="padlock" fill="#0d1b38">
+    <rect x="128" y="160" width="112" height="80" rx="18"/>
+    <path d="M155 164V142a29 29 0 0 1 58 0v22" fill="none" stroke="#0d1b38" stroke-width="22"/>
+  </g>
+</svg>

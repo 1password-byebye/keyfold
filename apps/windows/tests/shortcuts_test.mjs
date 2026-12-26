@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../ui/app.js', import.meta.url), 'utf8');
 
 function desktop() {
-  let keydown;
+  const listeners = {};
   const calls = [];
   const nodes = new Map();
   function element(id) {
@@ -22,7 +22,7 @@ function desktop() {
     window: {
       KeyfoldIcons: { IDENTITY_GLYPH: {}, VAULT_GLYPH: {}, icon() {}, hydrate() {} },
       KeyfoldI18n: { init: () => new Promise(() => {}), t: key => key },
-      addEventListener(name, callback) { if (name === 'keydown') keydown = callback; },
+      addEventListener(name, callback) { (listeners[name] ||= []).push(callback); },
     },
     document: { querySelector() {}, querySelectorAll: () => [], getElementById: element, addEventListener() {} },
     setTimeout() {}, clearTimeout() {}, setInterval() {}
@@ -34,13 +34,14 @@ function desktop() {
       "{ action: 'globalLock', code: 0x34c, global: true }, { action: 'sync', code: 0 }] };" +
       "doLock = () => calls.push('lock'); openItemEditorModal = () => calls.push('new');" +
       "refreshAll = () => calls.push('refresh'); closeModal = () => calls.push('close');");
+  const fire = (name, event = {}) => listeners[name].forEach(callback => callback(event));
   const press = (key, flags = {}) => {
     let prevented = false;
-    keydown({key, code: 'Key' + key.toUpperCase(), ctrlKey: true, ...flags,
+    fire('keydown', {key, code: 'Key' + key.toUpperCase(), ctrlKey: true, ...flags,
       preventDefault() { prevented = true; }, stopPropagation() {}});
     return prevented;
   };
-  return { run, press, calls, element };
+  return { run, press, fire, calls, element };
 }
 
 test('Ctrl+comma and the native event navigate the workspace and remember the last unlocked category', () => {
@@ -231,4 +232,52 @@ test('foreground guard leaves typing, settings, expired credentials and hidden p
   element('unlockIdentitySelect').value = 'q';
   await run("state.selectedProfileId = 'q'; state.sessionEpoch = 10; requestDeviceUnlock()");
   assert.deepEqual(calls.slice(4), ['/api/identities/device-unlock', 'q', 10, 'refresh']);
+});
+
+test('a browser request starts Hello once the window has focus, even after an earlier cancel', async () => {
+  const { run, fire, calls } = lockedDesktop();
+  run('shortcutFocus = updateConnection = () => {}; automaticUnlockSession = 9; document.hasFocus = () => false');
+  await run('showBrowserUnlock(true)');
+  assert.deepEqual(calls, ['refresh']);
+  run('document.hasFocus = () => true');
+  fire('focus');
+  await new Promise(setImmediate);
+  assert.deepEqual(calls.slice(1), ['/api/identities/device-unlock', 'p', 9, 'refresh']);
+  fire('focus');
+  assert.equal(calls.length, 5);
+});
+
+test('a browser request for the master password focuses the field and never starts Hello', async () => {
+  const { run, fire, calls } = lockedDesktop();
+  run('shortcutFocus = updateConnection = () => {}');
+  run("applyShortcuts({ ...shortcuts, revision: 2, event: 'unlockPassword' })");
+  await new Promise(setImmediate);
+  fire('focus');
+  assert.deepEqual(calls, ['refresh', 'focus:unlockPassword']);
+});
+
+test('only real input in an unlocked window restarts the idle period, at most every 10 seconds', () => {
+  const { run, fire, calls } = desktop();
+  run("api = async path => { calls.push(path) }; now = 50000; Date = class extends Date { static now() { return now } }");
+  fire('wheel', { isTrusted: false });
+  fire('pointerdown', { isTrusted: true });
+  fire('wheel', { isTrusted: true });
+  assert.deepEqual(calls, ['/api/activity']);
+  run('now = 60000');
+  fire('wheel', { isTrusted: true });
+  run('now = 90000; state.isUnlocked = false');
+  fire('pointerdown', { isTrusted: true });
+  assert.deepEqual(calls, ['/api/activity', '/api/activity']);
+});
+
+test('the idle setting offers the choices the desktop supports and saves the selected one', async () => {
+  const { run, element, calls } = desktop();
+  run("Object.assign(state, { autoLockChoices: [1, 5, 15, 30], autoLockMinutes: 15 });" +
+      "api = async (path, body) => { calls.push(path, body.minutes, body.sessionEpoch) }");
+  const html = run('autoLockSettings()');
+  assert.equal(html.match(/<option/g).length, 4);
+  assert.match(html, /value="15" selected/);
+  element('autoLockMinutes').value = '30';
+  await run('saveAutoLock()');
+  assert.deepEqual(calls, ['/api/auto-lock', 30, 6, 'refresh']);
 });

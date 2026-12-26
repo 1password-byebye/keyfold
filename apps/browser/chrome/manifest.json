@@ -7,7 +7,6 @@
   "description": "__MSG_extDescription__",
   "permissions": [
     "storage",
-    "alarms",
     "activeTab",
     "nativeMessaging",
     "clipboardRead",
@@ -29,14 +28,12 @@
     }
   },
   "action": {
-    "default_title": "Keyfold · 所有钥匙，一处收纳",
+    "default_title": "__MSG_chrome_tipLocked__",
     "default_popup": "popup/popup.html",
     "default_icon": {
-      "16": "icons/icon16.png",
-      "24": "icons/icon24.png",
-      "32": "icons/icon32.png",
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
+      "16": "icons/locked16.png",
+      "24": "icons/locked24.png",
+      "32": "icons/locked32.png"
     }
   },
   "background": {

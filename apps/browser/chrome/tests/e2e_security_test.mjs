@@ -1667,7 +1667,7 @@ async function testBusyPasskeyPrompt() {
 
 async function testBackgroundPasskeyCreateForwardsVerifiedOrigin() {
   const bg = fs.readFileSync(path.join(__dirname, '../src/background.js'), 'utf8');
-  const start = bg.indexOf("callBackend('passkey_create',");
+  const start = bg.indexOf("callForUser('passkey_create',");
   assert.ok(start >= 0, 'passkey_create call must exist in background.js');
   const snippet = bg.slice(start, start + 400);
   assert.ok(
@@ -1688,6 +1688,35 @@ async function testBackgroundPasskeyCreateForwardsVerifiedOrigin() {
   assert.equal(subPort.ok, true);
   assert.equal(subPort.origin, 'https://login.example.com:8443');
   assert.equal(subPort.domain, 'login.example.com');
+}
+
+// The desktop owns the idle timer. Background reads must never look like the user's own actions,
+// and the toolbar must look locked until the desktop has confirmed otherwise.
+async function testLockedStateAndActivityReporting() {
+  const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const manifest = JSON.parse(read('manifest.json'));
+  assert.ok(!manifest.permissions.includes('alarms'));
+  for (const icon of Object.values(manifest.action.default_icon)) {
+    assert.match(icon, /^icons\/locked\d+\.png$/);
+    assert.ok(fs.existsSync(path.join(__dirname, '..', icon)));
+  }
+  const bg = read('src/background.js');
+  for (const [, icon] of bg.matchAll(/'(\/icons\/[^']+)'/g)) {
+    assert.ok(fs.existsSync(path.join(__dirname, '..', icon)), icon);
+  }
+  for (const op of ['query_domain', 'check_capture', 'passkey_query', 'status']) {
+    if (op !== 'status') assert.ok(!bg.includes(`callForUser('${op}'`), `${op} runs without the user`);
+    assert.ok(bg.includes(`callBackend('${op}'`));
+  }
+  const poll = bg.slice(bg.indexOf('function watchDesktop()'), bg.indexOf('let unlocking'));
+  assert.ok(poll.includes("callBackend('status')") && !poll.includes('active'));
+  const unlock = bg.slice(bg.indexOf("case 'CONTENT_UNLOCK'"), bg.indexOf("case 'CONTENT_REQUEST_FILL'"));
+  assert.ok(unlock.includes('user_gesture_required') && unlock.includes('tab_context_required'));
+  // The desktop is the only place that accepts the master password.
+  const popup = read('popup/popup.html');
+  const locked = popup.slice(popup.indexOf('id="lockedView"'), popup.indexOf('id="welcomeDone"'));
+  assert.deepEqual(locked.match(/<input[^>]*id="[^"]+"/g)?.map((tag) => tag.match(/id="([^"]+)"/)[1]), ['pairInput']);
+  assert.ok(!locked.includes('type="password"'));
 }
 
 async function testPopupResolvedEndpointQuickCopyAndServerEditor() {
@@ -1801,6 +1830,7 @@ async function testPopupResolvedEndpointQuickCopyAndServerEditor() {
 
 await testPopupResolvedEndpointQuickCopyAndServerEditor();
 await testBackgroundPasskeyCreateForwardsVerifiedOrigin();
+await testLockedStateAndActivityReporting();
 await testBusyPasskeyPrompt();
 await testPopupOtpEditor();
 await testPopupSecureNotePasswordAndProtectedUsername();

@@ -524,6 +524,30 @@
   "bridge_setup": {
     "message": "在桌面版開啟「瀏覽器擴充功能」，選擇這個瀏覽器，依提示完成安裝。"
   },
+  "bridge_unlockAction": {
+    "message": "解鎖 Keyfold"
+  },
+  "bridge_unlockHint": {
+    "message": "解鎖後即可使用已儲存的帳號。"
+  },
+  "bridge_unlockPrompting": {
+    "message": "正在等待驗證"
+  },
+  "bridge_unlockPromptingHint": {
+    "message": "請在系統視窗中確認。"
+  },
+  "bridge_unlockTitle": {
+    "message": "Keyfold 已鎖定"
+  },
+  "bridge_unlockWindow": {
+    "message": "請在桌面版輸入主密碼"
+  },
+  "bridge_unlockWindowHint": {
+    "message": "Keyfold 視窗已開啟。"
+  },
+  "bridge_unlockWithPassword": {
+    "message": "用主密碼解鎖"
+  },
   "bridge_unverified": {
     "message": "無法確認連線"
   },
@@ -538,6 +562,12 @@
   },
   "chrome_autoLock": {
     "message": "閒置自動鎖定"
+  },
+  "chrome_autoLockDesktop": {
+    "message": "到桌面版的「身分與安全」中變更時間。"
+  },
+  "chrome_autoLockHint": {
+    "message": "電腦、瀏覽器和命令列都沒有使用 Keyfold，時間一到就會自動鎖定。"
   },
   "chrome_autoLockMin": {
     "message": "{count} 分鐘"
@@ -679,6 +709,18 @@
   },
   "chrome_tabVault": {
     "message": "保險庫"
+  },
+  "chrome_tipAccounts": {
+    "message": "Keyfold，此網站有 {count} 個帳號"
+  },
+  "chrome_tipConnect": {
+    "message": "Keyfold 尚未連線到桌面版"
+  },
+  "chrome_tipLocked": {
+    "message": "Keyfold 已鎖定，點一下解鎖"
+  },
+  "chrome_tipOffline": {
+    "message": "Keyfold 桌面版沒有執行"
   },
   "chrome_unavailable": {
     "message": "此頁面無法填入"

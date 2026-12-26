@@ -445,6 +445,9 @@ input[type="checkbox"] { accent-color: var(--action); }
 #lockedView h1 { margin: 16px auto 8px; }
 #lockedView p, #migrationCard p { font-size: 13px; line-height: 1.55; }
 .connect-card { text-align: center; padding: 18px; }
+#unlockActions { display: grid; gap: 6px; }
+#unlockActions .btn.primary { padding: 12px; font-size: 14px; }
+#autoLockHelp { margin: 6px 0 0; }
 #connectHelp { margin: 0 0 16px; color: var(--sub); }
 #pairCode { margin-bottom: 10px; font-size: 29px; letter-spacing: .14em; font-weight: 650;
   color: var(--brand); font-variant-numeric: tabular-nums; }

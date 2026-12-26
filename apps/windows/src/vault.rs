@@ -7,13 +7,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Instant;
 
 use base64ct::{Base64, Encoding};
 use keyfold_crypto::{
     Argon2Params, DeviceId, KeyGeneration, RecordHeader, RecordKind, RecordParents, RevisionId,
     SealedRecord, SecretKey, TotpAlgorithm, VaultId, VaultRootKey, WrappedRootKey,
-    compute_totp, fill_random, generate_passphrase, generate_random_password,
+    compute_totp, fill_random, generate_passphrase, generate_random_password, session_lock,
 };
 use keyfold_migration::merge::{merge_compatible_hmac, prepare_single_otp_import};
 use serde::{Deserialize, Serialize};
@@ -212,6 +213,8 @@ pub struct OtpImportResult {
 #[serde(rename_all = "camelCase")]
 pub struct VaultSnapshot {
     pub quick_unlock: device_unlock::Status,
+    pub auto_lock_minutes: i32,
+    pub auto_lock_choices: &'static [i32],
     pub profiles: Vec<IdentityProfile>,
     pub selected_profile_id: Option<String>,
     pub active_profile: Option<IdentityProfile>,
@@ -293,6 +296,11 @@ struct VaultState {
     selected_profile_id: Option<String>,
     active_root_key: Option<VaultRootKey>,
     password_verified_at: i64,
+    auto_lock_minutes: i32,
+    /// The last thing the user did here, in a paired browser or through an approved command.
+    last_active: Instant,
+    /// Set by an idle lock until the open windows are told to clear themselves.
+    idle_locked: bool,
     session_epoch: u64,
     last_copy_sequence: u64,
     content_generation: u64,
@@ -333,6 +341,39 @@ struct VaultState {
 }
 
 impl VaultState {
+    /// False once the idle period is over, even if the timer has not run yet, so that a late
+    /// request cannot revive the session. An import keeps the vault open until it finishes.
+    fn stay_unlocked(&mut self, active: bool) -> bool {
+        let now = Instant::now();
+        if self.current_import().is_none() {
+            let idle = now.duration_since(self.last_active).as_secs();
+            if session_lock::remaining(self.auto_lock_minutes, i64::try_from(idle).unwrap_or(i64::MAX)) == 0 {
+                self.lock_session();
+                self.idle_locked = true;
+                return false;
+            }
+            if !active { return true; }
+        }
+        self.last_active = now;
+        true
+    }
+
+    fn lock_session(&mut self) {
+        self.browser_access.cancel();
+        self.cli_access.invalidate_all();
+        self.password_verified_at = 0;
+        self.active_root_key = None; // Zeroized on drop by VaultRootKey!
+        self.session_epoch = self.session_epoch.wrapping_add(1);
+        self.reset_preview_session();
+        self.vaults.clear();
+        self.items.clear();
+        self.archived_items.clear();
+        self.deleted_items.clear();
+        self.conflicts.clear();
+        self.item_head_branches.clear();
+        self.last_objects_digest = [0u8; 32];
+    }
+
     fn preview_position(&mut self, preview_id: &str, expected_epoch: Option<u64>) -> Result<usize, String> {
         if self.active_root_key.is_none() {
             self.reset_preview_session();
@@ -386,6 +427,22 @@ impl VaultState {
     }
 }
 
+const AUTO_LOCK_FILE: &str = "auto-lock-minutes";
+
+/// A paired browser asks the desktop to verify the user. The browser never sends a password.
+pub(crate) struct BrowserUnlock {
+    pub use_password: bool,
+    pub quick: bool,
+}
+type ShowUnlock = dyn Fn(Option<BrowserUnlock>) -> Option<&'static str> + Send + Sync;
+pub(crate) struct UnlockHost(pub Box<ShowUnlock>);
+
+impl std::fmt::Debug for UnlockHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UnlockHost(..)")
+    }
+}
+
 #[derive(Debug)]
 pub struct VaultController {
     storage: EncryptedVaultStorage,
@@ -395,6 +452,7 @@ pub struct VaultController {
     state: Mutex<VaultState>,
     /// Signalled when an import ends and when a sync run ends.
     import_gate: Condvar,
+    unlock_host: OnceLock<UnlockHost>,
 }
 
 /// Owns one outstanding picker, file read or CLI request. Returning early
@@ -454,6 +512,11 @@ impl VaultController {
                 selected_profile_id: selected,
                 active_root_key: None,
                 password_verified_at: 0,
+                auto_lock_minutes: session_lock::minutes(
+                    std::fs::read_to_string(vault_dir.join(AUTO_LOCK_FILE)).ok()
+                        .and_then(|saved| saved.trim().parse().ok()).unwrap_or(0)),
+                last_active: Instant::now(),
+                idle_locked: false,
                 session_epoch: 1,
                 last_copy_sequence: 0,
                 content_generation: 0,
@@ -487,6 +550,7 @@ impl VaultController {
                 last_chrome_sas: None,
             }),
             import_gate: Condvar::new(),
+            unlock_host: OnceLock::new(),
         }))
     }
 
@@ -642,6 +706,8 @@ impl VaultController {
                 self.storage.root_dir(), active.as_ref().and_then(IdentityProfile::vault_id_bytes),
                 st.active_root_key.is_some() && st.password_verified_at > 0,
             ),
+            auto_lock_minutes: st.auto_lock_minutes,
+            auto_lock_choices: &session_lock::MINUTES,
             profiles: st.profiles.clone(),
             selected_profile_id: st.selected_profile_id.clone(),
             active_profile: active,
@@ -748,6 +814,7 @@ impl VaultController {
             "itemCount": st.items.len(), "desktopBridge": true,
             "supportsEndpointAddressEdit": true,
             "desktopDeviceName": self.device_name,
+            "autoLockMinutes": st.auto_lock_minutes,
             "defaultVaultId": default_vault_id,
             "vaults": vaults,
         }))
@@ -786,17 +853,76 @@ impl VaultController {
         -> Result<serde_json::Value, String> {
         let mut st = self.lock_state()?;
         if !st.share_session_with_browser { return Ok(serde_json::json!({"state":"disabled"})); }
-        if st.active_root_key.is_none() { return Ok(serde_json::json!({"state":"locked"})); }
+        if st.active_root_key.is_none() || !st.stay_unlocked(false) {
+            // A pairing must never start from here, and an unknown caller learns nothing else.
+            let dir = self.storage.root_dir();
+            if !st.browser_access.is_paired(dir, session, req) {
+                return Ok(serde_json::json!({"state":"locked"}));
+            }
+            let password = match req["unlock"].as_str() {
+                Some("device") => Some(false),
+                Some("password") => Some(true),
+                _ => None,
+            };
+            let quick = device_unlock::status(
+                dir, active_profile_from(&st).and_then(IdentityProfile::vault_id_bytes), false);
+            drop(st);
+            let shown = self.unlock_host.get().and_then(|host| (host.0)(password.map(|use_password| {
+                BrowserUnlock { use_password, quick: quick.supported && quick.remaining > 0 }
+            })));
+            return Ok(serde_json::json!({"state":"locked", "unlock":shown}));
+        }
         st.browser_access.connect(self.storage.root_dir(), connection, session, req)
     }
 
-    pub(crate) fn check_browser(&self, connection: &crate::browser_access::Connection) -> Result<(), String> {
-        let st = self.lock_state()?;
+    /// `active` marks something the user did. Polls and lookups must not extend the session.
+    pub(crate) fn check_browser(
+        &self, connection: &crate::browser_access::Connection, active: bool,
+    ) -> Result<(), String> {
+        let mut st = self.lock_state()?;
         if !st.share_session_with_browser || !st.browser_access.allows(connection) {
             return Err("approval_required".into());
         }
-        if st.active_root_key.is_none() { return Err("vault_locked".into()); }
+        if st.active_root_key.is_none() || !st.stay_unlocked(active) { return Err("vault_locked".into()); }
         Ok(())
+    }
+
+    // MARK: - Idle lock and unlock requests
+
+    /// Shows verification for a paired browser. Without a request it only reports a visible prompt.
+    pub(crate) fn set_unlock_host(&self, host: UnlockHost) {
+        let _ = self.unlock_host.set(host);
+    }
+
+    /// Returns false when the vault is locked, including when this call found it idle for too long.
+    pub(crate) fn stay_unlocked(&self, active: bool) -> bool {
+        self.state.lock().is_ok_and(|mut st| st.active_root_key.is_some() && st.stay_unlocked(active))
+    }
+
+    /// True once after an idle lock, no matter which request or timer noticed it.
+    pub(crate) fn take_idle_lock(&self) -> bool {
+        self.state.lock().is_ok_and(|mut st| std::mem::take(&mut st.idle_locked))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_idle_secs(&self, secs: u64) {
+        self.state.lock().unwrap().last_active = Instant::now().checked_sub(std::time::Duration::from_secs(secs)).unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn idle_secs(&self) -> u64 {
+        self.state.lock().unwrap().last_active.elapsed().as_secs()
+    }
+
+    pub(crate) fn set_auto_lock(&self, minutes: i32, epoch: u64) -> Result<i32, String> {
+        let mut st = self.lock_state()?;
+        if st.active_root_key.is_none() || st.session_epoch != epoch { return Err("extension.locked".into()); }
+        if session_lock::minutes(minutes) != minutes { return Err("settings.failed".into()); }
+        crate::storage::atomic_write(&self.storage.root_dir().join(AUTO_LOCK_FILE), minutes.to_string().as_bytes())
+            .map_err(|_| "settings.failed")?;
+        st.auto_lock_minutes = minutes;
+        st.last_active = Instant::now();
+        Ok(minutes)
     }
 
     pub(crate) fn disconnect_browser(&self, connection: &crate::browser_access::Connection) {
@@ -1192,6 +1318,7 @@ impl VaultController {
             st.cli_access.invalidate_all();
             st.selected_profile_id = Some(profile.id.clone());
             st.active_root_key = Some(root_key);
+            st.last_active = Instant::now();
             st.password_verified_at = device_unlock::now();
             st.session_epoch = st.session_epoch.wrapping_add(1);
             st.reset_preview_session();
@@ -1676,6 +1803,7 @@ impl VaultController {
         }
         st.browser_access.cancel();
         st.active_root_key = Some(root_key);
+        st.last_active = Instant::now();
         st.session_epoch = st.session_epoch.wrapping_add(1);
         st.reset_preview_session();
         st.selected_profile_id = Some(profile.id.clone());
@@ -1720,19 +1848,7 @@ impl VaultController {
 
     pub fn lock_current_session(&self) {
         if let Ok(mut st) = self.state.lock() {
-            st.browser_access.cancel();
-            st.cli_access.invalidate_all();
-            st.password_verified_at = 0;
-            st.active_root_key = None; // Zeroized on drop by VaultRootKey!
-            st.session_epoch = st.session_epoch.wrapping_add(1);
-            st.reset_preview_session();
-            st.vaults.clear();
-            st.items.clear();
-            st.archived_items.clear();
-            st.deleted_items.clear();
-            st.conflicts.clear();
-            st.item_head_branches.clear();
-            st.last_objects_digest = [0u8; 32];
+            st.lock_session();
         }
     }
 
@@ -5475,6 +5591,7 @@ impl VaultController {
         st.browser_access.cancel();
         st.cli_access.invalidate_all();
         st.active_root_key = Some(root_key);
+        st.last_active = Instant::now();
         st.password_verified_at = device_unlock::now();
         st.session_epoch = st.session_epoch.wrapping_add(1);
         st.reset_preview_session();
@@ -6614,6 +6731,127 @@ mod tests {
         assert!(publish(pending.seq).is_err());
         assert!(vault.lock_state().unwrap().preview_requests.is_empty());
         vault.lock_current_session();
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn idle_vault_locks_and_only_real_use_or_an_import_extends_it() {
+        let path = std::env::temp_dir().join(format!("kf-idle-{}", Uuid::new_v4()));
+        let vault = VaultController::open(path.clone(), None, None).unwrap();
+        let master = "local-only-idle-fixture!";
+        vault.create_identity("Test", IdentityGlyph::User, master).unwrap();
+        let epoch = || vault.active_unlocked_session_epoch().unwrap();
+        assert_eq!(vault.snapshot().unwrap().auto_lock_minutes, 5);
+
+        // Polling neither locks early nor extends the session. Real use does.
+        vault.set_idle_secs(290);
+        assert!(vault.stay_unlocked(false));
+        assert!(vault.idle_secs() >= 290);
+        assert!(vault.stay_unlocked(true));
+        assert!(vault.idle_secs() < 5);
+
+        // Activity that arrives after the deadline cannot revive the session or its grants.
+        vault.grant_cli_interactive_window(600, true);
+        assert!(!vault.should_prompt_cli_interactive(crate::cli_access::CliTier::L0Metadata, "item_list"));
+        let before = epoch();
+        vault.set_idle_secs(300);
+        assert!(!vault.stay_unlocked(true));
+        assert!(!vault.is_unlocked());
+        assert!(vault.take_idle_lock() && !vault.take_idle_lock());
+        assert!(vault.set_auto_lock(15, before).is_err());
+        vault.unlock_selected_identity(None, master).unwrap();
+        assert!(vault.idle_secs() < 5);
+        assert!(vault.should_prompt_cli_interactive(crate::cli_access::CliTier::L0Metadata, "item_list"));
+
+        // A long import never loses its vault, and the idle period starts again after it.
+        let import = vault.begin_import().unwrap();
+        vault.set_idle_secs(3600);
+        assert!(vault.stay_unlocked(false));
+        drop(import);
+        assert!(vault.idle_secs() < 5 && vault.stay_unlocked(false));
+
+        assert!(vault.set_auto_lock(2, epoch()).is_err());
+        assert!(vault.set_auto_lock(15, before).is_err());
+        assert_eq!(vault.set_auto_lock(15, epoch()), Ok(15));
+        vault.set_idle_secs(600);
+        assert!(vault.stay_unlocked(false));
+        drop(vault);
+        let reopened = VaultController::open(path.clone(), None, None).unwrap();
+        assert_eq!(reopened.snapshot().unwrap().auto_lock_minutes, 15);
+        drop(reopened);
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn locked_vault_shows_an_unlock_prompt_only_to_a_paired_browser() {
+        use hmac::{Hmac, KeyInit, Mac};
+        use keyfold_native_host::tunnel::{PendingClientHandshake, TunnelSession};
+        use serde_json::{Value, json};
+        let path = std::env::temp_dir().join(format!("kf-browser-unlock-{}", Uuid::new_v4()));
+        let vault = VaultController::open(path.clone(), None, None).unwrap();
+        let master = "local-only-browser-fixture!";
+        vault.create_identity("Test", IdentityGlyph::User, master).unwrap();
+        let hello = PendingClientHandshake::initiate().unwrap();
+        let session = TunnelSession::accept_handshake(&hello.client_epk_b64, &hello.client_nonce_b64).unwrap().session;
+        let client = "b".repeat(32);
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(session.pairing_key()).unwrap();
+        mac.update(format!("keyfold/browser/v1/extension/{client}/Chrome/").as_bytes());
+        mac.update(session.binding());
+        let hello = |proof: String, extra: Value| {
+            let mut req = json!({"op":"connect", "clientId":client, "browser":"Chrome", "proof":proof});
+            for (key, value) in extra.as_object().unwrap() { req[key] = value.clone(); }
+            req
+        };
+        let good = Base64::encode_string(&mac.finalize().into_bytes());
+        let mut connection = crate::browser_access::Connection::default();
+        let mut connect = |req: Value| vault.connect_browser(&mut connection, &session, &req).unwrap();
+
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        vault.set_unlock_host(UnlockHost(Box::new(move |request| {
+            let request = request?;
+            seen.lock().unwrap().push((request.use_password, request.quick));
+            Some(if request.use_password { "window" } else { "prompting" })
+        })));
+
+        // Not paired yet: a locked desktop shows nothing and starts no pairing.
+        vault.lock_current_session();
+        let unknown = json!({"state":"locked"});
+        let locked = json!({"state":"locked", "unlock":null});
+        assert_eq!(connect(hello(good.clone(), json!({"unlock":"device", "request":true}))), unknown);
+        assert!(asked.lock().unwrap().is_empty());
+
+        vault.unlock_selected_identity(None, master).unwrap();
+        assert_eq!(connect(hello(good.clone(), json!({"request":true})))["state"], "pending");
+        let request = vault.browser_connection_status().unwrap()["pending"]["request"].as_str().unwrap().to_string();
+        vault.decide_browser(&request, true).unwrap();
+        assert_eq!(connect(hello(good.clone(), json!({})))["state"], "ready");
+        vault.lock_current_session();
+
+        let forged = Base64::encode_string(&[0; 32]);
+        assert_eq!(connect(hello(forged, json!({"unlock":"device"}))), unknown);
+        assert_eq!(connect(hello(good.clone(), json!({}))), locked);
+        assert_eq!(connect(hello(good.clone(), json!({"unlock":"other"}))), locked);
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(connect(hello(good.clone(), json!({"unlock":"device"})))["unlock"], "prompting");
+        assert_eq!(connect(hello(good.clone(), json!({"unlock":"password"})))["unlock"], "window");
+        let quick = vault.snapshot().unwrap().quick_unlock;
+        let quick = quick.supported && quick.remaining > 0;
+        assert_eq!(*asked.lock().unwrap(), [(false, quick), (true, quick)]);
+
+        // Only a request marked as user activity restarts the idle period.
+        vault.unlock_selected_identity(None, master).unwrap();
+        assert_eq!(connect(hello(good, json!({})))["state"], "ready");
+        assert_eq!(vault.browser_status().unwrap()["autoLockMinutes"], 5);
+        vault.set_idle_secs(290);
+        vault.check_browser(&connection, false).unwrap();
+        assert!(vault.idle_secs() >= 290);
+        vault.check_browser(&connection, true).unwrap();
+        assert!(vault.idle_secs() < 5);
+        vault.set_idle_secs(301);
+        assert_eq!(vault.check_browser(&connection, true), Err("vault_locked".into()));
+        assert!(!vault.is_unlocked());
+        drop(vault);
         std::fs::remove_dir_all(path).unwrap();
     }
 

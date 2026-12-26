@@ -268,6 +268,35 @@ pub extern "C" fn keyfold_quick_action(
     })
 }
 
+/// Seconds before an idle desktop session must lock, or a preference value for the interface.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_auto_lock(minutes: i32, idle_secs: i64, field: i32) -> i32 {
+    use keyfold_crypto::session_lock::{self, MINUTES};
+    ffi_guard(|| {
+        Ok(match field {
+            0 => session_lock::remaining(minutes, idle_secs) as i32,
+            1 => session_lock::minutes(minutes),
+            10.. => MINUTES.get((field - 10) as usize).copied().unwrap_or(0),
+            _ => 0,
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_unlock_action(
+    prompting: bool, quick_unlock: bool, use_password: bool, secs_since_cancel: i64,
+) -> i32 {
+    use keyfold_crypto::session_lock::{UnlockAction, unlock_action};
+    ffi_guard(|| {
+        let cancelled = (secs_since_cancel >= 0).then_some(secs_since_cancel);
+        Ok(match unlock_action(prompting, quick_unlock, use_password, cancelled) {
+            UnlockAction::Wait => 0,
+            UnlockAction::Prompt => 1,
+            UnlockAction::Window => 2,
+        })
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn keyfold_generate_root_key(out_root: *mut u8) -> i32 {
     ffi_guard(|| {

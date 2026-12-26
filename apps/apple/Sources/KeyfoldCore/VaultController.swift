@@ -83,7 +83,15 @@ public struct CreatedIdentityReceipt: Sendable {
 public final class VaultController: ObservableObject {
     @Published public private(set) var profiles: [IdentityProfile] = []
     @Published public private(set) var selectedProfileID: UUID?
-    @Published public private(set) var isUnlocked: Bool = false { didSet { refreshAdvertisement() } }
+    @Published public private(set) var isUnlocked: Bool = false {
+        didSet {
+            if isUnlocked { lastActive = .now }
+            refreshAdvertisement()
+        }
+    }
+    /// The last thing the user did here, in a paired browser or through an approved command.
+    /// It counts the time that the computer sleeps.
+    var lastActive = ContinuousClock.now
     @Published public private(set) var isBusy: Bool = false
     @Published public private(set) var vaults: [VaultRecord] = []
     @Published public var selectedVaultID: UUID? = nil
@@ -766,6 +774,9 @@ public final class VaultController: ObservableObject {
         defer { secret.resetBytes(in: 0..<secret.count) }
         try keychain.saveQuickUnlockSecret(secret, ticket: pair.prefix(n), forVaultID: profile.vaultID)
     }
+
+    /// The user chose the master password while the system prompt was still open.
+    func cancelBiometricPrompt() { keychain.cancelQuickUnlock() }
 
     /// The same check protects the app, AutoFill and a locked CLI approval.
     public func unlockSelectedIdentityWithBiometry(reason: String = kfTr("quick.reason")) async -> Bool {

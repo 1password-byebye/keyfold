@@ -79,8 +79,12 @@ public final class MacBrowserBridge: ObservableObject {
     private var connections: [UUID: Connection] = [:]
     private weak var vault: VaultController?
     private let grants: any BrowserGrantStore
+    private let sessionLock: MacSessionLock
 
-    init(grants: any BrowserGrantStore) { self.grants = grants }
+    init(grants: any BrowserGrantStore, sessionLock: MacSessionLock = .shared) {
+        self.grants = grants
+        self.sessionLock = sessionLock
+    }
 
     func discoveryReady(_ ready: Bool) { autoConnectAvailable = ready }
 
@@ -152,6 +156,11 @@ public final class MacBrowserBridge: ObservableObject {
                 result["data"] = try connect(&session, id, request)
             } else {
                 guard enabled && session.authorized else { throw BrowserError.approval_required }
+                // Only what the user did is marked active. Polls and lookups must not extend the session.
+                guard vault.stayUnlocked(active: request["active"] as? Bool == true) else {
+                    session.authorized = false
+                    throw BrowserError.vault_locked
+                }
                 result["data"] = try vault.browserRequest(request)
             }
             result["ok"] = true
@@ -165,9 +174,27 @@ public final class MacBrowserBridge: ObservableObject {
         return response
     }
 
+    private static func message(_ role: String, _ client: String, _ browser: String, _ tunnel: BrowserTunnel) -> Data {
+        Data("keyfold/browser/v1/\(role)/\(client)/\(browser)/".utf8) + tunnel.binding
+    }
+
+    /// Only a browser that proves its saved pairing may put a prompt in front of the user.
+    /// This never starts a pairing, and an unknown caller learns nothing else.
+    private func unlock(_ session: Connection, _ request: BrowserJSON) -> String? {
+        let method = request.string("unlock"), client = request.string("clientId")
+        guard let vault, client.utf8.count == 32,
+              let proof = Data(base64Encoded: request.string("proof")), let key = try? grants.read(client),
+              HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating:
+                Self.message("extension", client, request.string("browser"), session.tunnel), using: key)
+        else { return nil }
+        return sessionLock.unlock(vault, usePassword: ["device": false, "password": true][method])
+    }
+
     private func connect(_ session: inout Connection, _ id: UUID, _ request: BrowserJSON) throws -> BrowserJSON {
         guard enabled else { return ["state": "disabled"] }
-        guard vault?.isUnlocked == true else { return ["state": "locked"] }
+        guard let vault, vault.stayUnlocked(active: false) else {
+            return ["state": "locked", "unlock": unlock(session, request) ?? NSNull()]
+        }
         let client = request.string("clientId"), browser = request.string("browser")
         guard client.utf8.count == 32, client.allSatisfy({ $0.isASCII && $0.isHexDigit }),
               ["Chrome", "Edge", "Brave", "Chromium"].contains(browser),
@@ -185,9 +212,8 @@ public final class MacBrowserBridge: ObservableObject {
                 for: Data(("keyfold/browser/v1/code/" + prompt.code).utf8), using: key)
             key = SymmetricKey(data: Data(tag))
         }
-        func message(_ role: String) -> Data {
-            Data("keyfold/browser/v1/\(role)/\(client)/\(browser)/".utf8) + session.tunnel.binding
-        }
+        let tunnel = session.tunnel
+        func message(_ role: String) -> Data { Self.message(role, client, browser, tunnel) }
         guard HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: message("extension"), using: key)
         else {
             guard confirm else { return ["state": "revoked"] }

@@ -105,11 +105,10 @@ public struct KeyfoldMacRootView: View {
         .onAppear {
             browserBridge.start(vault, origins: MacExtensionRegistration.allowedOrigins)
             cliBridge.start(vault)
-            if let action = MacShortcutHost.pendingAction {
-                MacShortcutHost.pendingAction = nil
-                if action == .openSettings { openSettings() }
-                if action == .quickSearch { focusSearch() }
-            }
+            let pending = MacShortcutHost.pending
+            MacShortcutHost.pending = nil
+            if pending == .keyfoldMacOpenSettings { openSettings() }
+            focus(pending)
             requestAutomaticUnlock()
         }
         .onChange(of: windowActivity) { _, activity in
@@ -240,9 +239,7 @@ public struct KeyfoldMacRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacOpenSettings)) { _ in
             openSettings()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacFind)) { _ in
-            focusSearch()
-        }
+        .onReceive(Self.focusEvents) { focus($0.name) }
         .onReceive(NotificationCenter.default.publisher(for: .keyfoldMacNewLogin)) { _ in
             if vault.isUnlocked { showAddLoginSheet = true }
         }
@@ -332,6 +329,14 @@ public struct KeyfoldMacRootView: View {
         } message: {
             Text(kfTr("item.emptyTrashMsg", ["count": "\(vault.deletedItems.count)"]))
         }
+    }
+
+    private static let focusEvents = NotificationCenter.default.publisher(for: .keyfoldMacFind)
+        .merge(with: NotificationCenter.default.publisher(for: .keyfoldMacEnterPassword))
+
+    private func focus(_ event: Notification.Name?) {
+        if event == .keyfoldMacFind { focusSearch() }
+        if event == .keyfoldMacEnterPassword { enterPassword() }
     }
 
     private func receiveIdentity() {
@@ -620,6 +625,15 @@ public struct KeyfoldMacRootView: View {
                   vault.biometricQuickUnlockEnabled else { return }
             await performMacUnlock()
         }
+    }
+
+    /// A browser asked for the master password, so showing this window must not start Touch ID.
+    private func enterPassword() {
+        guard !vault.isUnlocked else { return }
+        automaticUnlockSession = vault.unlockSessionID
+        showLockedPreferences = false
+        // The field may only be mounted after leaving the settings page.
+        DispatchQueue.main.async { unlockPasswordFocused = true }
     }
 
     private func performMacUnlock() async {
@@ -2509,6 +2523,7 @@ private struct MacSyncCenterDetailView: View {
 
 private struct MacIdentitySecurityDetailView: View {
     @ObservedObject var vault: VaultController
+    @ObservedObject private var sessionLock = MacSessionLock.shared
     @ObservedObject private var shortcuts = MacShortcuts.shared
     let onChangePassword: () -> Void
     let onShowEmergencyKit: () -> Void
@@ -2521,6 +2536,15 @@ private struct MacIdentitySecurityDetailView: View {
             MacSettingsDetail(page: .identitySecurity, subtitle: kfTr("desktop.securityIntro", ["name": profile.displayName])) {
                 DeviceUnlockSettings(vault: vault)
                 SettingsGroup(title: kfTr("settings.protection")) {
+                    MacSettingRow(icon: "timer", title: kfTr("chrome.autoLock"), hint: kfTr("chrome.autoLockHint")) {
+                        Picker(kfTr("chrome.autoLock"), selection: $sessionLock.minutes) {
+                            ForEach(MacSessionLock.choices, id: \.self) { minutes in
+                                Text(kfTr("chrome.autoLockMin", ["count": "\(minutes)"])).tag(minutes)
+                            }
+                        }
+                        .labelsHidden().pickerStyle(.menu).fixedSize()
+                    }
+                    InsetDivider(leading: 60)
                     MacSettingLink(icon: "key", title: kfTr("auth.changePassword"), hint: kfTr("auth.changePasswordSub"),
                                    value: kfTr("app.edit"), action: onChangePassword)
                     InsetDivider(leading: 60)
@@ -2641,17 +2665,18 @@ private struct MacEmergencyKitSheet: View {
 public extension Notification.Name {
     static let keyfoldMacOpenSettings = Notification.Name("app.keyfold.mac.openSettings")
     static let keyfoldMacFind = Notification.Name("app.keyfold.mac.find")
+    static let keyfoldMacEnterPassword = Notification.Name("app.keyfold.mac.enterPassword")
     static let keyfoldMacNewLogin = Notification.Name("app.keyfold.mac.newLogin")
     static let keyfoldMacSyncNow = Notification.Name("app.keyfold.mac.syncNow")
     static let keyfoldMacCreateIdentity = Notification.Name("app.keyfold.mac.createIdentity")
     static let keyfoldMacOpenMigration = Notification.Name("app.keyfold.mac.openMigration")
 }
 
-/// Settings and quick search target the workspace even after its window has been closed.
+/// Settings, quick search and unlock requests target the workspace even after its window has been closed.
 private struct MacShortcutHost: NSViewRepresentable {
     let vault: VaultController
     @Environment(\.openWindow) private var openWindow
-    static var pendingAction: MacShortcutAction?
+    static var pending: Notification.Name?
     // Keep observing while all workspace windows are closed, just like global lock.
     private static var systemLocks: Set<AnyCancellable> = []
 
@@ -2666,8 +2691,6 @@ private struct MacShortcutHost: NSViewRepresentable {
             .receive(on: DispatchQueue.main)
             .sink { [weak vault] _ in
                 vault?.lockCurrentSession()
-                MacBrowserBridge.shared.invalidate()
-                MacCLIBridge.shared.invalidateAllOnLockOrSleep()
             }
             .store(in: &systemLocks)
         Publishers.MergeMany([
@@ -2684,28 +2707,29 @@ private struct MacShortcutHost: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         Self.observeSystemLocks(vault)
         let anchor = NSView()
-        MacShortcuts.shared.start { [weak anchor, vault, openWindow] action in
-            if action == .globalLock {
-                vault.lockCurrentSession()
-                // The SwiftUI root may already be closed.
-                MacBrowserBridge.shared.invalidate()
-                MacCLIBridge.shared.invalidateAllOnLockOrSleep()
-                return
-            }
-            if action == .openSettings && vault.isImportInProgress { return }
+        let show = { [weak anchor, openWindow] (event: Notification.Name?) in
             if NSApp.isHidden { NSApp.unhide(nil) }
             NSApp.activate()
-            let search = action == .quickSearch && vault.isUnlocked && !vault.isImportInProgress
             if let window = anchor?.window, window.isVisible || window.isMiniaturized {
                 if window.isMiniaturized { window.deminiaturize(nil) }
                 window.makeKeyAndOrderFront(nil)
-                if window.attachedSheet == nil, search || action == .openSettings {
-                    NotificationCenter.default.post(name: search ? .keyfoldMacFind : .keyfoldMacOpenSettings, object: nil)
+                // macOS may refuse to activate the app for a request that came from a browser.
+                window.orderFrontRegardless()
+                if window.attachedSheet == nil, let event {
+                    NotificationCenter.default.post(name: event, object: nil)
                 }
             } else {
-                Self.pendingAction = search || action == .openSettings ? action : nil
+                Self.pending = event
                 openWindow(id: "workspace")
             }
+        }
+        // Also ends browser and command access whenever the vault locks.
+        MacSessionLock.shared.start(vault) { show(.keyfoldMacEnterPassword) }
+        MacShortcuts.shared.start { [vault] action in
+            if action == .globalLock { return vault.lockCurrentSession() }
+            if action == .openSettings && vault.isImportInProgress { return }
+            let search = action == .quickSearch && vault.isUnlocked && !vault.isImportInProgress
+            show(search ? .keyfoldMacFind : action == .openSettings ? .keyfoldMacOpenSettings : nil)
         }
         return anchor
     }

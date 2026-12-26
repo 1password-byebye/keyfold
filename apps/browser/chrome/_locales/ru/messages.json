@@ -524,6 +524,30 @@
   "bridge_setup": {
     "message": "В приложении откройте «Расширения браузера», выберите этот браузер и следуйте инструкциям."
   },
+  "bridge_unlockAction": {
+    "message": "Разблокировать Keyfold"
+  },
+  "bridge_unlockHint": {
+    "message": "Разблокируйте, чтобы использовать сохранённые аккаунты."
+  },
+  "bridge_unlockPrompting": {
+    "message": "Ожидание подтверждения"
+  },
+  "bridge_unlockPromptingHint": {
+    "message": "Подтвердите в системном окне."
+  },
+  "bridge_unlockTitle": {
+    "message": "Keyfold заблокирован"
+  },
+  "bridge_unlockWindow": {
+    "message": "Введите мастер-пароль в приложении на компьютере"
+  },
+  "bridge_unlockWindowHint": {
+    "message": "Окно Keyfold открыто."
+  },
+  "bridge_unlockWithPassword": {
+    "message": "Ввести мастер-пароль"
+  },
   "bridge_unverified": {
     "message": "Не удалось проверить подключение"
   },
@@ -538,6 +562,12 @@
   },
   "chrome_autoLock": {
     "message": "Автоблокировка"
+  },
+  "chrome_autoLockDesktop": {
+    "message": "Изменить время можно в приложении на компьютере, в разделе «Профиль и безопасность»."
+  },
+  "chrome_autoLockHint": {
+    "message": "Keyfold блокируется, если всё это время им не пользовались ни на компьютере, ни в браузере, ни в командной строке."
   },
   "chrome_autoLockMin": {
     "message": "{count} мин"
@@ -679,6 +709,18 @@
   },
   "chrome_tabVault": {
     "message": "Хранилище"
+  },
+  "chrome_tipAccounts": {
+    "message": "Keyfold · Аккаунтов для этого сайта: {count}"
+  },
+  "chrome_tipConnect": {
+    "message": "Keyfold не подключён к приложению на компьютере"
+  },
+  "chrome_tipLocked": {
+    "message": "Keyfold заблокирован. Нажмите, чтобы разблокировать"
+  },
+  "chrome_tipOffline": {
+    "message": "Приложение Keyfold на компьютере не запущено"
   },
   "chrome_unavailable": {
     "message": "Заполнение недоступно"

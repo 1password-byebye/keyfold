@@ -21,7 +21,7 @@
   - **双父并发冲突合并工作台**：并排比对离线分支并写入真实 2-parent merge 密文对象收敛至 `SingleHead`。
 - **Windows Chrome / Edge / Brave 加密桥接（零 localhost 端口暴露）**：
   - 桌面端内置每用户隔离 **Windows 命名管道 (`\\.\pipe\keyfold-desktop-v1-<user>`, `PIPE_REJECT_REMOTE_CLIENTS`)**，采用 `KFNM1`（ECDH P-256 + HKDF-SHA-256 + AES-256-GCM + 6 位 SAS + 单调递增 64-bit 序号）与 `keyfold-native-host.exe` 通讯。
-  - 开启「允许 Chrome 扩展共享桌面已解锁会话」后，在 Windows 桌面端解锁一次即可在 Chrome / Edge 直接自动填充；点击锁定立即同步锁定浏览器。
+  - 开启「允许 Chrome 扩展共享桌面已解锁会话」后，在 Windows 桌面端解锁一次即可在 Chrome / Edge 直接自动填充；点击锁定立即同步锁定浏览器。锁定时可从扩展请求 Windows Hello 或主密码解锁，桌面端与浏览器共用一个空闲计时。
   - 桌面端关闭时停止访问。连接组件只转发加密消息，不会直接读取密码库。每个浏览器配置首次连接时，需要在扩展中输入桌面端显示的 6 位连接码，之后可自动重连。
   - 从左栏进入 **设置 → 浏览器扩展**，选择 Google Chrome、Microsoft Edge、Brave 或 Chromium。桌面端启动时自动为当前用户配置连接，无需管理员权限。
 

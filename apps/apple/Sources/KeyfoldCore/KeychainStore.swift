@@ -41,6 +41,12 @@ public protocol SecretKeyStore: Sendable {
     func quickTicket(forVaultID vaultID: Data) -> Data?
     func renewQuickTicket(_ ticket: Data, replacing previous: Data, forVaultID vaultID: Data)
     func removeLegacyQuickUnlock(forVaultID vaultID: Data)
+    /// Dismisses the system prompt that `loadQuickUnlockSecret` is waiting for.
+    func cancelQuickUnlock()
+}
+
+public extension SecretKeyStore {
+    func cancelQuickUnlock() {}
 }
 
 /// Production Apple Keychain store enforcing `WhenPasscodeSetThisDeviceOnly`,
@@ -50,6 +56,15 @@ public final class AppleKeychainStore: SecretKeyStore, Sendable {
     private let service: String
     private let quickUnlockService: String
     private let accessGroup: String?
+    private let prompt = PromptContext()
+
+    /// The prompt blocks its own thread, so another thread has to end it.
+    private final class PromptContext: @unchecked Sendable {
+        private let lock = NSLock()
+        private var context: LAContext?
+        func set(_ context: LAContext?) { lock.withLock { self.context = context } }
+        func cancel() { lock.withLock { context }?.invalidate() }
+    }
 
     public init(
         service: String = "app.keyfold.vault.secret-key",
@@ -292,7 +307,11 @@ public final class AppleKeychainStore: SecretKeyStore, Sendable {
 
     public func loadQuickUnlockSecret(forVaultID vaultID: Data, localizedReason: String) throws -> Data {
         let context = LAContext()
-        defer { context.invalidate() }
+        prompt.set(context)
+        defer {
+            prompt.set(nil)
+            context.invalidate()
+        }
         context.localizedReason = localizedReason
         context.touchIDAuthenticationAllowableReuseDuration = 0
         var query = quickQuery(vaultID, ".v1")
@@ -303,6 +322,8 @@ public final class AppleKeychainStore: SecretKeyStore, Sendable {
         guard status == errSecSuccess, let data = result as? Data else { throw KeychainError.osStatus(status) }
         return data
     }
+
+    public func cancelQuickUnlock() { prompt.cancel() }
 
     public func quickTicket(forVaultID vaultID: Data) -> Data? {
         var query = quickQuery(vaultID, ".ticket")

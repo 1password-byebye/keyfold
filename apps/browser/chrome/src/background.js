@@ -10,20 +10,6 @@ import { DesktopLink } from './shared/desktop_link.js';
 import { accountsForFill, suggestPlatformName, validateOriginAndDomain } from './shared/security.js';
 
 const desktop = new DesktopLink();
-const AUTO_LOCK_ALARM = 'keyfold_auto_lock';
-const SETTINGS_KEY = 'keyfold_ext_settings_v1';
-
-const chromeStorageAdapter = {
-  async get(key) {
-    const res = await chrome.storage.local.get([key]);
-    return res[key];
-  },
-  async set(key, value) {
-    await chrome.storage.local.set({ [key]: value });
-  }
-};
-
-let autoLockMinutes = 5;
 
 // A short-lived hint for the next sign-in step, never a saved credential or an
 // instruction to fill. The desktop's default order stays unchanged.
@@ -183,16 +169,97 @@ function recentChoice(tabId, origin) {
   return null;
 }
 
-async function loadSettings() {
-  const saved = await chromeStorageAdapter.get(SETTINGS_KEY);
-  if (saved && typeof saved.autoLockMinutes === 'number') {
-    autoLockMinutes = Math.min(60, Math.max(1, saved.autoLockMinutes));
+// The toolbar shows the locked art unless the desktop has just confirmed that the vault is
+// open. The manifest default is locked too, so a new browser session never looks ready early.
+// Root-relative paths: setIcon in a worker does not resolve them against the extension root.
+const TOOLBAR_ICONS = {
+  ready: { 16: '/icons/icon16.png', 24: '/icons/icon24.png', 32: '/icons/ready32.png' },
+  locked: { 16: '/icons/locked16.png', 24: '/icons/locked24.png', 32: '/icons/locked32.png' }
+};
+let toolbar; // 'ready', 'locked', 'offline' or 'connect'
+let watchTimer;
+
+function showToolbar(status) {
+  const next = !status.locked ? 'ready' : status.state === 'locked' ? 'locked' :
+    ['missing', 'offline'].includes(status.state) ? 'offline' : 'connect';
+  if (next === toolbar) return;
+  toolbar = next;
+  const ready = next === 'ready';
+  const title = ready ? 'Keyfold' : chrome.i18n.getMessage(
+    { locked: 'chrome_tipLocked', offline: 'chrome_tipOffline', connect: 'chrome_tipConnect' }[next]);
+  chrome.action.setIcon({ path: ready ? TOOLBAR_ICONS.ready : TOOLBAR_ICONS.locked }).catch(() => {});
+  chrome.action.setTitle({ title }).catch(() => {});
+  if (ready) refreshActiveTabBadge();
+  else clearTabBadges(title);
+}
+
+// Badges and titles set for one tab outlive a global change, so clear them tab by tab.
+async function clearTabBadges(title) {
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  if (toolbar === 'ready') return;
+  for (const { id: tabId } of tabs) {
+    chrome.action.setBadgeText({ tabId, text: null }).catch(() => {});
+    chrome.action.setTitle({ tabId, title }).catch(() => {});
   }
 }
 
-async function touchActivityAlarm() {
-  await chrome.alarms.clear(AUTO_LOCK_ALARM);
-  await chrome.alarms.create(AUTO_LOCK_ALARM, { delayInMinutes: autoLockMinutes });
+// Notice a lock made on the desktop while the user is looking at the browser. The desktop
+// checks every request itself, so this only keeps the icon honest.
+function watchDesktop() {
+  clearTimeout(watchTimer);
+  if (toolbar !== 'ready') return;
+  watchTimer = setTimeout(async () => {
+    const window = await chrome.windows.getLastFocused().catch(() => null);
+    if (window?.focused) callBackend('status').catch(() => {});
+  }, 5000);
+}
+
+// Set while the desktop is verifying the user. The popup closes as soon as the system prompt
+// takes focus, so the worker follows the request and picks up where the user left off.
+let unlocking = null; // { password, tabId, expires }
+let unlockTimer;
+let reopenUntil = 0;
+
+async function requestUnlock(unlock, tabId) {
+  clearTimeout(unlockTimer);
+  unlocking = null;
+  const status = await callBackend('status', { unlock });
+  if (!status.locked || !status.unlock) return status;
+  unlocking = { password: status.unlock === 'window', tabId, expires: Date.now() + 120000 };
+  followUnlock(status);
+  return status;
+}
+
+function followUnlock(status) {
+  if (!unlocking) return;
+  clearTimeout(unlockTimer);
+  // Unlocked, dismissed in the system prompt, or not answered in time.
+  if (status.state !== 'locked' || Date.now() > unlocking.expires || !(unlocking.password || status.unlock)) {
+    const { tabId } = unlocking;
+    unlocking = null;
+    if (tabId) {
+      chrome.tabs.sendMessage(tabId, { type: 'KEYFOLD_UNLOCK_ENDED' }, { frameId: 0 }).catch(() => {});
+    } else if (!status.locked) {
+      reopenUntil = Date.now() + 15000;
+      reopenPopup();
+    }
+    return;
+  }
+  status.unlock = unlocking.password ? 'window' : 'prompting';
+  unlockTimer = setTimeout(() => callBackend('status').catch(() => {}), 1000);
+}
+
+// Needs Chrome 127. Fails while the browser is in the background or the popup is still open.
+async function reopenPopup() {
+  const until = reopenUntil;
+  if (Date.now() > until || !chrome.action.openPopup) return;
+  reopenUntil = 0;
+  try {
+    const open = await chrome.runtime.getContexts({ contextTypes: ['POPUP'] });
+    if (!open.length) await chrome.action.openPopup();
+  } catch {
+    reopenUntil = until;
+  }
 }
 
 let approvalTimer;
@@ -220,44 +287,66 @@ async function callBackend(op, params = {}) {
       desktopSessionToken = nextSession;
       viewToken = activeIdentity ? crypto.randomUUID() : null;
     }
+    showToolbar(status);
+    watchDesktop();
+    followUnlock(status);
     return status;
   }
   if (op === 'lock') {
     desktopSessionToken = null;
     forgetTabHints(true);
   }
-  return desktop.call(op, params);
+  try {
+    return await desktop.call(op, params);
+  } catch (err) {
+    // The desktop locked between two checks. Show it now instead of at the next poll.
+    if (['vault_locked', 'approval_required'].includes(err.message)) callBackend('status').catch(() => {});
+    throw err;
+  }
 }
 
-async function updateTabBadge(tabId, tabUrl) {
+// Something the user did. The desktop restarts its idle timer; background reads must not.
+function callForUser(op, params = {}) {
+  return callBackend(op, { ...params, active: true });
+}
+
+async function updateTabBadge(tabId) {
   if (typeof tabId !== 'number') return;
   try {
     const st = await callBackend('status');
-    if (st.locked) {
-      await chrome.action.setBadgeText({ tabId, text: '' });
+    if (st.locked) return;
+    const check = await popupSite(await chrome.tabs.get(tabId));
+    if (toolbar !== 'ready') return;
+    // A browser page, or one that Keyfold does not run on.
+    if (check.reason === 'no_tab') {
+      await chrome.action.setTitle({ tabId, title: 'Keyfold' });
+      await chrome.action.setBadgeText({ tabId, text: null });
       return;
     }
-    const check = validateOriginAndDomain(tabUrl);
     if (!check.ok) {
+      await chrome.action.setTitle({ tabId, title: 'Keyfold' });
       await chrome.action.setBadgeText({ tabId, text: '!' });
       await chrome.action.setBadgeBackgroundColor({ tabId, color: '#C41E3A' });
       return;
     }
     const res = await callBackend('query_domain', { domain: check.domain });
+    // The vault may have locked during the query.
+    if (toolbar !== 'ready') return;
     const count = res.accounts?.length || 0;
+    await chrome.action.setTitle({
+      tabId, title: count ? chrome.i18n.getMessage('chrome_tipAccounts').replace('{count}', count) : 'Keyfold'
+    });
     await chrome.action.setBadgeText({ tabId, text: count > 0 ? String(count) : '' });
     await chrome.action.setBadgeBackgroundColor({ tabId, color: '#1865FA' });
   } catch {
-    try {
-      await chrome.action.setBadgeText({ tabId, text: '' });
-    } catch {}
+    chrome.action.setBadgeText({ tabId, text: null }).catch(() => {});
   }
 }
 
 async function refreshActiveTabBadge() {
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id) await updateTabBadge(tab.id, tab.url);
+    const tabs = await chrome.tabs.query({ active: true });
+    await Promise.all(tabs.map((tab) => updateTabBadge(tab.id)));
   } catch {}
 }
 
@@ -265,7 +354,7 @@ async function popupSite(tab) {
   const site = tab?.url ? validateOriginAndDomain(tab.url) : null;
   if (site && !site.ok) return site;
   if (tab?.id) {
-    // Chrome may omit tab.url when the popup opens without an activeTab grant.
+    // Chrome omits tab.url without an activeTab grant, so badges never see it.
     // The top frame can ask this worker to verify its browser-supplied sender.
     const context = await chrome.tabs.sendMessage(tab.id, {
       type: 'KEYFOLD_SITE_CONTEXT', verifySender: !site
@@ -277,7 +366,6 @@ async function popupSite(tab) {
 }
 
 async function connectOnStartup() {
-  await loadSettings();
   await callBackend('status');
 }
 
@@ -292,26 +380,16 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 });
 chrome.runtime.onStartup.addListener(connectOnStartup);
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === AUTO_LOCK_ALARM) {
-    try {
-      await callBackend('lock');
-    } catch {}
-    await refreshActiveTabBadge();
-  }
+// The user may have locked or unlocked the desktop before coming back to the browser.
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  callBackend('status').then(reopenPopup).catch(() => {});
 });
 
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    await updateTabBadge(tabId, tab.url);
-  } catch {}
-});
+chrome.tabs.onActivated.addListener(({ tabId }) => updateTabBadge(tabId));
 
-chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
-  if (info.status === 'complete' && tab.url) {
-    updateTabBadge(tabId, tab.url);
-  }
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.status === 'complete') updateTabBadge(tabId);
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -322,7 +400,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 async function handleMessage(msg, sender) {
-  await loadSettings();
   const popupURL = chrome.runtime.getURL('popup/popup.html');
   const passkeyPromptURL = chrome.runtime.getURL('popup/passkey.html');
   const welcome = sender.url === popupURL + '#connect';
@@ -357,10 +434,13 @@ async function handleMessage(msg, sender) {
       if (!originCheck.ok) {
         return { locked: false, blocked: true, reason: originCheck.reason, message: originCheck.message, accounts: [] };
       }
-      const st = await callBackend('status');
+      const st = await callBackend('status', msg.userGesture === true ? { active: true } : {});
       if (st.locked) {
         forgetTabHints();
-        return { locked: true, state: st.state, blocked: false, domain: originCheck.domain, accounts: [] };
+        return {
+          locked: true, state: st.state, canUnlock: st.canUnlock, unlock: st.unlock,
+          blocked: false, domain: originCheck.domain, accounts: []
+        };
       }
       const res = await callBackend('query_domain', { domain: originCheck.domain });
       const accounts = accountsForFill(res.accounts, msg.otpOnly);
@@ -372,17 +452,24 @@ async function handleMessage(msg, sender) {
       };
     }
 
+    // Only opens the desktop's own verification. The page learns nothing about the vault.
+    case 'CONTENT_UNLOCK': {
+      if (!isFromContentScript) throw new Error('tab_context_required');
+      if (msg.userGesture !== true) throw new Error('user_gesture_required');
+      const { locked, unlock } = await requestUnlock('device', sender.tab.id);
+      return { locked, unlock: unlock || null };
+    }
+
     case 'CONTENT_REQUEST_FILL': {
       if (!isFromContentScript) throw new Error('tab_context_required');
       if (msg.userGesture !== true) throw new Error('user_gesture_required');
       const originCheck = validateOriginAndDomain(sender.tab.url, sender.url, sender.origin ?? '');
       if (!originCheck.ok) throw new Error(originCheck.reason);
-      const creds = await callBackend('get_credentials', {
+      const creds = await callForUser('get_credentials', {
         itemId: msg.itemId,
         expectedDomain: originCheck.domain,
         fields: ['username', 'password', 'totpCode'].filter((f) => Array.isArray(msg.fields) && msg.fields.includes(f))
       });
-      await touchActivityAlarm();
       // Only release the fields present on this step to the content script.
       const values = {};
       for (const key of ['username', 'password', 'totpCode']) {
@@ -399,7 +486,7 @@ async function handleMessage(msg, sender) {
     case 'CONTENT_GENERATE_PASSWORD': {
       if (!isFromContentScript) throw new Error('tab_context_required');
       if (msg.userGesture !== true) throw new Error('user_gesture_required');
-      return callBackend('generate_password', {
+      return callForUser('generate_password', {
         mode: msg.mode || 'random',
         length: msg.length || 22,
         includeSymbols: msg.includeSymbols !== false,
@@ -459,7 +546,7 @@ async function handleMessage(msg, sender) {
       // The domain and password are the ones checked at submit time, whatever page asks now.
       // An update keeps the saved name and username. A new login may carry the user's edits.
       const edited = (value) => (pending.action === 'new' && String(value || '').trim()) || '';
-      const saved = await callBackend('save_item', {
+      const saved = await callForUser('save_item', {
         existingId: pending.existingId || undefined,
         capture: true,
         itemKind: 'login',
@@ -470,8 +557,7 @@ async function handleMessage(msg, sender) {
         password: pending.password
       });
       pendingCaptures.delete(sender.tab.id);
-      await touchActivityAlarm();
-      await updateTabBadge(sender.tab.id, sender.tab.url);
+      await updateTabBadge(sender.tab.id);
       return saved;
     }
 
@@ -701,7 +787,7 @@ async function handleMessage(msg, sender) {
           if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return { settled: false };
           let created;
           try {
-            created = await callBackend('passkey_create', {
+            created = await callForUser('passkey_create', {
               origin: entry.origin,
               originHost: entry.originHost,
               rpId: entry.rpId,
@@ -720,8 +806,7 @@ async function handleMessage(msg, sender) {
             }
             throw err;
           }
-          await touchActivityAlarm();
-          await updateTabBadge(entry.tabId, entry.origin);
+          await updateTabBadge(entry.tabId);
           // Strip internal vault `itemId`; return strictly public WebAuthn fields to the webpage.
           const publicResult = {
             credentialId: created.credentialId,
@@ -746,7 +831,7 @@ async function handleMessage(msg, sender) {
             entry.origin
           );
           if (entry.cancelled || pendingPasskeys.get(promptId) !== entry) return { settled: false };
-          const asserted = await callBackend('passkey_assert', {
+          const asserted = await callForUser('passkey_assert', {
             itemId: chosen.itemId,
             credentialId: chosen.credentialId,
             originHost: entry.originHost,
@@ -754,7 +839,6 @@ async function handleMessage(msg, sender) {
             clientDataHash,
             expectedSessionToken: entry.desktopSessionToken || ''
           });
-          await touchActivityAlarm();
           const publicResult = {
             credentialId: asserted.credentialId,
             authenticatorData: asserted.authenticatorData,
@@ -778,7 +862,7 @@ async function handleMessage(msg, sender) {
     case 'POPUP_STATUS': {
       const st = await callBackend('status', {
         request: Boolean(msg.request), retry: Boolean(msg.retry), reset: Boolean(msg.reset),
-        code: msg.code, attempt: msg.attempt
+        code: msg.code, attempt: msg.attempt, active: msg.userGesture === true
       });
       if (st.locked || welcome || msg.type === 'POPUP_POLL') return st;
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -790,25 +874,30 @@ async function handleMessage(msg, sender) {
       }
       return {
         ...st,
-        autoLockMinutes,
         activeTabId: tab?.id || null,
         activeSite: site,
         siteAccounts
       };
     }
 
+    case 'POPUP_UNLOCK':
+      return requestUnlock(msg.password === true ? 'password' : 'device');
+
+    // Reading, scrolling or typing in the popup also keeps the vault open.
+    case 'POPUP_ACTIVITY':
+      await callForUser('status');
+      return {};
+
     case 'POPUP_LOCK': {
       if (isFromContentScript) throw new Error('popup_only');
       const res = await callBackend('lock');
-      await chrome.alarms.clear(AUTO_LOCK_ALARM);
-      await refreshActiveTabBadge();
+      await callBackend('status');
       return res;
     }
 
     case 'POPUP_LIST_ITEMS': {
       if (isFromContentScript) throw new Error('popup_only');
-      await touchActivityAlarm();
-      return callBackend('list_items', {
+      return callForUser('list_items', {
         query: msg.query || '',
         itemKind: msg.itemKind || '',
         vaultId: msg.vaultId || ''
@@ -817,8 +906,7 @@ async function handleMessage(msg, sender) {
 
     case 'POPUP_CREATE_VAULT': {
       if (isFromContentScript) throw new Error('popup_only');
-      await touchActivityAlarm();
-      return callBackend('create_vault', {
+      return callForUser('create_vault', {
         name: msg.name || '',
         icon: msg.icon || 'lock',
         color: msg.color || 'indigo',
@@ -829,8 +917,8 @@ async function handleMessage(msg, sender) {
 
     case 'POPUP_GET_CREDENTIALS': {
       if (isFromContentScript) throw new Error('popup_only');
-      if (!msg.otpOnly) await touchActivityAlarm();
-      return callBackend('get_credentials', {
+      // The detail view refreshes one-time codes by itself, so those reads are not activity.
+      return (msg.otpOnly ? callBackend : callForUser)('get_credentials', {
         itemId: msg.itemId,
         expectedDomain: msg.expectedDomain || undefined,
         fields: msg.expectedDomain ? ['password'] : undefined,
@@ -841,7 +929,7 @@ async function handleMessage(msg, sender) {
     case 'POPUP_MIGRATE': {
       if (!msg.migrationTarget) throw new Error('missing_target');
       const { itemKind, title, domain, domains, username, password, notes, totpSecret, devMeta } = msg.item;
-      await callBackend('save_item', {
+      await callForUser('save_item', {
         itemKind, title, domain, domains: Array.isArray(domains) ? domains : (domain ? [domain] : []),
         username, password, notes, totpSecret, devMeta,
         migrationTarget: msg.migrationTarget
@@ -851,20 +939,19 @@ async function handleMessage(msg, sender) {
 
     case 'POPUP_PREVIEW_OTP': {
       if (isFromContentScript) throw new Error('popup_only');
-      return callBackend('preview_otp', { raw: msg.raw });
+      return callForUser('preview_otp', { raw: msg.raw });
     }
 
     case 'POPUP_SAVE_ITEM': {
       if (isFromContentScript) throw new Error('popup_only');
-      const res = await callBackend('save_item', msg);
-      await touchActivityAlarm();
+      const res = await callForUser('save_item', msg);
       await refreshActiveTabBadge();
       return res;
     }
 
     case 'POPUP_GENERATE_PASSWORD': {
       if (isFromContentScript) throw new Error('popup_only');
-      return callBackend('generate_password', msg);
+      return callForUser('generate_password', msg);
     }
 
     case 'POPUP_FILL_ACTIVE_TAB': {
@@ -882,14 +969,6 @@ async function handleMessage(msg, sender) {
       }, { frameId: 0 });
       if (!reply?.ok) throw new Error(reply?.error || 'fill_failed');
       return { result: reply.result };
-    }
-
-    case 'POPUP_SET_AUTO_LOCK': {
-      if (isFromContentScript) throw new Error('popup_only');
-      autoLockMinutes = Math.min(60, Math.max(1, Number(msg.minutes) || 5));
-      await chromeStorageAdapter.set(SETTINGS_KEY, { autoLockMinutes });
-      await touchActivityAlarm();
-      return { autoLockMinutes };
     }
 
     default:

@@ -524,6 +524,30 @@
   "bridge_setup": {
     "message": "Open Browser Extensions in the desktop app, select this browser and follow the setup steps."
   },
+  "bridge_unlockAction": {
+    "message": "Unlock Keyfold"
+  },
+  "bridge_unlockHint": {
+    "message": "Unlock it to use your saved accounts."
+  },
+  "bridge_unlockPrompting": {
+    "message": "Waiting for verification"
+  },
+  "bridge_unlockPromptingHint": {
+    "message": "Confirm in the system window."
+  },
+  "bridge_unlockTitle": {
+    "message": "Keyfold is locked"
+  },
+  "bridge_unlockWindow": {
+    "message": "Enter your master password in the desktop app"
+  },
+  "bridge_unlockWindowHint": {
+    "message": "The Keyfold window is open."
+  },
+  "bridge_unlockWithPassword": {
+    "message": "Use master password"
+  },
   "bridge_unverified": {
     "message": "Couldn’t verify the connection"
   },
@@ -538,6 +562,12 @@
   },
   "chrome_autoLock": {
     "message": "Idle Auto-Lock"
+  },
+  "chrome_autoLockDesktop": {
+    "message": "Change the time in the desktop app under Profile and security."
+  },
+  "chrome_autoLockHint": {
+    "message": "Keyfold locks when it has not been used on this computer, in the browser or from the command line for this long."
   },
   "chrome_autoLockMin": {
     "message": "{count} min"
@@ -679,6 +709,18 @@
   },
   "chrome_tabVault": {
     "message": "Vault"
+  },
+  "chrome_tipAccounts": {
+    "message": "Keyfold · Accounts for this site: {count}"
+  },
+  "chrome_tipConnect": {
+    "message": "Keyfold is not connected to the desktop app"
+  },
+  "chrome_tipLocked": {
+    "message": "Keyfold is locked. Click to unlock"
+  },
+  "chrome_tipOffline": {
+    "message": "The Keyfold desktop app is not running"
   },
   "chrome_unavailable": {
     "message": "Cannot fill this page"

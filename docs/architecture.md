@@ -33,6 +33,23 @@
 
 桌面锁屏和休眠走现有锁库逻辑。Mac 监听工作区与锁屏通知，Windows 的原生消息线程接收会话和电源消息并通知窗口清空显示。
 
+### 桌面空闲锁定与浏览器解锁请求
+
+[共享规则](../core/crypto/src/session_lock.rs) 定义可选时长、剩余时间，以及收到浏览器的解锁请求时等待、弹出系统验证还是打开主密码窗口。Windows 直接调用，Mac 使用 `keyfold_auto_lock` 和 `keyfold_unlock_action`。时长保存在本机，不同步。
+
+计时只在桌面进程中进行，扩展不设定时器。两端都保存最近一次操作的时刻，时钟计入睡眠时间。[Mac](../apps/apple/Sources/KeyfoldCore/MacSessionLock.swift) 用一次性定时器复核剩余时间，并监听本应用的键盘、点击和滚动事件。[Windows](../apps/windows/src/shortcuts.rs) 的服务线程每秒检查一次，网页界面最多每 10 秒上报一次真实输入。处理浏览器和命令行请求前先检查是否到期，迟到的请求不能续期。
+
+扩展与桌面端在原有的加密请求上增加以下字段：
+
+| 字段 | 方向 | 含义 |
+| --- | --- | --- |
+| `active: true` | 扩展 → 桌面端 | 本次请求来自用户操作，重新计时。轮询和候选账号查询不带此字段 |
+| `unlock: "device" \| "password"` | 扩展 → 桌面端 | 在 `connect` 中请求系统验证或主密码窗口。仅在桌面端已锁定且配对证明有效时处理 |
+| `unlock: "prompting" \| "window"` | 桌面端 → 扩展 | 正在等待系统验证，或主密码窗口已打开。立即回复，扩展随后每秒查询一次，最长 2 分钟 |
+| `autoLockMinutes` | 桌面端 → 扩展 | `status` 中的当前时长，扩展只读显示 |
+
+桌面端在验证结束并打开保险库之前持续回复 `prompting`。不再回复时表示用户已取消。取消后的 15 秒内，新请求改为打开主密码窗口。解锁成功后把前台还给发起请求的浏览器。扩展弹窗会因失去焦点而关闭，后台服务继续跟踪请求，解锁后重新打开弹窗或刷新网页中的账号列表。Windows 从后台显示窗口受系统前台权限限制，被拒绝时任务栏按钮会闪烁。
+
 ### 移动端设置
 
 [iOS](../apps/apple/Sources/KeyfoldUI/RootAppView.swift) 在每个标签的 `NavigationStack` 根页显示底栏。「设置」和保险库状态入口分别压入同一个 `SyncHubView`。[Android](../apps/android/app/src/main/java/app/keyfold/android/ui/KeyfoldAndroidApp.kt) 在当前标签内用 `SettingsNavigation` 保存子页路径，锁定或切换身份时重置。系统返回和页头返回共用同一路径。两端的设置页面都从当前身份和控制器读取状态，外观偏好只写入本机。

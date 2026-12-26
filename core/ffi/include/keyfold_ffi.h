@@ -71,6 +71,13 @@ int32_t keyfold_quick_info(const uint8_t *ticket, size_t ticket_len, int64_t now
 int32_t keyfold_quick_action(int32_t action, int32_t mode, int32_t hours, int64_t verified_at, int64_t now,
     const uint8_t *ticket, size_t ticket_len, const uint8_t *secret, size_t secret_len,
     const uint8_t *envelope, size_t envelope_len, KeyfoldBuffer *out);
+/* Desktop idle lock. Seconds remaining, zero means lock now (0), the supported
+ * minutes for a saved preference (1) or allowed minutes (10 + index, zero ends the list). */
+int32_t keyfold_auto_lock(int32_t minutes, int64_t idle_secs, int32_t field);
+/* Response to a paired browser's unlock request: a prompt is already visible (0),
+ * ask for system verification (1) or show the unlock window (2).
+ * Pass a negative secs_since_cancel when no prompt was dismissed. */
+int32_t keyfold_unlock_action(bool prompting, bool quick_unlock, bool use_password, int64_t secs_since_cancel);
 int32_t keyfold_generate_vault_id(uint8_t out_vault_id[16]);
 
 /* ---- Argon2id v1.3 KDF ---- */

@@ -2,14 +2,15 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use keyfold_crypto::session_lock::{UnlockAction, unlock_action};
 use keyfold_shortcuts::{ACTIONS, Action, Bindings, Desktop, Error, SETTINGS_KEY, load_bindings, validate};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::storage::atomic_write;
-use crate::vault::VaultController;
+use crate::vault::{BrowserUnlock, UnlockHost, VaultController};
 
 #[cfg(windows)]
 mod native;
@@ -43,6 +44,35 @@ fn defaults() -> Bindings {
 
 const FAILED: &str = "shortcut.failed";
 
+/// The system prompt on screen, and the paired browser that is waiting for the user.
+#[derive(Default)]
+struct Unlock {
+    asked: Option<Instant>,
+    verifying: bool,
+    cancelled: Option<Instant>,
+    /// When a browser asked, and the window to return to once the vault is open.
+    browser: Option<(Instant, usize)>,
+}
+
+impl Unlock {
+    /// A window that never came forward cannot start its prompt, so do not wait for it.
+    fn prompting(&self) -> bool {
+        self.verifying || self.asked.is_some_and(|at| at.elapsed() < Duration::from_secs(8))
+    }
+
+    /// The desktop returns to the browser only while the request is still fresh.
+    fn finish(&mut self, unlocked: bool) -> Option<usize> {
+        self.asked = None;
+        self.verifying = false;
+        if !unlocked {
+            self.cancelled = Some(Instant::now());
+            return None;
+        }
+        self.cancelled = None;
+        self.browser.take().filter(|(at, _)| at.elapsed() < Duration::from_secs(120)).map(|(_, window)| window)
+    }
+}
+
 struct State {
     path: PathBuf,
     bindings: Bindings,
@@ -50,6 +80,7 @@ struct State {
     revision: u64,
     event: &'static str,
     captured: u16,
+    unlock: Unlock,
     #[cfg(windows)]
     window: native::Window,
 }
@@ -116,6 +147,8 @@ struct Shared {
     vault: Arc<VaultController>,
     state: Mutex<State>,
     changed: Condvar,
+    #[cfg(windows)]
+    port: Option<u16>,
 }
 
 impl Shared {
@@ -124,6 +157,39 @@ impl Shared {
         state.event = event;
         state.captured = captured;
         self.changed.notify_all();
+    }
+
+    /// The vault has already checked the browser's pairing proof. Reply at once: the browser
+    /// polls for the result, because the user may take longer than one request may last.
+    fn show_unlock(self: &Arc<Self>, request: Option<BrowserUnlock>) -> Option<&'static str> {
+        let mut state = self.state.lock().ok()?;
+        let prompting = state.unlock.prompting();
+        let Some(request) = request else { return prompting.then_some("prompting") };
+        let since_cancel = state.unlock.cancelled.map(|at| i64::try_from(at.elapsed().as_secs()).unwrap_or(i64::MAX));
+        let action = unlock_action(prompting, request.quick, request.use_password, since_cancel);
+        if action == UnlockAction::Wait { return Some("prompting"); }
+        #[cfg(windows)]
+        let browser = native::foreground();
+        #[cfg(not(windows))]
+        let browser = 0;
+        state.unlock.browser = Some((Instant::now(), browser));
+        let device = action == UnlockAction::Prompt;
+        state.unlock.asked = device.then(Instant::now);
+        // The page hears about the request before it gains focus, so that asking for the
+        // master password does not start Windows Hello. This event also clears an idle session.
+        self.vault.take_idle_lock();
+        self.notify(&mut state, if device { "unlock" } else { "unlockPassword" }, 0);
+        #[cfg(windows)]
+        if let Some(port) = self.port {
+            let shared = self.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                if let Ok(state) = shared.state.lock() {
+                    state.window.show(port, if device { "" } else { "#password" });
+                }
+            });
+        }
+        Some(if device { "prompting" } else { "window" })
     }
 
     fn update(&self, change: Change, register: impl Fn(u16) -> bool, unregister: impl Fn(u16)) -> Result<Value, String> {
@@ -153,11 +219,16 @@ impl Shortcuts {
             vault,
             state: Mutex::new(State {
                 path, bindings, registered: BTreeSet::new(), revision: 0, event: "", captured: 0,
+                unlock: Unlock::default(),
                 #[cfg(windows)]
                 window: native::Window::default(),
             }),
             changed: Condvar::new(),
+            #[cfg(windows)]
+            port: _desktop.then_some(_port),
         });
+        let host = Arc::downgrade(&shared);
+        shared.vault.set_unlock_host(UnlockHost(Box::new(move |request| host.upgrade()?.show_unlock(request))));
         #[cfg(windows)]
         let worker = _desktop.then(|| native::Worker::start(shared.clone(), _port)).flatten();
         Self {
@@ -183,6 +254,29 @@ impl Shortcuts {
         self.shared.update(change, |_| false, |_| {})
     }
 
+    /// Runs the system prompt or a password check, and sends the user back to a waiting browser.
+    pub(crate) fn unlock<T>(&self, device: bool, attempt: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        if device && let Ok(mut state) = self.shared.state.lock() {
+            state.unlock.verifying = true;
+        }
+        let result = attempt();
+        // A wrong password is not a dismissed prompt.
+        if (device || result.is_ok()) && let Ok(mut state) = self.shared.state.lock()
+            && let Some(_window) = state.unlock.finish(result.is_ok())
+        {
+            #[cfg(windows)]
+            native::activate(_window);
+        }
+        result
+    }
+
+    pub(crate) fn lock_if_idle(&self) {
+        self.shared.vault.stay_unlocked(false);
+        if let Ok(mut state) = self.shared.state.lock() && self.shared.vault.take_idle_lock() {
+            self.shared.notify(&mut state, "lock", 0);
+        }
+    }
+
     pub(crate) fn focus(&self, _recording: bool) {
         #[cfg(windows)]
         if self.worker.is_some() && let Ok(mut state) = self.shared.state.lock() {
@@ -201,7 +295,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("kf-shortcuts-{}.json", uuid::Uuid::new_v4()));
         let mut state = State {
             path: path.clone(), bindings: defaults(), registered: BTreeSet::new(),
-            revision: 0, event: "", captured: 0,
+            revision: 0, event: "", captured: 0, unlock: Unlock::default(),
             #[cfg(windows)]
             window: native::Window::default(),
         };
@@ -221,5 +315,57 @@ mod tests {
         assert!(!keys.borrow().contains(&0x54e));
         assert!(keys.borrow().contains(&0x320));
         std::fs::remove_file(&path).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn an_idle_lock_clears_open_windows_whoever_noticed_it() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kf-idle-event-{}", uuid::Uuid::new_v4()));
+        let vault = VaultController::open(dir.clone(), None, None)?;
+        vault.create_identity("Test", crate::models::IdentityGlyph::User, "local-only-idle-event!")?;
+        let shortcuts = Shortcuts::new(vault.clone(), 0, false);
+        let seen = || shortcuts.shared.state.lock().map(|state| (state.event, state.revision)).unwrap_or_default();
+        shortcuts.lock_if_idle();
+        assert_eq!(seen(), ("", 0));
+        vault.set_idle_secs(300);
+        assert!(!vault.stay_unlocked(true)); // A late click got there before the timer.
+        shortcuts.lock_if_idle();
+        shortcuts.lock_if_idle();
+        assert_eq!(seen(), ("lock", 1));
+        drop((shortcuts, vault));
+        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn unlock_request_follows_the_prompt_until_it_ends_and_backs_off_after_a_cancel() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("kf-unlock-host-{}", uuid::Uuid::new_v4()));
+        let vault = VaultController::open(dir.clone(), None, None)?;
+        let shortcuts = Shortcuts::new(vault, 0, false);
+        let ask = |use_password, quick| shortcuts.shared.show_unlock(Some(BrowserUnlock { use_password, quick }));
+        let poll = || shortcuts.shared.show_unlock(None);
+        let event = || shortcuts.shared.state.lock().map(|state| state.event).unwrap_or_default();
+
+        assert_eq!(poll(), None);
+        assert_eq!(ask(false, true), Some("prompting"));
+        assert_eq!((event(), poll()), ("unlock", Some("prompting")));
+        // The prompt stays reported until opening the vault has finished, then the cancel shows.
+        let cancelled = shortcuts.unlock(true, || {
+            assert_eq!(poll(), Some("prompting"));
+            Err::<(), _>("cancelled".to_string())
+        });
+        assert!(cancelled.is_err());
+        assert_eq!(poll(), None);
+        // Asking again right away must not put the same prompt back in front of the user.
+        assert_eq!(ask(false, true), Some("window"));
+        assert_eq!(event(), "unlockPassword");
+
+        // A mistyped password keeps the cooldown; a successful unlock ends it.
+        assert!(shortcuts.unlock(false, || Err::<(), _>("wrong".to_string())).is_err());
+        assert_eq!(ask(false, true), Some("window"));
+        shortcuts.unlock(false, || Ok(()))?;
+        assert_eq!(ask(false, false), Some("window"));
+        assert_eq!(ask(false, true), Some("prompting"));
+        assert_eq!(ask(true, true), Some("window"));
+        drop(shortcuts);
+        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
     }
 }

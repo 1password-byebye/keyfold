@@ -126,6 +126,20 @@ impl BrowserAccess {
         connection.generation == Some(self.generation)
     }
 
+    /// Checks a saved pairing without granting access or starting a new one.
+    pub fn is_paired(&self, root: &Path, session: &TunnelSession, req: &Value) -> bool {
+        let id = req["clientId"].as_str().unwrap_or_default();
+        let browser = req["browser"].as_str().unwrap_or_default();
+        if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return false;
+        }
+        let key = fs::read(root.join("browser-grants").join(id)).ok()
+            .and_then(|data| platform_win::unprotect_secret_key(&data).ok());
+        let tag = Base64::decode_vec(req["proof"].as_str().unwrap_or_default());
+        let (Some(key), Ok(tag)) = (key, tag) else { return false };
+        proof(&key, "extension", id, browser, session).is_ok_and(|mac| mac.verify_slice(&tag).is_ok())
+    }
+
     pub fn connect(
         &mut self,
         root: &Path,

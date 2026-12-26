@@ -293,7 +293,9 @@ async function refreshState(options = {}) {
   try {
     let next = await sendBg({ type: options.poll ? 'POPUP_POLL' : 'POPUP_STATUS', ...options });
     if (options.poll && next.state === appState?.state && next.sasCode === appState?.sasCode
-        && next.attempt === appState?.attempt && next.activeIdentityId === appState?.activeIdentityId) return;
+        && next.attempt === appState?.attempt && next.activeIdentityId === appState?.activeIdentityId
+        && (next.unlock || null) === (appState?.unlock || null) && next.canUnlock === appState?.canUnlock
+        && next.autoLockMinutes === appState?.autoLockMinutes) return;
     if (options.poll && !next.locked) next = await sendBg({ type: 'POPUP_STATUS' });
     if (appState?.activeIdentityId !== next.activeIdentityId) {
       closeSheet();
@@ -317,8 +319,22 @@ async function refreshState(options = {}) {
   render();
 }
 
+// The desktop verifies the user. Nothing here ever asks for the master password.
+let desktopCannotUnlock = false; // an older desktop app, or one that no longer trusts this browser
+async function requestUnlock(password = false) {
+  try {
+    appState = await sendBg({ type: 'POPUP_UNLOCK', password });
+    desktopCannotUnlock = appState.locked && !appState.unlock;
+  } catch {
+    appState = { locked: true, state: 'offline' };
+  }
+  if (appState.locked) render();
+  else await refreshState();
+}
+
 function render() {
   if (!appState) return;
+  $('brandIcon').src = `../icons/${appState.locked ? 'locked' : 'icon'}128.png`;
   const channel = $('channelPill');
   channel.textContent = t(!appState.locked ? 'chrome.channelDesktop' :
     ['locked', 'pending', 'code', 'pair'].includes(appState.state) ? 'bridge.found' : 'bridge.notConnected');
@@ -329,8 +345,6 @@ function render() {
   $('btnQuickVaultCancel').title = t('app.cancel');
   $('btnQuickVaultCancel').setAttribute('aria-label', t('app.cancel'));
   $('topLangSelect').parentElement.title = t('lang.label');
-
-  $('autoLockSelect').value = String(appState.autoLockMinutes || 5);
 
   $('welcomeDone').classList.toggle('hidden', !welcome || appState.locked);
   if (appState.state !== 'code') $('pairInput').value = '';
@@ -366,8 +380,14 @@ function render() {
     $('toast').classList.add('hidden');
     const state = appState.state;
     const code = state === 'pending' && appState.sasCode;
-    $('lockedTitle').textContent = t('bridge.' + state);
-    $('lockedSub').textContent = t('bridge.' + state + 'Hint');
+    const canUnlock = Boolean(appState.canUnlock) && !desktopCannotUnlock;
+    const copy = !canUnlock ? 'bridge.' + state : { prompting: 'bridge.unlockPrompting', window: 'bridge.unlockWindow' }[appState.unlock];
+    $('lockedTitle').textContent = t(copy || 'bridge.unlockTitle');
+    $('lockedSub').textContent = t(copy ? copy + 'Hint' : 'bridge.unlockHint');
+    $('unlockActions').classList.toggle('hidden', !canUnlock);
+    $('btnUnlock').classList.toggle('hidden', Boolean(appState.unlock));
+    $('btnUnlockPassword').classList.toggle('hidden', appState.unlock === 'window');
+    $('connectCard').classList.toggle('hidden', canUnlock);
     $('pairCode').classList.toggle('hidden', !code);
     $('pairCode').textContent = code || '';
     const manual = ['denied', 'revoked', 'pair'].includes(state);
@@ -1030,9 +1050,10 @@ function renderSecurityTab() {
   ];
   $('bridgeDetails').innerHTML = rows.filter(([, value]) => value)
     .map(([key, value]) => `<div class="spec-row"><span>${esc(key)}</span><strong>${esc(value)}</strong></div>`).join('');
-  for (const option of $('autoLockSelect').options) {
-    option.textContent = t('chrome.autoLockMin', { count: option.value });
-  }
+  // Set on the desktop, which locks both sides when neither has been used.
+  $('autoLockValue').textContent = t('chrome.autoLockMin', { count: appState.autoLockMinutes });
+  $('autoLockValue').parentElement.classList.toggle('hidden', !appState.autoLockMinutes);
+  $('autoLockHelp').classList.toggle('hidden', !appState.autoLockMinutes);
 }
 
 function switchTab(name) {
@@ -1443,6 +1464,8 @@ $('genWordsRange').addEventListener('input', () => {
 $('btnRegenerate').addEventListener('click', runGenerator);
 $('btnCopyGen').addEventListener('click', () => copySecret($('genPreview').textContent, '生成的密码'));
 
+$('btnUnlock').onclick = () => requestUnlock();
+$('btnUnlockPassword').onclick = () => requestUnlock(true);
 $('btnReconnectNative').onclick = () => refreshState({ retry: true });
 $('btnBrowserShortcut').onclick = async () => {
   const url = navigator.userAgent.includes('Edg/') ? 'edge://extensions/shortcuts' : 'chrome://extensions/shortcuts';
@@ -1450,17 +1473,24 @@ $('btnBrowserShortcut').onclick = async () => {
   catch { showToast(url); }
 };
 
-$('autoLockSelect').addEventListener('change', async () => {
-  await sendBg({ type: 'POPUP_SET_AUTO_LOCK', minutes: Number($('autoLockSelect').value) });
-  showToast(`✓ ${t('chrome.autoLock')}: ${t('chrome.autoLockMin', { count: $('autoLockSelect').value })}`);
-});
+// Any use of the popup restarts the desktop's idle timer. Report it at most every 10 seconds.
+let reportedAt = 0;
+for (const type of ['pointerdown', 'keydown', 'wheel']) {
+  addEventListener(type, (event) => {
+    if (!event.isTrusted || !appState || appState.locked || Date.now() - reportedAt < 10000) return;
+    reportedAt = Date.now();
+    sendBg({ type: 'POPUP_ACTIVITY' }).catch(() => {});
+  }, { capture: true, passive: true });
+}
 
 (async () => {
   await initI18n();
   onLocaleChange(() => {
     if (appState) render();
   });
-  await refreshState({ request: true });
+  // Opening the popup is the user's request. A locked vault goes straight to verification.
+  await refreshState({ request: true, userGesture: true });
+  if (!welcome && appState.canUnlock && !appState.unlock) await requestUnlock();
   const timer = setInterval(() => {
     if (welcome && !appState?.locked) { clearInterval(timer); return; }
     refreshState({ poll: true, request: !['denied', 'revoked'].includes(appState?.state) });

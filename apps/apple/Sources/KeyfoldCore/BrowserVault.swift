@@ -31,6 +31,7 @@ extension VaultController {
                 "locked": false,
                 "desktopBridge": true,
                 "supportsEndpointAddressEdit": true,
+                "autoLockMinutes": autoLockMinutes,
                 "activeIdentityId": profile.id.uuidString,
                 "sessionToken": unlockSessionID.uuidString,
                 "identityName": profile.displayName,

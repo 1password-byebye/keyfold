@@ -121,6 +121,12 @@ const chrome = 'apps/browser/chrome'
 for (const size of [16, 24, 32, 48, 128]) {
   await write(`${chrome}/icons/icon${size}.png`, await png(icon(size), size))
 }
+// The toolbar slot is 16 points on every display, so its 32 px file also uses the small art.
+// The locked state dims the ridges and replaces the keyhole with a padlock.
+await write(`${chrome}/icons/ready32.png`, await png(small, 32))
+const locked = await read('brand/keyfold-locked-small.svg')
+for (const size of [16, 24, 32]) await write(`${chrome}/icons/locked${size}.png`, await png(locked, size))
+await write(`${chrome}/icons/locked128.png`, await png(await read('brand/keyfold-locked.svg'), 128))
 
 // Inline both sizes in the extension's shadow root. No remote resources,
 // page-relative fragment IDs or web-accessible extension assets are needed.
@@ -179,7 +185,7 @@ const html = await read(preview)
 const slot = /<!-- Generated SVGs -->[\s\S]*?<!-- End SVGs -->/
 if (!slot.test(html)) throw new Error('Cannot locate the brand preview SVGs')
 const embedded = ['<!-- Generated SVGs -->']
-for (const suffix of ['', '-small', '-mark', '-horizontal', '-horizontal-dark']) {
+for (const suffix of ['', '-small', '-locked', '-locked-small', '-mark', '-horizontal', '-horizontal-dark']) {
   const name = `keyfold${suffix}.svg`
   embedded.push(`<script type="image/svg+xml" data-svg="${name}">${await read('brand/' + name)}</script>`)
 }

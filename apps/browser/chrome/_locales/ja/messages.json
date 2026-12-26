@@ -524,6 +524,30 @@
   "bridge_setup": {
     "message": "デスクトップ版の「ブラウザ拡張機能」でこのブラウザを選び、案内に従ってください。"
   },
+  "bridge_unlockAction": {
+    "message": "Keyfold のロックを解除"
+  },
+  "bridge_unlockHint": {
+    "message": "ロックを解除すると、保存済みのアカウントを使えます。"
+  },
+  "bridge_unlockPrompting": {
+    "message": "認証を待っています"
+  },
+  "bridge_unlockPromptingHint": {
+    "message": "システムのウインドウで確認してください。"
+  },
+  "bridge_unlockTitle": {
+    "message": "Keyfold はロック中です"
+  },
+  "bridge_unlockWindow": {
+    "message": "デスクトップ版でマスターパスワードを入力してください"
+  },
+  "bridge_unlockWindowHint": {
+    "message": "Keyfold のウインドウを開きました。"
+  },
+  "bridge_unlockWithPassword": {
+    "message": "マスターパスワードで解除"
+  },
   "bridge_unverified": {
     "message": "接続を確認できません"
   },
@@ -538,6 +562,12 @@
   },
   "chrome_autoLock": {
     "message": "アイドル自動ロック"
+  },
+  "chrome_autoLockDesktop": {
+    "message": "時間はデスクトップ版の「プロフィールとセキュリティ」で変更できます。"
+  },
+  "chrome_autoLockHint": {
+    "message": "パソコン、ブラウザー、コマンドラインのどこからも Keyfold が使われないまま、この時間が過ぎると、自動でロックされます。"
   },
   "chrome_autoLockMin": {
     "message": "{count} 分"
@@ -679,6 +709,18 @@
   },
   "chrome_tabVault": {
     "message": "保管庫"
+  },
+  "chrome_tipAccounts": {
+    "message": "Keyfold · このサイトのアカウント: {count} 件"
+  },
+  "chrome_tipConnect": {
+    "message": "Keyfold はデスクトップ版に接続されていません"
+  },
+  "chrome_tipLocked": {
+    "message": "Keyfold はロック中です。クリックして解除"
+  },
+  "chrome_tipOffline": {
+    "message": "Keyfold デスクトップ版が起動していません"
   },
   "chrome_unavailable": {
     "message": "このページでは入力できません"
