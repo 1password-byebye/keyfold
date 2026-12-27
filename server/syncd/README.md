@@ -16,13 +16,28 @@ KEYFOLD_DATA_DIR="./syncd-data" \
 cargo run --release
 ```
 
+设置 `KEYFOLD_ADMIN_BIND`（例如 `127.0.0.1:18443`）后，管理台使用独立端口，同步端口关闭 `/admin/*`。未设置时两者共用同步端口。管理密码取自 `KEYFOLD_ADMIN_SECRET_FILE` 或 `KEYFOLD_ADMIN_SECRET`。
+
+| 可选环境变量 | 作用 |
+| --- | --- |
+| `KEYFOLD_ENV_FILE` | 管理台把连接设置和备份计划保存到这个文件。未设置时，管理台里的这些选项为只读 |
+| `KEYFOLD_SETTINGS_FILE` | 容器使用。作用同上，但启动时由服务读取并优先于环境变量，端口和监听范围不能在管理台修改 |
+| `KEYFOLD_TRUSTED_PROXY` | 除本机外，允许用 `X-Forwarded-For` 说明设备地址的反向代理。填写 IP，用逗号分隔。`gateway` 表示默认网关，即容器所在的主机 |
+| `KEYFOLD_HOOK` | 发送通知和更新防火墙端口的程序。以 `notify backup\|data\|disk\|test` 或 `port <端口>` 调用，退出码 `0` 表示成功，最长运行 30 秒 |
+| `KEYFOLD_PUBLIC_URL` | 客户端使用的 HTTPS 地址，仅用于管理台提示 |
+| `KEYFOLD_BACKUP_DIR` | 自动备份的目标文件夹，必须已经存在。未设置时不自动备份 |
+| `KEYFOLD_BACKUP_EVERY_DAYS` | 间隔天数，可选 `0`（关闭）、`1`、`7`、`30`，默认 `1` |
+| `KEYFOLD_BACKUP_KEEP` | 保留份数，`1` 至 `60`，默认 `7` |
+
+自动备份只含密文，与手动下载的归档格式相同。写入前检查剩余空间，失败后每小时重试，并在管理台提示。设置了 `KEYFOLD_HOOK` 时，服务每 10 分钟检查一次备份、数据和空间，出现新问题时通知一次，发送失败则 1 小时后重试。
+
 群晖 DSM / 容器部署配置见 [deploy/synology/docker-compose.yml](../../deploy/synology/docker-compose.yml) 与 [deploy/container/Dockerfile](../../deploy/container/Dockerfile)。
 
 ## 离线备份与恢复
 
 升级前保留原数据目录的独立副本。先升级同步中心，再升级客户端，全部完成后再改密。旧服务不会校验密钥包的更新顺序。旧客户端仍可重传相同密钥包，替换不同包会收到 412。遇到冲突请分别保留本机和中心副本，核对改密经过和离线修改。
 
-网页下载上限为 128 MiB，包含所有空间及归档开销。较大的备份请停服，或使用只读的一致性文件系统快照。以下命令仅操作本地文件，均要求目标路径尚不存在。导出目标所在文件系统需支持硬链接。
+管理台可以直接下载备份，也可以从备份补回缺少的保险库、修复损坏的保险库，完好的记录不会改动。需要在独立目录里恢复和核对时，使用以下命令。导出前请停服，或使用只读的一致性文件系统快照。命令仅操作本地文件，均要求目标路径尚不存在。导出目标所在文件系统需支持硬链接。
 
 ```sh
 keyfold-syncd --export-backup ./syncd-data ./snapshot.tar

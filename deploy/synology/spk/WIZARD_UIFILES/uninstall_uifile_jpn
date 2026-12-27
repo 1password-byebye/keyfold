@@ -1,0 +1,21 @@
+[
+    {
+        "step_title": "Keyfold 同期センターのアンインストール",
+        "items": [
+            {
+                "type": "multiselect",
+                "desc": "各端末のデータはそのまま残ります。チェックを外した場合だけ、この NAS のデータを削除します。",
+                "subitems": [
+                    {
+                        "key": "wizard_keep_data",
+                        "desc": "再インストールに備えて、暗号化データ、接続済みの端末、設定を残す",
+                        "defaultValue": true
+                    }
+                ]
+            },
+            {
+                "desc": "共有フォルダー keyfold-backup のバックアップは常に残ります。不要な場合は、コントロールパネルでフォルダーを削除してください。"
+            }
+        ]
+    }
+]

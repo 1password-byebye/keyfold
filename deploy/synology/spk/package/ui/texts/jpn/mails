@@ -1,0 +1,40 @@
+[KeyfoldBackup]
+Category: Keyfold 同期センター
+Level: NOTIFICATION_ERROR
+Title: 自動バックアップに失敗
+Desktop: Keyfold 同期センターの自動バックアップに失敗しました。
+
+Keyfold 同期センターの自動バックアップに失敗しました。共有フォルダー keyfold-backup があるか、空き容量が足りているか確認してください。
+
+詳細は、%HOSTNAME% の DSM デスクトップで「Keyfold 同期センター」を開いて確認してください。
+
+[KeyfoldData]
+Category: Keyfold 同期センター
+Level: NOTIFICATION_ERROR
+Title: データの破損を検出
+Desktop: Keyfold 同期センターでデータの破損が見つかりました。
+
+Keyfold 同期センターでデータの破損が見つかりました。「データとバックアップ」でバックアップから修復できます。
+
+詳細は、%HOSTNAME% の DSM デスクトップで「Keyfold 同期センター」を開いて確認してください。
+
+[KeyfoldDisk]
+Category: Keyfold 同期センター
+Level: NOTIFICATION_WARN
+Title: 空き容量が不足
+Desktop: Keyfold 同期センターの空き容量が少なくなっています。
+
+Keyfold 同期センターの空き容量が少なくなっています。いっぱいになると、端末から変更をアップロードできなくなります。
+
+詳細は、%HOSTNAME% の DSM デスクトップで「Keyfold 同期センター」を開いて確認してください。
+
+[KeyfoldTest]
+Category: Keyfold 同期センター
+Level: NOTIFICATION_INFO
+Title: テスト通知
+Desktop: Keyfold 同期センターからのテスト通知です。
+Target: desktop,mail,mobile,cms
+
+Keyfold 同期センターからのテスト通知です。通知は正常に機能しています。
+
+詳細は、%HOSTNAME% の DSM デスクトップで「Keyfold 同期センター」を開いて確認してください。

@@ -4,14 +4,17 @@
         "items": [
             {
                 "type": "multiselect",
-                "desc": "加密数据保护选项（强烈建议保持勾选，防止误删不可变密文副本）",
+                "desc": "各设备仍保留自己的数据。只有取消勾选，才会删除这台 NAS 上的数据。",
                 "subitems": [
                     {
                         "key": "wizard_keep_data",
-                        "desc": "保留全部加密密文对象（.kfobj）、KFW1 根密钥信封与设备审批记录以便日后重装恢复",
+                        "desc": "保留加密数据、已接入的设备和设置，方便以后重新安装",
                         "defaultValue": true
                     }
                 ]
+            },
+            {
+                "desc": "共享文件夹 keyfold-backup 里的备份始终保留。不再需要时，请在控制面板里删除该文件夹。"
             }
         ]
     }

@@ -9,35 +9,40 @@
 //! - Per-device independent 256-bit `kfd_...` Bearer credentials (only SHA-256 stored on disk,
 //!   chmod `0600`) with optional per-space isolation, DSM approval queue, and instant revocation.
 //! - Brute-force sliding-window rate limiting (`429 Too Many Requests`), concurrent connection
-//!   cap (64), strict security headers, sanitized audit logging, offline SHA-256 disk scrub,
-//!   and pure-Rust blind ciphertext `.tar` archive export.
+//!   cap (64), strict security headers, sanitized audit logging, scheduled SHA-256 disk scrub,
+//!   and pure-Rust blind ciphertext `.tar` archive export and add-only restore.
 
+mod admin;
+mod alerts;
 pub mod archive;
 pub mod audit;
 pub mod console;
 pub mod devices;
+pub mod nas_backup;
 pub mod security;
+pub mod settings;
+pub mod status;
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use archive::{build_ciphertext_backup_tar, scrub_ciphertext_integrity};
 use audit::AuditLog;
-use console::{AdminSessionStore, render_dsm_console_html};
+use console::{AdminSessionStore, console_asset, render_console_html};
 use devices::{AuthIdentity, DeviceRegistry};
 use security::{
-    RateLimiter, compute_objects_digest, ct_eq_32, enforce_private_dir_mode,
+    RateLimiter, admin_secret_digest, compute_objects_digest, enforce_private_dir_mode,
     enforce_private_file_mode, is_private_or_loopback_ip, is_valid_object_id, is_valid_space_id,
-    json_escape, parse_flat_json_object, sha256_bytes, sha256_hex, short_id,
+    json_escape, now_unix_secs, parse_flat_json_object, sha256_bytes, sha256_hex, short_id,
     validate_kfr1_for_space, validate_kfw1_for_space,
 };
+use status::ConsoleState;
 
 /// Hard cap on a single immutable ciphertext object (4 MiB per `protocol/README.md`).
 pub const MAX_OBJECT_BYTES: usize = 4 * 1024 * 1024;
@@ -53,8 +58,16 @@ pub const MAX_CURSOR_LEN: usize = 128;
 pub const DEFAULT_SPACE_QUOTA_BYTES: u64 = 256 * 1024 * 1024;
 /// Maximum concurrent active TCP handlers to prevent FD/thread exhaustion on NAS.
 pub const MAX_CONCURRENT_CONNECTIONS: usize = 64;
-/// Maximum size of a single blind ciphertext backup `.tar` download (128 MiB).
-pub const MAX_BACKUP_TAR_BYTES: usize = 128 * 1024 * 1024;
+/// Largest backup archive accepted by the console. It is streamed to disk, never buffered.
+pub const MAX_RESTORE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+/// The service re-checks every stored object on this schedule.
+const SCRUB_INTERVAL_SECS: u64 = 7 * 24 * 3600;
+/// Leave room for DSM to finish booting before reading the whole store.
+const SCRUB_START_DELAY_SECS: u64 = 10 * 60;
+/// Ten minutes in steps of 100 ms.
+const ALERT_TICKS: u32 = 6000;
+/// After the first check, so both do not read the whole store at the same time.
+const BACKUP_START_DELAY_SECS: u64 = 15 * 60;
 
 #[derive(Clone, Debug)]
 pub struct SyncdConfig {
@@ -67,6 +80,22 @@ pub struct SyncdConfig {
     pub admin_loopback_only: bool,
     /// Per-space disk quota in bytes.
     pub max_space_bytes: u64,
+    /// Where the console may store a new admin password. `None` when the environment owns it.
+    pub admin_secret_file: Option<PathBuf>,
+    /// The package's `syncd.env`. `None` makes the connection settings read-only.
+    pub env_file: Option<PathBuf>,
+    /// HTTPS address that clients should enter. Display only.
+    pub public_url: String,
+    /// Shared folder for scheduled backups. `None` hides the feature.
+    pub backup_folder: Option<PathBuf>,
+    pub backup_plan: nas_backup::Plan,
+    /// Reverse proxies besides this machine that report the real address of a device. A container
+    /// sees every device as its gateway otherwise, and one wrong token would lock out all of them.
+    pub trusted_proxies: Vec<IpAddr>,
+    /// The port is published from outside, so the console must not move it.
+    pub fixed_address: bool,
+    /// Program that sends notifications and updates the DSM firewall entry.
+    pub hook: Option<PathBuf>,
 }
 
 impl SyncdConfig {
@@ -81,12 +110,20 @@ impl SyncdConfig {
             admin_secret_sha256: None,
             admin_loopback_only: false,
             max_space_bytes: DEFAULT_SPACE_QUOTA_BYTES,
+            admin_secret_file: None,
+            env_file: None,
+            public_url: String::new(),
+            backup_folder: None,
+            backup_plan: nas_backup::Plan::default(),
+            trusted_proxies: Vec::new(),
+            fixed_address: false,
+            hook: None,
         }
     }
 
     pub fn with_admin_secret(mut self, admin_secret: &str) -> Self {
         if !admin_secret.is_empty() {
-            self.admin_secret_sha256 = Some(sha256_bytes(admin_secret.as_bytes()));
+            self.admin_secret_sha256 = admin_secret_digest(admin_secret);
         }
         self
     }
@@ -95,7 +132,22 @@ impl SyncdConfig {
 #[derive(Debug)]
 struct StoreState {
     config: SyncdConfig,
+    /// Live values. The console can change these without a restart.
+    admin_secret_sha256: Mutex<Option<[u8; 32]>>,
+    max_space_bytes: AtomicU64,
+    public_url: Mutex<String>,
+    backup_plan: Mutex<nas_backup::Plan>,
+    sync_listener: Mutex<Option<RunningListener>>,
+    admin_addr: Option<SocketAddr>,
+    started_at_unix: u64,
     write_lock: Mutex<()>,
+    /// Held while a backup or restore runs, so only one uses the disk at a time.
+    transfer_lock: Mutex<()>,
+    pending_export: Mutex<Option<admin::PendingExport>>,
+    disk_cache: Mutex<Option<(u64, status::DiskSpace)>>,
+    /// Set after a notification could not be sent.
+    alert_retry_at: AtomicU64,
+    console_state: ConsoleState,
     devices: DeviceRegistry,
     audit: AuditLog,
     rate_limiter: RateLimiter,
@@ -110,13 +162,76 @@ enum ListenerRole {
     AdminOnly,
 }
 
+#[derive(Debug)]
+struct RunningListener {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: thread::JoinHandle<()>,
+}
+
+impl RunningListener {
+    fn spawn(listener: TcpListener, state: &Arc<StoreState>, role: ListenerRole) -> io::Result<Self> {
+        listener.set_nonblocking(true)?;
+        let addr = listener.local_addr()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = spawn_accept_loop(listener, Arc::clone(state), Arc::clone(&stop), role);
+        Ok(Self { addr, stop, thread })
+    }
+
+    /// Returns after the socket is closed, so the port can be reused.
+    fn stop(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = self.thread.join();
+    }
+}
+
+/// Moves the sync port without a restart. The previous address keeps serving if the new one
+/// cannot be opened.
+fn rebind_sync(state: &Arc<StoreState>, bind: SocketAddr) -> io::Result<()> {
+    let Ok(mut slot) = state.sync_listener.lock() else {
+        return Err(io::Error::other("listener_lock_poisoned"));
+    };
+    let start = || RunningListener::spawn(TcpListener::bind(bind)?, state, ListenerRole::SyncOnly);
+    let Some(current) = slot.as_ref().map(|l| l.addr) else {
+        *slot = Some(start()?);
+        return Ok(());
+    };
+    if current == bind {
+        return Ok(());
+    }
+    if current.port() != bind.port() {
+        let next = start()?;
+        if let Some(old) = slot.replace(next) {
+            old.stop();
+        }
+        return Ok(());
+    }
+    // The same port on another interface has to be released first.
+    if let Some(old) = slot.take() {
+        old.stop();
+    }
+    match start() {
+        Ok(next) => {
+            *slot = Some(next);
+            Ok(())
+        }
+        Err(err) => {
+            *slot = TcpListener::bind(current)
+                .and_then(|l| RunningListener::spawn(l, state, ListenerRole::SyncOnly))
+                .ok();
+            Err(err)
+        }
+    }
+}
+
 /// Running Keyfold Syncd HTTP server handle (supports optional separate Admin listener for DSM).
 #[derive(Debug)]
 pub struct SyncdServer {
     local_addr: SocketAddr,
-    admin_addr: Option<SocketAddr>,
+    state: Arc<StoreState>,
+    admin: Option<RunningListener>,
     shutdown: Arc<AtomicBool>,
-    handles: Vec<thread::JoinHandle<()>>,
+    maintenance: Option<thread::JoinHandle<()>>,
 }
 
 impl SyncdServer {
@@ -138,91 +253,138 @@ impl SyncdServer {
         let spaces_dir = config.data_dir.join("spaces");
         fs::create_dir_all(&spaces_dir)?;
         enforce_private_dir_mode(&spaces_dir);
+        archive::remove_leftovers(&config.data_dir);
 
         let sync_listener = TcpListener::bind(sync_bind)?;
-        sync_listener.set_nonblocking(true)?;
-        let local_addr = sync_listener.local_addr()?;
-
         let admin_listener = match admin_bind {
-            Some(addr) if !addr.trim().is_empty() => {
-                let l = TcpListener::bind(addr)?;
-                l.set_nonblocking(true)?;
-                Some(l)
-            }
+            Some(addr) if !addr.trim().is_empty() => Some(TcpListener::bind(addr)?),
             _ => None,
         };
         let admin_addr = admin_listener.as_ref().and_then(|l| l.local_addr().ok());
 
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let devices = DeviceRegistry::load(&config.data_dir);
-        let audit = AuditLog::new(&config.data_dir);
         let state = Arc::new(StoreState {
-            config,
+            admin_secret_sha256: Mutex::new(config.admin_secret_sha256),
+            max_space_bytes: AtomicU64::new(config.max_space_bytes),
+            public_url: Mutex::new(config.public_url.clone()),
+            backup_plan: Mutex::new(config.backup_plan),
+            sync_listener: Mutex::new(None),
+            admin_addr,
+            started_at_unix: now_unix_secs(),
             write_lock: Mutex::new(()),
-            devices,
-            audit,
+            transfer_lock: Mutex::new(()),
+            pending_export: Mutex::new(None),
+            disk_cache: Mutex::new(None),
+            alert_retry_at: AtomicU64::new(0),
+            console_state: ConsoleState::load(&config.data_dir),
+            devices: DeviceRegistry::load(&config.data_dir),
+            audit: AuditLog::new(&config.data_dir),
             rate_limiter: RateLimiter::new(),
             sessions: AdminSessionStore::new(),
             active_conns: AtomicUsize::new(0),
+            config,
         });
 
-        let mut handles = Vec::new();
         let sync_role = if admin_listener.is_some() {
             ListenerRole::SyncOnly
         } else {
             ListenerRole::Combined
         };
-        handles.push(spawn_accept_loop(
-            sync_listener,
-            Arc::clone(&state),
-            Arc::clone(&shutdown),
-            sync_role,
-        ));
-
-        if let Some(al) = admin_listener {
-            handles.push(spawn_accept_loop(
-                al,
-                Arc::clone(&state),
-                Arc::clone(&shutdown),
-                ListenerRole::AdminOnly,
-            ));
+        let sync = RunningListener::spawn(sync_listener, &state, sync_role)?;
+        let local_addr = sync.addr;
+        if let Ok(mut slot) = state.sync_listener.lock() {
+            *slot = Some(sync);
         }
+        let admin = match admin_listener {
+            Some(l) => Some(RunningListener::spawn(l, &state, ListenerRole::AdminOnly)?),
+            None => None,
+        };
+
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let maintenance = {
+            let (state, shutdown) = (Arc::clone(&state), Arc::clone(&shutdown));
+            thread::spawn(move || maintenance_loop(&state, &shutdown))
+        };
 
         Ok(Self {
             local_addr,
-            admin_addr,
+            state,
+            admin,
             shutdown,
-            handles,
+            maintenance: Some(maintenance),
         })
     }
 
+    /// The current sync address. It follows changes made in the console.
     pub fn local_addr(&self) -> SocketAddr {
-        self.local_addr
+        self.state
+            .sync_listener
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|l| l.addr))
+            .unwrap_or(self.local_addr)
     }
 
     pub fn admin_addr(&self) -> Option<SocketAddr> {
-        self.admin_addr
+        self.admin.as_ref().map(|l| l.addr)
     }
 
     pub fn base_url(&self) -> String {
-        format!("http://{}", self.local_addr)
+        format!("http://{}", self.local_addr())
     }
 
     pub fn stop(mut self) {
+        self.shut_down();
+    }
+
+    fn shut_down(&mut self) {
         self.shutdown.store(true, Ordering::Relaxed);
-        for h in self.handles.drain(..) {
-            let _ = h.join();
+        // The admin plane can start a new sync listener, so it goes first.
+        if let Some(admin) = self.admin.take() {
+            admin.stop();
+        }
+        let sync = self.state.sync_listener.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(sync) = sync {
+            sync.stop();
+        }
+        if let Some(maintenance) = self.maintenance.take() {
+            let _ = maintenance.join();
         }
     }
 }
 
 impl Drop for SyncdServer {
     fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::Relaxed);
-        for h in self.handles.drain(..) {
-            let _ = h.join();
+        self.shut_down();
+    }
+}
+
+fn maintenance_loop(state: &StoreState, shutdown: &AtomicBool) {
+    let mut ticks = 0u32;
+    while !shutdown.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(100));
+        ticks = ticks.wrapping_add(1);
+        if !ticks.is_multiple_of(600) {
+            continue;
+        }
+        admin::drop_stale_export(state);
+        if scrub_due(now_unix_secs(), state.started_at_unix, state.console_state.last_scrub_unix()) {
+            admin::run_scrub(state, "schedule", "-");
+        }
+        let now = now_unix_secs();
+        if now.saturating_sub(state.started_at_unix) >= BACKUP_START_DELAY_SECS
+            && admin::backup_plan(state).is_due(now, &state.console_state.nas_backup())
+        {
+            let _ = admin::run_nas_backup(state, "schedule", "-");
+        }
+        if ticks.is_multiple_of(ALERT_TICKS) {
+            alerts::check(state, now);
         }
     }
+}
+
+fn scrub_due(now: u64, started_at: u64, last: Option<u64>) -> bool {
+    now.saturating_sub(started_at) >= SCRUB_START_DELAY_SECS
+        && last.is_none_or(|at| now.saturating_sub(at) >= SCRUB_INTERVAL_SECS)
 }
 
 fn spawn_accept_loop(
@@ -238,10 +400,9 @@ fn spawn_accept_loop(
                     let prev = state.active_conns.fetch_add(1, Ordering::AcqRel);
                     if prev >= MAX_CONCURRENT_CONNECTIONS {
                         state.active_conns.fetch_sub(1, Ordering::AcqRel);
-                        let mut s = stream;
                         let _ = write_response(
-                            &mut s,
-                            &HttpResponse::json(
+                            &stream,
+                            HttpResponse::json(
                                 503,
                                 "Service Unavailable",
                                 r#"{"error":"too_many_connections"}"#.to_string(),
@@ -251,7 +412,7 @@ fn spawn_accept_loop(
                     }
                     let st = Arc::clone(&state);
                     thread::spawn(move || {
-                        let _ = handle_connection(stream, peer.ip(), &st, role);
+                        let _ = handle_connection(&stream, peer.ip(), &st, role);
                         st.active_conns.fetch_sub(1, Ordering::AcqRel);
                     });
                 }
@@ -280,6 +441,8 @@ struct HttpResponse {
     content_type: &'static str,
     extra_headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// Streamed instead of `body`. Only backups use this.
+    backup: Option<(File, u64)>,
 }
 
 impl HttpResponse {
@@ -290,6 +453,7 @@ impl HttpResponse {
             content_type: "application/json; charset=utf-8",
             extra_headers: Vec::new(),
             body: body.into_bytes(),
+            backup: None,
         }
     }
 
@@ -300,6 +464,7 @@ impl HttpResponse {
             content_type: "application/octet-stream",
             extra_headers: Vec::new(),
             body: Vec::new(),
+            backup: None,
         }
     }
 
@@ -310,6 +475,7 @@ impl HttpResponse {
             content_type: "application/octet-stream",
             extra_headers: Vec::new(),
             body,
+            backup: None,
         }
     }
 
@@ -320,6 +486,7 @@ impl HttpResponse {
             content_type: "text/html; charset=utf-8",
             extra_headers: Vec::new(),
             body: body.into_bytes(),
+            backup: None,
         }
     }
 
@@ -330,25 +497,48 @@ impl HttpResponse {
 }
 
 fn handle_connection(
-    mut stream: TcpStream,
+    stream: &TcpStream,
     peer_ip: IpAddr,
-    state: &StoreState,
+    state: &Arc<StoreState>,
     role: ListenerRole,
 ) -> std::io::Result<()> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
 
-    let resp = match read_request(&stream, peer_ip) {
-        Ok(req) => route_request(&req, state, role),
+    let mut reader = BufReader::new(stream);
+    let resp = match read_head(&mut reader, peer_ip, &state.config.trusted_proxies) {
+        // Backups can be larger than memory. Check the session before accepting the upload.
+        Ok((req, len)) if req.method == "POST" && req.target == "/admin/api/restore" => {
+            match admin::refuse_plane(&req, state, role) {
+                Some(refused) => refused,
+                None => admin::handle_restore(&req, len, &mut reader, state),
+            }
+        }
+        Ok((mut req, len)) => match read_body(&mut reader, len) {
+            Ok(body) => {
+                req.body = body;
+                route_request(&req, state, role)
+            }
+            Err(err_resp) => err_resp,
+        },
         Err(err_resp) => err_resp,
     };
 
-    write_response(&mut stream, &resp)
+    let is_backup = resp.backup.is_some();
+    write_response(stream, resp)?;
+    if is_backup {
+        // Only a complete download counts as a backup.
+        state.console_state.record_backup(now_unix_secs());
+    }
+    Ok(())
 }
 
-fn read_request(stream: &TcpStream, peer_ip: IpAddr) -> Result<HttpRequest, HttpResponse> {
-    let mut reader = BufReader::new(stream);
+fn read_head(
+    reader: &mut impl BufRead,
+    peer_ip: IpAddr,
+    trusted_proxies: &[IpAddr],
+) -> Result<(HttpRequest, u64), HttpResponse> {
     let mut request_line = String::new();
     let mut total_header_bytes = 0usize;
 
@@ -393,48 +583,49 @@ fn read_request(stream: &TcpStream, peer_ip: IpAddr) -> Result<HttpRequest, Http
         }
     }
 
-    let content_len: usize = match headers.get("content-length") {
-        Some(raw) => match raw.parse::<usize>() {
+    let content_len: u64 = match headers.get("content-length") {
+        Some(raw) => match raw.parse::<u64>() {
             Ok(n) => n,
             Err(_) => return Err(HttpResponse::empty(400, "Bad Request")),
         },
         None => 0,
     };
 
-    if content_len > MAX_OBJECT_BYTES {
-        return Err(HttpResponse::json(
-            413,
-            "Payload Too Large",
-            r#"{"error":"payload_too_large"}"#.to_string(),
-        ));
-    }
-
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 && reader.read_exact(&mut body).is_err() {
-        return Err(HttpResponse::empty(400, "Bad Request"));
-    }
-
-    // Only honor X-Forwarded-For when direct peer is loopback (Synology DSM local Nginx proxy).
-    let effective_ip = if peer_ip.is_loopback() {
+    // Only honor X-Forwarded-For from this machine (DSM's own Nginx) or a configured proxy.
+    // The proxy appends the address it saw. Earlier entries come from the client, which could
+    // otherwise pick a new address for every guess and never reach the rate limit.
+    let effective_ip = if peer_ip.is_loopback() || trusted_proxies.contains(&peer_ip) {
         headers
             .get("x-forwarded-for")
-            .and_then(|v| v.split(',').next())
-            .and_then(|first| first.trim().parse::<IpAddr>().ok())
+            .and_then(|v| v.rsplit(',').next())
+            .and_then(|last| last.trim().parse::<IpAddr>().ok())
             .unwrap_or(peer_ip)
     } else {
         peer_ip
     };
 
-    Ok(HttpRequest {
+    let request = HttpRequest {
         method,
         target,
         headers,
-        body,
+        body: Vec::new(),
         client_ip: effective_ip,
-    })
+    };
+    Ok((request, content_len))
 }
 
-fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Result<()> {
+fn read_body(reader: &mut impl Read, len: u64) -> Result<Vec<u8>, HttpResponse> {
+    let len = usize::try_from(len).ok().filter(|n| *n <= MAX_OBJECT_BYTES).ok_or_else(|| {
+        HttpResponse::json(413, "Payload Too Large", r#"{"error":"payload_too_large"}"#.to_string())
+    })?;
+    let mut body = vec![0u8; len];
+    if len > 0 && reader.read_exact(&mut body).is_err() {
+        return Err(HttpResponse::empty(400, "Bad Request"));
+    }
+    Ok(body)
+}
+
+fn write_response(mut stream: &TcpStream, resp: HttpResponse) -> std::io::Result<()> {
     let mut header = format!(
         "HTTP/1.1 {} {}\r\n\
          Content-Type: {}\r\n\
@@ -443,11 +634,11 @@ fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Resul
          X-Content-Type-Options: nosniff\r\n\
          X-Frame-Options: SAMEORIGIN\r\n\
          Referrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'\r\n",
+         Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'\r\n",
         resp.status,
         resp.reason,
         resp.content_type,
-        resp.body.len()
+        resp.backup.as_ref().map_or(resp.body.len() as u64, |(_, len)| *len)
     );
     for (k, v) in &resp.extra_headers {
         header.push_str(k);
@@ -458,13 +649,17 @@ fn write_response(stream: &mut TcpStream, resp: &HttpResponse) -> std::io::Resul
     header.push_str("Connection: close\r\n\r\n");
 
     stream.write_all(header.as_bytes())?;
-    if !resp.body.is_empty() {
+    if let Some((file, len)) = resp.backup {
+        if io::copy(&mut file.take(len), &mut stream)? != len {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+    } else if !resp.body.is_empty() {
         stream.write_all(&resp.body)?;
     }
     stream.flush()
 }
 
-fn route_request(req: &HttpRequest, state: &StoreState, role: ListenerRole) -> HttpResponse {
+fn route_request(req: &HttpRequest, state: &Arc<StoreState>, role: ListenerRole) -> HttpResponse {
     let (path, query) = match req.target.split_once('?') {
         Some((p, q)) => (p, Some(q)),
         None => (req.target.as_str(), None),
@@ -480,31 +675,25 @@ fn route_request(req: &HttpRequest, state: &StoreState, role: ListenerRole) -> H
     }
 
     if req.method == "GET" && path == "/" {
-        let admin_allowed = role != ListenerRole::SyncOnly && state.config.admin_secret_sha256.is_some();
+        let admin_allowed = role != ListenerRole::SyncOnly && admin::is_configured(state);
         return HttpResponse::html(
             200,
             "OK",
-            render_dsm_console_html(admin_allowed, is_private_or_loopback_ip(req.client_ip)),
+            render_console_html(admin_allowed, is_private_or_loopback_ip(req.client_ip)),
         );
+    }
+    if req.method == "GET"
+        && let Some((content_type, body)) = console_asset(path)
+    {
+        return HttpResponse { content_type, ..HttpResponse::html(200, "OK", body) };
     }
 
     // Admin Control Plane routes (`/admin/api/*`)
     if path.starts_with("/admin/api/") {
-        if role == ListenerRole::SyncOnly {
-            return HttpResponse::json(
-                403,
-                "Forbidden",
-                r#"{"error":"admin_plane_disabled_on_sync_port"}"#.to_string(),
-            );
+        if let Some(refused) = admin::refuse_plane(req, state, role) {
+            return refused;
         }
-        if state.config.admin_loopback_only && !req.client_ip.is_loopback() {
-            return HttpResponse::json(
-                403,
-                "Forbidden",
-                r#"{"error":"admin_loopback_only"}"#.to_string(),
-            );
-        }
-        return route_admin_api(req, path, state);
+        return admin::route(req, path, query, state);
     }
 
     // Admin-only port rejects sync data-plane endpoints for strict plane separation.
@@ -515,6 +704,9 @@ fn route_request(req: &HttpRequest, state: &StoreState, role: ListenerRole) -> H
     // Device self-enrollment request -> enters Pending approval queue in DSM Console.
     if req.method == "POST" && path == "/v0/enroll" {
         return handle_device_enroll(req, state);
+    }
+    if req.method == "GET" && path == "/v0/enroll" {
+        return handle_enroll_status(req, state);
     }
 
     // All `/v0/spaces/*` endpoints require authenticated per-device or bootstrap Bearer token.
@@ -571,16 +763,33 @@ fn authenticate_sync_request(
     space: &str,
     state: &StoreState,
 ) -> Option<AuthIdentity> {
-    let auth = req.headers.get("authorization")?;
-    let token = auth
-        .strip_prefix("Bearer ")
-        .or_else(|| auth.strip_prefix("bearer "))?;
     state
         .devices
-        .authenticate(token, space, state.config.bootstrap_token_sha256.as_ref())
+        .authenticate(bearer_token(req)?, space, state.config.bootstrap_token_sha256.as_ref())
 }
 
-// MARK: - Device Enrollment Endpoint (`POST /v0/enroll`)
+// MARK: - Device Enrollment Endpoint (`/v0/enroll`)
+
+fn bearer_token(req: &HttpRequest) -> Option<&str> {
+    let auth = req.headers.get("authorization")?;
+    auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))
+}
+
+/// A device polls its own request with the token it received. An unanswered request is not a
+/// failed login, so waiting never locks the device out.
+fn handle_enroll_status(req: &HttpRequest, state: &StoreState) -> HttpResponse {
+    if state.rate_limiter.is_auth_blocked(req.client_ip) {
+        return HttpResponse::json(429, "Too Many Requests", r#"{"error":"rate_limited"}"#.to_string());
+    }
+    match bearer_token(req).and_then(|token| state.devices.enrollment_status(token)) {
+        Some(devices::DeviceStatus::Active) => HttpResponse::json(200, "OK", r#"{"status":"approved"}"#.to_string()),
+        Some(_) => HttpResponse::json(200, "OK", r#"{"status":"pending_approval"}"#.to_string()),
+        None => {
+            state.rate_limiter.record_auth_failure(req.client_ip);
+            HttpResponse::json(404, "Not Found", r#"{"error":"enroll_not_found"}"#.to_string())
+        }
+    }
+}
 
 fn handle_device_enroll(req: &HttpRequest, state: &StoreState) -> HttpResponse {
     if !state.rate_limiter.check_and_record_enroll(req.client_ip) {
@@ -617,341 +826,10 @@ fn handle_device_enroll(req: &HttpRequest, state: &StoreState) -> HttpResponse {
                 202,
                 "Accepted",
                 format!(
-                    r#"{{"status":"pending_approval","device_id":"{}","token":"{}","message":"等待群晖 DSM 管理台批准后生效"}}"#,
+                    r#"{{"status":"pending_approval","device_id":"{}","code":"{}","token":"{}"}}"#,
                     json_escape(&rec.id),
+                    json_escape(&rec.code()),
                     json_escape(&token)
-                ),
-            )
-        }
-        Err(err) => HttpResponse::json(
-            400,
-            "Bad Request",
-            format!(r#"{{"error":"{}"}}"#, json_escape(err)),
-        ),
-    }
-}
-
-// MARK: - Admin Control Plane (`/admin/api/*`)
-
-fn route_admin_api(req: &HttpRequest, path: &str, state: &StoreState) -> HttpResponse {
-    let Some(expected_admin_sha) = state.config.admin_secret_sha256.as_ref() else {
-        return HttpResponse::json(
-            403,
-            "Forbidden",
-            r#"{"error":"admin_not_configured"}"#.to_string(),
-        );
-    };
-
-    if req.method == "POST" && path == "/admin/api/login" {
-        if state.rate_limiter.is_auth_blocked(req.client_ip) {
-            return HttpResponse::json(
-                429,
-                "Too Many Requests",
-                r#"{"error":"rate_limited"}"#.to_string(),
-            );
-        }
-        let provided = parse_flat_json_object(&req.body)
-            .and_then(|m| m.get("secret").cloned())
-            .unwrap_or_default();
-        let digest = sha256_bytes(provided.as_bytes());
-        if provided.is_empty() || !ct_eq_32(&digest, expected_admin_sha) {
-            state.rate_limiter.record_auth_failure(req.client_ip);
-            state.audit.record(
-                &req.client_ip.to_string(),
-                "POST",
-                "/admin/api/login",
-                401,
-                "admin",
-                "invalid_secret",
-            );
-            return HttpResponse::json(
-                401,
-                "Unauthorized",
-                r#"{"error":"invalid_admin_secret"}"#.to_string(),
-            );
-        }
-        state.rate_limiter.clear_auth_failures(req.client_ip);
-        let Some((sid, csrf)) = state.sessions.create() else {
-            return HttpResponse::empty(500, "Internal Server Error");
-        };
-        state.audit.record(
-            &req.client_ip.to_string(),
-            "POST",
-            "/admin/api/login",
-            200,
-            "admin",
-            "session_started",
-        );
-        return HttpResponse::json(
-            200,
-            "OK",
-            format!(r#"{{"ok":true,"csrf_token":"{}"}}"#, json_escape(&csrf)),
-        )
-        .with_header(
-            "Set-Cookie",
-            format!("kf_admin_sid={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=14400"),
-        );
-    }
-
-    let cookie = req.headers.get("cookie").map(String::as_str);
-    let csrf = req.headers.get("x-keyfold-csrf").map(String::as_str);
-    let require_csrf = req.method != "GET";
-    let Some(session) = state.sessions.validate(cookie, csrf, require_csrf) else {
-        return HttpResponse::json(
-            401,
-            "Unauthorized",
-            r#"{"error":"admin_session_required"}"#.to_string(),
-        );
-    };
-
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    match (req.method.as_str(), segments.as_slice()) {
-        ("GET", ["admin", "api", "session"]) => HttpResponse::json(
-            200,
-            "OK",
-            format!(
-                r#"{{"authenticated":true,"csrf_token":"{}"}}"#,
-                json_escape(&session.csrf_token)
-            ),
-        ),
-        ("POST", ["admin", "api", "logout"]) => {
-            state.sessions.revoke(cookie);
-            HttpResponse::json(200, "OK", r#"{"ok":true}"#.to_string()).with_header(
-                "Set-Cookie",
-                "kf_admin_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0".to_string(),
-            )
-        }
-        ("GET", ["admin", "api", "overview"]) => handle_admin_overview(state),
-        ("GET", ["admin", "api", "devices"]) => handle_admin_list_devices(state),
-        ("POST", ["admin", "api", "devices", "issue"]) => handle_admin_issue_device(req, state),
-        ("POST", ["admin", "api", "devices", dev_id, "approve"]) => {
-            let ok = state.devices.approve(dev_id);
-            state.audit.record(
-                &req.client_ip.to_string(),
-                "POST",
-                &format!("/admin/api/devices/{dev_id}/approve"),
-                if ok { 200 } else { 404 },
-                "admin",
-                if ok { "approved" } else { "not_found" },
-            );
-            if ok {
-                HttpResponse::json(200, "OK", r#"{"ok":true}"#.to_string())
-            } else {
-                HttpResponse::json(404, "Not Found", r#"{"error":"not_found"}"#.to_string())
-            }
-        }
-        ("POST", ["admin", "api", "devices", dev_id, "reject"]) => {
-            let ok = state.devices.reject_pending(dev_id);
-            state.audit.record(
-                &req.client_ip.to_string(),
-                "POST",
-                &format!("/admin/api/devices/{dev_id}/reject"),
-                if ok { 200 } else { 404 },
-                "admin",
-                if ok { "rejected" } else { "not_found" },
-            );
-            if ok {
-                HttpResponse::json(200, "OK", r#"{"ok":true}"#.to_string())
-            } else {
-                HttpResponse::json(404, "Not Found", r#"{"error":"not_found"}"#.to_string())
-            }
-        }
-        ("POST", ["admin", "api", "devices", dev_id, "revoke"]) => {
-            let ok = state.devices.revoke(dev_id);
-            state.audit.record(
-                &req.client_ip.to_string(),
-                "POST",
-                &format!("/admin/api/devices/{dev_id}/revoke"),
-                if ok { 200 } else { 404 },
-                "admin",
-                if ok { "hub_access_revoked" } else { "not_found" },
-            );
-            if ok {
-                HttpResponse::json(200, "OK", r#"{"ok":true}"#.to_string())
-            } else {
-                HttpResponse::json(404, "Not Found", r#"{"error":"not_found"}"#.to_string())
-            }
-        }
-        ("POST", ["admin", "api", "verify"]) => {
-            let Ok(_snapshot) = state.write_lock.lock() else {
-                return HttpResponse::empty(500, "Internal Server Error");
-            };
-            let report = scrub_ciphertext_integrity(&state.config.data_dir);
-            state.audit.record(
-                &req.client_ip.to_string(),
-                "POST",
-                "/admin/api/verify",
-                200,
-                "admin",
-                &format!(
-                    "healthy={} objects={}",
-                    report.is_healthy(),
-                    report.objects_checked
-                ),
-            );
-            HttpResponse::json(200, "OK", report.to_json())
-        }
-        ("GET", ["admin", "api", "audit"]) => {
-            let entries = state.audit.recent();
-            let mut json = String::from(r#"{"entries":["#);
-            for (i, e) in entries.iter().enumerate() {
-                if i > 0 {
-                    json.push(',');
-                }
-                json.push_str(&e.to_json());
-            }
-            json.push_str("]}");
-            HttpResponse::json(200, "OK", json)
-        }
-        ("GET", ["admin", "api", "backup.tar"]) => {
-            let Ok(_snapshot) = state.write_lock.lock() else {
-                return HttpResponse::empty(500, "Internal Server Error");
-            };
-            match build_ciphertext_backup_tar(&state.config.data_dir, MAX_BACKUP_TAR_BYTES) {
-                Ok(tar_bytes) => {
-                    state.audit.record(
-                        &req.client_ip.to_string(),
-                        "GET",
-                        "/admin/api/backup.tar",
-                        200,
-                        "admin",
-                        &format!("exported_bytes={}", tar_bytes.len()),
-                    );
-                    HttpResponse {
-                        status: 200,
-                        reason: "OK",
-                        content_type: "application/x-tar",
-                        extra_headers: vec![(
-                            "Content-Disposition".to_string(),
-                            "attachment; filename=\"keyfold-blind-ciphertext-backup.tar\""
-                                .to_string(),
-                        )],
-                        body: tar_bytes,
-                    }
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::FileTooLarge =>
-                    HttpResponse::json(413, "Content Too Large", r#"{"error":"backup_export_failed"}"#.to_string()),
-                Err(_) => HttpResponse::json(
-                    500,
-                    "Internal Server Error",
-                    r#"{"error":"backup_export_failed"}"#.to_string(),
-                ),
-            }
-        }
-        _ => HttpResponse::json(404, "Not Found", r#"{"error":"not_found"}"#.to_string()),
-    }
-}
-
-fn handle_admin_overview(state: &StoreState) -> HttpResponse {
-    let spaces_root = state.config.data_dir.join("spaces");
-    let mut spaces_json = String::from("[");
-    let mut total_objects: usize = 0;
-    let mut total_bytes: u64 = 0;
-    let mut space_count: usize = 0;
-
-    if let Ok(entries) = fs::read_dir(&spaces_root) {
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| e.file_name().to_str().map(String::from))
-            .filter(|n| is_valid_space_id(n))
-            .collect();
-        names.sort();
-
-        for sp in names {
-            let obj_dir = space_objects_dir(&state.config.data_dir, &sp);
-            let mut ids: Vec<String> = Vec::new();
-            let mut bytes = 0u64;
-            if let Ok(objs) = fs::read_dir(&obj_dir) {
-                for o in objs.flatten() {
-                    let path = o.path();
-                    if let Ok(meta) = o.metadata()
-                        && meta.is_file()
-                    {
-                        bytes = bytes.saturating_add(meta.len());
-                        if path.extension().and_then(|s| s.to_str()) == Some("kfobj")
-                            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-                            && is_valid_object_id(stem)
-                        {
-                            ids.push(stem.to_string());
-                        }
-                    }
-                }
-            }
-            ids.sort();
-            let count = ids.len();
-            let digest = compute_objects_digest(&ids);
-            let has_wrap = space_root_wrap_path(&state.config.data_dir, &sp).exists();
-            if space_count > 0 {
-                spaces_json.push(',');
-            }
-            spaces_json.push_str(&format!(
-                r#"{{"space_id":"{}","object_count":{},"object_digest":"{}","bytes":{},"has_root_wrap":{}}}"#,
-                json_escape(&sp),
-                count,
-                digest,
-                bytes,
-                has_wrap
-            ));
-            space_count += 1;
-            total_objects += count;
-            total_bytes = total_bytes.saturating_add(bytes);
-        }
-    }
-    spaces_json.push(']');
-    let (active_devices, pending_devices, revoked_devices) = state.devices.counts();
-    let json = format!(
-        r#"{{"space_count":{},"total_objects":{},"total_bytes":{},"max_space_bytes":{},"active_devices":{},"pending_devices":{},"revoked_devices":{},"spaces":{}}}"#,
-        space_count,
-        total_objects,
-        total_bytes,
-        state.config.max_space_bytes,
-        active_devices,
-        pending_devices,
-        revoked_devices,
-        spaces_json
-    );
-    HttpResponse::json(200, "OK", json)
-}
-
-fn handle_admin_list_devices(state: &StoreState) -> HttpResponse {
-    let list = state.devices.list();
-    let mut json = String::from(r#"{"devices":["#);
-    for (i, d) in list.iter().enumerate() {
-        if i > 0 {
-            json.push(',');
-        }
-        json.push_str(&d.to_public_json());
-    }
-    json.push_str("]}");
-    HttpResponse::json(200, "OK", json)
-}
-
-fn handle_admin_issue_device(req: &HttpRequest, state: &StoreState) -> HttpResponse {
-    let Some(map) = parse_flat_json_object(&req.body) else {
-        return HttpResponse::json(400, "Bad Request", r#"{"error":"invalid_json"}"#.to_string());
-    };
-    let name = map.get("name").map(String::as_str).unwrap_or("");
-    let scope = map.get("space_scope").map(String::as_str).unwrap_or("*");
-    match state
-        .devices
-        .issue_active_device(name, scope, "dsm-admin-issued", &req.client_ip.to_string())
-    {
-        Ok((rec, raw_token)) => {
-            state.audit.record(
-                &req.client_ip.to_string(),
-                "POST",
-                "/admin/api/devices/issue",
-                201,
-                "admin",
-                &format!("issued={} scope={}", rec.id, short_id(&rec.space_scope)),
-            );
-            HttpResponse::json(
-                201,
-                "Created",
-                format!(
-                    r#"{{"device":{},"token":"{}"}}"#,
-                    rec.to_public_json(),
-                    json_escape(&raw_token)
                 ),
             )
         }
@@ -1235,7 +1113,7 @@ fn handle_put_object(
     }
 
     let current_bytes = compute_dir_size(&dir);
-    if current_bytes.saturating_add(body.len() as u64) > state.config.max_space_bytes {
+    if current_bytes.saturating_add(body.len() as u64) > state.max_space_bytes.load(Ordering::Relaxed) {
         return HttpResponse::json(
             507,
             "Insufficient Storage",
@@ -1412,6 +1290,7 @@ fn loopback_ip() -> IpAddr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::scrub_ciphertext_integrity;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -1473,6 +1352,594 @@ mod tests {
         None
     }
 
+    /// First string value of `key` in a JSON response.
+    fn json_field(body: &[u8], key: &str) -> String {
+        String::from_utf8_lossy(body)
+            .split(&format!(r#""{key}":""#))
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap_or("")
+            .to_string()
+    }
+
+    fn no_leftovers(dir: &Path) -> bool {
+        fs::read_dir(dir).into_iter().flatten().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.'))
+    }
+
+    struct Admin {
+        addr: SocketAddr,
+        cookie: String,
+        csrf: String,
+    }
+
+    impl Admin {
+        fn login(addr: SocketAddr, secret: &str) -> Option<Self> {
+            let body = format!(r#"{{"secret":"{secret}"}}"#);
+            let (st, hdrs, body) = http_call(addr, "POST", "/admin/api/login", &[], body.as_bytes());
+            (st == 200).then_some(())?;
+            Some(Self { addr, cookie: extract_set_cookie(&hdrs)?, csrf: json_field(&body, "csrf_token") })
+        }
+
+        fn call(&self, method: &str, path: &str, body: &[u8]) -> (u16, String) {
+            let headers = [("Cookie", self.cookie.as_str()), ("X-Keyfold-CSRF", self.csrf.as_str())];
+            let (st, _, body) = http_call(self.addr, method, &format!("/admin/api/{path}"), &headers, body);
+            (st, String::from_utf8_lossy(&body).to_string())
+        }
+    }
+
+    /// A server set up the way the DSM package starts it.
+    fn package_server(dir: &Path, secret: &str) -> std::io::Result<(SyncdServer, Admin)> {
+        let secret_file = dir.join("admin.secret");
+        fs::write(&secret_file, format!("{secret}\n"))?;
+        let mut cfg = SyncdConfig::with_bearer_token(dir.join("data"), "").with_admin_secret(secret);
+        cfg.admin_secret_file = Some(secret_file);
+        cfg.env_file = Some(dir.join("syncd.env"));
+        let server = SyncdServer::start_with_optional_admin("127.0.0.1:0", Some("127.0.0.1:0"), cfg)?;
+        let admin = server
+            .admin_addr()
+            .and_then(|addr| Admin::login(addr, secret))
+            .ok_or_else(|| std::io::Error::other("login"))?;
+        Ok((server, admin))
+    }
+
+    fn free_port() -> std::io::Result<u16> {
+        Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+    }
+
+    fn store_space(data_dir: &Path, space: &str, seed: u8) -> std::io::Result<()> {
+        let objects = space_objects_dir(data_dir, space);
+        fs::create_dir_all(&objects)?;
+        let record = make_test_kfr1(space, seed);
+        fs::write(objects.join(format!("{}.kfobj", sha256_hex(&record))), &record)?;
+        fs::write(space_root_wrap_path(data_dir, space), make_test_kfw1(space))
+    }
+
+    #[test]
+    fn nas_backups_rotate_skip_unchanged_data_and_restore() -> std::io::Result<()> {
+        let dir = temp_dir("nas-backup");
+        let folder = dir.join("share");
+        let secret_file = dir.join("admin.secret");
+        let config = |folder: Option<&Path>| {
+            let mut cfg = SyncdConfig::with_bearer_token(dir.join("data"), "").with_admin_secret("kfa_nas");
+            cfg.admin_secret_file = Some(secret_file.clone());
+            cfg.env_file = Some(dir.join("syncd.env"));
+            cfg.backup_folder = folder.map(Path::to_path_buf);
+            cfg
+        };
+        let start = |folder: Option<&Path>| -> std::io::Result<(SyncdServer, Admin)> {
+            let server = SyncdServer::start_with_optional_admin("127.0.0.1:0", Some("127.0.0.1:0"), config(folder))?;
+            let admin = server.admin_addr().and_then(|a| Admin::login(a, "kfa_nas")).ok_or(std::io::ErrorKind::Other)?;
+            Ok((server, admin))
+        };
+
+        // Without a folder there is nothing to configure.
+        let (server, admin) = start(None)?;
+        assert!(admin.call("GET", "overview", b"").1.contains(r#""nas_backup":null"#));
+        assert_eq!(admin.call("POST", "backup-plan", br#"{"every_days":"1","keep":"2"}"#).0, 409);
+        server.stop();
+
+        let (server, admin) = start(Some(&folder))?;
+        assert!(admin.call("GET", "overview", b"").1.contains(r#""every_days":1,"keep":7"#));
+        for bad in ["{}", r#"{"every_days":"2","keep":"2"}"#, r#"{"every_days":"1","keep":"0"}"#] {
+            assert_eq!(admin.call("POST", "backup-plan", bad.as_bytes()).0, 400, "{bad}");
+        }
+        assert_eq!(admin.call("POST", "backup-plan", br#"{"every_days":"7","keep":"2"}"#).0, 200);
+        assert_eq!(fs::read_to_string(dir.join("syncd.env"))?, "KEYFOLD_BACKUP_EVERY_DAYS=7\nKEYFOLD_BACKUP_KEEP=2\n");
+
+        // A missing share is reported and never created.
+        let (st, text) = admin.call("POST", "backups", b"{}");
+        assert!(st == 409 && text.contains("backup_folder_missing"), "{text}");
+        assert!(!folder.exists());
+        assert!(admin.call("GET", "overview", b"").1.contains(r#""error":"backup_folder_missing""#));
+
+        fs::create_dir(&folder)?;
+        assert_eq!(admin.call("POST", "backups", b"{}").0, 200);
+        assert!(nas_backup::list(&folder).is_empty(), "no data yet");
+
+        // Other files in the shared folder stay, including look-alikes.
+        let old = ["keyfold-backup-20200101-000000Z.tar", "keyfold-backup-20200102-000000Z.tar"];
+        for name in old.iter().chain(&["photo.tar", "keyfold-backup-20200101-000000Z.tar.bak", ".export-notes"]) {
+            fs::write(folder.join(name), b"x")?;
+        }
+        let partial = folder.join(format!("{}{}", archive::EXPORT_PREFIX, "a".repeat(32)));
+        fs::write(&partial, b"x")?;
+        let (first, second) = (format!("sp_{}", "1".repeat(32)), format!("sp_{}", "2".repeat(32)));
+        store_space(&dir.join("data"), &first, 1)?;
+        assert_eq!(admin.call("POST", "backups", b"{}").0, 200);
+        let files = nas_backup::list(&folder);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files.get(1).map(|f| f.name.as_str()), Some("keyfold-backup-20200102-000000Z.tar"));
+        assert!(!partial.exists());
+        for name in ["photo.tar", "keyfold-backup-20200101-000000Z.tar.bak", ".export-notes"] {
+            assert!(folder.join(name).exists(), "{name}");
+        }
+
+        // Unchanged data keeps the older versions.
+        assert_eq!(admin.call("POST", "backups", b"{}").0, 200);
+        assert_eq!(nas_backup::list(&folder).len(), 2);
+        let newest = files.first().map(|f| f.name.clone()).unwrap_or_default();
+        assert_eq!(nas_backup::list(&folder).first().map(|f| f.name.clone()), Some(newest.clone()));
+
+        // Damaged data must not replace a good backup.
+        thread::sleep(Duration::from_millis(1100));
+        fs::create_dir_all(space_objects_dir(&dir.join("data"), &second))?;
+        let (st, text) = admin.call("POST", "backups", b"{}");
+        assert!(st == 409 && text.contains("backup_incomplete"), "{text}");
+        assert_eq!(nas_backup::list(&folder).len(), 2);
+        fs::remove_dir_all(dir.join("data/spaces").join(&second))?;
+
+        fs::remove_dir_all(dir.join("data/spaces").join(&first))?;
+        assert!(admin.call("GET", "backups", b"").1.contains(&newest));
+        for name in ["photo.tar", "..", "keyfold-backup-20990101-000000Z.tar"] {
+            assert_eq!(admin.call("POST", &format!("backups/{name}/restore"), b"{}").0, 404, "{name}");
+        }
+        assert_eq!(admin.call("POST", "backups/keyfold-backup-20200102-000000Z.tar/restore", b"{}").0, 400);
+        let (st, text) = admin.call("POST", &format!("backups/{newest}/restore"), b"{}");
+        assert!(st == 200 && text.contains(&first), "{text}");
+        assert!(space_root_wrap_path(&dir.join("data"), &first).exists());
+        assert!(no_leftovers(&dir.join("data")));
+        server.stop();
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn a_device_can_wait_for_approval_without_being_locked_out() -> std::io::Result<()> {
+        let dir = temp_dir("enroll-wait");
+        let (server, admin) = package_server(&dir, "kfa_enroll")?;
+        let sync = server.local_addr();
+        let space = format!("sp_{}", "3".repeat(32));
+        let ask = |name: &str| {
+            let body = format!(r#"{{"device_name":"{name}","space_id":"{space}"}}"#);
+            let (st, _, body) = http_call(sync, "POST", "/v0/enroll", &[], body.as_bytes());
+            assert_eq!(st, 202);
+            (json_field(&body, "device_id"), json_field(&body, "code"), format!("Bearer {}", json_field(&body, "token")))
+        };
+        let status = |auth: &str| {
+            let (st, _, body) = http_call(sync, "GET", "/v0/enroll", &[("Authorization", auth)], &[]);
+            (st, json_field(&body, "status"))
+        };
+        let pending = (200, "pending_approval".to_string());
+
+        let (id, code, auth) = ask("Phone");
+        assert_eq!(code.len(), 6);
+        assert!(admin.call("GET", "devices", b"").1.contains(&format!(r#""code":"{code}""#)));
+        for _ in 0..30 {
+            assert_eq!(status(&auth), pending);
+        }
+        let summary = format!("/v0/spaces/{space}/summary");
+        assert_eq!(http_call(sync, "GET", &summary, &[("Authorization", &auth)], &[]).0, 401);
+        assert_eq!(admin.call("POST", &format!("devices/{id}/approve"), b"{}").0, 200);
+        assert_eq!(status(&auth), (200, "approved".to_string()));
+        assert_eq!(http_call(sync, "GET", &summary, &[("Authorization", &auth)], &[]).0, 200);
+        // Approval covers the requested vault only.
+        let other = format!("/v0/spaces/sp_{}/summary", "4".repeat(32));
+        assert_eq!(http_call(sync, "GET", &other, &[("Authorization", &auth)], &[]).0, 401);
+
+        let (id, _, rejected) = ask("Stranger");
+        assert_eq!(admin.call("POST", &format!("devices/{id}/reject"), b"{}").0, 200);
+        assert_eq!(status(&rejected).0, 404);
+        assert_eq!(status("Bearer ").0, 404);
+        assert_eq!(http_call(sync, "GET", "/v0/enroll", &[], &[]).0, 404);
+        // Guessing tokens is limited like any other failed login.
+        assert!((0..10).any(|_| status(&rejected).0 == 429));
+        server.stop();
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn settings_apply_immediately_and_survive_a_restart() -> std::io::Result<()> {
+        let dir = temp_dir("settings");
+        let (server, admin) = package_server(&dir, "kfa_settings")?;
+        let first = server.local_addr();
+        let port = free_port()?;
+        let body = |port: &str, listen: &str, quota: &str, url: &str| {
+            format!(r#"{{"sync_port":"{port}","listen":"{listen}","quota_mib":"{quota}","public_url":"{url}"}}"#)
+        };
+        let healthy = |addr: SocketAddr| http_call(addr, "GET", "/v0/health", &[], &[]).0 == 200;
+
+        let save = |b: String| admin.call("POST", "settings", b.as_bytes());
+        for (bad, code) in [
+            (body("80", "loopback", "512", ""), "invalid_port"),
+            (body(&admin.addr.port().to_string(), "loopback", "512", ""), "port_used_by_console"),
+            (body("8443", "everyone", "512", ""), "invalid_listen"),
+            (body("8443", "lan", "5", ""), "invalid_quota"),
+            (body("8443", "lan", "512", "http://nas.local"), "invalid_public_url"),
+            (body("8443", "lan", "512", "https://nas$(id)"), "invalid_public_url"),
+        ] {
+            let (st, text) = save(bad);
+            assert_eq!(st, 400);
+            assert!(text.contains(code), "{text}");
+        }
+        assert!(!dir.join("syncd.env").exists());
+        assert!(healthy(first));
+
+        // A port that is taken leaves the running service and the file alone.
+        let taken = TcpListener::bind("127.0.0.1:0")?;
+        let (st, text) = save(body(&taken.local_addr()?.port().to_string(), "loopback", "512", ""));
+        assert_eq!(st, 409);
+        assert!(text.contains("port_unavailable"));
+        assert!(healthy(first) && !dir.join("syncd.env").exists());
+
+        assert_eq!(save(body(&port.to_string(), "loopback", "64", "https://nas.home.arpa:8444/")).0, 200);
+        assert_eq!(server.local_addr().port(), port);
+        assert!(healthy(server.local_addr()));
+        assert!(TcpStream::connect(first).is_err());
+
+        // Same port on every interface: the old socket has to go first.
+        assert_eq!(save(body(&port.to_string(), "lan", "64", "https://nas.home.arpa:8444")).0, 200);
+        assert_eq!(server.local_addr().to_string(), format!("0.0.0.0:{port}"));
+        assert!(healthy(SocketAddr::from(([127, 0, 0, 1], port))));
+        assert_eq!(
+            fs::read_to_string(dir.join("syncd.env"))?,
+            format!(
+                "KEYFOLD_BIND=0.0.0.0:{port}\nKEYFOLD_MAX_SPACE_BYTES={}\nKEYFOLD_PUBLIC_URL=https://nas.home.arpa:8444\n",
+                64 * 1024 * 1024
+            )
+        );
+        let overview = admin.call("GET", "overview", b"").1;
+        assert!(overview.contains(&format!(r#""max_space_bytes":{}"#, 64 * 1024 * 1024)));
+        assert!(overview.contains(r#""public_url":"https://nas.home.arpa:8444""#));
+        server.stop();
+
+        // Without a settings file the console must not pretend to save.
+        let cfg = SyncdConfig::with_bearer_token(dir.join("data"), "").with_admin_secret("kfa_x");
+        let server = SyncdServer::start_with_optional_admin("127.0.0.1:0", Some("127.0.0.1:0"), cfg)?;
+        let admin = server.admin_addr().and_then(|a| Admin::login(a, "kfa_x")).ok_or(std::io::ErrorKind::Other)?;
+        assert_eq!(admin.call("POST", "settings", body("9000", "lan", "64", "").as_bytes()).0, 409);
+        assert_eq!(admin.call("POST", "password", br#"{"current":"kfa_x","new":""}"#).0, 409);
+        server.stop();
+
+        // A container keeps its port, because moving it would only break the published one.
+        let mut cfg = SyncdConfig::with_bearer_token(dir.join("data"), "").with_admin_secret("kfa_x");
+        cfg.env_file = Some(dir.join("container.env"));
+        cfg.fixed_address = true;
+        let server = SyncdServer::start_with_optional_admin("127.0.0.1:0", Some("127.0.0.1:0"), cfg)?;
+        let admin = server.admin_addr().and_then(|a| Admin::login(a, "kfa_x")).ok_or(std::io::ErrorKind::Other)?;
+        let before = server.local_addr();
+        assert_eq!(admin.call("POST", "settings", body("9000", "lan", "64", "https://nas:1").as_bytes()).0, 200);
+        assert_eq!(server.local_addr(), before);
+        assert_eq!(
+            fs::read_to_string(dir.join("container.env"))?,
+            format!("KEYFOLD_MAX_SPACE_BYTES={}\nKEYFOLD_PUBLIC_URL=https://nas:1\n", 64 * 1024 * 1024)
+        );
+        assert!(admin.call("GET", "overview", b"").1.contains(r#""settings_editable":true,"address_editable":false"#));
+        server.stop();
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn password_change_requires_the_old_one_and_signs_out_others() -> std::io::Result<()> {
+        let dir = temp_dir("password");
+        let (server, admin) = package_server(&dir, "kfa_original")?;
+        let other = Admin::login(admin.addr, "kfa_original").ok_or(std::io::ErrorKind::Other)?;
+        let change = |current: &str, new: &str| {
+            admin.call("POST", "password", format!(r#"{{"current":"{current}","new":"{new}"}}"#).as_bytes())
+        };
+        assert_eq!(change("wrong", "a-long-enough-password").0, 403);
+        for weak in ["short", "has a space inside", "elevenchars"] {
+            assert_eq!(change("kfa_original", weak).0, 400, "{weak}");
+        }
+        assert_eq!(other.call("GET", "overview", b"").0, 200);
+
+        assert_eq!(change("kfa_original", "correct-horse-电池").0, 200);
+        assert_eq!(admin.call("GET", "overview", b"").0, 200);
+        assert_eq!(other.call("GET", "overview", b"").0, 401);
+        assert!(Admin::login(admin.addr, "kfa_original").is_none());
+        assert!(Admin::login(admin.addr, "correct-horse-电池").is_some());
+        // Only a digest of a chosen password reaches the disk, and it still works after a restart.
+        let stored = fs::read_to_string(dir.join("admin.secret"))?;
+        assert!(stored.starts_with("sha256:") && !stored.contains("horse"));
+        assert_eq!(admin_secret_digest(stored.trim()), Some(sha256_bytes("correct-horse-电池".as_bytes())));
+
+        let (st, text) = change("correct-horse-电池", "");
+        assert_eq!(st, 200);
+        let generated = json_field(text.as_bytes(), "generated");
+        assert!(generated.starts_with("kfa_") && generated.len() == 68);
+        assert_eq!(fs::read_to_string(dir.join("admin.secret"))?.trim(), generated);
+        assert!(Admin::login(admin.addr, &generated).is_some());
+        let audit = admin.call("GET", "audit", b"").1;
+        assert!(!audit.contains(&generated) && !audit.contains("horse"));
+
+        // Guessing through this form counts towards the same limit as signing in.
+        for _ in 0..10 {
+            change("wrong", "");
+        }
+        assert_eq!(change(&generated, "").0, 429);
+        server.stop();
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn restore_adds_missing_spaces_and_keeps_healthy_ones() -> std::io::Result<()> {
+        let dir = temp_dir("restore");
+        let (kept, lost) = ("sp_01010101010101010101010101010101", "sp_02020202020202020202020202020202");
+        let source = dir.join("source");
+        store_space(&source, kept, 1)?;
+        store_space(&source, lost, 2)?;
+        let tar = dir.join("backup.tar");
+        archive::export_offline(&source, &tar)?;
+        let tar = fs::read(tar)?;
+
+        let (server, admin) = package_server(&dir, "kfa_restore")?;
+        let data = dir.join("data");
+        // This NAS already has newer content for one of the two.
+        store_space(&data, kept, 9)?;
+        let before = list_valid_space_object_ids(&data, kept);
+
+        assert_eq!(http_call(admin.addr, "POST", "/admin/api/restore", &[], &tar).0, 401);
+        for broken in [&tar[..tar.len() - 1], b"not a backup".as_slice()] {
+            let (st, text) = admin.call("POST", "restore", broken);
+            assert_eq!(st, 400);
+            assert!(text.contains("backup_file_invalid"));
+            assert!(!data.join("spaces").join(lost).exists() && no_leftovers(&data));
+        }
+        assert_eq!(admin.call("POST", "restore", b"").0, 413);
+
+        let (st, text) = admin.call("POST", "restore", &tar);
+        assert_eq!(st, 200);
+        assert_eq!(text, format!(r#"{{"restored":["{lost}"],"repaired":[],"incomplete":[],"skipped":["{kept}"]}}"#));
+        assert_eq!(list_valid_space_object_ids(&data, kept), before);
+        assert_eq!(list_valid_space_object_ids(&data, lost), list_valid_space_object_ids(&source, lost));
+        assert!(scrub_ciphertext_integrity(&data).is_healthy() && no_leftovers(&data));
+        assert_eq!(
+            admin.call("POST", "restore", &tar).1,
+            format!(r#"{{"restored":[],"repaired":[],"incomplete":[],"skipped":["{kept}","{lost}"]}}"#)
+        );
+        server.stop();
+
+        // A crash can leave temporary files. The next start removes them.
+        fs::write(data.join(".upload-x"), b"x")?;
+        fs::create_dir_all(data.join(".restore-x/spaces"))?;
+        let cfg = SyncdConfig::with_bearer_token(data.clone(), "");
+        SyncdServer::start("127.0.0.1:0", cfg)?.stop();
+        assert!(no_leftovers(&data));
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn restore_repairs_damage_without_losing_newer_records() -> std::io::Result<()> {
+        let dir = temp_dir("repair");
+        let space = "sp_01010101010101010101010101010101";
+        let record = |seed: u8, generation: u8| {
+            let mut bytes = make_test_kfr1(space, seed);
+            bytes[25] = generation;
+            (sha256_hex(&bytes), bytes)
+        };
+        let source = dir.join("source");
+        store_space(&source, space, 1)?;
+        let (second, second_bytes) = record(2, 1);
+        fs::write(space_objects_dir(&source, space).join(format!("{second}.kfobj")), &second_bytes)?;
+        let tar = dir.join("backup.tar");
+        archive::export_offline(&source, &tar)?;
+        let tar = fs::read(tar)?;
+
+        let (server, admin) = package_server(&dir, "kfa_repair")?;
+        let data = dir.join("data");
+        let objects = space_objects_dir(&data, space);
+        let wrap = space_root_wrap_path(&data, space);
+        let restore = || admin.call("POST", "restore", &tar);
+        let listed = |kind: &str| format!(r#""{kind}":["{space}"]"#);
+        let (newer, newer_bytes) = record(9, 1);
+        let everything = {
+            let mut ids = vec![record(1, 1).0, second.clone(), newer.clone()];
+            ids.sort();
+            ids
+        };
+
+        // One record damaged, one lost, the key package unreadable and one record newer than the backup.
+        fs::create_dir_all(&objects)?;
+        fs::write(objects.join(format!("{}.kfobj", record(1, 1).0)), b"bit rot")?;
+        fs::write(objects.join(format!("{newer}.kfobj")), &newer_bytes)?;
+        fs::write(&wrap, b"bit rot")?;
+        admin.call("POST", "verify", b"{}");
+        assert!(admin.call("GET", "overview", b"").1.contains(r#""healthy":false"#));
+        assert!(restore().1.contains(&listed("repaired")));
+        assert_eq!(list_valid_space_object_ids(&data, space), everything);
+        assert_eq!(fs::read(objects.join(format!("{newer}.kfobj")))?, newer_bytes);
+        assert!(admin.call("GET", "overview", b"").1.contains(r#""healthy":true"#));
+        // The damaged bytes are kept, outside the live data.
+        assert_eq!(fs::read_dir(data.join("damaged").join(space))?.count(), 2);
+        assert!(restore().1.contains(&listed("skipped")));
+
+        // The newest record leaves no visible gap when it is lost, but the damaged file still names it.
+        fs::write(objects.join(format!("{newer}.kfobj")), b"bit rot")?;
+        assert!(restore().1.contains(&listed("incomplete")));
+        assert!(!list_valid_space_object_ids(&data, space).contains(&newer));
+        fs::write(objects.join(format!("{newer}.kfobj")), &newer_bytes)?;
+
+        // A damaged record the backup does not have leaves a gap. A device can upload it again.
+        let (child, child_bytes) = {
+            let mut bytes = make_test_kfr1(space, 5);
+            bytes[58] = 1;
+            bytes.splice(59..59, [9u8; 32]);
+            (sha256_hex(&bytes), bytes)
+        };
+        fs::write(objects.join(format!("{child}.kfobj")), child_bytes)?;
+        fs::write(objects.join(format!("{newer}.kfobj")), b"bit rot")?;
+        assert!(restore().1.contains(&listed("incomplete")));
+        assert!(!list_valid_space_object_ids(&data, space).contains(&newer));
+        fs::write(objects.join(format!("{newer}.kfobj")), &newer_bytes)?;
+        assert!(scrub_ciphertext_integrity(&data).is_healthy());
+
+        // After a key change the old key package would not open these records, so nothing changes.
+        fs::remove_dir_all(&objects)?;
+        fs::create_dir_all(&objects)?;
+        let (rotated, rotated_bytes) = record(7, 2);
+        fs::write(objects.join(format!("{rotated}.kfobj")), &rotated_bytes)?;
+        fs::write(&wrap, b"bit rot")?;
+        assert!(restore().1.contains(&listed("incomplete")));
+        assert_eq!(list_valid_space_object_ids(&data, space), [rotated]);
+        assert_eq!(fs::read(&wrap)?, b"bit rot");
+        assert!(no_leftovers(&data));
+        server.stop();
+        fs::remove_dir_all(dir)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn problems_are_reported_once_until_they_are_solved() -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("alerts");
+        let (hook, sent) = (dir.join("hook"), dir.join("sent"));
+        let set_hook = |body: String| {
+            fs::write(&hook, format!("#!/bin/sh\n{body}\n"))?;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o700))
+        };
+        let works = format!("echo \"$@\" >> '{}'", sent.display());
+        let log = || fs::read_to_string(&sent).unwrap_or_default();
+        let mut cfg = SyncdConfig::with_bearer_token(dir.join("data"), "").with_admin_secret("kfa_alerts");
+        cfg.backup_folder = Some(dir.join("missing"));
+        cfg.env_file = Some(dir.join("syncd.env"));
+        cfg.hook = Some(hook.clone());
+        let server = SyncdServer::start_with_optional_admin("127.0.0.1:0", Some("127.0.0.1:0"), cfg)?;
+        let admin = server.admin_addr().and_then(|a| Admin::login(a, "kfa_alerts")).ok_or(std::io::ErrorKind::Other)?;
+        // The disk of the test machine may be nearly full.
+        if let Ok(mut cache) = server.state.disk_cache.lock() {
+            *cache = Some((u64::MAX, status::DiskSpace { free_bytes: 1 << 40, total_bytes: 1 << 40 }));
+        }
+
+        set_hook("exit 1".into())?;
+        assert_eq!(admin.call("POST", "alert-test", b"{}").0, 502);
+        set_hook(works.clone())?;
+        assert_eq!(admin.call("POST", "alert-test", b"{}").0, 200);
+        assert_eq!(log(), "notify test\n");
+
+        let now = now_unix_secs();
+        alerts::check(&server.state, now);
+        assert_eq!(log(), "notify test\n");
+        assert_eq!(admin.call("POST", "backups", b"{}").0, 409);
+        // An unreachable channel is tried again an hour later and shown until then.
+        set_hook("exit 1".into())?;
+        alerts::check(&server.state, now);
+        assert!(admin.call("GET", "overview", b"").1.contains(r#""alerts":{"failed":true}"#));
+        set_hook(works)?;
+        alerts::check(&server.state, now + 60);
+        assert_eq!(log(), "notify test\n");
+        for later in [3600, 7200, 10_800] {
+            alerts::check(&server.state, now + later);
+            assert_eq!(log(), "notify test\nnotify backup\n");
+        }
+        assert!(admin.call("GET", "overview", b"").1.contains(r#""alerts":{"failed":false}"#));
+
+        fs::create_dir_all(dir.join("missing"))?;
+        assert_eq!(admin.call("POST", "backups", b"{}").0, 200);
+        alerts::check(&server.state, now + 11_000);
+        fs::remove_dir_all(dir.join("missing"))?;
+        assert_eq!(admin.call("POST", "backups", b"{}").0, 409);
+        alerts::check(&server.state, now + 11_600);
+        assert_eq!(log(), "notify test\nnotify backup\nnotify backup\n");
+
+        // A new sync port is passed on, and a failure there does not undo it.
+        let port = free_port()?;
+        let body = format!(r#"{{"sync_port":"{port}","listen":"loopback","quota_mib":"64","public_url":""}}"#);
+        assert!(admin.call("POST", "settings", body.as_bytes()).1.contains(r#""firewall_updated":true"#));
+        assert!(log().ends_with(&format!("port {port}\n")));
+        assert!(admin.call("POST", "settings", body.as_bytes()).1.contains(r#""firewall_updated":null"#));
+        server.stop();
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn devices_can_be_renamed_rekeyed_and_forgotten() -> std::io::Result<()> {
+        let dir = temp_dir("devices");
+        let (server, admin) = package_server(&dir, "kfa_devices")?;
+        let sync = server.local_addr();
+        let space = "sp_0123456789abcdef0123456789abcdef";
+        let can_sync = |token: &str| {
+            let auth = format!("Bearer {token}");
+            http_call(sync, "GET", &format!("/v0/spaces/{space}/summary"), &[("Authorization", &auth)], &[]).0 == 200
+        };
+        let (_, issued) = admin.call("POST", "devices/issue", br#"{"name":"Tom's iPhone","space_scope":"*"}"#);
+        let (id, old) = (json_field(issued.as_bytes(), "id"), json_field(issued.as_bytes(), "token"));
+        assert!(issued.contains("Tom's iPhone") && can_sync(&old));
+
+        let act = |action: &str, body: &str| admin.call("POST", &format!("devices/{id}/{action}"), body.as_bytes());
+        assert_eq!(act("rename", r#"{"name":" "}"#).0, 400);
+        assert_eq!(act("rename", r#"{"name":"客厅 iPad"}"#).0, 200);
+        assert!(admin.call("GET", "devices", b"").1.contains("客厅 iPad"));
+
+        let new = json_field(act("token", "{}").1.as_bytes(), "token");
+        assert!(new.starts_with("kfd_") && can_sync(&new) && !can_sync(&old));
+        assert!(DeviceRegistry::load(&dir.join("data")).authenticate(&new, space, None).is_some());
+
+        assert_eq!(act("forget", "{}").0, 404); // Still active.
+        assert_eq!(act("revoke", "{}").0, 200);
+        assert!(!can_sync(&new));
+        assert_eq!(act("token", "{}").0, 404); // Access cannot come back this way.
+        assert_eq!(act("forget", "{}").0, 200);
+        assert_eq!(admin.call("GET", "devices", b"").1, r#"{"devices":[]}"#);
+
+        // Strangers cannot fill the device list.
+        let registry = DeviceRegistry::load(&dir.join("other"));
+        for _ in 0..32 {
+            assert!(registry.request_enrollment("x", "*", "", "10.0.0.9").is_ok());
+        }
+        assert!(registry.request_enrollment("x", "*", "", "10.0.0.9").is_err());
+        assert!(registry.issue_active_device("mine", "*", "", "10.0.0.2").is_ok());
+        assert_eq!(registry.reject_all_pending(), 32);
+        assert_eq!(registry.counts(), (1, 0, 0));
+        server.stop();
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn forwarded_addresses_cannot_evade_the_rate_limit() -> std::io::Result<()> {
+        let dir = temp_dir("forwarded");
+        let (server, admin) = package_server(&dir, "kfa_forwarded")?;
+        for i in 0..11 {
+            // The client controls everything before the entry that the local proxy appends.
+            let forged = format!("10.9.8.{i}, 203.0.113.7");
+            let (st, _, _) =
+                http_call(admin.addr, "POST", "/admin/api/login", &[("X-Forwarded-For", &forged)], br#"{"secret":"no"}"#);
+            assert_eq!(st, if i < 10 { 401 } else { 429 });
+        }
+        assert!(Admin::login(admin.addr, "kfa_forwarded").is_some()); // Another address still can.
+        server.stop();
+
+        // Other machines may only speak for a device when they are configured as its proxy.
+        let head = |peer: &str, trusted: &[IpAddr]| {
+            let raw = b"GET / HTTP/1.1\r\nX-Forwarded-For: 10.0.0.5\r\n\r\n";
+            let peer: IpAddr = peer.parse().ok()?;
+            read_head(&mut raw.as_slice(), peer, trusted).ok().map(|(req, _)| req.client_ip.to_string())
+        };
+        let gateway = [IpAddr::from([172, 18, 0, 1])];
+        assert_eq!(head("172.18.0.1", &gateway).as_deref(), Some("10.0.0.5"));
+        assert_eq!(head("172.18.0.1", &[]).as_deref(), Some("172.18.0.1"));
+        assert_eq!(head("192.168.1.9", &gateway).as_deref(), Some("192.168.1.9"));
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn scheduled_check_waits_for_startup_then_runs_weekly() {
+        let start = 1_000_000;
+        assert!(!scrub_due(start + 60, start, None));
+        assert!(scrub_due(start + SCRUB_START_DELAY_SECS, start, None));
+        let last = start + SCRUB_START_DELAY_SECS;
+        assert!(!scrub_due(last + SCRUB_INTERVAL_SECS - 1, start, Some(last)));
+        assert!(scrub_due(last + SCRUB_INTERVAL_SECS, start, Some(last)));
+        assert!(!scrub_due(last, start, Some(last + 99))); // Clock moved back.
+    }
+
     fn make_test_kfr1(space: &str, seed: u8) -> Vec<u8> {
         let vid = security::space_id_to_vault_id(space).unwrap_or([0u8; 16]);
         let mut out = Vec::with_capacity(123);
@@ -1517,7 +1984,11 @@ mod tests {
         let record = make_test_kfr1(space, 3);
         let file = objects.join(format!("{}.kfobj", sha256_hex(&record)));
         fs::write(&file, &record)?;
-        let backup = || build_ciphertext_backup_tar(&dir, MAX_BACKUP_TAR_BYTES);
+        let backup = || -> std::io::Result<Vec<u8>> {
+            let out = dir.join(format!("out-{}.tar", security::random_hex::<8>()?));
+            archive::export_offline(&dir, &out)?;
+            fs::read(out)
+        };
         assert!(backup().is_err());
         assert!(!scrub_ciphertext_integrity(&dir).is_healthy());
         let wrap = space_root_wrap_path(&dir, space);
@@ -1544,7 +2015,6 @@ mod tests {
             assert!(archive::restore_offline(&broken, &rejected).is_err());
             assert!(!rejected.exists());
         }
-        assert!(build_ciphertext_backup_tar(&dir, full.len() - 1).is_err());
         fs::write(&file, make_test_kfr1(space, 4))?;
         assert!(backup().is_err());
         fs::remove_file(&file)?;
@@ -1927,14 +2397,24 @@ mod tests {
         assert!(scrub_text.contains(r#""objects_checked":1"#));
 
         // 3. Blind ciphertext .tar backup contains .kfobj and NEVER contains devices.tsv or raw token!
-        let (st, _, tar_bytes) = http_call(
-            admin_addr,
-            "GET",
-            "/admin/api/backup.tar",
-            &[("Cookie", &cookie)],
-            &[],
-        );
+        let admin = [("Cookie", cookie.as_str()), ("X-Keyfold-CSRF", csrf.as_str())];
+        let (st, _, prepared) = http_call(admin_addr, "POST", "/admin/api/backup", &admin, b"{}");
         assert_eq!(st, 200);
+        let url = format!("/admin/api/backup.tar?id={}", json_field(&prepared, "id"));
+        assert_eq!(http_call(admin_addr, "GET", "/admin/api/backup.tar?id=other", &admin, &[]).0, 404);
+        assert_eq!(http_call(admin_addr, "GET", &url, &[], &[]).0, 401);
+        // Preparing is not enough. Only a finished download counts as a backup.
+        let never_backed_up = || {
+            let overview = http_call(admin_addr, "GET", "/admin/api/overview", &admin, &[]).2;
+            String::from_utf8_lossy(&overview).contains(r#""last_backup_unix":null"#)
+        };
+        assert!(never_backed_up());
+        let (st, _, tar_bytes) = http_call(admin_addr, "GET", &url, &admin, &[]);
+        assert_eq!(st, 200);
+        assert!(!never_backed_up());
+        // One download per archive.
+        assert_eq!(http_call(admin_addr, "GET", &url, &admin, &[]).0, 404);
+        assert!(no_leftovers(&dir));
         let tar_lossy = String::from_utf8_lossy(&tar_bytes);
         assert!(tar_lossy.contains(&format!("{obj_id}.kfobj")));
         assert!(!tar_lossy.contains("devices.tsv"));
@@ -1943,9 +2423,9 @@ mod tests {
 
         let wrap_path = space_root_wrap_path(&dir, space_a);
         assert!(fs::remove_file(&wrap_path).is_ok());
-        let (status, _, error) = http_call(admin_addr, "GET", "/admin/api/backup.tar", &[("Cookie", &cookie)], &[]);
-        assert_eq!(status, 500);
-        assert!(String::from_utf8_lossy(&error).contains("backup_export_failed"));
+        let (status, _, error) = http_call(admin_addr, "POST", "/admin/api/backup", &admin, b"{}");
+        assert_eq!(status, 409);
+        assert!(String::from_utf8_lossy(&error).contains("backup_incomplete"));
         assert!(fs::write(&wrap_path, &changed).is_ok());
 
         // 4. Audit log NEVER leaks raw Bearer tokens or admin secret!
@@ -1995,7 +2475,7 @@ mod tests {
         );
         assert_eq!(st, 200);
         assert!(String::from_utf8_lossy(&scrub2).contains(r#""healthy":false"#));
-        assert_eq!(http_call(admin_addr, "GET", "/admin/api/backup.tar", &[("Cookie", &cookie)], &[]).0, 500);
+        assert_eq!(http_call(admin_addr, "POST", "/admin/api/backup", &admin, b"{}").0, 409);
 
         server.stop();
         let _ = fs::remove_dir_all(&dir);

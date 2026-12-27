@@ -1,0 +1,21 @@
+[
+    {
+        "step_title": "解除安裝 Keyfold 同步中心",
+        "items": [
+            {
+                "type": "multiselect",
+                "desc": "各裝置仍保留自己的資料。只有取消勾選，才會刪除這台 NAS 上的資料。",
+                "subitems": [
+                    {
+                        "key": "wizard_keep_data",
+                        "desc": "保留加密資料、已接入的裝置和設定，方便以後重新安裝",
+                        "defaultValue": true
+                    }
+                ]
+            },
+            {
+                "desc": "共用資料夾 keyfold-backup 裡的備份始終保留。不再需要時，請在控制台裡刪除該資料夾。"
+            }
+        ]
+    }
+]

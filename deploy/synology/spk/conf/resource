@@ -1,6 +1,23 @@
 {
+    "data-share": {
+        "shares": [
+            {
+                "name": "keyfold-backup",
+                "permission": {
+                    "rw": ["keyfold-sync"]
+                }
+            }
+        ]
+    },
     "port-config": {
         "protocol-file": "conf/keyfold-sync.sc"
     },
-    "systemd-unit": {}
+    "sysnotify": {
+        "texts_dir": "ui/texts",
+        "app_privileges": [
+            {
+                "app_id": "SYNO.SDS.KeyfoldSync"
+            }
+        ]
+    }
 }

@@ -10,7 +10,22 @@ ADMIN_SECRET_FILE="${VAR_DIR}/admin.secret"
 mkdir -p "${DATA_DIR}/spaces"
 chmod 700 "${VAR_DIR}" "${DATA_DIR}" "${DATA_DIR}/spaces"
 
-# Generate cryptographically random 256-bit Admin Console secret on first install (never logged).
+# DSM has just registered the default port, so the next start reports the real one again.
+rm -f "${VAR_DIR}/registered-port"
+
+# A console password entered in the install or upgrade wizard replaces the stored one. Only its
+# SHA-256 is kept. The wizard requires at least 12 characters without spaces.
+if [ -n "${wizard_admin_password:-}" ]; then
+    DIGEST="$(printf '%s' "${wizard_admin_password}" | sha256sum | cut -d ' ' -f 1)"
+    if [ "${#DIGEST}" -ne 64 ]; then
+        echo "Could not store the console password." >&2
+        exit 1
+    fi
+    printf 'sha256:%s\n' "${DIGEST}" > "${ADMIN_SECRET_FILE}"
+    chmod 600 "${ADMIN_SECRET_FILE}"
+fi
+
+# Otherwise generate a random 256-bit secret on first install (never logged).
 if [ ! -s "${ADMIN_SECRET_FILE}" ]; then
     RAW_HEX="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
     printf 'kfa_%s\n' "${RAW_HEX}" > "${ADMIN_SECRET_FILE}"

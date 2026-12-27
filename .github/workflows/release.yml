@@ -466,6 +466,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           MACOS_SIGNING_MODE: ${{ needs.build-macos.outputs.signing_mode }}
+          OWNER: ${{ github.repository_owner }}
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
         run: |
           set -euo pipefail
@@ -508,6 +509,7 @@ jobs:
           | **Windows (x64)** | \`Keyfold-${VERSION}-Windows-x64.exe\` | 单文件免安装便携版；已内嵌浏览器扩展、Native Messaging 宿主与 \`kfold.exe\` CLI（应用内一键配置）。 |
           | **Android (arm64-v8a + x86_64)** | \`Keyfold-${VERSION}-Android.apk\` | 正式签名通用 APK（Android 8.0+）。 |
           | **Synology DSM 7.x** | \`keyfold-sync-*.spk\` | 群晖 NAS 零明文盲密文同步中心套件（Intel/AMD \`x86_64\` 与 ARM64 \`armv8\`）。 |
+          | **Docker (amd64 + arm64)** | \`ghcr.io/${OWNER,,}/keyfold-syncd:${VERSION}\` | 同步中心容器镜像，使用方法见 \`deploy/container/README.md\`。 |
 
           ### SHA-256 Checksums
 
@@ -535,6 +537,55 @@ jobs:
             fi
             gh release create "$TAG" release-staging/* "${ARGS[@]}"
           fi
+
+  publish-container:
+    name: Publish Container Image
+    needs: [prepare, publish-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Resolve image tags
+        id: image
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          # Image names must be lowercase.
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/keyfold-syncd"
+          TAGS="${IMAGE}:${VERSION}"
+          if [ "$PRERELEASE" = "false" ]; then
+            TAGS="${TAGS},${IMAGE}:latest"
+          fi
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build & push for amd64 and arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/container/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: KEYFOLD_VERSION=${{ needs.prepare.outputs.version }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: ${{ steps.image.outputs.tags }}
+          push: true
 
   build-pages:
     name: Build GitHub Pages

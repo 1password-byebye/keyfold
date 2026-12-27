@@ -5,16 +5,24 @@
 //! - Strictly NEVER exports `devices.tsv`, `admin.secret`, `syncd.env`, or `audit.log`.
 //! - Only exports content-addressed immutable ciphertext objects (`*.kfobj`) and
 //!   encrypted root key envelopes (`root-key.kfwrap`).
+//! - Restoring into a running center adds missing spaces and repairs damaged ones. Records that
+//!   still match their digest are never replaced.
 
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::Mutex;
 
 use crate::security::{
-    is_valid_object_id, is_valid_space_id, json_escape, now_unix_secs, sha256_hex,
+    enforce_private_dir_mode, is_valid_object_id, is_valid_space_id, json_escape, now_unix_secs, sha256_hex,
     validate_kfr1_for_space, validate_kfw1_for_space,
 };
 use crate::{MAX_OBJECT_BYTES, MAX_ROOT_WRAP_BYTES};
+
+/// Temporary names inside the data directory. The next start removes any left by a crash.
+pub(crate) const EXPORT_PREFIX: &str = ".export-";
+pub(crate) const UPLOAD_PREFIX: &str = ".upload-";
+const RESTORE_PREFIX: &str = ".restore-";
 
 #[derive(Clone, Debug)]
 pub struct IntegrityReport {
@@ -183,23 +191,14 @@ pub fn scrub_ciphertext_integrity(data_dir: &Path) -> IntegrityReport {
     report
 }
 
-/// Call under the same writer lock used by both PUT endpoints.
-pub fn build_ciphertext_backup_tar(data_dir: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
-    let mut archive = Vec::new();
-    write_snapshot(data_dir, &mut archive, max_bytes)?;
-    Ok(archive)
-}
-
-// Keep manifest allocation bounded even when streaming archives larger than
-// the HTTP download allowance. File content is processed one record at a time.
+// Keep manifest allocation bounded. File content is processed one record at a time.
 const MAX_MANIFEST: usize = 32 * 1024 * 1024;
 
-fn write_snapshot(data_dir: &Path, mut out: impl Write, mut remaining: usize) -> io::Result<()> {
-    let manifest = inventory(data_dir, |path, bytes| {
-        append_ustar_entry(&mut out, path, bytes, &mut remaining)
-    })?;
-    append_ustar_entry(&mut out, "MANIFEST.txt", manifest.as_bytes(), &mut remaining)?;
-    out.write_all(&[0u8; 1024])
+fn write_snapshot(data_dir: &Path, mut out: impl Write) -> io::Result<()> {
+    let manifest = inventory(data_dir, |path, bytes| append_ustar_entry(&mut out, path, bytes))?;
+    append_ustar_entry(&mut out, "MANIFEST.txt", manifest.as_bytes())?;
+    out.write_all(&[0u8; 1024])?;
+    out.flush()
 }
 
 fn inventory(
@@ -229,20 +228,9 @@ fn inventory(
     Ok(manifest)
 }
 
-fn append_ustar_entry(
-    out: &mut impl Write,
-    path: &str,
-    data: &[u8],
-    remaining: &mut usize,
-) -> io::Result<()> {
+fn append_ustar_entry(out: &mut impl Write, path: &str, data: &[u8]) -> io::Result<()> {
     let padded_data = data.len().div_ceil(512).saturating_mul(512);
-    if padded_data.saturating_add(1536) > *remaining {
-        return Err(io::Error::new(io::ErrorKind::FileTooLarge, "archive_size_cap_exceeded"));
-    }
-
-    let header = ustar_header(path, data.len(), now_unix_secs())?;
-    *remaining -= 512 + padded_data;
-    out.write_all(&header)?;
+    out.write_all(&ustar_header(path, data.len(), now_unix_secs())?)?;
     out.write_all(data)?;
     out.write_all(&vec![0u8; padded_data - data.len()])
 }
@@ -298,7 +286,7 @@ fn write_bytes(dst: &mut [u8], offset: usize, src: &[u8]) {
     }
 }
 
-fn private_file(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn private_file(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     #[cfg(unix)]
     {
@@ -318,15 +306,15 @@ fn private_dir(path: &Path) -> io::Result<()> {
     options.create(path)
 }
 
-/// The source must be offline or a read-only filesystem snapshot. Publish only
-/// after the last member passes validation. A previous backup is never replaced.
+/// The source must be offline, a read-only filesystem snapshot, or protected by the writer lock
+/// that both PUT endpoints use. Publish only after the last member passes validation. A previous
+/// backup is never replaced.
 pub fn export_offline(source: &Path, destination: &Path) -> io::Result<()> {
-    let tmp = destination.with_file_name(format!(".backup-{}", crate::security::random_hex::<16>()?));
-    let mut file = private_file(&tmp)?;
+    let tmp = destination.with_file_name(format!("{EXPORT_PREFIX}{}", crate::security::random_hex::<16>()?));
+    let file = private_file(&tmp)?;
     let result = (|| {
-        write_snapshot(source, &mut file, usize::MAX)?;
+        write_snapshot(source, io::BufWriter::new(&file))?;
         file.sync_all()?;
-        drop(file);
         fs::hard_link(&tmp, destination)
     })();
     let _ = fs::remove_file(tmp);
@@ -403,7 +391,7 @@ pub fn restore_offline(archive: &Path, destination: &Path) -> io::Result<()> {
     let stage = destination.join(".restoring");
     let result = (|| {
         private_dir(&stage)?;
-        stage_snapshot(input, &stage)?;
+        stage_snapshot(io::BufReader::new(input), &stage)?;
         fs::rename(stage.join("spaces"), destination.join("spaces"))
     })();
     let _ = fs::remove_dir_all(stage);
@@ -411,4 +399,145 @@ pub fn restore_offline(archive: &Path, destination: &Path) -> io::Result<()> {
         let _ = fs::remove_dir(destination);
     }
     result
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RestoreOutcome {
+    pub restored: Vec<String>,
+    /// Were damaged and are complete again.
+    pub repaired: Vec<String>,
+    /// Still have gaps that this backup cannot fill.
+    pub incomplete: Vec<String>,
+    /// Already present on this NAS without damage and left exactly as they were.
+    pub skipped: Vec<String>,
+}
+
+/// Restores into a running center. The whole archive is unpacked and verified next to the live
+/// data first. Each missing space then appears with a single rename. A healthy space may hold newer
+/// changes than the backup, so it stays untouched.
+pub fn restore_live(archive: &Path, data_dir: &Path, write_lock: &Mutex<()>) -> io::Result<RestoreOutcome> {
+    let input = fs::File::open(archive)?;
+    let stage = data_dir.join(format!("{RESTORE_PREFIX}{}", crate::security::random_hex::<16>()?));
+    private_dir(&stage)?;
+    let result = (|| {
+        stage_snapshot(io::BufReader::new(input), &stage)?;
+        let mut outcome = RestoreOutcome::default();
+        let _guard = write_lock.lock().map_err(|_| io::Error::other("lock_poisoned"))?;
+        for space in spaces(&stage)? {
+            let from = stage.join("spaces").join(&space);
+            let to = data_dir.join("spaces").join(&space);
+            if fs::symlink_metadata(&to).is_ok() {
+                if visit_space(data_dir, &space, |_, _| Ok(())).is_ok() {
+                    outcome.skipped.push(space);
+                } else if repair_space(data_dir, &stage, &space)? {
+                    outcome.repaired.push(space);
+                } else {
+                    outcome.incomplete.push(space);
+                }
+                continue;
+            }
+            enforce_private_dir_mode(&from);
+            enforce_private_dir_mode(&from.join("objects"));
+            fs::rename(from, to)?;
+            outcome.restored.push(space);
+        }
+        Ok(outcome)
+    })();
+    let _ = fs::remove_dir_all(stage);
+    result
+}
+
+/// Fills the gaps of a damaged space from a verified backup and reports whether it is complete
+/// again. Records are named by their digest, so good ones can be told from damaged ones without
+/// decrypting. Damaged files move to `damaged/` instead of being deleted. Devices that still have
+/// such a record then see that it is missing and upload it again.
+fn repair_space(data_dir: &Path, stage: &Path, space: &str) -> io::Result<bool> {
+    use std::collections::{BTreeMap, BTreeSet};
+    const WRAP: &str = "root-key.kfwrap";
+    let live = data_dir.join("spaces").join(space);
+    let backup = stage.join("spaces").join(space);
+    let objects = live.join("objects");
+    if !fs::symlink_metadata(&live)?.is_dir() {
+        return Ok(false);
+    }
+    match fs::symlink_metadata(&objects) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => private_dir(&objects)?,
+        Err(err) => return Err(err),
+    }
+
+    let (mut good, mut damaged) = (BTreeMap::new(), Vec::new());
+    for entry in fs::read_dir(&objects)? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != "kfobj") {
+            continue;
+        }
+        let id = path.file_stem().and_then(|v| v.to_str()).unwrap_or("");
+        match read_regular(&path, MAX_OBJECT_BYTES) {
+            Ok(body) if sha256_hex(&body) == id && validate_kfr1_for_space(&body, space, MAX_OBJECT_BYTES).is_ok() => {
+                good.insert(id.to_owned(), body.get(22..58).map(<[u8]>::to_vec));
+            }
+            _ => damaged.push(path),
+        }
+    }
+
+    // A key package from before a key change would not open the records that are still here.
+    let own_wrap = read_regular(&live.join(WRAP), MAX_ROOT_WRAP_BYTES)
+        .ok()
+        .filter(|w| validate_kfw1_for_space(w, space).is_ok());
+    let wrap = match &own_wrap {
+        Some(wrap) => wrap.clone(),
+        None => read_regular(&backup.join(WRAP), MAX_ROOT_WRAP_BYTES)?,
+    };
+    let generation = wrap.get(21..25).map(<[u8]>::to_vec);
+    let same_generation = |head: &Option<Vec<u8>>| head.as_ref().and_then(|h| h.get(..4)).map(<[u8]>::to_vec) == generation;
+    if own_wrap.is_none() && !good.values().all(same_generation) {
+        return Ok(false);
+    }
+
+    let aside = data_dir.join("damaged").join(space);
+    let set_aside = |path: &Path| -> io::Result<()> {
+        fs::create_dir_all(&aside)?;
+        enforce_private_dir_mode(&data_dir.join("damaged"));
+        enforce_private_dir_mode(&aside);
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        fs::rename(path, aside.join(format!("{name}.{}", crate::security::random_hex::<8>()?)))
+    };
+    for path in &damaged {
+        set_aside(path)?;
+    }
+    if own_wrap.is_none() {
+        if fs::symlink_metadata(live.join(WRAP)).is_ok() {
+            set_aside(&live.join(WRAP))?;
+        }
+        fs::rename(backup.join(WRAP), live.join(WRAP))?;
+    }
+    let mut revisions: BTreeSet<_> = good.values().cloned().collect();
+    for entry in fs::read_dir(backup.join("objects"))? {
+        let entry = entry?;
+        let id = entry.path().file_stem().and_then(|v| v.to_str()).unwrap_or("").to_owned();
+        let head = read_regular(&entry.path(), MAX_OBJECT_BYTES)?.get(22..58).map(<[u8]>::to_vec);
+        if !good.contains_key(&id) && same_generation(&head) && revisions.insert(head) {
+            fs::rename(entry.path(), objects.join(entry.file_name()))?;
+        }
+    }
+    // No other record points at the newest one, so only its damaged file shows that it is lost.
+    let recovered = damaged.iter().all(|path| {
+        path.is_file() || !path.file_stem().and_then(|v| v.to_str()).is_some_and(is_valid_object_id)
+    });
+    Ok(recovered && visit_space(data_dir, space, |_, _| Ok(())).is_ok())
+}
+
+/// Call before the server accepts connections.
+pub(crate) fn remove_leftovers(data_dir: &Path) {
+    for entry in fs::read_dir(data_dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with(RESTORE_PREFIX) {
+            let _ = fs::remove_dir_all(entry.path());
+        } else if name.starts_with(EXPORT_PREFIX) || name.starts_with(UPLOAD_PREFIX) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }

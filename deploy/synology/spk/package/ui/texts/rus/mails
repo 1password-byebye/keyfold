@@ -1,0 +1,40 @@
+[KeyfoldBackup]
+Category: Keyfold Sync
+Level: NOTIFICATION_ERROR
+Title: Сбой автоматического копирования
+Desktop: Keyfold Sync не удалось создать автоматическую резервную копию.
+
+Keyfold Sync не удалось создать автоматическую резервную копию. Проверьте, что общая папка keyfold-backup существует и в ней есть свободное место.
+
+Подробности — в Keyfold Sync на рабочем столе DSM (%HOSTNAME%).
+
+[KeyfoldData]
+Category: Keyfold Sync
+Level: NOTIFICATION_ERROR
+Title: Найдены повреждённые данные
+Desktop: Keyfold Sync: найдены повреждённые данные.
+
+Keyfold Sync: найдены повреждённые данные. Их можно исправить из резервной копии в разделе «Данные и копии».
+
+Подробности — в Keyfold Sync на рабочем столе DSM (%HOSTNAME%).
+
+[KeyfoldDisk]
+Category: Keyfold Sync
+Level: NOTIFICATION_WARN
+Title: Заканчивается место
+Desktop: Для Keyfold Sync заканчивается место.
+
+Для Keyfold Sync заканчивается место. Когда оно закончится, устройства не смогут отправлять изменения.
+
+Подробности — в Keyfold Sync на рабочем столе DSM (%HOSTNAME%).
+
+[KeyfoldTest]
+Category: Keyfold Sync
+Level: NOTIFICATION_INFO
+Title: Тестовое уведомление
+Desktop: Это тестовое уведомление от Keyfold Sync.
+Target: desktop,mail,mobile,cms
+
+Это тестовое уведомление от Keyfold Sync. Уведомления работают.
+
+Подробности — в Keyfold Sync на рабочем столе DSM (%HOSTNAME%).

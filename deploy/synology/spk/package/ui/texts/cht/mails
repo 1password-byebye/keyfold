@@ -1,0 +1,40 @@
+[KeyfoldBackup]
+Category: Keyfold 同步中心
+Level: NOTIFICATION_ERROR
+Title: 自動備份失敗
+Desktop: Keyfold 同步中心自動備份失敗。
+
+Keyfold 同步中心自動備份失敗。請檢查共用資料夾 keyfold-backup 是否存在、空間是否足夠。
+
+請在 %HOSTNAME% 的 DSM 桌面開啟「Keyfold 同步中心」查看詳情。
+
+[KeyfoldData]
+Category: Keyfold 同步中心
+Level: NOTIFICATION_ERROR
+Title: 發現資料損壞
+Desktop: Keyfold 同步中心發現資料損壞。
+
+Keyfold 同步中心發現資料損壞。可以在「資料與備份」裡用備份修復。
+
+請在 %HOSTNAME% 的 DSM 桌面開啟「Keyfold 同步中心」查看詳情。
+
+[KeyfoldDisk]
+Category: Keyfold 同步中心
+Level: NOTIFICATION_WARN
+Title: 儲存空間不足
+Desktop: Keyfold 同步中心的儲存空間不足。
+
+Keyfold 同步中心的儲存空間不足。寫滿後，裝置將無法上傳變更。
+
+請在 %HOSTNAME% 的 DSM 桌面開啟「Keyfold 同步中心」查看詳情。
+
+[KeyfoldTest]
+Category: Keyfold 同步中心
+Level: NOTIFICATION_INFO
+Title: 測試通知
+Desktop: 這是 Keyfold 同步中心的測試通知。
+Target: desktop,mail,mobile,cms
+
+這是 Keyfold 同步中心的測試通知。通知功能正常。
+
+請在 %HOSTNAME% 的 DSM 桌面開啟「Keyfold 同步中心」查看詳情。

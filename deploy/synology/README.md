@@ -17,14 +17,14 @@ Keyfold 群晖原生套件（`.spk`）将零 unsafe Rust 编写的 [keyfold-sync
    - 管理台支持一键**离线全盘 SHA-256 + `KFR1`/`KFW1` 巡检**，第一时间发现 NAS 磁盘静默损坏或恶意篡改。
 3. **数据面与管理控制面严格隔离 + 分设备独立凭证**：
    - **同步数据面**（默认 `127.0.0.1:8443`，配合 DSM 反向代理启用 HTTPS TLS 1.3）：仅开放 `/v0/*`，彻底关闭 `/admin/*`（返回 `403`）。
-   - **独立管理台**（`18443`）：使用安装时自动生成的 256-bit `admin.secret`（权限 `0600`）登录，采用 `HttpOnly; SameSite=Strict` 会话 Cookie + `X-Keyfold-CSRF` 双重校验。
+   - **独立管理台**（`18443`）：使用安装向导里设置的管理台密码登录（只保存 SHA-256，权限 `0600`；留空时自动生成 256-bit 随机密钥），采用 `HttpOnly; SameSite=Strict` 会话 Cookie + `X-Keyfold-CSRF` 双重校验。
    - 每台客户端设备拥有独立的 256-bit `kfd_<64-hex>` 令牌，磁盘仅保存其 `SHA-256` 哈希（`devices.tsv`，权限 `0600`），并支持按匿名空间 `sp_<32-hex>` 隔离与随时吊销。
    - 鉴权失败触发滑动窗口防爆破冷却（每分钟 10 次失败自动 `429 Too Many Requests` 封禁 120 秒），并发连接硬限制为 64。
    - 明确安全边界：移除群晖访问令牌只阻断该设备经由 NAS 同步，**不等于撤销该设备本地已持有的密钥**；若设备遗失，请在可信客户端内执行成员撤销与密钥代次轮换。
 4. **DSM 7.x 最小权限沙箱与安全卸载保护**：
-   - `conf/privilege` 声明以独立非特权系统账户 `keyfold-sync` 运行（严禁 `root`），配合 `systemd` 硬化项（`NoNewPrivileges`、`ProtectSystem=strict`、`UMask=0077`）。
+   - `conf/privilege` 声明以独立非特权系统账户 `keyfold-sync` 运行（严禁 `root`），新建文件只允许该账户读写（`umask 0077`）。
    - 卸载向导默认勾选**保留全部加密密文数据**，升级与重装不会丢失任何 `.kfobj` 密文对象。
-   - 管理台支持一键导出纯密文 `.tar` 备份归档（严格排除设备令牌哈希与审计日志），可直接接入群晖 Hyper Backup。
+   - 备份归档只含密文，不含设备令牌哈希、管理密码与审计日志。
 
 ## 构建 DSM 7.x 原生 SPK 套件
 
@@ -34,21 +34,53 @@ Keyfold 群晖原生套件（`.spk`）将零 unsafe Rust 编写的 [keyfold-sync
 ```
 
 生成的安装包位于 `dist/synology/`：
-- `keyfold-sync-0.1.0-0001-x86_64.spk`
-- `keyfold-sync-0.1.0-0001-armv8.spk`
+- `keyfold-sync-<版本>-x86_64.spk`
+- `keyfold-sync-<版本>-armv8.spk`
 - `SHA256SUMS.txt`
+
+用 `KEYFOLD_SPK_VERSION`（例如 `0.1.0-0004`）指定版本。每次更新请提高末尾的编号，DSM 才会按升级处理。
 
 ## 在群晖 DSM 中安装与配置
 
 1. 打开 **DSM 套件中心 → 手动安装**，上传对应 CPU 架构的 `.spk` 文件。
 2. 在安装向导中保留推荐的 **仅监听 `127.0.0.1:8443`**（避免明文暴露）。
 3. 在 **DSM 控制面板 → 登录门户 → 高级 → 反向代理服务器** 添加 HTTPS TLS 1.3 规则指向 `http://127.0.0.1:8443`（参考 [nginx-reverse-proxy.conf.example](spk/conf/nginx-reverse-proxy.conf.example)），并通过群晖防火墙或 WireGuard / Tailscale 限制仅内网访问。
-4. 在 SSH 中查看自动生成的初始管理台密钥（仅管理员可读）：
+4. 从 DSM 桌面打开 **Keyfold 同步中心**，用安装时设置的密码登录。安装时留空的，通过 SSH 查看自动生成的密钥：
    ```bash
    sudo cat /var/packages/keyfold-sync/var/admin.secret
    ```
-5. 从 DSM 桌面打开 **Keyfold 同步中心** 图标，登录后为 iPhone / Mac / Android 分别签发独立的 `kfd_...` 接入令牌并配置到客户端即可开始端到端密文同步。
+   忘记密码时，可以在升级套件的向导里设置新密码。
+5. 在客户端打开「同步设备」，填写反向代理的 HTTPS 地址并点「申请接入」。在管理台「设备」中找到核对码相同的申请，点「批准」，客户端随后自动开始同步。申请只能访问该设备当前的保险库，7 天未处理会自动移除。也可以在管理台生成令牌，手动填到客户端。
+
+## 管理台
+
+| 页面 | 可以做什么 |
+| --- | --- |
+| 概览 | 查看运行状态、磁盘空间和待处理事项，立即检查全部数据。每周也会自动检查一次 |
+| 设备 | 批准或拒绝申请、生成令牌、改名、更换令牌、取消访问 |
+| 数据与备份 | 查看各保险库用量，设置自动备份，下载备份，从备份恢复或修复损坏的数据 |
+| 日志 | 筛选和下载访问日志 |
+| 设置 | 修改对外地址、同步端口、监听范围、单个保险库的空间上限和管理密码，立即生效。发送测试通知 |
+
+DSM 桌面图标打开的是 HTTP 地址。需要加密访问管理台时，在反向代理里再加一条指向 `http://127.0.0.1:18443` 的 HTTPS 规则。
+
+## 自动备份
+
+- 套件启动时，DSM 按 [conf/resource](spk/conf/resource) 新建共享文件夹 `keyfold-backup`，已有同名文件夹时只授予套件读写权限。需要 DSM 7.0-41201 或更高版本，见 [Synology 文档](https://help.synology.com/developer-guide/resource_acquisition/data_share.html)。
+- 默认每天一份，保留最近 7 份。数据没有变化时不重复保存，新备份成功后才清理旧备份，只清理自动备份自己生成的文件。
+- 备份与原数据在同一台 NAS 上。请把 `keyfold-backup` 加入 Hyper Backup，存到其他设备或云端。
+- 恢复时补回缺少的保险库，并用备份里的记录修复损坏的保险库。完好的记录不会改动。损坏的文件移到 `data/damaged`，不会删除。
+- 备份里没有的记录，需要用保留着它的设备再同步一次才能补齐，管理台会提示保险库仍不完整。改密后密钥包损坏、备份又早于改密时不会自动修复，以免混入打不开的旧密钥。
+- 卸载套件不会删除 `keyfold-backup`。
+
+## 通知
+
+自动备份失败、数据损坏或空间不足时，套件通过 DSM 发送通知，每个问题只通知一次，解决后再次出现才会重新通知。桌面、邮件和手机等渠道在 **DSM 控制面板 → 通知设置** 中管理。安装后请在管理台「设置」中点「发送测试通知」确认能收到。
+
+## 防火墙端口
+
+套件把同步端口登记到 DSM，方便在防火墙规则里直接选择「Keyfold Sync」。在管理台修改端口后，登记会随之更新。DSM 没有接受更新时，管理台会提示手动允许新端口。
 
 ## Container Manager（Docker）部署方式
 
-若更偏好使用 DSM Container Manager，可使用同目录下的 [docker-compose.yml](docker-compose.yml) 启动同一镜像。
+若更偏好使用 DSM Container Manager，可使用同目录下的 [docker-compose.yml](docker-compose.yml)，使用方法见[容器说明](../container/README.md)。

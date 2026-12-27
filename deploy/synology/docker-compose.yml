@@ -1,10 +1,12 @@
-# Synology DSM Container Manager / Self-Hosted Keyfold Syncd Compose
-# 安全建议：
-# 1. 优先仅在家庭局域网 / Tailscale / WireGuard 内网开放，配合 DSM 反向代理启用 HTTPS TLS 1.3。
-# 2. 数据面（8443）与管理控制面（18443）已分离；请勿将 18443 暴露至公网。
-# 3. 切勿将保险库主密码或应急卡 Secret Key 填写为管理员密钥或设备接入令牌。
+# Keyfold 同步中心：Synology Container Manager 或其他 Docker 主机
+#
+# 使用方法见 ../container/README.md。
+# 1. 客户端只接受 HTTPS。请用 DSM 反向代理把 HTTPS 地址转发到 127.0.0.1:8443，不要把端口直接暴露到公网。
+# 2. 不要把保险库主密码或应急卡填进这个文件。
 services:
   keyfold-syncd:
+    image: ghcr.io/1password-byebye/keyfold-syncd:${KEYFOLD_VERSION:-latest}
+    # 从源码构建时使用。只使用镜像时，请删除 build 这三行。
     build:
       context: ../..
       dockerfile: deploy/container/Dockerfile
@@ -13,21 +15,27 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
+    # 只保留启动时修正文件夹所有者和切换到普通用户所需的权限。
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
     environment:
       KEYFOLD_BIND: "0.0.0.0:8443"
       KEYFOLD_ADMIN_BIND: "0.0.0.0:18443"
       KEYFOLD_DATA_DIR: "/data"
-      # 推荐使用 DSM 管理台签发独立分设备 kfd_... 令牌；以下启动令牌可选
+      # 让日志和防爆破识别每台设备的真实地址。仅适用于下面的端口只绑定 127.0.0.1 的情况。
+      KEYFOLD_TRUSTED_PROXY: "gateway"
+      # 每天存一份加密备份，保留 7 份。频率和份数可在管理台修改。
+      KEYFOLD_BACKUP_DIR: "/backup"
+      # 可选：出问题时向这个地址发送通知，例如 ntfy 主题。地址相当于密码，请勿公开。
+      KEYFOLD_NOTIFY_URL: "${KEYFOLD_NOTIFY_URL:-}"
+      # 可选：固定的启动令牌。推荐让设备「申请接入」，再到管理台批准。
       KEYFOLD_AUTH_TOKEN: "${KEYFOLD_AUTH_TOKEN:-}"
+      # 单个保险库的空间上限。在管理台改过后，以管理台为准。
       KEYFOLD_MAX_SPACE_BYTES: "536870912"
     volumes:
       - ./data:/data
+      # 请把这个文件夹加入 Hyper Backup，否则硬盘损坏时备份会一起丢失。
+      - ./backup:/backup
     ports:
       - "127.0.0.1:8443:8443"
       - "127.0.0.1:18443:18443"
-    healthcheck:
-      test: ["CMD", "/usr/local/bin/keyfold-syncd", "--healthcheck"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 5s

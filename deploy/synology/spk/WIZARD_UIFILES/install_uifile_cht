@@ -1,0 +1,82 @@
+[
+    {
+        "step_title": "設定 Keyfold 同步中心",
+        "items": [
+            {
+                "desc": "同步中心只儲存用戶端加密後的資料，不會接收主密碼或應急卡。"
+            },
+            {
+                "desc": "安裝時會新增共用資料夾 keyfold-backup，每天自動存一份加密備份，保留最近 7 份，可在管理台修改。把它加入 Hyper Backup，就能在這台 NAS 之外再留一份。"
+            },
+            {
+                "type": "password",
+                "desc": "設定管理台密碼，用來登入 DSM 桌面上的「Keyfold 同步中心」。至少 12 個字元，不含空格，不要使用保險庫主密碼。留空會自動產生一個，需要透過 SSH 查看。",
+                "subitems": [
+                    {
+                        "key": "wizard_admin_password",
+                        "desc": "管理台密碼",
+                        "validator": {
+                            "allowBlank": true,
+                            "regex": {
+                                "expr": "/^\\S{12,128}$/",
+                                "errorText": "至少 12 個字元，不含空格。"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "type": "textfield",
+                "desc": "同步使用的連接埠。沒有被其他程式佔用時，保持 8443 即可。管理台固定使用 18443。",
+                "subitems": [
+                    {
+                        "key": "wizard_sync_port",
+                        "desc": "同步連接埠",
+                        "defaultValue": "8443",
+                        "validator": {
+                            "allowBlank": false,
+                            "regex": {
+                                "expr": "/^(?!18443$)(102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$/",
+                                "errorText": "請輸入 1024 至 65535 之間的連接埠。"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "type": "singleselect",
+                "desc": "誰可以連線到同步連接埠？",
+                "subitems": [
+                    {
+                        "key": "wizard_bind_loopback",
+                        "desc": "僅本機（建議）。請在 DSM 反向代理伺服器設定 HTTPS。",
+                        "defaultValue": true
+                    },
+                    {
+                        "key": "wizard_bind_lan",
+                        "desc": "區域網路內的裝置。請用 DSM 防火牆限制存取範圍。",
+                        "defaultValue": false
+                    }
+                ]
+            },
+            {
+                "type": "textfield",
+                "desc": "每個保險庫的空間上限（MiB）",
+                "subitems": [
+                    {
+                        "key": "wizard_quota_mib",
+                        "desc": "上限（MiB）",
+                        "defaultValue": "512",
+                        "validator": {
+                            "allowBlank": false,
+                            "regex": {
+                                "expr": "/^[1-9][0-9]{1,4}$/",
+                                "errorText": "請輸入 10 至 99999 之間的整數。"
+                            }
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+]

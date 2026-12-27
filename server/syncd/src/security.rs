@@ -94,6 +94,15 @@ pub fn ct_eq_str(a: &str, b: &str) -> bool {
     ct_eq_32(&da, &db)
 }
 
+/// The secret file holds either the secret itself or `sha256:<hex>` for a password that somebody
+/// chose. The same form works in `KEYFOLD_ADMIN_SECRET`.
+pub fn admin_secret_digest(stored: &str) -> Option<[u8; 32]> {
+    match stored.strip_prefix("sha256:") {
+        Some(hex) => hex_to_bytes32(hex),
+        None => Some(sha256_bytes(stored.as_bytes())),
+    }
+}
+
 pub fn enforce_private_dir_mode(path: &Path) {
     #[cfg(unix)]
     {

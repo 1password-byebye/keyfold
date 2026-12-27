@@ -1,0 +1,82 @@
+[
+    {
+        "step_title": "Keyfold 同期センターの設定",
+        "items": [
+            {
+                "desc": "同期センターは、アプリで暗号化されたデータだけを保存します。マスターパスワードや緊急キットは受け取りません。"
+            },
+            {
+                "desc": "この NAS に共有フォルダー keyfold-backup を作成します。暗号化バックアップを毎日保存し、最新の 7 件を残します。設定は管理画面で変更できます。Hyper Backup に追加すると、この NAS の外にも控えを残せます。"
+            },
+            {
+                "type": "password",
+                "desc": "DSM デスクトップの「Keyfold 同期センター」にログインするためのパスワードを設定します。空白を含まない 12 文字以上にし、マスターパスワードは使わないでください。空欄の場合は自動で生成され、確認には SSH が必要です。",
+                "subitems": [
+                    {
+                        "key": "wizard_admin_password",
+                        "desc": "管理画面のパスワード",
+                        "validator": {
+                            "allowBlank": true,
+                            "regex": {
+                                "expr": "/^\\S{12,128}$/",
+                                "errorText": "空白を含まない 12 文字以上で入力してください。"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "type": "textfield",
+                "desc": "同期に使うポートです。ほかで使用していなければ 8443 のままにしてください。管理画面は常に 18443 を使います。",
+                "subitems": [
+                    {
+                        "key": "wizard_sync_port",
+                        "desc": "同期ポート",
+                        "defaultValue": "8443",
+                        "validator": {
+                            "allowBlank": false,
+                            "regex": {
+                                "expr": "/^(?!18443$)(102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$/",
+                                "errorText": "1024 から 65535 までのポートを入力してください。"
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "type": "singleselect",
+                "desc": "同期ポートに接続できる範囲",
+                "subitems": [
+                    {
+                        "key": "wizard_bind_loopback",
+                        "desc": "この NAS のみ（推奨）。DSM のリバースプロキシで HTTPS を設定してください。",
+                        "defaultValue": true
+                    },
+                    {
+                        "key": "wizard_bind_lan",
+                        "desc": "ローカルネットワーク内の端末。DSM のファイアウォールで接続元を制限してください。",
+                        "defaultValue": false
+                    }
+                ]
+            },
+            {
+                "type": "textfield",
+                "desc": "保管庫ごとの容量の上限（MiB）",
+                "subitems": [
+                    {
+                        "key": "wizard_quota_mib",
+                        "desc": "上限（MiB）",
+                        "defaultValue": "512",
+                        "validator": {
+                            "allowBlank": false,
+                            "regex": {
+                                "expr": "/^[1-9][0-9]{1,4}$/",
+                                "errorText": "10 から 99999 までの整数を入力してください。"
+                            }
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+]

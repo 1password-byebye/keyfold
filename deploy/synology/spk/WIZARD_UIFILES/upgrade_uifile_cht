@@ -1,0 +1,30 @@
+[
+    {
+        "step_title": "升級 Keyfold 同步中心",
+        "items": [
+            {
+                "desc": "升級會保留全部加密資料、已接入的裝置和設定，用戶端無需重新設定。"
+            },
+            {
+                "desc": "每天自動存一份加密備份，放在共用資料夾 keyfold-backup 裡（沒有時會新增），可在管理台修改。"
+            },
+            {
+                "type": "password",
+                "desc": "忘記管理台密碼時，可在這裡設定新密碼。留空則保持不變。",
+                "subitems": [
+                    {
+                        "key": "wizard_admin_password",
+                        "desc": "新的管理台密碼（選填）",
+                        "validator": {
+                            "allowBlank": true,
+                            "regex": {
+                                "expr": "/^\\S{12,128}$/",
+                                "errorText": "至少 12 個字元，不含空格。"
+                            }
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+]

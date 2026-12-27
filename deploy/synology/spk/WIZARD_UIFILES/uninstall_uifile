@@ -4,14 +4,17 @@
         "items": [
             {
                 "type": "multiselect",
-                "desc": "Data Preservation Policy (Recommended: KEEP encrypted ciphertext objects)",
+                "desc": "Your devices keep their own copies. Data on this NAS is only deleted if you clear this box.",
                 "subitems": [
                     {
                         "key": "wizard_keep_data",
-                        "desc": "Keep all encrypted ciphertext objects (.kfobj), KFW1 root-wraps, and device registry for future re-installation or recovery",
+                        "desc": "Keep the encrypted data, connected devices, and settings for a later installation",
                         "defaultValue": true
                     }
                 ]
+            },
+            {
+                "desc": "Backups in the shared folder keyfold-backup are always kept. To remove them, delete the folder in Control Panel."
             }
         ]
     }

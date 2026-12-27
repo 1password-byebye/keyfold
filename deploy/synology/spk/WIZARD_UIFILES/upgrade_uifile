@@ -3,7 +3,27 @@
         "step_title": "Upgrade Keyfold Sync",
         "items": [
             {
-                "desc": "All existing encrypted ciphertext spaces, KFW1 root wraps, device hashes, and admin secrets inside /var/packages/keyfold-sync/var will be preserved automatically during upgrade."
+                "desc": "The upgrade keeps all encrypted data, connected devices, and settings. Your apps don’t need to be set up again."
+            },
+            {
+                "desc": "An encrypted backup is saved every day in a shared folder named keyfold-backup, which is created if it doesn’t exist. You can change this in the console."
+            },
+            {
+                "type": "password",
+                "desc": "If you forgot the console password, you can set a new one here. Leave it empty to keep the current one.",
+                "subitems": [
+                    {
+                        "key": "wizard_admin_password",
+                        "desc": "New console password (optional)",
+                        "validator": {
+                            "allowBlank": true,
+                            "regex": {
+                                "expr": "/^\\S{12,128}$/",
+                                "errorText": "Use at least 12 characters without spaces."
+                            }
+                        }
+                    }
+                ]
             }
         ]
     }

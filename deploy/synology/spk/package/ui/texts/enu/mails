@@ -1,0 +1,40 @@
+[KeyfoldBackup]
+Category: Keyfold Sync
+Level: NOTIFICATION_ERROR
+Title: Automatic backup failed
+Desktop: The automatic backup of Keyfold Sync failed.
+
+The automatic backup of Keyfold Sync failed. Check that the shared folder keyfold-backup exists and has free space.
+
+Open Keyfold Sync on the DSM desktop of %HOSTNAME% for details.
+
+[KeyfoldData]
+Category: Keyfold Sync
+Level: NOTIFICATION_ERROR
+Title: Damaged data found
+Desktop: Keyfold Sync found damaged data.
+
+Keyfold Sync found damaged data. You can repair it from a backup under “Data and backup”.
+
+Open Keyfold Sync on the DSM desktop of %HOSTNAME% for details.
+
+[KeyfoldDisk]
+Category: Keyfold Sync
+Level: NOTIFICATION_WARN
+Title: Storage is running low
+Desktop: Storage for Keyfold Sync is running low.
+
+Storage for Keyfold Sync is running low. Devices can no longer upload changes once it is full.
+
+Open Keyfold Sync on the DSM desktop of %HOSTNAME% for details.
+
+[KeyfoldTest]
+Category: Keyfold Sync
+Level: NOTIFICATION_INFO
+Title: Test notification
+Desktop: This is a test notification from Keyfold Sync.
+Target: desktop,mail,mobile,cms
+
+This is a test notification from Keyfold Sync. Notifications are working.
+
+Open Keyfold Sync on the DSM desktop of %HOSTNAME% for details.

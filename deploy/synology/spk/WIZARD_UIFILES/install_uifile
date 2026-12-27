@@ -1,23 +1,43 @@
 [
     {
-        "step_title": "Keyfold Sync Security Configuration",
+        "step_title": "Set up Keyfold Sync",
         "items": [
             {
-                "desc": "Keyfold Sync stores ONLY client-encrypted immutable ciphertext (KFR1/KFW1). It NEVER receives your Master Password or Emergency Kit Secret Key. A 256-bit Admin Console secret will be generated automatically inside /var/packages/keyfold-sync/var/admin.secret (chmod 0600)."
+                "desc": "Keyfold Sync only stores data that your apps have already encrypted. It never receives your master password or emergency kit."
+            },
+            {
+                "desc": "A shared folder named keyfold-backup is created on this NAS. An encrypted backup is saved there every day and the 7 latest are kept. You can change this in the console. Add the folder to Hyper Backup to keep a copy outside this NAS."
+            },
+            {
+                "type": "password",
+                "desc": "Set a password for the Keyfold Sync console on the DSM desktop. Use at least 12 characters without spaces, and don’t reuse your master password. If you leave this empty, one is generated and you need SSH to read it.",
+                "subitems": [
+                    {
+                        "key": "wizard_admin_password",
+                        "desc": "Console password",
+                        "validator": {
+                            "allowBlank": true,
+                            "regex": {
+                                "expr": "/^\\S{12,128}$/",
+                                "errorText": "Use at least 12 characters without spaces."
+                            }
+                        }
+                    }
+                ]
             },
             {
                 "type": "textfield",
-                "desc": "Sync Data Plane Port (Protocol v0, default 8443)",
+                "desc": "Port for syncing. Keep 8443 unless something else on this NAS uses it. The console always uses 18443.",
                 "subitems": [
                     {
                         "key": "wizard_sync_port",
-                        "desc": "Sync API Port",
+                        "desc": "Sync port",
                         "defaultValue": "8443",
                         "validator": {
                             "allowBlank": false,
                             "regex": {
-                                "expr": "/^[1-9][0-9]{3,4}$/",
-                                "errorText": "Enter a valid TCP port (1024-65535)."
+                                "expr": "/^(?!18443$)(102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$/",
+                                "errorText": "Enter a port from 1024 to 65535."
                             }
                         }
                     }
@@ -25,33 +45,33 @@
             },
             {
                 "type": "singleselect",
-                "desc": "Sync API Bind Policy (Recommend 127.0.0.1 behind DSM HTTPS Reverse Proxy)",
+                "desc": "Who can connect to the sync port?",
                 "subitems": [
                     {
                         "key": "wizard_bind_loopback",
-                        "desc": "127.0.0.1 only (Recommended — use DSM HTTPS Reverse Proxy)",
+                        "desc": "Only this NAS (recommended). Set up HTTPS in the DSM reverse proxy.",
                         "defaultValue": true
                     },
                     {
                         "key": "wizard_bind_lan",
-                        "desc": "0.0.0.0 (LAN / VPN direct bind — protect with DSM Firewall)",
+                        "desc": "Devices in the local network. Restrict access in the DSM firewall.",
                         "defaultValue": false
                     }
                 ]
             },
             {
                 "type": "textfield",
-                "desc": "Per-Space Storage Quota in MiB (default 512 MiB)",
+                "desc": "Space limit for each vault in MiB",
                 "subitems": [
                     {
                         "key": "wizard_quota_mib",
-                        "desc": "Quota (MiB)",
+                        "desc": "Limit (MiB)",
                         "defaultValue": "512",
                         "validator": {
                             "allowBlank": false,
                             "regex": {
                                 "expr": "/^[1-9][0-9]{1,4}$/",
-                                "errorText": "Enter an integer between 10 and 99999 MiB."
+                                "errorText": "Enter a whole number from 10 to 99999."
                             }
                         }
                     }

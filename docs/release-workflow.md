@@ -4,7 +4,7 @@
 
 - **打 Tag 自动发版**（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：推送 `v*` 标签（如 `v0.1.0`、`v1.0.0`、`v1.1.0-beta.1`）或在 Actions 页面手动触发 `workflow_dispatch`，自动并行打包全平台产物，发布到 **GitHub Releases**，随后重新构建并部署 **GitHub Pages**。
 - **GitHub Pages 独立更新**（[`.github/workflows/pages.yml`](../.github/workflows/pages.yml)）：修改 `site/` 或 `scripts/build-pages.mjs` 推送到 `main`，或在网页端编辑/删除 Release 时，自动重新部署官网。
-- **日常 CI**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）：每次推送或 PR 到 `main` 时运行词库一致性、Chrome 扩展安全测试、Rust `core` / `server/syncd` / `apps/windows` 单元测试与 Clippy，以及静态站构建冒烟检查。
+- **日常 CI**（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）：每次推送或 PR 到 `main` 时运行词库一致性、Chrome 扩展安全测试、Rust `core` / `server/syncd` / `apps/windows` 单元测试与 Clippy、同步中心容器测试，以及静态站构建冒烟检查。
 
 ### 存储与限额设计（免费个人账号 + 公开仓库）
 
@@ -43,6 +43,8 @@ python3 -m http.server --directory dist/pages 8080
 | `keyfold-sync-<ver>-<build>-x86_64.spk` | 群晖 DSM 7.x (Intel/AMD) | 零明文盲密文同步中心套件 |
 | `keyfold-sync-<ver>-<build>-armv8.spk` | 群晖 DSM 7.x (ARM64) | 零明文盲密文同步中心套件 |
 | `SHA256SUMS.txt` | 全平台 | 本次发版全部产物的 SHA-256 校验值 |
+
+同步中心的容器镜像（`amd64` 和 `arm64`）发布到 `ghcr.io/<仓库所有者>/keyfold-syncd:<ver>`，正式版同时更新 `latest`。推送使用工作流自带的 `GITHUB_TOKEN`，无需另配 Secret。首次发布后，请在 GitHub 的软件包设置中把 `keyfold-syncd` 改为公开，否则用户无法下载。
 
 ---
 

@@ -18,6 +18,10 @@ use crate::security::{
 };
 
 const MAX_DEVICES: usize = 256;
+/// Anyone who can reach the sync port may ask to join. Unanswered requests must not use up the
+/// device list or stay around forever.
+const MAX_PENDING: usize = 32;
+const PENDING_TTL_SECS: u64 = 7 * 24 * 3600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceStatus {
@@ -62,10 +66,17 @@ pub struct DeviceRecord {
 }
 
 impl DeviceRecord {
+    /// Shown on both the device and the console, so an administrator can tell the real request from
+    /// another one with the same name. The server picks it, never the client.
+    pub fn code(&self) -> String {
+        self.id.chars().skip(4).take(6).collect::<String>().to_ascii_uppercase()
+    }
+
     pub fn to_public_json(&self) -> String {
         format!(
-            r#"{{"id":"{}","name":"{}","space_scope":"{}","pubkey_fingerprint":"{}","status":"{}","created_at_unix":{},"last_seen_unix":{},"uploaded_objects":{},"source_ip":"{}"}}"#,
+            r#"{{"id":"{}","code":"{}","name":"{}","space_scope":"{}","pubkey_fingerprint":"{}","status":"{}","created_at_unix":{},"last_seen_unix":{},"uploaded_objects":{},"source_ip":"{}"}}"#,
             json_escape(&self.id),
+            json_escape(&self.code()),
             json_escape(&self.name),
             json_escape(&self.space_scope),
             json_escape(&self.pubkey_fingerprint),
@@ -155,6 +166,16 @@ impl DeviceRegistry {
         None
     }
 
+    /// Lets a device ask about its own request. `None` means rejected, expired or revoked.
+    pub fn enrollment_status(&self, raw_token: &str) -> Option<DeviceStatus> {
+        let digest = sha256_bytes(raw_token.as_bytes());
+        self.list()
+            .iter()
+            .find(|r| hex_to_bytes32(&r.token_sha256_hex).is_some_and(|expected| ct_eq_32(&digest, &expected)))
+            .map(|r| r.status)
+            .filter(|s| *s != DeviceStatus::Revoked)
+    }
+
     pub fn record_upload(&self, device_id: &str) {
         if let Ok(mut guard) = self.records.lock() {
             for rec in guard.iter_mut() {
@@ -169,9 +190,10 @@ impl DeviceRegistry {
     }
 
     pub fn list(&self) -> Vec<DeviceRecord> {
+        let now = now_unix_secs();
         self.records
             .lock()
-            .map(|g| g.clone())
+            .map(|g| g.iter().filter(|r| !is_expired(r, now)).cloned().collect())
             .unwrap_or_default()
     }
 
@@ -255,6 +277,12 @@ impl DeviceRegistry {
         let Ok(mut guard) = self.records.lock() else {
             return Err("lock_poisoned");
         };
+        guard.retain(|r| !is_expired(r, now));
+        if initial_status == DeviceStatus::Pending
+            && guard.iter().filter(|r| r.status == DeviceStatus::Pending).count() >= MAX_PENDING
+        {
+            return Err("too_many_pending");
+        }
         if guard.len() >= MAX_DEVICES {
             return Err("device_limit_reached");
         }
@@ -296,6 +324,60 @@ impl DeviceRegistry {
         false
     }
 
+    pub fn reject_all_pending(&self) -> usize {
+        let Ok(mut guard) = self.records.lock() else {
+            return 0;
+        };
+        let before = guard.len();
+        guard.retain(|r| r.status != DeviceStatus::Pending);
+        let removed = before - guard.len();
+        if removed > 0 {
+            let _ = save_tsv(&self.path, &guard);
+        }
+        removed
+    }
+
+    pub fn rename(&self, device_id: &str, name: &str) -> bool {
+        let name = sanitize_label(name, 64);
+        let Ok(mut guard) = self.records.lock() else {
+            return false;
+        };
+        let Some(rec) = guard.iter_mut().find(|r| r.id == device_id).filter(|_| !name.is_empty()) else {
+            return false;
+        };
+        rec.name = name;
+        save_tsv(&self.path, &guard).is_ok()
+    }
+
+    /// Issues a new token for an active device. The previous one stops working immediately.
+    pub fn replace_token(&self, device_id: &str) -> Result<String, &'static str> {
+        let token = format!("kfd_{}", random_hex::<32>().map_err(|_| "entropy_failed")?);
+        let mut guard = self.records.lock().map_err(|_| "lock_poisoned")?;
+        let rec = guard
+            .iter_mut()
+            .find(|r| r.id == device_id && r.status == DeviceStatus::Active)
+            .ok_or("not_found")?;
+        let previous = std::mem::replace(&mut rec.token_sha256_hex, sha256_hex(token.as_bytes()));
+        if save_tsv(&self.path, &guard).is_err() {
+            // Keep memory and disk in agreement, or a restart would bring the old token back.
+            if let Some(rec) = guard.iter_mut().find(|r| r.id == device_id) {
+                rec.token_sha256_hex = previous;
+            }
+            return Err("persist_failed");
+        }
+        Ok(token)
+    }
+
+    /// Removes the record of a device that no longer has access.
+    pub fn forget_revoked(&self, device_id: &str) -> bool {
+        let Ok(mut guard) = self.records.lock() else {
+            return false;
+        };
+        let before = guard.len();
+        guard.retain(|r| !(r.id == device_id && r.status == DeviceStatus::Revoked));
+        guard.len() != before && save_tsv(&self.path, &guard).is_ok()
+    }
+
     pub fn revoke(&self, device_id: &str) -> bool {
         if !is_valid_device_id(device_id) {
             return false;
@@ -314,6 +396,10 @@ impl DeviceRegistry {
         }
         false
     }
+}
+
+fn is_expired(rec: &DeviceRecord, now: u64) -> bool {
+    rec.status == DeviceStatus::Pending && now.saturating_sub(rec.created_at_unix) >= PENDING_TTL_SECS
 }
 
 fn sanitize_tsv_field(s: &str) -> String {

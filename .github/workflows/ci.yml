@@ -65,6 +65,15 @@ jobs:
           cargo test --locked
           cargo clippy --lib --bins -- -D warnings
 
+  syncd-container:
+    name: Syncd Container Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image and run it with the published compose file
+        run: ./scripts/test-container.sh
+
   windows-client:
     name: Windows Client Tests + Clippy
     runs-on: windows-latest
