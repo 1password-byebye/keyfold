@@ -18,6 +18,15 @@ enum class SynologyNetworkSafety {
     INVALID_URL
 }
 
+/** How the sync center answered a request for access. The order matches `keyfold_hub_join_answer`. */
+enum class HubAccessAnswer { WAITING, APPROVED, REJECTED, UNKNOWN }
+
+/** [key] is the locale key of the text to show. */
+class HubAccessException(val key: String) : Exception(key)
+
+/** A request that an administrator has not answered yet. The token works after approval. */
+class HubAccessRequest(val token: String, val code: String)
+
 class SynologyHubException(val statusCode: Int?, message: String) : Exception(message)
 
 /**
@@ -117,6 +126,35 @@ class SynologyHubClient(
             .build()
         httpClient.newCall(req).execute().use { resp ->
             resp.code == 200
+        }
+    }
+
+    /** Asks an administrator for access to this space. */
+    suspend fun requestAccess(deviceName: String): HubAccessRequest = withContext(Dispatchers.IO) {
+        val body = KeyfoldNative.hubJoinRequest(deviceName.toByteArray(), spaceId.toByteArray())
+        val req = Request.Builder()
+            .url("$normalizedBase/v0/enroll")
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        val reply = httpClient.newCall(req).execute().use { resp ->
+            KeyfoldNative.hubJoinRequested(resp.code, readCapped(resp, 4096))
+        }.split('\n')
+        if (reply.size != 2) throw HubAccessException(reply.first())
+        HubAccessRequest(token = reply[0], code = reply[1])
+    }
+
+    /** Asks whether the request was approved. Waiting does not count as a failed login. */
+    suspend fun accessAnswer(): HubAccessAnswer = withContext(Dispatchers.IO) {
+        val token = authTokenProvider()
+        val req = Request.Builder()
+            .url("$normalizedBase/v0/enroll")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            HubAccessAnswer.entries.getOrElse(KeyfoldNative.hubJoinAnswer(resp.code, readCapped(resp, 4096))) {
+                HubAccessAnswer.UNKNOWN
+            }
         }
     }
 

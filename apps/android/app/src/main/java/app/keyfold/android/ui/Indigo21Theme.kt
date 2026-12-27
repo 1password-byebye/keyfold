@@ -623,7 +623,7 @@ fun DesignCallout(
 }
 
 @Composable
-fun InlineSyncStatusLink(profile: IdentityProfile, onClick: () -> Unit) {
+fun InlineSyncStatusLink(profile: IdentityProfile, remindBackup: Boolean, onClick: () -> Unit) {
     val palette = LocalIndigo.current
     val warning = profile.hasConflict || profile.missingParentHex != null
     Row(
@@ -632,12 +632,18 @@ fun InlineSyncStatusLink(profile: IdentityProfile, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(KeyfoldIcons.LockShield, null, tint = if (warning) palette.danger else palette.ok,
+        Icon(if (remindBackup) KeyfoldIcons.Warning else KeyfoldIcons.LockShield, null,
+            tint = when { warning -> palette.danger; remindBackup -> palette.pending; else -> palette.ok },
             modifier = Modifier.size(17.dp))
-        Text(profile.syncDisplayTitle(), color = palette.sub, fontSize = 14.sp,
+        Text(if (remindBackup) kfTr("backup.onlyHere") else profile.syncDisplayTitle(), color = palette.sub, fontSize = 14.sp,
             lineHeight = 19.sp, modifier = Modifier.weight(1f))
-        Icon(KeyfoldIcons.SyncArrows, null, tint = palette.brand, modifier = Modifier.size(17.dp))
-        Text(kfTr(if (profile.honestSyncState is HonestSyncState.LocalOnly) "settings.configure" else "sync.tab"),
+        Icon(if (remindBackup) KeyfoldIcons.Archive else KeyfoldIcons.SyncArrows, null, tint = palette.brand,
+            modifier = Modifier.size(17.dp))
+        Text(kfTr(when {
+            remindBackup -> "backup.title"
+            profile.honestSyncState is HonestSyncState.LocalOnly -> "settings.configure"
+            else -> "sync.tab"
+        }),
             color = palette.brand, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }

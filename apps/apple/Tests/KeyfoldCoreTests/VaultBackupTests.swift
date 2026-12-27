@@ -14,7 +14,7 @@ import Testing
 
     private func files(_ storage: EncryptedVaultStorage) -> Set<String> {
         let all = FileManager.default.enumerator(atPath: storage.rootDirectory.path)?.compactMap { $0 as? String }
-        return Set(all ?? []).filter { $0 != "profiles.json.lock" }
+        return Set(all ?? []).subtracting(["profiles.json.lock", "spaces"])
     }
 
     private func expect(_ key: String, _ body: () async throws -> Void) async {
@@ -57,6 +57,22 @@ import Testing
             #expect(bytes.range(of: Data(secret.utf8)) == nil)
         }
 
+        // iPhone and iPad: the system saves the finished file, possibly after Keyfold was locked.
+        _ = try old.saveLoginItem(existingID: kept.id, title: "kept", domain: "backup.example",
+                                  username: "alice", password: "two")
+        let prepared = try old.prepareBackup(session: old.unlockSessionID)
+        #expect(prepared.fileName == file.lastPathComponent)
+        old.lockCurrentSession()
+        await expect("backup.sessionChanged") { _ = try old.prepareBackup(session: old.unlockSessionID) }
+        let copy = root.appendingPathComponent("copy.kfbackup")
+        try prepared.file.dropLast().write(to: copy)
+        await expect("backup.failed") { try await old.confirmBackup(prepared, savedAt: copy) }
+        #expect(await old.unlockSelectedIdentity(masterPassword: password))
+        #expect(old.backupStatus?.changed == true)
+        try prepared.file.write(to: copy)
+        try await old.confirmBackup(prepared, savedAt: copy)
+        #expect(old.backupStatus?.changed == false)
+
         // The same identity is still usable here, so an older copy must not replace it.
         try await old.changeMasterPassword(currentPassword: password, newPassword: "newer-synthetic-phrase")
         #expect(old.backupStatus?.changed == true)
@@ -87,8 +103,10 @@ import Testing
             #expect(files(newStorage) == untouched)
             #expect(new.profiles.isEmpty && !new.isUnlocked)
         }
+        await expect("backup.damaged") { try await VaultController.checkBackup(at: bad.deletingLastPathComponent()
+            .appendingPathComponent("old/profiles.json")) }
 
-        let profile = try await new.restoreBackup(from: file, emergencyKit: kit, masterPassword: password, requireBiometry: false)
+        let profile = try await new.restoreBackup(from: copy, emergencyKit: kit, masterPassword: password, requireBiometry: false)
         #expect(profile.displayName == "Backup Owner" && profile.glyph == .star)
         #expect(new.isUnlocked)
         #expect(new.items == old.items && new.items.first?.password == "two")
@@ -101,17 +119,37 @@ import Testing
         #expect(new.items.count == 2)
     }
 
-    @Test func restoresABackupMadeOnWindows() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let file = URL(fileURLWithPath: #filePath)
-            .appendingPathComponent("../../../../../core/crypto/tests/backup-v1.kfbackup").standardizedFileURL
-        try VaultController.checkBackup(at: file)
-        let (vault, _) = try mac("mac")
-        let profile = try await vault.restoreBackup(
-            from: file, emergencyKit: "KF1-UPMC-56EC-XJ74-DSWX-JMDW-JMJK-UFXX-83SX-NMBL-BXFM-MS4R-52KA-AB89-A386",
+    private let windowsFile = URL(fileURLWithPath: #filePath)
+        .appendingPathComponent("../../../../../core/crypto/tests/backup-v1.kfbackup").standardizedFileURL
+
+    private func restoreWindowsFile(in vault: VaultController) async throws -> IdentityProfile {
+        try await vault.restoreBackup(
+            from: windowsFile, emergencyKit: "KF1-UPMC-56EC-XJ74-DSWX-JMDW-JMJK-UFXX-83SX-NMBL-BXFM-MS4R-52KA-AB89-A386",
             masterPassword: password, requireBiometry: false
         )
+    }
+
+    @Test func restoresABackupMadeOnWindows() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await VaultController.checkBackup(at: windowsFile)
+        let (vault, _) = try mac("mac")
+        let profile = try await restoreWindowsFile(in: vault)
         #expect(profile.displayName == "Synthetic Windows" && profile.glyph == .house)
         #expect(vault.items.map(\.password) == ["second"])
+    }
+
+    /// Leaving the app locks it. A restore that is still running must not open the vault behind the lock.
+    @Test func lockingDuringARestoreLeavesNothingBehind() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (vault, storage) = try mac("mac")
+        let untouched = files(storage)
+        let restore = Task { try await restoreWindowsFile(in: vault) }
+        while !vault.isBusy { await Task.yield() }
+        vault.lockCurrentSession()
+        await expect("backup.restoreLocked") { _ = try await restore.value }
+        #expect(files(storage) == untouched)
+        #expect(vault.profiles.isEmpty && !vault.isUnlocked && !vault.isBusy)
+        _ = try await restoreWindowsFile(in: vault)
+        #expect(vault.isUnlocked)
     }
 }

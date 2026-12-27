@@ -123,9 +123,13 @@ data class SynologyHubConfig(
     val authToken: String = "keyfold-dev-token",
     val isApprovedByDSM: Boolean = false,
     val isSimulatedOffline: Boolean = false,
-    val lastSyncedAtMs: Long? = null
+    val lastSyncedAtMs: Long? = null,
+    /** Set while an administrator has not answered this device's request for access. */
+    val requestCode: String? = null
 ) {
     override fun toString(): String = "SynologyHubConfig([REDACTED])"
+
+    val isWaitingForApproval: Boolean get() = requestCode != null && !isApprovedByDSM
 
     val hostDisplay: String
         get() = try {

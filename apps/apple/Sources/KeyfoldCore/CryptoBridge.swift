@@ -162,6 +162,47 @@ public enum RustCryptoCore {
         }
     }
 
+    static func hubJoinRequest(deviceName: String, space: String) throws -> Data {
+        try hubJoinOutput { out in
+            Data(deviceName.utf8).withUnsafeBytes { name in
+                Data(space.utf8).withUnsafeBytes { space in
+                    keyfold_hub_join_request(name.bindMemory(to: UInt8.self).baseAddress, name.count,
+                        space.bindMemory(to: UInt8.self).baseAddress, space.count, out)
+                }
+            }
+        }
+    }
+
+    /// Reads the reply to a new request for access.
+    static func hubJoinRequested(status: Int, body: Data) throws -> (token: String, code: String) {
+        let reply = try hubJoinOutput { out in
+            body.withUnsafeBytes {
+                keyfold_hub_join_requested(Int32(clamping: status), $0.bindMemory(to: UInt8.self).baseAddress, $0.count, out)
+            }
+        }
+        let parts = String(decoding: reply, as: UTF8.self).split(separator: "\n").map(String.init)
+        guard parts.count == 2 else { throw KeyfoldCryptoError.malformedEncoding }
+        return (parts[0], parts[1])
+    }
+
+    static func hubJoinAnswer(status: Int, body: Data) -> HubAccessAnswer {
+        let answer = body.withUnsafeBytes {
+            keyfold_hub_join_answer(Int32(clamping: status), $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+        return HubAccessAnswer(rawValue: answer) ?? .unknown
+    }
+
+    /// Code 1 carries the locale key of a user-facing error in the output buffer.
+    private static func hubJoinOutput(_ call: (UnsafeMutablePointer<KeyfoldBuffer>) -> Int32) throws -> Data {
+        var buffer = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        defer { keyfold_buffer_free(buffer) }
+        let code = call(&buffer)
+        let bytes = buffer.ptr.map { Data(bytes: $0, count: buffer.len) } ?? Data()
+        if code == 1 { throw HubAccessError(key: String(decoding: bytes, as: UTF8.self)) }
+        guard code == KF_OK else { throw KeyfoldCryptoError.from(code: code) }
+        return bytes
+    }
+
     static func batchManifest(_ data: Data, reading: Bool) throws -> Data {
         var output = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
         let code = data.withUnsafeBytes {

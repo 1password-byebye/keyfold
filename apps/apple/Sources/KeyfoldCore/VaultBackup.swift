@@ -10,6 +10,7 @@ public struct VaultBackupError: LocalizedError, Equatable, Sendable {
     static let failed = Self(key: "backup.failed")
     static let damaged = Self(key: "backup.damaged")
     static let localDamaged = Self(key: "backup.localDamaged")
+    static let restoreLocked = Self(key: "backup.restoreLocked")
     static let sessionChanged = Self(key: "backup.sessionChanged")
     static let insideVault = Self(key: "backup.insideVault")
     static let exists = Self(key: "backup.exists")
@@ -18,7 +19,7 @@ public struct VaultBackupError: LocalizedError, Equatable, Sendable {
 }
 
 /// Kept beside the encrypted records. Holds no names and no secrets.
-struct LastBackup: Codable {
+struct LastBackup: Codable, Sendable {
     let atMs: Int64
     let fingerprint: String
 
@@ -26,6 +27,14 @@ struct LastBackup: Codable {
     static func fingerprint(objectsDigest: String, wrap: Data) -> String {
         Data(SHA256.hash(data: Data(objectsDigest.utf8) + wrap)).hexLowercased
     }
+}
+
+/// A complete encrypted backup that is not saved anywhere yet.
+public struct PreparedBackup: Sendable {
+    public let fileName: String
+    public let file: Data
+    let last: LastBackup
+    let spaceID: String
 }
 
 public struct VaultBackupStatus: Equatable, Sendable {

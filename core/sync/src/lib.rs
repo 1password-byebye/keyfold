@@ -7,6 +7,7 @@
 
 pub mod wire;
 pub mod graph;
+pub mod hub_join;
 
 use std::collections::{BTreeMap, BTreeSet};
 

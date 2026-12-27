@@ -680,6 +680,7 @@ button.setting-row, label.setting-row { cursor: pointer; }
 #settingsShortcuts > .setting-row::before, .extension-panel > .setting-row::before { display: none; }
 .sync-options { font-size: 13px; color: var(--sub); padding: 0 18px 16px 64px; }
 .sync-options .btn, .sync-options details, .sync-options input { margin-top: 8px; }
+.sync-options .hub-code { display: block; margin-top: 2px; color: var(--brand); font-size: 26px; letter-spacing: 4px; }
 .sync-options summary { color: var(--brand); cursor: pointer; }
 #lanPort { width: 90px; flex: none; }
 .setting-switch {

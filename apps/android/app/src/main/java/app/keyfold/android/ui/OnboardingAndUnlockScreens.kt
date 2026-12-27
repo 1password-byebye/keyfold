@@ -1,5 +1,6 @@
 package app.keyfold.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,12 +55,13 @@ import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.CreatedIdentityReceipt
 import app.keyfold.android.core.IdentityGlyph
 import app.keyfold.android.core.IdentityProfile
+import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.MasterPasswordStrength
 import app.keyfold.android.core.RustCryptoCore
+import app.keyfold.android.core.VaultBackupException
 import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.VaultUiState
 import kotlinx.coroutines.launch
-import java.util.Base64
 
 // MARK: - Welcome Screen
 
@@ -139,7 +144,7 @@ fun WelcomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        kfTr("auth.recoverOffline"),
+                        kfTr("backup.restore"),
                         color = palette.brand,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
@@ -363,7 +368,7 @@ fun UnlockScreen(
                     Text(kfTr("auth.receivePairing"), color = palette.brand, fontSize = 13.sp)
                 }
                 TextButton(onClick = onRecoverEmergencyKit) {
-                    Text(kfTr("auth.recoverOffline"), color = palette.brand, fontSize = 13.sp)
+                    Text(kfTr("backup.restore"), color = palette.brand, fontSize = 13.sp)
                 }
             }
         }
@@ -657,7 +662,7 @@ fun CreateIdentityWizardScreen(
     }
 }
 
-// MARK: - Offline Emergency Kit Recovery Screen (`KF1-...` + Master Password + KFW1 or Hub)
+// MARK: - Recovery Screen (`.kfbackup` file, or Emergency Kit + Master Password + sync hub)
 
 @Composable
 fun RecoveryScreen(
@@ -666,169 +671,146 @@ fun RecoveryScreen(
     onRecovered: () -> Unit
 ) {
     val palette = LocalIndigo.current
-    val scope = rememberCoroutineScope()
-
-    var mode by remember { mutableIntStateOf(0) } // 0 = Self-Hosted Hub, 1 = Offline KFW1 Base64
-    var displayName by remember { mutableStateOf("个人") }
-    var emergencyKit by remember { mutableStateOf("") }
-    var masterPassword by remember { mutableStateOf("") }
-    var hubUrl by remember { mutableStateOf("https://nas.home.arpa:8443") }
-    var spaceId by remember { mutableStateOf("") }
-    var authToken by remember { mutableStateOf("") }
-    var wrappedBase64 by remember { mutableStateOf("") }
+    var usesHub by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    BackHandler { if (!busy) onBack() }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.bg)
             .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(KeyfoldIcons.ChevronLeft, contentDescription = "返回", tint = palette.ink)
+            IconButton(onClick = onBack, enabled = !busy) {
+                Icon(KeyfoldIcons.ChevronLeft, contentDescription = kfTr("app.back"), tint = palette.ink)
             }
-            Text("用应急卡恢复", color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(
+                kfTr(if (usesHub) "auth.recoverOffline" else "backup.restore"),
+                color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold
+            )
         }
+        if (usesHub) {
+            HubRecoveryForm(controller, onBusyChange = { busy = it }, onRecovered = onRecovered, onUseFile = { usesHub = false })
+        } else {
+            BackupRestoreForm(controller, onBusyChange = { busy = it }, onRestored = onRecovered, onUseHub = { usesHub = true })
+        }
+    }
+}
 
-        DesignCallout(
-            title = "全设备丢失恢复通道",
-            body = "请准备好应急卡和主密码，再选择从同步中心还是本机备份恢复。",
-            tone = CalloutTone.NEUTRAL
+@Composable
+private fun HubRecoveryForm(
+    controller: VaultController,
+    onBusyChange: (Boolean) -> Unit,
+    onRecovered: () -> Unit,
+    onUseFile: () -> Unit
+) {
+    val palette = LocalIndigo.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var displayName by remember { mutableStateOf("个人") }
+    var emergencyKit by remember { mutableStateOf("") }
+    var masterPassword by remember { mutableStateOf("") }
+    var hubUrl by remember { mutableStateOf("https://nas.home.arpa:8443") }
+    var spaceId by remember { mutableStateOf("") }
+    var authToken by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    GroupedCard {
+        OutlinedTextField(
+            value = displayName,
+            onValueChange = { displayName = it },
+            label = { Text("恢复后的身份名称") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = emergencyKit,
+            onValueChange = { emergencyKit = it; errorMsg = null },
+            label = { Text("应急卡上的 14 组字符（KF1-…）") },
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = masterPassword,
+            onValueChange = { masterPassword = it; errorMsg = null },
+            label = { Text("主密码") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth()
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("同步中心", "本机备份").forEachIndexed { idx, label ->
-                val sel = mode == idx
-                Surface(
-                    onClick = { mode = idx; errorMsg = null },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (sel) palette.action else palette.card,
-                    border = BorderStroke(0.75.dp, palette.line)
-                ) {
-                    Text(
-                        label,
-                        color = if (sel) Color.White else palette.ink,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 10.dp)
-                    )
-                }
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedTextField(
+            value = hubUrl,
+            onValueChange = { hubUrl = it },
+            label = { Text("群晖 / keyfold-syncd 地址") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = spaceId,
+            onValueChange = { spaceId = it },
+            label = { Text("空间编号（sp_32位十六进制）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = authToken,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            onValueChange = { authToken = it },
+            label = { Text("设备令牌（不要填主密码）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    if (errorMsg != null) {
+        Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
+    }
+
+    IndigoPrimaryButton(
+        text = if (busy) kfTr("backup.restoring") else "验证并恢复保险库",
+        enabled = !busy && emergencyKit.isNotBlank() && masterPassword.isNotEmpty()
+    ) {
+        busy = true
+        onBusyChange(true)
+        errorMsg = null
+        scope.launch {
+            try {
+                controller.recoverIdentityFromHub(
+                    displayName = displayName.ifBlank { "恢复身份" },
+                    emergencyKit = emergencyKit.trim(),
+                    masterPassword = masterPassword,
+                    spaceId = spaceId.trim(),
+                    endpointUrl = hubUrl.trim(),
+                    authToken = authToken.trim()
+                )
+                onRecovered()
+            } catch (e: Exception) {
+                errorMsg = (e as? VaultBackupException)?.let { KeyfoldI18n.tr(context, it.key) }
+                    ?: e.message ?: "恢复失败，请检查主密码和应急卡。"
+            } finally {
+                busy = false
+                onBusyChange(false)
             }
         }
-
-        GroupedCard {
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it },
-                label = { Text("恢复后的身份名称") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = emergencyKit,
-                onValueChange = { emergencyKit = it; errorMsg = null },
-                label = { Text("应急卡上的 14 组字符（KF1-…）") },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-                value = masterPassword,
-                onValueChange = { masterPassword = it; errorMsg = null },
-                label = { Text("主密码") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-            if (mode == 0) {
-                OutlinedTextField(
-                    value = hubUrl,
-                    onValueChange = { hubUrl = it },
-                    label = { Text("群晖 / keyfold-syncd 地址") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = spaceId,
-                    onValueChange = { spaceId = it },
-                    label = { Text("空间编号（sp_32位十六进制）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = authToken,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    onValueChange = { authToken = it },
-                    label = { Text("设备令牌（不要填主密码）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                OutlinedTextField(
-                    value = wrappedBase64,
-                    onValueChange = { wrappedBase64 = it },
-                    label = { Text("备份文件 root-key.kfwrap 的内容（Base64）") },
-                    minLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        if (errorMsg != null) {
-            Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
-        }
-
-        IndigoPrimaryButton(
-            text = if (busy) "正在恢复…" else "验证并恢复保险库",
-            enabled = !busy && emergencyKit.isNotBlank() && masterPassword.isNotEmpty()
-        ) {
-            busy = true
-            errorMsg = null
-            scope.launch {
-                try {
-                    if (mode == 0) {
-                        controller.recoverIdentityFromHub(
-                            displayName = displayName.ifBlank { "恢复身份" },
-                            emergencyKit = emergencyKit.trim(),
-                            masterPassword = masterPassword,
-                            spaceId = spaceId.trim(),
-                            endpointUrl = hubUrl.trim(),
-                            authToken = authToken.trim()
-                        )
-                    } else {
-                        val bytes = Base64.getDecoder().decode(wrappedBase64.trim())
-                        controller.recoverIdentity(
-                            displayName = displayName.ifBlank { "恢复身份" },
-                            emergencyKit = emergencyKit.trim(),
-                            masterPassword = masterPassword,
-                            wrappedRootKeyEnvelope = bytes
-                        )
-                    }
-                    onRecovered()
-                } catch (e: Exception) {
-                    errorMsg = e.message ?: "恢复失败，请检查主密码和应急卡。"
-                } finally {
-                    busy = false
-                }
-            }
-        }
+    }
+    TextButton(onClick = onUseFile, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text(kfTr("backup.choose"), color = palette.brand, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -1043,7 +1025,7 @@ fun IdentitySwitcherContent(
 
         Spacer(modifier = Modifier.height(4.dp))
         IndigoPrimaryButton(text = "+ 创建新的本地身份", onClick = onCreateNew)
-        IndigoSecondaryButton(text = kfTr("auth.recoverOffline"), onClick = onRecover)
+        IndigoSecondaryButton(text = kfTr("backup.restore"), onClick = onRecover)
         Spacer(modifier = Modifier.height(14.dp))
     }
 }

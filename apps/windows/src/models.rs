@@ -309,6 +309,9 @@ pub struct SynologyHubConfig {
     #[serde(default)]
     pub is_simulated_offline: bool,
     pub last_synced_at_ms: Option<u64>,
+    /// Set while an administrator has not answered this device's request for access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_code: Option<String>,
 }
 
 fn default_hub_token() -> String {
@@ -316,6 +319,10 @@ fn default_hub_token() -> String {
 }
 
 impl SynologyHubConfig {
+    pub fn is_waiting_for_approval(&self) -> bool {
+        self.request_code.is_some() && !self.is_approved_by_dsm
+    }
+
     pub fn host_display(&self) -> String {
         if let Ok(url) = Url::parse(&self.endpoint_url)
             && let Some(host) = url.host_str()

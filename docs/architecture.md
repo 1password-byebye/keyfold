@@ -112,13 +112,15 @@
 
 ### 单文件备份
 
-`.kfbackup` 的格式、校验、文件名和提醒规则都在 [backup.rs](../core/crypto/src/backup.rs)。Windows 直接调用，Mac 经 [VaultBackup.swift](../apps/apple/Sources/KeyfoldCore/VaultBackup.swift) 调用同一实现。
+`.kfbackup` 的格式、校验、文件名和提醒规则都在 [backup.rs](../core/crypto/src/backup.rs)。Windows 直接调用，Mac、iPhone 和 iPad 经 [VaultBackup.swift](../apps/apple/Sources/KeyfoldCore/VaultBackup.swift)、Android 经 [VaultBackup.kt](../apps/android/app/src/main/java/app/keyfold/android/core/VaultBackup.kt) 调用同一实现。
 
 文件依次为格式标识、版本、随机备份编号、`KFW1` 密钥包、带长度的 `KFR1` 记录，最后是加密的导出时间、身份名称和图标。最后这段以前面全部字节的摘要作为附加认证数据，密钥由根密钥按备份编号派生，因此增删或改动任何记录都会在恢复前被发现。记录原样复制，恢复后历史和对象编号不变，之后仍可与其他设备合并。
 
 恢复沿用[批次提交](#记录格式历史与批次提交)写入记录，重建成功后才登记身份。各端在空间目录的 `backup-state.json` 保存上次备份时间，以及对象清单和密钥包的摘要，用来判断之后是否有改动。
 
-[backup-v1.kfbackup](../core/crypto/tests/backup-v1.kfbackup) 是 Windows 端导出的合成样本，core 和 Mac 测试都会恢复它。修改格式时提高版本号，不要重新生成这个文件。
+移动端在打开系统文件界面之前就生成完整的密文，只在内存中暂存。界面打开期间应用可能锁定，之后写入文件不再需要根密钥。导出入口因此放在应用最外层，不随解锁页面销毁。Android 先由系统建立空文件再写入，写入后读回核对，失败或中断时删除空文件。恢复开始时记下当前会话，写入身份前再核对一次，期间锁定过就撤销已写入的内容。
+
+[backup-v1.kfbackup](../core/crypto/tests/backup-v1.kfbackup) 是 Windows 端导出的合成样本，core、Apple 和 Android 测试都会恢复它。修改格式时提高版本号，不要重新生成这个文件。
 
 ## 凭据接入
 

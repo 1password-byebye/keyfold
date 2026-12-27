@@ -341,6 +341,22 @@ class EncryptedVaultStorage(private val rootDir: File) {
         return if (f.exists()) f.readBytes() else null
     }
 
+    internal fun hasSpace(spaceId: String): Boolean = File(File(rootDir, "spaces"), spaceId).exists()
+
+    internal fun deleteSpace(spaceId: String) {
+        File(File(rootDir, "spaces"), spaceId).deleteRecursively()
+    }
+
+    private fun lastBackupFile(spaceId: String) = File(spaceDir(spaceId), "backup-state.json")
+
+    internal fun loadLastBackup(spaceId: String): LastBackup? = runCatching {
+        gson.fromJson(lastBackupFile(spaceId).readText(), LastBackup::class.java)
+    }.getOrNull()
+
+    internal fun saveLastBackup(last: LastBackup, spaceId: String) {
+        atomicWrite(lastBackupFile(spaceId), gson.toJson(last).toByteArray())
+    }
+
     fun loadSyncState(spaceId: String): SyncPersistenceState {
         val f = File(spaceDir(spaceId), "sync-state.json")
         if (!f.exists()) return SyncPersistenceState()

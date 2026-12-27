@@ -98,6 +98,7 @@ flowchart LR
 1. **Decoupled Root Key (`KFW1`, 115 bytes)**: The vault is protected by a random 256-bit `VaultRootKey (VRK)`, wrapped by `Argon2id(NFC(P), K, salt)`. Rotating your Master Password only re-wraps the 115-byte `KFW1` envelope without re-encrypting vault items, and any header downgrade attempt fails GCM AAD authentication.
 2. **Immutable Content-Addressed Records (`KFR1`)**: Every create/edit/merge writes a new `<sha256>.kfobj` file using a fresh 32-byte `revision_id` and derived HKDF `SubKey`. Filenames leak zero domains, usernames, or categories.
 3. **Multi-Identity Isolation & RAM Wiping**: Each local identity has an isolated `vault_id`, secure-storage slot, and object directory. At most one identity's `VaultRootKey` is unlocked in memory at a time; locking, switching identities, or backgrounding immediately wipes RAM keys and clears plaintext views. Copied secrets expire automatically from the local clipboard.
+4. **Single-File Encrypted Backup (`.kfbackup`)**: Every client can export an identity, including its full history, to one file and restore a file made on any other platform without a hub. Restoring needs the file, the Master Password, and the Emergency Kit. Backups are manual. Keep the file away from the device and the kit.
 
 ---
 
@@ -159,6 +160,7 @@ flowchart TB
 | **LAN traffic sniffed or replayed** | `KFS1` ciphertext frames, one-time `X-Wing HPKE` payload | End-to-end encrypted; pairing requires 6-group fingerprint check, short TTL, single-use lock & post-quantum KEM |
 | **Master Password `P` alone guessed/leaked** | Master Password `P` | Cannot derive `UnlockKey` without the 256-bit `Secret Key (K)` |
 | **Paper Emergency Kit (`KF1-...`) alone lost** | 256-bit `Secret Key (K)` | Contains neither Master Password `P` nor vault ciphertext |
+| **Backup file (`.kfbackup`) alone leaked** | Encrypted `KFW1` envelope and `KFR1` records, number and size of records | Contains neither `P` nor `K` in readable form. Guessing the Master Password is useless without the 256-bit `Secret Key (K)` |
 | **OS Keychain / DPAPI / Keystore alone read** | Device `Secret Key (K)` | Does not store Master Password `P`; Argon2id verification is still required |
 
 ---

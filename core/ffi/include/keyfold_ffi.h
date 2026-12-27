@@ -222,6 +222,13 @@ int32_t keyfold_compute_totp(
 
 /* ---- Sync Revision History DAG (keyfold_sync) ---- */
 /* Returns 1 if left is preferred for display. Both IDs must be 32 bytes. */
+/* Asking a self-hosted sync center for access. `requested` reads the reply to POST /v0/enroll:
+ * KF_OK returns token "\n" code, 1 returns the locale key of a user-facing error in out.
+ * `answer` reads the reply to GET /v0/enroll: 0 waiting, 1 approved, 2 rejected, 3 no answer. */
+int32_t keyfold_hub_join_request(const uint8_t *name_utf8, size_t name_len,
+    const uint8_t *space_utf8, size_t space_len, KeyfoldBuffer *out);
+int32_t keyfold_hub_join_requested(int32_t http_status, const uint8_t *body, size_t len, KeyfoldBuffer *out);
+int32_t keyfold_hub_join_answer(int32_t http_status, const uint8_t *body, size_t len);
 int32_t keyfold_wrap_matches_space(const uint8_t *data, size_t len, const uint8_t *space, size_t space_len);
 /* reading=0: newline-separated object IDs -> commit marker. reading=1: validate and unpack. */
 int32_t keyfold_batch_manifest(const uint8_t *data, size_t len, uint8_t reading, KeyfoldBuffer *out);

@@ -444,6 +444,9 @@ version = "0.1.0"
 [[package]]
 name = "keyfold-sync"
 version = "0.1.0"
+dependencies = [
+ "keyfold-migration",
+]
 
 [[package]]
 name = "libc"

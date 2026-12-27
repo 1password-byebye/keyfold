@@ -197,8 +197,8 @@ pub fn build(
     Ok(out)
 }
 
-/// The password-wrapped root key. Open it with the master password and the
-/// emergency kit, then pass the root key to [`open`] before using anything else.
+/// The password-wrapped root key, always within the first 128 KiB. Open it with the master
+/// password and emergency kit, then pass the root key to [`open`] before using anything else.
 pub fn wrapped_root(file: &[u8]) -> Result<&[u8], BackupError> {
     if file.len() > MAX_BYTES {
         return Err(BackupError::TooLarge);
@@ -332,6 +332,10 @@ mod tests {
         shorter.drain(end - last..end);
         shorter[start + 3] = 3;
         assert_eq!(open(&shorter, &f.root).err(), Some(BackupError::Damaged));
+
+        // Apps check a chosen file by its first 128 KiB, so that a large unrelated one is never loaded.
+        assert_eq!(wrapped_root(&file[..start + 4]).unwrap(), f.wrap);
+        assert!(4 + 1 + 16 + 2 + usize::from(u16::MAX) + 4 <= 128 * 1024);
 
         let mut newer = file;
         newer[4] = 2;

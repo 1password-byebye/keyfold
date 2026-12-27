@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Build
 import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,7 +44,9 @@ data class VaultUiState(
     val lastPairedNotice: String? = null,
     val lockedSyncNotice: String? = null,
     /** True while a migration import has the vault to itself; the app covers its screen meanwhile. */
-    val isImportInProgress: Boolean = false
+    val isImportInProgress: Boolean = false,
+    /** Grows when a backup is saved, so that open screens read its time again. */
+    val backupsSaved: Int = 0
 ) {
     val activeProfile: IdentityProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -3346,6 +3349,7 @@ class VaultController(
         if (trimmed.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_LENGTH)
         if (masterPassword.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_PASSWORD)
 
+        val startedEpoch = currentSessionEpoch()
         _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
         try {
             val (vaultId, generation, secretKey, rootKey) = withContext(Dispatchers.Default) {
@@ -3360,13 +3364,6 @@ class VaultController(
                 Quadruple(header.vaultId, unwrapped.generation, sk, unwrapped.rootKey)
             }
 
-            try {
-                secretStore.saveSecretKey(secretKey, vaultId)
-            } finally {
-                Arrays.fill(secretKey, 0)
-            }
-
-            val localDevId = RustCryptoCore.generateVaultID()
             val hubCfg = if (!synologyEndpoint.isNullOrBlank()) {
                 SynologyHubConfig(
                     endpointURL = synologyEndpoint.trim(),
@@ -3376,50 +3373,217 @@ class VaultController(
                     isApprovedByDSM = true
                 )
             } else null
-
-            val list = _uiState.value.profiles.toMutableList()
-            val existing = list.firstOrNull { it.vaultID.contentEquals(vaultId) }
-            val profile = existing ?: run {
-                val enc = Base64.getEncoder()
-                val created = IdentityProfile(
-                    vaultIDBase64 = enc.encodeToString(vaultId),
-                    displayName = trimmed,
-                    glyph = glyph,
-                    keyGeneration = generation,
-                    localDeviceIDBase64 = enc.encodeToString(localDevId),
-                    synologyHub = hubCfg,
-                    lanDiscoveryKey = enc.encodeToString(RustCryptoCore.generateRootKey())
+            try {
+                return installRecovered(
+                    freshProfile(vaultId, trimmed, glyph, generation, hubCfg),
+                    masterPassword, secretKey, rootKey, wrappedRootKeyEnvelope, startedEpoch
                 )
-                list.add(created)
-                created
+            } finally {
+                Arrays.fill(secretKey, 0)
+                Arrays.fill(rootKey, 0)
             }
-
-            storage.saveWrappedRootKey(wrappedRootKeyEnvelope, profile.spaceIDString)
-            runCatching { deviceUnlock(profile)?.remove() }
-            val persistedProfiles = storage.upsertProfileAtomically(secretStore, profile)
-
-            if (_uiState.value.selectedProfileId != profile.id) lockCurrentSession()
-            activeRootKey?.wipe()
-            activeRootKey = MutableSecretBox(rootKey)
-            passwordVerifiedAt = QuickPolicy.now()
-            typedPasswordIsWeak = !RustCryptoCore.assessMasterPassword(masterPassword, profile.displayName).isAccepted
-            Arrays.fill(rootKey, 0)
-
-            _uiState.update {
-                it.copy(
-                    profiles = persistedProfiles,
-                    selectedProfileId = profile.id,
-                    isUnlocked = true,
-                    isBusy = false
-                )
-            }
-            lanServer?.advertise(advertisement())
-            refreshReconstructedStateIfUnlocked()
-            return profile
         } catch (e: Exception) {
-            _uiState.update { it.copy(isBusy = false, lastErrorMessage = e.message) }
+            val message = (e as? VaultBackupException)?.let { localizedText(it.key) } ?: e.message
+            _uiState.update { it.copy(isBusy = false, lastErrorMessage = message) }
             throw e
         }
+    }
+
+    private fun freshProfile(
+        vaultId: ByteArray, name: String, glyph: IdentityGlyph, generation: Int, hub: SynologyHubConfig? = null
+    ): IdentityProfile {
+        val enc = Base64.getEncoder()
+        return IdentityProfile(
+            vaultIDBase64 = enc.encodeToString(vaultId),
+            displayName = name,
+            glyph = glyph,
+            keyGeneration = generation,
+            localDeviceIDBase64 = enc.encodeToString(RustCryptoCore.generateVaultID()),
+            synologyHub = hub,
+            lanDiscoveryKey = enc.encodeToString(RustCryptoCore.generateRootKey())
+        )
+    }
+
+    /**
+     * Installs an identity whose root key was just opened, and unlocks it. An identity that is
+     * already in the catalog keeps its own settings. Leaving the app locks it, and a recovery
+     * that is still running must not open the vault afterwards, so [startedEpoch] has to match.
+     */
+    @Synchronized private fun installRecovered(
+        fresh: IdentityProfile, masterPassword: String, secretKey: ByteArray, rootKey: ByteArray,
+        envelope: ByteArray, startedEpoch: Long
+    ): IdentityProfile {
+        if (sessionEpoch.get() != startedEpoch) throw VaultBackupException("backup.restoreLocked")
+        val profile = _uiState.value.profiles.firstOrNull { it.vaultIDBase64 == fresh.vaultIDBase64 } ?: fresh
+        secretStore.saveSecretKey(secretKey, profile.vaultID)
+        storage.saveWrappedRootKey(envelope, profile.spaceIDString)
+        runCatching { deviceUnlock(profile)?.remove() }
+        val persistedProfiles = storage.upsertProfileAtomically(secretStore, profile)
+
+        if (_uiState.value.selectedProfileId != profile.id) lockCurrentSession()
+        activeRootKey?.wipe()
+        activeRootKey = MutableSecretBox(rootKey)
+        passwordVerifiedAt = QuickPolicy.now()
+        typedPasswordIsWeak = !RustCryptoCore.assessMasterPassword(masterPassword, profile.displayName).isAccepted
+        _uiState.update {
+            it.copy(
+                profiles = persistedProfiles,
+                selectedProfileId = profile.id,
+                isUnlocked = true,
+                isBusy = false
+            )
+        }
+        lanServer?.advertise(advertisement())
+        refreshReconstructedStateIfUnlocked()
+        return profile
+    }
+
+    // MARK: - One-File Backup (`.kfbackup`)
+
+    /** `null` while locked: whether records changed is known only after unlocking. */
+    internal fun backupStatus(): VaultBackupStatus? {
+        val state = _uiState.value
+        val profile = state.activeProfile
+        if (!state.isUnlocked || profile == null) return null
+        val last = storage.loadLastBackup(profile.spaceIDString)
+        val wrap = runCatching { storage.loadWrappedRootKey(profile.spaceIDString) }.getOrDefault(ByteArray(0))
+        val digest = synchronized(passkeySecretsLock) { lastSyncedObjectsDigest }.orEmpty()
+        val changed = last?.fingerprint != BackupBridge.fingerprint(digest, wrap)
+        return VaultBackupStatus(
+            lastAtMs = last?.atMs,
+            changed = changed,
+            remind = KeyfoldNative.backupReminder(
+                state.items.isNotEmpty() || state.archivedItems.isNotEmpty(),
+                profile.trustedPeers.isNotEmpty() || profile.synologyHub?.lastSyncedAtMs != null,
+                last?.atMs ?: -1L, changed, System.currentTimeMillis()
+            )
+        )
+    }
+
+    /**
+     * Reads, verifies and encrypts everything before the user picks a place for the file.
+     * Android moves the app to the background for that, which may lock it.
+     */
+    internal suspend fun prepareBackup(): PreparedBackup {
+        val epoch = currentSessionEpoch()
+        return withContext(Dispatchers.IO) {
+            backupFileAccess {
+                val (profile, root) = synchronized(this@VaultController) {
+                    activeProfile?.takeIf { currentProfileIdForSession(epoch) == it.id } to activeRootKey
+                }
+                if (profile == null || root == null) throw VaultBackupException("backup.sessionChanged")
+                val space = profile.spaceIDString
+                val (wrap, objects) = try {
+                    storage.loadWrappedRootKey(space) to storage.loadAllSealedObjectsStrict(space)
+                } catch (_: Exception) {
+                    throw VaultBackupException("backup.localDamaged")
+                }
+                val createdMs = System.currentTimeMillis()
+                val file = try {
+                    root.withBytes { key ->
+                        BackupBridge.build(key, wrap, createdMs, profile.displayName, profile.glyph.raw, objects.map { it.second })
+                    }
+                } catch (_: VaultActionException) {
+                    throw VaultBackupException("backup.sessionChanged")
+                }
+                if (currentProfileIdForSession(epoch) != profile.id) throw VaultBackupException("backup.sessionChanged")
+                val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(createdMs))
+                val digest = EncryptedVaultStorage.digestForObjectIds(objects.map { it.first })
+                PreparedBackup(
+                    file = file,
+                    fileName = KeyfoldNative.backupFileName(profile.displayName.toByteArray(), day.toByteArray()),
+                    spaceId = space,
+                    last = LastBackup(createdMs, BackupBridge.fingerprint(digest, wrap))
+                )
+            }
+        }
+    }
+
+    /** Call once the file is written. Failing to note the time only means an earlier reminder. */
+    internal fun rememberBackup(prepared: PreparedBackup) {
+        runCatching { storage.saveLastBackup(prepared.last, prepared.spaceId) }
+        _uiState.update { it.copy(backupsSaved = it.backupsSaved + 1) }
+    }
+
+    /**
+     * Restores a complete identity without a sync hub. Nothing on this device changes
+     * until the password, the emergency kit and every record in the file are verified.
+     */
+    internal suspend fun restoreBackup(file: ByteArray, emergencyKit: String, masterPassword: String): IdentityProfile {
+        catalogError?.let { throw it }
+        val startedEpoch = currentSessionEpoch()
+        _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
+        try {
+            return withContext(Dispatchers.IO) {
+                backupFileAccess {
+                    val wrap = BackupBridge.wrappedRoot(file)
+                    val vaultId = RustCryptoCore.parseRootWrapHeader(wrap).vaultId
+                    val secretKey = try {
+                        RustCryptoCore.parseSecretKey(emergencyKit)
+                    } catch (_: KeyfoldCryptoException) {
+                        throw VaultBackupException("backup.badKit")
+                    }
+                    try {
+                        if (hasUsableIdentity(vaultId)) throw VaultBackupException("backup.exists")
+                        val opened = try {
+                            RustCryptoCore.unwrapRootKey(wrap, masterPassword, secretKey, vaultId)
+                        } catch (_: KeyfoldCryptoException) {
+                            throw VaultBackupException("backup.wrongSecret")
+                        }
+                        try {
+                            installBackup(file, wrap, vaultId, secretKey, opened, masterPassword, startedEpoch)
+                        } finally {
+                            Arrays.fill(opened.rootKey, 0)
+                        }
+                    } finally {
+                        Arrays.fill(secretKey, 0)
+                    }
+                }
+            }
+        } finally {
+            _uiState.update { it.copy(isBusy = false) }
+        }
+    }
+
+    private fun installBackup(
+        file: ByteArray, wrap: ByteArray, vaultId: ByteArray, secretKey: ByteArray, opened: UnwrappedRootKey,
+        masterPassword: String, startedEpoch: Long
+    ): IdentityProfile {
+        val backup = BackupBridge.open(file, opened.rootKey)
+        val fresh = freshProfile(vaultId, backup.name, IdentityGlyph.fromRaw(backup.glyph), opened.generation)
+        val space = fresh.spaceIDString
+        val hadSpace = storage.hasSpace(space)
+        val hadKey = secretStore.hasSecretKey(vaultId)
+        try {
+            storage.IncomingBatch(space).use { batch ->
+                for ((id, bytes) in backup.objects) batch.stage(bytes, id)
+                batch.commit()
+            }
+            val state = SyncEngine.reconstructVaultState(
+                rootKey = opened.rootKey, vaultId = vaultId, generation = opened.generation, spaceId = space, storage = storage
+            )
+            if (state.missingParentHex != null || state.vaults.isEmpty()) throw VaultBackupException("backup.damaged")
+            val profile = installRecovered(fresh, masterPassword, secretKey, opened.rootKey, wrap, startedEpoch)
+            val digest = EncryptedVaultStorage.digestForObjectIds(backup.objects.map { it.first })
+            // The data is back. Failing to note the backup time only means an earlier reminder.
+            runCatching { storage.saveLastBackup(LastBackup(backup.createdMs, BackupBridge.fingerprint(digest, wrap)), space) }
+            return profile
+        } catch (e: Exception) {
+            if (_uiState.value.profiles.none { it.vaultIDBase64 == fresh.vaultIDBase64 }) {
+                if (!hadSpace) storage.deleteSpace(space)
+                if (!hadKey) secretStore.deleteSecretKey(vaultId)
+            }
+            throw e
+        }
+    }
+
+    /** A backup may hold an older password. It must never replace a working identity. */
+    private fun hasUsableIdentity(vaultId: ByteArray): Boolean {
+        val profile = _uiState.value.profiles.firstOrNull { it.vaultID.contentEquals(vaultId) } ?: return false
+        return runCatching {
+            secretStore.loadSecretKey(vaultId).fill(0)
+            storage.loadWrappedRootKey(profile.spaceIDString)
+        }.isSuccess
     }
 
     /**
@@ -3463,7 +3627,9 @@ class VaultController(
 
     // MARK: - Synology / Self-Hosted `keyfold-syncd` Hub Operations
 
-    fun initiateSynologyBinding(endpointUrl: String, authToken: String = "keyfold-dev-token") {
+    fun initiateSynologyBinding(
+        endpointUrl: String, authToken: String = "keyfold-dev-token", requestCode: String? = null
+    ) {
         val profile = activeProfile ?: return
         val hub = SynologyHubConfig(
             endpointURL = endpointUrl.trim(),
@@ -3472,7 +3638,8 @@ class VaultController(
             authToken = authToken.ifBlank { "keyfold-dev-token" },
             isApprovedByDSM = false,
             isSimulatedOffline = false,
-            lastSyncedAtMs = null
+            lastSyncedAtMs = null,
+            requestCode = requestCode
         )
         updateProfileFields(profile.id) { latest -> latest.copy(synologyHub = hub) }
     }
@@ -3484,9 +3651,67 @@ class VaultController(
         updateProfileFields(profile.id) { latest ->
             val latestHub = latest.synologyHub ?: return@updateProfileFields latest
             latest.copy(
-                synologyHub = latestHub.copy(isApprovedByDSM = true),
+                synologyHub = latestHub.copy(isApprovedByDSM = true, requestCode = null),
                 pendingHubCount = maxOf(latest.pendingHubCount, initialPending)
             )
+        }
+    }
+
+    /**
+     * Asks the sync center for access. An administrator approves it in the center's console.
+     * Returns the text to show when the request could not be made.
+     */
+    suspend fun requestHubAccess(endpointUrl: String): String? {
+        val profile = activeProfile ?: return null
+        if (!_uiState.value.isUnlocked || profile.synologyHub?.isApprovedByDSM == true) return null
+        val endpoint = endpointUrl.trim()
+        if (SynologyHubClient.evaluateNetworkSafety(endpoint) == SynologyNetworkSafety.INVALID_URL) {
+            return localizedText("sync.hubAddressInvalid")
+        }
+        val request = try {
+            SynologyHubClient(endpoint, profile.spaceIDString, { "" }).requestAccess(currentDeviceDisplayName())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HubAccessException) {
+            return localizedText(e.key)
+        } catch (_: Exception) {
+            return localizedText("sync.hubAskOffline")
+        }
+        // Locked or switched meanwhile. The unused request expires in the center.
+        if (!_uiState.value.isUnlocked || activeProfile?.id != profile.id) return null
+        initiateSynologyBinding(endpoint, request.token, request.code)
+        return null
+    }
+
+    /**
+     * Checks a request that is still waiting. A rejection removes it from this device. The caller
+     * starts the first sync after [HubAccessAnswer.APPROVED].
+     */
+    suspend fun checkHubAccess(): HubAccessAnswer {
+        val profile = activeProfile ?: return HubAccessAnswer.UNKNOWN
+        val hub = profile.synologyHub?.takeIf { it.isWaitingForApproval } ?: return HubAccessAnswer.UNKNOWN
+        if (!_uiState.value.isUnlocked) return HubAccessAnswer.UNKNOWN
+        val answer = try {
+            SynologyHubClient(hub.endpointURL, profile.spaceIDString, { hub.authToken }).accessAnswer()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return HubAccessAnswer.UNKNOWN
+        }
+        val latest = activeProfile?.takeIf { it.id == profile.id && _uiState.value.isUnlocked }?.synologyHub
+        if (latest?.isWaitingForApproval != true || latest.authToken != hub.authToken) return HubAccessAnswer.UNKNOWN
+        when (answer) {
+            HubAccessAnswer.APPROVED -> approveSynologyBinding()
+            HubAccessAnswer.REJECTED -> cancelHubRequest()
+            HubAccessAnswer.WAITING, HubAccessAnswer.UNKNOWN -> Unit
+        }
+        return answer
+    }
+
+    fun cancelHubRequest() {
+        val profile = activeProfile ?: return
+        updateProfileFields(profile.id) { latest ->
+            if (latest.synologyHub?.isWaitingForApproval == true) latest.copy(synologyHub = null) else latest
         }
     }
 

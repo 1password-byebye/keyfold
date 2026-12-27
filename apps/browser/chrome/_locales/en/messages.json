@@ -429,7 +429,7 @@
     "message": "No backup file? Restore from a sync hub"
   },
   "backup_onlyHere": {
-    "message": "Your data is only on this computer"
+    "message": "Your data is only on this device"
   },
   "backup_password": {
     "message": "Master password at the time of the backup"
@@ -440,11 +440,17 @@
   "backup_restoreHint": {
     "message": "Choose the backup file, then enter the master password you used at that time and your emergency kit. No network needed."
   },
+  "backup_restoreLocked": {
+    "message": "Keyfold was locked during the restore. Nothing was changed. Try again."
+  },
   "backup_restored": {
     "message": "All data is restored and unlocked."
   },
+  "backup_restoring": {
+    "message": "Restoring…"
+  },
   "backup_saved": {
-    "message": "Backup saved: {name}. Keep it away from this computer and separate from your emergency kit."
+    "message": "Backup saved: {name}. Keep it off this device and separate from your emergency kit."
   },
   "backup_sessionChanged": {
     "message": "Keyfold was locked or switched identity. No backup was exported."
@@ -2771,6 +2777,48 @@
   "sync_getRecords": {
     "message": "Get Records"
   },
+  "sync_hubAddress": {
+    "message": "Sync server address (HTTPS)"
+  },
+  "sync_hubAddressInvalid": {
+    "message": "Invalid address. HTTPS is required to connect to another device."
+  },
+  "sync_hubAsk": {
+    "message": "Request access"
+  },
+  "sync_hubAskApproved": {
+    "message": "Approved. Syncing now."
+  },
+  "sync_hubAskBusy": {
+    "message": "Too many requests. Try again in a minute."
+  },
+  "sync_hubAskCancel": {
+    "message": "Cancel request"
+  },
+  "sync_hubAskCode": {
+    "message": "Code"
+  },
+  "sync_hubAskFull": {
+    "message": "The server has too many requests or devices. Remove some in its console, then try again."
+  },
+  "sync_hubAskHint": {
+    "message": "Enter the address, request access, then approve it in the server’s console. No token to copy."
+  },
+  "sync_hubAskOffline": {
+    "message": "Can’t reach the sync server. Check the address and your network."
+  },
+  "sync_hubAskRejected": {
+    "message": "The request was declined or has expired. You can request access again."
+  },
+  "sync_hubAskUnsupported": {
+    "message": "This address doesn’t accept access requests. Check the address, or update the server and try again."
+  },
+  "sync_hubAskWaiting": {
+    "message": "Waiting for approval"
+  },
+  "sync_hubAskWaitingHint": {
+    "message": "In the server’s console, open Devices, find the request with the same code and choose Approve. Sync then starts automatically."
+  },
   "sync_hubBind": {
     "message": "Connect to server"
   },
@@ -2788,6 +2836,9 @@
   },
   "sync_hubUnbound": {
     "message": "Unbound"
+  },
+  "sync_hubUseToken": {
+    "message": "Use a device token instead"
   },
   "sync_hubZeroKnowledge": {
     "message": "The server stores encrypted data and can’t read your passwords."

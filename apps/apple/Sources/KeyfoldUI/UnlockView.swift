@@ -8,6 +8,7 @@ public struct UnlockView: View {
     @ObservedObject var vault: VaultController
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
     let onAddIdentity: () -> Void
+    let onStartRecovery: () -> Void
 
     @State private var masterPassword: String = ""
     @State private var revealPassword: Bool = false
@@ -15,9 +16,10 @@ public struct UnlockView: View {
     @State private var usePasswordInstead: Bool = false
     @FocusState private var passwordFocused: Bool
 
-    public init(vault: VaultController, onAddIdentity: @escaping () -> Void) {
+    public init(vault: VaultController, onAddIdentity: @escaping () -> Void, onStartRecovery: @escaping () -> Void) {
         self.vault = vault
         self.onAddIdentity = onAddIdentity
+        self.onStartRecovery = onStartRecovery
     }
 
     private var showsPasswordField: Bool {
@@ -85,7 +87,7 @@ public struct UnlockView: View {
                             .padding(.top, 10)
                     }
 
-                    HStack(spacing: 18) {
+                    VStack(spacing: 0) {
                         if vault.biometricQuickUnlockEnabled {
                             Button {
                                 withAnimation(.snappy) {
@@ -94,17 +96,21 @@ public struct UnlockView: View {
                                 passwordFocused = usePasswordInstead
                             } label: {
                                 Text(usePasswordInstead ? vault.quickLabel : kfTr("ui.useMasterPassword"))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
+                                    .frame(minHeight: 40)
                             }
-                            Text("·").foregroundStyle(Indigo21.hint).accessibilityHidden(true)
                         }
-                        Button(kfTr("auth.createNew"), action: onAddIdentity)
+                        HStack(spacing: 18) {
+                            Button(kfTr("auth.createNew"), action: onAddIdentity)
+                            Text("·").foregroundStyle(Indigo21.hint).accessibilityHidden(true)
+                            Button(kfTr("backup.restore"), action: onStartRecovery)
+                        }
+                        .frame(minHeight: 40)
                     }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Indigo21.brand)
                     .buttonStyle(.plain)
-                    .frame(minHeight: 44)
                     .padding(.top, 8)
 
                     lockedSyncStatus(active)

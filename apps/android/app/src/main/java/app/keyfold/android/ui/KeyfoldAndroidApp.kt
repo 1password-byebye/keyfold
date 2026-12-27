@@ -84,8 +84,9 @@ fun KeyfoldAndroidApp(
     }
 
     LaunchedEffect(toastMessage) {
-        if (toastMessage != null) {
-            delay(2600L)
+        toastMessage?.let { shown ->
+            // Backup messages say where to keep the file and take longer to read.
+            delay((shown.length * 80L).coerceIn(2600L, 9000L))
             toastMessage = null
         }
     }
@@ -102,6 +103,7 @@ fun KeyfoldAndroidApp(
         }
     }
 
+    val exportBackup = rememberBackupExport(controller) { toastMessage = it }
     val open: (SettingsPage) -> Unit = { settings = settings.open(it) }
     val back: () -> Unit = { settings = settings.back() }
     val lock: () -> Unit = {
@@ -134,7 +136,7 @@ fun KeyfoldAndroidApp(
                     onRecovered = {
                         modalRoute = ModalRoute.None
                         selectedTab = AppTab.VAULT
-                        toastMessage = "离线应急卡验证通过，保险库已恢复"
+                        toastMessage = KeyfoldI18n.tr(context, "backup.restored")
                     }
                 )
 
@@ -271,6 +273,7 @@ fun KeyfoldAndroidApp(
                                         onOpenPairing = { modalRoute = ModalRoute.Pairing(receiving = it) },
                                         onOpenConflict = { modalRoute = ModalRoute.ConflictMerge(it) },
                                         onChangePassword = { modalRoute = ModalRoute.ChangeMasterPassword },
+                                        onExportBackup = exportBackup,
                                         onToast = { toastMessage = it }
                                     )
                                 } else {
@@ -280,6 +283,7 @@ fun KeyfoldAndroidApp(
                                             controller = controller,
                                             onOpenIdentityPicker = { showIdentitySheet = true },
                                             onOpenSyncTab = { open(SettingsPage.SYNC) },
+                                            onOpenBackup = { open(SettingsPage.SECURITY) },
                                             onAddLogin = { modalRoute = ModalRoute.Editor(AccountEditorMode.NewLogin) },
                                             onOpenPlatform = { g -> modalRoute = ModalRoute.PlatformAccounts(g.domain) },
                                             onOpenAccount = { acc -> modalRoute = ModalRoute.AccountDetail(acc.id) },

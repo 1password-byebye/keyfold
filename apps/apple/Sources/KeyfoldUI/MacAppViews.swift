@@ -234,6 +234,12 @@ public struct KeyfoldMacRootView: View {
         .sheet(isPresented: $showSynologyBindSheet) {
             NavigationStack {
                 SynologyBindView(vault: vault)
+                    .contentMargins(.top, 16, for: .scrollContent)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(kfTr("app.close")) { showSynologyBindSheet = false }
+                        }
+                    }
             }
             .frame(minWidth: 520, minHeight: 620)
         }
@@ -2523,8 +2529,10 @@ private struct MacSyncCenterDetailView: View {
                         .disabled(vault.isSyncing)
                 }
             } else {
-                MacSettingRow(icon: "server.rack", title: kfTr("sync.hubTitle"), hint: kfTr("desktop.hub")) {
-                    Button(kfTr("desktop.connect"), action: onOpenBindHub)
+                let waiting = profile.synologyHub?.isWaitingForApproval == true
+                MacSettingRow(icon: "server.rack", title: kfTr("sync.hubTitle"),
+                              hint: kfTr(waiting ? "sync.hubAskWaiting" : "desktop.hub")) {
+                    Button(kfTr(waiting ? "desktop.view" : "desktop.connect"), action: onOpenBindHub)
                         .buttonStyle(MacSettingsButtonStyle())
                 }
             }

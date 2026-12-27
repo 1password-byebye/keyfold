@@ -6,3 +6,5 @@ publish = false
 description = "Local revision tracking for pre-authenticated Keyfold history"
 
 [dependencies]
+# Only its JSON reader.
+keyfold-migration = { path = "../migration" }

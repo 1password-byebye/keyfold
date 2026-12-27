@@ -3225,6 +3225,7 @@ public final class VaultController: ObservableObject {
         isBusy = true
         lastErrorMessage = nil
         defer { isBusy = false }
+        let session = unlockSessionID
 
         let (vaultID, generation, secretKey, rootKey) = try await Task.detached(priority: .userInitiated) { () throws -> (Data, UInt32, Data, Data) in
             let sk = try RustCryptoCore.parseSecretKey(emergencyKit)
@@ -3260,16 +3261,18 @@ public final class VaultController: ObservableObject {
         )
         return try installRecovered(
             fresh, masterPassword: masterPassword, secretKey: secretKey, rootKey: rootKey,
-            envelope: wrappedRootKeyEnvelope, requireBiometry: requireBiometry
+            envelope: wrappedRootKeyEnvelope, requireBiometry: requireBiometry, session: session
         )
     }
 
     /// Installs an identity whose root key was just opened, and unlocks it. An identity that
-    /// is already in the catalog keeps its own settings.
+    /// is already in the catalog keeps its own settings. `session` is the one in which the
+    /// recovery started: if Keyfold was locked since then, it stays locked.
     private func installRecovered(
         _ fresh: IdentityProfile, masterPassword: String, secretKey: Data, rootKey: Data, envelope: Data,
-        requireBiometry: Bool
+        requireBiometry: Bool, session: UUID
     ) throws -> IdentityProfile {
+        guard unlockSessionID == session else { throw VaultBackupError.restoreLocked }
         let profile = profiles.first(where: { $0.vaultID == fresh.vaultID }) ?? fresh
         try keychain.saveSecretKey(secretKey, forVaultID: profile.vaultID, requireBiometry: requireBiometry)
         try storage.saveWrappedRootKey(envelope, spaceID: profile.spaceIDString)
@@ -3313,10 +3316,22 @@ public final class VaultController: ObservableObject {
 
     /// `session` is the unlock session in which the user asked for the backup.
     public func exportBackup(to url: URL, session: UUID) async throws {
+        guard !isURLInsideVaultStorage(url) else { throw VaultBackupError.insideVault }
+        let backup = try prepareBackup(session: session)
+        try await Task.detached(priority: .userInitiated) {
+            // Removable and network drives can accept a write and still lose it.
+            guard (try? backup.file.write(to: url, options: .atomic)) != nil,
+                  (try? Data(contentsOf: url)) == backup.file else { throw VaultBackupError.failed }
+        }.value
+        try rememberBackup(backup)
+    }
+
+    /// Only the finished, encrypted file leaves this function. Saving it needs no unlocked vault,
+    /// so it is safe for the system to write it after Keyfold is locked.
+    public func prepareBackup(session: UUID) throws -> PreparedBackup {
         guard isUnlocked, unlockSessionID == session, let profile = activeProfile, let activeRootKey else {
             throw VaultBackupError.sessionChanged
         }
-        guard !isURLInsideVaultStorage(url) else { throw VaultBackupError.insideVault }
         let storage = try storage
         let spaceID = profile.spaceIDString
         guard let wrap = try? storage.loadWrappedRootKey(spaceID: spaceID),
@@ -3328,27 +3343,44 @@ public final class VaultController: ObservableObject {
             try BackupBridge.build(rootKey: rootKey, wrap: wrap, createdMs: createdMs, name: profile.displayName,
                                    glyph: profile.glyph.rawValue, objects: objects.map(\.bytes))
         }
-        try await Task.detached(priority: .userInitiated) {
-            // Removable and network drives can accept a write and still lose it.
-            guard (try? file.write(to: url, options: .atomic)) != nil,
-                  (try? Data(contentsOf: url)) == file else { throw VaultBackupError.failed }
-        }.value
         let digest = EncryptedVaultStorage.digest(forObjectIDs: objects.map(\.objectIDHex))
-        objectWillChange.send()
-        try storage.saveLastBackup(
-            LastBackup(atMs: createdMs, fingerprint: LastBackup.fingerprint(objectsDigest: digest, wrap: wrap)),
+        return PreparedBackup(
+            fileName: suggestedBackupFileName, file: file,
+            last: LastBackup(atMs: createdMs, fingerprint: LastBackup.fingerprint(objectsDigest: digest, wrap: wrap)),
             spaceID: spaceID
         )
     }
 
-    /// Tells the user right after choosing a file whether it is a Keyfold backup at all.
-    nonisolated public static func checkBackup(at url: URL) throws {
-        _ = try BackupBridge.wrappedRoot(in: readBackup(at: url))
+    /// Call this after the system saved the file to `url`.
+    public func confirmBackup(_ backup: PreparedBackup, savedAt url: URL) async throws {
+        // A cloud provider may not let Keyfold read the file back. The system reported success then.
+        let saved = try? await Self.readBackup(at: url)
+        guard saved == nil || saved == backup.file else { throw VaultBackupError.failed }
+        try rememberBackup(backup)
     }
 
-    nonisolated private static func readBackup(at url: URL) throws -> Data {
-        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe) else { throw VaultBackupError.failed }
-        return file
+    private func rememberBackup(_ backup: PreparedBackup) throws {
+        objectWillChange.send()
+        try storage.saveLastBackup(backup.last, spaceID: backup.spaceID)
+    }
+
+    /// Tells the user right after choosing a file whether it is a Keyfold backup at all.
+    public static func checkBackup(at url: URL) async throws {
+        _ = try BackupBridge.wrappedRoot(in: await readBackup(at: url))
+    }
+
+    /// The file may be in iCloud Drive or another app, where reading needs permission and a download.
+    private static func readBackup(at url: URL) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var file: Data?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: nil) {
+                file = try? Data(contentsOf: $0, options: .mappedIfSafe)
+            }
+            guard let file else { throw VaultBackupError.failed }
+            return file
+        }.value
     }
 
     /// Restores a complete identity without a sync hub. Nothing on this device changes
@@ -3360,13 +3392,12 @@ public final class VaultController: ObservableObject {
         isBusy = true
         lastErrorMessage = nil
         defer { isBusy = false }
+        let session = unlockSessionID
         let storage = try storage
 
-        let (file, wrap, vaultID) = try await Task.detached(priority: .userInitiated) {
-            let file = try Self.readBackup(at: url)
-            let wrap = try BackupBridge.wrappedRoot(in: file)
-            return (file, wrap, try RustCryptoCore.parseRootWrapHeader(wrap).vaultID)
-        }.value
+        let file = try await Self.readBackup(at: url)
+        let wrap = try BackupBridge.wrappedRoot(in: file)
+        let vaultID = try RustCryptoCore.parseRootWrapHeader(wrap).vaultID
         guard let secretKey = try? RustCryptoCore.parseSecretKey(emergencyKit) else { throw VaultBackupError.badKit }
         guard !hasUsableIdentity(vaultID) else { throw VaultBackupError.exists }
 
@@ -3387,6 +3418,7 @@ public final class VaultController: ObservableObject {
         )
         let spaceID = fresh.spaceIDString
         let created = !storage.hasSpace(spaceID: spaceID)
+        let hadKey = keychain.hasSecretKey(forVaultID: vaultID)
         do {
             try await Task.detached(priority: .userInitiated) {
                 var batch = try storage.beginBatch(spaceID: spaceID)
@@ -3402,7 +3434,7 @@ public final class VaultController: ObservableObject {
             guard !hasUsableIdentity(vaultID) else { throw VaultBackupError.exists }
             let profile = try installRecovered(
                 fresh, masterPassword: masterPassword, secretKey: secretKey, rootKey: rootKey, envelope: wrap,
-                requireBiometry: requireBiometry
+                requireBiometry: requireBiometry, session: session
             )
             // The data is back. Failing to note the backup time only means an earlier reminder.
             let digest = EncryptedVaultStorage.digest(forObjectIDs: backup.objects.map(\.id))
@@ -3412,7 +3444,10 @@ public final class VaultController: ObservableObject {
             )
             return profile
         } catch {
-            if created, !profiles.contains(where: { $0.vaultID == vaultID }) { try? storage.deleteSpace(spaceID: spaceID) }
+            if !profiles.contains(where: { $0.vaultID == vaultID }) {
+                if created { try? storage.deleteSpace(spaceID: spaceID) }
+                if !hadKey { try? keychain.deleteSecretKey(forVaultID: vaultID) }
+            }
             throw error
         }
     }
@@ -3502,7 +3537,9 @@ public final class VaultController: ObservableObject {
         }
     }
 
-    public func initiateSynologyBinding(endpointURL: String, authToken: String = "keyfold-dev-token") {
+    public func initiateSynologyBinding(
+        endpointURL: String, authToken: String = "keyfold-dev-token", requestCode: String? = nil
+    ) {
         guard let profile = activeProfile else { return }
         let authFP = deviceSigner?.shortFingerprint ?? "P256:5e81c304"
         let newHub = SynologyHubConfig(
@@ -3512,7 +3549,8 @@ public final class VaultController: ObservableObject {
             authToken: authToken,
             isApprovedByDSM: false,
             isSimulatedOffline: false,
-            lastSyncedAt: nil
+            lastSyncedAt: nil,
+            requestCode: requestCode
         )
         updateProfileFields(profile.id) { latest in
             var merged = latest
@@ -3528,8 +3566,66 @@ public final class VaultController: ObservableObject {
             var merged = latest
             guard var hub = merged.synologyHub else { return merged }
             hub.isApprovedByDSM = true
+            hub.requestCode = nil
             merged.synologyHub = hub
             merged.pendingHubCount = max(merged.pendingHubCount, initialPending)
+            return merged
+        }
+    }
+
+    /// Asks the sync center for access. An administrator approves it in the center's console.
+    /// Returns the text to show when the request could not be made.
+    public func requestHubAccess(endpointURL: String) async -> String? {
+        guard isUnlocked, let profile = activeProfile, profile.synologyHub?.isApprovedByDSM != true else { return nil }
+        let endpoint = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard SynologyHubClient.evaluateNetworkSafety(urlString: endpoint) != .invalidURL,
+              let baseURL = URL(string: endpoint) else {
+            return kfTr("sync.hubAddressInvalid")
+        }
+        let client = SynologyHubClient(baseURL: baseURL, spaceID: profile.spaceIDString, deviceAuthTokenProvider: { "" })
+        do {
+            let pending = try await client.requestAccess(deviceName: currentDeviceDisplayName())
+            // Locked or switched meanwhile. The unused request expires in the center.
+            guard isUnlocked, activeProfile?.id == profile.id else { return nil }
+            initiateSynologyBinding(endpointURL: endpoint, authToken: pending.token, requestCode: pending.code)
+            return nil
+        } catch let error as HubAccessError {
+            return kfTr(error.key)
+        } catch {
+            return kfTr("sync.hubAskOffline")
+        }
+    }
+
+    /// Checks a request that is still waiting. Approval starts the first sync, and a rejection
+    /// removes the request from this device.
+    @discardableResult
+    public func checkHubAccess() async -> HubAccessAnswer {
+        guard isUnlocked, let profile = activeProfile, let hub = profile.synologyHub, hub.isWaitingForApproval,
+              let baseURL = URL(string: hub.endpointURL) else { return .unknown }
+        let client = SynologyHubClient(baseURL: baseURL, spaceID: profile.spaceIDString, deviceAuthTokenProvider: { hub.authToken })
+        guard let answer = try? await client.accessAnswer(),
+              isUnlocked, let live = activeProfile, live.id == profile.id,
+              let latest = live.synologyHub, latest.isWaitingForApproval, latest.authToken == hub.authToken else {
+            return .unknown
+        }
+        switch answer {
+        case .approved:
+            approveSynologyBinding()
+            // The page that polls may close now and must not cancel the sync.
+            Task { await runSynologyAsyncSync() }
+        case .rejected:
+            cancelHubRequest()
+        case .waiting, .unknown:
+            break
+        }
+        return answer
+    }
+
+    public func cancelHubRequest() {
+        guard let profile = activeProfile else { return }
+        updateProfileFields(profile.id) { latest in
+            var merged = latest
+            if merged.synologyHub?.isWaitingForApproval == true { merged.synologyHub = nil }
             return merged
         }
     }

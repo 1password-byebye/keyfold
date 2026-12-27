@@ -27,6 +27,9 @@ import app.keyfold.android.core.readPickedMigrationFile
 import app.keyfold.android.core.exportVaultAsCxfJson
 import app.keyfold.android.core.previewPickedFile
 import java.io.IOException
+import app.keyfold.android.core.HubAccessAnswer
+import app.keyfold.android.core.SynologyHubConfig
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -334,13 +337,37 @@ internal fun SyncCenterScreen(uiState: VaultUiState, controller: VaultController
     val palette = LocalIndigo.current
     val scope = rememberCoroutineScope()
     val profile = uiState.activeProfile
-    var hubUrl by remember(profile?.synologyHub?.endpointURL) {
-        mutableStateOf(profile?.synologyHub?.endpointURL ?: "https://nas.home.arpa:8443")
-    }
+    var hubUrl by remember { mutableStateOf(profile?.synologyHub?.endpointURL.orEmpty()) }
+    // The address stays after a rejected or cancelled request, so asking again needs no retyping.
+    LaunchedEffect(profile?.synologyHub?.endpointURL) { profile?.synologyHub?.endpointURL?.let { hubUrl = it } }
     var hubToken by remember(profile?.synologyHub?.authToken) {
-        mutableStateOf(profile?.synologyHub?.authToken ?: "keyfold-dev-token")
+        mutableStateOf(profile?.synologyHub?.authToken.orEmpty())
     }
     var healthStatus by remember { mutableStateOf<String?>(null) }
+    var showToken by remember { mutableStateOf(false) }
+    var isAsking by remember { mutableStateOf(false) }
+    var askError by remember { mutableStateOf<String?>(null) }
+    val hub = profile?.synologyHub
+    val connected = hub?.isApprovedByDSM == true
+    val rejectedText = kfTr("sync.hubAskRejected")
+    val approvedText = kfTr("sync.hubAskApproved")
+    LaunchedEffect(hub?.takeIf { it.isWaitingForApproval }?.authToken) {
+        while (hub?.isWaitingForApproval == true) {
+            when (controller.checkHubAccess()) {
+                HubAccessAnswer.APPROVED -> {
+                    onToast(approvedText)
+                    // Not in this effect: it ends as soon as the request is approved.
+                    scope.launch { controller.runSynologyAsyncSync() }
+                    break
+                }
+                HubAccessAnswer.REJECTED -> {
+                    askError = rejectedText
+                    break
+                }
+                HubAccessAnswer.WAITING, HubAccessAnswer.UNKNOWN -> delay(5_000)
+            }
+        }
+    }
     SettingsList {
         val safety = SynologyHubClient.evaluateNetworkSafety(hubUrl)
         GroupedCard {
@@ -356,12 +383,19 @@ internal fun SyncCenterScreen(uiState: VaultUiState, controller: VaultController
                 SyncDeviceArt(isNas = true)
             }
 
+            if (hub?.isWaitingForApproval == true) {
+                HubApprovalWait(hub) { controller.cancelHubRequest() }
+                return@GroupedCard
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
             OutlinedTextField(
                 value = hubUrl,
-                onValueChange = { hubUrl = it; healthStatus = null },
-                label = { Text("同步中心地址（请使用 HTTPS）") },
+                onValueChange = { hubUrl = it; healthStatus = null; askError = null },
+                label = { Text(kfTr("sync.hubAddress")) },
+                placeholder = { Text("https://nas.home.arpa:8443") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -370,18 +404,49 @@ internal fun SyncCenterScreen(uiState: VaultUiState, controller: VaultController
                 SynologyNetworkSafety.PUBLIC_EXPOSURE_WARNING -> "这个地址可能对外开放，建议通过内网或 VPN 连接。" to palette.pending
                 SynologyNetworkSafety.INVALID_URL -> "请检查地址。连接其他设备时必须使用 HTTPS。" to palette.danger
             }
-            Text(safetyText, color = safetyColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            if (hubUrl.isNotBlank()) {
+                Text(safetyText, color = safetyColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = hubToken,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                onValueChange = { hubToken = it },
-                label = { Text("设备令牌（不要填主密码）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (!connected) {
+                askError?.let {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(it, color = palette.danger, fontSize = 13.sp)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                IndigoPrimaryButton(
+                    text = kfTr("sync.hubAsk"),
+                    enabled = !isAsking && safety != SynologyNetworkSafety.INVALID_URL
+                ) {
+                    askError = null
+                    isAsking = true
+                    scope.launch {
+                        try {
+                            askError = controller.requestHubAccess(hubUrl)
+                        } finally {
+                            isAsking = false
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(kfTr("sync.hubAskHint"), color = palette.muted, fontSize = 12.sp)
+                TextButton(onClick = { showToken = !showToken }) {
+                    Text(kfTr("sync.hubUseToken"), color = palette.brand, fontSize = 13.sp)
+                }
+            }
+
+            if (connected || showToken) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = hubToken,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    onValueChange = { hubToken = it },
+                    label = { Text("设备令牌（不要填主密码）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             if (healthStatus != null) {
                 Spacer(modifier = Modifier.height(6.dp))
@@ -389,9 +454,8 @@ internal fun SyncCenterScreen(uiState: VaultUiState, controller: VaultController
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-            val hub = profile?.synologyHub
-            if (hub == null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!connected) {
+                if (showToken) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IndigoSecondaryButton(
                         text = "测试连接",
                         modifier = Modifier.weight(1f)
@@ -405,7 +469,7 @@ internal fun SyncCenterScreen(uiState: VaultUiState, controller: VaultController
                     }
                     IndigoPrimaryButton(
                         text = "绑定同步中心",
-                        enabled = safety != SynologyNetworkSafety.INVALID_URL,
+                        enabled = safety != SynologyNetworkSafety.INVALID_URL && hubToken.isNotBlank(),
                         modifier = Modifier.weight(1f)
                     ) {
                         controller.initiateSynologyBinding(hubUrl, hubToken)
@@ -448,6 +512,23 @@ internal fun SyncCenterScreen(uiState: VaultUiState, controller: VaultController
             }
         }
         SyncActivityLog(uiState)
+    }
+}
+
+/** Shows the code that the administrator compares before approving this device. */
+@Composable
+private fun HubApprovalWait(hub: SynologyHubConfig, onCancel: () -> Unit) {
+    val palette = LocalIndigo.current
+    Column(modifier = Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(kfTr("sync.hubAskWaiting"), color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(hub.hostDisplay, color = palette.muted, fontSize = 13.sp)
+        Text(kfTr("sync.hubAskCode"), color = palette.muted, fontSize = 12.sp)
+        Text(
+            hub.requestCode.orEmpty(), color = palette.brand, fontSize = 28.sp, fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace, letterSpacing = 4.sp
+        )
+        Text(kfTr("sync.hubAskWaitingHint"), color = palette.muted, fontSize = 13.sp)
+        IndigoSecondaryButton(text = kfTr("sync.hubAskCancel"), onClick = onCancel)
     }
 }
 

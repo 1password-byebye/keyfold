@@ -17,6 +17,16 @@ public enum SynologyHubError: Error, Equatable, Sendable {
     case malformedResponse
 }
 
+/// How the sync center answered a request for access. Raw values match `keyfold_hub_join_answer`.
+public enum HubAccessAnswer: Int32, Sendable {
+    case waiting, approved, rejected, unknown
+}
+
+/// Why a request for access could not be made. `key` is the locale key of the text to show.
+struct HubAccessError: Error, Equatable {
+    let key: String
+}
+
 /// Optional store-and-forward Synology DSM / self-hosted sync center client
 /// implementing `CiphertextTransport` (`protocol/README.md` v0 draft).
 ///
@@ -111,6 +121,29 @@ public final class SynologyHubClient: CiphertextTransport, Sendable {
         let (_, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse else { return false }
         return http.statusCode == 200
+    }
+
+    /// Asks an administrator for access to this space. The returned token works after approval.
+    func requestAccess(deviceName: String) async throws -> (token: String, code: String) {
+        var req = URLRequest(url: baseURL.appendingPathComponent("v0/enroll"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 8
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try RustCryptoCore.hubJoinRequest(deviceName: deviceName, space: spaceID)
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw SynologyHubError.malformedResponse }
+        return try RustCryptoCore.hubJoinRequested(status: http.statusCode, body: data)
+    }
+
+    /// Asks whether the request was approved. Waiting does not count as a failed login.
+    func accessAnswer() async throws -> HubAccessAnswer {
+        var req = URLRequest(url: baseURL.appendingPathComponent("v0/enroll"))
+        req.httpMethod = "GET"
+        req.timeoutInterval = 8
+        req.setValue("Bearer \(try await deviceAuthTokenProvider())", forHTTPHeaderField: "Authorization")
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw SynologyHubError.malformedResponse }
+        return RustCryptoCore.hubJoinAnswer(status: http.statusCode, body: data)
     }
 
     /// Uploads the encrypted 115-byte `KFW1` wrapped root key envelope (still blind ciphertext).

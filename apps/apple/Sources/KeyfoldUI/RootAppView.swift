@@ -38,6 +38,7 @@ public struct KeyfoldRootView: View {
             }
         }
         .blockedWhileImporting(vault)
+        .exportsBackups(of: vault)
         .sheet(isPresented: $showCreateWizard) {
             CreateIdentityWizardView(
                 vault: vault,
@@ -54,7 +55,10 @@ public struct KeyfoldRootView: View {
             ReceiveIdentityView(vault: vault)
         }
         .sheet(isPresented: $showImportRecovery) {
-            RecoveryView(vault: vault)
+            RecoveryView(vault: vault) {
+                showWelcomeOverride = false
+                selectedTab = .vault
+            }
         }
         .preferredColorScheme(appearance.colorScheme)
         .environment(\.locale, i18n.effectiveFoundationLocale)
@@ -111,7 +115,8 @@ public struct KeyfoldRootView: View {
         } else if !vault.isUnlocked {
             UnlockView(
                 vault: vault,
-                onAddIdentity: { showWelcomeOverride = true }
+                onAddIdentity: { showWelcomeOverride = true },
+                onStartRecovery: { showImportRecovery = true }
             )
         } else {
             TabView(selection: $selectedTab) {

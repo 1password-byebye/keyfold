@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use base64ct::{Base64, Encoding};
 use keyfold_crypto::{fill_random, master_password};
+use keyfold_sync::hub_join::Answer;
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1063,6 +1064,21 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             )),
             Err(r) => r,
         },
+        ("POST", "/api/sync/synology/request") => match parse_json::<SafetyReq>(req) {
+            Ok(body) => api_result(state.vault.request_hub_access(&body.endpoint_url).map(|()| json!({}))),
+            Err(r) => r,
+        },
+        ("POST", "/api/sync/synology/request/check") => api_result(state.vault.check_hub_access().map(|answer| {
+            json!({ "answer": match answer {
+                Answer::Waiting => "waiting",
+                Answer::Approved => "approved",
+                Answer::Rejected => "rejected",
+                Answer::Unknown => "unknown",
+            }})
+        })),
+        ("POST", "/api/sync/synology/request/cancel") => {
+            api_result(state.vault.cancel_hub_request().map(|()| json!({})))
+        }
         ("POST", "/api/sync/synology/sync") => api_result(state.vault.run_synology_async_sync()),
         ("POST", "/api/sync/synology/sync-locked") => match parse_json::<LockedSyncHubReq>(req) {
             Ok(body) => api_result(

@@ -429,7 +429,7 @@
     "message": "沒有備份檔案？從同步中心還原"
   },
   "backup_onlyHere": {
-    "message": "資料只在這台電腦上"
+    "message": "資料只在這台裝置上"
   },
   "backup_password": {
     "message": "備份時的主密碼"
@@ -440,11 +440,17 @@
   "backup_restoreHint": {
     "message": "選擇備份檔案，再輸入備份時的主密碼和緊急復原卡。不需要連網。"
   },
+  "backup_restoreLocked": {
+    "message": "還原過程中 Keyfold 被鎖定，沒有變更任何資料。請重試。"
+  },
   "backup_restored": {
     "message": "已還原全部資料，並已解鎖。"
   },
+  "backup_restoring": {
+    "message": "正在還原…"
+  },
   "backup_saved": {
-    "message": "備份已儲存：{name}。請把它和緊急復原卡分開，存到這台電腦以外的地方。"
+    "message": "備份已儲存：{name}。請把它和緊急復原卡分開，存到這台裝置以外的地方。"
   },
   "backup_sessionChanged": {
     "message": "已鎖定或切換身分，沒有匯出備份。"
@@ -2771,6 +2777,48 @@
   "sync_getRecords": {
     "message": "取回記錄"
   },
+  "sync_hubAddress": {
+    "message": "同步中心位址（HTTPS）"
+  },
+  "sync_hubAddressInvalid": {
+    "message": "位址無效。連線到其他裝置時必須使用 HTTPS。"
+  },
+  "sync_hubAsk": {
+    "message": "申請接入"
+  },
+  "sync_hubAskApproved": {
+    "message": "已核准，正在同步。"
+  },
+  "sync_hubAskBusy": {
+    "message": "申請太頻繁，請 1 分鐘後再試。"
+  },
+  "sync_hubAskCancel": {
+    "message": "取消申請"
+  },
+  "sync_hubAskCode": {
+    "message": "核對碼"
+  },
+  "sync_hubAskFull": {
+    "message": "同步中心裡的申請或裝置太多。請先在管理台清理，再重新申請。"
+  },
+  "sync_hubAskHint": {
+    "message": "填好位址後點申請，再到同步中心的管理台核准，不用抄權杖。"
+  },
+  "sync_hubAskOffline": {
+    "message": "無法連線到同步中心，請檢查位址和網路。"
+  },
+  "sync_hubAskRejected": {
+    "message": "申請沒有通過，或已過期。你可以重新申請。"
+  },
+  "sync_hubAskUnsupported": {
+    "message": "這個位址不能申請接入。請檢查位址，或更新同步中心後再試。"
+  },
+  "sync_hubAskWaiting": {
+    "message": "等待核准"
+  },
+  "sync_hubAskWaitingHint": {
+    "message": "在管理台的「裝置」裡找到核對碼相同的申請，點「核准」。核准後會自動開始同步。"
+  },
   "sync_hubBind": {
     "message": "連接同步中心"
   },
@@ -2788,6 +2836,9 @@
   },
   "sync_hubUnbound": {
     "message": "未綁定"
+  },
+  "sync_hubUseToken": {
+    "message": "改用裝置權杖"
   },
   "sync_hubZeroKnowledge": {
     "message": "同步中心只儲存加密後的資料，無法查看你的密碼。"

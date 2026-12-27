@@ -42,7 +42,8 @@ public struct SyncHubView: View {
                     }
                     InsetDivider(leading: 62)
                     MobileSettingsLink(icon: "server.rack", title: kfTr("sync.hubTitle"),
-                                 subtitle: profile.synologyHub?.hostDisplay ?? kfTr("settings.hubHint")) {
+                                 subtitle: profile.synologyHub.map { $0.isWaitingForApproval ? kfTr("sync.hubAskWaiting") : $0.hostDisplay }
+                                    ?? kfTr("settings.hubHint")) {
                         if profile.synologyHub?.isApprovedByDSM == true {
                             SynologySyncView(vault: vault)
                         } else {
@@ -137,14 +138,17 @@ public struct SyncHubView: View {
     }
 }
 
-/// Bind Synology DSM / Self-Hosted `keyfold-syncd` Center (`flows.js` `screens['sync-nas-setup']`).
+/// Connects this identity to a Synology or self-hosted `keyfold-syncd` center. Asking for access is
+/// the main path. A token created in the console still works.
 public struct SynologyBindView: View {
     @ObservedObject var vault: VaultController
     @Environment(\.dismiss) private var dismiss
 
-    @State private var endpointURL: String = "https://nas.home.arpa:8443"
-    @State private var authToken: String = "keyfold-dev-token"
-    @State private var awaitingApproval: Bool = false
+    @State private var endpointURL: String = ""
+    @State private var authToken: String = ""
+    @State private var showToken = false
+    @State private var isAsking = false
+    @State private var askError: String?
     @State private var healthNote: String?
 
     public init(vault: VaultController) {
@@ -155,105 +159,136 @@ public struct SynologyBindView: View {
         SynologyHubClient.evaluateNetworkSafety(urlString: endpointURL)
     }
 
+    private var waitingHub: SynologyHubConfig? {
+        vault.activeProfile?.synologyHub.flatMap { $0.isWaitingForApproval ? $0 : nil }
+    }
+
     public var body: some View {
         ZStack {
             Indigo21.bg.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("连接自建中心").font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
-                        Text("为「\(vault.activeProfile?.displayName ?? "")」绑定群晖或自建 keyfold-syncd 同步地址。建议通过局域网或 VPN 访问。")
-                            .font(.system(size: 16)).foregroundStyle(Indigo21.sub)
+                        Text(kfTr("sync.hubBind")).font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
+                        Text(kfTr("sync.hubZeroKnowledge")).font(.system(size: 16)).foregroundStyle(Indigo21.sub)
                     }
-
-                    GroupedCard {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("同步中心地址（请使用 HTTPS）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                            TextField("https://nas.home.arpa:8443", text: $endpointURL)
-                                .font(.system(size: 15.5, design: .monospaced))
-                                #if os(iOS)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                                #endif
-                        }
-                        .padding(.horizontal, 17).padding(.vertical, 13)
-                        InsetDivider()
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("设备令牌（不要填主密码）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                            SecureField("粘贴同步中心为这台设备生成的令牌", text: $authToken)
-                                .font(.system(size: 15.5, design: .monospaced))
-                        }
-                        .padding(.horizontal, 17).padding(.vertical, 13)
-                    }
-
-                    if netSafety == .publicExposureWarning {
-                        DesignCallout(
-                            icon: "exclamationmark.triangle",
-                            title: "请核对访问地址",
-                            message: "检测到疑似公网暴露地址。请勿直接暴露群晖管理端口，建议使用内网或 WireGuard VPN。",
-                            tone: .pending
-                        )
-                    }
-
-                    if let healthNote {
-                        DesignCallout(
-                            icon: healthNote.hasPrefix("✓") ? "checkmark.shield" : "exclamationmark.triangle",
-                            title: healthNote,
-                            tone: healthNote.hasPrefix("✓") ? .ok : .pending
-                        )
-                    }
-
-                    Button("测试连接") {
-                        Task { await testHealth() }
-                    }
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Indigo21.brand)
-                    .buttonStyle(.plain)
-
-                    Text("核对证书指纹").font(.system(size: 19, weight: .semibold)).foregroundStyle(Indigo21.ink)
-
-                    GroupedCard {
-                        Text("3E77 9BF1 81A4 5D28 700E 3AB2 1190 44FC\n68ED 10B7 2C55 8A94 1B3D 75C6 09FA 24B1")
-                            .font(.system(size: 13, weight: .medium, design: .monospaced))
-                            .lineSpacing(6)
-                            .foregroundStyle(Indigo21.ink)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if awaitingApproval {
-                        DesignCallout(
-                            icon: "server.rack",
-                            title: "确认设备授权",
-                            message: "请到同步中心确认已为这台设备设置令牌，再完成绑定。",
-                            tone: .pending
-                        )
-                        IndigoPrimaryButton("确认完成绑定") {
-                            vault.approveSynologyBinding()
-                            dismiss()
-                        }
+                    if let waitingHub {
+                        waiting(waitingHub)
                     } else {
-                        DesignCallout(
-                            icon: "key",
-                            title: "同步时如何保护密码",
-                            message: kfTr("sync.hubZeroKnowledge"),
-                            tone: .brand
-                        )
-                        IndigoPrimaryButton("指纹一致，绑定同步中心", disabled: netSafety == .invalidURL || authToken.isEmpty) {
-                            vault.initiateSynologyBinding(endpointURL: endpointURL, authToken: authToken)
-                            awaitingApproval = true
-                        }
+                        form
                     }
                 }
                 .padding(.horizontal, Indigo21.gutter)
                 .padding(.bottom, 28)
             }
         }
-        .navigationTitle("绑定自建中心")
+        .navigationTitle(kfTr("sync.hubTitle"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        // The address stays after a rejected or cancelled request, so asking again needs no retyping.
+        .onAppear { if let waitingHub { endpointURL = waitingHub.endpointURL } }
+        .task(id: waitingHub?.authToken) {
+            while !Task.isCancelled, waitingHub != nil {
+                if await vault.checkHubAccess() == .rejected { askError = kfTr("sync.hubAskRejected") }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+        .onChange(of: vault.activeProfile?.synologyHub?.isApprovedByDSM == true) { _, connected in
+            if connected { dismiss() }
+        }
+    }
+
+    private func waiting(_ hub: SynologyHubConfig) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            GroupedCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(kfTr("sync.hubAskWaiting")).font(.system(size: 17, weight: .semibold)).foregroundStyle(Indigo21.ink)
+                    }
+                    Text(hub.hostDisplay).font(.system(size: 14, design: .monospaced)).foregroundStyle(Indigo21.sub)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(kfTr("sync.hubAskCode")).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                        Text(hub.requestCode ?? "")
+                            .font(.system(size: 30, weight: .bold, design: .monospaced)).tracking(4)
+                            .foregroundStyle(Indigo21.brand).textSelection(.enabled)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                .padding(17).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Text(kfTr("sync.hubAskWaitingHint")).font(.system(size: 15)).foregroundStyle(Indigo21.sub)
+            IndigoSecondaryButton(kfTr("sync.hubAskCancel")) { vault.cancelHubRequest() }
+        }
+    }
+
+    @ViewBuilder private var form: some View {
+        GroupedCard {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(kfTr("sync.hubAddress")).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                TextField("https://nas.home.arpa:8443", text: $endpointURL)
+                    .font(.system(size: 15.5, design: .monospaced))
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    #endif
+            }
+            .padding(.horizontal, 17).padding(.vertical, 13)
+        }
+
+        if netSafety == .publicExposureWarning {
+            DesignCallout(
+                icon: "exclamationmark.triangle",
+                title: "请核对访问地址",
+                message: "检测到疑似公网暴露地址。请勿直接暴露群晖管理端口，建议使用内网或 WireGuard VPN。",
+                tone: .pending
+            )
+        }
+        if let askError {
+            DesignCallout(icon: "exclamationmark.triangle", title: askError, tone: .danger)
+        }
+
+        IndigoPrimaryButton(kfTr("sync.hubAsk"), isLoading: isAsking, disabled: isAsking || endpointURL.isEmpty) {
+            askError = nil
+            isAsking = true
+            Task {
+                askError = await vault.requestHubAccess(endpointURL: endpointURL)
+                isAsking = false
+            }
+        }
+        Text(kfTr("sync.hubAskHint")).font(.system(size: 14)).foregroundStyle(Indigo21.sub)
+
+        DisclosureGroup(kfTr("sync.hubUseToken"), isExpanded: $showToken) {
+            VStack(alignment: .leading, spacing: 12) {
+                GroupedCard {
+                    SecureField(kfTr("desktop.hubToken"), text: $authToken)
+                        .font(.system(size: 15.5, design: .monospaced))
+                        .padding(.horizontal, 17).padding(.vertical, 13)
+                }
+                if let healthNote {
+                    DesignCallout(
+                        icon: healthNote.hasPrefix("✓") ? "checkmark.shield" : "exclamationmark.triangle",
+                        title: healthNote,
+                        tone: healthNote.hasPrefix("✓") ? .ok : .pending
+                    )
+                }
+                Button("测试连接") {
+                    Task { await testHealth() }
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Indigo21.brand)
+                .buttonStyle(.plain)
+                IndigoPrimaryButton(kfTr("sync.hubBind"), disabled: netSafety == .invalidURL || authToken.isEmpty) {
+                    vault.initiateSynologyBinding(endpointURL: endpointURL, authToken: authToken)
+                    vault.approveSynologyBinding()
+                }
+            }
+            .padding(.top, 10)
+        }
+        .font(.system(size: 15, weight: .semibold))
+        .tint(Indigo21.brand)
     }
 
     private func testHealth() async {

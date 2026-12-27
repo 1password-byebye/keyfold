@@ -1,8 +1,8 @@
 import KeyfoldCore
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
-import UniformTypeIdentifiers
 #endif
 
 /// Cold-launch Welcome screen matching `docs/design/ios/flows.js` (`screens.welcome`).
@@ -77,7 +77,7 @@ public struct WelcomeView: View {
                             .keyfoldGlass(in: Capsule(), interactive: true)
 
                             HStack(spacing: 18) {
-                                Button(kfTr("auth.recoverOffline"), action: onStartRecovery)
+                                Button(kfTr("backup.restore"), action: onStartRecovery)
                                 if !vault.profiles.isEmpty {
                                     Text("·").foregroundStyle(Indigo21.hint).accessibilityHidden(true)
                                     Button(kfTr("auth.unlockBtn"), action: onGoUnlock)
@@ -690,9 +690,10 @@ public struct ChangeMasterPasswordView: View {
     }
 }
 
-/// Offline Backup & Emergency Kit Recovery screen (`flows.js` `screens.recovery`).
+/// Restores an identity from a backup file or, without one, from a sync hub.
 public struct RecoveryView: View {
     private let vault: VaultController?
+    private let onRestored: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var displayName: String = "恢复的身份"
     @State private var emergencyKeyInput: String = ""
@@ -702,13 +703,15 @@ public struct RecoveryView: View {
     @State private var hubToken: String = "keyfold-dev-token"
     @State private var isWorking: Bool = false
     @State private var statusText: String?
-    #if os(macOS)
     @State private var backupFile: URL?
     @State private var usesHub = false
+    #if os(iOS)
+    @State private var showFilePicker = false
     #endif
 
-    public init(vault: VaultController? = nil) {
+    public init(vault: VaultController? = nil, onRestored: @escaping () -> Void = {}) {
         self.vault = vault
+        self.onRestored = onRestored
     }
 
     public var body: some View {
@@ -716,38 +719,44 @@ public struct RecoveryView: View {
             ZStack(alignment: .bottom) {
                 Indigo21.bg.ignoresSafeArea()
                 ScrollView {
-                    #if os(macOS)
                     if usesHub {
                         hubForm
                     } else {
                         fileForm
                     }
-                    #else
-                    hubForm
-                    #endif
                 }
 
-                if let statusText {
+                if usesHub, let statusText {
                     DesignToastBanner(statusText).padding(.bottom, 24)
                 }
             }
-            .navigationTitle(kfTr("backup.restore"))
+            .navigationTitle(kfTr(usesHub ? "auth.recoverOffline" : "backup.restore"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled()
+            // Files from other apps can carry any type. Keyfold checks the content instead.
+            .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.data]) { result in
+                switch result {
+                case .success(let url): Task { await check(url) }
+                case .failure: statusText = kfTr("backup.failed")
+                }
+            }
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(kfTr("app.close")) { dismiss() }
+                    Button(kfTr("app.close"), action: close)
                 }
             }
         }
     }
 
-    #if os(macOS)
     private var fileForm: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 8) {
+                #if os(macOS)
+                // A Mac sheet does not show its navigation title.
                 Text(kfTr("backup.restore")).font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
+                #endif
                 Text(kfTr("backup.restoreHint")).font(.system(size: 16)).foregroundStyle(Indigo21.sub)
             }
             GroupedCard {
@@ -763,14 +772,25 @@ public struct RecoveryView: View {
                 .buttonStyle(.plain)
                 InsetDivider()
                 field(kfTr("backup.kit")) {
-                    TextField(kfTr("backup.kit"), text: $emergencyKeyInput, prompt: Text(verbatim: "KF1-XXXX-XXXX-…"))
+                    // All 14 groups stay visible, so they can be compared with the card.
+                    TextField(kfTr("backup.kit"), text: $emergencyKeyInput, prompt: Text(verbatim: "KF1-XXXX-XXXX-…"),
+                              axis: .vertical)
                         .font(.system(size: 15, design: .monospaced))
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.characters)
+                        .keyboardType(.asciiCapable)
+                        #endif
                 }
                 InsetDivider()
                 field(kfTr("backup.password")) {
                     SecureField(kfTr("backup.password"), text: $masterPassword, prompt: Text(verbatim: ""))
                         .font(.system(size: 17))
                 }
+            }
+            if let statusText {
+                Text(statusText).font(.system(size: 14)).foregroundStyle(Indigo21.danger)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             IndigoPrimaryButton(
                 kfTr("backup.restore"), systemImage: "checkmark.shield", isLoading: isWorking,
@@ -786,6 +806,15 @@ public struct RecoveryView: View {
         .padding(Indigo21.gutter)
     }
 
+    /// When a filled password field disappears, iOS offers to save it with the text field above it.
+    /// That would put the master password and the emergency kit together into Apple Passwords.
+    private func close() {
+        emergencyKeyInput = ""
+        masterPassword = ""
+        hubToken = ""
+        dismiss()
+    }
+
     private func field(_ title: String, @ViewBuilder input: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
@@ -795,11 +824,19 @@ public struct RecoveryView: View {
     }
 
     private func chooseBackup() {
+        #if os(iOS)
+        showFilePicker = true
+        #else
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "kfbackup") ?? .data]
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await check(url) }
+        #endif
+    }
+
+    private func check(_ url: URL) async {
         do {
-            try VaultController.checkBackup(at: url)
+            try await VaultController.checkBackup(at: url)
             backupFile = url
             statusText = nil
         } catch {
@@ -817,12 +854,12 @@ public struct RecoveryView: View {
             _ = try await vault.restoreBackup(
                 from: backupFile, emergencyKit: emergencyKeyInput, masterPassword: masterPassword
             )
-            dismiss()
+            onRestored()
+            close()
         } catch {
             statusText = error.localizedDescription
         }
     }
-    #endif
 
     private var hubForm: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -923,12 +960,10 @@ public struct RecoveryView: View {
             ) {
                 Task { await performRecovery() }
             }
-            #if os(macOS)
             Button(kfTr("backup.choose")) { statusText = nil; usesHub = false }
                 .buttonStyle(.plain).font(.system(size: 14, weight: .semibold)).foregroundStyle(Indigo21.brand)
                 .frame(maxWidth: .infinity)
                 .disabled(isWorking)
-            #endif
         }
         .padding(Indigo21.gutter)
     }
@@ -967,7 +1002,8 @@ public struct RecoveryView: View {
                 statusText = kfTr("sync.restoreIncomplete")
                 return
             }
-            dismiss()
+            onRestored()
+            close()
         } catch {
             statusText = "恢复失败：\(error.localizedDescription)"
         }

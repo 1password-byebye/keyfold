@@ -213,6 +213,20 @@ internal object KeyfoldNative {
     @JvmStatic external fun resolveEndpointEdit(request: ByteArray): ByteArray
     @JvmStatic external fun resolveSshConnection(request: ByteArray): ByteArray
     @JvmStatic external fun displayDevEndpoint(request: ByteArray): ByteArray
+
+    @JvmStatic external fun backupBuild(
+        root: ByteArray, wrap: ByteArray, createdMs: Long, name: ByteArray, glyph: ByteArray, records: ByteArray
+    ): ByteArray
+    @JvmStatic external fun backupWrap(file: ByteArray): ByteArray
+    @JvmStatic external fun backupOpen(file: ByteArray, root: ByteArray, createdMs: LongArray): Array<ByteArray>
+    @JvmStatic external fun backupReminder(
+        hasRecords: Boolean, otherCopy: Boolean, lastMs: Long, changed: Boolean, nowMs: Long
+    ): Boolean
+    @JvmStatic external fun backupFileName(identity: ByteArray, date: ByteArray): String
+
+    @JvmStatic external fun hubJoinRequest(deviceName: ByteArray, space: ByteArray): ByteArray
+    @JvmStatic external fun hubJoinRequested(httpStatus: Int, body: ByteArray): String
+    @JvmStatic external fun hubJoinAnswer(httpStatus: Int, body: ByteArray): Int
 }
 
 data class PasskeyCreatedOutput(

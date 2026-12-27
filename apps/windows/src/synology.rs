@@ -16,6 +16,8 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use keyfold_sync::hub_join;
+
 use crate::models::hex_to_bytes;
 use crate::sync::{CiphertextTransport, ObjectPage, VerifiedSealedObject};
 
@@ -214,6 +216,21 @@ impl SynologyHubClient {
         self.http_request("GET", "/v0/health", &[], 4096)
             .map(|(code, _)| (200..300).contains(&code))
             .unwrap_or(false)
+    }
+
+    /// Asks an administrator for access to this space. An error may be a locale key.
+    pub fn request_access(&self, device_name: &str) -> Result<hub_join::Pending, String> {
+        let body = hub_join::request_body(device_name, &self.space_id);
+        let (code, reply) = self
+            .http_request("POST", "/v0/enroll", body.as_bytes(), 4096)
+            .map_err(|_| "sync.hubAskOffline".to_string())?;
+        hub_join::requested(code, &reply).map_err(str::to_string)
+    }
+
+    /// Asks whether the request was approved. Waiting does not count as a failed login.
+    pub fn access_answer(&self) -> hub_join::Answer {
+        self.http_request("GET", "/v0/enroll", &[], 4096)
+            .map_or(hub_join::Answer::Unknown, |(code, reply)| hub_join::answer(code, &reply))
     }
 
     pub fn fetch_summary(&self) -> Result<SpaceSummary, String> {

@@ -1796,9 +1796,48 @@ function pairingTitle() {
   return t(hasLocalRecords() ? 'sync.pairTabSend' : 'auth.receivePairing');
 }
 
+function isWaitingForHub(hub) {
+  return Boolean(hub?.requestCode) && !hub.isApprovedByDSM;
+}
+
+/** The address stays after a rejected or cancelled request, so asking again needs no retyping. */
+let lastHubRequest = null;
+function hubAddressToRetry(profile) {
+  const hub = profile?.synologyHub;
+  if (hub) lastHubRequest = isWaitingForHub(hub) ? { profile: profile.id, url: hub.endpointURL } : null;
+  return !hub && lastHubRequest && lastHubRequest.profile === profile?.id ? lastHubRequest.url : '';
+}
+
+/** Runs while the page shows a request that an administrator has not answered yet. */
+let checkingHub = false;
+async function checkHubRequest() {
+  if (checkingHub || document.hidden || !$('btnHubCancel') || !isWaitingForHub(state?.activeProfile?.synologyHub)) return;
+  checkingHub = true;
+  try {
+    const { answer } = await api('/api/sync/synology/request/check', {});
+    if (answer === 'approved') {
+      showToast(t('sync.hubAskApproved'));
+      await refreshAll();
+      await api('/api/sync/synology/sync', {});
+      await refreshAll();
+    } else if (answer === 'rejected') {
+      showToast(t('sync.hubAskRejected'));
+      await refreshAll();
+    }
+  } catch (err) {
+    showToast(err.message);
+    await refreshAll();
+  } finally {
+    checkingHub = false;
+  }
+}
+setInterval(checkHubRequest, 5000);
+
 function renderSyncCenter(det) {
   const p = state.activeProfile;
   const hub = p?.synologyHub;
+  const retryUrl = hubAddressToRetry(p);
+  const waiting = isWaitingForHub(hub);
   const status = honestStatusText(state.honestSyncState);
   const isLocal = state.honestSyncState?.kind === 'localOnly' && !p?.trustedPeers?.length;
   const devices = t('settings.deviceCount', { count: (p?.trustedPeers?.length || 0) + 1 });
@@ -1827,22 +1866,31 @@ function renderSyncCenter(det) {
     </div>`;
   const center = `
     <div class="setting-row">
-      ${settingLabel('serverRack', 'sync.hubTitle', hub?.isApprovedByDSM ? hub.endpointURL : t('desktop.hub'))}
-      <button class="btn secondary" data-expand="hubOptions" aria-controls="hubOptions" aria-expanded="false">
-        ${esc(t(hub?.isApprovedByDSM ? 'sync.hubBound' : 'desktop.connect'))}
+      ${settingLabel('serverRack', 'sync.hubTitle', hub?.isApprovedByDSM ? hub.endpointURL : t(waiting ? 'sync.hubAskWaiting' : 'desktop.hub'))}
+      <button class="btn secondary" data-expand="hubOptions" aria-controls="hubOptions" aria-expanded="${Boolean(waiting || retryUrl)}">
+        ${esc(t(hub?.isApprovedByDSM ? 'sync.hubBound' : waiting ? 'desktop.view' : 'desktop.connect'))}
       </button>
     </div>
-    <div class="sync-options" id="hubOptions" hidden>
+    <div class="sync-options" id="hubOptions" ${waiting || retryUrl ? '' : 'hidden'}>
       ${hub?.isApprovedByDSM ? `
         <p>${esc(hub.isSimulatedOffline ? t('sync.state.hubOffline') : t('sync.state.hubUnverified'))}</p>
         <div class="row-gap">
           <button id="btnHubSyncNow" class="btn primary">${esc(t('sync.hubSyncNow'))}</button>
           <button id="btnHubUnbind" class="btn secondary">${esc(t('sync.hubUnbindBtn'))}</button>
-        </div>` : `
+        </div>` : waiting ? `
+        <p class="mono">${esc(hub.endpointURL)}</p>
+        <p>${esc(t('sync.hubAskCode'))}<strong class="hub-code mono">${esc(hub.requestCode)}</strong></p>
+        <p>${esc(t('sync.hubAskWaitingHint'))}</p>
+        <button id="btnHubCancel" class="btn secondary">${esc(t('sync.hubAskCancel'))}</button>` : `
         <p>${esc(t('sync.hubZeroKnowledge'))}</p>
-        <input id="hubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
-        <input id="hubToken" type="password" autocomplete="off" class="input mono" placeholder="${esc(t('desktop.hubToken'))}" />
-        <button id="btnHubBind" class="btn primary">${esc(t('sync.hubBind'))}</button>`}
+        <input id="hubUrl" class="input mono" aria-label="${esc(t('sync.hubAddress'))}" placeholder="https://nas.home.arpa:8443" value="${esc(retryUrl)}" />
+        <button id="btnHubAsk" class="btn primary">${esc(t('sync.hubAsk'))}</button>
+        <p>${esc(t('sync.hubAskHint'))}</p>
+        <details>
+          <summary>${esc(t('sync.hubUseToken'))}</summary>
+          <input id="hubToken" type="password" autocomplete="off" class="input mono" placeholder="${esc(t('desktop.hubToken'))}" />
+          <button id="btnHubBind" class="btn secondary">${esc(t('sync.hubBind'))}</button>
+        </details>`}
     </div>`;
 
   det.innerHTML = `<div class="detail-wrap">
@@ -1908,6 +1956,19 @@ function renderSyncCenter(det) {
     } catch (e) { showToast(`同步失败：${e.message}`); }
   });
   $('btnOpenPairFromSync')?.addEventListener('click', openPairingModal);
+  $('btnHubAsk')?.addEventListener('click', async (e) => {
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      await api('/api/sync/synology/request', { endpointUrl: $('hubUrl').value.trim() });
+      await refreshAll();
+    } catch (err) { showToast(err.message); }
+    button.disabled = false;
+  });
+  $('btnHubCancel')?.addEventListener('click', async () => {
+    try { await api('/api/sync/synology/request/cancel', {}); } catch (err) { showToast(err.message); }
+    await refreshAll();
+  });
   $('btnHubBind')?.addEventListener('click', async () => {
     const endpointUrl = $('hubUrl').value.trim();
     const authToken = $('hubToken').value.trim();

@@ -429,7 +429,7 @@
     "message": "没有备份文件？从同步中心恢复"
   },
   "backup_onlyHere": {
-    "message": "数据只在这台电脑上"
+    "message": "数据只在这台设备上"
   },
   "backup_password": {
     "message": "备份时的主密码"
@@ -440,11 +440,17 @@
   "backup_restoreHint": {
     "message": "选择备份文件，再输入备份时的主密码和应急卡。不需要联网。"
   },
+  "backup_restoreLocked": {
+    "message": "恢复过程中 Keyfold 被锁定，没有改动任何数据。请重试。"
+  },
   "backup_restored": {
     "message": "已恢复全部数据，并已解锁。"
   },
+  "backup_restoring": {
+    "message": "正在恢复…"
+  },
   "backup_saved": {
-    "message": "备份已保存：{name}。请把它和应急卡分开，存到这台电脑以外的地方。"
+    "message": "备份已保存：{name}。请把它和应急卡分开，存到这台设备以外的地方。"
   },
   "backup_sessionChanged": {
     "message": "已锁定或切换身份，没有导出备份。"
@@ -2771,6 +2777,48 @@
   "sync_getRecords": {
     "message": "取回记录"
   },
+  "sync_hubAddress": {
+    "message": "同步中心地址（HTTPS）"
+  },
+  "sync_hubAddressInvalid": {
+    "message": "地址无效。连接其他设备时必须使用 HTTPS。"
+  },
+  "sync_hubAsk": {
+    "message": "申请接入"
+  },
+  "sync_hubAskApproved": {
+    "message": "已批准，正在同步。"
+  },
+  "sync_hubAskBusy": {
+    "message": "申请太频繁，请 1 分钟后再试。"
+  },
+  "sync_hubAskCancel": {
+    "message": "取消申请"
+  },
+  "sync_hubAskCode": {
+    "message": "核对码"
+  },
+  "sync_hubAskFull": {
+    "message": "同步中心里的申请或设备太多。请先在管理台清理，再重新申请。"
+  },
+  "sync_hubAskHint": {
+    "message": "填好地址后点申请，再到同步中心的管理台批准，不用抄令牌。"
+  },
+  "sync_hubAskOffline": {
+    "message": "无法连接同步中心，请检查地址和网络。"
+  },
+  "sync_hubAskRejected": {
+    "message": "申请没有通过，或已过期。你可以重新申请。"
+  },
+  "sync_hubAskUnsupported": {
+    "message": "这个地址不能申请接入。请检查地址，或更新同步中心后再试。"
+  },
+  "sync_hubAskWaiting": {
+    "message": "等待批准"
+  },
+  "sync_hubAskWaitingHint": {
+    "message": "在管理台的「设备」里找到核对码相同的申请，点「批准」。批准后会自动开始同步。"
+  },
   "sync_hubBind": {
     "message": "连接同步中心"
   },
@@ -2788,6 +2836,9 @@
   },
   "sync_hubUnbound": {
     "message": "未绑定"
+  },
+  "sync_hubUseToken": {
+    "message": "改用设备令牌"
   },
   "sync_hubZeroKnowledge": {
     "message": "同步中心只保存加密后的数据，无法查看你的密码。"

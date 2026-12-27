@@ -219,7 +219,7 @@ private struct GeneralSettingsView: View {
     }
 }
 
-private struct IdentitySecurityView: View {
+struct IdentitySecurityView: View {
     @ObservedObject var vault: VaultController
     let onReceiveIdentity: () -> Void
     @State private var previewShield = false
@@ -249,6 +249,8 @@ private struct IdentitySecurityView: View {
                     } label: { RecoveryCardLabel() }
                     .buttonStyle(.plain)
                 }
+
+                BackupSettings(vault: vault)
 
                 SettingsGroup(title: kfTr("settings.devices"),
                               value: kfTr("settings.deviceCount", ["count": "\(profile.trustedPeers.count + 1)"])) {

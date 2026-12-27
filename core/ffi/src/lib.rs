@@ -1646,6 +1646,41 @@ pub extern "C" fn keyfold_wrap_matches_space(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn keyfold_hub_join_request(
+    name: *const u8, name_len: usize, space: *const u8, space_len: usize, out: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let name = unsafe { read_utf8(name, name_len)? };
+        let space = unsafe { read_utf8(space, space_len)? };
+        unsafe { write_buffer(out, keyfold_sync::hub_join::request_body(name, space).into_bytes())? };
+        Ok(KF_OK)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_hub_join_requested(
+    http_status: i32, body: *const u8, len: usize, out: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let body = unsafe { read_slice(body, len)? };
+        let (code, text) = match keyfold_sync::hub_join::requested(u16::try_from(http_status).unwrap_or(0), body) {
+            Ok(pending) => (KF_OK, format!("{}\n{}", pending.token, pending.code)),
+            Err(key) => (1, key.to_owned()),
+        };
+        unsafe { write_buffer(out, text.into_bytes())? };
+        Ok(code)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_hub_join_answer(http_status: i32, body: *const u8, len: usize) -> i32 {
+    ffi_guard(|| {
+        let body = unsafe { read_slice(body, len)? };
+        Ok(keyfold_sync::hub_join::answer(u16::try_from(http_status).unwrap_or(0), body) as i32)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn keyfold_batch_manifest(
     data: *const u8, len: usize, reading: u8, out: *mut KeyfoldBuffer,
 ) -> i32 {

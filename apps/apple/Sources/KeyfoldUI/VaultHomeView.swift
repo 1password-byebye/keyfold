@@ -7,6 +7,7 @@ import SwiftUI
 public struct VaultHomeView: View {
     @ObservedObject var vault: VaultController
     @State private var showSync = false
+    @State private var showBackup = false
     let onReceiveIdentity: () -> Void
     let onAddNewIdentity: () -> Void
 
@@ -54,16 +55,19 @@ public struct VaultHomeView: View {
                     titleMenu
 
                     if let profile = vault.activeProfile {
-                        Button { showSync = true } label: {
+                        let warning = profile.hasConflict || profile.missingParentHex != nil
+                        let remind = !warning && profile.isOnlyOnThisDevice && vault.backupStatus?.remind == true
+                        Button { if remind { showBackup = true } else { showSync = true } } label: {
                             HStack(spacing: 6) {
-                                let warning = profile.hasConflict || profile.missingParentHex != nil
-                                Image(systemName: warning ? "exclamationmark.triangle" : "lock.shield")
-                                    .foregroundStyle(warning ? Indigo21.danger : Indigo21.ok)
-                                Text(profile.syncDisplayTitle()).foregroundStyle(Indigo21.sub)
+                                Image(systemName: warning || remind ? "exclamationmark.triangle" : "lock.shield")
+                                    .foregroundStyle(warning ? Indigo21.danger : remind ? Indigo21.pending : Indigo21.ok)
+                                Text(remind ? kfTr("backup.onlyHere") : profile.syncDisplayTitle())
+                                    .foregroundStyle(Indigo21.sub)
                                     .multilineTextAlignment(.leading)
                                 Spacer(minLength: 0)
-                                Label(kfTr(profile.honestSyncState == .localOnly ? "settings.configure" : "sync.tab"),
-                                      systemImage: "arrow.triangle.2.circlepath")
+                                Label(kfTr(remind ? "backup.title"
+                                           : profile.honestSyncState == .localOnly ? "settings.configure" : "sync.tab"),
+                                      systemImage: remind ? "archivebox" : "arrow.triangle.2.circlepath")
                                     .foregroundStyle(Indigo21.brand)
                                     .fixedSize()
                             }
@@ -192,6 +196,9 @@ public struct VaultHomeView: View {
             #endif
             .mobileDock(vault: vault)
             .toolbar { toolbarContent }
+            .navigationDestination(isPresented: $showBackup) {
+                IdentitySecurityView(vault: vault, onReceiveIdentity: onReceiveIdentity)
+            }
             .navigationDestination(isPresented: $showSync) {
                 SyncHubView(vault: vault, onReceiveIdentity: onReceiveIdentity)
             }

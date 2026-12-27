@@ -1434,3 +1434,167 @@ release:
     if (rc != KF_OK) { throw_crypto_error(env, rc); return NULL; }
     return buffer_to_jbytearray_and_free(env, out);
 }
+
+/* ---- One-File Backup (`.kfbackup`) ---- */
+
+/* Code 1 carries the locale key of a user-facing error in the output buffer. */
+static void throw_backup_error(JNIEnv *env, int32_t rc, KeyfoldBuffer buf) {
+    if (rc != 1) {
+        keyfold_buffer_free(buf);
+        throw_crypto_error(env, rc);
+        return;
+    }
+    jstring key = buffer_to_jstring_and_free(env, buf);
+    if (key == NULL) return;
+    jclass cls = (*env)->FindClass(env, "app/keyfold/android/core/VaultBackupException");
+    jmethodID ctor = cls != NULL ? (*env)->GetMethodID(env, cls, "<init>", "(Ljava/lang/String;)V") : NULL;
+    jobject ex = ctor != NULL ? (*env)->NewObject(env, cls, ctor, key) : NULL;
+    if (ex != NULL) (*env)->Throw(env, (jthrowable)ex);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_backupBuild(JNIEnv *env, jclass cls,
+    jbyteArray root, jbyteArray wrap, jlong createdMs, jbyteArray name, jbyteArray glyph, jbyteArray records) {
+    (void)cls;
+    jbyteArray inputs[] = {root, wrap, name, glyph, records};
+    jbyte *bytes[5] = {NULL, NULL, NULL, NULL, NULL};
+    size_t lengths[5] = {0, 0, 0, 0, 0};
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = KF_ERR_NULL_POINTER;
+    for (int i = 0; i < 5; i++) {
+        if (inputs[i] == NULL) goto release;
+        lengths[i] = (size_t)(*env)->GetArrayLength(env, inputs[i]);
+        bytes[i] = (*env)->GetByteArrayElements(env, inputs[i], NULL);
+        if (bytes[i] == NULL) goto release;
+    }
+    if (lengths[0] != 32) { rc = KF_ERR_INVALID_LENGTH; goto release; }
+    rc = keyfold_backup_build((uint8_t *)bytes[0], (uint8_t *)bytes[1], lengths[1], createdMs,
+        (uint8_t *)bytes[2], lengths[2], (uint8_t *)bytes[3], lengths[3],
+        (uint8_t *)bytes[4], lengths[4], &out);
+release:
+    if (bytes[0] != NULL) memset(bytes[0], 0, lengths[0]);
+    for (int i = 0; i < 5; i++) {
+        if (bytes[i] != NULL) (*env)->ReleaseByteArrayElements(env, inputs[i], bytes[i], JNI_ABORT);
+    }
+    if ((*env)->ExceptionCheck(env)) { keyfold_buffer_free(out); return NULL; }
+    if (rc != KF_OK) { throw_backup_error(env, rc, out); return NULL; }
+    return buffer_to_jbytearray_and_free(env, out);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_backupWrap(JNIEnv *env, jclass cls, jbyteArray file) {
+    (void)cls;
+    if (file == NULL) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return NULL; }
+    jsize len = (*env)->GetArrayLength(env, file);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, file, NULL);
+    if (bytes == NULL) return NULL;
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = keyfold_backup_wrap((uint8_t *)bytes, (size_t)len, &out);
+    (*env)->ReleaseByteArrayElements(env, file, bytes, JNI_ABORT);
+    if (rc != KF_OK) { throw_backup_error(env, rc, out); return NULL; }
+    return buffer_to_jbytearray_and_free(env, out);
+}
+
+/* Returns name, glyph and length-prefixed records. The creation time goes to `createdMs[0]`. */
+JNIEXPORT jobjectArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_backupOpen(JNIEnv *env, jclass cls,
+    jbyteArray file, jbyteArray root, jlongArray createdMs) {
+    (void)cls;
+    if (file == NULL || root == NULL || createdMs == NULL) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return NULL; }
+    if ((*env)->GetArrayLength(env, root) != 32) { throw_crypto_error(env, KF_ERR_INVALID_LENGTH); return NULL; }
+    uint8_t key[32];
+    (*env)->GetByteArrayRegion(env, root, 0, 32, (jbyte *)key);
+    jsize len = (*env)->GetArrayLength(env, file);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, file, NULL);
+    if (bytes == NULL) { memset(key, 0, sizeof(key)); return NULL; }
+    int64_t created = 0;
+    KeyfoldBuffer parts[3] = {{NULL, 0, 0}, {NULL, 0, 0}, {NULL, 0, 0}};
+    int32_t rc = keyfold_backup_open((uint8_t *)bytes, (size_t)len, key, &created, &parts[0], &parts[1], &parts[2]);
+    memset(key, 0, sizeof(key));
+    (*env)->ReleaseByteArrayElements(env, file, bytes, JNI_ABORT);
+    if (rc != KF_OK) {
+        keyfold_buffer_free(parts[0]);
+        keyfold_buffer_free(parts[1]);
+        throw_backup_error(env, rc, parts[2]);
+        return NULL;
+    }
+    jlong at = (jlong)created;
+    (*env)->SetLongArrayRegion(env, createdMs, 0, 1, &at);
+    jclass bytes_cls = (*env)->ExceptionCheck(env) ? NULL : (*env)->FindClass(env, "[B");
+    jobjectArray out = bytes_cls != NULL ? (*env)->NewObjectArray(env, 3, bytes_cls, NULL) : NULL;
+    for (int i = 0; i < 3; i++) {
+        if (out == NULL || (*env)->ExceptionCheck(env)) { keyfold_buffer_free(parts[i]); continue; }
+        jbyteArray part = buffer_to_jbytearray_and_free(env, parts[i]);
+        if (part != NULL) {
+            (*env)->SetObjectArrayElement(env, out, i, part);
+            (*env)->DeleteLocalRef(env, part);
+        }
+    }
+    return (*env)->ExceptionCheck(env) ? NULL : out;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_backupReminder(JNIEnv *env, jclass cls,
+    jboolean hasRecords, jboolean otherCopy, jlong lastMs, jboolean changed, jlong nowMs) {
+    (void)env; (void)cls;
+    return keyfold_backup_reminder(hasRecords, otherCopy, lastMs, changed, nowMs) != 0;
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_backupFileName(JNIEnv *env, jclass cls, jbyteArray identity, jbyteArray date) {
+    (void)cls;
+    if (identity == NULL || date == NULL) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return NULL; }
+    jbyte *name = (*env)->GetByteArrayElements(env, identity, NULL);
+    if (name == NULL) return NULL;
+    jbyte *day = (*env)->GetByteArrayElements(env, date, NULL);
+    if (day == NULL) { (*env)->ReleaseByteArrayElements(env, identity, name, JNI_ABORT); return NULL; }
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = keyfold_backup_file_name((uint8_t *)name, (size_t)(*env)->GetArrayLength(env, identity),
+        (uint8_t *)day, (size_t)(*env)->GetArrayLength(env, date), &out);
+    (*env)->ReleaseByteArrayElements(env, date, day, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, identity, name, JNI_ABORT);
+    if (rc != KF_OK) { keyfold_buffer_free(out); throw_crypto_error(env, rc); return NULL; }
+    return buffer_to_jstring_and_free(env, out);
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_hubJoinRequest(JNIEnv *env, jclass cls, jbyteArray name, jbyteArray space) {
+    (void)cls;
+    if (name == NULL || space == NULL) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return NULL; }
+    jbyte *n = (*env)->GetByteArrayElements(env, name, NULL);
+    if (n == NULL) return NULL;
+    jbyte *s = (*env)->GetByteArrayElements(env, space, NULL);
+    if (s == NULL) { (*env)->ReleaseByteArrayElements(env, name, n, JNI_ABORT); return NULL; }
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = keyfold_hub_join_request((uint8_t *)n, (size_t)(*env)->GetArrayLength(env, name),
+        (uint8_t *)s, (size_t)(*env)->GetArrayLength(env, space), &out);
+    (*env)->ReleaseByteArrayElements(env, space, s, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, name, n, JNI_ABORT);
+    if (rc != KF_OK) { keyfold_buffer_free(out); throw_crypto_error(env, rc); return NULL; }
+    return buffer_to_jbytearray_and_free(env, out);
+}
+
+/* Returns the token and the code on separate lines, or a single line with a locale key. */
+JNIEXPORT jstring JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_hubJoinRequested(JNIEnv *env, jclass cls, jint status, jbyteArray body) {
+    (void)cls;
+    if (body == NULL) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return NULL; }
+    jbyte *bytes = (*env)->GetByteArrayElements(env, body, NULL);
+    if (bytes == NULL) return NULL;
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = keyfold_hub_join_requested(status, (uint8_t *)bytes, (size_t)(*env)->GetArrayLength(env, body), &out);
+    (*env)->ReleaseByteArrayElements(env, body, bytes, JNI_ABORT);
+    if (rc != KF_OK && rc != 1) { keyfold_buffer_free(out); throw_crypto_error(env, rc); return NULL; }
+    return buffer_to_jstring_and_free(env, out);
+}
+
+JNIEXPORT jint JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_hubJoinAnswer(JNIEnv *env, jclass cls, jint status, jbyteArray body) {
+    (void)cls;
+    if (body == NULL) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return 3; }
+    jbyte *bytes = (*env)->GetByteArrayElements(env, body, NULL);
+    if (bytes == NULL) return 3;
+    int32_t answer = keyfold_hub_join_answer(status, (uint8_t *)bytes, (size_t)(*env)->GetArrayLength(env, body));
+    (*env)->ReleaseByteArrayElements(env, body, bytes, JNI_ABORT);
+    return answer;
+}

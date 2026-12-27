@@ -254,6 +254,10 @@ public struct SynologyHubConfig: Codable, Sendable, Equatable {
     public var isApprovedByDSM: Bool
     public var isSimulatedOffline: Bool
     public var lastSyncedAt: Date?
+    /// Set while an administrator has not answered this device's request for access.
+    public var requestCode: String?
+
+    public var isWaitingForApproval: Bool { requestCode != nil && !isApprovedByDSM }
 
     public init(
         endpointURL: String,
@@ -262,7 +266,8 @@ public struct SynologyHubConfig: Codable, Sendable, Equatable {
         authToken: String = "keyfold-dev-token",
         isApprovedByDSM: Bool = false,
         isSimulatedOffline: Bool = false,
-        lastSyncedAt: Date? = nil
+        lastSyncedAt: Date? = nil,
+        requestCode: String? = nil
     ) {
         self.endpointURL = endpointURL
         self.tlsFingerprint = tlsFingerprint
@@ -271,10 +276,12 @@ public struct SynologyHubConfig: Codable, Sendable, Equatable {
         self.isApprovedByDSM = isApprovedByDSM
         self.isSimulatedOffline = isSimulatedOffline
         self.lastSyncedAt = lastSyncedAt
+        self.requestCode = requestCode
     }
 
     private enum CodingKeys: String, CodingKey {
         case endpointURL, tlsFingerprint, deviceAuthPublicKeyFingerprint, authToken, isApprovedByDSM, isSimulatedOffline, lastSyncedAt
+        case requestCode
     }
 
     public init(from decoder: any Decoder) throws {
@@ -286,6 +293,7 @@ public struct SynologyHubConfig: Codable, Sendable, Equatable {
         self.isApprovedByDSM = try c.decode(Bool.self, forKey: .isApprovedByDSM)
         self.isSimulatedOffline = try c.decode(Bool.self, forKey: .isSimulatedOffline)
         self.lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
+        self.requestCode = try c.decodeIfPresent(String.self, forKey: .requestCode)
     }
 
     public var hostDisplay: String {

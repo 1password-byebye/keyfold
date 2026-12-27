@@ -67,6 +67,7 @@ fun VaultHomeScreen(
     controller: VaultController,
     onOpenIdentityPicker: () -> Unit,
     onOpenSyncTab: () -> Unit,
+    onOpenBackup: () -> Unit,
     onAddLogin: () -> Unit,
     onOpenPlatform: (PlatformGroup) -> Unit,
     onOpenAccount: (LoginItem) -> Unit,
@@ -154,7 +155,10 @@ fun VaultHomeScreen(
                     letterSpacing = (-0.6).sp
                 )
                 if (profile != null) {
-                    InlineSyncStatusLink(profile = profile, onClick = onOpenSyncTab)
+                    // A conflict or a gap in the history needs attention before a backup does.
+                    val remind = !profile.hasConflict && profile.missingParentHex == null &&
+                        rememberBackupStatus(uiState, controller)?.remind == true
+                    InlineSyncStatusLink(profile, remind, onClick = if (remind) onOpenBackup else onOpenSyncTab)
                 }
             }
         }

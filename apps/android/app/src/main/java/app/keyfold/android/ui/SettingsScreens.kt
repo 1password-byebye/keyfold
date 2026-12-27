@@ -108,6 +108,7 @@ internal fun SettingsDetail(
     onOpenPairing: (Boolean) -> Unit,
     onOpenConflict: (ConflictBranch) -> Unit,
     onChangePassword: () -> Unit,
+    onExportBackup: () -> Unit,
     onToast: (String) -> Unit
 ) {
     val palette = LocalIndigo.current
@@ -125,7 +126,7 @@ internal fun SettingsDetail(
                     SettingsPage.NEARBY -> NearbyDevicesScreen(uiState, controller, onOpenPairing, onToast)
                     SettingsPage.HUB -> SyncCenterScreen(uiState, controller, onToast)
                     SettingsPage.DEVICES -> DevicesScreen(profile, controller, onOpen)
-                    SettingsPage.SECURITY -> IdentitySecurityScreen(uiState, controller, onOpen, onChangePassword, onLock)
+                    SettingsPage.SECURITY -> IdentitySecurityScreen(uiState, controller, onOpen, onChangePassword, onExportBackup, onLock)
                     SettingsPage.PROTECTION -> DeviceProtectionScreen(profile, controller, onToast)
                     SettingsPage.KIT -> EmergencyKitScreen(controller, onToast)
                     SettingsPage.VAULTS -> VaultManagerContent(uiState, controller, onBack, onToast, embedded = true)
@@ -229,7 +230,8 @@ private fun SyncOverview(
             }
             SettingsDivider()
             SettingsRow(KeyfoldIcons.ServerRack, kfTr("sync.hubTitle"),
-                subtitle = profile.synologyHub?.hostDisplay ?: kfTr("settings.hubHint")) {
+                subtitle = profile.synologyHub?.let { if (it.isWaitingForApproval) kfTr("sync.hubAskWaiting") else it.hostDisplay }
+                    ?: kfTr("settings.hubHint")) {
                 onOpen(SettingsPage.HUB)
             }
         }
@@ -274,6 +276,7 @@ private fun IdentitySecurityScreen(
     controller: VaultController,
     onOpen: (SettingsPage) -> Unit,
     onChangePassword: () -> Unit,
+    onExportBackup: () -> Unit,
     onLockNow: () -> Unit
 ) {
     val profile = uiState.activeProfile ?: return
@@ -299,6 +302,7 @@ private fun IdentitySecurityScreen(
         SettingsGroup(kfTr("settings.recovery")) {
             RecoveryCard { onOpen(SettingsPage.KIT) }
         }
+        BackupSettings(rememberBackupStatus(uiState, controller), onExportBackup)
         SettingsGroup(kfTr("settings.devices"), kfTr("settings.deviceCount", "count" to profile.trustedPeers.size + 1)) {
             SettingsRow(KeyfoldIcons.Phone, Build.MODEL, kfTr("settings.current")) { onOpen(SettingsPage.DEVICES) }
             SettingsDivider()

@@ -20,6 +20,7 @@ use keyfold_crypto::{
     compute_totp, fill_random, generate_passphrase, generate_random_password, session_lock,
 };
 use keyfold_migration::merge::{merge_compatible_hmac, prepare_single_otp_import};
+use keyfold_sync::hub_join::Answer;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -46,7 +47,7 @@ use crate::sync::{
     reconstruct_vault_state_at,
     run_blind_sync_while_locked, run_sync, validate_blind_kfr1,
 };
-use crate::synology::SynologyHubClient;
+use crate::synology::{evaluate_network_safety, SynologyHubClient, SynologyNetworkSafety};
 
 crate::models::redact_debug!(
     SaveItemInput, OtpImportResult, StoredMigrationPreview, CommittedMigrationSource, VaultSnapshot,
@@ -5558,6 +5559,7 @@ impl VaultController {
                 is_approved_by_dsm: true,
                 is_simulated_offline: false,
                 last_synced_at_ms: None,
+                request_code: None,
             });
 
         let mut st = self.lock_state()?;
@@ -5688,6 +5690,16 @@ impl VaultController {
         auth_token: &str,
         approve_immediately: bool,
     ) -> Result<IdentityProfile, String> {
+        self.store_hub(endpoint_url, auth_token, approve_immediately, None)
+    }
+
+    fn store_hub(
+        &self,
+        endpoint_url: &str,
+        auth_token: &str,
+        approve_immediately: bool,
+        request_code: Option<String>,
+    ) -> Result<IdentityProfile, String> {
         let mut st = self.lock_state()?;
         let item_count = st.items.len();
         let Some(p) = active_profile_mut(&mut st) else {
@@ -5709,6 +5721,7 @@ impl VaultController {
             is_approved_by_dsm: approve_immediately,
             is_simulated_offline: false,
             last_synced_at_ms: None,
+            request_code,
         });
         if approve_immediately {
             p.pending_hub_count = item_count.max(1);
@@ -5717,6 +5730,74 @@ impl VaultController {
         let all = st.profiles.clone();
         self.storage.save_profiles(&all)?;
         Ok(updated)
+    }
+
+    /// Asks the sync center for access. An administrator approves it in the center's console.
+    pub fn request_hub_access(&self, endpoint_url: &str) -> Result<(), String> {
+        let endpoint = endpoint_url.trim();
+        if evaluate_network_safety(endpoint) == SynologyNetworkSafety::InvalidUrl {
+            return Err("sync.hubAddressInvalid".into());
+        }
+        let (profile, started_in) = {
+            let st = self.lock_state()?;
+            let p = active_profile_from(&st)
+                .filter(|_| st.active_root_key.is_some())
+                .cloned()
+                .ok_or_else(|| "请先解锁身份".to_string())?;
+            (p, st.session_epoch)
+        };
+        if profile.synology_hub.as_ref().is_some_and(|h| h.is_approved_by_dsm) {
+            return Ok(());
+        }
+        let pending = SynologyHubClient::new(endpoint, &profile.space_id(), "")?.request_access(&self.device_name)?;
+        // Locked or switched meanwhile. The unused request expires in the center.
+        if self.lock_state()?.session_epoch != started_in {
+            return Ok(());
+        }
+        self.store_hub(endpoint, &pending.token, false, Some(pending.code)).map(|_| ())
+    }
+
+    /// Checks a request that is still waiting. A rejection removes it from this device. The caller
+    /// starts the first sync after an approval.
+    pub fn check_hub_access(&self) -> Result<Answer, String> {
+        let (space_id, hub, started_in) = {
+            let st = self.lock_state()?;
+            let waiting = active_profile_from(&st)
+                .filter(|_| st.active_root_key.is_some())
+                .and_then(|p| Some((p.space_id(), p.synology_hub.clone().filter(SynologyHubConfig::is_waiting_for_approval)?)));
+            let Some((space_id, hub)) = waiting else {
+                return Ok(Answer::Unknown);
+            };
+            (space_id, hub, st.session_epoch)
+        };
+        let answer = SynologyHubClient::new(&hub.endpoint_url, &space_id, &hub.auth_token)?.access_answer();
+        {
+            let st = self.lock_state()?;
+            let current = active_profile_from(&st).and_then(|p| p.synology_hub.as_ref());
+            if st.session_epoch != started_in || current != Some(&hub) {
+                return Ok(Answer::Unknown);
+            }
+        }
+        match answer {
+            Answer::Approved => {
+                self.bind_synology_hub(&hub.endpoint_url, &hub.auth_token, true)?;
+            }
+            Answer::Rejected => self.cancel_hub_request()?,
+            Answer::Waiting | Answer::Unknown => {}
+        }
+        Ok(answer)
+    }
+
+    pub fn cancel_hub_request(&self) -> Result<(), String> {
+        let mut st = self.lock_state()?;
+        if let Some(p) = active_profile_mut(&mut st)
+            && p.synology_hub.as_ref().is_some_and(SynologyHubConfig::is_waiting_for_approval)
+        {
+            p.synology_hub = None;
+            let all = st.profiles.clone();
+            self.storage.save_profiles(&all)?;
+        }
+        Ok(())
     }
 
     pub fn run_synology_async_sync(&self) -> Result<SyncRunSummary, String> {
@@ -6941,6 +7022,7 @@ mod tests {
                 endpoint_url: "https://hub.invalid".into(), tls_fingerprint: String::new(),
                 device_auth_public_key_fingerprint: String::new(), auth_token: String::new(),
                 is_approved_by_dsm: true, is_simulated_offline: true, last_synced_at_ms: None,
+                request_code: None,
             });
             p.trusted_peers.push(TrustedPeer {
                 id: "local".into(), name: "Fixture".into(), device_id_hex: String::new(),
