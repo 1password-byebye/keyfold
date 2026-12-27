@@ -3,6 +3,7 @@ import AppKit
 import Combine
 import KeyfoldCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 public enum MacSidebarItem: Hashable, Sendable {
     case allPlatforms
@@ -411,7 +412,7 @@ public struct KeyfoldMacRootView: View {
                         showCreateWizard = true
                     }
                     IndigoSecondaryButton(kfTr("auth.receivePairing"), action: receiveIdentity)
-                    Button(kfTr("auth.recoverOffline")) {
+                    Button(kfTr("backup.restore")) {
                         showRecoverySheet = true
                     }
                     .font(.system(size: 14, weight: .semibold))
@@ -587,7 +588,7 @@ public struct KeyfoldMacRootView: View {
                             Button(kfTr("auth.receivePairing"), action: receiveIdentity)
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Indigo21.brand)
-                            Button("应急卡恢复") { showRecoverySheet = true }
+                            Button(kfTr("backup.restore")) { showRecoverySheet = true }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Indigo21.sub)
                         }
@@ -910,17 +911,21 @@ public struct KeyfoldMacRootView: View {
                 }
                 .accessibilityAddTraits(sidebarSelection == .settings ? .isSelected : [])
                 if let profile = vault.activeProfile {
+                    let localOnly = profile.isOnlyOnThisDevice
+                    let backup = localOnly ? vault.backupStatus : nil
+                    let remind = backup?.remind == true
                     Button {
                         if profile.hasConflict { sidebarSelection = .conflicts }
-                        else { openSettings(.syncCenter) }
+                        else { openSettings(remind ? .identitySecurity : .syncCenter) }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: profile.hasConflict ? "exclamationmark.triangle" : "checkmark.shield")
-                                .foregroundStyle(profile.hasConflict ? Indigo21.pending : Indigo21.ok)
-                            Text(profile.syncDisplayTitle()).lineLimit(2).foregroundStyle(Indigo21.sub)
+                            Image(systemName: profile.hasConflict || remind ? "exclamationmark.triangle" : "checkmark.shield")
+                                .foregroundStyle(profile.hasConflict || remind ? Indigo21.pending : Indigo21.ok)
+                            Text(remind ? kfTr("backup.onlyHere") : profile.syncDisplayTitle())
+                                .lineLimit(2).foregroundStyle(Indigo21.sub)
                             Spacer(minLength: 0)
-                            if case .localOnly = profile.honestSyncState, profile.trustedPeers.isEmpty {
-                                Text(kfTr("settings.configure")).foregroundStyle(Indigo21.brand)
+                            if localOnly {
+                                Text(kfTr(remind ? "backup.title" : "settings.configure")).foregroundStyle(Indigo21.brand)
                             } else {
                                 Image(systemName: "chevron.right").foregroundStyle(Indigo21.brand)
                             }
@@ -928,6 +933,7 @@ public struct KeyfoldMacRootView: View {
                         .font(.system(size: 11.5)).padding(.horizontal, 9).frame(minHeight: 22)
                         .contentShape(Rectangle())
                     }
+                    .help(remind ? backup?.text ?? "" : "")
                 }
             }
             .buttonStyle(.plain)
@@ -1514,7 +1520,8 @@ public struct KeyfoldMacRootView: View {
                 onShowEmergencyKit: { showEmergencyKitSheet = true },
                 onCreateNewIdentity: { showCreateWizard = true },
                 onOpenPairing: { showAuthorizeDevice = true },
-                onSync: { settingsPage = .syncCenter }
+                onSync: { settingsPage = .syncCenter },
+                onToast: showToast
             )
         }
     }
@@ -2451,7 +2458,11 @@ private struct MacSyncCenterDetailView: View {
                 Text(profile.syncDisplayTitle()).font(.system(size: 19, weight: .bold))
                 Text(kfTr("settings.summary", ["vaults": "\(vault.vaults.count)", "items": "\(vault.items.count)"]))
                     .font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                if case .localOnly = profile.honestSyncState, profile.trustedPeers.isEmpty {
+                if profile.isOnlyOnThisDevice {
+                    if let backup = vault.backupStatus {
+                        Text(verbatim: "\(kfTr("backup.onlyHere")) · \(backup.text)")
+                            .font(.system(size: 12.5)).foregroundStyle(backup.remind ? Indigo21.pending : Indigo21.sub)
+                    }
                     Text(kfTr("desktop.localHint")).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub)
                 }
             }
@@ -2530,6 +2541,8 @@ private struct MacIdentitySecurityDetailView: View {
     let onCreateNewIdentity: () -> Void
     let onOpenPairing: () -> Void
     let onSync: () -> Void
+    let onToast: (String) -> Void
+    @State private var isExporting = false
 
     var body: some View {
         if let profile = vault.activeProfile {
@@ -2545,12 +2558,15 @@ private struct MacIdentitySecurityDetailView: View {
                         .labelsHidden().pickerStyle(.menu).fixedSize()
                     }
                     InsetDivider(leading: 60)
-                    MacSettingLink(icon: "key", title: kfTr("auth.changePassword"), hint: kfTr("auth.changePasswordSub"),
+                    MacSettingLink(icon: "key", title: kfTr("auth.changePassword"),
+                                   hint: kfTr(vault.shouldReplaceMasterPassword ? "masterPassword.weakNow" : "auth.changePasswordSub"),
+                                   hintColor: vault.shouldReplaceMasterPassword ? Indigo21.pending : Indigo21.sub,
                                    value: kfTr("app.edit"), action: onChangePassword)
                     InsetDivider(leading: 60)
                     MacSettingLink(icon: "creditcard", title: kfTr("settings.kit"), hint: kfTr("settings.kitHint"),
                                    value: kfTr("desktop.view"), action: onShowEmergencyKit)
                 }
+                backup
                 devices(profile)
                 SettingsGroup(title: kfTr("desktop.identity")) {
                     MacSettingLink(icon: "person.badge.plus", title: kfTr("auth.createNew"),
@@ -2565,6 +2581,42 @@ private struct MacIdentitySecurityDetailView: View {
                 SupportLinks()
             }
             .onAppear { vault.refreshBiometricQuickUnlockFlag() }
+        }
+    }
+
+    private var backup: some View {
+        SettingsGroup(title: kfTr("backup.title")) {
+            MacSettingRow(icon: "square.and.arrow.up", title: kfTr("backup.export"), hint: kfTr("backup.exportHint")) {
+                Button(kfTr("backup.exportButton"), action: exportBackup)
+                    .buttonStyle(MacSettingsButtonStyle(primary: true))
+                    .disabled(isExporting)
+            }
+            if let status = vault.backupStatus {
+                InsetDivider(leading: 60)
+                Text(status.text).font(.system(size: 12.5))
+                    .foregroundStyle(status.remind ? Indigo21.pending : Indigo21.sub)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 60).padding(.trailing, 16).padding(.vertical, 12)
+            }
+        }
+    }
+
+    private func exportBackup() {
+        let session = vault.unlockSessionID
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = vault.suggestedBackupFileName
+        panel.allowedContentTypes = [UTType(filenameExtension: "kfbackup") ?? .data]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        isExporting = true
+        Task {
+            defer { isExporting = false }
+            do {
+                try await vault.exportBackup(to: url, session: session)
+                onToast(kfTr("backup.saved", ["name": url.lastPathComponent]))
+            } catch {
+                onToast(error.localizedDescription)
+            }
         }
     }
 

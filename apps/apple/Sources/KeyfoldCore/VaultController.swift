@@ -35,6 +35,8 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
     case duplicateUsername
     case duplicateIdentityName
     case wrongCurrentPassword
+    case masterPasswordTooShort
+    case masterPasswordGuessable
     case emptyVaultName
     case duplicateVaultName
     case cannotDeleteLastVault
@@ -58,6 +60,8 @@ public enum VaultActionError: LocalizedError, Equatable, Sendable {
         case .duplicateUsername: return "这个用户名已存在，请打开原账号编辑"
         case .duplicateIdentityName: return "请选择其他名称，以便区分身份"
         case .wrongCurrentPassword: return "当前主密码验证失败"
+        case .masterPasswordTooShort: return kfTr("masterPassword.tooShort")
+        case .masterPasswordGuessable: return kfTr("masterPassword.guessable")
         case .emptyVaultName: return kfTr("vault.errEmptyName")
         case .duplicateVaultName: return kfTr("vault.errDuplicateName")
         case .cannotDeleteLastVault: return kfTr("vault.errLastVault")
@@ -115,6 +119,9 @@ public final class VaultController: ObservableObject {
     @Published public private(set) var quickMode = 0
     @Published public private(set) var quickHours = RustCryptoCore.quickInfo(Data(), 3)
     @Published public private(set) var passwordVerifiedAt: Int64 = 0
+    /// The password typed for this session would not be accepted as a new one. Memory only.
+    @Published private var typedPasswordIsWeak = false
+    public var shouldReplaceMasterPassword: Bool { passwordVerifiedAt > 0 && typedPasswordIsWeak }
     private var quickExpiryTask: Task<Void, Never>?
     public static let quickPeriods: [Int] = {
         var periods: [Int] = []
@@ -1700,6 +1707,7 @@ public final class VaultController: ObservableObject {
         guard !masterPassword.isEmpty else {
             throw KeyfoldCryptoError.invalidPassword
         }
+        try MasterPasswordStrength.check(masterPassword, identityName: trimmed)
 
         lockCurrentSession()
         isBusy = true
@@ -1751,6 +1759,7 @@ public final class VaultController: ObservableObject {
         selectedProfileID = profile.id
         activeRootKey = MutableSecretBox(cryptoResult.rootKey)
         passwordVerifiedAt = RustCryptoCore.quickNow
+        typedPasswordIsWeak = false
         refreshBiometricQuickUnlockFlag()
         vaults = []
         selectedVaultID = nil
@@ -1785,6 +1794,7 @@ public final class VaultController: ObservableObject {
     public func changeMasterPassword(currentPassword: String, newPassword: String) async throws {
         guard isUnlocked, let profile = activeProfile else { throw VaultActionError.locked }
         guard !newPassword.isEmpty else { throw KeyfoldCryptoError.invalidPassword }
+        try MasterPasswordStrength.check(newPassword, identityName: profile.displayName)
 
         let session = unlockSessionID
         isBusy = true
@@ -1821,6 +1831,7 @@ public final class VaultController: ObservableObject {
         try storage.rewrap(space: profile.spaceIDString, current: existingEnvelope, next: newEnvelope)
         try? keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
         passwordVerifiedAt = RustCryptoCore.quickNow
+        typedPasswordIsWeak = false
         refreshBiometricQuickUnlockFlag()
     }
 
@@ -2000,6 +2011,7 @@ public final class VaultController: ObservableObject {
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(unlocked.rootKey)
             passwordVerifiedAt = RustCryptoCore.quickNow
+            typedPasswordIsWeak = !MasterPasswordStrength(masterPassword, identityName: profile.displayName).isAccepted
             if let prior = keychain.quickTicket(forVaultID: profile.vaultID),
                let refreshed = try? RustCryptoCore.quickAction(3, secret: unlocked.rootKey,
                     envelope: wrappedEnvelope, ticket: prior, now: passwordVerifiedAt) {
@@ -3226,8 +3238,6 @@ public final class VaultController: ObservableObject {
             return (header.vaultID, gen, sk, rk)
         }.value
 
-        try keychain.saveSecretKey(secretKey, forVaultID: vaultID, requireBiometry: requireBiometry)
-        let localDevID = try RustCryptoCore.generateVaultID()
         var hubCfg: SynologyHubConfig? = nil
         if let synologyEndpoint, !synologyEndpoint.isEmpty {
             hubCfg = SynologyHubConfig(
@@ -3239,24 +3249,30 @@ public final class VaultController: ObservableObject {
             )
         }
 
-        let profile: IdentityProfile
-        if let existing = profiles.first(where: { $0.vaultID == vaultID }) {
-            profile = existing
-        } else {
-            let discoveryKey = try RustCryptoCore.generateRootKey()
-            profile = IdentityProfile(
-                vaultID: vaultID,
-                displayName: trimmed,
-                glyph: glyph,
-                keyGeneration: generation,
-                localDeviceID: localDevID,
-                synologyHub: hubCfg,
-                lanDiscoveryKey: discoveryKey
-            )
-            profiles.append(profile)
-        }
+        let fresh = IdentityProfile(
+            vaultID: vaultID,
+            displayName: trimmed,
+            glyph: glyph,
+            keyGeneration: generation,
+            localDeviceID: try RustCryptoCore.generateVaultID(),
+            synologyHub: hubCfg,
+            lanDiscoveryKey: try RustCryptoCore.generateRootKey()
+        )
+        return try installRecovered(
+            fresh, masterPassword: masterPassword, secretKey: secretKey, rootKey: rootKey,
+            envelope: wrappedRootKeyEnvelope, requireBiometry: requireBiometry
+        )
+    }
 
-        try storage.saveWrappedRootKey(wrappedRootKeyEnvelope, spaceID: profile.spaceIDString)
+    /// Installs an identity whose root key was just opened, and unlocks it. An identity that
+    /// is already in the catalog keeps its own settings.
+    private func installRecovered(
+        _ fresh: IdentityProfile, masterPassword: String, secretKey: Data, rootKey: Data, envelope: Data,
+        requireBiometry: Bool
+    ) throws -> IdentityProfile {
+        let profile = profiles.first(where: { $0.vaultID == fresh.vaultID }) ?? fresh
+        try keychain.saveSecretKey(secretKey, forVaultID: profile.vaultID, requireBiometry: requireBiometry)
+        try storage.saveWrappedRootKey(envelope, spaceID: profile.spaceIDString)
         profiles = try storage.upsertProfileAtomically(profile, using: keychain)
         if selectedProfileID != profile.id { lockCurrentSession() }
         selectedProfileID = profile.id
@@ -3264,10 +3280,148 @@ public final class VaultController: ObservableObject {
         activeRootKey = MutableSecretBox(rootKey)
         try? keychain.deleteQuickUnlockRootKey(forVaultID: profile.vaultID)
         passwordVerifiedAt = RustCryptoCore.quickNow
+        typedPasswordIsWeak = !MasterPasswordStrength(masterPassword, identityName: profile.displayName).isAccepted
         refreshBiometricQuickUnlockFlag()
         isUnlocked = true
         try refreshReconstructedStateIfUnlocked()
         return profile
+    }
+
+    // MARK: - One-File Backup (`.kfbackup`)
+
+    /// `nil` while locked: whether records changed is known only after unlocking.
+    public var backupStatus: VaultBackupStatus? {
+        guard isUnlocked, let profile = activeProfile, let storage = try? storage else { return nil }
+        let last = storage.loadLastBackup(spaceID: profile.spaceIDString)
+        let wrap = (try? storage.loadWrappedRootKey(spaceID: profile.spaceIDString)) ?? Data()
+        let now = LastBackup.fingerprint(objectsDigest: lastSyncedObjectsDigest ?? "", wrap: wrap)
+        let changed = !deferredObjectIDs.isEmpty || last?.fingerprint != now
+        return VaultBackupStatus(
+            lastAt: last.map { Date(timeIntervalSince1970: Double($0.atMs) / 1000) },
+            changed: changed,
+            remind: BackupBridge.shouldRemind(
+                hasRecords: !items.isEmpty || !archivedItems.isEmpty,
+                otherCopy: !profile.trustedPeers.isEmpty || profile.synologyHub?.lastSyncedAt != nil,
+                lastMs: last?.atMs, changed: changed
+            )
+        )
+    }
+
+    public var suggestedBackupFileName: String {
+        BackupBridge.fileName(identity: activeProfile?.displayName ?? "", date: Date())
+    }
+
+    /// `session` is the unlock session in which the user asked for the backup.
+    public func exportBackup(to url: URL, session: UUID) async throws {
+        guard isUnlocked, unlockSessionID == session, let profile = activeProfile, let activeRootKey else {
+            throw VaultBackupError.sessionChanged
+        }
+        guard !isURLInsideVaultStorage(url) else { throw VaultBackupError.insideVault }
+        let storage = try storage
+        let spaceID = profile.spaceIDString
+        guard let wrap = try? storage.loadWrappedRootKey(spaceID: spaceID),
+              let objects = try? storage.loadAllSealedObjects(spaceID: spaceID) else {
+            throw VaultBackupError.localDamaged
+        }
+        let createdMs = Date().millisecondsSince1970
+        let file = try activeRootKey.withBytes { rootKey in
+            try BackupBridge.build(rootKey: rootKey, wrap: wrap, createdMs: createdMs, name: profile.displayName,
+                                   glyph: profile.glyph.rawValue, objects: objects.map(\.bytes))
+        }
+        try await Task.detached(priority: .userInitiated) {
+            // Removable and network drives can accept a write and still lose it.
+            guard (try? file.write(to: url, options: .atomic)) != nil,
+                  (try? Data(contentsOf: url)) == file else { throw VaultBackupError.failed }
+        }.value
+        let digest = EncryptedVaultStorage.digest(forObjectIDs: objects.map(\.objectIDHex))
+        objectWillChange.send()
+        try storage.saveLastBackup(
+            LastBackup(atMs: createdMs, fingerprint: LastBackup.fingerprint(objectsDigest: digest, wrap: wrap)),
+            spaceID: spaceID
+        )
+    }
+
+    /// Tells the user right after choosing a file whether it is a Keyfold backup at all.
+    nonisolated public static func checkBackup(at url: URL) throws {
+        _ = try BackupBridge.wrappedRoot(in: readBackup(at: url))
+    }
+
+    nonisolated private static func readBackup(at url: URL) throws -> Data {
+        guard let file = try? Data(contentsOf: url, options: .mappedIfSafe) else { throw VaultBackupError.failed }
+        return file
+    }
+
+    /// Restores a complete identity without a sync hub. Nothing on this device changes
+    /// until the password, the emergency kit and every record in the file are verified.
+    public func restoreBackup(
+        from url: URL, emergencyKit: String, masterPassword: String, requireBiometry: Bool = true
+    ) async throws -> IdentityProfile {
+        if let catalogError { throw catalogError }
+        isBusy = true
+        lastErrorMessage = nil
+        defer { isBusy = false }
+        let storage = try storage
+
+        let (file, wrap, vaultID) = try await Task.detached(priority: .userInitiated) {
+            let file = try Self.readBackup(at: url)
+            let wrap = try BackupBridge.wrappedRoot(in: file)
+            return (file, wrap, try RustCryptoCore.parseRootWrapHeader(wrap).vaultID)
+        }.value
+        guard let secretKey = try? RustCryptoCore.parseSecretKey(emergencyKit) else { throw VaultBackupError.badKit }
+        guard !hasUsableIdentity(vaultID) else { throw VaultBackupError.exists }
+
+        let (rootKey, generation, backup) = try await Task.detached(priority: .userInitiated) {
+            guard let opened = try? RustCryptoCore.unwrapRootKey(
+                envelope: wrap, masterPassword: masterPassword, secretKey: secretKey, expectedVaultID: vaultID
+            ) else { throw VaultBackupError.wrongSecret }
+            return (opened.rootKey, opened.generation, try BackupBridge.open(file, rootKey: opened.rootKey))
+        }.value
+
+        let fresh = IdentityProfile(
+            vaultID: vaultID,
+            displayName: backup.name,
+            glyph: IdentityGlyph(rawValue: backup.glyph) ?? .user,
+            keyGeneration: generation,
+            localDeviceID: try RustCryptoCore.generateVaultID(),
+            lanDiscoveryKey: try RustCryptoCore.generateRootKey()
+        )
+        let spaceID = fresh.spaceIDString
+        let created = !storage.hasSpace(spaceID: spaceID)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                var batch = try storage.beginBatch(spaceID: spaceID)
+                defer { batch.discardUnpublished() }
+                for object in backup.objects { try storage.stage(object.bytes, id: object.id, in: &batch) }
+                try storage.commit(batch)
+                let state = try SyncEngine.reconstructVaultState(
+                    rootKey: rootKey, vaultID: vaultID, generation: generation, spaceID: spaceID, storage: storage
+                )
+                guard state.missingParentHex == nil, !state.vaults.isEmpty else { throw VaultBackupError.damaged }
+            }.value
+            // Another window may have added the identity while the files were written.
+            guard !hasUsableIdentity(vaultID) else { throw VaultBackupError.exists }
+            let profile = try installRecovered(
+                fresh, masterPassword: masterPassword, secretKey: secretKey, rootKey: rootKey, envelope: wrap,
+                requireBiometry: requireBiometry
+            )
+            // The data is back. Failing to note the backup time only means an earlier reminder.
+            let digest = EncryptedVaultStorage.digest(forObjectIDs: backup.objects.map(\.id))
+            try? storage.saveLastBackup(
+                LastBackup(atMs: backup.createdMs, fingerprint: LastBackup.fingerprint(objectsDigest: digest, wrap: wrap)),
+                spaceID: spaceID
+            )
+            return profile
+        } catch {
+            if created, !profiles.contains(where: { $0.vaultID == vaultID }) { try? storage.deleteSpace(spaceID: spaceID) }
+            throw error
+        }
+    }
+
+    /// A backup may hold an older password. It must never replace a working identity.
+    private func hasUsableIdentity(_ vaultID: Data) -> Bool {
+        guard let profile = profiles.first(where: { $0.vaultID == vaultID }) else { return false }
+        return keychain.hasSecretKey(forVaultID: vaultID)
+            && (try? storage.loadWrappedRootKey(spaceID: profile.spaceIDString)) != nil
     }
 
     // MARK: - Compatible UI & Demo / Diagnostic Helpers

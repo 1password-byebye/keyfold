@@ -475,10 +475,13 @@ function render() {
   const localOnly = state.honestSyncState?.kind === 'localOnly' && !p?.trustedPeers?.length;
   const warning = ['historyGapPaused', 'concurrentConflict', 'hubOffline'].includes(state.honestSyncState?.kind);
   const syncButton = $('sideSyncCard');
-  syncButton.title = status;
-  syncButton.innerHTML = `${ico(warning ? 'branch' : 'shieldCheck', { color: warning ? 'var(--pending)' : 'var(--ok)' })}
-    <span>${esc(status)}</span>
-    ${localOnly ? `<strong>${esc(t('settings.configure'))}</strong>` : ico('chevronRight')}`;
+  const remindBackup = localOnly && state.backup?.remind;
+  const sideText = remindBackup ? t('backup.onlyHere') : status;
+  const attention = warning || remindBackup;
+  syncButton.title = remindBackup ? `${sideText}\n${backupText()}` : status;
+  syncButton.innerHTML = `${ico(warning ? 'branch' : remindBackup ? 'docArrowDown' : 'shieldCheck', { color: attention ? 'var(--pending)' : 'var(--ok)' })}
+    <span>${esc(sideText)}</span>
+    ${localOnly ? `<strong>${esc(t(remindBackup ? 'backup.title' : 'settings.configure'))}</strong>` : ico('chevronRight')}`;
 
   // Render Vaults list in sidebar
   const vaults = state.vaults || [];
@@ -1770,6 +1773,25 @@ function hasLocalRecords() {
   return !!(state?.isUnlocked && (state.items?.length || state.conflicts?.length || (state.vaults?.length || 0) > 1));
 }
 
+function backupText() {
+  const { lastAtMs, changed } = state?.backup || {};
+  if (lastAtMs == null) return t('backup.never');
+  const date = new Date(lastAtMs).toLocaleString(document.documentElement.lang, { dateStyle: 'medium', timeStyle: 'short' });
+  return t(changed ? 'backup.changed' : 'backup.last', { date });
+}
+
+async function exportBackup() {
+  const sessionEpoch = state.sessionEpoch;
+  const now = new Date();
+  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  try {
+    const name = await api('/api/backup/export', { sessionEpoch, date });
+    if (!name) return;
+    showToast(t('backup.saved', { name }));
+    await refreshAll();
+  } catch (e) { showToast(e.message); }
+}
+
 function pairingTitle() {
   return t(hasLocalRecords() ? 'sync.pairTabSend' : 'auth.receivePairing');
 }
@@ -1830,7 +1852,7 @@ function renderSyncCenter(det) {
         <div class="identity-tag">${ico('personFill')}${esc(p?.displayName)}</div>
         <h3>${esc(status)}</h3>
         <p>${esc(t('settings.summary', { vaults: state.vaults?.length || 0, items: state.items?.length || 0 }))}</p>
-        ${isLocal ? `<p>${esc(t('desktop.localHint'))}</p>` : ''}
+        ${isLocal ? `<p>${esc(t('backup.onlyHere'))} · ${esc(backupText())}</p><p>${esc(t('desktop.localHint'))}</p>` : ''}
       </div>
       <div class="device-art" aria-hidden="true"><div class="display"><i></i></div><div class="outline-link"></div>
         <div class="orb">${ico('sync')}</div><div class="handset"><i></i></div></div>
@@ -2483,8 +2505,15 @@ function renderIdentitySecurity(det) {
     ${settingsTitle('win.navSecurity', t('desktop.securityIntro', { name: p.displayName }))}
     ${deviceUnlockSettings(state.quickUnlock)}
     ${settingsGroup('settings.protection', autoLockSettings() +
-      settingLink('key', 'auth.changePassword', 'id="secChangePw"', t('app.edit'), t('auth.changePasswordSub')) +
+      settingLink('key', 'auth.changePassword', 'id="secChangePw"', t('app.edit'),
+        t(state.weakPassword ? 'masterPassword.weakNow' : 'auth.changePasswordSub'), state.weakPassword) +
       settingLink('creditcard', 'settings.kit', 'id="secViewKit"', t('desktop.view'), t('settings.kitHint')))}
+    ${settingsGroup('backup.title', `
+      <div class="setting-row">
+        ${settingLabel('docArrowDown', 'backup.export', t('backup.exportHint'))}
+        <button id="secBackup" class="btn primary">${esc(t('backup.exportButton'))}</button>
+      </div>
+      <p class="setting-note"${state.backup?.remind ? ' style="color:var(--pending)"' : ''}>${esc(backupText())}</p>`)}
     ${settingsGroup('desktop.trusted', `
       <div class="setting-row">
         <span class="settings-icon">${ico('laptop')}</span>
@@ -2509,6 +2538,7 @@ function renderIdentitySecurity(det) {
   $('secManageVaults')?.addEventListener('click', openVaultManagerModal);
   $('secChangePw')?.addEventListener('click', openChangePasswordModal);
   $('secViewKit')?.addEventListener('click', openEmergencyKitModal);
+  $('secBackup')?.addEventListener('click', exportBackup);
   $('secOpenPair')?.addEventListener('click', openPairingModal);
   $('secNewId')?.addEventListener('click', openCreateIdentityModal);
   $('secLockNow')?.addEventListener('click', doLock);
@@ -2531,7 +2561,8 @@ function closeModal() {
     modalCleanup = null;
   }
   $('modalBackdrop').classList.add('hidden');
-  if ($('desktopCode')) $('modalBody').replaceChildren();
+  // Pairing codes and new master passwords must not stay in the hidden page.
+  if ($('desktopCode') || $('pwStrength')) $('modalBody').replaceChildren();
 }
 
 function bytesToBase64Chunked(u8) {
@@ -2831,18 +2862,59 @@ async function saveEmergencyKitToVaultApi(profileName) {
   });
 }
 
+const newPasswordMeter = () => `
+    <div id="pwStrength" class="strength" role="status"><span class="strength-bars">${'<i></i>'.repeat(4)}</span><p></p></div>
+    <button id="btnPwSuggest" type="button" class="btn secondary sm">${ico('dice')}${esc(t('masterPassword.suggest'))}</button>`;
+
+/** Shows the core's verdict on a new master password and allows `submit` only once it passes. */
+function bindNewPassword(password, repeat, submit, error, identityName) {
+  const box = $('pwStrength');
+  let turn = 0;
+  const update = async () => {
+    const mine = ++turn;
+    const typed = password.value;
+    error.textContent = '';
+    let found = { level: 0, missing: 0, accepted: false };
+    let text = t('masterPassword.hint');
+    try {
+      if (typed) {
+        found = await api('/api/master-password/assess', { password: typed, identityName: identityName() });
+        text = found.missing ? t('masterPassword.missing', { count: found.missing })
+          : t(`masterPassword.${['guessable', 'guessable', 'fair', 'good', 'strong'][found.level]}`);
+      }
+    } catch (e) { text = e.message; }
+    if (mine !== turn || !box.isConnected) return;
+    box.className = `strength${found.accepted ? ' ok' : typed && !found.missing ? ' weak' : ''}`;
+    box.querySelectorAll('i').forEach((bar, i) => bar.classList.toggle('on', i < found.level));
+    box.querySelector('p').textContent = text;
+    submit.disabled = !found.accepted || !repeat.value;
+  };
+  password.addEventListener('input', update);
+  repeat.addEventListener('input', update);
+  $('btnPwSuggest').addEventListener('click', async () => {
+    const r = await api('/api/master-password/suggest', {}).catch((e) => { showToast(e.message); });
+    if (!r || !box.isConnected) return;
+    // Shown in full: it is only useful once the user has written it down.
+    for (const field of [password, repeat]) { field.type = 'text'; field.value = r.password; }
+    update();
+  });
+  update();
+  return update;
+}
+
 function openCreateIdentityModal() {
   showModal(t('auth.createNew'), `
-    <label class="field-label">身份名称</label>
-    <input id="ciName" class="input" placeholder="例如：个人、工作、运维" value="${state?.profiles?.length ? '' : '个人'}" />
-    <label class="field-label">图标</label>
+    <label class="field-label">${esc(t('auth.identityName'))}</label>
+    <input id="ciName" class="input" placeholder="${esc(t('auth.identityNamePlaceholder'))}" value="${state?.profiles?.length ? '' : '个人'}" />
+    <label class="field-label">${esc(t('auth.identityIcon'))}</label>
     <div class="chip-bar" id="ciGlyphs">
       ${IDENTITY_GLYPHS.map((k, i) => `<button type="button" class="chip ${i === 0 ? 'active' : ''}" data-g="${k}">${identityGlyphSvg(k)}${k}</button>`).join('')}
     </div>
-    <label class="field-label">设定主密码</label>
-    <input id="ciPw" type="password" class="input" placeholder="建议 14 位以上或易记词组" />
-    <label class="field-label">确认主密码</label>
-    <input id="ciPw2" type="password" class="input" placeholder="再次输入主密码" />
+    <label class="field-label" for="ciPw">${esc(t('auth.masterPassword'))}</label>
+    <input id="ciPw" type="password" class="input" autocomplete="new-password" aria-describedby="pwStrength" />
+    ${newPasswordMeter()}
+    <label class="field-label" for="ciPw2">${esc(t('auth.confirmPassword'))}</label>
+    <input id="ciPw2" type="password" class="input" autocomplete="new-password" placeholder="${esc(t('auth.confirmPasswordPlaceholder'))}" />
     <p id="ciErr" class="err-text"></p>
     <button id="btnCiSubmit" class="btn primary lg" style="margin-top:8px">${esc(t('auth.createNew'))}</button>
   `);
@@ -2851,12 +2923,14 @@ function openCreateIdentityModal() {
     glyph = b.dataset.g;
     document.querySelectorAll('#ciGlyphs .chip').forEach((x) => x.classList.toggle('active', x === b));
   }));
+  const recheck = bindNewPassword($('ciPw'), $('ciPw2'), $('btnCiSubmit'), $('ciErr'), () => $('ciName').value);
+  $('ciName').addEventListener('input', recheck);
   $('btnCiSubmit').addEventListener('click', async () => {
     const displayName = $('ciName').value.trim();
     const pw = $('ciPw').value;
     const pw2 = $('ciPw2').value;
-    if (!displayName || !pw) { $('ciErr').textContent = '请填写身份名称与主密码'; return; }
-    if (pw !== pw2) { $('ciErr').textContent = '两次输入的主密码不一致'; return; }
+    if (!displayName || !pw) { $('ciErr').textContent = t('auth.errEmptyNameOrPw'); return; }
+    if (pw !== pw2) { $('ciErr').textContent = t('auth.errPwMismatch'); return; }
     $('btnCiSubmit').disabled = true;
     $('btnCiSubmit').textContent = t('auth.creating');
     try {
@@ -2912,6 +2986,7 @@ function openCreateIdentityModal() {
         await refreshAll();
       });
     } catch (e) {
+      if (!$('ciErr')) { showToast(e.message); return; }
       $('ciErr').textContent = e.message;
       $('btnCiSubmit').disabled = false;
       $('btnCiSubmit').textContent = t('auth.createNew');
@@ -3729,62 +3804,104 @@ function openReceivePairing() {
 }
 
 function openRecoveryModal() {
-  showModal(t('auth.recoverOffline'), `
-    <label class="field-label">恢复后的身份名称</label>
-    <input id="rcName" class="input" value="恢复的个人库" />
-    <label class="field-label">应急卡上的 14 组字符（KF1-…）</label>
+  let backupPath = null;
+  showModal(t('backup.restore'), `
+    <p class="detail-sub">${esc(t('backup.restoreHint'))}</p>
+    <button id="btnRcFile" class="btn secondary lg" style="margin-top:10px;overflow-wrap:anywhere">${esc(t('backup.choose'))}</button>
+    <label class="field-label" for="rcKit">${esc(t('backup.kit'))}</label>
     <textarea id="rcKit" class="input mono" rows="2" placeholder="KF1-XXXX-XXXX-..."></textarea>
-    <label class="field-label">主密码</label>
+    <label class="field-label" for="rcPw">${esc(t('backup.password'))}</label>
     <input id="rcPw" type="password" class="input" />
-    <label class="field-label">同步中心地址（用本机备份恢复时可留空）</label>
-    <input id="rcHubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
-    <div class="grid-2" style="gap:8px">
-      <div><label class="field-label">同步空间 ID</label><input id="rcSpace" class="input mono" placeholder="sp_..." /></div>
-      <div><label class="field-label">设备令牌（不要填主密码）</label><input id="rcTok" class="input mono" placeholder="keyfold-dev-token" /></div>
-    </div>
-    <label class="field-label">或粘贴备份文件 root-key.kfwrap 的内容（Base64）</label>
-    <textarea id="rcWrap" class="input mono" rows="2"></textarea>
+    <details id="rcOther" style="margin-top:12px">
+      <summary>${esc(t('backup.noFile'))}</summary>
+      <label class="field-label">恢复后的身份名称</label>
+      <input id="rcName" class="input" value="恢复的个人库" />
+      <label class="field-label">同步中心地址（用本机备份恢复时可留空）</label>
+      <input id="rcHubUrl" class="input mono" placeholder="https://nas.home.arpa:8443" />
+      <div class="grid-2" style="gap:8px">
+        <div><label class="field-label">同步空间 ID</label><input id="rcSpace" class="input mono" placeholder="sp_..." /></div>
+        <div><label class="field-label">设备令牌（不要填主密码）</label><input id="rcTok" class="input mono" placeholder="keyfold-dev-token" /></div>
+      </div>
+      <label class="field-label">或粘贴备份文件 root-key.kfwrap 的内容（Base64）</label>
+      <textarea id="rcWrap" class="input mono" rows="2"></textarea>
+    </details>
     <p id="rcErr" class="err-text"></p>
-    <button id="btnRcSubmit" class="btn primary lg" style="margin-top:8px">验证并恢复</button>
+    <button id="btnRcSubmit" class="btn primary lg" style="margin-top:8px" disabled>${esc(t('backup.restore'))}</button>
   `);
-  $('btnRcSubmit').addEventListener('click', async () => {
+  // The two sources are exclusive: opening the hub section means no file is used.
+  const ready = () => { $('btnRcSubmit').disabled = !backupPath && !$('rcOther').open; };
+  $('rcOther').addEventListener('toggle', () => {
+    if ($('rcOther').open) {
+      backupPath = null;
+      $('btnRcFile').textContent = t('backup.choose');
+    }
+    ready();
+  });
+  $('btnRcFile').addEventListener('click', async () => {
     $('rcErr').textContent = '';
     try {
-      await api('/api/identities/recover', {
-        displayName: $('rcName').value.trim(),
-        glyph: 'shield',
-        emergencyKit: $('rcKit').value.trim(),
-        masterPassword: $('rcPw').value,
-        endpointUrl: $('rcHubUrl').value.trim() || null,
-        spaceId: $('rcSpace').value.trim() || null,
-        authToken: $('rcTok').value.trim() || null,
-        wrappedRootBase64: $('rcWrap').value.trim() || null
-      });
+      const path = await api('/api/backup/choose', {});
+      if (!path || !$('btnRcFile')) return;
+      backupPath = path;
+      $('rcOther').open = false;
+      $('btnRcFile').textContent = path.split(/[\\/]/).pop();
+      ready();
+    } catch (e) { if ($('rcErr')) $('rcErr').textContent = e.message; }
+  });
+  $('btnRcSubmit').addEventListener('click', async () => {
+    $('rcErr').textContent = '';
+    $('btnRcSubmit').disabled = true;
+    const emergencyKit = $('rcKit').value.trim();
+    const masterPassword = $('rcPw').value;
+    try {
+      if (backupPath) {
+        await api('/api/backup/restore', { path: backupPath, emergencyKit, masterPassword });
+      } else {
+        await api('/api/identities/recover', {
+          displayName: $('rcName').value.trim(),
+          glyph: 'shield',
+          emergencyKit,
+          masterPassword,
+          endpointUrl: $('rcHubUrl').value.trim() || null,
+          spaceId: $('rcSpace').value.trim() || null,
+          authToken: $('rcTok').value.trim() || null,
+          wrappedRootBase64: $('rcWrap').value.trim() || null
+        });
+      }
+      const restored = backupPath ? t('backup.restored') : '保险库已恢复并解锁。';
       closeModal();
-      showToast('保险库已恢复并解锁。');
+      showToast(restored);
       await refreshAll();
-    } catch (e) { $('rcErr').textContent = e.message; }
+    } catch (e) {
+      $('rcErr').textContent = e.message;
+      ready();
+    }
   });
 }
 
 function openChangePasswordModal() {
   showModal(t('auth.changePassword'), `
-    <label class="field-label">当前主密码</label>
-    <input id="cpOld" type="password" class="input" />
-    <label class="field-label">新主密码</label>
-    <input id="cpNew" type="password" class="input" />
-    <label class="field-label">确认新主密码</label>
-    <input id="cpNew2" type="password" class="input" />
+    <label class="field-label" for="cpOld">${esc(t('auth.currentPassword'))}</label>
+    <input id="cpOld" type="password" class="input" autocomplete="current-password" />
+    <label class="field-label" for="cpNew">${esc(t('auth.newPassword'))}</label>
+    <input id="cpNew" type="password" class="input" autocomplete="new-password" aria-describedby="pwStrength" />
+    ${newPasswordMeter()}
+    <label class="field-label" for="cpNew2">${esc(t('auth.confirmPassword'))}</label>
+    <input id="cpNew2" type="password" class="input" autocomplete="new-password" placeholder="${esc(t('auth.confirmPasswordPlaceholder'))}" />
     <p id="cpErr" class="err-text"></p>
-    <button id="btnCpSave" class="btn primary lg" style="margin-top:8px">验证并更新主密码</button>
+    <button id="btnCpSave" class="btn primary lg" style="margin-top:8px">${esc(t('auth.changePassword'))}</button>
   `);
+  bindNewPassword($('cpNew'), $('cpNew2'), $('btnCpSave'), $('cpErr'), () => state.activeProfile?.displayName || '');
   $('btnCpSave').addEventListener('click', async () => {
-    if ($('cpNew').value !== $('cpNew2').value) { $('cpErr').textContent = '两次新密码不一致'; return; }
+    if ($('cpNew').value !== $('cpNew2').value) { $('cpErr').textContent = t('auth.errPwMismatch'); return; }
     try {
       await api('/api/identities/change-password', { currentPassword: $('cpOld').value, newPassword: $('cpNew').value });
       closeModal();
       showToast(t('auth.passwordChanged'));
-    } catch (e) { $('cpErr').textContent = e.message; }
+      await refreshAll();
+    } catch (e) {
+      if ($('cpErr')) $('cpErr').textContent = e.message; else showToast(e.message);
+    }
   });
 }
 
@@ -4514,13 +4631,13 @@ function settingsGroup(title, content) {
   return `<section class="settings-group"><h2>${esc(t(title))}</h2><div class="card tight">${content}</div></section>`;
 }
 
-function settingLabel(icon, title, hint = '') {
+function settingLabel(icon, title, hint = '', attention = false) {
   return `<span class="settings-icon">${ico(icon)}</span>
-    <span class="setting-label"><strong>${esc(t(title))}</strong>${hint ? `<small>${esc(hint)}</small>` : ''}</span>`;
+    <span class="setting-label"><strong>${esc(t(title))}</strong>${hint ? `<small${attention ? ' style="color:var(--pending)"' : ''}>${esc(hint)}</small>` : ''}</span>`;
 }
 
-function settingLink(icon, title, attrs, value = '', hint = '') {
-  return `<button type="button" class="setting-row" ${attrs}>${settingLabel(icon, title, hint)}
+function settingLink(icon, title, attrs, value = '', hint = '', attention = false) {
+  return `<button type="button" class="setting-row" ${attrs}>${settingLabel(icon, title, hint, attention)}
     <span class="setting-value">${esc(value)}${ico('chevronRight')}</span></button>`;
 }
 
@@ -4823,8 +4940,9 @@ $('sideIdentitySwitch').addEventListener('change', async (e) => {
 });
 $('btnSideCreateVault')?.addEventListener('click', () => openVaultEditorModal(null));
 $('sideSyncCard').addEventListener('click', async () => {
+  const local = state?.honestSyncState?.kind === 'localOnly';
   if (state?.conflicts?.length) nav = 'conflicts';
-  else selectSettingsPage('syncCenter');
+  else selectSettingsPage(local && state.backup?.remind ? 'identitySecurity' : 'syncCenter');
   await refreshAll();
 });
 document.querySelectorAll('.side-item[data-nav]').forEach((el) => {

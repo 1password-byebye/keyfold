@@ -377,6 +377,87 @@
   "autofill_usernameLabel": {
     "message": "Username"
   },
+  "backup_badKit": {
+    "message": "The emergency kit is not correct. Check all 14 groups."
+  },
+  "backup_changed": {
+    "message": "Last backup: {date}. Changed since then."
+  },
+  "backup_choose": {
+    "message": "Choose backup file"
+  },
+  "backup_damaged": {
+    "message": "This file is not a complete Keyfold backup and may be damaged. Nothing was changed."
+  },
+  "backup_exists": {
+    "message": "This identity is already on this device. Nothing was changed."
+  },
+  "backup_export": {
+    "message": "Export encrypted backup"
+  },
+  "backup_exportButton": {
+    "message": "Export"
+  },
+  "backup_exportHint": {
+    "message": "Includes every item and its history. Restoring also needs your master password and emergency kit, which are not in the file."
+  },
+  "backup_failed": {
+    "message": "The backup file could not be read or written. Check the location and free space, then try again."
+  },
+  "backup_insideVault": {
+    "message": "Save the backup outside the Keyfold data folder."
+  },
+  "backup_kit": {
+    "message": "14 groups on your emergency kit (KF1-…)"
+  },
+  "backup_last": {
+    "message": "Last backup: {date}"
+  },
+  "backup_localDamaged": {
+    "message": "Some records on this device cannot be read, so the backup would be incomplete. Nothing was exported."
+  },
+  "backup_missingParent": {
+    "message": "Some earlier versions are missing on this device. Finish syncing, then export again."
+  },
+  "backup_never": {
+    "message": "No backup yet"
+  },
+  "backup_newer": {
+    "message": "This backup was made by a newer version of Keyfold. Update Keyfold first."
+  },
+  "backup_noFile": {
+    "message": "No backup file? Restore from a sync hub"
+  },
+  "backup_onlyHere": {
+    "message": "Your data is only on this computer"
+  },
+  "backup_password": {
+    "message": "Master password at the time of the backup"
+  },
+  "backup_restore": {
+    "message": "Restore from backup"
+  },
+  "backup_restoreHint": {
+    "message": "Choose the backup file, then enter the master password you used at that time and your emergency kit. No network needed."
+  },
+  "backup_restored": {
+    "message": "All data is restored and unlocked."
+  },
+  "backup_saved": {
+    "message": "Backup saved: {name}. Keep it away from this computer and separate from your emergency kit."
+  },
+  "backup_sessionChanged": {
+    "message": "Keyfold was locked or switched identity. No backup was exported."
+  },
+  "backup_title": {
+    "message": "Backup"
+  },
+  "backup_tooLarge": {
+    "message": "The backup file is too large."
+  },
+  "backup_wrongSecret": {
+    "message": "The master password or emergency kit does not match this backup. Nothing was changed."
+  },
   "bridge_allow": {
     "message": "Allow"
   },
@@ -1515,7 +1596,7 @@
     "message": "Master Password (omitted from this PDF for security — write by hand after printing and store separately):"
   },
   "kit_pdfRecoveryHint": {
-    "message": "Offline recovery requires all three: 1) The 14-group Emergency Key above; 2) Your Master Password; 3) Your encrypted backup (Sync Hub or root-key.kfwrap)."
+    "message": "Offline recovery requires all three: 1) The 14-group Emergency Key above; 2) Your Master Password; 3) Your encrypted backup (.kfbackup file or Sync Hub)."
   },
   "kit_pdfSavedToast": {
     "message": "Emergency Kit PDF saved"
@@ -1564,6 +1645,33 @@
   },
   "lang_zhHant": {
     "message": "繁體中文"
+  },
+  "masterPassword_fair": {
+    "message": "Good enough. Longer is safer."
+  },
+  "masterPassword_good": {
+    "message": "Strong"
+  },
+  "masterPassword_guessable": {
+    "message": "Too easy to guess. Avoid common passwords, sequences, repeats and the identity name."
+  },
+  "masterPassword_hint": {
+    "message": "At least 12 characters. A few unrelated words are strong and easy to remember."
+  },
+  "masterPassword_missing": {
+    "message": "Characters still needed: {count}"
+  },
+  "masterPassword_strong": {
+    "message": "Very strong"
+  },
+  "masterPassword_suggest": {
+    "message": "Suggest a passphrase"
+  },
+  "masterPassword_tooShort": {
+    "message": "The master password needs at least 12 characters."
+  },
+  "masterPassword_weakNow": {
+    "message": "Your master password is weak. Consider changing it."
   },
   "migrate_busy": {
     "message": "An import is in progress. Try again when it finishes."

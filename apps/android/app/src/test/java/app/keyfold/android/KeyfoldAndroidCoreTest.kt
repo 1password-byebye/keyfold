@@ -17,6 +17,7 @@ import app.keyfold.android.core.KF_ERR_INVALID_SECRET_KEY
 import app.keyfold.android.core.KF_ERR_SCOPE_MISMATCH
 import app.keyfold.android.core.KeyfoldCryptoException
 import app.keyfold.android.core.LoginItem
+import app.keyfold.android.core.MasterPasswordStrength
 import app.keyfold.android.core.MigratedExtraFieldDTO
 import app.keyfold.android.core.MigratedFieldSectionDTO
 import app.keyfold.android.core.MigratedVaultItemDTO
@@ -218,6 +219,59 @@ class KeyfoldAndroidCoreTest {
             assertTrue(controller.verifiedEmergencyKit(password)?.profileName == "Fixture")
             controller.lockCurrentSession()
             assertTrue(controller.verifiedEmergencyKit(password) == null)
+        } finally {
+            controller.lockCurrentSession()
+            dir.deleteRecursively()
+        }
+    }
+
+    /** The rule guards new passwords only: an identity that already has a weak one keeps opening. */
+    @Test
+    fun newMasterPasswordsAreCheckedAndExistingOnesStillOpen() = runBlocking {
+        val dir = newTempDir("kf_master_password_rule")
+        val secrets = InMemorySecretStore()
+        val storage = EncryptedVaultStorage(dir)
+        val controller = VaultController(secrets, storage, deviceDisplayNameOverride = "Fixture")
+        suspend fun refused(block: suspend () -> Unit) {
+            val error = runCatching { block() }.exceptionOrNull()
+            assertEquals(VaultActionException.Kind.WEAK_MASTER_PASSWORD, (error as? VaultActionException)?.kind)
+        }
+        try {
+            assertEquals(MasterPasswordStrength(0, 12), RustCryptoCore.assessMasterPassword("", ""))
+            assertEquals(MasterPasswordStrength(1, 6), RustCryptoCore.assessMasterPassword("vT9#kq", ""))
+            assertEquals(MasterPasswordStrength(1, 0), RustCryptoCore.assessMasterPassword("password1234", ""))
+            assertFalse(RustCryptoCore.assessMasterPassword("zhangwei-8264", "ZhangWei").isAccepted)
+            assertEquals(4, RustCryptoCore.assessMasterPassword(RustCryptoCore.suggestMasterPassword(), "").level)
+
+            val strong = "synthetic-lantern-orchard"
+            for (password in listOf("vT9#kqLw2!x", "Password2024!", "Synthetic-2024")) {
+                refused { controller.createIdentity("Synthetic", IdentityGlyph.USER, password) }
+            }
+            assertTrue(controller.uiState.value.profiles.isEmpty())
+            val profile = controller.createIdentity("Synthetic", IdentityGlyph.USER, strong).profile
+            refused { controller.changeMasterPassword(strong, "qwertyuiop12") }
+            assertFalse(controller.shouldReplaceMasterPassword)
+
+            // Stand in for an identity created before the rule existed.
+            val secret = secrets.loadSecretKey(profile.vaultID)
+            val opened = RustCryptoCore.unwrapRootKey(
+                storage.loadWrappedRootKey(profile.spaceIDString), strong, secret, profile.vaultID
+            )
+            controller.lockCurrentSession()
+            storage.saveWrappedRootKey(
+                RustCryptoCore.wrapRootKey(
+                    rootKey = opened.rootKey, masterPassword = "1234", secretKey = secret,
+                    vaultId = profile.vaultID, generation = opened.generation
+                ),
+                profile.spaceIDString
+            )
+            assertTrue(controller.unlockSelectedIdentity("1234"))
+            assertTrue(controller.shouldReplaceMasterPassword)
+            controller.lockCurrentSession()
+            assertFalse(controller.shouldReplaceMasterPassword)
+            assertTrue(controller.unlockSelectedIdentity("1234"))
+            controller.changeMasterPassword("1234", strong)
+            assertFalse(controller.shouldReplaceMasterPassword)
         } finally {
             controller.lockCurrentSession()
             dir.deleteRecursively()
@@ -651,7 +705,7 @@ class KeyfoldAndroidCoreTest {
     fun testDeveloperCredentialsEncryptedRoundTripQuickCopyAndAutofillIsolation() = runBlocking {
         val dir = newTempDir("kf_android_dev_creds")
         val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")
-        controller.createIdentity("DevOps", IdentityGlyph.WORK, "dev-master-2026!")
+        controller.createIdentity("DevOps", IdentityGlyph.WORK, "synthetic-devops-phrase")
 
         // 1. Standard Web Login
         controller.saveLoginItem(
@@ -760,7 +814,7 @@ class KeyfoldAndroidCoreTest {
         // Lock & re-unlock from Rust KFR1 ciphertext on disk
         controller.lockCurrentSession()
         assertTrue(controller.uiState.value.items.isEmpty())
-        assertTrue(controller.unlockSelectedIdentity("dev-master-2026!"))
+        assertTrue(controller.unlockSelectedIdentity("synthetic-devops-phrase"))
         assertEquals(5, controller.uiState.value.items.size)
         val reloadedAk = controller.uiState.value.items.first { it.id == ak.id }
         assertEquals(VaultItemKind.API_CREDENTIAL, reloadedAk.resolvedItemKind)
@@ -1114,7 +1168,7 @@ class KeyfoldAndroidCoreTest {
         val devA = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dirA), deviceDisplayNameOverride = "Pixel A")
         val devB = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dirB), deviceDisplayNameOverride = "Pixel B")
         try {
-            val pw = "android-lifecycle-2026!"
+            val pw = "synthetic-cycle-phrase!"
             devA.createIdentity("Lifecycle", IdentityGlyph.USER, pw)
             val work = devA.createVault("Work", VaultIcon.WORK, VaultColor.EMERALD)
 
@@ -4970,7 +5024,7 @@ class KeyfoldAndroidCoreTest {
     @Test fun theCheckpointSeesForeignChangesAroundTheCommitsOwnWritesAndInTheVaultList() = runBlocking {
         val dir = newTempDir("kf_android_merge_checkpoint")
         val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir), deviceDisplayNameOverride = "Pixel 9")
-        controller.createIdentity("Checkpoint", IdentityGlyph.USER, "checkpoint-pw-123")
+        controller.createIdentity("Checkpoint", IdentityGlyph.USER, "synthetic-orchard-phrase")
         val vault = controller.uiState.value.vaults.single()
         // The store on its own, without an import holding the vault, so that foreign writes can land.
         val store = app.keyfold.android.core.VaultMergeStore(controller, controller.currentSessionEpoch())
@@ -5212,8 +5266,8 @@ class KeyfoldAndroidCoreTest {
                 EncryptedVaultStorage(dir),
                 deviceDisplayNameOverride = "Android R56"
             )
-            val pw1 = "r56-android-pw1!"
-            val pw2 = "r56-android-pw2!"
+            val pw1 = "synthetic-r56-phrase-1!"
+            val pw2 = "synthetic-r56-phrase-2!"
             val p1 = controller.createIdentity("Primary56", IdentityGlyph.SHIELD, pw1).profile
             controller.initiateSynologyBinding("https://nas.home.arpa:8443")
             controller.approveSynologyBinding()
@@ -6013,7 +6067,7 @@ class KeyfoldAndroidCoreTest {
         val dir = java.nio.file.Files.createTempDirectory("kf-and-f1131-protuser").toFile()
         try {
             val controller = VaultController(InMemorySecretStore(), EncryptedVaultStorage(dir))
-            controller.createIdentity("F1131", IdentityGlyph.SHIELD, "f1131-android-test-2026!")
+            controller.createIdentity("F1131", IdentityGlyph.SHIELD, "synthetic-fixture-f1131!")
             val epoch = controller.currentSessionEpoch()
             val cxf = """
                 {"version":{"major":1,"minor":0},"accounts":[{"id":"a","fullName":"Personal","items":[
@@ -6065,7 +6119,7 @@ class KeyfoldAndroidCoreTest {
         try {
             val storage = EncryptedVaultStorage(dir)
             val controller = VaultController(InMemorySecretStore(), storage)
-            controller.createIdentity("F1200", IdentityGlyph.SHIELD, "f1200-android-test-2026!")
+            controller.createIdentity("F1200", IdentityGlyph.SHIELD, "synthetic-fixture-f1200!")
             val reg = controller.registerPasskey(
                 rpId = "missing-pk.example",
                 originHost = "missing-pk.example",

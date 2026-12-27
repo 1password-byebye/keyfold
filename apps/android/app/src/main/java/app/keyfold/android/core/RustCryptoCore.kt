@@ -50,6 +50,14 @@ class KeyfoldCryptoException(val code: Int) : Exception(errorMessage(code)) {
     }
 }
 
+/**
+ * [level] is the number of filled bars: 0 empty, 1 not allowed, 2 fair, 3 good, 4 strong.
+ * Level 1 with nothing [missing] means easy to guess.
+ */
+data class MasterPasswordStrength(val level: Int, val missing: Int) {
+    val isAccepted: Boolean get() = level >= 2
+}
+
 enum class HistoryObserveResult {
     ALREADY_SEEN,
     SINGLE_HEAD,
@@ -142,6 +150,8 @@ internal object KeyfoldNative {
 
     @JvmStatic external fun generatePassword(length: Int, includeSymbols: Boolean): String
     @JvmStatic external fun generatePassphrase(wordCount: Int): String
+    @JvmStatic external fun assessMasterPassword(password: ByteArray, identityName: ByteArray): Int
+    @JvmStatic external fun suggestMasterPassword(): String
     @JvmStatic external fun computeTotpRaw(secretUtf8: ByteArray, unixTs: Long, period: Long, useSha256: Boolean): String
 
     @JvmStatic external fun historyNew(scope: ByteArray, checkpoint: ByteArray): Long
@@ -528,6 +538,19 @@ object RustCryptoCore {
 
     fun generatePassphrase(wordCount: Int = 4): String =
         KeyfoldNative.generatePassphrase(wordCount)
+
+    fun suggestMasterPassword(): String = KeyfoldNative.suggestMasterPassword()
+
+    /** The shared rule for a new master password. Unlocking and restoring never ask for it. */
+    fun assessMasterPassword(password: String, identityName: String): MasterPasswordStrength {
+        val pw = password.toByteArray(Charsets.UTF_8)
+        return try {
+            val found = KeyfoldNative.assessMasterPassword(pw, identityName.toByteArray(Charsets.UTF_8))
+            MasterPasswordStrength(level = found and 0xff, missing = found ushr 8)
+        } finally {
+            Arrays.fill(pw, 0)
+        }
+    }
 
     fun computeTotp(
         base32Secret: String,

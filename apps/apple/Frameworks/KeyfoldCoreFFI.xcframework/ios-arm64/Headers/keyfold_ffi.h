@@ -205,6 +205,11 @@ int32_t keyfold_session_fingerprint(
 /* ---- Password Generator & Offline TOTP ---- */
 int32_t keyfold_generate_password(size_t length, bool include_symbols, KeyfoldBuffer *out_utf8);
 int32_t keyfold_generate_passphrase(size_t word_count, KeyfoldBuffer *out_utf8);
+/* Strength of a new master password: 0 empty, 1 not allowed, 2 fair, 3 good, 4 strong, or a negative error.
+ * out_missing is the number of characters still needed; level 1 with 0 missing means easy to guess. */
+int32_t keyfold_master_password_assess(const uint8_t *password_utf8, size_t password_len,
+                                       const uint8_t *identity_utf8, size_t identity_len, uint32_t *out_missing);
+int32_t keyfold_master_password_suggest(KeyfoldBuffer *out_utf8);
 int32_t keyfold_compute_totp(
     const uint8_t *secret_utf8,
     size_t secret_len,
@@ -231,6 +236,20 @@ int32_t keyfold_record_supported(const uint8_t *data, size_t len);
 /* next_len == 0 returns the If-Match header. Otherwise return updated local history. */
 int32_t keyfold_wrap_history(const uint8_t *history, size_t history_len,
     const uint8_t *current, size_t current_len, const uint8_t *next, size_t next_len, KeyfoldBuffer *out);
+
+/* One-file encrypted backup (KFB1). Records are framed as u32 big-endian length + KFR1 bytes.
+ * KF_OK returns the result. 1 returns the locale key of a user-facing error in out
+ * (out_records for open). Open the wrap with the password and emergency kit first. */
+int32_t keyfold_backup_build(const uint8_t root[32], const uint8_t *wrap, size_t wrap_len, int64_t created_ms,
+    const uint8_t *name_utf8, size_t name_len, const uint8_t *glyph_utf8, size_t glyph_len,
+    const uint8_t *records, size_t records_len, KeyfoldBuffer *out);
+int32_t keyfold_backup_wrap(const uint8_t *file, size_t len, KeyfoldBuffer *out);
+int32_t keyfold_backup_open(const uint8_t *file, size_t len, const uint8_t root[32], int64_t *out_created_ms,
+    KeyfoldBuffer *out_name, KeyfoldBuffer *out_glyph, KeyfoldBuffer *out_records);
+/* 0 none, 1 never backed up, 2 outdated. A negative last_backup_ms means never. */
+int32_t keyfold_backup_reminder(bool has_records, bool other_copy, int64_t last_backup_ms, bool changed, int64_t now_ms);
+int32_t keyfold_backup_file_name(const uint8_t *identity_utf8, size_t identity_len,
+    const uint8_t *date_utf8, size_t date_len, KeyfoldBuffer *out);
 
 KeyfoldHistoryHandle *keyfold_history_new(const uint8_t scope[32], const uint8_t checkpoint[32]);
 void keyfold_history_free(KeyfoldHistoryHandle *handle);

@@ -644,6 +644,33 @@ pub extern "C" fn keyfold_generate_passphrase(
     })
 }
 
+/// Returns the strength level, 0 to 4, or a negative error. Levels below 2 are not allowed.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_master_password_assess(
+    password_utf8: *const u8, password_len: usize, identity_utf8: *const u8, identity_len: usize,
+    out_missing: *mut u32,
+) -> i32 {
+    ffi_guard(|| {
+        let password = unsafe { read_utf8(password_utf8, password_len)? };
+        let identity = unsafe { read_utf8(identity_utf8, identity_len)? };
+        if out_missing.is_null() {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        let found = keyfold_crypto::master_password::assess(password, identity);
+        unsafe { *out_missing = found.missing };
+        Ok(i32::from(found.level))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_master_password_suggest(out_utf8: *mut KeyfoldBuffer) -> i32 {
+    ffi_guard(|| {
+        let phrase = keyfold_crypto::master_password::suggest().map_err(map_err)?;
+        unsafe { write_buffer(out_utf8, phrase.as_bytes().to_vec())? };
+        Ok(KF_OK)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn keyfold_compute_totp(
     secret_utf8: *const u8,
@@ -1712,6 +1739,98 @@ pub extern "C" fn keyfold_wrap_history(
             wrap_history::record_change(history, current, next)
         };
         unsafe { write_buffer(out, result)? };
+        Ok(KF_OK)
+    })
+}
+
+/// Returned with the locale key of a user-facing error in the output buffer.
+const KF_BACKUP_REJECTED: i32 = 1;
+
+fn backup_result(
+    out: *mut KeyfoldBuffer, result: Result<Vec<u8>, keyfold_crypto::backup::BackupError>,
+) -> Result<i32, i32> {
+    let (code, bytes) = match result {
+        Ok(bytes) => (KF_OK, bytes),
+        Err(e) => (KF_BACKUP_REJECTED, e.key().as_bytes().to_vec()),
+    };
+    unsafe { write_buffer(out, bytes)? };
+    Ok(code)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn keyfold_backup_build(
+    root: *const u8, wrap: *const u8, wrap_len: usize, created_ms: i64,
+    name: *const u8, name_len: usize, glyph: *const u8, glyph_len: usize,
+    records: *const u8, records_len: usize, out: *mut KeyfoldBuffer,
+) -> i32 {
+    use keyfold_crypto::backup::{self, Info};
+    ffi_guard(|| {
+        let root = VaultRootKey::from_bytes(unsafe { read_fixed::<32>(root)? });
+        let wrap = unsafe { read_slice(wrap, wrap_len)? };
+        let info = Info {
+            created_ms,
+            name: unsafe { read_utf8(name, name_len)? }.to_owned(),
+            glyph: unsafe { read_utf8(glyph, glyph_len)? }.to_owned(),
+        };
+        let records = backup::records(unsafe { read_slice(records, records_len)? })
+            .ok_or(KF_ERR_MALFORMED_ENCODING)?;
+        backup_result(out, backup::build(&root, wrap, &info, &records))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_backup_wrap(file: *const u8, len: usize, out: *mut KeyfoldBuffer) -> i32 {
+    ffi_guard(|| {
+        let file = unsafe { read_slice(file, len)? };
+        backup_result(out, keyfold_crypto::backup::wrapped_root(file).map(<[u8]>::to_vec))
+    })
+}
+
+/// On rejection `out_records` holds the locale key and the other outputs stay untouched.
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_backup_open(
+    file: *const u8, len: usize, root: *const u8, out_created_ms: *mut i64,
+    out_name: *mut KeyfoldBuffer, out_glyph: *mut KeyfoldBuffer, out_records: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        if out_created_ms.is_null() || out_name.is_null() || out_glyph.is_null() || out_records.is_null() {
+            return Err(KF_ERR_NULL_POINTER);
+        }
+        let file = unsafe { read_slice(file, len)? };
+        let root = VaultRootKey::from_bytes(unsafe { read_fixed::<32>(root)? });
+        match keyfold_crypto::backup::open(file, &root) {
+            Ok(opened) => {
+                // SAFETY: all outputs were null-checked above.
+                unsafe {
+                    *out_created_ms = opened.info.created_ms;
+                    write_buffer(out_name, opened.info.name.into_bytes())?;
+                    write_buffer(out_glyph, opened.info.glyph.into_bytes())?;
+                }
+                backup_result(out_records, Ok(opened.frames.to_vec()))
+            }
+            Err(e) => backup_result(out_records, Err(e)),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_backup_reminder(
+    has_records: bool, other_copy: bool, last_backup_ms: i64, changed: bool, now_ms: i64,
+) -> i32 {
+    let last = (last_backup_ms >= 0).then_some(last_backup_ms);
+    keyfold_crypto::backup::reminder(has_records, other_copy, last, changed, now_ms) as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_backup_file_name(
+    identity: *const u8, identity_len: usize, date: *const u8, date_len: usize, out: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let identity = unsafe { read_utf8(identity, identity_len)? };
+        let date = unsafe { read_utf8(date, date_len)? };
+        let name = keyfold_crypto::backup::file_name(identity, date);
+        unsafe { write_buffer(out, name.into_bytes())? };
         Ok(KF_OK)
     })
 }

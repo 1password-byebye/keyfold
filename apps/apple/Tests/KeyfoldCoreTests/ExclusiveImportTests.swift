@@ -810,7 +810,7 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let vault = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dir))
-    _ = try await vault.createIdentity(displayName: "Browser", glyph: .shield, masterPassword: "test-browser-2026!")
+    _ = try await vault.createIdentity(displayName: "Browser", glyph: .shield, masterPassword: "synthetic-browser-fixture")
     let uri = "otpauth://totp/Bank:alice?secret=JBSWY3DPEHPK3PXP&algorithm=SHA256&digits=8&period=60"
     func save(_ raw: String) throws -> BrowserJSON {
         try vault.browserRequest(["op":"save_item", "itemKind":"login", "title":"Site", "domain":"site.example",
@@ -842,7 +842,7 @@ private func startHeldSync(on device: VaultController) async -> (hub: HeldHub, s
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let vault = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dir))
-    _ = try await vault.createIdentity(displayName: "Capture", glyph: .shield, masterPassword: "test-capture-2026!")
+    _ = try await vault.createIdentity(displayName: "Capture", glyph: .shield, masterPassword: "synthetic-capture-fixture")
     let left = "\u{e9}"
     let right = "e\u{301}"
     let passkey = try vault.registerPasskey(rpID: "site.example", userName: left, userHandle: Data([1]))

@@ -377,6 +377,87 @@
   "autofill_usernameLabel": {
     "message": "用户名"
   },
+  "backup_badKit": {
+    "message": "应急卡内容有误，请核对全部 14 组字符。"
+  },
+  "backup_changed": {
+    "message": "上次备份：{date}，之后有改动"
+  },
+  "backup_choose": {
+    "message": "选择备份文件"
+  },
+  "backup_damaged": {
+    "message": "这个文件不是完整的 Keyfold 备份，可能已损坏。没有改动任何数据。"
+  },
+  "backup_exists": {
+    "message": "这台设备上已有这个身份，没有改动任何数据。"
+  },
+  "backup_export": {
+    "message": "导出加密备份"
+  },
+  "backup_exportButton": {
+    "message": "导出"
+  },
+  "backup_exportHint": {
+    "message": "包含全部条目和历史。恢复时还需要主密码和应急卡，它们不在文件里。"
+  },
+  "backup_failed": {
+    "message": "无法读写备份文件，请检查位置和剩余空间后重试。"
+  },
+  "backup_insideVault": {
+    "message": "请把备份存到 Keyfold 数据文件夹以外的地方。"
+  },
+  "backup_kit": {
+    "message": "应急卡上的 14 组字符（KF1-…）"
+  },
+  "backup_last": {
+    "message": "上次备份：{date}"
+  },
+  "backup_localDamaged": {
+    "message": "本机有记录无法读取，备份会不完整，所以没有导出。"
+  },
+  "backup_missingParent": {
+    "message": "本机还缺少部分历史版本，请先完成同步，再导出备份。"
+  },
+  "backup_never": {
+    "message": "还没有备份"
+  },
+  "backup_newer": {
+    "message": "这个备份由更新版本的 Keyfold 创建，请先升级。"
+  },
+  "backup_noFile": {
+    "message": "没有备份文件？从同步中心恢复"
+  },
+  "backup_onlyHere": {
+    "message": "数据只在这台电脑上"
+  },
+  "backup_password": {
+    "message": "备份时的主密码"
+  },
+  "backup_restore": {
+    "message": "从备份恢复"
+  },
+  "backup_restoreHint": {
+    "message": "选择备份文件，再输入备份时的主密码和应急卡。不需要联网。"
+  },
+  "backup_restored": {
+    "message": "已恢复全部数据，并已解锁。"
+  },
+  "backup_saved": {
+    "message": "备份已保存：{name}。请把它和应急卡分开，存到这台电脑以外的地方。"
+  },
+  "backup_sessionChanged": {
+    "message": "已锁定或切换身份，没有导出备份。"
+  },
+  "backup_title": {
+    "message": "备份"
+  },
+  "backup_tooLarge": {
+    "message": "备份文件太大，无法处理。"
+  },
+  "backup_wrongSecret": {
+    "message": "主密码或应急卡和这个备份不匹配。没有改动任何数据。"
+  },
   "bridge_allow": {
     "message": "允许"
   },
@@ -1515,7 +1596,7 @@
     "message": "主密码（出于安全原因不写入此 PDF，打印后可手写记录在下方并单独封存）："
   },
   "kit_pdfRecoveryHint": {
-    "message": "离线恢复需要同时具备：1) 上方 14 组应急卡字符；2) 你设定的主密码；3) 加密备份（同步中心或 root-key.kfwrap）。"
+    "message": "离线恢复需要同时具备：1) 上方 14 组应急卡字符；2) 你设定的主密码；3) 加密备份（.kfbackup 备份文件或同步中心）。"
   },
   "kit_pdfSavedToast": {
     "message": "已保存应急卡 PDF"
@@ -1564,6 +1645,33 @@
   },
   "lang_zhHant": {
     "message": "繁體中文"
+  },
+  "masterPassword_fair": {
+    "message": "可以使用，再长一些更安全"
+  },
+  "masterPassword_good": {
+    "message": "强度良好"
+  },
+  "masterPassword_guessable": {
+    "message": "太容易猜。请避开常见密码、连续或重复的字符，以及身份名称。"
+  },
+  "masterPassword_hint": {
+    "message": "至少 12 个字符。几个不相关的词连起来，既安全又好记。"
+  },
+  "masterPassword_missing": {
+    "message": "还差 {count} 个字符"
+  },
+  "masterPassword_strong": {
+    "message": "强度很高"
+  },
+  "masterPassword_suggest": {
+    "message": "使用建议词组"
+  },
+  "masterPassword_tooShort": {
+    "message": "主密码至少要有 12 个字符。"
+  },
+  "masterPassword_weakNow": {
+    "message": "当前主密码强度不够，建议更换。"
   },
   "migrate_busy": {
     "message": "正在导入，请等导入完成后再操作"

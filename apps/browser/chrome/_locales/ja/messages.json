@@ -377,6 +377,87 @@
   "autofill_usernameLabel": {
     "message": "ユーザー名"
   },
+  "backup_badKit": {
+    "message": "緊急キットの内容が正しくありません。14 組すべてを確認してください。"
+  },
+  "backup_changed": {
+    "message": "前回のバックアップ：{date}（その後に変更あり）"
+  },
+  "backup_choose": {
+    "message": "バックアップファイルを選択"
+  },
+  "backup_damaged": {
+    "message": "このファイルは完全な Keyfold バックアップではなく、破損している可能性があります。データは変更されていません。"
+  },
+  "backup_exists": {
+    "message": "この ID はすでにこのデバイスにあります。データは変更されていません。"
+  },
+  "backup_export": {
+    "message": "暗号化バックアップを書き出す"
+  },
+  "backup_exportButton": {
+    "message": "書き出す"
+  },
+  "backup_exportHint": {
+    "message": "すべての項目と履歴を含みます。復元にはマスターパスワードと緊急キットも必要です。どちらもファイルには含まれません。"
+  },
+  "backup_failed": {
+    "message": "バックアップファイルを読み書きできません。保存場所と空き容量を確認して、もう一度お試しください。"
+  },
+  "backup_insideVault": {
+    "message": "Keyfold のデータフォルダ以外の場所に保存してください。"
+  },
+  "backup_kit": {
+    "message": "緊急キットの 14 組の文字（KF1-…）"
+  },
+  "backup_last": {
+    "message": "前回のバックアップ：{date}"
+  },
+  "backup_localDamaged": {
+    "message": "このデバイスに読み取れない記録があり、バックアップが不完全になるため、書き出しを中止しました。"
+  },
+  "backup_missingParent": {
+    "message": "このデバイスには一部の過去の版がありません。同期を完了してから、もう一度書き出してください。"
+  },
+  "backup_never": {
+    "message": "バックアップはまだありません"
+  },
+  "backup_newer": {
+    "message": "このバックアップは新しいバージョンの Keyfold で作成されました。先に更新してください。"
+  },
+  "backup_noFile": {
+    "message": "バックアップファイルがない場合は同期ハブから復元"
+  },
+  "backup_onlyHere": {
+    "message": "データはこのコンピューターにしかありません"
+  },
+  "backup_password": {
+    "message": "バックアップ時のマスターパスワード"
+  },
+  "backup_restore": {
+    "message": "バックアップから復元"
+  },
+  "backup_restoreHint": {
+    "message": "バックアップファイルを選び、作成時のマスターパスワードと緊急キットを入力してください。ネット接続は不要です。"
+  },
+  "backup_restored": {
+    "message": "すべてのデータを復元し、ロックを解除しました。"
+  },
+  "backup_saved": {
+    "message": "バックアップを保存しました：{name}。緊急キットとは別に、このコンピューター以外の場所に保管してください。"
+  },
+  "backup_sessionChanged": {
+    "message": "ロックまたは ID の切り替えがあったため、書き出しを中止しました。"
+  },
+  "backup_title": {
+    "message": "バックアップ"
+  },
+  "backup_tooLarge": {
+    "message": "バックアップファイルが大きすぎます。"
+  },
+  "backup_wrongSecret": {
+    "message": "マスターパスワードまたは緊急キットがこのバックアップと一致しません。データは変更されていません。"
+  },
   "bridge_allow": {
     "message": "許可"
   },
@@ -1515,7 +1596,7 @@
     "message": "マスターパスワード（安全のためPDFには記載しません。印刷後に手書きして別保管してください）："
   },
   "kit_pdfRecoveryHint": {
-    "message": "オフライン復旧には次の3つが必要です：1) 上記14組の緊急キー、2) マスターパスワード、3) 暗号化バックアップ（同期ハブまたは root-key.kfwrap）。"
+    "message": "オフライン復旧には次の3つが必要です：1) 上記14組の緊急キー、2) マスターパスワード、3) 暗号化バックアップ（.kfbackup ファイルまたは同期ハブ）。"
   },
   "kit_pdfSavedToast": {
     "message": "緊急キットPDFを保存しました"
@@ -1564,6 +1645,33 @@
   },
   "lang_zhHant": {
     "message": "繁體中文"
+  },
+  "masterPassword_fair": {
+    "message": "使用できます。長くするとさらに安全です"
+  },
+  "masterPassword_good": {
+    "message": "強度は良好です"
+  },
+  "masterPassword_guessable": {
+    "message": "推測されやすいパスワードです。よくあるパスワード、連続や繰り返しの文字、プロフィール名は避けてください。"
+  },
+  "masterPassword_hint": {
+    "message": "12 文字以上。関連のない単語をいくつかつなげると、安全で覚えやすくなります。"
+  },
+  "masterPassword_missing": {
+    "message": "あと {count} 文字必要です"
+  },
+  "masterPassword_strong": {
+    "message": "強度は十分に高いです"
+  },
+  "masterPassword_suggest": {
+    "message": "おすすめのフレーズを使う"
+  },
+  "masterPassword_tooShort": {
+    "message": "マスターパスワードは 12 文字以上にしてください。"
+  },
+  "masterPassword_weakNow": {
+    "message": "現在のマスターパスワードは強度が不足しています。変更をおすすめします。"
   },
   "migrate_busy": {
     "message": "インポート中です。完了してからもう一度お試しください。"

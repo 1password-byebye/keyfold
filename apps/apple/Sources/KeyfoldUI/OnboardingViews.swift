@@ -1,5 +1,9 @@
 import KeyfoldCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+import UniformTypeIdentifiers
+#endif
 
 /// Cold-launch Welcome screen matching `docs/design/ios/flows.js` (`screens.welcome`).
 public struct WelcomeView: View {
@@ -147,8 +151,8 @@ public struct CreateIdentityWizardView: View {
         self.onCompleted = onCompleted
     }
 
-    private var strengthLevel: Int {
-        min(4, masterPassword.count / 4)
+    private var strength: MasterPasswordStrength {
+        MasterPasswordStrength(masterPassword, identityName: displayName)
     }
 
     private var g3Expected: String {
@@ -318,37 +322,12 @@ public struct CreateIdentityWizardView: View {
                 passwordFieldRow(title: "确认主密码", placeholder: "再输入一次", text: $repeatPassword, revealed: $revealRepeat)
             }
 
-            // 4-bar meter (`passMeter`)
-            HStack(spacing: 6) {
-                ForEach(1...4, id: \.self) { n in
-                    Capsule()
-                        .fill(n <= strengthLevel ? Indigo21.brand : Indigo21.line)
-                        .frame(height: 5)
-                }
-                Text("\(masterPassword.count) 位")
-                    .font(.system(size: 13))
-                    .monospacedDigit()
-                    .foregroundStyle(Indigo21.sub)
-                    .padding(.leading, 4)
+            NewMasterPasswordMeter(strength: strength) { phrase in
+                masterPassword = phrase
+                repeatPassword = phrase
+                revealPass = true
             }
             .padding(.horizontal, 4)
-
-            Button {
-                if let phrase = try? RustCryptoCore.generatePassphrase(wordCount: 4) {
-                    masterPassword = phrase
-                    repeatPassword = phrase
-                    revealPass = true
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "dice")
-                    Text("使用建议词组")
-                }
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Indigo21.brand)
-            }
-            .buttonStyle(.plain)
-            .padding(.leading, 4)
 
             DesignCallout(
                 icon: "exclamationmark.triangle",
@@ -357,7 +336,9 @@ public struct CreateIdentityWizardView: View {
                 tone: .pending
             )
 
-            IndigoPrimaryButton("继续", isLoading: isWorking) {
+            IndigoPrimaryButton(
+                "继续", isLoading: isWorking, disabled: !strength.isAccepted || repeatPassword.isEmpty
+            ) {
                 Task { await createIdentityNow() }
             }
             .padding(.top, 14)
@@ -524,6 +505,54 @@ public struct CreateIdentityWizardView: View {
     }
 }
 
+/// Shows the core's verdict on a new master password, and offers a generated passphrase.
+struct NewMasterPasswordMeter: View {
+    let strength: MasterPasswordStrength
+    let onSuggest: (String) -> Void
+
+    private var message: String {
+        if strength.level == 0 { return kfTr("masterPassword.hint") }
+        if strength.missing > 0 { return kfTr("masterPassword.missing", ["count": "\(strength.missing)"]) }
+        switch strength.level {
+        case 4: return kfTr("masterPassword.strong")
+        case 3: return kfTr("masterPassword.good")
+        case 2: return kfTr("masterPassword.fair")
+        default: return kfTr("masterPassword.guessable")
+        }
+    }
+
+    private var tone: Color {
+        if strength.isAccepted { return Indigo21.ok }
+        return strength.level == 0 || strength.missing > 0 ? Indigo21.sub : Indigo21.pending
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(1...4, id: \.self) { n in
+                    Capsule()
+                        .fill(n > strength.level ? Indigo21.line : strength.isAccepted ? Indigo21.ok : Indigo21.pending)
+                        .frame(height: 5)
+                }
+            }
+            .accessibilityHidden(true)
+            Text(message)
+                .font(.system(size: 13))
+                .foregroundStyle(tone)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                if let phrase = try? RustCryptoCore.suggestMasterPassword() { onSuggest(phrase) }
+            } label: {
+                Label(kfTr("masterPassword.suggest"), systemImage: "dice")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Indigo21.brand)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 6)
+        }
+    }
+}
+
 /// Modify Master Password screen (`flows.js` `screens['change-password']`).
 public struct ChangeMasterPasswordView: View {
     @ObservedObject var vault: VaultController
@@ -538,6 +567,10 @@ public struct ChangeMasterPasswordView: View {
 
     public init(vault: VaultController) {
         self.vault = vault
+    }
+
+    private var strength: MasterPasswordStrength {
+        MasterPasswordStrength(newPassword, identityName: vault.activeProfile?.displayName ?? "")
     }
 
     public var body: some View {
@@ -570,6 +603,10 @@ public struct ChangeMasterPasswordView: View {
                                 Text("新主密码").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
                                 if revealNew {
                                     TextField("输入新主密码", text: $newPassword).font(.system(size: 16, design: .monospaced))
+                                        #if os(iOS)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        #endif
                                 } else {
                                     SecureField("输入新主密码", text: $newPassword).font(.system(size: 17))
                                 }
@@ -591,21 +628,12 @@ public struct ChangeMasterPasswordView: View {
                         .padding(.horizontal, 17).padding(.vertical, 13)
                     }
 
-                    Button {
-                        if let phrase = try? RustCryptoCore.generatePassphrase(wordCount: 4) {
-                            newPassword = phrase
-                            repeatPassword = phrase
-                            revealNew = true
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "dice")
-                            Text("使用建议词组")
-                        }
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Indigo21.brand)
+                    NewMasterPasswordMeter(strength: strength) { phrase in
+                        newPassword = phrase
+                        repeatPassword = phrase
+                        revealNew = true
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 4)
 
                     DesignCallout(
                         icon: "exclamationmark.triangle",
@@ -614,7 +642,10 @@ public struct ChangeMasterPasswordView: View {
                         tone: .pending
                     )
 
-                    IndigoPrimaryButton("确认修改", isLoading: isWorking) {
+                    IndigoPrimaryButton(
+                        "确认修改", isLoading: isWorking,
+                        disabled: oldPassword.isEmpty || !strength.isAccepted || repeatPassword.isEmpty
+                    ) {
                         Task { await submit() }
                     }
                 }
@@ -671,6 +702,10 @@ public struct RecoveryView: View {
     @State private var hubToken: String = "keyfold-dev-token"
     @State private var isWorking: Bool = false
     @State private var statusText: String?
+    #if os(macOS)
+    @State private var backupFile: URL?
+    @State private var usesHub = false
+    #endif
 
     public init(vault: VaultController? = nil) {
         self.vault = vault
@@ -681,122 +716,221 @@ public struct RecoveryView: View {
             ZStack(alignment: .bottom) {
                 Indigo21.bg.ignoresSafeArea()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("恢复保险库")
-                                .font(.system(size: 28, weight: .bold))
-                                .foregroundStyle(Indigo21.ink)
-                            Text("请准备好应急卡和主密码。恢复记录还需要加密备份或同步中心。")
-                                .font(.system(size: 16))
-                                .foregroundStyle(Indigo21.sub)
-                        }
-
-                        GroupedCard {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("恢复后的本机身份名称")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
-                                TextField("例如 Jianbo · 个人", text: $displayName)
-                                    .font(.system(size: 16))
-                            }
-                            .padding(.horizontal, 17).padding(.vertical, 13)
-
-                            InsetDivider()
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("应急卡上的字符（以 KF1- 开头）")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
-                                TextField("粘贴或输入 14 组应急卡字符", text: $emergencyKeyInput)
-                                    .font(.system(size: 15, design: .monospaced))
-                                    #if os(iOS)
-                                    .textInputAutocapitalization(.characters)
-                                    .autocorrectionDisabled()
-                                    #endif
-                            }
-                            .padding(.horizontal, 17).padding(.vertical, 13)
-
-                            InsetDivider()
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("对应主密码")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Indigo21.sub)
-                                SecureField("输入备份对应的主密码", text: $masterPassword)
-                                    .font(.system(size: 17))
-                            }
-                            .padding(.horizontal, 17).padding(.vertical, 13)
-                        }
-
-                        if vault != nil {
-                            Text("从同步中心恢复（可选）")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Indigo21.ink)
-
-                            GroupedCard {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("同步中心地址").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                    TextField("https://nas.home.arpa:8443 或 http://127.0.0.1:8443", text: $hubURL)
-                                        .font(.system(size: 14.5, design: .monospaced))
-                                        #if os(iOS)
-                                        .textInputAutocapitalization(.never)
-                                        .autocorrectionDisabled()
-                                        #endif
-                                }
-                                .padding(.horizontal, 17).padding(.vertical, 12)
-                                InsetDivider()
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("同步空间 ID（以 sp_ 开头）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                    TextField("sp_0123456789abcdef...", text: $spaceID)
-                                        .font(.system(size: 14.5, design: .monospaced))
-                                        #if os(iOS)
-                                        .textInputAutocapitalization(.never)
-                                        .autocorrectionDisabled()
-                                        #endif
-                                }
-                                .padding(.horizontal, 17).padding(.vertical, 12)
-                                InsetDivider()
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("设备令牌（不要填主密码）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
-                                    SecureField("KEYFOLD_AUTH_TOKEN", text: $hubToken)
-                                        .font(.system(size: 14.5, design: .monospaced))
-                                }
-                                .padding(.horizontal, 17).padding(.vertical, 12)
-                            }
-                        }
-
-                        DesignCallout(
-                            icon: "exclamationmark.triangle",
-                            title: "请核对备份时间",
-                            message: "备份里可能没有最新的更改。恢复后，请和另一台已配对的设备核对记录。",
-                            tone: .pending
-                        )
-
-                        IndigoPrimaryButton(
-                            hubURL.isEmpty ? "检查应急卡" : "从同步中心恢复",
-                            systemImage: "checkmark.shield",
-                            isLoading: isWorking
-                        ) {
-                            Task { await performRecovery() }
-                        }
+                    #if os(macOS)
+                    if usesHub {
+                        hubForm
+                    } else {
+                        fileForm
                     }
-                    .padding(Indigo21.gutter)
+                    #else
+                    hubForm
+                    #endif
                 }
 
                 if let statusText {
                     DesignToastBanner(statusText).padding(.bottom, 24)
                 }
             }
-            .navigationTitle("从备份恢复")
+            .navigationTitle(kfTr("backup.restore"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(kfTr("app.close")) { dismiss() }
                 }
             }
         }
+    }
+
+    #if os(macOS)
+    private var fileForm: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(kfTr("backup.restore")).font(.system(size: 28, weight: .bold)).foregroundStyle(Indigo21.ink)
+                Text(kfTr("backup.restoreHint")).font(.system(size: 16)).foregroundStyle(Indigo21.sub)
+            }
+            GroupedCard {
+                Button(action: chooseBackup) {
+                    HStack(spacing: 10) {
+                        Image(systemName: backupFile == nil ? "doc.badge.plus" : "checkmark.circle.fill")
+                        Text(backupFile?.lastPathComponent ?? kfTr("backup.choose")).lineLimit(2).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }
+                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(Indigo21.brand)
+                    .padding(.horizontal, 17).padding(.vertical, 15).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                InsetDivider()
+                field(kfTr("backup.kit")) {
+                    TextField(kfTr("backup.kit"), text: $emergencyKeyInput, prompt: Text(verbatim: "KF1-XXXX-XXXX-…"))
+                        .font(.system(size: 15, design: .monospaced))
+                }
+                InsetDivider()
+                field(kfTr("backup.password")) {
+                    SecureField(kfTr("backup.password"), text: $masterPassword, prompt: Text(verbatim: ""))
+                        .font(.system(size: 17))
+                }
+            }
+            IndigoPrimaryButton(
+                kfTr("backup.restore"), systemImage: "checkmark.shield", isLoading: isWorking,
+                disabled: backupFile == nil || emergencyKeyInput.isEmpty || masterPassword.isEmpty
+            ) {
+                Task { await restoreFile() }
+            }
+            Button(kfTr("backup.noFile")) { statusText = nil; usesHub = true }
+                .buttonStyle(.plain).font(.system(size: 14, weight: .semibold)).foregroundStyle(Indigo21.brand)
+                .frame(maxWidth: .infinity)
+                .disabled(isWorking)
+        }
+        .padding(Indigo21.gutter)
+    }
+
+    private func field(_ title: String, @ViewBuilder input: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+            input().labelsHidden()
+        }
+        .padding(.horizontal, 17).padding(.vertical, 13)
+    }
+
+    private func chooseBackup() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "kfbackup") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try VaultController.checkBackup(at: url)
+            backupFile = url
+            statusText = nil
+        } catch {
+            backupFile = nil
+            statusText = error.localizedDescription
+        }
+    }
+
+    private func restoreFile() async {
+        guard let vault, let backupFile else { return }
+        isWorking = true
+        statusText = nil
+        defer { isWorking = false }
+        do {
+            _ = try await vault.restoreBackup(
+                from: backupFile, emergencyKit: emergencyKeyInput, masterPassword: masterPassword
+            )
+            dismiss()
+        } catch {
+            statusText = error.localizedDescription
+        }
+    }
+    #endif
+
+    private var hubForm: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("恢复保险库")
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(Indigo21.ink)
+                Text("请准备好应急卡和主密码。恢复记录还需要加密备份或同步中心。")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Indigo21.sub)
+            }
+
+            GroupedCard {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("恢复后的本机身份名称")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Indigo21.sub)
+                    TextField("例如 Jianbo · 个人", text: $displayName)
+                        .font(.system(size: 16))
+                }
+                .padding(.horizontal, 17).padding(.vertical, 13)
+
+                InsetDivider()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("应急卡上的字符（以 KF1- 开头）")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Indigo21.sub)
+                    TextField("粘贴或输入 14 组应急卡字符", text: $emergencyKeyInput)
+                        .font(.system(size: 15, design: .monospaced))
+                        #if os(iOS)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        #endif
+                }
+                .padding(.horizontal, 17).padding(.vertical, 13)
+
+                InsetDivider()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("对应主密码")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Indigo21.sub)
+                    SecureField("输入备份对应的主密码", text: $masterPassword)
+                        .font(.system(size: 17))
+                }
+                .padding(.horizontal, 17).padding(.vertical, 13)
+            }
+
+            if vault != nil {
+                Text("从同步中心恢复（可选）")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Indigo21.ink)
+
+                GroupedCard {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("同步中心地址").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                        TextField("https://nas.home.arpa:8443 或 http://127.0.0.1:8443", text: $hubURL)
+                            .font(.system(size: 14.5, design: .monospaced))
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+                    }
+                    .padding(.horizontal, 17).padding(.vertical, 12)
+                    InsetDivider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("同步空间 ID（以 sp_ 开头）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                        TextField("sp_0123456789abcdef...", text: $spaceID)
+                            .font(.system(size: 14.5, design: .monospaced))
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            #endif
+                    }
+                    .padding(.horizontal, 17).padding(.vertical, 12)
+                    InsetDivider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("设备令牌（不要填主密码）").font(.system(size: 13)).foregroundStyle(Indigo21.sub)
+                        SecureField("KEYFOLD_AUTH_TOKEN", text: $hubToken)
+                            .font(.system(size: 14.5, design: .monospaced))
+                    }
+                    .padding(.horizontal, 17).padding(.vertical, 12)
+                }
+            }
+
+            DesignCallout(
+                icon: "exclamationmark.triangle",
+                title: "请核对备份时间",
+                message: "备份里可能没有最新的更改。恢复后，请和另一台已配对的设备核对记录。",
+                tone: .pending
+            )
+
+            IndigoPrimaryButton(
+                hubURL.isEmpty ? "检查应急卡" : "从同步中心恢复",
+                systemImage: "checkmark.shield",
+                isLoading: isWorking
+            ) {
+                Task { await performRecovery() }
+            }
+            #if os(macOS)
+            Button(kfTr("backup.choose")) { statusText = nil; usesHub = false }
+                .buttonStyle(.plain).font(.system(size: 14, weight: .semibold)).foregroundStyle(Indigo21.brand)
+                .frame(maxWidth: .infinity)
+                .disabled(isWorking)
+            #endif
+        }
+        .padding(Indigo21.gutter)
     }
 
     private func performRecovery() async {

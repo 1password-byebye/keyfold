@@ -920,6 +920,23 @@ fn test_hardened_desktop_ui_server_bootstrap_csrf_and_api_roundtrip() {
     let body: Value = serde_json::from_str(&r_ok.body).unwrap();
     assert_eq!(body["ok"], true);
 
+    let assess = |password: &str| -> Value {
+        let body = json!({ "password": password, "identityName": "WinUI测试身份" }).to_string();
+        let r = http_request(srv.port, "POST", "/api/master-password/assess", None, &auth_headers, Some(&body));
+        serde_json::from_str::<Value>(&r.body).unwrap()["data"].clone()
+    };
+    assert_eq!(assess("vT9#kq"), json!({ "level": 1, "missing": 6, "accepted": false }));
+    assert_eq!(assess("password1234"), json!({ "level": 1, "missing": 0, "accepted": false }));
+    let r_suggest = http_request(srv.port, "POST", "/api/master-password/suggest", None, &auth_headers, Some("{}"));
+    let suggested: Value = serde_json::from_str(&r_suggest.body).unwrap();
+    assert_eq!(assess(suggested["data"]["password"].as_str().unwrap())["level"], 4);
+    let r_weak = http_request(
+        srv.port, "POST", "/api/identities/create", None, &auth_headers,
+        Some(&json!({ "displayName": "Weak", "glyph": "work", "masterPassword": "password1234" }).to_string()),
+    );
+    assert_eq!(r_weak.status, 400);
+    assert_eq!(serde_json::from_str::<Value>(&r_weak.body).unwrap()["errorKey"], "masterPassword.guessable");
+
     let r_create = http_request(
         srv.port,
         "POST",
@@ -930,7 +947,7 @@ fn test_hardened_desktop_ui_server_bootstrap_csrf_and_api_roundtrip() {
             &json!({
                 "displayName": "WinUI测试身份",
                 "glyph": "work",
-                "masterPassword": "ui-test-password-1!"
+                "masterPassword": "synthetic-ui-phrase-1!"
             })
             .to_string(),
         ),
@@ -2663,7 +2680,7 @@ fn test_archive_recently_deleted_30_day_retention_http_api_and_p2p_sync() {
     let dir_b = TempVaultDir::new("kf-win-lifecycle-b");
     let dev_a = VaultController::open(dir_a.path().to_path_buf(), Some("WinA".into()), None).unwrap();
     let dev_b = VaultController::open(dir_b.path().to_path_buf(), Some("WinB".into()), None).unwrap();
-    let pw = "win-lifecycle-2026!";
+    let pw = "synthetic-win-cycle-4827";
 
     dev_a.create_identity("Lifecycle", IdentityGlyph::User, pw).unwrap();
     let keep = dev_a
@@ -5383,7 +5400,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         let r18_dir = TempVaultDir::new("win-r18-incomplete");
         let r18_vc = VaultController::open(r18_dir.path().to_path_buf(), Some("WinR18".into()), None).unwrap();
         let r18_receipt = r18_vc
-            .create_identity("R18Incomplete", IdentityGlyph::Shield, "R18Pass#2026!")
+            .create_identity("R18Incomplete", IdentityGlyph::Shield, "Synthetic#Fixture#R18")
             .unwrap();
         let (r18_item, _r18_pk, _) = r18_vc
             .register_passkey("r18-orphan.example", "r18-orphan.example", "R18", "u18", "U18", "dTE4", None)
@@ -5398,7 +5415,7 @@ fn windows_passkey_create_sign_cxf_roundtrip_and_import_rules() {
         // Remove parent revision so disk holds a dangling deletion child (incomplete DAG).
         std::fs::remove_file(space_objects.join(format!("{orig_oid}.kfobj"))).unwrap();
         r18_vc.lock_current_session();
-        r18_vc.unlock_selected_identity(None, "R18Pass#2026!").unwrap();
+        r18_vc.unlock_selected_identity(None, "Synthetic#Fixture#R18").unwrap();
         assert!(
             r18_vc.export_vault_as_cxf().is_err(),
             "Unlocking with missing parent MUST NOT cache digest or allow empty CXF export (`F377`)"
@@ -9168,7 +9185,7 @@ fn test_r53_windows_multi_otp_preserves_custom_field_label() {
     // while default labels (e.g. `"一次性验证码"`) do not emit a redundant `"OTP Label"`.
     let dir = TempVaultDir::new("win-r53-otp-label");
     let vc = VaultController::open(dir.path().to_path_buf(), Some("R53 Desk".into()), None).unwrap();
-    vc.create_identity("R53OtpLabel", IdentityGlyph::Shield, "r53-master-2026!").unwrap();
+    vc.create_identity("R53OtpLabel", IdentityGlyph::Shield, "synthetic-fixture-r53").unwrap();
 
     let two_named_otps = "otpauth://totp/Corp:alice?secret=JBSWY3DPEHPK3PXP\notpauth://totp/Corp:bob?secret=GEZDGNBVGY3TQOJQ";
     let saved_custom = vc
@@ -9308,7 +9325,7 @@ fn test_passkey_attach_preserves_protected_primary_username() {
 
     let dir = TempVaultDir::new("kf-win-f1131-protuser");
     let vc = VaultController::open(dir.path().to_path_buf(), Some("F1131 Desk".into()), None).unwrap();
-    vc.create_identity("F1131", IdentityGlyph::Shield, "f1131-windows-test-2026!").unwrap();
+    vc.create_identity("F1131", IdentityGlyph::Shield, "synthetic-fixture-f1131").unwrap();
 
     let cxf = r#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a","fullName":"Personal","items":[
         {"id":"p1","title":"Portal","scope":{"urls":["https://portal.example"]},"credentials":[
@@ -9377,7 +9394,7 @@ fn test_windows_secure_note_http_edit_preserves_omitted_password_and_exposes_sen
 
     let dir = TempVaultDir::new("kf-win-f1138-note-pw");
     let vc = VaultController::open(dir.path().to_path_buf(), Some("F1138 Desk".into()), None).unwrap();
-    vc.create_identity("F1138", IdentityGlyph::Shield, "f1138-windows-test-2026!").unwrap();
+    vc.create_identity("F1138", IdentityGlyph::Shield, "synthetic-fixture-f1138").unwrap();
 
     // Verify snapshot exposes core's single-source sentinel field ID (`F1141`).
     assert_eq!(
@@ -9578,4 +9595,140 @@ fn desktop_device_unlock_is_session_bound_and_requires_prior_enrollment() {
     assert!(!vault.is_unlocked());
     vault.unlock_selected_identity(None, "device-only-test!").unwrap();
     assert_eq!(change(&profile.id, epoch, false, 720), 400);
+}
+
+fn login(title: &str) -> SaveItemInput {
+    serde_json::from_value(json!({
+        "title": title, "domain": "backup.example", "username": title, "password": "synthetic-secret",
+    })).unwrap()
+}
+
+/// Reinstall: only the backup file, the emergency kit and the master password survive.
+#[test]
+fn test_backup_file_restores_everything_after_a_reinstall() {
+    let old_pc = TempVaultDir::new("kf-backup-old");
+    let new_pc = TempVaultDir::new("kf-backup-new");
+    let usb = TempVaultDir::new("kf-backup-usb");
+    let path = usb.path().join("copy.kfbackup");
+
+    let vc = VaultController::open(old_pc.path().to_path_buf(), Some("Old".into()), None).unwrap();
+    let receipt = vc.create_identity("Backup Owner", IdentityGlyph::Shield, "BackupPass#2026!").unwrap();
+    let kit = receipt.emergency_kit_string.clone();
+    let epoch = receipt.session_epoch;
+    assert!(!vc.snapshot().unwrap().backup.unwrap().remind, "nothing to lose yet");
+    let kept = vc.save_item(login("kept")).unwrap();
+    let mut edited = login("kept");
+    edited.existing_id = Some(kept.id.clone());
+    edited.password = "synthetic-secret-2".into();
+    vc.save_item(edited).unwrap();
+    let trashed = vc.save_item(login("trashed")).unwrap();
+    vc.delete_item(&trashed.id).unwrap();
+    let before = vc.snapshot().unwrap();
+    let status = before.backup.clone().unwrap();
+    assert!(status.remind && status.changed && status.last_at_ms.is_none());
+
+    assert_eq!(vc.export_backup(epoch + 1, &path).unwrap_err(), "backup.sessionChanged");
+    assert_eq!(vc.export_backup(epoch, &old_pc.path().join("x.kfbackup")).unwrap_err(), "backup.insideVault");
+    assert!(!path.exists());
+    assert_eq!(vc.export_backup(epoch, &usb.path().join("copy")).unwrap(), path);
+    assert!(vc.export_backup(epoch, &usb.path().join("copy")).is_err(), "must not replace a file nobody confirmed");
+    let status = vc.snapshot().unwrap().backup.unwrap();
+    assert!(!status.remind && !status.changed && status.last_at_ms.is_some());
+    let file = fs::read(&path).unwrap();
+    for secret in ["Backup Owner", "backup.example", "synthetic-secret", "BackupPass#2026!", kit.as_str()] {
+        assert!(!file.windows(secret.len()).any(|w| w == secret.as_bytes()));
+    }
+
+    // The same identity is still usable here, so an older copy must not replace it.
+    vc.change_master_password("BackupPass#2026!", "NewerPass#2026!").unwrap();
+    assert!(vc.snapshot().unwrap().backup.unwrap().changed, "the old backup needs the old password");
+    assert_eq!(vc.restore_backup(&path, &kit, "BackupPass#2026!").unwrap_err(), "backup.exists");
+    vc.lock_current_session();
+    assert!(vc.snapshot().unwrap().backup.is_none());
+    vc.unlock_selected_identity(None, "NewerPass#2026!").unwrap();
+    drop(vc);
+    drop(old_pc);
+
+    let fresh = VaultController::open(new_pc.path().to_path_buf(), Some("New".into()), None).unwrap();
+    let mut untouched = Vec::new();
+    walk_files(new_pc.path(), &mut untouched);
+    let refuse = |file: &Path, kit: &str, password: &str, expected: &str| {
+        assert_eq!(fresh.restore_backup(file, kit, password).unwrap_err(), expected);
+        let mut now = Vec::new();
+        walk_files(new_pc.path(), &mut now);
+        assert_eq!(now, untouched, "{expected} must not change anything");
+        assert!(fresh.snapshot().unwrap().profiles.is_empty());
+    };
+    refuse(&path, &kit, "wrong", "backup.wrongSecret");
+    refuse(&path, &SecretKey::generate().unwrap().to_emergency_kit_string(), "BackupPass#2026!", "backup.wrongSecret");
+    refuse(&path, "KF1-NOPE", "BackupPass#2026!", "backup.badKit");
+    refuse(&usb.path().join("absent"), &kit, "BackupPass#2026!", "backup.failed");
+    let bad = usb.path().join("bad.kfbackup");
+    let mut bytes = file.clone();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(&bad, bytes).unwrap();
+    refuse(&bad, &kit, "BackupPass#2026!", "backup.damaged");
+    fs::write(&bad, &file[..file.len() - 1]).unwrap();
+    refuse(&bad, &kit, "BackupPass#2026!", "backup.damaged");
+
+    let profile = fresh.restore_backup(&path, &kit, "BackupPass#2026!").unwrap();
+    assert_eq!((profile.display_name.as_str(), profile.glyph), ("Backup Owner", IdentityGlyph::Shield));
+    let after = fresh.snapshot().unwrap();
+    assert!(after.is_unlocked);
+    let content = |items: &[keyfold_windows::models::LoginItem]| serde_json::to_value(items).unwrap();
+    assert_eq!(content(&after.items), content(&before.items));
+    assert_eq!(content(&after.deleted_items), content(&before.deleted_items));
+    assert_eq!(serde_json::to_value(&after.vaults).unwrap(), serde_json::to_value(&before.vaults).unwrap());
+    let status = after.backup.unwrap();
+    assert!(!status.remind && !status.changed && status.last_at_ms.is_some());
+    fresh.save_item(login("after restore")).unwrap();
+    drop(fresh);
+
+    let again = VaultController::open(new_pc.path().to_path_buf(), Some("New".into()), None).unwrap();
+    again.unlock_selected_identity(None, "BackupPass#2026!").unwrap();
+    assert_eq!(again.snapshot().unwrap().items.len(), before.items.len() + 1);
+}
+
+/// The rule guards new passwords only: an identity that already has a weak one keeps opening.
+#[test]
+fn test_new_master_passwords_must_pass_the_shared_rule() {
+    use keyfold_crypto::{Argon2Params, SecretKey, WrappedRootKey};
+
+    let dir = TempVaultDir::new("kf-win-master-password-rule");
+    let vc = VaultController::open(dir.path().to_path_buf(), Some("Rule Desk".into()), None).unwrap();
+    let old = "synthetic-lantern-orchard";
+    for (password, reason) in [
+        ("vT9#kqLw2!x", "masterPassword.tooShort"),
+        ("Password2024!", "masterPassword.guessable"),
+        ("Synthetic-2024", "masterPassword.guessable"),
+    ] {
+        assert_eq!(vc.create_identity("Synthetic", IdentityGlyph::User, password).unwrap_err(), reason);
+    }
+    assert!(vc.snapshot().unwrap().profiles.is_empty());
+
+    let receipt = vc.create_identity("Synthetic", IdentityGlyph::User, old).unwrap();
+    assert_eq!(vc.change_master_password(old, "qwertyuiop12").unwrap_err(), "masterPassword.guessable");
+    assert!(!vc.snapshot().unwrap().weak_password);
+    vc.lock_current_session();
+    vc.unlock_selected_identity(None, old).unwrap();
+
+    // Stand in for an identity created before the rule existed.
+    let secret = SecretKey::from_emergency_kit_string(&receipt.emergency_kit_string).unwrap();
+    let wrap_path = dir.path().join("spaces").join(receipt.profile.space_id()).join("root-key.kfwrap");
+    let wrap = WrappedRootKey::from_bytes(&fs::read(&wrap_path).unwrap()).unwrap();
+    let root = wrap.open_with_password(old, &secret, wrap.vault_id).unwrap();
+    let weak = WrappedRootKey::seal_with_password(
+        &root, "1234", &secret, wrap.vault_id, wrap.key_generation, Argon2Params::RECOMMENDED,
+    ).unwrap();
+    vc.lock_current_session();
+    fs::write(&wrap_path, weak.to_bytes().unwrap()).unwrap();
+
+    vc.unlock_selected_identity(None, "1234").unwrap();
+    assert!(vc.snapshot().unwrap().weak_password);
+    vc.lock_current_session();
+    assert!(!vc.snapshot().unwrap().weak_password);
+    vc.unlock_selected_identity(None, "1234").unwrap();
+    vc.change_master_password("1234", old).unwrap();
+    assert!(!vc.snapshot().unwrap().weak_password);
 }

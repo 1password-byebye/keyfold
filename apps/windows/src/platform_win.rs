@@ -1064,3 +1064,53 @@ pub fn pick_migration_open_path(provider_id: &str) -> Result<Option<PathBuf>, St
         Err("请填写本地迁移文件的完整路径".to_string())
     }
 }
+
+/// Lets the user pick a backup file: where to save it when `save_as` proposes a name,
+/// otherwise which one to open. `save_as` comes from `keyfold_crypto::backup::file_name`,
+/// which leaves no character that either script could interpret.
+pub fn pick_backup_path(save_as: Option<&str>) -> Result<Option<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        let (class, name) = match save_as {
+            Some(name) => ("SaveFileDialog", name),
+            None => ("OpenFileDialog", ""),
+        };
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+            $d = New-Object System.Windows.Forms.{class}; \
+            $d.Title = 'Keyfold Backup'; \
+            $d.FileName = '{name}'; \
+            $d.Filter = 'Keyfold Backup (*.kfbackup)|*.kfbackup'; \
+            if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ \
+                [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($d.FileName))) \
+            }}"
+        );
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+            .output()
+            .map_err(|_| "backup.failed")?;
+        if !out.status.success() {
+            return Err("backup.failed".to_string());
+        }
+        decode_ps_base64_utf8_path(&out.stdout)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let script = match save_as {
+            Some(name) => format!("POSIX path of (choose file name default name \"{name}\")"),
+            None => "POSIX path of (choose file)".to_string(),
+        };
+        let out = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|_| "backup.failed")?;
+        let chosen = String::from_utf8(out.stdout).map_err(|_| "backup.failed")?;
+        let path = chosen.trim();
+        Ok((out.status.success() && !path.is_empty()).then(|| PathBuf::from(path)))
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = save_as;
+        Err("backup.failed".to_string())
+    }
+}

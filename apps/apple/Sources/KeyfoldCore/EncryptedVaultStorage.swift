@@ -507,6 +507,21 @@ public final class EncryptedVaultStorage: Sendable {
         try writeProtected(data, to: url)
     }
 
+    func loadLastBackup(spaceID: String) -> LastBackup? {
+        guard let url = try? spaceDir(for: spaceID).appendingPathComponent("backup-state.json"),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(LastBackup.self, from: data)
+    }
+
+    func saveLastBackup(_ last: LastBackup, spaceID: String) throws {
+        let url = try spaceDir(for: spaceID).appendingPathComponent("backup-state.json")
+        try writeProtected(JSONEncoder().encode(last), to: url)
+    }
+
+    func hasSpace(spaceID: String) -> Bool {
+        FileManager.default.fileExists(atPath: rootDirectory.appendingPathComponent("spaces/\(spaceID)").path)
+    }
+
     public func deleteSpace(spaceID: String) throws {
         let dir = rootDirectory
             .appendingPathComponent("spaces", isDirectory: true)

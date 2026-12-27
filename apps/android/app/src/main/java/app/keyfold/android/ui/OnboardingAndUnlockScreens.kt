@@ -28,6 +28,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import app.keyfold.android.core.CreatedIdentityReceipt
 import app.keyfold.android.core.IdentityGlyph
 import app.keyfold.android.core.IdentityProfile
+import app.keyfold.android.core.MasterPasswordStrength
 import app.keyfold.android.core.RustCryptoCore
 import app.keyfold.android.core.VaultController
 import app.keyfold.android.core.VaultUiState
@@ -390,14 +392,7 @@ fun CreateIdentityWizardScreen(
     var receipt by remember { mutableStateOf<CreatedIdentityReceipt?>(null) }
     var verifyGroup3 by remember { mutableStateOf("") }
 
-    val strengthScore = remember(password) {
-        var s = 0
-        if (password.length >= 10) s++
-        if (password.length >= 16) s++
-        if (password.any { it.isDigit() } && password.any { it.isLetter() }) s++
-        if (password.any { !it.isLetterOrDigit() } || password.count { it == '-' } >= 2) s++
-        s
-    }
+    val strength = remember(password, name) { RustCryptoCore.assessMasterPassword(password, name) }
 
     Column(
         modifier = Modifier
@@ -509,8 +504,9 @@ fun CreateIdentityWizardScreen(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it; errorMsg = null },
-                        label = { Text("主密码（建议 14 位以上或易记词组）") },
+                        label = { Text(kfTr("auth.masterPassword")) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             TextButton(onClick = { showPassword = !showPassword }) {
@@ -520,44 +516,19 @@ fun CreateIdentityWizardScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    // 4-bar strength meter
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        for (i in 1..4) {
-                            val activeColor = when {
-                                strengthScore <= 1 -> palette.danger
-                                strengthScore == 2 -> palette.pending
-                                else -> palette.ok
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(if (i <= strengthScore) activeColor else palette.line)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(
-                        onClick = {
-                            val gen = RustCryptoCore.generatePassphrase(4)
-                            password = gen
-                            confirmPassword = gen
-                            showPassword = true
-                            errorMsg = null
-                        }
-                    ) {
-                        GenerateLabel("生成易记的主密码", fontSize = 13f, weight = FontWeight.Normal)
+                    NewMasterPasswordMeter(strength) { phrase ->
+                        password = phrase
+                        confirmPassword = phrase
+                        showPassword = true
+                        errorMsg = null
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = confirmPassword,
                         onValueChange = { confirmPassword = it; errorMsg = null },
-                        label = { Text("再次确认主密码") },
+                        label = { Text(kfTr("auth.confirmPassword")) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -567,10 +538,15 @@ fun CreateIdentityWizardScreen(
                     Text(errorMsg!!, color = palette.danger, fontSize = 13.sp)
                 }
 
+                val mismatch = kfTr("auth.errPwMismatch")
                 IndigoPrimaryButton(
                     text = if (isCreating) kfTr("auth.creating") else "创建身份和应急卡",
-                    enabled = !isCreating && password.isNotEmpty() && password == confirmPassword
+                    enabled = !isCreating && strength.isAccepted && confirmPassword.isNotEmpty()
                 ) {
+                    if (password != confirmPassword) {
+                        errorMsg = mismatch
+                        return@IndigoPrimaryButton
+                    }
                     isCreating = true
                     errorMsg = null
                     scope.launch {
@@ -773,6 +749,7 @@ fun RecoveryScreen(
                 label = { Text("主密码") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -855,6 +832,43 @@ fun RecoveryScreen(
     }
 }
 
+/** Shows the core's verdict on a new master password, and offers a generated passphrase. */
+@Composable
+private fun NewMasterPasswordMeter(strength: MasterPasswordStrength, onSuggest: (String) -> Unit) {
+    val palette = LocalIndigo.current
+    val tone = when {
+        strength.isAccepted -> palette.ok
+        strength.level == 0 || strength.missing > 0 -> palette.sub
+        else -> palette.pending
+    }
+    val message = when {
+        strength.level == 0 -> kfTr("masterPassword.hint")
+        strength.missing > 0 -> kfTr("masterPassword.missing", "count" to strength.missing)
+        strength.level == 1 -> kfTr("masterPassword.guessable")
+        strength.level == 2 -> kfTr("masterPassword.fair")
+        strength.level == 3 -> kfTr("masterPassword.good")
+        else -> kfTr("masterPassword.strong")
+    }
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (i in 1..4) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(
+                        if (i > strength.level) palette.line else if (strength.isAccepted) palette.ok else palette.pending
+                    )
+            )
+        }
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(message, color = tone, fontSize = 13.sp, lineHeight = 18.sp)
+    TextButton(onClick = { onSuggest(RustCryptoCore.suggestMasterPassword()) }) {
+        GenerateLabel(kfTr("masterPassword.suggest"), fontSize = 13f, weight = FontWeight.Normal)
+    }
+}
+
 // MARK: - Change Master Password Screen
 
 @Composable
@@ -868,14 +882,19 @@ fun ChangeMasterPasswordScreen(
     var currentPw by remember { mutableStateOf("") }
     var newPw by remember { mutableStateOf("") }
     var confirmPw by remember { mutableStateOf("") }
+    var showNew by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    val identityName = controller.uiState.collectAsState().value.activeProfile?.displayName.orEmpty()
+    val strength = remember(newPw, identityName) { RustCryptoCore.assessMasterPassword(newPw, identityName) }
+    val newTransformation = if (showNew) VisualTransformation.None else PasswordVisualTransformation()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.bg)
             .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -898,6 +917,7 @@ fun ChangeMasterPasswordScreen(
                 onValueChange = { currentPw = it; err = null },
                 label = { Text("当前主密码") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -905,28 +925,42 @@ fun ChangeMasterPasswordScreen(
             OutlinedTextField(
                 value = newPw,
                 onValueChange = { newPw = it; err = null },
-                label = { Text("新主密码") },
+                label = { Text(kfTr("auth.newPassword")) },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = newTransformation,
                 modifier = Modifier.fillMaxWidth()
             )
+            Spacer(modifier = Modifier.height(10.dp))
+            NewMasterPasswordMeter(strength) { phrase ->
+                newPw = phrase
+                confirmPw = phrase
+                showNew = true
+                err = null
+            }
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = confirmPw,
                 onValueChange = { confirmPw = it; err = null },
-                label = { Text("确认新主密码") },
+                label = { Text(kfTr("auth.confirmPassword")) },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = newTransformation,
                 modifier = Modifier.fillMaxWidth()
             )
         }
 
         if (err != null) Text(err!!, color = palette.danger, fontSize = 13.sp)
 
+        val mismatch = kfTr("auth.errPwMismatch")
         IndigoPrimaryButton(
             text = if (busy) "正在更新…" else "保存新主密码",
-            enabled = !busy && currentPw.isNotEmpty() && newPw.isNotEmpty() && newPw == confirmPw
+            enabled = !busy && currentPw.isNotEmpty() && strength.isAccepted && confirmPw.isNotEmpty()
         ) {
+            if (newPw != confirmPw) {
+                err = mismatch
+                return@IndigoPrimaryButton
+            }
             busy = true
             err = null
             scope.launch {

@@ -824,6 +824,15 @@ public enum RustCryptoCore {
         return str
     }
 
+    public static func suggestMasterPassword() throws -> String {
+        var buf = KeyfoldBuffer(ptr: nil, len: 0, cap: 0)
+        try check(keyfold_master_password_suggest(&buf))
+        guard let phrase = String(data: takeDataAndFree(buf), encoding: .utf8) else {
+            throw KeyfoldCryptoError.malformedEncoding
+        }
+        return phrase
+    }
+
     public static func computeTotp(
         base32Secret: String,
         timestamp: UInt64 = UInt64(Date().timeIntervalSince1970),

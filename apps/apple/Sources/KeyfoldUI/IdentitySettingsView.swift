@@ -229,7 +229,10 @@ private struct IdentitySecurityView: View {
             if let profile = vault.activeProfile {
                 DeviceUnlockSettings(vault: vault)
                 SettingsGroup(title: kfTr("settings.protection")) {
-                    MobileSettingsLink(icon: "lock.rotation", title: kfTr("auth.changePassword")) {
+                    MobileSettingsLink(
+                        icon: "lock.rotation", title: kfTr("auth.changePassword"),
+                        subtitle: vault.shouldReplaceMasterPassword ? kfTr("masterPassword.weakNow") : nil
+                    ) {
                         ChangeMasterPasswordView(vault: vault)
                     }
                     InsetDivider(leading: 62)

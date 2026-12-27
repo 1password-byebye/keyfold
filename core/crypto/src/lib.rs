@@ -9,12 +9,14 @@
 //! - Face-to-face device pairing -> X-Wing HPKE (X25519 + ML-KEM-768 + SHA-256 + AES-256-GCM)
 //! - All secret buffers zeroize on drop and print `[REDACTED]` in `Debug`.
 
+pub mod backup;
 pub mod batch;
 pub mod codec;
 pub mod envelope;
 pub mod error;
 pub mod kdf;
 pub mod keys;
+pub mod master_password;
 pub mod pairing;
 pub mod passkey;
 pub mod password_gen;

@@ -688,6 +688,7 @@ class VaultActionException(val kind: Kind, override val message: String) : Excep
         DUPLICATE_USERNAME,
         DUPLICATE_IDENTITY_NAME,
         WRONG_CURRENT_PASSWORD,
+        WEAK_MASTER_PASSWORD,
         EMPTY_VAULT_NAME,
         DUPLICATE_VAULT_NAME,
         CANNOT_DELETE_LAST_VAULT,

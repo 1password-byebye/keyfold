@@ -5,6 +5,8 @@
 //! 2. The LAN direct `KFS1` TCP sync & X-Wing HPKE pairing server
 //! 3. The Windows Named Pipe / Unix Socket `KFNM1` Chrome Native Host encrypted bridge
 
+pub mod backup;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -12,6 +14,7 @@ use std::time::Instant;
 
 use base64ct::{Base64, Encoding};
 use keyfold_crypto::{
+    master_password,
     Argon2Params, DeviceId, KeyGeneration, RecordHeader, RecordKind, RecordParents, RevisionId,
     SealedRecord, SecretKey, TotpAlgorithm, VaultId, VaultRootKey, WrappedRootKey,
     compute_totp, fill_random, generate_passphrase, generate_random_password, session_lock,
@@ -219,6 +222,8 @@ pub struct VaultSnapshot {
     pub selected_profile_id: Option<String>,
     pub active_profile: Option<IdentityProfile>,
     pub honest_sync_state: HonestSyncState,
+    pub backup: Option<backup::BackupStatus>,
+    pub weak_password: bool,
     pub is_unlocked: bool,
     pub is_import_in_progress: bool,
     pub import_generation: u64,
@@ -290,12 +295,28 @@ pub struct CommittedMigrationSource {
     pub file_identity: Option<keyfold_migration::ExportFileIdentity>,
 }
 
+/// Everything needed to install an identity after its root key was opened.
+struct Recovered<'a> {
+    display_name: &'a str,
+    glyph: IdentityGlyph,
+    secret_key: &'a SecretKey,
+    wrap: &'a WrappedRootKey,
+    wrap_bytes: &'a [u8],
+    root_key: VaultRootKey,
+    hub: Option<SynologyHubConfig>,
+    /// Refuse records with gaps. A sync hub fills them in after this step.
+    require_complete: bool,
+    master_password: &'a str,
+}
+
 #[derive(Debug)]
 struct VaultState {
     profiles: Vec<IdentityProfile>,
     selected_profile_id: Option<String>,
     active_root_key: Option<VaultRootKey>,
     password_verified_at: i64,
+    /// The password typed for this session would not be accepted as a new one. Memory only.
+    weak_password: bool,
     auto_lock_minutes: i32,
     /// The last thing the user did here, in a paired browser or through an approved command.
     last_active: Instant,
@@ -512,6 +533,7 @@ impl VaultController {
                 selected_profile_id: selected,
                 active_root_key: None,
                 password_verified_at: 0,
+                weak_password: false,
                 auto_lock_minutes: session_lock::minutes(
                     std::fs::read_to_string(vault_dir.join(AUTO_LOCK_FILE)).ok()
                         .and_then(|saved| saved.trim().parse().ok()).unwrap_or(0)),
@@ -712,6 +734,8 @@ impl VaultController {
             selected_profile_id: st.selected_profile_id.clone(),
             active_profile: active,
             honest_sync_state: honest,
+            backup: backup::status(&self.storage, &st),
+            weak_password: st.active_root_key.is_some() && st.password_verified_at > 0 && st.weak_password,
             is_unlocked: st.active_root_key.is_some(),
             is_import_in_progress: st.current_import().is_some(),
             import_generation: st.import_generation,
@@ -1253,6 +1277,7 @@ impl VaultController {
         if master_password.is_empty() {
             return Err("请设置主密码".to_string());
         }
+        master_password::check(master_password, trimmed)?;
         {
             let st = self.lock_state()?;
             if st.profiles.iter().any(|p| p.display_name == trimmed) {
@@ -1320,6 +1345,7 @@ impl VaultController {
             st.active_root_key = Some(root_key);
             st.last_active = Instant::now();
             st.password_verified_at = device_unlock::now();
+            st.weak_password = false;
             st.session_epoch = st.session_epoch.wrapping_add(1);
             st.reset_preview_session();
             st.vaults.clear();
@@ -1799,6 +1825,7 @@ impl VaultController {
             st.password_verified_at = 0;
         } else {
             st.password_verified_at = device_unlock::now();
+            st.weak_password = password.is_some_and(|pw| master_password::check(pw, &profile.display_name).is_err());
             device_unlock::renew(dir, &vid, &root_key, &wrapped_bytes, st.password_verified_at);
         }
         st.browser_access.cancel();
@@ -1879,6 +1906,7 @@ impl VaultController {
             }
             (active_profile_from(&st).cloned().ok_or_else(|| "未选择身份".to_string())?, st.session_epoch)
         };
+        master_password::check(new_password, &profile.display_name)?;
         let vid = profile
             .vault_id_bytes()
             .ok_or_else(|| "VaultId 无效".to_string())?;
@@ -1912,6 +1940,7 @@ impl VaultController {
         self.storage.rewrap(&space_id, &existing_bytes, &out_bytes)?;
         let _ = device_unlock::remove(self.storage.root_dir(), &vid);
         st.password_verified_at = device_unlock::now();
+        st.weak_password = false;
         Ok(())
     }
 
@@ -5517,11 +5546,7 @@ impl VaultController {
             .open_with_password(master_password, &sk, VaultId(vid))
             .map_err(|_| "恢复失败，请确认主密码、应急卡和备份属于同一身份。".to_string())?;
 
-        self.storage.save_secret_key(&vid, &sk)?;
-        let mut dev_id = [0u8; 16];
-        fill_random(&mut dev_id).map_err(|_| "随机数生成失败".to_string())?;
-
-        let hub_cfg = synology_endpoint
+        let hub = synology_endpoint
             .filter(|e| !e.trim().is_empty())
             .map(|ep| SynologyHubConfig {
                 endpoint_url: ep.trim().to_string(),
@@ -5536,28 +5561,48 @@ impl VaultController {
             });
 
         let mut st = self.lock_state()?;
-        let existing_idx = st
-            .profiles
-            .iter()
-            .position(|p| p.vault_id_bytes() == Some(vid));
-        let profile = if let Some(idx) = existing_idx {
-            st.profiles
-                .get(idx)
-                .cloned()
-                .ok_or_else(|| "身份索引无效".to_string())?
+        self.install_recovered(&mut st, Recovered {
+            display_name: trimmed,
+            glyph,
+            secret_key: &sk,
+            wrap: &wrapped,
+            wrap_bytes: wrapped_root_bytes,
+            root_key,
+            hub,
+            require_complete: false,
+            master_password,
+        })
+    }
+
+    /// Installs an identity whose root key was just opened, and unlocks it. The profile
+    /// is published last, so a failure leaves no half-restored identity behind.
+    fn install_recovered(&self, st: &mut VaultState, r: Recovered<'_>) -> Result<IdentityProfile, String> {
+        let vid = r.wrap.vault_id.0;
+        let space_id = r.wrap.vault_id.to_space_id_string();
+        let generation = r.wrap.key_generation.get();
+        let reconstructed = reconstruct_vault_state(&r.root_key, &vid, generation, &space_id, &self.storage)?;
+        if r.require_complete && (reconstructed.missing_parent_hex.is_some() || reconstructed.vaults.is_empty()) {
+            return Err("backup.damaged".to_string());
+        }
+
+        let mut profiles = st.profiles.clone();
+        let profile = if let Some(existing) = profiles.iter().find(|p| p.vault_id_bytes() == Some(vid)) {
+            existing.clone()
         } else {
+            let mut dev_id = [0u8; 16];
             let mut discovery_key = [0u8; 32];
+            fill_random(&mut dev_id).map_err(|_| "随机数生成失败".to_string())?;
             fill_random(&mut discovery_key).map_err(|_| "随机数生成失败".to_string())?;
             let created = IdentityProfile {
                 id: Uuid::new_v4().to_string(),
                 vault_id_base64: Base64::encode_string(&vid),
-                display_name: trimmed.to_string(),
-                glyph,
-                key_generation: wrapped.key_generation.get(),
+                display_name: r.display_name.to_string(),
+                glyph: r.glyph,
+                key_generation: generation,
                 local_device_id_base64: Base64::encode_string(&dev_id),
                 created_at_ms: now_unix_ms(),
                 trusted_peers: Vec::new(),
-                synology_hub: hub_cfg,
+                synology_hub: r.hub,
                 last_peer_verified_at_ms: None,
                 last_peer_delivered_at_ms: None,
                 pending_peer_count: 0,
@@ -5571,34 +5616,28 @@ impl VaultController {
                 lan_discovery_key: Some(Base64::encode_string(&discovery_key)),
                 lan_links: BTreeMap::new(),
             };
-            st.profiles.push(created.clone());
+            profiles.push(created.clone());
             created
         };
 
-        let space_id = profile.space_id();
-        self.storage
-            .save_wrapped_root_key(&space_id, wrapped_root_bytes)?;
-        self.storage.save_profiles(&st.profiles)?;
+        self.storage.save_secret_key(&vid, r.secret_key)?;
+        self.storage.save_wrapped_root_key(&space_id, r.wrap_bytes)?;
+        self.storage.save_profiles(&profiles)?;
         let _ = device_unlock::remove(self.storage.root_dir(), &vid);
 
-        let reconstructed = reconstruct_vault_state(
-            &root_key,
-            &vid,
-            wrapped.key_generation.get(),
-            &space_id,
-            &self.storage,
-        )?;
+        st.profiles = profiles;
         st.browser_access.cancel();
         st.cli_access.invalidate_all();
-        st.active_root_key = Some(root_key);
+        st.active_root_key = Some(r.root_key);
         st.last_active = Instant::now();
         st.password_verified_at = device_unlock::now();
+        st.weak_password = master_password::check(r.master_password, &profile.display_name).is_err();
         st.session_epoch = st.session_epoch.wrapping_add(1);
         st.reset_preview_session();
         st.item_head_branches.clear();
         st.selected_profile_id = Some(profile.id.clone());
         st.last_objects_digest = reconstructed.objects_digest;
-        apply_reconstructed_state(&mut st, &space_id, reconstructed, &self.storage);
+        apply_reconstructed_state(st, &space_id, reconstructed, &self.storage);
         Ok(profile)
     }
 

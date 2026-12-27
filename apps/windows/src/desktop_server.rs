@@ -13,14 +13,14 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use base64ct::{Base64, Encoding};
-use keyfold_crypto::fill_random;
+use keyfold_crypto::{fill_random, master_password};
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -485,7 +485,7 @@ fn parse_json<T: DeserializeOwned>(req: &HttpRequest) -> Result<T, HttpResponse>
 fn api_result<T: serde::Serialize>(res: Result<T, String>) -> HttpResponse {
     match res {
         Ok(data) => HttpResponse::json_val(200, "OK", &json!({ "ok": true, "data": data })),
-        Err(err) if err.starts_with("sync.") || err.starts_with("shortcut.") || err == "extension.locked" || err == "settings.failed"
+        Err(err) if err.starts_with("sync.") || err.starts_with("backup.") || err.starts_with("masterPassword.") || err.starts_with("shortcut.") || err == "extension.locked" || err == "settings.failed"
             || matches!(err.as_str(), crate::device_unlock::FAILED | crate::device_unlock::SETUP
                 | crate::device_unlock::EXPIRED | "quick.passwordFirst")
             || err == crate::vault::INVALID_DATABASE_ADDRESS || err == crate::vault::INVALID_SERVER_ADDRESS => HttpResponse::json_val(
@@ -723,6 +723,17 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Ok(body) => handle_recover_identity(body, state),
             Err(r) => r,
         },
+        ("POST", "/api/backup/export") => match parse_json::<BackupExportReq>(req) {
+            Ok(body) => api_result(export_backup(body, state)),
+            Err(r) => r,
+        },
+        ("POST", "/api/backup/choose") => api_result(choose_backup()),
+        ("POST", "/api/backup/restore") => match parse_json::<BackupRestoreReq>(req) {
+            Ok(body) => api_result(state.vault.restore_backup(
+                Path::new(&body.path), &body.emergency_kit, &body.master_password,
+            )),
+            Err(r) => r,
+        },
         ("POST", "/api/vaults/create") => match parse_json::<CreateVaultReq>(req) {
             Ok(body) => api_result(state.vault.create_vault(
                 &body.name,
@@ -937,6 +948,16 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             ),
             Err(r) => r,
         },
+        ("POST", "/api/master-password/assess") => match parse_json::<AssessPasswordReq>(req) {
+            Ok(body) => {
+                let found = master_password::assess(&body.password, &body.identity_name);
+                api_result(Ok(json!({ "level": found.level, "missing": found.missing, "accepted": found.accepted() })))
+            }
+            Err(r) => r,
+        },
+        ("POST", "/api/master-password/suggest") => api_result(
+            master_password::suggest().map(|pw| json!({ "password": pw.as_str() })).map_err(|e| e.to_string()),
+        ),
         ("POST", "/api/domains/suggest") => match parse_json::<DomainSuggestReq>(req) {
             Ok(body) => {
                 let suggested = state.vault.suggest_platform_name(
@@ -1264,6 +1285,26 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
     }
 }
 
+/// `null` when the user closed the dialog.
+fn export_backup(body: BackupExportReq, state: &UiServerState) -> Result<Option<String>, String> {
+    let path = match body.target_path.map(PathBuf::from) {
+        Some(path) => Some(path),
+        None => platform_win::pick_backup_path(Some(&state.vault.backup_file_name(&body.date)?))?,
+    };
+    let Some(path) = path else { return Ok(None) };
+    let saved = state.vault.export_backup(body.session_epoch, &path)?;
+    Ok(Some(saved.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+}
+
+/// `null` when the user closed the dialog.
+fn choose_backup() -> Result<Option<String>, String> {
+    let path = platform_win::pick_backup_path(None)?;
+    if let Some(path) = &path {
+        crate::vault::backup::check_file(path)?;
+    }
+    Ok(path.map(|p| p.to_string_lossy().into_owned()))
+}
+
 fn handle_recover_identity(body: RecoverReq, state: &UiServerState) -> HttpResponse {
     let glyph = IdentityGlyph::from_raw(&body.glyph);
     if let Some(ep) = body.endpoint_url.filter(|s| !s.trim().is_empty()) {
@@ -1385,6 +1426,13 @@ struct SwitchReq {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct AssessPasswordReq {
+    password: String,
+    identity_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChangePwReq {
     current_password: String,
     new_password: String,
@@ -1399,6 +1447,23 @@ struct SaveEmergencyKitReq {
     space_label: Option<String>,
     identity_label: Option<String>,
     notes: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupExportReq {
+    session_epoch: u64,
+    #[serde(default)]
+    date: String,
+    target_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupRestoreReq {
+    path: String,
+    emergency_kit: String,
+    master_password: String,
 }
 
 #[derive(Deserialize)]

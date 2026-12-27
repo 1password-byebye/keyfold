@@ -493,6 +493,9 @@ public struct IdentityProfile: Identifiable, Codable, Sendable, Equatable {
         max(pendingPeerCount, pendingHubCount)
     }
 
+    /// Neither a paired device nor a sync hub is set up.
+    public var isOnlyOnThisDevice: Bool { honestSyncState == .localOnly && trustedPeers.isEmpty }
+
     public var honestSyncState: HonestSyncState {
         if let missing = missingParentHex {
             return .historyGapPaused(missingParentShortHex: missing)

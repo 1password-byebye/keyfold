@@ -195,6 +195,7 @@ struct MacSettingRow<Control: View>: View {
     let icon: String
     let title: String
     var hint: String? = nil
+    var hintColor: Color = Indigo21.sub
     @ViewBuilder var control: () -> Control
 
     var body: some View {
@@ -202,7 +203,7 @@ struct MacSettingRow<Control: View>: View {
             KeyfoldIconTile(icon, size: 32)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 14, weight: .semibold))
-                if let hint { Text(hint).font(.system(size: 12.5)).foregroundStyle(Indigo21.sub) }
+                if let hint { Text(hint).font(.system(size: 12.5)).foregroundStyle(hintColor) }
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -218,12 +219,13 @@ struct MacSettingLink: View {
     let icon: String
     let title: String
     var hint: String? = nil
+    var hintColor: Color = Indigo21.sub
     var value: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            MacSettingRow(icon: icon, title: title, hint: hint) {
+            MacSettingRow(icon: icon, title: title, hint: hint, hintColor: hintColor) {
                 HStack(spacing: 5) {
                     if let value { Text(value).font(.system(size: 13, weight: .medium)) }
                     Image(systemName: "chevron.right").font(.caption.bold())

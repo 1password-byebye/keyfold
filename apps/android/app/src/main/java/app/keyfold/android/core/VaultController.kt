@@ -78,6 +78,16 @@ class VaultController(
     private var catalogError: Exception? = null
     @Volatile private var passwordVerifiedAt = 0L
     internal val canConfigureQuickUnlock get() = passwordVerifiedAt > 0L
+    /** The password typed for this session would not be accepted as a new one. Memory only. */
+    @Volatile private var typedPasswordIsWeak = false
+    internal val shouldReplaceMasterPassword get() = passwordVerifiedAt > 0L && typedPasswordIsWeak
+
+    private fun requireStrongPassword(password: String, identityName: String) {
+        val found = RustCryptoCore.assessMasterPassword(password, identityName)
+        if (found.isAccepted) return
+        val reason = if (found.missing > 0) "masterPassword.tooShort" else "masterPassword.guessable"
+        throw VaultActionException(VaultActionException.Kind.WEAK_MASTER_PASSWORD, localizedText(reason))
+    }
     internal fun deviceUnlock(profile: IdentityProfile): DeviceUnlock? =
         appContext?.let { DeviceUnlock(it, profile.spaceIDString) }
 
@@ -1502,6 +1512,7 @@ class VaultController(
             throw VaultActionException(VaultActionException.Kind.DUPLICATE_IDENTITY_NAME, "请选择其他名称，以便区分身份")
         }
         if (masterPassword.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_PASSWORD)
+        requireStrongPassword(masterPassword, trimmed)
 
         lockCurrentSession()
         _uiState.update { it.copy(isBusy = true, lastErrorMessage = null) }
@@ -1548,6 +1559,7 @@ class VaultController(
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(rootKey)
             passwordVerifiedAt = QuickPolicy.now()
+            typedPasswordIsWeak = false
             Arrays.fill(rootKey, 0)
 
             _uiState.update {
@@ -1586,6 +1598,7 @@ class VaultController(
             throw VaultActionException(VaultActionException.Kind.LOCKED, "保险库已锁定，请先解锁")
         }
         if (newPassword.isEmpty()) throw KeyfoldCryptoException(KF_ERR_INVALID_PASSWORD)
+        requireStrongPassword(newPassword, profile.displayName)
         val epoch = currentSessionEpoch()
         val original = storage.loadWrappedRootKey(profile.spaceIDString)
 
@@ -1606,6 +1619,7 @@ class VaultController(
                 storage.rewrap(profile.spaceIDString, original, newEnvelope)
                 runCatching { deviceUnlock(profile)?.remove() }
                 passwordVerifiedAt = QuickPolicy.now()
+                typedPasswordIsWeak = false
             }
             _uiState.update { it.copy(isBusy = false) }
         } catch (e: Exception) {
@@ -1827,6 +1841,8 @@ class VaultController(
                     activeRootKey?.wipe()
                     activeRootKey = MutableSecretBox(rootKey)
                     passwordVerifiedAt = if (masterPassword != null) QuickPolicy.now() else 0L
+                    typedPasswordIsWeak = masterPassword != null &&
+                        !RustCryptoCore.assessMasterPassword(masterPassword, profile.displayName).isAccepted
                     if (masterPassword != null) runCatching { device?.renew(rootKey, wrappedEnvelope) }
                     Arrays.fill(rootKey, 0)
                     sessionEpoch.incrementAndGet()
@@ -3386,6 +3402,7 @@ class VaultController(
             activeRootKey?.wipe()
             activeRootKey = MutableSecretBox(rootKey)
             passwordVerifiedAt = QuickPolicy.now()
+            typedPasswordIsWeak = !RustCryptoCore.assessMasterPassword(masterPassword, profile.displayName).isAccepted
             Arrays.fill(rootKey, 0)
 
             _uiState.update {

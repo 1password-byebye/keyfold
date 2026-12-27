@@ -1513,7 +1513,7 @@ import Testing
 
     let devA = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirA))
     let devB = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dirB))
-    let pw = "lifecycle-master-2026!"
+    let pw = "synthetic-cycle-phrase!"
 
     let receipt = try await devA.createIdentity(displayName: "Lifecycle", glyph: .user, masterPassword: pw, requireBiometry: false)
     let workVault = try devA.createVault(name: "Work", icon: .work, color: .emerald)

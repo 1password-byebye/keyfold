@@ -588,6 +588,39 @@ Java_app_keyfold_android_core_KeyfoldNative_generatePassphrase(JNIEnv *env, jcla
     return buffer_to_jstring_and_free(env, out);
 }
 
+/* Returns level | missing characters << 8. */
+JNIEXPORT jint JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_assessMasterPassword(
+    JNIEnv *env, jclass clazz, jbyteArray passwordArr, jbyteArray identityArr
+) {
+    (void)clazz;
+    jbyte *password = (*env)->GetByteArrayElements(env, passwordArr, NULL);
+    jbyte *identity = (*env)->GetByteArrayElements(env, identityArr, NULL);
+    uint32_t missing = 0;
+    int32_t level = -1;
+    if (password != NULL && identity != NULL) {
+        level = keyfold_master_password_assess(
+            (const uint8_t *)password, (size_t)(*env)->GetArrayLength(env, passwordArr),
+            (const uint8_t *)identity, (size_t)(*env)->GetArrayLength(env, identityArr), &missing);
+    }
+    if (password != NULL) { (*env)->ReleaseByteArrayElements(env, passwordArr, password, JNI_ABORT); }
+    if (identity != NULL) { (*env)->ReleaseByteArrayElements(env, identityArr, identity, JNI_ABORT); }
+    if (level < 0) {
+        if (!(*env)->ExceptionCheck(env)) { throw_crypto_error(env, level); }
+        return 0;
+    }
+    return (jint)(missing << 8) | (jint)level;
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_suggestMasterPassword(JNIEnv *env, jclass clazz) {
+    (void)clazz;
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = keyfold_master_password_suggest(&out);
+    if (rc != KF_OK) { throw_crypto_error(env, rc); return NULL; }
+    return buffer_to_jstring_and_free(env, out);
+}
+
 /* Returns "<digits>|<remainingSeconds>" */
 JNIEXPORT jstring JNICALL
 Java_app_keyfold_android_core_KeyfoldNative_computeTotpRaw(

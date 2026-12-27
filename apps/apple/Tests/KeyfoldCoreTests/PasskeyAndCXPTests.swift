@@ -4953,7 +4953,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vault"))
     )
-    _ = try await vault.createIdentity(displayName: "R52", glyph: .shield, masterPassword: "r52-master-password!")
+    _ = try await vault.createIdentity(displayName: "R52", glyph: .shield, masterPassword: "synthetic-fixture-r52!")
     let reg = try vault.registerPasskey(
         rpID: "login.r52.example.",
         originHost: "login.r52.example.",
@@ -4980,7 +4980,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vault"))
     )
-    _ = try await vault.createIdentity(displayName: "R54", glyph: .shield, masterPassword: "r54-master-password!")
+    _ = try await vault.createIdentity(displayName: "R54", glyph: .shield, masterPassword: "synthetic-fixture-r54!")
     let defVault = try #require(vault.defaultVault)
     let profile = try #require(vault.activeProfile)
 
@@ -5479,7 +5479,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vault"))
     )
-    _ = try await vault.createIdentity(displayName: "R86", glyph: .shield, masterPassword: "r86-master-password!")
+    _ = try await vault.createIdentity(displayName: "R86", glyph: .shield, masterPassword: "synthetic-fixture-r86!")
 
     let cxf = """
     {"version":{"major":1,"minor":0},"accounts":[{"id":"a","fullName":"Personal","items":[
@@ -5517,7 +5517,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vaultA"))
     )
-    _ = try await vault.createIdentity(displayName: "R87CXP", glyph: .shield, masterPassword: "r87-master-password!")
+    _ = try await vault.createIdentity(displayName: "R87CXP", glyph: .shield, masterPassword: "synthetic-fixture-r87!")
     let vid = try #require(vault.defaultVault?.id)
     let profile = try #require(vault.activeProfile)
 
@@ -5584,7 +5584,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vaultB"))
     )
-    _ = try await freshVault.createIdentity(displayName: "R87Fresh", glyph: .user, masterPassword: "r87-master-password!")
+    _ = try await freshVault.createIdentity(displayName: "R87Fresh", glyph: .user, masterPassword: "synthetic-fixture-r87!")
     let freshVid = try #require(freshVault.defaultVault?.id)
     let rFresh = await freshVault.commitMigrationAsync(preview: roundtrip, dedupPolicy: .skip, vaultMode: .singleVault(freshVid))
     #expect(rFresh.importedCount == 7)
@@ -5603,7 +5603,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vault"))
     )
-    _ = try await vault.createIdentity(displayName: "R87Attach", glyph: .shield, masterPassword: "r87-master-password!")
+    _ = try await vault.createIdentity(displayName: "R87Attach", glyph: .shield, masterPassword: "synthetic-fixture-r87!")
     let vid = try #require(vault.defaultVault?.id)
 
     let cxf = """
@@ -5649,7 +5649,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vault"))
     )
-    _ = try await vault.createIdentity(displayName: "R88Edit", glyph: .shield, masterPassword: "r88-master-password!")
+    _ = try await vault.createIdentity(displayName: "R88Edit", glyph: .shield, masterPassword: "synthetic-fixture-r88!")
     let vid = try #require(vault.defaultVault?.id)
 
     let cxf = """
@@ -5712,7 +5712,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vault"))
     )
-    _ = try await vault.createIdentity(displayName: "R102", glyph: .shield, masterPassword: "r102-master-password!")
+    _ = try await vault.createIdentity(displayName: "R102", glyph: .shield, masterPassword: "synthetic-fixture-r102!")
 
     let srcFile = tempDir.appendingPathComponent("export1203.cxf")
     let cxf = Data(#"{"version":{"major":1,"minor":0},"accounts":[{"id":"a1","items":[{"id":"i1","title":"Keep Shred","scope":{"urls":["https://shred1203.example"]},"credentials":[{"type":"basic-auth","username":"alice","password":"pw-1203"}]}]}]}"#.utf8)
@@ -5759,7 +5759,7 @@ import Testing
         keychain: InMemoryKeychainStore(),
         storage: try EncryptedVaultStorage(rootDirectory: tempDir.appendingPathComponent("vault"))
     )
-    _ = try await vault.createIdentity(displayName: "R95CXP", glyph: .shield, masterPassword: "r95-master-password!")
+    _ = try await vault.createIdentity(displayName: "R95CXP", glyph: .shield, masterPassword: "synthetic-fixture-r95!")
     let profile = try #require(vault.activeProfile)
     let sshPem = "-----BEGIN OPENSSH PRIVATE KEY-----\nAPPLE-CXP-NON-SERVER-KEY\n-----END OPENSSH PRIVATE KEY-----"
     let sshPub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPPLE1170"
@@ -5922,7 +5922,7 @@ import Testing
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }
     let vault = VaultController(keychain: InMemoryKeychainStore(), storage: try EncryptedVaultStorage(rootDirectory: dir))
-    _ = try await vault.createIdentity(displayName: "Exchange", glyph: .shield, masterPassword: "exchange-master-2026!")
+    _ = try await vault.createIdentity(displayName: "Exchange", glyph: .shield, masterPassword: "synthetic-exchange-fixture")
     let source = #"""
     {"version":{"major":1,"minor":0},"accounts":[{"items":[{"title":"Orders",
       "scope":{"urls":["mysql://prod.example/Orders","mysql://test.example/Orders"]},

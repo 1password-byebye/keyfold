@@ -286,7 +286,11 @@ private fun IdentitySecurityScreen(
     SettingsList {
         DeviceUnlockSettings(controller, profile)
         SettingsGroup(kfTr("settings.protection")) {
-            SettingsRow(KeyfoldIcons.LockRotation, kfTr("auth.changePassword"), onClick = onChangePassword)
+            SettingsRow(
+                KeyfoldIcons.LockRotation, kfTr("auth.changePassword"),
+                subtitle = if (controller.shouldReplaceMasterPassword) kfTr("masterPassword.weakNow") else null,
+                onClick = onChangePassword
+            )
             SettingsDivider()
             SettingsRow(KeyfoldIcons.Lock, kfTr("settings.autoLock"), kfTr("settings.background"))
             SettingsDivider()
