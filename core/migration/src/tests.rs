@@ -8332,6 +8332,11 @@ fn r50_damaged_containers_seedless_otp_split_fields_identity_and_perf() {
     // Move previewed file away and place a distinct file with IDENTICAL bytes at `orig`.
     std::fs::rename(&orig, &moved).unwrap();
     std::fs::write(&orig, payload).unwrap();
+    // The portable Windows identity is made of timestamps. NTFS gives a file recreated under the
+    // same name the old creation time, and both writes can land in one clock tick, so set a
+    // distinct write time instead of relying on how much time passed.
+    let later = std::fs::metadata(&moved).unwrap().modified().unwrap() + std::time::Duration::from_secs(2);
+    std::fs::OpenOptions::new().write(true).open(&orig).unwrap().set_modified(later).unwrap();
     let err = shred_verified_for_core_test(&orig, Some(&sha), Some(id), 1024 * 1024)
         .unwrap_err();
     assert!(
