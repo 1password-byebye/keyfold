@@ -232,13 +232,16 @@
     },
     "ios": {
       "badge": "App Store",
+      "badgeTestFlight": "TestFlight",
       "desc": "iPhone 和 iPad 版本通过 Apple App Store 分发，支持系统自动填充。",
+      "descTestFlight": "iPhone 和 iPad 测试版通过 Apple TestFlight 分发，支持系统自动填充。",
       "list": [
         "需要 iOS 18 或 iPadOS 18 及更高版本",
         "Secret Key 保存在本机钥匙串，不随 iCloud 同步",
         "可用 Face ID 或 Touch ID 快速解锁"
       ],
       "btn": "前往 App Store",
+      "btnTestFlight": "加入 TestFlight 测试",
       "note": "仅通过 App Store 分发"
     },
     "synology": {

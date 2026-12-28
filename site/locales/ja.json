@@ -232,13 +232,16 @@
     },
     "ios": {
       "badge": "App Store",
+      "badgeTestFlight": "TestFlight",
       "desc": "iPhone 版と iPad 版は Apple の App Store で配布し、システムの自動入力に対応します。",
+      "descTestFlight": "iPhone 版と iPad 版のベータは Apple の TestFlight で配布し、システムの自動入力に対応します。",
       "list": [
         "iOS 18 または iPadOS 18 以降が必要です",
         "Secret Key はこの端末のキーチェーンに保存し、iCloud では同期しません",
         "Face ID または Touch ID ですばやくロック解除"
       ],
       "btn": "App Store で開く",
+      "btnTestFlight": "TestFlight に参加",
       "note": "App Store でのみ配布"
     },
     "synology": {

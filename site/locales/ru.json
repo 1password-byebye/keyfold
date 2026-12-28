@@ -232,13 +232,16 @@
     },
     "ios": {
       "badge": "App Store",
+      "badgeTestFlight": "TestFlight",
       "desc": "Версии для iPhone и iPad распространяются через Apple App Store и поддерживают системное автозаполнение.",
+      "descTestFlight": "Бета-версия для iPhone и iPad распространяется через Apple TestFlight и поддерживает системное автозаполнение.",
       "list": [
         "Требуется iOS 18 или iPadOS 18 и новее",
         "Secret Key хранится в связке ключей устройства и не синхронизируется с iCloud",
         "Быстрая разблокировка по Face ID или Touch ID"
       ],
       "btn": "Открыть App Store",
+      "btnTestFlight": "Открыть в TestFlight",
       "note": "Только через App Store"
     },
     "synology": {

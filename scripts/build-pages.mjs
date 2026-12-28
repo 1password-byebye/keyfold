@@ -21,6 +21,7 @@
  *   --site-url <url>        Public URL of the site, used for canonical/hreflang links.
  *                           Defaults to https://<owner>.github.io/<repo>/ (env KEYFOLD_SITE_URL).
  *   --app-store-url <url>   App Store listing for the iPhone / iPad card (env KEYFOLD_APP_STORE_URL).
+ *   --testflight-url <url>  TestFlight public invite link for iPhone / iPad (env KEYFOLD_TESTFLIGHT_URL).
  */
 
 import crypto from "node:crypto";
@@ -31,6 +32,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
 const SITE_SRC = path.join(ROOT_DIR, "site");
+const DEFAULT_TESTFLIGHT_URL = "https://testflight.apple.com/join/qK1ZpC9m";
 
 function parseArgs(argv) {
   const opts = {
@@ -40,6 +42,10 @@ function parseArgs(argv) {
     fixtures: null,
     siteUrl: process.env.KEYFOLD_SITE_URL || "",
     appStoreUrl: process.env.KEYFOLD_APP_STORE_URL || "",
+    testflightUrl:
+      process.env.KEYFOLD_TESTFLIGHT_URL !== undefined
+        ? process.env.KEYFOLD_TESTFLIGHT_URL
+        : DEFAULT_TESTFLIGHT_URL,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -55,6 +61,8 @@ function parseArgs(argv) {
       opts.siteUrl = argv[++i];
     } else if (arg === "--app-store-url" && argv[i + 1]) {
       opts.appStoreUrl = argv[++i];
+    } else if (arg === "--testflight-url" && argv[i + 1] !== undefined) {
+      opts.testflightUrl = argv[++i];
     }
   }
 
@@ -67,6 +75,10 @@ function parseArgs(argv) {
   // Only ever link to a real App Store listing; anything else leaves the card without a link.
   if (!/^https:\/\/apps\.apple\.com\/[A-Za-z0-9._~\/?=&%-]+$/.test(opts.appStoreUrl)) {
     opts.appStoreUrl = "";
+  }
+  // Only ever link to a real Apple TestFlight public invite URL.
+  if (!/^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9._~\/?=&%-]+$/.test(opts.testflightUrl)) {
+    opts.testflightUrl = "";
   }
   return opts;
 }
@@ -755,6 +767,22 @@ function renderDownloads(ctx, latest, recent) {
       `<a class="btn btn-secondary" href="${escapeHtml(assets.synology_armv8.url)}">${icon("download")}${sized(d.synology.btnArm, assets.synology_armv8)}</a>`,
   ].filter(Boolean);
 
+  const iosButtons = [];
+  if (opts.appStoreUrl) {
+    iosButtons.push(
+      `<a class="btn" href="${escapeHtml(opts.appStoreUrl)}">${escapeHtml(d.ios.btn)} ${icon("external", "icon-inline")}</a>`
+    );
+  }
+  if (opts.testflightUrl) {
+    const cls = opts.appStoreUrl ? "btn btn-secondary" : "btn";
+    iosButtons.push(
+      `<a class="${cls}" href="${escapeHtml(opts.testflightUrl)}">${escapeHtml(d.ios.btnTestFlight)} ${icon("external", "icon-inline")}</a>`
+    );
+  }
+  const iosCopy = !opts.appStoreUrl && opts.testflightUrl
+    ? { ...d.ios, badge: d.ios.badgeTestFlight, desc: d.ios.descTestFlight }
+    : d.ios;
+
   const cards = [
     renderDownloadCard(ctx, {
       platform: "macos",
@@ -776,9 +804,9 @@ function renderDownloads(ctx, latest, recent) {
       platform: "ios",
       iconName: "phone",
       name: "iPhone / iPad",
-      copy: d.ios,
-      buttons: opts.appStoreUrl
-        ? `<a class="btn" href="${escapeHtml(opts.appStoreUrl)}">${escapeHtml(d.ios.btn)} ${icon("external", "icon-inline")}</a>`
+      copy: iosCopy,
+      buttons: iosButtons.length > 0
+        ? iosButtons.join("\n          ")
         : `<span class="btn btn-disabled">${escapeHtml(d.ios.note)}</span>`,
       assets: [],
     }),

@@ -22,7 +22,7 @@
 - **文案在 `site/locales/<语言>.json`**。以 `zh-Hans.json` 为准，其他语言缺少键、多出键或占位符（如 `{tag}`）不一致时，构建直接失败。
 - **样式和脚本**在 `site/style.css` 与 `site/site.js`。页面不依赖脚本也能完整浏览，脚本只负责记住访客选过的语言、复制校验值和标出当前设备对应的安装包。
 - **旧链接仍然有效**：`privacy.html#en` 和 `./#en` 会跳转到英文页面。App Store Connect 里的英文链接可以直接改填 `en/privacy.html` 和 `en/#support`。
-- **iPhone / iPad 的 App Store 链接**通过 `--app-store-url` 或环境变量 `KEYFOLD_APP_STORE_URL` 传入，未设置时卡片只显示文字提示。使用自定义域名时用 `--site-url` 或 `KEYFOLD_SITE_URL` 指定站点地址。
+- **iPhone / iPad 的下载链接**：默认展示公开 TestFlight 测试链接（可通过 `--testflight-url` 或 `KEYFOLD_TESTFLIGHT_URL` 覆盖，传空值可隐藏）；正式上架后通过 `--app-store-url` 或环境变量 `KEYFOLD_APP_STORE_URL` 传入 App Store 链接。使用自定义域名时用 `--site-url` 或 `KEYFOLD_SITE_URL` 指定站点地址。
 
 本地预览（不访问 GitHub API，用一份 Release 样例数据）：
 
@@ -151,7 +151,7 @@ ASC_API_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_<Key ID>.p8
 ./scripts/upload-ios-testflight.sh --skip-upload
 
 # 指定版本号或跳过 Rust 核心重建，并在处理完成后写入测试说明/加入指定测试组
-./scripts/upload-ios-testflight.sh --version 1.0 --skip-core --whats-new "修复同步与备份问题" --group "外部测试"
+./scripts/upload-ios-testflight.sh --version 1.0 --skip-core --whats-new "修复同步与备份问题" --group "Public Beta"
 ```
 
 归档、导出产物与日志保存在 `dist/ios/`（已忽略提交）。如要长期提升 `MARKETING_VERSION`，请修改 `apps/apple/project.yml` 后在 `apps/apple/` 执行 `xcodegen generate`。

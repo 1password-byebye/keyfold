@@ -232,13 +232,16 @@
     },
     "ios": {
       "badge": "App Store",
+      "badgeTestFlight": "TestFlight",
       "desc": "The iPhone and iPad apps are distributed through the Apple App Store and support system AutoFill.",
+      "descTestFlight": "The iPhone and iPad beta is distributed through Apple TestFlight and supports system AutoFill.",
       "list": [
         "Requires iOS 18 or iPadOS 18 or later",
         "The Secret Key is kept in this device's Keychain and is not synced with iCloud",
         "Unlock quickly with Face ID or Touch ID"
       ],
       "btn": "Open the App Store",
+      "btnTestFlight": "Join TestFlight Beta",
       "note": "Distributed only through the App Store"
     },
     "synology": {
