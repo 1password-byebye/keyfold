@@ -19,6 +19,8 @@ iOS 主屏幕的深色与着色图标由标准版去掉底板后重新着色，�
 
 macOS 使用 Icon Composer 文档 `apps/apple/KeyfoldMac/App/AppIcon.icon`，指纹和锁孔分为两层。macOS 26 及以上由系统渲染液态玻璃效果，以及浅色、深色、着色和透明四种外观。深色外观为 `#1A2130` 至 `#05080F` 的底，指纹以 `#DCE8FC` 为基色并由系统自动加渐变，锁孔用 `#3D7FFF`。macOS 15 的兜底图标由 actool 从同一文件生成，原 `AppIcon.appiconset` 不再参与 Mac 构建。新增或改名图层后，在 `apps/apple` 下运行 `xcodegen generate` 更新工程。
 
+Mac 安装窗口的背景是放大的指纹浮雕，底色从 `#B6CCEF` 过渡至 `#FAFCFF`。应用图标落在锁孔的位置，`#1865FA` 箭头指向「应用程序」。Finder 在背景图上总是用黑字写文件名，深色模式也一样，所以底色保持浅色。图片不能跟随系统语言，因此不放文字。窗口大小和图标位置在 [`scripts/dmg-layout.mjs`](../scripts/dmg-layout.mjs) 中定义，修改后重新生成资源。
+
 ## 更新资源
 
 编辑 `keyfold.svg`、`keyfold-small.svg`、`keyfold-wordmark.svg`，以及 `keyfold-locked.svg` 和 `keyfold-locked-small.svg` 这五份母版。保留指纹、锁孔和底板的路径 ID。在仓库根目录运行以下命令，Sharp 只用于生成资源。
@@ -30,4 +32,4 @@ NODE_PATH="$tools_dir/node_modules" node scripts/generate-icons.mjs
 NODE_PATH="$tools_dir/node_modules" node scripts/generate-icons.mjs --check
 ```
 
-生成器同步导出横版和透明底 SVG、Apple 与 Android 应用内资源、Apple 启动图标、Windows ICO、浏览器扩展和群晖资源。iOS 使用不透明方形底图，macOS 保留透明边距。Android 自适应图标的底色在 `ic_launcher_background.xml` 中定义，调整底色时同步更新该渐变。
+生成器同步导出横版和透明底 SVG、Apple 与 Android 应用内资源、Apple 启动图标、Mac 安装窗口背景、Windows ICO、浏览器扩展和群晖资源。iOS 使用不透明方形底图，macOS 保留透明边距。Android 自适应图标的底色在 `ic_launcher_background.xml` 中定义，调整底色时同步更新该渐变。

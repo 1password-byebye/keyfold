@@ -143,6 +143,8 @@ macOS 不上架 Mac App Store，采用 DMG 直接分发。应用内更新要求�
 
 在本机运行 `scripts/build-mac-dmg.sh` 时不要求这些，未设置证书时使用 ad-hoc 签名。
 
+安装窗口的大小、图标位置和背景由 [`scripts/dmg-layout.mjs`](../scripts/dmg-layout.mjs) 写入 DMG，需要 Node.js。它不经过 Finder，构建机无需登录桌面或授权控制。背景图的设计和生成见[品牌说明](../brand/README.md)。
+
 ---
 
 ## 发版操作步骤

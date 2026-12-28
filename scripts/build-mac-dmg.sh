@@ -206,14 +206,36 @@ echo "  ✓ Verified bundled browser extension: $APP_DEST/Contents/Resources/Bro
 
 echo "==> [4/4] Creating compressed DMG at $DMG_PATH..."
 rm -f "$DMG_PATH"
-hdiutil create \
-  -volname "Keyfold" \
-  -srcfolder "$STAGE_DIR" \
-  -ov \
-  -format UDZO \
-  "$DMG_PATH"
+mkdir "$STAGE_DIR/.background"
+tiffutil -cathidpicheck "$ROOT_DIR/deploy/macos/background.png" "$ROOT_DIR/deploy/macos/background@2x.png" \
+  -out "$STAGE_DIR/.background/background.tiff"
+cp "$APP_DEST/Contents/Resources/AppIcon.icns" "$STAGE_DIR/.VolumeIcon.icns"
 
-rm -rf "$STAGE_DIR"
+# The window layout and the flag for the volume icon can only be set on a mounted, writable volume.
+DRAFT_PATH="$OUT_DIR/draft.dmg"
+DRAFT_MOUNT="$OUT_DIR/draft"
+
+detach_draft() {
+  local delay
+  # Spotlight or a virus scanner may still be reading the new volume.
+  for delay in 1 2 4 8; do
+    hdiutil detach "$DRAFT_MOUNT" && return
+    sleep "$delay"
+  done
+  hdiutil detach "$DRAFT_MOUNT" -force
+}
+
+hdiutil create -volname "Keyfold" -srcfolder "$STAGE_DIR" -fs HFS+ -format UDRW -ov "$DRAFT_PATH"
+hdiutil attach "$DRAFT_PATH" -nobrowse -noautoopen -mountpoint "$DRAFT_MOUNT"
+trap detach_draft EXIT
+node "$ROOT_DIR/scripts/dmg-layout.mjs" "$DRAFT_MOUNT"
+test -f "$DRAFT_MOUNT/.DS_Store"
+SetFile -a C "$DRAFT_MOUNT"
+trap - EXIT
+detach_draft
+
+hdiutil convert "$DRAFT_PATH" -format UDZO -o "$DMG_PATH"
+rm -rf "$STAGE_DIR" "$DRAFT_PATH"
 
 if [ -n "$SIGN_IDENTITY" ]; then
   echo "==> Signing DMG..."

@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { APP, APPLICATIONS, WINDOW } from './dmg-layout.mjs'
 
 const sharp = createRequire(import.meta.url)('sharp')
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -102,6 +103,49 @@ await write(`${iconDoc}/icon.json`, JSON.stringify({
   }],
   'supported-platforms': { squares: ['macOS'] },
 }, null, 2) + '\n')
+
+// The window of the Mac disk image, for normal and Retina screens. The app icon sits where the
+// keyhole of the enlarged fingerprint would be, and the ridges end before the Applications folder.
+// Finder writes the icon names in black on any picture, in dark mode too, so it stays light. It has
+// no text because it cannot follow the language of the system.
+const { width, height } = WINDOW
+const zoom = 2.45
+const corner = [APP.x - 128 * zoom, APP.y - 122 * zoom]
+const sweep = (id, stops, space = '') => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x2="1" y2=".4" gradientTransform="${space}scale(${width} ${height})">
+${stops.map(([offset, color, opacity = 1]) => `      <stop offset="${offset}" stop-color="${color}" stop-opacity="${opacity}"/>`).join('\n')}
+    </linearGradient>`
+// The ridges are opaque and take on the color of the backdrop. A fading mask leaves faint stripes.
+const onRidges = `scale(${1 / zoom}) translate(${corner.map(offset => -offset).join(' ')}) `
+const backdrop = scale => `<svg xmlns="http://www.w3.org/2000/svg" width="${width * scale}" height="${height * scale}" viewBox="0 0 ${width} ${height}">
+  <defs>
+    ${sweep('bg', [[0, '#b6ccef'], [.5, '#dce8fc'], [1, '#fafcff']])}
+    ${sweep('ridge', [[.4, '#dfe9fb'], [.7, '#e8f0fd'], [1, '#fafcff']], onRidges)}
+    ${sweep('light', [[.4, '#fff', .55], [.7, '#fff', 0]], onRidges)}
+    ${sweep('shade', [[.4, '#5f86c6', .4], [.7, '#5f86c6', 0]], onRidges)}
+    <linearGradient id="shaft" gradientUnits="userSpaceOnUse" x1="-49" x2="48" y2="0">
+      <stop stop-color="#1865fa" stop-opacity="0"/>
+      <stop offset=".6" stop-color="#1865fa"/>
+    </linearGradient>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation=".9"/>
+    </filter>
+    <path id="print" d="${pathData('print')}"/>
+  </defs>
+  <rect width="${width}" height="${height}" fill="url(#bg)"/>
+  <g transform="translate(${corner.join(' ')}) scale(${zoom})" fill="none" stroke-width="${ridgeWidth}" stroke-linecap="round">
+    <use href="#print" y="1" stroke="url(#shade)" filter="url(#soft)"/>
+    <use href="#print" y="-.35" stroke="url(#light)"/>
+    <use href="#print" stroke="url(#ridge)"/>
+  </g>
+  <g transform="translate(${(APP.x + APPLICATIONS.x) / 2} ${APP.y})" fill="none" stroke="#1865fa" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-46 0H48" stroke="url(#shaft)"/>
+    <path d="M32 -16L48 0L32 16"/>
+  </g>
+</svg>`
+for (const [suffix, scale] of [['', 1], ['@2x', 2]]) {
+  await write(`deploy/macos/background${suffix}.png`, await sharp(Buffer.from(backdrop(scale)))
+    .removeAlpha().withIccProfile('srgb').png({ compressionLevel: 9 }).toBuffer())
+}
 
 // Native views use the same artwork without launcher margins. The freestanding
 // mark also supplies the alpha mask for white and Android themed variants.
