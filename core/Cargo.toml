@@ -5,6 +5,7 @@ members = [
     "crypto",
     "migration",
     "shortcuts",
+    "update",
     "ffi",
     "native-host",
     "cli",

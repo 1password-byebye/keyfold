@@ -38,7 +38,7 @@ Keyfold 群晖原生套件（`.spk`）将零 unsafe Rust 编写的 [keyfold-sync
 - `keyfold-sync-<版本>-armv8.spk`
 - `SHA256SUMS.txt`
 
-用 `KEYFOLD_SPK_VERSION`（例如 `0.1.0-0004`）指定版本。每次更新请提高末尾的编号，DSM 才会按升级处理。
+用 `KEYFOLD_SPK_VERSION`（例如 `0.1.0-0004`）指定版本。每次更新请提高末尾的编号，DSM 才会按升级处理。正式发布的编号[由标签算出](../../docs/release-workflow.md#版本号)。
 
 ## 在群晖 DSM 中安装与配置
 
@@ -52,6 +52,23 @@ Keyfold 群晖原生套件（`.spk`）将零 unsafe Rust 编写的 [keyfold-sync
    忘记密码时，可以在升级套件的向导里设置新密码。
 5. 在客户端打开「同步设备」，填写反向代理的 HTTPS 地址并点「申请接入」。在管理台「设备」中找到核对码相同的申请，点「批准」，客户端随后自动开始同步。申请只能访问该设备当前的保险库，7 天未处理会自动移除。也可以在管理台生成令牌，手动填到客户端。
 
+## 更新
+
+添加套件来源后，套件中心会提示新版本并负责安装。套件本身不联网检查，也不能更新自己。
+
+1. 打开 **套件中心 → 设置 → 套件来源**，点 **新增**。名称填 `Keyfold`，位置填适合这台 NAS 的地址。管理台的 **设置 → 软件更新** 也会显示这个地址。
+
+   | 机型 | 预览版 | 正式版 |
+   | --- | --- | --- |
+   | Intel / AMD（x86_64） | `https://1password-byebye.github.io/keyfold/synology/preview/x86_64.json` | `https://1password-byebye.github.io/keyfold/synology/stable/x86_64.json` |
+   | ARM64（armv8） | `https://1password-byebye.github.io/keyfold/synology/preview/armv8.json` | `https://1password-byebye.github.io/keyfold/synology/stable/armv8.json` |
+
+2. 有新版本时，在套件中心里点 **更新** 并完成向导。加密数据、已接入的设备和设置都会保留。DSM 7 对所有第三方套件都会提示未经 Synology 验证，这是正常现象。
+
+预览版地址也会提供正式版。正式版地址从首个正式版发布后可用。使用同步中心时，请先更新它，再更新各台设备上的 Keyfold。不想添加套件来源时，可以下载新的 `.spk`，用 **手动安装** 覆盖。
+
+管理台可以在打开时检查新版本，第一次打开时会先询问。版本信息由浏览器从 GitHub 获取，不会发送同步中心的地址。
+
 ## 管理台
 
 | 页面 | 可以做什么 |
@@ -60,7 +77,7 @@ Keyfold 群晖原生套件（`.spk`）将零 unsafe Rust 编写的 [keyfold-sync
 | 设备 | 批准或拒绝申请、生成令牌、改名、更换令牌、取消访问 |
 | 数据与备份 | 查看各保险库用量，设置自动备份，下载备份，从备份恢复或修复损坏的数据 |
 | 日志 | 筛选和下载访问日志 |
-| 设置 | 修改对外地址、同步端口、监听范围、单个保险库的空间上限和管理密码，立即生效。发送测试通知 |
+| 设置 | 检查新版本。修改对外地址、同步端口、监听范围、单个保险库的空间上限和管理密码，立即生效。发送测试通知 |
 
 DSM 桌面图标打开的是 HTTP 地址。需要加密访问管理台时，在反向代理里再加一条指向 `http://127.0.0.1:18443` 的 HTTPS 规则。
 

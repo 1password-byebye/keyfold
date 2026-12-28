@@ -7,9 +7,13 @@ on:
     paths:
       - "site/**"
       - "scripts/build-pages.mjs"
+      - "scripts/update-feeds.mjs"
+      - "scripts/release.mjs"
+      - "deploy/synology/spk/INFO.tmpl"
       - ".github/workflows/pages.yml"
+  # Installed copies look for updates on the website, so it has to follow every withdrawn release.
   release:
-    types: [edited, deleted]
+    types: [published, unpublished, edited, deleted]
   workflow_dispatch:
 
 permissions:

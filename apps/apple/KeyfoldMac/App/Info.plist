@@ -22,6 +22,8 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
+    <key>KeyfoldVersion</key>
+    <string>$(KEYFOLD_VERSION)</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
@@ -43,5 +45,20 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <!-- Sparkle. The key belongs to core/update/public-keys.json. -->
+    <key>SUPublicEDKey</key>
+    <string>UIRUY4G3JoRs8QmBZZqQDo+uqxBwH266PeBnVHImcUc=</string>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SURequireFeedBundleIdentifier</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SUAllowsPackageUpdates</key>
+    <false/>
+    <key>SUAllowsAutomaticUpdates</key>
+    <false/>
+    <key>SUEnableInstallerLauncherService</key>
+    <true/>
 </dict>
 </plist>

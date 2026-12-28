@@ -6,13 +6,16 @@ use keyfold_windows::chrome_bridge::start_chrome_bridge_server;
 use keyfold_windows::cli_bridge::start_cli_bridge_server;
 use keyfold_windows::desktop_server::start_ui_server;
 use keyfold_windows::platform_win;
+use keyfold_windows::update;
 use keyfold_windows::vault::VaultController;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     let headless = args.iter().any(|a| a == "--headless" || a == "--no-open");
 
+    update::finish_update();
     let vault_dir = platform_win::default_vault_dir();
+    update::refresh_installed_parts(&vault_dir);
     let vault = match VaultController::open(vault_dir.clone(), None, None) {
         Ok(v) => v,
         Err(e) => {

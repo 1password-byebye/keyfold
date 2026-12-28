@@ -33,6 +33,7 @@ use crate::models::{
 };
 use crate::platform_win;
 use crate::synology::evaluate_network_safety;
+use crate::update::Updater;
 use crate::vault::{MigrationPreviewRequest, SaveItemInput, VaultController};
 
 /// Cookies ignore the port, so a debug window must not overwrite the session of a release window.
@@ -61,6 +62,7 @@ const CSP_HEADER: &str = "default-src 'self'; script-src 'self'; style-src 'self
 
 struct UiServerState {
     vault: Arc<VaultController>,
+    updates: Arc<Updater>,
     shortcuts: crate::shortcuts::Shortcuts,
     preferences: Mutex<Option<UiPreferences>>,
     expected_host: String,
@@ -212,6 +214,7 @@ pub fn start_ui_server(vault: Arc<VaultController>, desktop: bool) -> Result<Des
         shortcuts: crate::shortcuts::Shortcuts::new(vault.clone(), port, desktop),
         preferences: Mutex::new(std::fs::read(vault.storage().root_dir().join(UI_PREFERENCES))
             .ok().and_then(|data| serde_json::from_slice(&data).ok())),
+        updates: Updater::new(vault.storage().root_dir()),
         vault,
         expected_host,
         bootstrap_token,
@@ -229,6 +232,7 @@ pub fn start_ui_server(vault: Arc<VaultController>, desktop: bool) -> Result<Des
         while running_idle.load(Ordering::SeqCst) {
             let Some(state) = idle.upgrade() else { break };
             state.shortcuts.lock_if_idle();
+            state.updates.check_if_due();
             drop(state);
             thread::sleep(Duration::from_secs(1));
         }
@@ -486,7 +490,7 @@ fn parse_json<T: DeserializeOwned>(req: &HttpRequest) -> Result<T, HttpResponse>
 fn api_result<T: serde::Serialize>(res: Result<T, String>) -> HttpResponse {
     match res {
         Ok(data) => HttpResponse::json_val(200, "OK", &json!({ "ok": true, "data": data })),
-        Err(err) if err.starts_with("sync.") || err.starts_with("backup.") || err.starts_with("masterPassword.") || err.starts_with("shortcut.") || err == "extension.locked" || err == "settings.failed"
+        Err(err) if err.starts_with("sync.") || err.starts_with("backup.") || err.starts_with("masterPassword.") || err.starts_with("shortcut.") || err.starts_with("update.") || err == "extension.locked" || err == "settings.failed"
             || matches!(err.as_str(), crate::device_unlock::FAILED | crate::device_unlock::SETUP
                 | crate::device_unlock::EXPIRED | "quick.passwordFirst")
             || err == crate::vault::INVALID_DATABASE_ADDRESS || err == crate::vault::INVALID_SERVER_ADDRESS => HttpResponse::json_val(
@@ -619,6 +623,14 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             Ok(update) => api_result(state.preferences(Some(update))),
             Err(r) => r,
         },
+        ("GET", "/api/update") => api_result(Ok(state.updates.status())),
+        ("POST", "/api/update/auto") => match parse_json::<bool>(req) {
+            Ok(on) => api_result(state.updates.set_auto(on)),
+            Err(r) => r,
+        },
+        ("POST", "/api/update/check") => api_result(Ok(state.updates.check_now())),
+        ("POST", "/api/update/download") => api_result(Ok(state.updates.download())),
+        ("POST", "/api/update/restart") => api_result(restart_for_update(state)),
         ("GET", "/api/shortcuts") => {
             let after = extract_query_param(&req.query, "after").and_then(|s| s.parse().ok());
             api_result(state.shortcuts.current(after))
@@ -1299,6 +1311,24 @@ fn route_request(req: &HttpRequest, state: &UiServerState) -> HttpResponse {
             &json!({ "ok": false, "error": "not_found" }),
         ),
     }
+}
+
+/// Ends this process once the new version is in place and running.
+fn restart_for_update(state: &UiServerState) -> Result<bool, String> {
+    // Refused during an import. The claim also waits for a sync run that is under way, and keeps
+    // new writes out until the process ends.
+    let claim = state.vault.begin_import()?;
+    state.updates.restart()?;
+    std::mem::forget(claim);
+    let vault = state.vault.clone();
+    thread::spawn(move || {
+        // The page gets its answer first.
+        thread::sleep(Duration::from_millis(300));
+        vault.lock_current_session();
+        platform_win::clear_copied_secret();
+        std::process::exit(0);
+    });
+    Ok(true)
 }
 
 /// `null` when the user closed the dialog.

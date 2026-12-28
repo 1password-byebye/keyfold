@@ -19,6 +19,19 @@ const DISK_CACHE_SECS: u64 = 60;
 const MIN_ADMIN_PASSWORD_CHARS: usize = 12;
 const MAX_ADMIN_PASSWORD_CHARS: usize = 128;
 
+/// Set by the release workflow, together with `KEYFOLD_BUILD_NUMBER`. The console only looks for
+/// newer releases in a build that has a number.
+const VERSION: &str = match option_env!("KEYFOLD_VERSION") {
+    Some(version) => version,
+    None => concat!(env!("CARGO_PKG_VERSION"), "-dev"),
+};
+/// Which DSM package this is. Empty when it runs without Package Center.
+const PACKAGE: &str = match option_env!("KEYFOLD_SPK_VERSION") {
+    Some(_) if cfg!(target_arch = "aarch64") => "armv8",
+    Some(_) => "x86_64",
+    None => "",
+};
+
 /// A finished archive waiting for the browser. Its file is already unlinked, so the disk space
 /// returns when this is dropped, even after a crash.
 #[derive(Debug)]
@@ -296,12 +309,14 @@ fn overview(state: &StoreState) -> HttpResponse {
     let (active_devices, pending_devices, _) = state.devices.counts();
     ok_json(format!(
         concat!(
-            r#"{{"version":"{}","started_at_unix":{},"now_unix":{},"total_objects":{},"total_bytes":{},"#,
+            r#"{{"version":"{}","build":{},"package":"{}","started_at_unix":{},"now_unix":{},"total_objects":{},"total_bytes":{},"#,
             r#""max_space_bytes":{},"active_devices":{},"pending_devices":{},"last_backup_unix":{},"#,
             r#""last_scrub":{},"disk_free_bytes":{},"disk_total_bytes":{},"sync_addr":"{}","admin_port":{},"#,
             r#""public_url":"{}","nas_backup":{},"alerts":{},"settings_editable":{},"address_editable":{},"password_editable":{},"spaces":[{}]}}"#
         ),
-        json_escape(option_env!("KEYFOLD_SPK_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))),
+        json_escape(VERSION),
+        option_env!("KEYFOLD_BUILD_NUMBER").and_then(|build| build.parse::<u32>().ok()).unwrap_or(0),
+        PACKAGE,
         state.started_at_unix,
         now_unix_secs(),
         total_objects,

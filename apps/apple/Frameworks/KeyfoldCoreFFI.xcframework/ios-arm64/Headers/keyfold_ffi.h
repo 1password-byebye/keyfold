@@ -229,6 +229,18 @@ int32_t keyfold_hub_join_request(const uint8_t *name_utf8, size_t name_len,
     const uint8_t *space_utf8, size_t space_len, KeyfoldBuffer *out);
 int32_t keyfold_hub_join_requested(int32_t http_status, const uint8_t *body, size_t len, KeyfoldBuffer *out);
 int32_t keyfold_hub_join_answer(int32_t http_status, const uint8_t *body, size_t len);
+/* ---- Updates (keyfold_update) ----
+ * Every call returns KF_OK with its result, or 1 with the locale key of a user-facing error in out.
+ * `manifest_url` is empty for builds that never update themselves. `check` returns the offered
+ * release as JSON {version, notesUrl, url, sha256, size}, or nothing when this build is current.
+ * `verify` compares a finished download with the offer. */
+int32_t keyfold_update_manifest_url(const uint8_t *current_utf8, size_t len, KeyfoldBuffer *out);
+int32_t keyfold_update_check(const uint8_t *current_utf8, size_t current_len,
+    const uint8_t *target_utf8, size_t target_len,
+    const uint8_t *manifest, size_t manifest_len, KeyfoldBuffer *out);
+int32_t keyfold_update_verify(const uint8_t *path_utf8, size_t path_len,
+    const uint8_t *sha256_hex, size_t sha256_len, uint64_t size, KeyfoldBuffer *out);
+bool keyfold_update_check_due(uint64_t last_checked_unix, uint64_t now_unix);
 int32_t keyfold_wrap_matches_space(const uint8_t *data, size_t len, const uint8_t *space, size_t space_len);
 /* reading=0: newline-separated object IDs -> commit marker. reading=1: validate and unpack. */
 int32_t keyfold_batch_manifest(const uint8_t *data, size_t len, uint8_t reading, KeyfoldBuffer *out);

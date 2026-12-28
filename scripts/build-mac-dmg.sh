@@ -11,8 +11,10 @@ set -euo pipefail
 # Optional environment variables:
 #   KEYFOLD_REBUILD_CORE=1                Rebuild macOS arm64 KeyfoldCoreFFI.xcframework first
 #   KEYFOLD_CARGO_OFFLINE=1               Pass --offline to cargo
-#   KEYFOLD_VERSION=1.0.0                 Override CFBundleShortVersionString (MARKETING_VERSION)
-#   KEYFOLD_BUILD_NUMBER=42               Override CFBundleVersion (CURRENT_PROJECT_VERSION)
+#   KEYFOLD_VERSION=1.2.0-beta.1          Full version. Without it the app is a development version
+#                                         that never updates itself
+#   KEYFOLD_BUILD_NUMBER=10200201         Override CFBundleVersion (CURRENT_PROJECT_VERSION). Installed
+#                                         copies only update to a higher number (scripts/release.mjs)
 #   KEYFOLD_DMG_PATH=/path/to/out.dmg     Override output DMG path
 #   KEYFOLD_MAC_SIGN_IDENTITY="Developer ID Application: ..."
 #   KEYFOLD_APPLE_TEAM_ID="K92KF5CD2Z"    Team prefix used when expanding profile entitlements
@@ -69,10 +71,8 @@ XCODE_ARGS=(
 )
 
 if [ -n "${KEYFOLD_VERSION:-}" ]; then
-  # Apple CFBundleShortVersionString expects numeric dotted version (strip -beta.1 suffix if any).
-  SHORT_VER="${KEYFOLD_VERSION#v}"
-  SHORT_VER="${SHORT_VER%%-*}"
-  XCODE_ARGS+=("MARKETING_VERSION=$SHORT_VER")
+  # CFBundleShortVersionString only takes X.Y.Z. The app shows the full version.
+  XCODE_ARGS+=("KEYFOLD_VERSION=$KEYFOLD_VERSION" "MARKETING_VERSION=${KEYFOLD_VERSION%%-*}")
 fi
 
 if [ -n "${KEYFOLD_BUILD_NUMBER:-}" ]; then
@@ -85,6 +85,7 @@ APP_SRC="$BUILD_DIR/Release/KeyfoldMac.app"
 test -d "$APP_SRC"
 test -x "$APP_SRC/Contents/Resources/bin/kfold"
 test -d "$APP_SRC/Contents/XPCServices/KeyfoldMacCLIInstaller.xpc"
+test -d "$APP_SRC/Contents/Frameworks/Sparkle.framework"
 test -f "$APP_SRC/Contents/Resources/Browser/Keyfold/manifest.json"
 
 echo "==> [3/4] Preparing & signing Keyfold.app..."
@@ -100,13 +101,25 @@ sign_app_for_direct_distribution() {
   local kf_dest="$APP_DEST/Contents/Resources/bin/kfold"
   local cli_installer="$APP_DEST/Contents/XPCServices/KeyfoldMacCLIInstaller.xpc"
   local autofill_appex="$APP_DEST/Contents/PlugIns/KeyfoldMacAutoFill.appex"
+  local sparkle="$APP_DEST/Contents/Frameworks/Sparkle.framework"
+
+  local sign=(codesign --force --sign -)
+  if [ -n "$SIGN_IDENTITY" ]; then
+    # Hardened Runtime + secure timestamp, as notarization requires.
+    sign=(codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY")
+  fi
+
+  # Parts without entitlements, from the inside out: the unsandboxed kfold CLI, its installer service,
+  # and Sparkle, whose helpers replace the app. The app downloads updates without a helper.
+  rm -rf "$sparkle/Versions/B/XPCServices/Downloader.xpc"
+  local part
+  for part in "$kf_dest" "$cli_installer" "$sparkle/Versions/B/XPCServices/Installer.xpc" \
+    "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle"; do
+    "${sign[@]}" "$part"
+  done
 
   if [ -n "$SIGN_IDENTITY" ]; then
     echo "  • Signing with Developer ID identity: $SIGN_IDENTITY"
-
-    # 1. Sign the unsandboxed kfold CLI and its installer service with Hardened Runtime + secure timestamp.
-    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$kf_dest"
-    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$cli_installer"
 
     if [ -n "$APP_PROFILE" ] && [ -f "$APP_PROFILE" ]; then
       echo "  • Embedding Developer ID provisioning profile(s) with full App Group / AutoFill entitlements..."
@@ -132,14 +145,14 @@ sign_app_for_direct_distribution() {
             "$APPLE_DIR/KeyfoldMac/AutoFillExtension/KeyfoldMacAutoFill.entitlements" > "$ext_ent"
           /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string ${TEAM_ID}.app.keyfold.autofill" "$ext_ent"
           /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string ${TEAM_ID}" "$ext_ent"
-          codesign --force --options runtime --timestamp --entitlements "$ext_ent" --sign "$SIGN_IDENTITY" "$autofill_appex"
+          "${sign[@]}" --entitlements "$ext_ent" "$autofill_appex"
         else
           echo "  • AutoFill provisioning profile not provided; omitting embedded AutoFill extension for direct DMG."
           rm -rf "$autofill_appex"
         fi
       fi
 
-      codesign --force --options runtime --timestamp --entitlements "$app_ent" --sign "$SIGN_IDENTITY" "$APP_DEST"
+      "${sign[@]}" --entitlements "$app_ent" "$APP_DEST"
     else
       echo "  • No provisioning profiles supplied; signing direct DMG with Hardened Runtime sandbox entitlements."
       if [ -d "$autofill_appex" ]; then
@@ -162,21 +175,24 @@ sign_app_for_direct_distribution() {
     <true/>
     <key>com.apple.security.files.user-selected.read-write</key>
     <true/>
+    <key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+    <array>
+        <string>app.keyfold-spks</string>
+        <string>app.keyfold-spki</string>
+    </array>
 </dict>
 </plist>
 EOF
-      codesign --force --options runtime --timestamp --entitlements "$direct_ent" --sign "$SIGN_IDENTITY" "$APP_DEST"
+      "${sign[@]}" --entitlements "$direct_ent" "$APP_DEST"
     fi
 
     codesign --verify --deep --strict --verbose=2 "$APP_DEST"
   else
     echo "  • KEYFOLD_MAC_SIGN_IDENTITY not set; applying clean ad-hoc signature (arm64 compatible)."
-    codesign --force --sign - "$kf_dest"
-    codesign --force --sign - "$cli_installer"
     if [ -d "$autofill_appex" ]; then
-      codesign --force --sign - "$autofill_appex"
+      "${sign[@]}" "$autofill_appex"
     fi
-    codesign --force --sign - "$APP_DEST"
+    "${sign[@]}" "$APP_DEST"
     codesign --verify --deep --strict "$APP_DEST"
   fi
 }

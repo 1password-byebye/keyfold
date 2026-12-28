@@ -3011,6 +3011,111 @@
   "ui_welcomeNoAccountSub": {
     "message": "Пароли хранятся в зашифрованном виде только на ваших устройствах"
   },
+  "update_allowInstall": {
+    "message": "Разрешите Keyfold устанавливать приложения, затем вернитесь сюда и нажмите «Установить»."
+  },
+  "update_askOff": {
+    "message": "Не проверять"
+  },
+  "update_askOn": {
+    "message": "Проверять"
+  },
+  "update_askText": {
+    "message": "Keyfold может раз в день получать сведения о версии с GitHub и сообщать о новых версиях. Содержимое хранилищ не отправляется, а загружать и устанавливать обновления решаете вы. Это можно изменить в разделе «Настройки → Основные»."
+  },
+  "update_askTitle": {
+    "message": "Проверять обновления автоматически?"
+  },
+  "update_auto": {
+    "message": "Проверять обновления автоматически"
+  },
+  "update_autoHint": {
+    "message": "Раз в день получает сведения о версии с GitHub. Содержимое хранилищ не отправляется."
+  },
+  "update_available": {
+    "message": "Доступна версия {version}"
+  },
+  "update_check": {
+    "message": "Проверить обновления"
+  },
+  "update_checking": {
+    "message": "Проверка…"
+  },
+  "update_current": {
+    "message": "Текущая версия: {version}"
+  },
+  "update_devBuild": {
+    "message": "Сборки для разработки не проверяют обновления."
+  },
+  "update_download": {
+    "message": "Скачать"
+  },
+  "update_downloadPage": {
+    "message": "Открыть страницу загрузки"
+  },
+  "update_downloading": {
+    "message": "Загрузка {version}"
+  },
+  "update_errorDamaged": {
+    "message": "Загруженный файл неполный или изменён и был удалён. Повторите попытку."
+  },
+  "update_errorInstall": {
+    "message": "Система не завершила установку. Повторите попытку или откройте страницу загрузки."
+  },
+  "update_errorMoveApp": {
+    "message": "Переместите Keyfold в папку «Программы» и откройте снова, затем обновите."
+  },
+  "update_errorNetwork": {
+    "message": "Нет связи с сервером обновлений. Проверьте сеть и повторите или откройте страницу загрузки."
+  },
+  "update_errorReplace": {
+    "message": "Не удалось заменить файл программы. Откройте страницу загрузки и скачайте новую версию."
+  },
+  "update_errorStorage": {
+    "message": "Недостаточно места. Освободите место и повторите попытку."
+  },
+  "update_errorUntrusted": {
+    "message": "Сведения об обновлении не прошли проверку подписи, обновление остановлено. Повторите позже или откройте страницу загрузки."
+  },
+  "update_hubFirst": {
+    "message": "Вы используете центр синхронизации. Сначала обновите его, затем устройства."
+  },
+  "update_install": {
+    "message": "Установить"
+  },
+  "update_installHint": {
+    "message": "Система попросит подтверждение. После установки Keyfold нужно снова разблокировать."
+  },
+  "update_lastChecked": {
+    "message": "Последняя проверка: {date}"
+  },
+  "update_latest": {
+    "message": "Установлена последняя версия"
+  },
+  "update_notes": {
+    "message": "Что нового"
+  },
+  "update_openSettings": {
+    "message": "Открыть настройки системы"
+  },
+  "update_quitHint": {
+    "message": "Обновление завершится и при выходе из Keyfold. Затем его нужно снова разблокировать."
+  },
+  "update_ready": {
+    "message": "Версия {version} загружена"
+  },
+  "update_restart": {
+    "message": "Перезапустить и обновить"
+  },
+  "update_restartHint": {
+    "message": "После перезапуска Keyfold нужно снова разблокировать."
+  },
+  "update_restarting": {
+    "message": "Keyfold обновляется. Скоро откроется новое окно, это можно закрыть."
+  },
+  "update_title": {
+    "message": "Обновление Keyfold"
+  },
   "vault_allVaults": {
     "message": "Все хранилища"
   },

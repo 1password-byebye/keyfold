@@ -1680,6 +1680,55 @@ pub extern "C" fn keyfold_hub_join_answer(http_status: i32, body: *const u8, len
     })
 }
 
+/// Writes a result, or the locale key of the text to show together with status 1.
+fn update_result(out: *mut KeyfoldBuffer, result: Result<String, &'static str>) -> Result<i32, i32> {
+    let (code, text) = match result {
+        Ok(text) => (KF_OK, text),
+        Err(key) => (1, key.to_owned()),
+    };
+    unsafe { write_buffer(out, text.into_bytes())? };
+    Ok(code)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_update_manifest_url(current: *const u8, len: usize, out: *mut KeyfoldBuffer) -> i32 {
+    ffi_guard(|| {
+        let current = unsafe { read_utf8(current, len)? };
+        update_result(out, Ok(keyfold_update::manifest_url(current).unwrap_or_default()))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_update_check(
+    current: *const u8, current_len: usize, target: *const u8, target_len: usize,
+    manifest: *const u8, manifest_len: usize, out: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let current = unsafe { read_utf8(current, current_len)? };
+        let target = unsafe { read_utf8(target, target_len)? };
+        let manifest = unsafe { read_slice(manifest, manifest_len)? };
+        let offer = keyfold_update::check(current, target, manifest);
+        update_result(out, offer.map(|offer| offer.map(|offer| offer.to_json()).unwrap_or_default()))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_update_verify(
+    path: *const u8, path_len: usize, sha256: *const u8, sha256_len: usize, size: u64, out: *mut KeyfoldBuffer,
+) -> i32 {
+    ffi_guard(|| {
+        let path = unsafe { read_utf8(path, path_len)? };
+        let sha256 = unsafe { read_utf8(sha256, sha256_len)? };
+        let checked = keyfold_update::verify_file(std::path::Path::new(path), sha256, size);
+        update_result(out, checked.map(|()| String::new()))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn keyfold_update_check_due(last_checked_unix: u64, now_unix: u64) -> bool {
+    keyfold_update::check_due(last_checked_unix, now_unix)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn keyfold_batch_manifest(
     data: *const u8, len: usize, reading: u8, out: *mut KeyfoldBuffer,

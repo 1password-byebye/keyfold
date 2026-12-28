@@ -41,3 +41,5 @@ Keyfold Android 客户端基于 **Kotlin + Jetpack Compose** 构建，通过 **C
    ./gradlew assembleDebug
    ```
    生成的 APK 位于 `apps/android/app/build/outputs/apk/debug/app-debug.apk`。
+
+正式版可以[自己检查和下载更新](../../docs/product.md#软件更新)。Google Play 不允许这样做，构建上架版本时加上 `-PkeyfoldStoreBuild=true`，去掉这项功能和安装应用的权限。

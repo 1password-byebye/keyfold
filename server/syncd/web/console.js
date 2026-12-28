@@ -7,6 +7,8 @@ const $ = (id) => document.getElementById(id);
 const LANGUAGE_NAMES = { 'zh-Hans': '简体中文', 'zh-Hant': '繁體中文', en: 'English', ja: '日本語', ru: 'Русский' };
 const DAY = 86400;
 const REFRESH_MS = 15000;
+const SITE = 'https://1password-byebye.github.io/keyfold/';
+const RELEASE_NOTES = 'https://github.com/1password-byebye/keyfold/releases/tag/v';
 
 let lang = pickLanguage();
 let csrf = '';
@@ -18,6 +20,8 @@ let settingsDirty = false;
 let nasBackups = [];
 let nasDirty = false;
 let refreshTimer = 0;
+let updateState = 'current'; // or 'checking', 'latest', 'found', 'failed'
+let newVersion = '';
 
 // MARK: Text
 
@@ -228,6 +232,7 @@ async function showDashboard() {
   openTab(location.hash.slice(1));
   await refresh();
   $('guide').open = overview !== null && overview.active_devices === 0;
+  if (overview?.build && updateState === 'current' && updateChoice() === 'on') checkForUpdate();
 }
 
 function openTab(name) {
@@ -267,6 +272,7 @@ function render() {
   renderDevices();
   renderData();
   renderSettings();
+  renderUpdate();
 }
 
 function attentionItems() {
@@ -281,6 +287,7 @@ function attentionItems() {
   const nas = overview.nas_backup;
   if (nas?.error) items.push(['danger', t('attention.nasBackup', { reason: errorText(nas.error) }), 'data']);
   if (overview.alerts?.failed) items.push(['warn', t('attention.alert'), 'settings']);
+  if (updateState === 'found') items.push(['warn', t('update.found', { version: newVersion }), 'settings']);
   if (overview.spaces.length && !nas?.every_days) {
     const last = overview.last_backup_unix;
     if (!last) items.push(['warn', t('attention.noBackup'), 'data']);
@@ -293,6 +300,10 @@ function renderAttention(items) {
   $('attention').replaceChildren(...items.map(([kind, text, target]) => el('div', { class: 'notice ' + kind },
     icon(kind === 'ok' ? 'check' : 'warning'), el('p', {}, text),
     target && target !== tab ? button(t('attention.open'), 'secondary', () => openTab(target)) : null)));
+  if (overview.build && updateChoice() === null) {
+    $('attention').append(el('div', { class: 'notice ask' }, icon('download'), el('p', {}, t('update.ask')),
+      button(t('update.askOff'), 'secondary', () => chooseUpdates('off')), button(t('update.askOn'), 'primary', () => chooseUpdates('on'))));
+  }
 }
 
 function renderCheck(report) {
@@ -573,6 +584,66 @@ function upload(file, onProgress) {
   });
 }
 
+// MARK: Updates
+
+/** 'on', 'off', or null until somebody answers in this browser. */
+function updateChoice(answer) {
+  try {
+    if (answer) localStorage.setItem('kf-updates', answer);
+    return localStorage.getItem('kf-updates');
+  } catch { return 'off'; /* storage may be blocked */ }
+}
+
+function chooseUpdates(answer) {
+  updateChoice(answer);
+  render();
+  if (answer === 'on') checkForUpdate();
+}
+
+const updateChannel = () => (overview.version.includes('-') ? 'preview' : 'stable');
+
+/**
+ * The browser asks, so the service itself never goes online. A worker from a `data:` address has no
+ * origin, which keeps the address of this console out of the request.
+ */
+function fetchRelease(channel) {
+  const code = `fetch('${SITE}update/${channel}.json').then((r) => r.text()).then(postMessage, () => postMessage(''))`;
+  return new Promise((resolve) => {
+    const worker = new Worker('data:text/javascript,' + encodeURIComponent(code));
+    worker.onmessage = (e) => { worker.terminate(); resolve(e.data); };
+    worker.onerror = () => resolve('');
+  });
+}
+
+async function checkForUpdate() {
+  const { build } = overview;
+  updateState = 'checking';
+  renderUpdate();
+  try {
+    // Only shows a version. Package Center or Docker does the update, so the signatures are not checked.
+    const release = JSON.parse(JSON.parse(await fetchRelease(updateChannel())).payload);
+    if (!Number.isInteger(release.build) || !/^\d+\.\d+\.\d+(-[a-z]+\.\d+)?$/.test(release.version)) throw new Error();
+    newVersion = release.version;
+    updateState = release.build > build ? 'found' : 'latest';
+  } catch { updateState = 'failed'; }
+  render();
+}
+
+function renderUpdate() {
+  $('updateCard').hidden = !overview.build;
+  $('updateCheck').disabled = updateState === 'checking';
+  $('updateAutomatic').checked = updateChoice() === 'on';
+  const found = updateState === 'found';
+  $('updateResult').className = 'notice ' + ({ found: 'warn', latest: 'ok', failed: 'danger' }[updateState] ?? '');
+  $('updateResult').replaceChildren(
+    el('p', {}, t('update.' + updateState, { version: found ? newVersion : overview.version })),
+    found ? el('a', { class: 'btn small secondary', href: RELEASE_NOTES + newVersion, target: '_blank', rel: 'noreferrer' }, t('update.notes')) : '');
+  $('updateHow').hidden = !overview.package && !found;
+  $('updateHowText').textContent = overview.package ? t('update.package') : t('update.container', { version: newVersion });
+  $('updateHowCode').value = overview.package
+    ? `${SITE}synology/${updateChannel()}/${overview.package}.json` : 'docker compose pull && docker compose up -d';
+}
+
 // MARK: Log
 
 const LOG_RULES = [
@@ -724,6 +795,13 @@ function start() {
   $('settingsForm').onsubmit = saveSettings;
   $('alertTest').onclick = testAlert;
   $('passwordForm').onsubmit = savePassword;
+  $('updateCheck').onclick = checkForUpdate;
+  $('updateAutomatic').onchange = () => chooseUpdates($('updateAutomatic').checked ? 'on' : 'off');
+  $('updateHowCode').onclick = () => $('updateHowCode').select();
+  $('updateCopy').onclick = async () => {
+    const copied = await copyText($('updateHowCode'));
+    setStatus('updateCopyStatus', t(copied ? 'update.copied' : 'secret.copyManually'), copied ? 'ok' : 'error');
+  };
   $('askCancel').onclick = () => $('askDialog').close();
   $('secretClose').onclick = () => $('secretDialog').close();
   $('secretDialog').onclose = () => $('secretFields').replaceChildren();

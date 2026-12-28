@@ -511,6 +511,22 @@ pub(crate) fn atomic_write(target: &Path, data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Replaces a helper program that may be running. Windows refuses to overwrite it, but lets it be
+/// renamed. The renamed copy goes away the next time.
+pub(crate) fn replace_program(target: &Path, data: &[u8]) -> Result<(), String> {
+    let old = target.with_extension("old");
+    let _ = fs::remove_file(&old);
+    if fs::read(target).is_ok_and(|current| current == data) {
+        return Ok(());
+    }
+    atomic_write(target, data).or_else(|error| {
+        fs::rename(target, &old).map_err(|_| error)?;
+        atomic_write(target, data).inspect_err(|_| {
+            let _ = fs::rename(&old, target);
+        })
+    })
+}
+
 fn enforce_private_dir(path: &Path) {
     #[cfg(unix)]
     {

@@ -12,6 +12,7 @@
 | [core/sync](../core/sync/src/) | 跟踪已认证的版本和父版本，识别历史缺口、重复版本和并发分支 |
 | [core/shortcuts](../core/shortcuts/src/) | 桌面快捷键的默认组合、保留键和跨操作冲突校验 |
 | [core/migration](../core/migration/src/) | 格式转换、网址和连接参数解析、导入预览、判重、提交及源文件校验 |
+| [core/update](../core/update/src/) | 版本比较、更新清单验签、安装包核对和自动检查的间隔 |
 | [core/ffi](../core/ffi/include/keyfold_ffi.h) | 为 Apple 的 Swift 和 Android 的 JNI 封装提供 C 接口 |
 | [Apple](../apps/apple/) · [Android](../apps/android/) · [Windows](../apps/windows/) | 界面、本地化、钥匙串或系统密钥存储、生物识别、凭据提供方、文件选择、持久化和生命周期。Windows 直接依赖 core crate |
 | [浏览器扩展](../apps/browser/chrome/) · [本机消息宿主](../core/native-host/src/) · [命令行](../core/cli/src/) | 扩展经本机消息宿主转发，命令行用独立的本地通道。两者的授权与凭据操作由桌面端处理 |
@@ -85,6 +86,22 @@
 [Mac](../apps/apple/Sources/KeyfoldCore/MacShortcuts.swift) 通过 FFI、[Windows](../apps/windows/src/shortcuts.rs) 直接调用共享规则。窗口内的设置键由 core 保留。全局打开设置的绑定追加在 v1 的末尾，读取旧配置时保留已有按键和清除状态。两端把按键组合保存在本机偏好中，和身份、同步数据分开。录入时只在当前窗口接收按键。系统全局热键由 Mac 的 `RegisterEventHotKey` 和 Windows 的 `RegisterHotKey` 注册。更换绑定时先尝试注册新键，成功后释放旧键。
 
 全局锁定直接调用桌面端已有的会话锁定入口。Windows 原生线程执行锁定后，通过现有桌面服务的已认证长轮询通知各窗口清空界面。浏览器扩展使用 `_execute_action` 打开当前站点的选择界面，按键分配由浏览器管理。
+
+### 软件更新
+
+[发布流程](release-workflow.md#应用内更新)为每个版本生成一份签名清单，官网按频道发布。[共享规则](../core/update/src/lib.rs)决定去哪里检查、清单是否可信、能不能换成新版本，以及下载的文件是否完整。平台只负责下载、显示进度和安装。
+
+- **频道由当前版本决定。** `0.2.0-beta.1` 这类预览版读取 `preview`，它包含所有版本。正式版读取 `stable`，只含正式版。自行构建的程序没有发布版本号，`manifest_url` 返回空，因此从不联网检查。
+- **清单**是 `{"payload", "p256", "mldsa65"}`。`payload` 是一段 JSON 文本，两枚签名都覆盖收到的原文，验签通过后才解析。里面有版本号、内部编号、发布说明地址，以及各安装包的地址、大小和 SHA-256。
+- **密钥**由同一个 32 字节种子派生出 P-256、ML-DSA-65 和 Ed25519 三把。前两把签清单，Ed25519 只给 Mac 的 Sparkle 使用。
+- **状态**保存在本机：是否自动检查、上次检查时间和已经发现的新版本。重启后不需要再次联网就能继续提示。Windows 和 Android 保存的是整份清单，读取时重新验签。Mac 只保存用于显示的信息，点下载时重新检查。
+
+| 端 | 下载与安装 |
+| --- | --- |
+| [Windows](../apps/windows/src/update.rs) | [自带的 HTTPS 下载](../apps/windows/src/https.rs)使用系统代理。校验后把运行中的程序改名，新程序放到原来的路径并启动，快捷方式继续有效。新程序没有启动时换回旧程序。每次启动时，把已经释放的扩展和 `kfold` 更新到同一版本 |
+| [Mac](../apps/apple/KeyfoldMac/App/SparkleUpdates.swift) | 使用 Sparkle，由它的安装服务在沙盒外替换应用。[界面](../apps/apple/Sources/KeyfoldUI/MacUpdates.swift)仍是 Keyfold 自己的。Sparkle 读取同频道的 `.xml`，内容取自清单的 `appcast`，另有 Ed25519 签名。已下载的更新在重启或退出时安装 |
+| [Android](../apps/android/app/src/main/java/app/keyfold/android/core/AppUpdater.kt) | 下载到缓存目录，校验后交给系统安装器。用 `-PkeyfoldStoreBuild=true` 构建应用商店版本时，去掉这项功能和安装权限 |
+| [同步中心](../server/syncd/web/console.js) | 服务从不联网。打开管理台的浏览器读取清单，只比较内部编号并显示版本号。DSM 套件由套件中心按[套件来源](../deploy/synology/README.md#更新)更新，容器由用户拉取镜像 |
 
 ## 保险库与同步
 

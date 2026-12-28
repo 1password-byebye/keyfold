@@ -13,4 +13,5 @@ keyfold-crypto = { path = "../crypto" }
 keyfold-migration = { path = "../migration" }
 keyfold-shortcuts = { path = "../shortcuts" }
 keyfold-sync = { path = "../sync" }
+keyfold-update = { path = "../update" }
 zeroize = "1.9"

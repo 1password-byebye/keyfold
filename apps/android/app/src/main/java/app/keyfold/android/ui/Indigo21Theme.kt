@@ -960,6 +960,7 @@ enum class AppTab(val labelKey: String) {
 fun FloatingPillBottomBar(
     selectedTab: AppTab,
     syncBadgeCount: Int,
+    updateAvailable: Boolean,
     onSelect: (AppTab) -> Unit
 ) {
     val palette = LocalIndigo.current
@@ -1007,13 +1008,13 @@ fun FloatingPillBottomBar(
                                     tint = if (selected) palette.brand else palette.muted,
                                     modifier = Modifier.size(20.dp)
                                 )
-                                if (tab == AppTab.SETTINGS && syncBadgeCount > 0) {
+                                if (tab == AppTab.SETTINGS && (syncBadgeCount > 0 || updateAvailable)) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(palette.danger)
+                                            .background(if (syncBadgeCount > 0) palette.danger else palette.action)
                                     )
                                 }
                             }

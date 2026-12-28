@@ -36,6 +36,8 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     # The bundled Rust XCFramework ships only an arm64 slice for macOS.
     "EXCLUDED_ARCHS[sdk=macosx*]": x86_64
+    # The full version, such as 1.2.0-beta.1. A development version never updates itself.
+    KEYFOLD_VERSION: $(MARKETING_VERSION)-dev
     KEYFOLD_ID_SUFFIX: ""
     KEYFOLD_DISPLAY_NAME: Keyfold
     KEYFOLD_BONJOUR_TYPE: _keyfold._tcp
@@ -49,6 +51,10 @@ settings:
 packages:
   KeyfoldApple:
     path: .
+  # Updates the Mac app. After a change also refresh KeyfoldMac/App/Sparkle-LICENSE.txt.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
 
 targets:
   KeyfoldiOS:
@@ -139,14 +145,18 @@ targets:
           /usr/bin/rsync -a --delete --exclude='.*' manifest.json icons _locales popup src "$dest/Keyfold/"
           key=$(/usr/bin/plutil -extract unpackedKey raw -o - "$distribution")
           /usr/bin/plutil -insert key -string "$key" "$dest/Keyfold/manifest.json"
+          manifest="$dest/Keyfold/manifest.json"
           # Same changes as `extension_manifest` in apps/windows/src/extension.rs.
           if [ -n "${KEYFOLD_ID_SUFFIX:-}" ]; then
-            manifest="$dest/Keyfold/manifest.json"
             version=$(plutil -extract version raw -o - "$manifest")
             plutil -replace name -string "$KEYFOLD_DISPLAY_NAME" "$manifest"
             plutil -replace short_name -string "$KEYFOLD_DISPLAY_NAME" "$manifest"
             plutil -replace version_name -string "$version-debug" "$manifest"
             sed -i '' 's/127\.0\.0\.1:42851/127.0.0.1:42852/g' "$manifest"
+          elif [ "${KEYFOLD_VERSION%-dev}" = "$KEYFOLD_VERSION" ]; then
+            # Chrome keeps the old background script until this number changes.
+            plutil -replace version -string "${KEYFOLD_VERSION%%-*}.$((CURRENT_PROJECT_VERSION % 1000))" "$manifest"
+            plutil -replace version_name -string "$KEYFOLD_VERSION" "$manifest"
           fi
       - name: Bundle Keyfold CLI (kfold)
         basedOnDependencyAnalysis: false
@@ -202,6 +212,7 @@ targets:
     dependencies:
       - target: KeyfoldMacAutoFill
       - target: KeyfoldMacCLIInstaller
+      - package: Sparkle
       - package: KeyfoldApple
         product: KeyfoldCore
       - package: KeyfoldApple

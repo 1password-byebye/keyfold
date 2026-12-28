@@ -4,6 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// An app store delivers updates itself and does not accept an app that installs packages:
+// build for one with -PkeyfoldStoreBuild=true.
+val selfUpdate = project.findProperty("keyfoldStoreBuild") != "true"
+
 android {
     namespace = "app.keyfold.android"
     compileSdk = 36
@@ -15,10 +19,11 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (project.findProperty("keyfoldVersionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("keyfoldVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0"
+        versionName = (project.findProperty("keyfoldVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "0.1.0-dev"
 
         manifestPlaceholders["appLabel"] = "Keyfold"
         buildConfigField("String", "LAN_SERVICE_TYPE", "\"_keyfold._tcp.\"")
+        buildConfigField("boolean", "SELF_UPDATE", "false")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -64,9 +69,17 @@ android {
         }
         release {
             isMinifyEnabled = false
+            buildConfigField("boolean", "SELF_UPDATE", "$selfUpdate")
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
+        }
+    }
+
+    if (selfUpdate) {
+        sourceSets.getByName("release") {
+            manifest.srcFile("src/selfUpdate/AndroidManifest.xml")
+            res.srcDir("src/selfUpdate/res")
         }
     }
 

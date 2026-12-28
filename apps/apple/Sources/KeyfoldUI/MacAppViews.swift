@@ -68,6 +68,8 @@ public struct KeyfoldMacRootView: View {
     @State private var browserPrompt: MacBrowserBridge.Prompt?
     @ObservedObject private var cliBridge = MacCLIBridge.shared
     @State private var cliPrompt: CLIApprovalPrompt?
+    @ObservedObject private var updates = MacUpdates.shared
+    @State private var asksAboutUpdates = false
 
     public init(vault: VaultController) {
         self.vault = vault
@@ -279,6 +281,7 @@ public struct KeyfoldMacRootView: View {
                 vault.selectedVaultID = nil
             }
         }
+        .asksAboutUpdates($asksAboutUpdates)
         .alert(
             kfTr("item.moveToTrashTitle"),
             isPresented: Binding(
@@ -365,10 +368,13 @@ public struct KeyfoldMacRootView: View {
     private func openSettings(_ page: MacSettingsPage? = nil) {
         guard !vault.isImportInProgress, NSApp.keyWindow?.sheetParent == nil else { return }
         searchFocused = false
+        // "Check for updates" in the menu shows its result there.
+        let page = page ?? (updates.step == .idle ? nil : .general)
         if vault.isUnlocked {
             if let page { settingsPage = page }
             sidebarSelection = .settings
         } else {
+            if page == .general { lockedPreferences = .general }
             showLockedPreferences = true
         }
     }
@@ -659,6 +665,8 @@ public struct KeyfoldMacRootView: View {
             unlockPassword = ""
             revealUnlockPassword = false
             selectedDomain = vault.platformGroups(sortOrder: sortOrder).first?.domain
+            // Only after an unlock, so that it never interrupts setting up Keyfold.
+            asksAboutUpdates = updates.supported && updates.automatic == nil
         } else if vault.unlockSessionID == session && !vault.isUnlocked {
             unlockPasswordFocused = true
         }
@@ -903,6 +911,20 @@ public struct KeyfoldMacRootView: View {
 
             VStack(spacing: 8) {
                 Divider()
+                if let offer = updates.offer {
+                    Button { openSettings(.general) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.down.circle.fill").font(.system(size: 16))
+                            Text(kfTr("update.available", ["version": offer.version]))
+                                .font(.system(size: 13, weight: .semibold)).lineLimit(2)
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(Indigo21.brand)
+                        .padding(.horizontal, 12).frame(minHeight: 38)
+                        .background(Indigo21.tint, in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                    }
+                }
                 Button { openSettings() } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "gearshape").font(.system(size: 16))

@@ -12,6 +12,8 @@
  *   index.html, privacy.html              zh-Hans (default)
  *   zh-Hant/, en/, ja/, ru/               index.html + privacy.html each
  *   style.css, site.js, keyfold.svg, icon.png, releases.json
+ *   update/, synology/                    what installed copies and DSM check for new versions,
+ *                                         see scripts/update-feeds.mjs
  *
  * Usage:
  *   node scripts/build-pages.mjs --out dist/pages --repo 1password-byebye/keyfold --limit 3
@@ -28,6 +30,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { MANIFEST_NAME, updateFeeds } from "./update-feeds.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -139,20 +142,24 @@ async function fetchJson(url, headers) {
   return res.json();
 }
 
+async function fetchAssetText(asset, headers) {
+  // Prefer GitHub API asset endpoint when GITHUB_TOKEN is available, fallback to browser_download_url.
+  const url = asset.url || asset.browser_download_url;
+  const res = await fetch(url, {
+    headers: {
+      ...headers,
+      Accept: "application/octet-stream",
+    },
+    redirect: "follow",
+  });
+  if (!res.ok) throw new Error(`GitHub returned ${res.status} for ${url}`);
+  return res.text();
+}
+
 async function fetchReleaseChecksums(asset, headers) {
   if (!asset) return new Map();
   try {
-    // Prefer GitHub API asset endpoint when GITHUB_TOKEN is available, fallback to browser_download_url.
-    const url = asset.url || asset.browser_download_url;
-    const res = await fetch(url, {
-      headers: {
-        ...headers,
-        Accept: "application/octet-stream",
-      },
-      redirect: "follow",
-    });
-    if (!res.ok) return new Map();
-    return parseSha256Sums(await res.text());
+    return parseSha256Sums(await fetchAssetText(asset, headers));
   } catch {
     return new Map();
   }
@@ -191,7 +198,7 @@ function normalizeRelease(raw, checksumsMap, repoUrl) {
       url: safeHttpsUrl(a.browser_download_url, `${repoUrl}/releases`),
       sha256: checksumsMap.get(a.name) || a.sha256 || null,
     };
-    if (kind !== "checksums") {
+    if (kind !== "checksums" && item.name !== MANIFEST_NAME) {
       categorized.all.push(item);
     }
     if (kind in categorized && categorized[kind] === null) {
@@ -220,7 +227,8 @@ async function loadReleases(opts) {
     );
     const latest = normalized.find((r) => !r.prerelease) || normalized[0] || null;
     const recent = normalized.slice(0, opts.limit);
-    return { latest, recent };
+    const feeds = await updateFeeds(visible, opts.siteUrl, async (_asset, release) => release.updateJson);
+    return { latest, recent, feeds };
   }
 
   const headers = {
@@ -233,7 +241,7 @@ async function loadReleases(opts) {
   }
 
   const rawReleases = await fetchJson(
-    `https://api.github.com/repos/${opts.repo}/releases?per_page=20`,
+    `https://api.github.com/repos/${opts.repo}/releases?per_page=100`,
     headers
   );
 
@@ -255,7 +263,8 @@ async function loadReleases(opts) {
 
   const latest = latestRaw ? byTag.get(latestRaw.tag_name) || null : null;
   const recent = visible.slice(0, opts.limit).map((r) => byTag.get(r.tag_name)).filter(Boolean);
-  return { latest, recent };
+  const feeds = await updateFeeds(visible, opts.siteUrl, (asset) => fetchAssetText(asset, headers));
+  return { latest, recent, feeds };
 }
 
 // ---------------------------------------------------------------------------
@@ -832,7 +841,7 @@ function renderDownloads(ctx, latest, recent) {
   ].join("\n      ");
 
   const macFile = assets.macos?.name || "Keyfold-*-macOS-arm64.dmg";
-  const winFile = assets.windows?.name || "Keyfold-*-Windows-x64.exe";
+  const winFile = assets.windows?.name || "Keyfold-Windows-x64.exe";
   const checksumsUrl = assets.checksums?.url || releasesUrl;
 
   return `<section id="download" class="section section-tint">
@@ -1040,7 +1049,7 @@ function hashAssets() {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const locales = loadLocales();
-  const { latest, recent } = await loadReleases(opts);
+  const { latest, recent, feeds } = await loadReleases(opts);
 
   fs.mkdirSync(opts.out, { recursive: true });
 
@@ -1062,6 +1071,12 @@ async function main() {
       2
     ) + "\n"
   );
+
+  for (const [name, content] of Object.entries(feeds)) {
+    const file = path.join(opts.out, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
 
   const repoUrl = `https://github.com/${opts.repo}`;
   const assetVersion = hashAssets();

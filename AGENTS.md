@@ -41,6 +41,9 @@ cargo clippy --offline --manifest-path apps/windows/Cargo.toml -- -D warnings
 # 浏览器扩展与多语言
 node apps/browser/chrome/tests/e2e_security_test.mjs
 node scripts/sync-locales.mjs --check
+
+# 发布编号、更新清单与官网更新信息
+node --test scripts/tests/*.mjs
 ```
 
 Clippy 不加 `--all-targets`。仓库尚未统一格式，不要运行 `cargo fmt`，以免产生无关改动。

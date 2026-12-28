@@ -227,6 +227,12 @@ internal object KeyfoldNative {
     @JvmStatic external fun hubJoinRequest(deviceName: ByteArray, space: ByteArray): ByteArray
     @JvmStatic external fun hubJoinRequested(httpStatus: Int, body: ByteArray): String
     @JvmStatic external fun hubJoinAnswer(httpStatus: Int, body: ByteArray): Int
+
+    /** These three return a result first, or the locale key of an error second. */
+    @JvmStatic external fun updateManifestUrl(current: ByteArray): Array<String?>
+    @JvmStatic external fun updateCheck(current: ByteArray, target: ByteArray, manifest: ByteArray): Array<String?>
+    @JvmStatic external fun updateVerify(path: ByteArray, sha256: ByteArray, size: Long): Array<String?>
+    @JvmStatic external fun updateCheckDue(lastChecked: Long, now: Long): Boolean
 }
 
 data class PasskeyCreatedOutput(

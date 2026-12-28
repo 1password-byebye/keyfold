@@ -389,7 +389,7 @@ fn collect_client_context(command_summary: Option<&str>) -> JsonValue {
     let terminal_hint = detect_terminal_hint();
 
     let mut fields = vec![
-        ("cliVersion", jstr(env!("CARGO_PKG_VERSION"))),
+        ("cliVersion", jstr(keyfold_native_host::VERSION)),
         ("cwd", jstr(cwd)),
         ("isTty", JsonValue::Bool(is_tty)),
         ("terminalHint", jstr(terminal_hint)),

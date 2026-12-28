@@ -634,7 +634,7 @@ fn write_response(mut stream: &TcpStream, resp: HttpResponse) -> std::io::Result
          X-Content-Type-Options: nosniff\r\n\
          X-Frame-Options: SAMEORIGIN\r\n\
          Referrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'\r\n",
+         Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://1password-byebye.github.io/keyfold/update/; worker-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'\r\n",
         resp.status,
         resp.reason,
         resp.content_type,

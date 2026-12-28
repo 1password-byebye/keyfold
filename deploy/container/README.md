@@ -19,6 +19,18 @@ docker compose up -d --build
 
 `data` 和 `backup` 文件夹会自动新建。容器启动时以 `root` 修正这两个文件夹的所有者，随后改用无特权用户 `keyfold` 运行服务，容器里不再有 `root` 进程。如果用 `user:` 指定了其他用户，请自行保证该用户能写入这两个文件夹，此时可以删除 `cap_add`。
 
+## 更新
+
+管理台的「设置 → 软件更新」可以检查新版本，第一次打开时会先询问是否自动检查。版本信息由浏览器从 GitHub 获取，容器本身不联网检查，也不会更新自己。
+
+更新前先备份 `data` 文件夹。用 `KEYFOLD_VERSION` 指定过版本号的，先改成新版本号，然后在 `docker-compose.yml` 所在的文件夹运行：
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+请先更新同步中心，再更新各台设备上的 Keyfold。从源码构建的镜像没有发布版本号，不检查更新。这时请更新源码，再运行 `docker compose up -d --build`。
+
 ## 打开管理台
 
 首次启动会生成管理台密码：

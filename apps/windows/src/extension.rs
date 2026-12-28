@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use base64ct::{Base64, Encoding};
-use keyfold_native_host::DEBUG_BUILD;
+use keyfold_native_host::{DEBUG_BUILD, VERSION};
+use keyfold_update::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -214,8 +215,21 @@ fn extension_manifest(distribution: &Distribution, debug: bool) -> Result<Vec<u8
         for field in ["name", "short_name"] {
             manifest.insert(field.into(), "Keyfold Debug".into());
         }
+    } else if let Some(release) = Version::parse(VERSION) {
+        // Chrome keeps the old background script until this number changes.
+        manifest.insert("version".into(), release.four_numbers().into());
+        manifest.insert("version_name".into(), VERSION.into());
     }
     serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())
+}
+
+/// Brings an extension that was unpacked by an earlier version up to the one in this program.
+/// The extension notices the new files and reloads itself.
+pub(crate) fn refresh_unpacked(root: &Path) -> Result<(), String> {
+    if root.join("browser/Keyfold/manifest.json").is_file() {
+        unpack(root, &Distribution::bundled()?)?;
+    }
+    Ok(())
 }
 
 fn unpack(root: &Path, distribution: &Distribution) -> Result<PathBuf, String> {
@@ -223,9 +237,11 @@ fn unpack(root: &Path, distribution: &Distribution) -> Result<PathBuf, String> {
     let guide = root.join("browser").join("setup");
     fs::create_dir_all(&guide).map_err(|e| e.to_string())?;
     for (file, contents) in GUIDE {
-        crate::storage::atomic_write(&guide.join(file), contents)?;
+        write_changed(&guide.join(file), contents)?;
     }
     let dir = root.join("browser").join("Keyfold");
+    // The manifest comes last. A running extension takes its new version as the sign that every
+    // other file is in place.
     for (path, data) in ASSETS
         .iter()
         .copied()
@@ -235,9 +251,16 @@ fn unpack(root: &Path, distribution: &Distribution) -> Result<PathBuf, String> {
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        crate::storage::atomic_write(&destination, data)?;
+        write_changed(&destination, data)?;
     }
     Ok(dir)
+}
+
+fn write_changed(path: &Path, data: &[u8]) -> Result<(), String> {
+    if fs::read(path).is_ok_and(|current| current == data) {
+        return Ok(());
+    }
+    crate::storage::atomic_write(path, data)
 }
 
 fn reveal(dir: &Path) -> bool {

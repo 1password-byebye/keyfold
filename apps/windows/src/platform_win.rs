@@ -12,6 +12,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
+use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(windows)]
 use std::time::Duration;
 
 use keyfold_native_host::DEBUG_BUILD;
@@ -115,12 +117,10 @@ pub fn resolve_native_host_binary(vault_dir: &Path) -> PathBuf {
 pub(crate) fn prepare_native_host(vault_dir: &Path) -> Result<PathBuf, String> {
     let path = resolve_native_host_binary(vault_dir);
     if !BUNDLED_HOST.is_empty() {
-        if fs::read(&path).as_deref().ok() != Some(BUNDLED_HOST) {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            crate::storage::atomic_write(&path, BUNDLED_HOST)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
+        crate::storage::replace_program(&path, BUNDLED_HOST)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -180,12 +180,10 @@ pub fn install_cli_binary(vault_dir: &Path) -> Result<serde_json::Value, String>
     }
 
     if !BUNDLED_CLI.is_empty() {
-        if fs::read(&target).as_deref().ok() != Some(BUNDLED_CLI) {
-            crate::storage::atomic_write(&target, BUNDLED_CLI)?;
-        }
+        crate::storage::replace_program(&target, BUNDLED_CLI)?;
     } else if let Some(sibling) = find_sibling_cli_binary() {
         let bytes = fs::read(&sibling).map_err(|e| format!("读取随附 kfold 失败：{e}"))?;
-        crate::storage::atomic_write(&target, &bytes)?;
+        crate::storage::replace_program(&target, &bytes)?;
     } else {
         return Err("当前开发构建未内嵌 kfold，请使用 build-windows.ps1 打包或先编译 core/cli".into());
     }
@@ -205,6 +203,14 @@ pub fn install_cli_binary(vault_dir: &Path) -> Result<serde_json::Value, String>
     }
 
     Ok(inspect_cli_install(vault_dir))
+}
+
+/// Brings a `kfold` that was installed from an earlier version up to the one in this program.
+pub(crate) fn refresh_cli_binary(vault_dir: &Path) -> Result<(), String> {
+    if !BUNDLED_CLI.is_empty() && cli_binary_path(vault_dir).is_file() {
+        install_cli_binary(vault_dir)?;
+    }
+    Ok(())
 }
 
 fn is_dir_in_user_path(dir: &str) -> bool {
@@ -703,19 +709,44 @@ fn win_copy_sensitive(
     }
 
     let seq_after_copy = unsafe { GetClipboardSequenceNumber() };
+    COPIED.store(seq_after_copy, Ordering::Relaxed);
     let delay = Duration::from_secs(ttl_secs.max(5));
     std::thread::spawn(move || {
         std::thread::sleep(delay);
-        unsafe {
-            if GetClipboardSequenceNumber() == seq_after_copy
-                && OpenClipboard(ptr::null_mut()) != 0
-            {
-                let _ = EmptyClipboard();
-                let _ = CloseClipboard();
-            }
-        }
+        clear_clipboard(seq_after_copy);
     });
     Ok(ClipboardWrite::Native)
+}
+
+/// The clipboard's sequence number right after the last copy from this app.
+#[cfg(windows)]
+static COPIED: AtomicU32 = AtomicU32::new(0);
+
+/// Empties the clipboard unless something else was copied since.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn clear_clipboard(sequence: u32) {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
+    };
+    // SAFETY: plain Win32 calls without pointers to our memory. The clipboard is closed again.
+    unsafe {
+        if GetClipboardSequenceNumber() == sequence && OpenClipboard(std::ptr::null_mut()) != 0 {
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+/// Clears a copied secret right away, because its timer ends with this process.
+pub(crate) fn clear_copied_secret() {
+    #[cfg(windows)]
+    {
+        let sequence = COPIED.load(Ordering::Relaxed);
+        if sequence != 0 {
+            clear_clipboard(sequence);
+        }
+    }
 }
 
 /// Payload read from the OS clipboard for one-time password (TOTP) import.

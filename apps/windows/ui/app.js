@@ -2462,6 +2462,7 @@ async function requestDeviceUnlock(automatic = true) {
     await api('/api/identities/device-unlock', { identityId, sessionEpoch });
     $('unlockPassword').value = '';
     await refreshAll();
+    askAboutUpdates();
   } catch (error) {
     if (state?.sessionEpoch === sessionEpoch && state.selectedProfileId === identityId && !state.isUnlocked) {
       $('unlockErr').textContent = error.message;
@@ -4724,7 +4725,9 @@ function renderGeneral(det) {
       <select class="kf-lang-select" id="settingsLanguage"></select></label>`)}
     ${settingsGroup('shortcut.title', fixedSettingsKey() +
       settingLink('keyboard', 'shortcut.title', 'data-settings-page="shortcuts"', t('desktop.manageKeys')))}
+    <div id="updateSettings"></div>
   </div>`;
+  renderUpdates();
   window.KeyfoldI18n.applyDom(det);
   $('settingsLanguage').onchange = e => window.KeyfoldI18n.setLocale(e.target.value);
   det.querySelectorAll('input[name="appearance"]').forEach(option => {
@@ -4734,6 +4737,115 @@ function renderGeneral(det) {
       savePreferences();
     };
   });
+}
+
+// MARK: - Software update
+const DOWNLOAD_PAGE = 'https://1password-byebye.github.io/keyfold/';
+let updates = null;
+let updatePoll;
+
+async function refreshUpdates(path = '/api/update', body = null) {
+  clearTimeout(updatePoll);
+  try {
+    updates = await api(path, body);
+  } catch (e) {
+    if (body !== null) showToast(e.message);
+  }
+  renderUpdates();
+  if (['checking', 'downloading'].includes(updates?.job)) updatePoll = setTimeout(refreshUpdates, 500);
+}
+
+function updateSummary() {
+  const { offer, job, ready, error, received, checkedAt, supported } = updates;
+  const button = (action, label, primary) =>
+    `<button type="button" class="btn sm ${primary ? 'primary' : 'secondary'}" data-update="${action}">${esc(t(label))}</button>`;
+  if (!supported) return { hint: t('update.devBuild') };
+  if (job === 'checking') return { hint: t('update.checking') };
+  if (job === 'downloading') {
+    return {
+      title: t('update.downloading', { version: offer.version }),
+      hint: `${Math.floor(received / offer.size * 100)}%`,
+      progress: `<progress max="${offer.size}" value="${received}"></progress>`
+    };
+  }
+  if (offer) {
+    return {
+      title: t(ready ? 'update.ready' : 'update.available', { version: offer.version }),
+      hint: error ? t(error) : ready ? t('update.restartHint') :
+        `${t('update.current', { version: updates.version })} · ${(offer.size / 1e6).toFixed(1)} MB`,
+      action: ready ? button('restart', 'update.restart', true) : button('download', 'update.download', true)
+    };
+  }
+  const checked = checkedAt && new Date(checkedAt * 1000).toLocaleString(window.KeyfoldI18n.getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+  return {
+    hint: error ? t(error) : checked ? `${t('update.latest')} · ${t('update.lastChecked', { date: checked })}` : '',
+    action: button('check', 'update.check')
+  };
+}
+
+function renderUpdates() {
+  const side = $('sideUpdate');
+  side.classList.toggle('hidden', !updates?.offer);
+  if (updates?.offer) $('sideUpdateText').textContent = t('update.available', { version: updates.offer.version });
+  const box = $('updateSettings');
+  if (!box || !updates) return;
+  const { title, hint, progress = '', action = '' } = updateSummary();
+  const { offer, error, supported } = updates;
+  const usesHub = (state?.profiles || []).some(profile => profile.synologyHub);
+  const link = (label, href) => `<a class="setting-row" href="${esc(href)}" target="_blank" rel="noopener noreferrer">
+    ${settingLabel('globe', label)}<span class="setting-value">${ico('chevronRight')}</span></a>`;
+  box.innerHTML = settingsGroup('update.title', `
+    <div class="setting-row">
+      <span class="settings-icon">${ico('restore')}</span>
+      <span class="setting-label" role="status"><strong>${esc(title || `Keyfold ${updates.version}`)}</strong>
+        ${hint ? `<small${error ? ' style="color:var(--pending)"' : ''}>${esc(hint)}</small>` : ''}${progress}</span>
+      ${action}
+    </div>
+    ${offer && usesHub ? `<p class="setting-note">${esc(t('update.hubFirst'))}</p>` : ''}
+    ${offer ? link('update.notes', offer.notesUrl) : ''}
+    ${error ? link('update.downloadPage', DOWNLOAD_PAGE) : ''}
+    ${supported ? `<label class="setting-row">${settingLabel('timer', 'update.auto', t('update.autoHint'))}
+      <input id="updateAuto" class="setting-switch" type="checkbox" role="switch" ${updates.auto ? 'checked' : ''}></label>` : ''}`);
+  box.querySelector('[data-update]')?.addEventListener('click', event => {
+    const { update } = event.currentTarget.dataset;
+    if (update === 'restart') restartForUpdate();
+    else refreshUpdates('/api/update/' + update, {});
+  });
+  $('updateAuto')?.addEventListener('change', event => refreshUpdates('/api/update/auto', event.target.checked));
+}
+
+async function restartForUpdate() {
+  const button = document.querySelector('[data-update="restart"]');
+  if (button) button.disabled = true;
+  try {
+    await api('/api/update/restart', {});
+  } catch (e) {
+    showToast(e.message);
+    refreshUpdates();
+    return;
+  }
+  // The new version opens its own window. This one has lost its desktop process.
+  clearLockedWorkspace();
+  document.body.innerHTML = `<section class="auth-screen"><p class="brand-meta">${esc(t('update.restarting'))}</p></section>`;
+  setTimeout(() => window.close(), 1500);
+}
+
+// Asked once, after an unlock, so that it never interrupts setting up Keyfold.
+function askAboutUpdates() {
+  if (!updates?.supported || updates.auto !== null || !state?.isUnlocked || importOverlayShown() ||
+      !$('modalBackdrop').classList.contains('hidden')) return;
+  showModal(t('update.askTitle'), `
+    <p class="detail-sub">${esc(t('update.askText'))}</p>
+    <div class="row-gap" style="justify-content:flex-end;margin-top:18px">
+      <button id="updateAskOff" class="btn secondary">${esc(t('update.askOff'))}</button>
+      <button id="updateAskOn" class="btn primary">${esc(t('update.askOn'))}</button>
+    </div>`);
+  // Closing the question is an answer too, unless the vault locked in the meantime.
+  const generation = lockGeneration;
+  let on = false;
+  modalCleanup = () => { if (generation === lockGeneration) refreshUpdates('/api/update/auto', on); };
+  $('updateAskOff').onclick = closeModal;
+  $('updateAskOn').onclick = () => { on = true; closeModal(); };
 }
 
 function renderAutofill(det) {
@@ -4946,6 +5058,7 @@ $('btnUnlockSubmit').addEventListener('click', async () => {
     await api('/api/identities/unlock', { identityId: $('unlockIdentitySelect').value, masterPassword: pw });
     $('unlockPassword').value = '';
     await refreshAll();
+    askAboutUpdates();
   } catch (e) {
     $('unlockErr').textContent = e.message;
   } finally {
@@ -4968,6 +5081,7 @@ const resumeDeviceUnlock = () =>
 window.addEventListener('focus', () => {
   shortcutFocus();
   updateConnection();
+  refreshUpdates();
   resumeDeviceUnlock();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeDeviceUnlock(); });
@@ -5065,10 +5179,12 @@ window.addEventListener('keydown', (e) => {
   window.KeyfoldI18n.onChange(() => {
     savePreferences();
     render();
+    renderUpdates();
     updateShortcutHints();
   });
   if (document.hasFocus()) shortcutFocus();
   watchShortcuts();
+  refreshUpdates();
   await refreshAll();
   if (location.hash === '#settings') {
     history.replaceState(null, '', '/');

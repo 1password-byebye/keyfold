@@ -20,5 +20,11 @@
     <array>
         <string>$(AppIdentifierPrefix)app.keyfold$(KEYFOLD_ID_SUFFIX)</string>
     </array>
+    <!-- Sparkle talks to its installer, which runs outside the sandbox to replace the app. -->
+    <key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+    <array>
+        <string>app.keyfold$(KEYFOLD_ID_SUFFIX)-spks</string>
+        <string>app.keyfold$(KEYFOLD_ID_SUFFIX)-spki</string>
+    </array>
 </dict>
 </plist>

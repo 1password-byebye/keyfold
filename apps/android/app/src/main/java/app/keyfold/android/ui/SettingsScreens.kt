@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.keyfold.android.core.AppUpdater
 import app.keyfold.android.core.ConflictBranch
 import app.keyfold.android.core.EmergencyKitDocumentPayload
 import app.keyfold.android.core.HonestSyncState
@@ -42,6 +43,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun SettingsHome(
     uiState: VaultUiState,
+    newVersion: String?,
     onOpen: (SettingsPage) -> Unit,
     onSwitchIdentity: () -> Unit,
     onLock: () -> Unit
@@ -64,6 +66,11 @@ internal fun SettingsHome(
                             Text(kfTr("auth.switchIdentity"), color = palette.brand, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp))
                         }
+                    }
+                }
+                if (newVersion != null) GroupedCard(contentPadding = 0.dp) {
+                    SettingsRow(KeyfoldIcons.Restore, kfTr("update.available", "version" to newVersion)) {
+                        onOpen(SettingsPage.GENERAL)
                     }
                 }
                 SettingsGroup(kfTr("settings.preferences")) {
@@ -102,6 +109,7 @@ internal fun SettingsDetail(
     uiState: VaultUiState,
     controller: VaultController,
     appearance: MutableState<AppAppearance>,
+    updater: AppUpdater,
     onOpen: (SettingsPage) -> Unit,
     onBack: () -> Unit,
     onLock: () -> Unit,
@@ -119,7 +127,7 @@ internal fun SettingsDetail(
             SettingsHeader(kfTr(page.titleKey), onLock, onBack)
             key(page) {
                 when (page) {
-                    SettingsPage.GENERAL -> GeneralSettings(appearance)
+                    SettingsPage.GENERAL -> GeneralSettings(uiState, appearance, updater)
                     SettingsPage.AUTO_FILL -> AutofillSettings(onOpen)
                     SettingsPage.PREVIEW -> AutofillPreviewScreen(uiState, controller, onToast = onToast)
                     SettingsPage.SYNC -> SyncOverview(uiState, controller, onOpen, onOpenConflict, onToast)
@@ -138,7 +146,7 @@ internal fun SettingsDetail(
 }
 
 @Composable
-private fun GeneralSettings(appearance: MutableState<AppAppearance>) {
+private fun GeneralSettings(uiState: VaultUiState, appearance: MutableState<AppAppearance>, updater: AppUpdater) {
     val palette = LocalIndigo.current
     SettingsList {
         SettingsGroup(kfTr("settings.appearance")) {
@@ -151,6 +159,7 @@ private fun GeneralSettings(appearance: MutableState<AppAppearance>) {
             }
         }
         KeyfoldLanguageSettingsCard()
+        UpdateSettings(updater, usesHub = uiState.profiles.any { it.synologyHub != null })
     }
 }
 

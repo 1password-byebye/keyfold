@@ -303,6 +303,7 @@ struct MacPreferencesView: View {
                     page = .shortcuts
                 }
             }
+            MacUpdateSettings(usesHub: vault.profiles.contains { $0.synologyHub != nil })
         }
     }
 

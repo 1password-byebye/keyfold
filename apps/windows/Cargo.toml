@@ -26,6 +26,7 @@ keyfold-migration = { path = "../../core/migration" }
 keyfold-native-host = { path = "../../core/native-host" }
 keyfold-shortcuts = { path = "../../core/shortcuts" }
 keyfold-sync = { path = "../../core/sync" }
+keyfold-update = { path = "../../core/update" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

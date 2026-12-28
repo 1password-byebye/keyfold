@@ -27,6 +27,8 @@ struct KeyfoldMacApp: App {
     @ObservedObject private var shortcuts = MacShortcuts.shared
     @ObservedObject private var i18n = KeyfoldLocalizationManager.shared
 
+    init() { SparkleUpdates.start() }
+
     var body: some Scene {
         WindowGroup(id: "workspace") {
             KeyfoldMacRootView(vault: vault)
@@ -34,6 +36,16 @@ struct KeyfoldMacApp: App {
         }
         .defaultSize(width: 1140, height: 740)
         .commands {
+            CommandGroup(after: .appInfo) {
+                if MacUpdates.shared.supported {
+                    Button(kfTr("update.check") + "…") {
+                        MacUpdates.shared.check()
+                        shortcuts.openSettings()
+                    }
+                    .disabled(vault.isImportInProgress || shortcuts.recording != nil)
+                }
+            }
+
             CommandGroup(replacing: .appSettings) {
                 Button(kfTr("settings.title") + "…") { shortcuts.openSettings() }
                     .keyboardShortcut(",", modifiers: .command)

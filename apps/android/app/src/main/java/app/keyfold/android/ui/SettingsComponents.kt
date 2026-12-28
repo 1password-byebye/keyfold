@@ -116,6 +116,7 @@ internal fun SettingsRow(
     title: String,
     value: String? = null,
     subtitle: String? = null,
+    subtitleColor: Color = LocalIndigo.current.sub,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null
 ) {
@@ -129,7 +130,7 @@ internal fun SettingsRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, color = palette.ink, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
-            if (subtitle != null) Text(subtitle, color = palette.sub, fontSize = 13.sp, lineHeight = 18.sp)
+            if (subtitle != null) Text(subtitle, color = subtitleColor, fontSize = 13.sp, lineHeight = 18.sp)
         }
         if (value != null) {
             Spacer(Modifier.width(8.dp))

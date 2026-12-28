@@ -4,10 +4,10 @@ RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY server/syncd ./server/syncd
 WORKDIR /src/server/syncd
-# Shown in the console. Without it the crate version is used.
-ARG KEYFOLD_VERSION=
-RUN if [ -n "${KEYFOLD_VERSION}" ]; then export KEYFOLD_SPK_VERSION="${KEYFOLD_VERSION}"; fi; \
-    cargo build --release --locked
+# The console shows the version and compares the number with newer releases.
+ARG KEYFOLD_VERSION
+ARG KEYFOLD_BUILD_NUMBER
+RUN cargo build --release --locked
 
 FROM alpine:3.21
 RUN apk add --no-cache su-exec tini \

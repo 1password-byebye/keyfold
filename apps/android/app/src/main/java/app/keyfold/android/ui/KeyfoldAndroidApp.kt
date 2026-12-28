@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.keyfold.android.core.AndroidCredentialExchange
+import app.keyfold.android.core.AppUpdater
 import app.keyfold.android.core.ConflictBranch
 import app.keyfold.android.core.KeyfoldI18n
 import app.keyfold.android.core.VaultController
@@ -58,6 +59,9 @@ fun KeyfoldAndroidApp(
     var modalRoute by remember { mutableStateOf<ModalRoute>(ModalRoute.None) }
     var showIdentitySheet by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
+    val updater = remember { AppUpdater.get(context.applicationContext) }
+    val updates by updater.state.collectAsState()
+    var mayAskAboutUpdates by remember { mutableStateOf(false) }
     var suppressedManualLockProfileId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.isUnlocked, uiState.selectedProfileId) {
@@ -100,6 +104,11 @@ fun KeyfoldAndroidApp(
             ) {
                 modalRoute = ModalRoute.None
             }
+            mayAskAboutUpdates = false
+        } else {
+            updater.checkIfDue()
+            // Only after an unlock: the question must not interrupt creating or restoring an identity.
+            mayAskAboutUpdates = modalRoute is ModalRoute.None
         }
     }
 
@@ -267,6 +276,7 @@ fun KeyfoldAndroidApp(
                                         uiState = uiState,
                                         controller = controller,
                                         appearance = appearance,
+                                        updater = updater,
                                         onOpen = open,
                                         onBack = back,
                                         onLock = lock,
@@ -302,6 +312,7 @@ fun KeyfoldAndroidApp(
 
                                         AppTab.SETTINGS -> SettingsHome(
                                             uiState = uiState,
+                                            newVersion = updates.offer?.version,
                                             onOpen = open,
                                             onSwitchIdentity = { showIdentitySheet = true },
                                             onLock = lock
@@ -313,8 +324,12 @@ fun KeyfoldAndroidApp(
                                             selectedTab = selectedTab,
                                             syncBadgeCount = uiState.conflicts.size +
                                                 (if (uiState.activeProfile?.missingParentHex != null) 1 else 0),
+                                            updateAvailable = updates.offer != null,
                                             onSelect = { selectedTab = it }
                                         )
+                                    }
+                                    if (mayAskAboutUpdates && updates.supported && updates.auto == null) {
+                                        UpdateQuestion(onAnswer = updater::setAuto)
                                     }
                                 }
                             }

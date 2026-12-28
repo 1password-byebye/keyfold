@@ -24,6 +24,13 @@ pub const MAX_NATIVE_MESSAGE_BYTES: usize = 1024 * 1024;
 pub const DEBUG_BUILD: bool = cfg!(debug_assertions);
 pub const APP_NAME: &str = if DEBUG_BUILD { "Keyfold Debug" } else { "Keyfold" };
 
+/// The release this build belongs to, set by the release workflow. Every other build gets a
+/// `-dev` version, which `keyfold-update` never offers an update for.
+pub const VERSION: &str = match option_env!("KEYFOLD_VERSION") {
+    Some(version) if !DEBUG_BUILD => version,
+    _ => concat!(env!("CARGO_PKG_VERSION"), "-dev"),
+};
+
 /// Resolves the canonical cross-platform vault directory shared by Desktop App and Native Host:
 /// - Windows: `%LOCALAPPDATA%\Keyfold`
 /// - macOS:   `~/Library/Application Support/Keyfold`

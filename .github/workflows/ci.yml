@@ -32,6 +32,9 @@ jobs:
       - name: Run Chrome MV3 extension security E2E tests
         run: node apps/browser/chrome/tests/e2e_security_test.mjs
 
+      - name: Test release numbers, update manifest and feeds
+        run: node --test scripts/tests/*.mjs
+
       - name: Smoke-test Pages site builder
         env:
           GITHUB_TOKEN: ${{ github.token }}

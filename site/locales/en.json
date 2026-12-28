@@ -288,12 +288,16 @@
         "a": "Put both devices on the same local network and allow local network access. Pair from an unlocked device and compare the fingerprints shown on both devices group by group. Stop pairing if they differ. For a self-hosted sync server, check its HTTPS address, certificate and device authorization. After a successful transfer, you still need to check the version against another trusted device."
       },
       {
+        "q": "How do I update Keyfold?",
+        "a": "On iPhone and iPad, through the App Store or TestFlight. On Mac, Windows and Android, check for, download and install updates in the app under Settings → General. Package Center updates the Synology package once you add its package source. The address is in the sync server console under Settings. For Docker, pull the new image. If you use a sync server, upgrade it first, then update your devices. Version 0.1.0-beta.2 and earlier cannot update themselves, so install a newer version from this page once."
+      },
+      {
         "q": "What if I forget my master password or lose a device?",
         "a": "Keep any working device and encrypted files intact. An emergency kit alone cannot restore a vault, and the developer cannot reset your master password. Do not uninstall the app or clear its data until you have confirmed your recovery materials are complete."
       },
       {
         "q": "Does Keyfold need an account or an internet connection?",
-        "a": "No. Creating, unlocking and managing a vault all work offline. Network connections happen only when you choose to turn on local network sync or a self-hosted sync server."
+        "a": "No. Creating, unlocking and managing a vault all work offline. Network connections happen only when you turn on local network sync or a self-hosted sync server, or when you check for and download updates. You decide whether Keyfold checks for updates automatically."
       },
       {
         "q": "Does Keyfold collect my data?",
@@ -304,7 +308,7 @@
     "contactBody": "<a href=\"{issuesUrl}\">Open a public GitHub issue</a> with your device model, OS and app versions, and steps that reproduce the problem using dummy data. Never post passwords, keys, emergency kits, QR codes, vault files, identifying screenshots or private server addresses."
   },
   "privacy": {
-    "eyebrow": "iOS · iPadOS · macOS · Android · Windows / 14 December 2026",
+    "eyebrow": "iOS · iPadOS · macOS · Android · Windows / 28 December 2026",
     "title": "Keyfold privacy policy",
     "intro": "Keyfold works offline without a cloud account. The developer does not collect data through these apps, run a hosted vault service, track users or include advertising or analytics SDKs.",
     "sections": [
@@ -325,6 +329,13 @@
         "h": "Pairing and optional sync",
         "p": [
           "Local discovery may advertise a service and device information to nearby devices. Pairing transfers protected key material between devices you authorize. Sync sends encrypted vault data to your peers or the server you configure. Its operator may see connection and sync metadata, including IP addresses, object identifiers, sizes and request times. You control the destination and its retention settings. The developer does not operate that server or receive your master password."
+        ]
+      },
+      {
+        "h": "Checking for and downloading updates",
+        "p": [
+          "Keyfold asks before it checks for updates automatically. If you agree, it gets version information from GitHub by itself at most once a day. You can also check by hand at any time, or turn automatic checks off in Settings. When you check for or download an update, GitHub sees your IP address, the time and the file requested. The request contains nothing from your vaults and no account or device identifier. <a href=\"https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement\">GitHub’s privacy statement</a> explains how it handles this information. The iPhone and iPad version is updated through the App Store or TestFlight and does not check by itself.",
+          "The sync server console asks first too. The browser that shows the console gets the version information, so GitHub sees that browser’s IP address and browser details but not the address of your sync server. If you add the package source to a Synology NAS, DSM gets package information from GitHub on its own schedule, and its requests may include details such as the model, DSM version and language."
         ]
       },
       {

@@ -17,3 +17,12 @@ import Testing
     #expect(BrowserDiscovery.port == 42852)
     #endif
 }
+
+/// Preview versions follow every release, stable versions only stable ones.
+@Test func updateFeedFollowsTheInstalledVersion() {
+    let site = "https://1password-byebye.github.io/keyfold/update/"
+    #expect(KeyfoldBuild.updateFeed(version: "0.1.0-beta.3")?.absoluteString == site + "preview.xml")
+    #expect(KeyfoldBuild.updateFeed(version: "1.2.0")?.absoluteString == site + "stable.xml")
+    #expect(KeyfoldBuild.updateFeed(version: "0.1.0-dev") == nil)
+    #expect(KeyfoldBuild.updateFeed(version: "") == nil)
+}

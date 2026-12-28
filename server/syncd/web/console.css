@@ -44,7 +44,10 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .notice { display: flex; gap: 10px; align-items: flex-start; border-radius: 12px; padding: 11px 14px; font-size: 13px; margin-bottom: 12px; background: var(--tray); overflow-wrap: anywhere; }
 .card .notice, dialog .notice { margin-bottom: 0; }
 .notice .ico { margin-top: 2px; }
-.notice button { margin-left: auto; flex: none; }
+.notice .btn { margin-left: auto; flex: none; }
+.notice .btn + .btn { margin-left: 0; }
+.notice.ask { flex-wrap: wrap; }
+.notice.ask p { flex: 1 1 260px; }
 .notice.ok { background: var(--ok-bg); color: var(--ok); }
 .notice.warn { background: var(--warn-bg); color: var(--warn); }
 .notice.danger { background: var(--danger-bg); color: var(--danger); }
@@ -66,6 +69,8 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .btn:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 input, select { width: 100%; min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: var(--card); color: var(--ink); }
+.check { display: flex; align-items: center; gap: 8px; }
+.check input { width: auto; }
 input:disabled, select:disabled { background: var(--tray); color: var(--sub); }
 .mono, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 .block { display: block; background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 10px 12px; margin-top: 8px; overflow-wrap: anywhere; }

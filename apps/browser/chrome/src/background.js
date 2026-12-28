@@ -191,6 +191,19 @@ function showToolbar(status) {
   chrome.action.setTitle({ title }).catch(() => {});
   if (ready) refreshActiveTabBadge();
   else clearTabBadges(title);
+  reloadIfReplaced();
+}
+
+// A desktop update also replaces the unpacked copy of this extension. Until it reloads, the browser
+// runs the old worker next to the new popup. The desktop writes the manifest last.
+async function reloadIfReplaced() {
+  try {
+    const onDisk = await (await fetch(chrome.runtime.getURL('manifest.json'))).json();
+    if (onDisk.version === chrome.runtime.getManifest().version) return;
+    // An open popup would close. The next change of state tries again.
+    const open = await chrome.runtime.getContexts({ contextTypes: ['POPUP'] });
+    if (!open.length) chrome.runtime.reload();
+  } catch {}
 }
 
 // Badges and titles set for one tab outlive a global change, so clear them tab by tab.

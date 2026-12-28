@@ -9,6 +9,7 @@ use keyfold_cli::inject::execute_inject;
 use keyfold_cli::run::execute_run;
 use keyfold_cli::transport::{CliClient, CliRpcError};
 use keyfold_cli::uri::SecretRef;
+use keyfold_native_host::VERSION;
 use keyfold_native_host::json::{JsonValue, jstr, obj};
 use zeroize::Zeroizing;
 
@@ -54,12 +55,12 @@ fn dispatch(parsed: &ParsedCli) -> Result<i32, CliRpcError> {
             if parsed.json {
                 let v = obj(vec![
                     ("name", jstr("kfold")),
-                    ("version", jstr(env!("CARGO_PKG_VERSION"))),
+                    ("version", jstr(VERSION)),
                     ("protocol", jstr("KFCLI1")),
                 ]);
                 let _ = writeln!(io::stdout(), "{}", v.to_json_string());
             } else {
-                let _ = writeln!(io::stdout(), "kfold {} (KFCLI1)", env!("CARGO_PKG_VERSION"));
+                let _ = writeln!(io::stdout(), "kfold {VERSION} (KFCLI1)");
             }
             return Ok(0);
         }

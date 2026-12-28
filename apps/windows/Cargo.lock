@@ -637,6 +637,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyfold-update"
+version = "0.1.0"
+dependencies = [
+ "hkdf",
+ "keyfold-crypto",
+ "keyfold-migration",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
 name = "keyfold-windows"
 version = "0.1.0"
 dependencies = [
@@ -650,6 +661,7 @@ dependencies = [
  "keyfold-native-host",
  "keyfold-shortcuts",
  "keyfold-sync",
+ "keyfold-update",
  "rustls",
  "serde",
  "serde_json",

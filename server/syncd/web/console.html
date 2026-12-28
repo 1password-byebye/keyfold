@@ -205,6 +205,23 @@
     </section>
 
     <section data-panel="settings" hidden>
+      <div class="card" id="updateCard" hidden>
+        <div class="card-head">
+          <h2 data-t="update.title"></h2>
+          <button id="updateCheck" class="btn secondary" type="button" data-t="update.check"></button>
+        </div>
+        <div id="updateResult" class="notice" role="status"></div>
+        <div id="updateHow" class="secret" hidden>
+          <p id="updateHowText" class="hint"></p>
+          <div>
+            <input id="updateHowCode" class="mono" readonly data-t-label="update.title">
+            <button id="updateCopy" class="btn secondary" type="button"><svg class="ico"><use href="#i-copy"/></svg><span data-t="secret.copy"></span></button>
+          </div>
+          <p id="updateCopyStatus" class="status" role="status"></p>
+        </div>
+        <label class="check"><input id="updateAutomatic" type="checkbox"><span data-t="update.auto"></span></label>
+        <p class="hint" data-t="update.hint"></p>
+      </div>
       <form id="settingsForm" class="card">
         <h2 data-t="settings.title"></h2>
         <p id="settingsLocked" class="notice" hidden data-t="settings.locked"></p>

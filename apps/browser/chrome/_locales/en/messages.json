@@ -3011,6 +3011,111 @@
   "ui_welcomeNoAccountSub": {
     "message": "Passwords stay encrypted on your own devices"
   },
+  "update_allowInstall": {
+    "message": "Allow Keyfold to install apps, then come back here and tap Install."
+  },
+  "update_askOff": {
+    "message": "Don’t check"
+  },
+  "update_askOn": {
+    "message": "Check automatically"
+  },
+  "update_askText": {
+    "message": "Keyfold can get version information from GitHub once a day and tell you about new versions. Nothing from your vaults is sent, and you decide when to download and install. You can change this in Settings → General."
+  },
+  "update_askTitle": {
+    "message": "Check for updates automatically?"
+  },
+  "update_auto": {
+    "message": "Check for updates automatically"
+  },
+  "update_autoHint": {
+    "message": "Gets version information from GitHub once a day. Nothing from your vaults is sent."
+  },
+  "update_available": {
+    "message": "Version {version} is available"
+  },
+  "update_check": {
+    "message": "Check for updates"
+  },
+  "update_checking": {
+    "message": "Checking…"
+  },
+  "update_current": {
+    "message": "Current version: {version}"
+  },
+  "update_devBuild": {
+    "message": "Development builds don’t check for updates."
+  },
+  "update_download": {
+    "message": "Download"
+  },
+  "update_downloadPage": {
+    "message": "Open download page"
+  },
+  "update_downloading": {
+    "message": "Downloading {version}"
+  },
+  "update_errorDamaged": {
+    "message": "The downloaded file was incomplete or altered and has been deleted. Try again."
+  },
+  "update_errorInstall": {
+    "message": "Your system did not finish the installation. Try again or open the download page."
+  },
+  "update_errorMoveApp": {
+    "message": "Move Keyfold to the Applications folder and reopen it before updating."
+  },
+  "update_errorNetwork": {
+    "message": "Can’t reach the update server. Check your network and try again, or open the download page."
+  },
+  "update_errorReplace": {
+    "message": "The program file could not be replaced. Open the download page and get the new version from there."
+  },
+  "update_errorStorage": {
+    "message": "There isn’t enough storage space. Free some up and try again."
+  },
+  "update_errorUntrusted": {
+    "message": "The update information failed signature verification, so the update was stopped. Try again later or open the download page."
+  },
+  "update_hubFirst": {
+    "message": "You use a sync hub. Upgrade the hub first, then update your devices."
+  },
+  "update_install": {
+    "message": "Install"
+  },
+  "update_installHint": {
+    "message": "Your system will ask you to confirm. You will need to unlock Keyfold again."
+  },
+  "update_lastChecked": {
+    "message": "Last checked: {date}"
+  },
+  "update_latest": {
+    "message": "Keyfold is up to date"
+  },
+  "update_notes": {
+    "message": "What’s new"
+  },
+  "update_openSettings": {
+    "message": "Open system settings"
+  },
+  "update_quitHint": {
+    "message": "Quitting Keyfold also finishes the update. You will need to unlock Keyfold again."
+  },
+  "update_ready": {
+    "message": "{version} is downloaded"
+  },
+  "update_restart": {
+    "message": "Restart and update"
+  },
+  "update_restartHint": {
+    "message": "You will need to unlock Keyfold again."
+  },
+  "update_restarting": {
+    "message": "Updating Keyfold. A new window will open shortly. You can close this one."
+  },
+  "update_title": {
+    "message": "Software update"
+  },
   "vault_allVaults": {
     "message": "All Vaults"
   },

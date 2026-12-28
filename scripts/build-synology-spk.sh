@@ -9,8 +9,8 @@ SYNCD_DIR="${ROOT_DIR}/server/syncd"
 SPK_SRC_DIR="${ROOT_DIR}/deploy/synology/spk"
 OUT_DIR="${ROOT_DIR}/dist/synology"
 VERSION="${KEYFOLD_SPK_VERSION:-0.1.0-0003}"
-# The console shows this version.
-export KEYFOLD_SPK_VERSION="${VERSION}"
+# The console shows KEYFOLD_VERSION and compares KEYFOLD_BUILD_NUMBER with newer releases.
+export KEYFOLD_SPK_VERSION="${VERSION}" KEYFOLD_VERSION="${KEYFOLD_VERSION:-${VERSION}}"
 TARGETS=("${@:-x86_64 armv8}")
 if [ "$#" -gt 0 ]; then
     TARGETS=("$@")
@@ -63,7 +63,7 @@ build_binary() {
             docker_plat="linux/arm64"
         fi
         docker run --rm --platform "${docker_plat}" \
-            -e KEYFOLD_SPK_VERSION \
+            -e KEYFOLD_SPK_VERSION -e KEYFOLD_VERSION -e KEYFOLD_BUILD_NUMBER \
             -v "${SYNCD_DIR}:/src" -w /src rust:1.88-alpine \
             sh -c "apk add --no-cache musl-dev >/dev/null && cargo build --release --locked && cp target/release/keyfold-syncd /src/target/keyfold-syncd-${dsm_arch}"
         mv "${SYNCD_DIR}/target/keyfold-syncd-${dsm_arch}" "${out_bin}"

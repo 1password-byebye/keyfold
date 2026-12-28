@@ -3011,6 +3011,111 @@
   "ui_welcomeNoAccountSub": {
     "message": "密碼只加密儲存在你自己的裝置上"
   },
+  "update_allowInstall": {
+    "message": "請先允許 Keyfold 安裝應用程式，再回到這裡點「安裝」。"
+  },
+  "update_askOff": {
+    "message": "不自動檢查"
+  },
+  "update_askOn": {
+    "message": "自動檢查"
+  },
+  "update_askText": {
+    "message": "Keyfold 可以每天從 GitHub 取得一次版本資訊，有新版本時提醒你。不會傳送保險庫內容，下載和安裝都由你決定。之後可在「設定 → 一般」中更改。"
+  },
+  "update_askTitle": {
+    "message": "自動檢查更新？"
+  },
+  "update_auto": {
+    "message": "自動檢查更新"
+  },
+  "update_autoHint": {
+    "message": "每天從 GitHub 取得一次版本資訊，不傳送保險庫內容。"
+  },
+  "update_available": {
+    "message": "有新版本 {version}"
+  },
+  "update_check": {
+    "message": "檢查更新"
+  },
+  "update_checking": {
+    "message": "正在檢查…"
+  },
+  "update_current": {
+    "message": "目前版本：{version}"
+  },
+  "update_devBuild": {
+    "message": "開發版本不檢查更新。"
+  },
+  "update_download": {
+    "message": "下載"
+  },
+  "update_downloadPage": {
+    "message": "開啟下載頁面"
+  },
+  "update_downloading": {
+    "message": "正在下載 {version}"
+  },
+  "update_errorDamaged": {
+    "message": "下載的檔案不完整或遭到更改，已刪除。請重試。"
+  },
+  "update_errorInstall": {
+    "message": "系統沒有完成安裝。請重試，或開啟下載頁面。"
+  },
+  "update_errorMoveApp": {
+    "message": "請先將 Keyfold 移到「應用程式」檔案夾並重新開啟，再更新。"
+  },
+  "update_errorNetwork": {
+    "message": "無法連線到更新伺服器。請檢查網路後重試，或開啟下載頁面。"
+  },
+  "update_errorReplace": {
+    "message": "無法取代程式檔案。請開啟下載頁面，手動下載新版本。"
+  },
+  "update_errorStorage": {
+    "message": "儲存空間不足。請清理後重試。"
+  },
+  "update_errorUntrusted": {
+    "message": "更新資訊沒有通過簽章驗證，已停止更新。請稍後重試，或開啟下載頁面。"
+  },
+  "update_hubFirst": {
+    "message": "你在使用同步中心。請先升級同步中心，再更新各台裝置。"
+  },
+  "update_install": {
+    "message": "安裝"
+  },
+  "update_installHint": {
+    "message": "系統會請你確認。安裝後需要再次解鎖。"
+  },
+  "update_lastChecked": {
+    "message": "上次檢查：{date}"
+  },
+  "update_latest": {
+    "message": "已是最新版本"
+  },
+  "update_notes": {
+    "message": "更新內容"
+  },
+  "update_openSettings": {
+    "message": "前往系統設定"
+  },
+  "update_quitHint": {
+    "message": "結束 Keyfold 時也會完成更新，之後需要重新解鎖。"
+  },
+  "update_ready": {
+    "message": "{version} 已下載"
+  },
+  "update_restart": {
+    "message": "重新啟動並更新"
+  },
+  "update_restartHint": {
+    "message": "重新啟動後需要再次解鎖。"
+  },
+  "update_restarting": {
+    "message": "正在更新 Keyfold，稍後會開啟新視窗。這個視窗可以關閉。"
+  },
+  "update_title": {
+    "message": "軟體更新"
+  },
   "vault_allVaults": {
     "message": "全部保險庫"
   },

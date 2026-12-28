@@ -1598,3 +1598,76 @@ Java_app_keyfold_android_core_KeyfoldNative_hubJoinAnswer(JNIEnv *env, jclass cl
     (*env)->ReleaseByteArrayElements(env, body, bytes, JNI_ABORT);
     return answer;
 }
+
+/* ---- Updates ---- */
+
+static jbyte *borrow(JNIEnv *env, jbyteArray array, size_t *len) {
+    *len = array == NULL ? 0 : (size_t)(*env)->GetArrayLength(env, array);
+    return array == NULL ? NULL : (*env)->GetByteArrayElements(env, array, NULL);
+}
+
+static void give_back(JNIEnv *env, jbyteArray array, jbyte *bytes) {
+    if (bytes != NULL) (*env)->ReleaseByteArrayElements(env, array, bytes, JNI_ABORT);
+}
+
+/* The status and the text: a result for 0, a locale key for 1. */
+static jobjectArray update_result(JNIEnv *env, int32_t rc, KeyfoldBuffer out) {
+    if (rc != KF_OK && rc != 1) { keyfold_buffer_free(out); throw_crypto_error(env, rc); return NULL; }
+    jstring text = buffer_to_jstring_and_free(env, out);
+    if (text == NULL) return NULL;
+    jclass string_cls = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray pair = string_cls != NULL ? (*env)->NewObjectArray(env, 2, string_cls, NULL) : NULL;
+    if (pair != NULL) (*env)->SetObjectArrayElement(env, pair, rc == KF_OK ? 0 : 1, text);
+    return pair;
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_updateManifestUrl(JNIEnv *env, jclass cls, jbyteArray current) {
+    (void)cls;
+    size_t len = 0;
+    jbyte *bytes = borrow(env, current, &len);
+    if (bytes == NULL) { throw_crypto_error(env, KF_ERR_NULL_POINTER); return NULL; }
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = keyfold_update_manifest_url((uint8_t *)bytes, len, &out);
+    give_back(env, current, bytes);
+    return update_result(env, rc, out);
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_updateCheck(
+    JNIEnv *env, jclass cls, jbyteArray current, jbyteArray target, jbyteArray manifest) {
+    (void)cls;
+    size_t current_len = 0, target_len = 0, manifest_len = 0;
+    jbyte *c = borrow(env, current, &current_len);
+    jbyte *t = borrow(env, target, &target_len);
+    jbyte *m = borrow(env, manifest, &manifest_len);
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = c == NULL || t == NULL || m == NULL ? KF_ERR_NULL_POINTER
+        : keyfold_update_check((uint8_t *)c, current_len, (uint8_t *)t, target_len, (uint8_t *)m, manifest_len, &out);
+    give_back(env, manifest, m);
+    give_back(env, target, t);
+    give_back(env, current, c);
+    return update_result(env, rc, out);
+}
+
+JNIEXPORT jobjectArray JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_updateVerify(
+    JNIEnv *env, jclass cls, jbyteArray path, jbyteArray sha256, jlong size) {
+    (void)cls;
+    size_t path_len = 0, sha256_len = 0;
+    jbyte *p = borrow(env, path, &path_len);
+    jbyte *h = borrow(env, sha256, &sha256_len);
+    KeyfoldBuffer out = {NULL, 0, 0};
+    int32_t rc = p == NULL || h == NULL || size < 0 ? KF_ERR_NULL_POINTER
+        : keyfold_update_verify((uint8_t *)p, path_len, (uint8_t *)h, sha256_len, (uint64_t)size, &out);
+    give_back(env, sha256, h);
+    give_back(env, path, p);
+    return update_result(env, rc, out);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_keyfold_android_core_KeyfoldNative_updateCheckDue(JNIEnv *env, jclass cls, jlong last_checked, jlong now) {
+    (void)env;
+    (void)cls;
+    return last_checked < 0 || now < 0 || keyfold_update_check_due((uint64_t)last_checked, (uint64_t)now);
+}

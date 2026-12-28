@@ -29,6 +29,8 @@ cargo run --release
 | `KEYFOLD_BACKUP_EVERY_DAYS` | 间隔天数，可选 `0`（关闭）、`1`、`7`、`30`，默认 `1` |
 | `KEYFOLD_BACKUP_KEEP` | 保留份数，`1` 至 `60`，默认 `7` |
 
+编译时的 `KEYFOLD_VERSION` 是管理台显示的版本号，`KEYFOLD_BUILD_NUMBER` 是用来和新版本比较的编号。没有编号的构建不检查更新。检查由打开管理台的浏览器完成，服务本身不联网，见[安全规则](../../docs/security.md#软件更新)。
+
 自动备份只含密文，与手动下载的归档格式相同。写入前检查剩余空间，失败后每小时重试，并在管理台提示。设置了 `KEYFOLD_HOOK` 时，服务每 10 分钟检查一次备份、数据和空间，出现新问题时通知一次，发送失败则 1 小时后重试。
 
 群晖 DSM / 容器部署配置见 [deploy/synology/docker-compose.yml](../../deploy/synology/docker-compose.yml) 与 [deploy/container/Dockerfile](../../deploy/container/Dockerfile)。
