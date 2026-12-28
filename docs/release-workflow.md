@@ -119,3 +119,39 @@ git push origin v0.1.0
 git tag -a v0.2.0-beta.1 -m "Beta release v0.2.0-beta.1"
 git push origin v0.2.0-beta.1
 ```
+
+---
+
+## iOS TestFlight 构建与上传（本机脚本）
+
+iPhone / iPad 通过 App Store Connect / TestFlight 分发，使用 [`scripts/upload-ios-testflight.sh`](../scripts/upload-ios-testflight.sh) 一键完成 Rust `KeyfoldCoreFFI.xcframework` 重建、iOS Release/AppStore 归档签名、校验主应用与 AutoFill 扩展版本号一致，以及上传到 App Store Connect。
+
+### 首次配置凭证
+
+参考 [`.env.example`](../.env.example)，将 App Store Connect API 凭证保存到仓库根目录 `.env`（已在 `.gitignore` 忽略）或本机共享位置 `~/.config/keyfold/appstore-connect.env`（`chmod 600`，多 worktree 共用）：
+
+```bash
+ASC_API_KEY_ID=<Key ID>
+ASC_API_ISSUER_ID=<Issuer ID>
+ASC_API_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_<Key ID>.p8
+```
+
+脚本按以下顺序查找凭证：已导出的环境变量 → `KEYFOLD_ASC_ENV_FILE` → 当前仓库 `.env` → 主仓库 `.env` → `~/.config/keyfold/appstore-connect.env` → `~/.agents/skills/appstore-connect/env.sh`。
+
+### 日常上传
+
+```bash
+# 直接构建并上传（自动查询 App Store Connect 同版本最大构建号并 +1，首次使用项目默认 1）
+./scripts/upload-ios-testflight.sh
+
+# 上传并等待 Apple 处理完成，查看最终状态
+./scripts/upload-ios-testflight.sh --wait
+
+# 仅本地归档与导出 IPA（不上传，适合排查签名与打包）
+./scripts/upload-ios-testflight.sh --skip-upload
+
+# 指定版本号或跳过 Rust 核心重建，并在处理完成后写入测试说明/加入指定测试组
+./scripts/upload-ios-testflight.sh --version 1.0 --skip-core --whats-new "修复同步与备份问题" --group "外部测试"
+```
+
+归档、导出产物与日志保存在 `dist/ios/`（已忽略提交）。如要长期提升 `MARKETING_VERSION`，请修改 `apps/apple/project.yml` 后在 `apps/apple/` 执行 `xcodegen generate`。
